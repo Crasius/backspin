@@ -108,18 +108,19 @@ impl Hour {
         }
     }
 
-    /// The rate row's hint: "About 27 GB per hour of play at 1440p144."
+    /// The rate row's hint, short enough for one line beside a note: "About 27 GB per hour at
+    /// 1440p144."
     pub fn sentence(&self) -> String {
         match self {
-            Self::About(gb) => format!("About {gb} GB per hour of play."),
-            Self::AboutAt(gb, picture) => format!("About {gb} GB per hour of play at {picture}."),
-            Self::Estimate(gb, most, picture) => format!(
-                "Higher is sharper and larger: about {gb} GB per hour of play at {picture}, \
-                 up to {most} GB in busy scenes."
-            ),
-            Self::FollowsPicture => {
-                "Higher is sharper and larger; the size per hour follows the picture.".to_owned()
+            Self::About(gb) => format!("About {gb} GB per hour."),
+            Self::AboutAt(gb, picture) => format!("About {gb} GB per hour at {picture}."),
+            Self::Estimate(gb, most, picture) if gb >= most => {
+                format!("Up to {most} GB per hour at {picture}.")
             }
+            Self::Estimate(gb, most, picture) => {
+                format!("About {gb} GB per hour at {picture}, up to {most} GB.")
+            }
+            Self::FollowsPicture => "Size per hour follows the picture.".to_owned(),
         }
     }
 }
@@ -190,11 +191,11 @@ mod tests {
         settings.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(60));
         let hour = Hour::of(&settings, Some(EncoderBackend::Nvenc), QHD);
         assert_eq!(hour, Hour::About(27));
-        assert_eq!(hour.sentence(), "About 27 GB per hour of play.");
+        assert_eq!(hour.sentence(), "About 27 GB per hour.");
         // Balanced is 60 Mbit/s on the reference picture.
         settings.recording.rate_control = RateControl::Preset(RatePreset::Balanced);
         let hour = Hour::of(&settings, None, QHD);
-        assert_eq!(hour.sentence(), "About 27 GB per hour of play at 1440p120.");
+        assert_eq!(hour.sentence(), "About 27 GB per hour at 1440p120.");
         let amf = Hour::of(&quality(&settings, 20), Some(EncoderBackend::Amf), QHD);
         assert_eq!(amf, Hour::FollowsPicture);
     }
@@ -223,6 +224,7 @@ mod tests {
         let hours: Vec<_> = [10, 22, 34].map(|level| at(&quality(&settings, level), QHD)).into();
         assert!(hours[0] != hours[1] && hours[1] != hours[2], "{hours:?}");
         let hour = Hour::of(&quality(&settings, 1), None, QHD);
+        assert_eq!(hour.sentence(), "Up to 90 GB per hour at 1440p60.", "one number, not two");
         let Hour::Estimate(gb, most, _) = hour else { panic!("{hour:?}") };
         assert_eq!((gb, most), (90, 90), "level 1 is at the maximum");
         // A bitrate of the user's own is the same on every picture.

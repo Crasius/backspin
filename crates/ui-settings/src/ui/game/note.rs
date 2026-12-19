@@ -56,6 +56,11 @@ pub(crate) fn second_line(page: &SettingsPage, def: &RowDef) -> Second {
         return Second { words: blocked.or(words), ink, is_own };
     }
     let hint = def.hint.map(|hint| hint.text(page).into_owned()).filter(|hint| !hint.is_empty());
+    // The rate row shares its field with the Quality row above it, which says the note: the rate
+    // row keeps its size per hour alone (`crate::ui::bind`'s module doc).
+    if def.id == RowId::Bitrate {
+        return Second { words: hint, ink: Ink::Hint, is_own: false };
+    }
     let words = match (note, hint, def.hint) {
         // A hint that reads the value stays (module doc).
         (Some(note), Some(hint), Some(table::Words::Of(_))) => {

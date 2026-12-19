@@ -30,7 +30,8 @@
 //! - **What a change does to the running games** takes the hint's place while a game runs and its
 //!   effective value changed (`logic::live`): on a game's page only for a running game, on the
 //!   pages of all games whenever a running game follows the changed default. A hint that reads
-//!   the value (the bitrate's size per hour) stays and the note follows it.
+//!   the value stays and the note follows it. The rate row (Bitrate, Quality level) keeps its
+//!   size per hour alone: it shares its setting with the Quality row above, which says the note.
 
 pub(crate) mod backdrop;
 pub(crate) mod input;

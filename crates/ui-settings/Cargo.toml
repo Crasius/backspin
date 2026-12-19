@@ -1,0 +1,39 @@
+[package]
+name = "ui-settings"
+description = "The settings page: recording, audio, hotkeys, auto clips, games and integrations, storage, general, and the activity log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bsp-model.workspace = true
+# The games' integrations: their modes, launch options and push definitions for the Games page
+#. Neither links capture, encode, detect nor the engine (RL005).
+bsp-games.workspace = true
+bsp-integration.workspace = true
+bsp-store.workspace = true
+bsp-ipc.workspace = true
+# The board drawing of "Keys to record": where the keys stand and what they read.
+bsp-input.workspace = true
+ui-theme.workspace = true
+ui-base.workspace = true
+ui-widgets.workspace = true
+# "Edit overlay": the clip editor's overlay editing on a preview of the demo track.
+ui-overlay.workspace = true
+egui.workspace = true
+# The overlay page's backdrop choice, kept by the app in its UI state file (`logic::backdrop`).
+serde.workspace = true
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+serde_json.workspace = true

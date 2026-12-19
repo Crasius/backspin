@@ -1,0 +1,47 @@
+# Thresholds and test exemptions for the lints in [workspace.lints] (.agents/rules/crates.md, Lints).
+# Clippy reads only the nearest clippy.toml: a crate-local file would replace this one, not add
+# to it (clippy 1.99.1), so every crate shares this file.
+
+# RS-READ-03: function length and nesting depth. Clippy counts every block, including the impl,
+# the fn body and each closure, so 6 allows four levels of control flow inside a method
+# (egui closures in methods take two of them).
+too-many-lines-threshold = 80
+excessive-nesting-threshold = 6
+# RS-READ-07: parameter budget (the clippy default, written down).
+too-many-arguments-threshold = 7
+
+# doc_markdown: proper nouns that prose names without backticks. ".." keeps clippy's default list.
+doc-valid-idents = ["..", "DirectX", "Direct3D", "DXGI", "WASAPI", "NVENC", "QuickSync", "BattlEye", "FACEIT", "WebM", "KovaaK", "MinIO", "SigV4"]
+
+# RS-LINT-03: tests may unwrap, panic, print and index.
+allow-dbg-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+
+# Nothing outside this workspace calls these crates (a desktop app, nothing is published),
+# so the API-shape lints (needless_pass_by_value, wrong_self_convention, ...) check pub items too.
+avoid-breaking-exported-api = false
+
+# RS-DONT-06: calls that block the calling thread. They are wrong on the egui update path and on
+# the recording hot path; where a worker thread, a test driver or a CLI probe owns the thread, the
+# call site carries #[expect(clippy::disallowed_methods, reason = "...")] naming that owner.
+# tokio::runtime::Runtime::block_on is not listed: every #[tokio::test] and #[tokio::main]
+# expands to it with the user's span. repo-lint rule RL013 checks the
+# real calls in the app's and the hot path's crates instead.
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "blocks the thread; wake on the event or use request_repaint_after (RS-DONT-06)" },
+    { path = "tokio::runtime::Handle::block_on", reason = "blocks the thread on async work; spawn it on a worker and wake the waiting side once (RS-DONT-06)" },
+    { path = "std::process::Command::output", reason = "waits for the child; run it as tokio::process on a background runtime (RS-DONT-06)" },
+    { path = "std::process::Command::status", reason = "waits for the child; run it as tokio::process on a background runtime (RS-DONT-06)" },
+    # egui sets the parent's cursor to the end of what these drew, even above the cursor: drawn
+    # into a row allocated before, they pull the next row up into it. A call
+    # that allocates fresh space at the cursor carries #[expect(clippy::disallowed_methods, reason)].
+    { path = "egui::Ui::scope_builder", reason = "moves the cursor to the end of what it drew, back into space allocated before; draw into allocated space with a ui-base helper" },
+    { path = "egui::Ui::put", reason = "moves the cursor to the end of the widget, back into space allocated before; draw into allocated space with a ui-base helper" },
+    # RS-ENG-01: time comes from the injectable clock, so replay-buffer, clip and event tests run
+    # on a fake one.
+    { path = "std::time::Instant::now", reason = "take time from the injectable clock in bsp-model (RS-ENG-01); a waived call site names the clock it implements" },
+    { path = "std::time::SystemTime::now", reason = "take time from the injectable clock in bsp-model (RS-ENG-01); a waived call site names the clock it implements" },
+]

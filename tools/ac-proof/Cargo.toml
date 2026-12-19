@@ -1,0 +1,20 @@
+[package]
+name = "ac-proof"
+description = "The anti-cheat proof of the game evidence (rule anticheat, AC-02, AC-03): runs the watcher's and the evidence's reads against a process and fails when one opens another process or sends a message to a window that is not ours."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The product's own reads (`bsp_capture::proof`): what the tool proves is what the recorder runs.
+bsp-capture.workspace = true
+
+[dev-dependencies]
+# The pattern window the ignored test runs the proof against, in a child process of its own.
+bsp-model.workspace = true
+bsp-testkit.workspace = true

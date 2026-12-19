@@ -1,0 +1,89 @@
+//! The sidebar's search (it filters across all pages from the same row definitions): while "Search
+//! settings" holds a word, the area beside the sidebar shows every row of the table
+//! (`super::table`) whose words hold every word of the query, in the pages' order, each group under
+//! its page's and its own name. The rows are the pages' own rows, live: a switch found here
+//! switches the setting, and About's Activity opens the activity log. A game page's rows show with
+//! Open instead, since they belong to a game (Open shows the page and empties the search). The
+//! sidebar keeps the pages that hold a result ([`pages`]).
+
+use egui::Ui;
+use ui_theme::theme::tokens;
+
+use super::bind;
+use super::card::{self, Words};
+use super::table::{self, GroupDef, RowDef};
+use crate::page::{Action, Page, SettingsPage};
+
+const EMPTY_HINT: &str = "Try another word, such as microphone, bitrate or folder.";
+
+/// The pages that hold a row the `query` finds; every page while it is empty.
+pub(crate) fn pages(page: &SettingsPage, query: &str) -> Vec<Page> {
+    let Some(query) = table::normalized(query) else {
+        return Page::ALL.to_vec();
+    };
+    Page::ALL
+        .into_iter()
+        .filter(|which| {
+            table::GROUPS
+                .iter()
+                .filter(|group| group.page == *which)
+                .any(|group| group.rows.iter().any(|row| table::matches(page, group, row, &query)))
+        })
+        .collect()
+}
+
+/// The page head's title while the search holds a word.
+pub(crate) const TITLE: &str = "Search results";
+
+/// The results of `query` (trimmed and in lower case, not empty), under the page head that says
+/// [`TITLE`].
+pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) {
+    let mut found = false;
+    for group in table::GROUPS {
+        let rows: Vec<&RowDef> =
+            group.rows.iter().filter(|row| table::matches(page, group, row, query)).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        if found {
+            ui.add_space(super::LINE_GAP);
+        }
+        found = true;
+        let title = format!("{}, {}", group.page.label(), group.title);
+        card::group(ui, &title, None, |ui, card| {
+            for row in rows {
+                if group.per_game {
+                    open_row(ui, page, card, group, row);
+                } else {
+                    bind::row(ui, page, card, row, now);
+                }
+            }
+        });
+    }
+    if !found {
+        card::card(ui, None, |ui, card| {
+            let words = format!("No setting matches \u{201c}{query}\u{201d}.");
+            card.row(ui, Words::new(&words, Some(EMPTY_HINT)), tokens::SETTINGS_ROW, |_, _| ());
+        });
+    }
+}
+
+fn open_row(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    card: &mut card::Card,
+    group: &GroupDef,
+    row: &RowDef,
+) {
+    let label = row.label.text(page).into_owned();
+    let hint = row.hint.map(|hint| hint.text(page).into_owned());
+    let to = group.page;
+    let name = format!("Open {}", to.label());
+    let words = Words::new(&label, hint.as_deref());
+    let open = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
+        super::controls::button(ui, "Open", &format!("{name} for {label}"))
+    });
+    if open {
+        page.request(Action::Open(to));
+    }
+}

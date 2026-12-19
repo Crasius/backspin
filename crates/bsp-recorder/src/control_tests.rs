@@ -1,0 +1,894 @@
+//! The control thread with the real IPC server on a unique pipe name, a fake pipeline and a fake
+//! desktop: the recorder core end to end without a window, a device or a GPU. The window thread
+//! is not started; hotkey presses go straight onto the control queue.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use bsp_input::{Capture, InputLog};
+use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram};
+use bsp_model::addon::{AddonId, AddonSettings};
+use bsp_model::clip::ClipKind;
+use bsp_model::clip::overlay::KeySet;
+use bsp_model::control::{
+    AnalogKeyboard, AnalogState, DeviceInfo, GpuInfo, MicLevel, Pipeline, PipelineCommand,
+    PipelineEvent, PipelineSink, PipelineStatus,
+};
+use bsp_model::game::{
+    DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
+    SourceStatus,
+};
+use bsp_model::ids::ClipId;
+use bsp_model::settings::{GameField, HotkeyAction, HotkeySettings, RecordingSettings, Settings};
+use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
+use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_store::settings_file;
+use bsp_testkit::Watchdog;
+
+use crate::control::{
+    ControlLoop, ControlSetup, Desktop, PipelineStart, PresenceEvent, StartPipeline, VERSION,
+};
+use crate::queue::{ActionSource, ControlMsg, ControlQueue};
+use crate::scratch::Scratch;
+use crate::tray::{TrayIcon, TrayView};
+
+#[derive(Debug, PartialEq)]
+enum Call {
+    Apply(Box<Settings>),
+    Command(PipelineCommand),
+    Shutdown,
+}
+
+struct FakePipeline {
+    calls: Sender<Call>,
+    sink: PipelineSink,
+    status: Arc<Mutex<PipelineStatus>>,
+    /// Set by `shutdown`; the desktop reports it when it goes.
+    down: Arc<AtomicBool>,
+}
+
+impl FakePipeline {
+    fn record(&self, call: Call) {
+        // The test may be done listening.
+        let _test_gone = self.calls.send(call);
+    }
+}
+
+impl Pipeline for FakePipeline {
+    fn apply_settings(&mut self, settings: &Settings) {
+        self.record(Call::Apply(Box::new(settings.clone())));
+    }
+
+    fn command(&mut self, command: PipelineCommand) {
+        if matches!(command, PipelineCommand::SaveClip { .. }) {
+            (self.sink)(PipelineEvent::ClipSaved {
+                id: ClipId::from_u128(7),
+                video_path: saved_path(),
+                kind: ClipKind::Manual,
+            });
+        }
+        if matches!(command, PipelineCommand::MeterMicrophone { .. }) {
+            (self.sink)(PipelineEvent::MicLevel(MicLevel::from_peak(0.5)));
+        }
+        self.record(Call::Command(command));
+    }
+
+    fn status(&self) -> PipelineStatus {
+        self.status.lock().unwrap().clone()
+    }
+
+    fn audio_devices(&self) -> Vec<DeviceInfo> {
+        Vec::new()
+    }
+
+    fn gpus(&self) -> Vec<GpuInfo> {
+        Vec::new()
+    }
+
+    fn shutdown(self: Box<Self>) {
+        self.down.store(true, Ordering::SeqCst);
+        self.record(Call::Shutdown);
+    }
+}
+
+#[derive(Debug)]
+enum DesktopCall {
+    Tray(TrayView),
+    Hotkeys,
+    Game(Option<u32>),
+    Input(Capture),
+    FindKeyboards,
+    Efficiency(bool),
+    Autostart(bool),
+    Sound,
+    /// The add-ons switched on when the desktop was asked to start the background ones.
+    Addons(Vec<AddonId>),
+    /// The desktop was dropped; whether the pipeline had shut down by then.
+    Gone {
+        pipeline_down: bool,
+    },
+}
+
+struct FakeDesktop {
+    calls: Sender<DesktopCall>,
+    pipeline_down: Arc<AtomicBool>,
+}
+
+impl FakeDesktop {
+    fn record(&self, call: DesktopCall) {
+        let _test_gone = self.calls.send(call);
+    }
+}
+
+impl Drop for FakeDesktop {
+    fn drop(&mut self) {
+        self.record(DesktopCall::Gone { pipeline_down: self.pipeline_down.load(Ordering::SeqCst) });
+    }
+}
+
+impl Desktop for FakeDesktop {
+    fn show_tray(&mut self, view: &TrayView) {
+        self.record(DesktopCall::Tray(view.clone()));
+    }
+
+    fn bind_hotkeys(&mut self, _hotkeys: &HotkeySettings) {
+        self.record(DesktopCall::Hotkeys);
+    }
+
+    fn follow_game(&mut self, pid: Option<u32>) {
+        self.record(DesktopCall::Game(pid));
+    }
+
+    fn record_input(&mut self, capture: Capture) {
+        self.record(DesktopCall::Input(capture));
+    }
+
+    fn find_keyboards(&mut self) {
+        self.record(DesktopCall::FindKeyboards);
+    }
+
+    fn set_efficiency_mode(&mut self, on: bool) {
+        self.record(DesktopCall::Efficiency(on));
+    }
+
+    fn set_autostart(&mut self, on: bool) {
+        self.record(DesktopCall::Autostart(on));
+    }
+
+    fn play_clip_sound(&mut self) {
+        self.record(DesktopCall::Sound);
+    }
+
+    fn start_addons(&mut self, switches: &AddonSettings) {
+        self.record(DesktopCall::Addons(switches.switched_on().cloned().collect()));
+    }
+}
+
+fn saved_path() -> PathBuf {
+    PathBuf::from(r"C:\clips\cs2\Counter-Strike 2 2026-11-06 21-30-15 Clip.mp4")
+}
+
+fn buffering() -> PipelineStatus {
+    PipelineStatus {
+        state: RecorderState::Buffering { game: GameId::new("cs2") },
+        stats: PipelineStats { frames_captured: 42, ..PipelineStats::default() },
+        health: Vec::new(),
+        switched_off: None,
+        game_pid: Some(GAME_PID),
+        running: Vec::new(),
+    }
+}
+
+/// The process of the fake pipeline's game.
+const GAME_PID: u32 = 4242;
+
+static NEXT_PIPE: AtomicU32 = AtomicU32::new(0);
+
+/// A running control loop with one connected app.
+struct Harness {
+    clock: ManualClock,
+    queue: ControlQueue,
+    calls: Receiver<Call>,
+    desktop: Receiver<DesktopCall>,
+    events: Receiver<ClientEvent>,
+    client: IpcClient,
+    control: Option<JoinHandle<()>>,
+    scratch: Scratch,
+    /// What every fake pipeline reports as its status.
+    status: Arc<Mutex<PipelineStatus>>,
+    /// Whether the last pipeline start got the input log's reader.
+    input_handed: Arc<AtomicBool>,
+    /// Ends the running-programs listing that waits, with this list.
+    programs: Sender<Vec<RunningProgram>>,
+    /// How many running-programs listings started.
+    listings: Arc<AtomicU32>,
+    _server: IpcServer,
+}
+
+impl Harness {
+    /// The loop with a fake pipeline whose first `failing_starts` starts fail.
+    fn start(tag: &str, failing_starts: u32) -> Self {
+        Self::start_with(tag, failing_starts, Vec::new())
+    }
+
+    /// [`Self::start`] with `detected` as the games `games.json` held at start.
+    fn start_with(tag: &str, failing_starts: u32, detected: Vec<DetectedGame>) -> Self {
+        let scratch = Scratch::new(tag);
+        let clock = ManualClock::new(
+            Timestamp::from_hns(10_000_000),
+            WallTime::from_unix_millis(1_794_000_000_000),
+        );
+        let shared_clock: Arc<dyn Clock> = Arc::new(clock.clone());
+        let shared_now = shared_clock.now();
+        let queue = ControlQueue::new();
+        let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
+        let name = format!(r"\\.\pipe\Backspin.test.recorder.{tag}.{}.{n}", std::process::id());
+        let server =
+            IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(&shared_clock))).unwrap();
+        let (calls_tx, calls) = mpsc::channel();
+        let (desktop_tx, desktop) = mpsc::channel();
+        let status = Arc::new(Mutex::new(buffering()));
+        let reported = Arc::clone(&status);
+        let down = Arc::new(AtomicBool::new(false));
+        let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down: Arc::clone(&down) };
+        let mut failures = failing_starts;
+        let input_handed = Arc::new(AtomicBool::new(false));
+        let handed = Arc::clone(&input_handed);
+        let start: StartPipeline = Box::new(move |start: PipelineStart<'_>| {
+            handed.store(start.input.is_some(), Ordering::SeqCst);
+            if failures > 0 {
+                failures -= 1;
+                return Err("no GPU with an AV1 encoder was found".to_owned());
+            }
+            let fake = FakePipeline {
+                calls: calls_tx.clone(),
+                sink: start.sink,
+                status: Arc::clone(&status),
+                down: Arc::clone(&down),
+            };
+            Ok(Box::new(fake) as Box<dyn Pipeline>)
+        });
+        let (programs, listed) = mpsc::channel();
+        let listed = Mutex::new(listed);
+        let listings = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&listings);
+        let control = ControlLoop::new(ControlSetup {
+            paths: scratch.paths(),
+            clock: shared_clock,
+            settings: Settings::default(),
+            detected,
+            queue: queue.clone(),
+            notices: Some(server.notices().clone()),
+            desktop: Box::new(fake_desktop),
+            start,
+            input: Some(InputLog::start(shared_now, TimeSpan::from_secs(120)).1),
+            programs: Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                // A harness that is gone ends the listing with none.
+                listed.lock().unwrap().recv().unwrap_or_default()
+            }),
+        });
+        let control = thread::spawn(move || control.run());
+        let (events_tx, events) = mpsc::channel();
+        let client = IpcClient::connect(&name, move |event| {
+            let _test_gone = events_tx.send(event);
+        })
+        .unwrap();
+        Self {
+            clock,
+            queue,
+            calls,
+            desktop,
+            events,
+            client,
+            control: Some(control),
+            scratch,
+            status: reported,
+            input_handed,
+            programs,
+            listings,
+            _server: server,
+        }
+    }
+
+    /// The next notice that matches, skipping status broadcasts and others in between.
+    fn notice(&self, wanted: impl Fn(&Notice) -> bool) -> Notice {
+        loop {
+            match self.events.recv().unwrap() {
+                ClientEvent::Notice(notice) if wanted(&notice) => return notice,
+                ClientEvent::Notice(_) => {}
+                ClientEvent::Disconnected(reason) => panic!("disconnected: {reason:?}"),
+            }
+        }
+    }
+
+    fn status_notice(&self) -> Notice {
+        self.notice(|n| matches!(n, Notice::Status { .. }))
+    }
+
+    fn send(&self, command: &Command) {
+        self.client.send(command).unwrap();
+    }
+
+    fn push(&self, msg: ControlMsg) {
+        self.queue.push(msg).unwrap();
+    }
+
+    /// The next thing the window thread hears about the recorded input.
+    fn recorded_input(&self) -> Capture {
+        loop {
+            if let DesktopCall::Input(capture) = self.desktop.recv().unwrap() {
+                return capture;
+            }
+        }
+    }
+
+    /// Writes `json` as `settings.json` and asks the recorder to reload it.
+    fn reload(&self, json: &str) {
+        let settings_file = self.scratch.paths().settings_file();
+        std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+        std::fs::write(&settings_file, json).unwrap();
+        self.send(&Command::ReloadSettings);
+    }
+
+    /// A pipeline start: the remembered games first, then the settings.
+    fn started(&self) -> (Vec<DetectedGame>, Box<Settings>) {
+        let Call::Command(PipelineCommand::RememberedGames(games)) = self.calls.recv().unwrap()
+        else {
+            panic!("expected the remembered games first")
+        };
+        let Call::Apply(settings) = self.calls.recv().unwrap() else {
+            panic!("expected the settings after the games")
+        };
+        (games, settings)
+    }
+
+    /// The next list of detected games the pipeline gets.
+    fn remembered(&self) -> Vec<DetectedGame> {
+        match self.calls.recv().unwrap() {
+            Call::Command(PipelineCommand::RememberedGames(games)) => games,
+            other => panic!("expected the remembered games, got {other:?}"),
+        }
+    }
+
+    /// Asks the loop to stop and checks that the pipeline was shut down exactly once, before the
+    /// desktop went (the window thread's session end waits for that, `crate::shell`).
+    fn stop(mut self, how: impl FnOnce(&Self)) {
+        how(&self);
+        assert_eq!(self.calls.recv().unwrap(), Call::Shutdown);
+        self.control.take().unwrap().join().unwrap();
+        assert!(self.calls.try_recv().is_err(), "the pipeline was shut down once");
+        let last = self.desktop.try_iter().last();
+        let in_order = matches!(last, Some(DesktopCall::Gone { pipeline_down: true }));
+        assert!(in_order, "the desktop goes after the pipeline shut down: {last:?}");
+    }
+}
+
+#[test]
+fn an_app_saves_a_clip_queries_the_status_reloads_settings_and_stops_the_recorder() {
+    let _watchdog = Watchdog::new("control loop over the pipe", Duration::from_secs(30));
+    let harness = Harness::start("app", 0);
+    let (games, first) = harness.started();
+    assert_eq!(games, [], "no games.json yet");
+    assert_eq!(*first, Settings::default(), "the start applies the loaded settings once");
+
+    harness.send(&Command::QueryStatus);
+    let expected = Notice::Status {
+        state: buffering().state,
+        stats: buffering().stats,
+        health: Vec::new(),
+        version: VERSION.to_owned(),
+        running: Vec::new(),
+        switched_off: None,
+    };
+    assert_eq!(harness.status_notice(), expected);
+
+    harness.clock.advance(TimeSpan::from_millis(250));
+    let arrived = harness.clock.now();
+    harness.send(&Command::SaveClip { length: None });
+    assert_eq!(
+        harness.calls.recv().unwrap(),
+        Call::Command(PipelineCommand::SaveClip { length: None, at: arrived }),
+        "the clip ends when the command arrived"
+    );
+    let saved = harness.notice(|n| matches!(n, Notice::ClipSaved { .. }));
+    assert_eq!(saved, Notice::ClipSaved { id: ClipId::from_u128(7), video_path: saved_path() });
+
+    let settings_file = harness.scratch.paths().settings_file();
+    std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings_file,
+        br#"{"recording":{"frame_rate":1000},"general":{"start_with_windows":true}}"#,
+    )
+    .unwrap();
+    harness.send(&Command::ReloadSettings);
+    let Call::Apply(applied) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    assert_eq!(applied.recording.frame_rate, 240, "normalised before it is applied");
+    assert!(applied.general.start_with_windows);
+
+    let desktop: Vec<DesktopCall> = harness.desktop.try_iter().collect();
+    let count = |wanted: fn(&DesktopCall) -> bool| desktop.iter().filter(|c| wanted(c)).count();
+    assert_eq!(count(|c| matches!(c, DesktopCall::Sound)), 1, "{desktop:?}");
+    assert_eq!(count(|c| matches!(c, DesktopCall::Autostart(true))), 1, "{desktop:?}");
+    assert_eq!(
+        count(|c| matches!(c, DesktopCall::Efficiency(false))),
+        1,
+        "EcoQoS off: a game runs"
+    );
+    assert_eq!(
+        count(|c| matches!(c, DesktopCall::Hotkeys)),
+        1,
+        "unchanged bindings stay as they are"
+    );
+    assert_eq!(
+        count(|c| matches!(c, DesktopCall::Game(Some(GAME_PID)))),
+        1,
+        "the game hotkeys learn the game's process once"
+    );
+
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// "Test your microphone" reaches the pipeline and its levels reach the app; a settings file
+/// of version 1 with a game's own switches reloads as that game's own rules.
+#[test]
+fn the_microphone_meter_reaches_the_pipeline_its_levels_the_app_and_old_settings_reload() {
+    let _watchdog = Watchdog::new("microphone meter over the pipe", Duration::from_secs(30));
+    let harness = Harness::start("meter", 0);
+    let _first = harness.started();
+    let usb = Some("usb".to_owned());
+    harness.send(&Command::MeterMicrophone { device: usb.clone() });
+    let call = harness.calls.recv().unwrap();
+    assert_eq!(call, Call::Command(PipelineCommand::MeterMicrophone { device: usb }));
+    let level = harness.notice(|n| matches!(n, Notice::MicLevel(_)));
+    assert_eq!(level, Notice::MicLevel(MicLevel::from_peak(0.5)), "to every app");
+
+    let settings_file = harness.scratch.paths().settings_file();
+    std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+    let version_1 = br#"{"version":1,"auto_clips":{"rules":{"kill":{"enabled":true,"pre_roll":100000000,"post_roll":30000000}},"game_events":{"cs2":{"kill":false}}}}"#;
+    std::fs::write(&settings_file, version_1).unwrap();
+    harness.send(&Command::ReloadSettings);
+    let Call::Apply(applied) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    let auto = &applied.auto_clips;
+    let multi_kill = |game: &str| {
+        let game = bsp_games::by_id(&GameId::new(game)).expect("a registered game");
+        let rules = auto.rules_for(&game.game_id(), game.events);
+        rules.target("multi_kill").is_some_and(|target| target.enabled)
+    };
+    assert!(auto.has_own_rules(&GameId::new("cs2")), "CS2's switch became its own rules");
+    assert!(!multi_kill("cs2"), "kills off for CS2");
+    assert!(multi_kill("dota-2"), "two kills and more elsewhere");
+
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+#[test]
+fn a_pipeline_that_did_not_start_keeps_the_recorder_up_and_starts_on_the_next_reload() {
+    let _watchdog = Watchdog::new("pipeline start failure", Duration::from_secs(30));
+    let harness = Harness::start("failed-start", 1);
+
+    harness.send(&Command::QueryStatus);
+    let Notice::Status { state, health, .. } = harness.status_notice() else { unreachable!() };
+    assert_eq!(state, RecorderState::WaitingForGame);
+    assert!(
+        matches!(health.as_slice(), [HealthIssue::EncoderFailed { detail }] if detail.contains("no GPU with an AV1 encoder")),
+        "{health:?}"
+    );
+    let tray = harness.desktop.try_iter().find_map(|c| match c {
+        DesktopCall::Tray(view) => Some(view),
+        _ => None,
+    });
+    assert!(
+        matches!(&tray, Some(view) if view.icon == TrayIcon::Error && view.tooltip.contains("AV1")),
+        "{tray:?}"
+    );
+
+    harness.send(&Command::SaveClip { length: None });
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { what, reason } = failed else { unreachable!() };
+    assert_eq!(what, "Save clip");
+    assert!(reason.contains("did not start"), "{reason}");
+    harness.send(&Command::ListIntegrations);
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { what, reason } = failed else { unreachable!() };
+    assert_eq!(what, Command::ListIntegrations.label(), "no pipeline, no integration status");
+    assert!(reason.contains("did not start"), "{reason}");
+
+    harness.send(&Command::ReloadSettings);
+    let _started = harness.started();
+    harness.send(&Command::QueryStatus);
+    let Notice::Status { state, .. } = harness.status_notice() else { unreachable!() };
+    assert_eq!(state, buffering().state);
+
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+#[test]
+fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_status() {
+    let _watchdog = Watchdog::new("hotkeys and ticks", Duration::from_secs(30));
+    let harness = Harness::start("hotkeys", 0);
+    let _started = harness.started();
+
+    let pressed = harness.clock.now() - TimeSpan::from_millis(3);
+    harness.push(ControlMsg::Action {
+        action: HotkeyAction::SaveShortClip,
+        at: pressed,
+        source: ActionSource::Hotkey,
+    });
+    assert_eq!(
+        harness.calls.recv().unwrap(),
+        Call::Command(PipelineCommand::SaveClip {
+            length: Some(TimeSpan::from_secs(30)),
+            at: pressed
+        })
+    );
+
+    // Make sure the app is registered before the broadcast, so it receives it.
+    harness.send(&Command::QueryStatus);
+    harness.status_notice();
+    harness.push(ControlMsg::HotkeysTaken(vec![HotkeyAction::Bookmark]));
+    let taken =
+        harness.notice(|n| matches!(n, Notice::Status { health, .. } if !health.is_empty()));
+    let Notice::Status { health, .. } = taken else { unreachable!() };
+    assert_eq!(health, [HealthIssue::HotkeyTaken { action: "Bookmark".to_owned() }]);
+
+    // A second later the status goes out on its own while a game runs.
+    harness.clock.advance(TimeSpan::from_secs(1));
+    harness.push(ControlMsg::HotkeysTaken(vec![HotkeyAction::Bookmark]));
+    assert!(matches!(harness.status_notice(), Notice::Status { .. }));
+
+    harness.stop(|h| h.push(ControlMsg::Quit));
+}
+
+/// The settings file with CS2's own short clip length reloads with it (the per-game section
+/// through `bsp_store::settings_file`), and "Save short clip" carries the length of the game that
+/// runs: CS2's own for CS2, the all-games one for a game without its own.
+#[test]
+fn a_short_clip_takes_the_length_of_the_game_that_runs() {
+    let _watchdog = Watchdog::new("short clip per game", Duration::from_secs(30));
+    let harness = Harness::start("short-clip", 0);
+    let _started = harness.started();
+
+    let mut settings = Settings::default();
+    let mut own = settings.clone();
+    own.recording.short_clip_length = TimeSpan::from_secs(12);
+    settings.per_game.set(&GameId::new("cs2"), GameField::ShortClipLength, &own);
+    settings_file::save(&harness.scratch.paths(), &settings).unwrap();
+    harness.send(&Command::ReloadSettings);
+    let Call::Apply(applied) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    assert_eq!(applied.per_game, settings.per_game, "the game's own value came through the file");
+
+    let short_clip = |game: &str| {
+        let state = RecorderState::Buffering { game: GameId::new(game) };
+        *harness.status.lock().unwrap() = PipelineStatus { state, ..buffering() };
+        // The recorder reads the pipeline's status for the query, and with it the game. The
+        // answer that names this game is the one to wait for: an earlier status may still be
+        // on its way, and the action must not overtake the query.
+        harness.send(&Command::QueryStatus);
+        harness.notice(|n| {
+            matches!(n, Notice::Status { state: RecorderState::Buffering { game: named }, .. }
+                if named.as_str() == game)
+        });
+        let at = harness.clock.now();
+        let action = HotkeyAction::SaveShortClip;
+        harness.push(ControlMsg::Action { action, at, source: ActionSource::Hotkey });
+        match harness.calls.recv().unwrap() {
+            Call::Command(PipelineCommand::SaveClip { length, .. }) => length,
+            other => panic!("expected a clip, got {other:?}"),
+        }
+    };
+    assert_eq!(short_clip("cs2"), Some(TimeSpan::from_secs(12)));
+    assert_eq!(short_clip("the-finals"), Some(TimeSpan::from_secs(30)));
+
+    harness.stop(|h| h.push(ControlMsg::Quit));
+}
+
+/// The recorder's part in the add-ons: it asks for the background ones at each
+/// settings reload while one is switched on, with the switches, and never while none is.
+#[test]
+fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
+    let _watchdog = Watchdog::new("add-on start", Duration::from_secs(30));
+    let harness = Harness::start("addon-start", 0);
+    let _started = harness.started();
+    let asked = |harness: &Harness| {
+        let calls = harness.desktop.try_iter().filter_map(|call| match call {
+            DesktopCall::Addons(on) => Some(on),
+            _ => None,
+        });
+        calls.inspect(|on| assert_eq!(on, &[AddonId::cloud_s3()], "the switches")).count()
+    };
+    let reload = |harness: &Harness, enabled: bool| {
+        let mut settings = Settings::default();
+        settings.addons.set_enabled(AddonId::cloud_s3(), enabled);
+        settings_file::save(&harness.scratch.paths(), &settings).unwrap();
+        harness.send(&Command::ReloadSettings);
+        // The pipeline gets the settings after the desktop did.
+        assert!(matches!(harness.calls.recv().unwrap(), Call::Apply(_)));
+    };
+    reload(&harness, false);
+    assert_eq!(asked(&harness), 0, "off at the start and after a reload: never asked for");
+    reload(&harness, true);
+    assert_eq!(asked(&harness), 1, "switched on");
+    reload(&harness, true);
+    assert_eq!(asked(&harness), 1, "still on: asked again, the desktop knows whether one runs");
+    reload(&harness, false);
+    assert_eq!(asked(&harness), 0, "switched off: the add-on ends itself");
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+#[test]
+fn the_integration_status_goes_to_every_app_and_answers_a_list_request() {
+    let _watchdog = Watchdog::new("integration status", Duration::from_secs(30));
+    let harness = Harness::start("integrations", 0);
+    let _started = harness.started();
+    let is_answer = |n: &Notice| matches!(n, Notice::Status { .. } | Notice::Integrations(_));
+
+    // The pipeline sent no list yet: its first one follows as a broadcast, nothing answers now.
+    // The status answer also registers the app before the broadcast below.
+    harness.send(&Command::ListIntegrations);
+    harness.send(&Command::QueryStatus);
+    assert!(matches!(harness.notice(is_answer), Notice::Status { .. }), "no list before it");
+
+    let cs2 = GameIntegration {
+        game: GameId::new("cs2"),
+        auto_clips: true,
+        sources: vec![SourceStatus {
+            source: GameSource::LocalApiPush,
+            state: SourceState::Receiving,
+            last_event: Some(WallTime::from_unix_millis(1_794_000_000_000)),
+        }],
+    };
+    harness.push(ControlMsg::Pipeline(PipelineEvent::IntegrationsChanged(vec![cs2.clone()])));
+    let broadcast = harness.notice(|n| matches!(n, Notice::Integrations(_)));
+    assert_eq!(broadcast, Notice::Integrations(vec![cs2.clone()]), "every app hears the change");
+
+    harness.send(&Command::ListIntegrations);
+    let answer = harness.notice(|n| matches!(n, Notice::Integrations(_)));
+    assert_eq!(answer, Notice::Integrations(vec![cs2]), "the kept list answers a request");
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+fn detected(id: &str, record: bool) -> DetectedGame {
+    DetectedGame {
+        id: GameId::new(id),
+        name: id.to_owned(),
+        found: Discovery::Store(GameStore::Steam),
+        executables: vec![format!("{id}.exe")],
+        first_seen: WallTime::from_unix_millis(1_794_000_000_000),
+        last_seen: WallTime::from_unix_millis(1_794_000_000_000),
+        record,
+        judged: true,
+        misses: 0,
+    }
+}
+
+#[test]
+fn detected_games_reach_the_pipeline_first_and_the_tray_switches_write_games_json() {
+    let _watchdog = Watchdog::new("detected games", Duration::from_secs(30));
+    let harness = Harness::start_with("detected", 0, vec![detected("Hades", true)]);
+    let (games, _) = harness.started();
+    assert_eq!(games, [detected("Hades", true)], "the file's games come before the settings");
+    let file = || bsp_store::games_file::load(&harness.scratch.paths()).games;
+
+    // The pipeline found a new game: the file and every app learn it.
+    harness.send(&Command::QueryStatus);
+    harness.status_notice();
+    let aim = detected("FPSAimTrainer", true);
+    harness.push(ControlMsg::Pipeline(PipelineEvent::GameRemembered(aim.clone())));
+    let notice = harness.notice(|n| matches!(n, Notice::DetectedGames(_)));
+    assert_eq!(notice, Notice::DetectedGames(vec![detected("Hades", true), aim.clone()]));
+    assert_eq!(file(), [detected("Hades", true), aim.clone()]);
+
+    // "Don't record FPSAimTrainer" from the tray while it records: written, sent to the
+    // pipeline, told to the apps.
+    harness.push(ControlMsg::SetGameRecording { game: aim.id.clone(), record: false });
+    let aim_off = DetectedGame { record: false, ..aim.clone() };
+    assert_eq!(harness.remembered(), [detected("Hades", true), aim_off.clone()]);
+    assert_eq!(file(), [detected("Hades", true), aim_off.clone()]);
+    let notice = harness.notice(|n| matches!(n, Notice::DetectedGames(_)));
+    assert_eq!(notice, Notice::DetectedGames(vec![detected("Hades", true), aim_off.clone()]));
+
+    // A sighting the engine sent before it heard of the switch keeps the user's switch.
+    harness.push(ControlMsg::Pipeline(PipelineEvent::GameRemembered(aim.clone())));
+    harness.push(ControlMsg::SetGameRecording { game: GameId::new("Hades"), record: false });
+    assert_eq!(harness.remembered(), [detected("Hades", false), aim_off.clone()]);
+    assert_eq!(file(), [detected("Hades", false), aim_off]);
+    // "Record FPSAimTrainer" from the tray while it runs switched off: on again in the file and
+    // in the running pipeline.
+    harness.push(ControlMsg::SetGameRecording { game: aim.id.clone(), record: true });
+    assert_eq!(harness.remembered(), [detected("Hades", false), aim.clone()]);
+    assert_eq!(file(), [detected("Hades", false), aim]);
+
+    // A switch for a game the recorder does not remember fails to every app; the list answers
+    // on request.
+    harness.push(ControlMsg::SetGameRecording { game: GameId::new("cs2"), record: false });
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { what, reason } = failed else { unreachable!() };
+    assert_eq!(what, "Record a detected game");
+    assert!(reason.contains("not a detected game"), "{reason}");
+    harness.send(&Command::ListDetectedGames);
+    let Notice::DetectedGames(listed) = harness.notice(|n| matches!(n, Notice::DetectedGames(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(listed.iter().map(|g| g.record).collect::<Vec<_>>(), [false, true]);
+
+    // "Record" from the app's quick settings: Hades on again in the file and for every app.
+    harness.send(&Command::SetGameRecording { game: GameId::new("Hades"), record: true });
+    let records = |games: &[DetectedGame]| games.iter().map(|g| g.record).collect::<Vec<_>>();
+    assert_eq!(records(&harness.remembered()), [true, true], "the pipeline records it");
+    let notice = harness.notice(|n| matches!(n, Notice::DetectedGames(_)));
+    let Notice::DetectedGames(listed) = notice else { unreachable!() };
+    assert_eq!(records(&listed), [true, true]);
+    assert_eq!(records(&file()), [true, true]);
+    // A game the recorder does not remember fails to the asking app under the command's name.
+    harness.send(&Command::SetGameRecording { game: GameId::new("cs2"), record: true });
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { what, reason } = failed else { unreachable!() };
+    assert_eq!(what, "Record a game");
+    assert!(reason.contains("not a detected game"), "{reason}");
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+#[test]
+fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ran() {
+    let _watchdog = Watchdog::new("lock and unlock", Duration::from_secs(30));
+    let harness = Harness::start("presence", 0);
+    let _started = harness.started();
+    let cs2 = GameId::new("cs2");
+    let elapsed = TimeSpan::from_secs(5);
+    let recording = RecorderState::Recording { game: cs2.clone(), buffering: true, elapsed };
+    harness.status.lock().unwrap().state = recording;
+    harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+    harness.push(ControlMsg::Presence(PresenceEvent::Lock));
+    assert_eq!(harness.calls.recv().unwrap(), Call::Shutdown, "nothing locked enters the buffer");
+
+    harness.send(&Command::SaveClip { length: None });
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { reason, .. } = failed else { unreachable!() };
+    assert_eq!(reason, "Recording is paused while Windows is locked");
+    harness.send(&Command::QueryStatus);
+    let Notice::Status { state, health, .. } = harness.status_notice() else { unreachable!() };
+    assert_eq!(state, RecorderState::WaitingForGame, "no game shows while locked");
+    assert_eq!(health, [], "a pause is no failure");
+
+    // Back: the pipeline starts, and the recording starts again once its game runs.
+    harness.status.lock().unwrap().state = RecorderState::Buffering { game: cs2 };
+    harness.clock.advance(TimeSpan::from_secs(60));
+    let back = harness.clock.now();
+    harness.push(ControlMsg::Presence(PresenceEvent::Unlock));
+    let _started = harness.started();
+    let resumed = Call::Command(PipelineCommand::ToggleRecording { at: back });
+    assert_eq!(harness.calls.recv().unwrap(), resumed);
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// The window thread hears what the session records of the input, and the pipeline
+/// gets the input log's reader with its start.
+#[test]
+fn the_window_thread_hears_what_the_running_session_records_of_the_input() {
+    let _watchdog = Watchdog::new("recorded input", Duration::from_secs(30));
+    let harness = Harness::start("input", 0);
+    let _started = harness.started();
+    assert!(harness.input_handed.load(Ordering::SeqCst), "the reader goes with the start");
+    let recorded = Capture::of(&RecordingSettings::default());
+    assert_eq!(harness.recorded_input(), recorded, "buffering for cs2 on the default settings");
+
+    // "Record input" off stops the capture at once; an empty capture set records the mouse.
+    harness.reload(r#"{"recording":{"input":false}}"#);
+    assert_eq!(harness.recorded_input(), Capture::OFF);
+    harness.reload(r#"{"recording":{"input_keys":[]}}"#);
+    assert_eq!(harness.recorded_input(), Capture { keys: KeySet::EMPTY, ..recorded });
+    // The game's own switch wins over the all-games one.
+    harness.reload(r#"{"per_game":{"cs2":{"recording":{"input":false}}}}"#);
+    assert_eq!(harness.recorded_input(), Capture::OFF);
+    harness.reload("{}");
+    assert_eq!(harness.recorded_input(), recorded);
+
+    // The replay buffer is off and nothing records: no file could take the input.
+    let cs2 = GameId::new("cs2");
+    harness.status.lock().unwrap().state = RecorderState::Idle { game: cs2.clone() };
+    harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+    assert_eq!(harness.recorded_input(), Capture::OFF);
+    let recording =
+        RecorderState::Recording { game: cs2, buffering: false, elapsed: TimeSpan::ZERO };
+    harness.status.lock().unwrap().state = recording;
+    harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+    assert_eq!(harness.recorded_input(), recorded, "a long recording without the buffer");
+    // The game ended.
+    harness.status.lock().unwrap().state = RecorderState::WaitingForGame;
+    harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
+    assert_eq!(harness.recorded_input(), Capture::OFF);
+    // Each reload applied its settings before the window thread heard of them.
+    assert_eq!(harness.calls.try_iter().count(), 4);
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// The keyboards the `bsp-analog` thread found go to every app when they changed, an
+/// app that asks gets the last list, and both the question and a device change make the thread
+/// look again.
+#[test]
+fn the_apps_hear_of_the_keyboards_with_analog_keys_and_each_question_looks_again() {
+    let _watchdog = Watchdog::new("analog keyboards", Duration::from_secs(30));
+    let harness = Harness::start("analog", 0);
+    let _started = harness.started();
+    let looked = |harness: &Harness| loop {
+        if matches!(harness.desktop.recv().unwrap(), DesktopCall::FindKeyboards) {
+            return;
+        }
+    };
+    let keyboards = |harness: &Harness| {
+        let notice = harness.notice(|n| matches!(n, Notice::AnalogKeyboards(_)));
+        let Notice::AnalogKeyboards(list) = notice else { unreachable!() };
+        list
+    };
+    let keyboard = |state| AnalogKeyboard { name: "Wooting 80HE".to_owned(), state };
+
+    // Before the thread's first list: the question is passed on, and the list answers it.
+    harness.send(&Command::ListAnalogKeyboards);
+    looked(&harness);
+    harness.push(ControlMsg::AnalogKeyboards(Vec::new()));
+    assert_eq!(keyboards(&harness), Vec::new(), "no keyboard with analog keys found");
+
+    // Every state of a keyboard reaches the app as it is.
+    for state in [
+        AnalogState::Ready,
+        AnalogState::Live,
+        AnalogState::Silent,
+        AnalogState::SilentWithoutSynapse,
+        AnalogState::Held,
+        AnalogState::AskedOnly,
+        AnalogState::NotRead,
+    ] {
+        harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(state)]));
+        assert_eq!(keyboards(&harness), [keyboard(state)]);
+    }
+    // The same list again is not sent again; the next question gets the list that is kept.
+    harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(AnalogState::NotRead)]));
+    harness.send(&Command::ListAnalogKeyboards);
+    assert_eq!(keyboards(&harness), [keyboard(AnalogState::NotRead)]);
+    looked(&harness);
+    harness.send(&Command::QueryStatus);
+    let next = harness.notice(|n| matches!(n, Notice::AnalogKeyboards(_) | Notice::Status { .. }));
+    assert!(matches!(next, Notice::Status { .. }), "one answer, no broadcast of the same list");
+    // Windows says a device came or went: the thread looks again.
+    harness.push(ControlMsg::DevicesChanged);
+    looked(&harness);
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// Add a game, "Running now": the listing runs off the control thread, which answers other
+/// commands meanwhile; a second ask joins the running listing, and the asking app gets its list.
+#[test]
+fn running_programs_are_listed_off_the_control_thread_once_per_listing() {
+    let _watchdog = Watchdog::new("running programs", Duration::from_secs(30));
+    let harness = Harness::start("programs", 0);
+    let _started = harness.started();
+    let fortnite = RunningProgram {
+        path: PathBuf::from(r"D:\Games\Fortnite\FortniteClient-Win64-Shipping.exe"),
+        name: "Fortnite".to_owned(),
+    };
+    harness.send(&Command::ListRunningPrograms);
+    harness.send(&Command::ListRunningPrograms);
+    // The control thread answers while the listing still measures.
+    harness.send(&Command::ListDetectedGames);
+    let _answered = harness.notice(|n| matches!(n, Notice::DetectedGames(_)));
+    harness.programs.send(vec![fortnite.clone()]).unwrap();
+    let listed = harness.notice(|n| matches!(n, Notice::RunningPrograms(_)));
+    assert_eq!(listed, Notice::RunningPrograms(vec![fortnite]));
+    assert_eq!(harness.listings.load(Ordering::SeqCst), 1, "one listing for both asks");
+    // The next ask measures again; one answer for it.
+    harness.send(&Command::ListRunningPrograms);
+    harness.programs.send(Vec::new()).unwrap();
+    let listed = harness.notice(|n| matches!(n, Notice::RunningPrograms(_)));
+    assert_eq!(listed, Notice::RunningPrograms(Vec::new()));
+    assert_eq!(harness.listings.load(Ordering::SeqCst), 2);
+    harness.send(&Command::QueryStatus);
+    let next = harness.notice(|n| matches!(n, Notice::RunningPrograms(_) | Notice::Status { .. }));
+    assert!(matches!(next, Notice::Status { .. }), "one answer per listing");
+    harness.stop(|h| h.send(&Command::Shutdown));
+}

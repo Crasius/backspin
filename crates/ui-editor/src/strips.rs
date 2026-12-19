@@ -1,0 +1,449 @@
+//! The pages' filmstrips: [`tokens::FILMSTRIP_FRAMES`] keyframes of each clip from
+//! `ui_player::stills::filmstrip`, one texture per cell, through two tiers (US-07: hot in memory,
+//! cold on disk). The cells are decoded at the preview popup's height ([`tokens::PREVIEW`] in
+//! pixels, [`pixel_height`]), so the popup over the strip shows the cell under the pointer at its
+//! own size and needs no decode of its own; the 86 px strip crops and scales them down (the strip
+//! and the popup come from the strip worker).
+//!
+//! | Tier | Holds | Revisit | Miss costs | Budget | Goes when |
+//! |---|---|---|---|---|---|
+//! | hot ([`TextureMemory`] under "timeline strips") | the cell textures of the open clip and its neighbours | every frame a page shows | a cold read, or a keyframe decode per cell | [`HOT_BUDGET`] | the clip and its neighbours move on ([`Strips::keep_only`]); unseen for `UNSEEN_TEXTURE_SECONDS`; the stage closes |
+//! | cold (the app's `ColdTier`) | the strip's RGBA cells, raw | on reopening a clip, after a restart | the decode | the tier's shared budget | the tier's least recently used rule |
+//!
+//! - **Key (US-09).** The clip's id, its file size and modified time, the cell count and the
+//!   pixel height: a rename keeps the strip, a rewritten file or another zoom of the app makes a
+//!   new one, a change to another clip touches nothing.
+//! - **A clip only on a copy** has no file to decode. Its strip is the kept one
+//!   (`bsp_store::library::strip`): the add-on that took the video off this PC wrote it before,
+//!   so the job reads one small JPEG and nothing from the network. A clip that left before
+//!   strips were kept gets its strip from the copy's keyframes ([`StripMaker`], only for the
+//!   open clip, never for a neighbour), and that strip is kept, so the copy is read for it
+//!   once. Kept strips are [`strip::KEPT_HEIGHT`] pixels high whatever the app's zoom.
+//! - **Jobs.** One job per strip on the app's background workers (below normal priority): the open
+//!   clip first, then its neighbours (US-02), so the visible strip never waits behind one off
+//!   screen. A job reads the cold tier, else decodes and writes it there. The strip never gates the
+//!   first frame: the cells show the field's ground until they arrive.
+//! - **Memory (UM-04).** The decoded pixels move into the textures; nothing else keeps them.
+//! - **The ambient fill.** Each cell is also shrunk to the full-screen player's ambient picture
+//!   (`crate::logic::ambient`) as it arrives, so that fill never decodes and changes only when
+//!   the cell under the playhead does. The pictures are part of their strip: 16 of 32 by 18 pixels
+//!   are 37 KB a strip, counted in the hot tier's budget, and they go when the strip goes. They
+//!   are made with every strip, also outside full screen: the cells' pixels are gone after the
+//!   upload (UM-04), so a picture made later would need a decode or a cold read.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use bsp_media::RgbaImage;
+use bsp_model::ids::ClipId;
+use bsp_store::library::{ClipEntry, strip};
+use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use ui_base::runtime::{ColdTier, Holder, Spawner, TextureMemory};
+use ui_theme::theme::tokens;
+
+use crate::logic::ambient;
+use crate::stage::jobs::Done;
+
+static HOLDER: Holder = Holder::new("timeline strips");
+
+/// Memory for strip textures: the open clip and its two neighbours at up to 1.5 pixels per point
+/// (16 cells of 384 by 216 are 5.3 MB a strip; our own number).
+pub const HOT_BUDGET: usize = 24 * 1024 * 1024;
+/// The cold tier's key prefix and the payload layout's version.
+const COLD_PREFIX: &str = "strip/v1";
+
+/// Makes the cells of a clip that is only on a copy from the copy: so many cells, so many
+/// pixels high. It reads the network, so it runs on a strip job (module doc).
+pub type StripMaker = Arc<dyn Fn(usize, u32) -> Result<Vec<RgbaImage>, String> + Send + Sync>;
+
+/// Where a strip job reads and writes besides the clip's video.
+#[derive(Clone, Default)]
+pub struct Stores {
+    /// The app's disk tier; `None` keeps strips in memory only.
+    pub cold: Option<Arc<ColdTier>>,
+    /// The folder of the kept strips (module doc, A clip only on a copy).
+    pub kept: Option<PathBuf>,
+}
+
+/// What a strip is made from (module doc, Key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StripKey {
+    pub id: ClipId,
+    pub bytes: u64,
+    pub modified: i64,
+    pub cells: u16,
+    pub height: u16,
+}
+
+impl StripKey {
+    /// The strip of `entry` with cells `height` pixels high.
+    pub fn of(entry: &ClipEntry, height: u16) -> Self {
+        Self {
+            id: entry.id,
+            bytes: entry.size.as_bytes(),
+            modified: entry.modified.as_unix_millis(),
+            cells: u16::try_from(tokens::FILMSTRIP_FRAMES).unwrap_or(u16::MAX),
+            height,
+        }
+    }
+
+    /// The strip's entry in the cold tier.
+    pub fn cold_key(&self) -> String {
+        let Self { id, bytes, modified, cells, height } = self;
+        format!("{COLD_PREFIX}/{id}/{bytes}/{modified}/{cells}x{height}")
+    }
+}
+
+/// A strip's cells side by side in one picture.
+#[derive(Debug)]
+pub struct StripImage {
+    pub cell_width: usize,
+    pub height: usize,
+    pub cells: usize,
+    /// RGBA rows, `cell_width * cells` pixels wide.
+    pub pixels: Vec<u8>,
+}
+
+impl StripImage {
+    /// The cells of the film strip joined; `None` when they differ in size.
+    pub fn join(cells: &[RgbaImage]) -> Option<Self> {
+        let first = cells.first()?;
+        let pixels: Vec<&[u8]> = cells.iter().map(|cell| cell.pixels.as_slice()).collect();
+        Self::of_kept(strip::Strip::join(first.width, first.height, &pixels)?)
+    }
+
+    /// A kept strip's picture as a strip's.
+    fn of_kept(kept: strip::Strip) -> Option<Self> {
+        let strip::Strip { cell_width, height, cells, pixels } = kept;
+        let size = |value: u32| usize::try_from(value).ok();
+        Some(Self {
+            cell_width: size(cell_width)?,
+            height: size(height)?,
+            cells: size(cells)?,
+            pixels,
+        })
+    }
+
+    /// The strip as the picture that is kept.
+    fn into_kept(self) -> Option<strip::Strip> {
+        let size = |value: usize| u32::try_from(value).ok();
+        let (cell_width, height, cells) =
+            (size(self.cell_width)?, size(self.height)?, size(self.cells)?);
+        Some(strip::Strip { cell_width, height, cells, pixels: self.pixels })
+    }
+
+    /// The cold tier's payload: the three sizes, then the pixels.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(12 + self.pixels.len());
+        for value in [self.cell_width, self.height, self.cells] {
+            bytes.extend_from_slice(&u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
+        }
+        bytes.extend_from_slice(&self.pixels);
+        bytes
+    }
+
+    /// A cold entry read back; `None` for a payload that does not add up.
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let word = |at: usize| -> Option<usize> {
+            let raw: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+            usize::try_from(u32::from_le_bytes(raw)).ok()
+        };
+        let (cell_width, height, cells) = (word(0)?, word(4)?, word(8)?);
+        let pixels = bytes.get(12..)?.to_vec();
+        let expected = cell_width.checked_mul(height)?.checked_mul(cells)?.checked_mul(4)?;
+        (expected == pixels.len() && expected > 0).then_some(Self {
+            cell_width,
+            height,
+            cells,
+            pixels,
+        })
+    }
+}
+
+/// A strip on the GPU: one texture per cell.
+pub struct Strip {
+    /// Held so the cells stay on the GPU while the strip is.
+    textures: Vec<TextureHandle>,
+    /// The cells' ids, for the filmstrip painter and the popup.
+    pub cells: Vec<Option<TextureId>>,
+    /// One cell's width over its height.
+    pub aspect: f32,
+    /// Each cell shrunk for the full-screen player's ambient fill (`crate::logic::ambient`).
+    ambient: Vec<TextureHandle>,
+}
+
+impl Strip {
+    /// The cell of the strip at `fraction` of the clip.
+    pub fn cell_at(&self, fraction: f32) -> Option<TextureId> {
+        self.cells.get(cell_index(fraction, self.cells.len())).copied().flatten()
+    }
+
+    /// The ambient fill's picture of the cell at `fraction` of the clip: it changes only when
+    /// that cell does.
+    pub fn ambient_at(&self, fraction: f32) -> Option<TextureId> {
+        self.ambient.get(cell_index(fraction, self.ambient.len())).map(TextureHandle::id)
+    }
+}
+
+/// The cell of `count` at `fraction` of the clip.
+fn cell_index(fraction: f32, count: usize) -> usize {
+    #[expect(clippy::cast_precision_loss, reason = "a strip has 16 cells")]
+    let at = (fraction.clamp(0.0, 1.0) * count as f32).floor();
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped above")]
+    let index = (at as usize).min(count.saturating_sub(1));
+    index
+}
+
+/// The cells' pixel height at `pixels_per_point`: the popup's height in pixels (module doc).
+pub fn pixel_height(pixels_per_point: f32) -> u16 {
+    let pixels = (tokens::PREVIEW.y * pixels_per_point).round().clamp(1.0, f32::from(u16::MAX));
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped above")]
+    let height = pixels as u16;
+    height
+}
+
+/// The strips the editor holds and loads (module doc).
+pub struct Strips {
+    memory: TextureMemory<StripKey>,
+    held: HashMap<StripKey, Strip>,
+    loading: HashSet<StripKey>,
+    failed: HashSet<StripKey>,
+}
+
+impl Default for Strips {
+    fn default() -> Self {
+        Self {
+            memory: TextureMemory::new(&HOLDER, HOT_BUDGET),
+            held: HashMap::new(),
+            loading: HashSet::new(),
+            failed: HashSet::new(),
+        }
+    }
+}
+
+impl Strips {
+    /// Starts the job for `key` of the clip whose video is, or was, at `video`, unless it is
+    /// held, loading or failed. `here` says whether the video is on this PC: of a clip only on
+    /// a copy the path is never opened.
+    pub fn want(
+        &mut self,
+        key: StripKey,
+        video: &Path,
+        jobs: (&Spawner, &Sender<Done>),
+        (stores, here, maker): (&Stores, bool, Option<StripMaker>),
+    ) {
+        if self.held.contains_key(&key) || self.loading.contains(&key) || self.failed.contains(&key)
+        {
+            return;
+        }
+        self.loading.insert(key);
+        let (spawner, done) = jobs;
+        let (done, stores, path) = (done.clone(), stores.clone(), video.to_path_buf());
+        spawner.spawn(move || {
+            let result = load(key, here.then_some(path.as_path()), &stores, maker.as_ref());
+            // The editor is gone when nobody listens; the strip is not needed then.
+            let _editor_gone = done.send(Done::Strip { key, result });
+        });
+    }
+
+    /// Takes a finished job's strip and uploads it.
+    pub fn arrived(
+        &mut self,
+        ctx: &Context,
+        key: StripKey,
+        result: Result<StripImage, String>,
+        (pass, now): (u64, f64),
+    ) {
+        if !self.loading.remove(&key) {
+            return;
+        }
+        let image = match result {
+            Ok(image) => image,
+            Err(reason) => {
+                tracing::info!(%reason, "editor: no timeline strip");
+                self.failed.insert(key);
+                return;
+            }
+        };
+        // The cells and their ambient pictures, in pixels.
+        let [small_width, small_height] = ambient::SIZE;
+        let pixels = image.cells * (image.cell_width * image.height + small_width * small_height);
+        let size = [pixels, 1];
+        let row = image.cell_width * 4;
+        let mut ambient = Vec::with_capacity(image.cells);
+        let textures: Vec<TextureHandle> = (0..image.cells)
+            .map(|cell| {
+                let mut pixels = Vec::with_capacity(row * image.height);
+                for line in image.pixels.chunks_exact(row * image.cells) {
+                    pixels.extend_from_slice(&line[cell * row..(cell + 1) * row]);
+                }
+                let small = ambient::shrink(&pixels, image.cell_width, image.height);
+                let small = ColorImage::from_rgba_unmultiplied(ambient::SIZE, &small);
+                let name = format!("strip {} ambient {cell}", key.id);
+                ambient.push(ctx.load_texture(name, small, TextureOptions::LINEAR));
+                let color =
+                    ColorImage::from_rgba_unmultiplied([image.cell_width, image.height], &pixels);
+                let name = format!("strip {} cell {cell}", key.id);
+                ctx.load_texture(name, color, TextureOptions::LINEAR)
+            })
+            .collect();
+        let cells = textures.iter().map(|texture| Some(texture.id())).collect();
+        #[expect(clippy::cast_precision_loss, reason = "cell sizes are far below 2^24")]
+        let aspect = image.cell_width as f32 / image.height as f32;
+        self.memory.add(key, size, pass, now);
+        self.held.insert(key, Strip { textures, cells, aspect, ambient });
+    }
+
+    /// The strip of `key` once it is on the GPU, marked as drawn.
+    pub fn drawn(&mut self, key: &StripKey, (pass, now): (u64, f64)) -> Option<&Strip> {
+        self.memory.drawn(key, pass, now);
+        self.held.get(key)
+    }
+
+    pub fn is_loading(&self, key: &StripKey) -> bool {
+        self.loading.contains(key)
+    }
+
+    /// Lets go of every strip but those of `keys` (the open clip and its neighbours, US-02),
+    /// and of those nobody drew for a while.
+    pub fn keep_only(&mut self, keys: &[StripKey], (pass, now): (u64, f64)) {
+        let gone: Vec<StripKey> =
+            self.held.keys().filter(|key| !keys.contains(key)).copied().collect();
+        for key in gone {
+            self.memory.remove(&key);
+            self.held.remove(&key);
+        }
+        for key in self.memory.sweep(pass, now) {
+            self.held.remove(&key);
+        }
+    }
+
+    /// Lets go of everything (the editor closed, UM-02); a job still running finds its strip
+    /// unwanted.
+    pub fn clear(&mut self) {
+        for key in self.held.keys() {
+            self.memory.remove(key);
+        }
+        self.held.clear();
+        self.loading.clear();
+        self.failed.clear();
+    }
+
+    /// Strips held, for the memory walkthroughs.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Cell textures held, for the memory walkthroughs.
+    pub fn held_cells(&self) -> usize {
+        self.held.values().map(|strip| strip.textures.len()).sum()
+    }
+}
+
+/// The strip from the cold tier, else decoded (and written there); of a clip whose video is not
+/// on this PC, [`away`].
+fn load(
+    key: StripKey,
+    video: Option<&Path>,
+    stores: &Stores,
+    maker: Option<&StripMaker>,
+) -> Result<StripImage, String> {
+    let cold_key = key.cold_key();
+    let cold = stores.cold.as_deref();
+    if let Some(image) =
+        cold.and_then(|tier| tier.read(&cold_key)).and_then(|bytes| StripImage::decode(&bytes))
+    {
+        return Ok(image);
+    }
+    let Some(path) = video else {
+        return away(key, stores.kept.as_deref(), maker);
+    };
+    let cells = ui_player::stills::filmstrip(path, usize::from(key.cells), u32::from(key.height))
+        .map_err(|error| error.to_string())?;
+    let image =
+        StripImage::join(&cells).ok_or_else(|| "the strip's cells differ in size".to_owned())?;
+    if let Some(tier) = cold {
+        tier.write(cold_key, image.encode());
+    }
+    Ok(image)
+}
+
+/// The strip of a clip whose video is not on this PC: the kept one, else made from the copy and
+/// kept (module doc, A clip only on a copy).
+fn away(
+    key: StripKey,
+    kept: Option<&Path>,
+    maker: Option<&StripMaker>,
+) -> Result<StripImage, String> {
+    let read = kept.and_then(|dir| strip::read(dir, key.id, key.bytes, u32::from(key.cells)));
+    if let Some(image) = read.and_then(StripImage::of_kept) {
+        return Ok(image);
+    }
+    let maker = maker.ok_or("the clip's video is not on this PC and no strip was kept")?;
+    let cells = maker(usize::from(key.cells), strip::KEPT_HEIGHT)?;
+    let unequal = || "the strip's cells differ in size".to_owned();
+    let made = StripImage::join(&cells).and_then(StripImage::into_kept).ok_or_else(unequal)?;
+    if let Some(dir) = kept
+        && let Err(error) = strip::write(dir, key.id, key.bytes, &made)
+    {
+        tracing::info!(%error, "editor: the strip made from the copy is not kept");
+    }
+    StripImage::of_kept(made).ok_or_else(unequal)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use bsp_model::ids::ClipId;
+
+    use super::*;
+
+    fn cell(value: u8) -> RgbaImage {
+        RgbaImage { width: 2, height: 2, pixels: vec![value; 16] }
+    }
+
+    #[test]
+    fn cells_join_row_by_row_and_survive_the_cold_tier() {
+        let image = StripImage::join(&[cell(1), cell(2)]).expect("joins");
+        assert_eq!((image.cell_width, image.height, image.cells), (2, 2, 2));
+        // Row 0: two pixels of cell 1, then two of cell 2.
+        assert_eq!(&image.pixels[..16], [[1; 8], [2; 8]].concat().as_slice());
+        let back = StripImage::decode(&image.encode()).expect("decodes");
+        assert_eq!((back.cell_width, back.cells, &back.pixels), (2, 2, &image.pixels));
+        assert!(StripImage::decode(&image.encode()[..20]).is_none(), "a cut payload is a miss");
+        let odd = RgbaImage { width: 3, height: 2, pixels: vec![0; 24] };
+        assert!(StripImage::join(&[cell(1), odd]).is_none());
+    }
+
+    #[test]
+    fn a_clip_only_on_a_copy_gets_its_kept_strip_and_reads_the_copy_for_it_once() {
+        let dir = std::env::temp_dir().join(format!("bsp-kept-strip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("the test's own folder");
+        let key =
+            StripKey { id: ClipId::from_u128(41), bytes: 9000, modified: 0, cells: 2, height: 99 };
+        let stores = Stores { cold: None, kept: Some(dir.clone()) };
+        let none = load(key, None, &stores, None);
+        assert!(none.is_err(), "no kept strip and nothing to make one from");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        let maker: StripMaker = Arc::new(move |cells, height| {
+            count.fetch_add(1, Ordering::Relaxed);
+            assert_eq!((cells, height), (2, strip::KEPT_HEIGHT), "made as it is kept");
+            let grey = |value: u8| RgbaImage { width: 16, height: 8, pixels: vec![value; 512] };
+            Ok(vec![grey(30), grey(200)])
+        });
+        let made = load(key, None, &stores, Some(&maker)).expect("made from the copy");
+        assert_eq!((made.cell_width, made.height, made.cells), (16, 8, 2));
+        // The second open reads the kept strip: no maker is needed, and none is asked.
+        let kept = load(key, None, &stores, None).expect("the kept strip");
+        assert_eq!((kept.cell_width, kept.height, kept.cells), (16, 8, 2));
+        assert!(kept.pixels[0] < 70 && kept.pixels[16 * 4] > 160, "dark, then light");
+        let again = load(key, None, &stores, Some(&maker)).expect("the kept strip");
+        assert_eq!(again.cells, 2);
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "the copy was read once");
+        std::fs::remove_dir_all(&dir).expect("the test's own folder goes");
+    }
+}

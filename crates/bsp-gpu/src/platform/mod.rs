@@ -1,0 +1,22 @@
+//! Every D3D11, DXGI, D3DKMT and compiler call of the crate (RS-DONT-03). The shared modules above
+//! hold the policy and the pure math; these modules turn it into calls. COM objects live in owning
+//! wrappers (the `windows` interface types release on drop) and no raw pointer leaves here.
+
+pub(crate) mod compute;
+pub(crate) mod device;
+pub(crate) mod masks;
+pub(crate) mod priority;
+pub(crate) mod texture;
+pub(crate) mod timer;
+
+pub use device::{
+    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, list_adapters,
+};
+pub use priority::{GpuClass, gpu_class};
+pub use texture::{CaptureTexture, OutputFormat, OutputTexture};
+
+/// The byte size of a D3D struct or buffer element as the `u32` the API takes.
+#[expect(clippy::cast_possible_truncation, reason = "D3D structs and elements are a few bytes")]
+const fn byte_size_of<T>() -> u32 {
+    size_of::<T>() as u32
+}

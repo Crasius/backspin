@@ -1,0 +1,72 @@
+[package]
+name = "bsp-capture"
+description = "Windows.Graphics.Capture sessions, frame pacing and game window discovery."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-model.workspace = true
+thiserror.workspace = true
+windows-core.workspace = true
+# Only the modules the capture path and the game watcher call (rule anticheat, AC-01 to AC-03):
+# WGC with its Direct3D interop, the borderless access request, the window and monitor lookups,
+# the image name from the kernel's process table (Wdk SystemInformation, with the DOS device names
+# of FileSystem) and the limited process query with the process-list fallback for its name, and
+# the shell's notification state for the exclusive-fullscreen signal; for the game evidence the
+# PerfLib V2 counters (Performance), the probe's own WARP device (Direct3D for its driver type),
+# the read-only registry read of Windows' game list, the session's idle time with its tick count,
+# XInput's packet numbers and the raw game controllers' readings of Windows.Gaming.Input; for the
+# capture's colour mode the DXGI output's colour space (Dxgi_Common) and the display
+# configuration's SDR white level (Devices_Display); for the event when that colour changes the
+# display information of a monitor (Graphics_Display) on a dispatcher queue's thread (System),
+# with windows-core for the interop interface the windows crate has no binding of.
+windows = { workspace = true, features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Gaming_Input",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Display",
+    "Security_Authorization_AppCapabilityAccess",
+    "System",
+    "Wdk_System_SystemInformation",
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The app's catalog of games, which the tests choose windows against.
+bsp-games.workspace = true
+bsp-testkit.workspace = true
+# The working set the counter read's cost test prints (src/platform/gpu_tests.rs); the
+# walkthrough's own window and swap chain (src/platform/walkthrough_tests.rs).
+windows = { workspace = true, features = [
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
+] }

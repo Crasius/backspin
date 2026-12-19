@@ -1,0 +1,41 @@
+/target/
+**/*.rs.bk
+/dist/
+
+# Machine-local cargo settings (an sccache wrapper, for example), never committed
+/.cargo/config.toml
+
+# Scratch (screenshots, logs, briefs, commit messages); never committed
+/tmp/
+
+# Recordings and clips; only small media fixtures of a crate's tests are tracked
+*.mp4
+*.mkv
+*.mov
+*.webm
+!crates/*/tests/fixtures/**
+
+# Claude Code: harness worktrees and personal settings
+/.claude/worktrees/
+/.claude/settings.local.json
+
+# Secrets (never committed)
+.env
+.env.*
+!.env.example
+*.key
+*.pfx
+*.p12
+.secrets/
+*-key.txt
+credentials*.json
+token.json
+*-token.json
+*_token.json
+# Scratch, runtime data and local build output (never committed)
+tmp/
+runtime/
+.build/
+# Example files hold no secrets and are committed (credentials.example.json, app.key.example)
+!*.example
+!*.example.*

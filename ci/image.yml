@@ -1,0 +1,40 @@
+# What the CI image is made from beyond the sources (ci/image.sh; docs/release.md, CI image): its
+# base image, the target its toolchain adds, the paths and variables its builds run with. The
+# image jobs and every job that runs in the image include this file, so cargo finds the image's
+# builds fresh. Only an edit of what the image is made from belongs here: a change to this file
+# or another of .image-inputs builds the image cold (.gitlab-ci.yml, ci-image).
+
+variables:
+  # The base of the CI image, by digest; the tag only documents the version (ci/image.sh).
+  XWIN_IMAGE: ghcr.io/rust-cross/cargo-xwin:0.23.1@sha256:9856b895265d4966f212228ba64802cf89337e2a2a537aa2533c1b8784cbc81b
+  # The one target Backspin ships (docs/release.md, Platforms).
+  WINDOWS_TARGET: x86_64-pc-windows-msvc
+
+# The files the image is made from: this file, the image's build, its tools, the dating of the
+# clone its builds rely on, and the toolchain. A merge request that changes one of them builds an
+# image of its own from the base, and main builds `latest` from the base (ci-image). Any other
+# change, a dependency, a manifest, a profile, a pass's flags or the rest of the pipeline's
+# config, is the incremental update's job: cargo builds again what it changed (ci-image-update).
+.image-inputs:
+  - ci/image.yml
+  - ci/image.sh
+  - ci/install-build-deps.sh
+  - ci/restore-mtimes.sh
+  - rust-toolchain.toml
+
+# The paths and variables of the CI image's builds (ci/image.sh). The image job and the jobs that
+# run in the image share them, so cargo finds the image's builds fresh.
+.rust-env:
+  timeout: 1h
+  variables:
+    CARGO_TARGET_DIR: /opt/target
+    XWIN_CACHE_DIR: /opt/xwin
+    BUILD_DEPS: /opt/build-deps
+    # Keeps the build folder inside the runner's disk limit (docs/release.md, Runner).
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+    CARGO_PROFILE_TEST_DEBUG: "0"
+  before_script:
+    - export PATH="$BUILD_DEPS/usr/bin:$PATH"
+  after_script:
+    - du -sh "$CARGO_TARGET_DIR" 2>/dev/null || true

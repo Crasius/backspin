@@ -1,0 +1,48 @@
+{
+  "version": 5,
+  "id": "0190f3c2a1b04c5e9d7a6b5c4d3e2f15",
+  "game": "cs2",
+  "game_name": "Counter-Strike 2",
+  "kind": "auto",
+  "created": 1794000615250,
+  "duration": 300000000,
+  "video": {
+    "codec": "av1",
+    "width": 2560,
+    "height": 1440,
+    "frame_rate": { "num": 144, "den": 1 },
+    "bitrate": 100000000,
+    "hdr": false
+  },
+  "audio": [{ "kind": "game", "sample_rate": 48000, "channels": 2 }],
+  "markers": [
+    { "kind": "kill", "headshot": true, "at": 120000000, "source": "game_api", "confidence": 100 },
+    { "kind": "one_tap", "at": 120000000, "source": "game_api", "confidence": 100 },
+    { "kind": "kill", "headshot": false, "at": 140000000, "source": "game_api", "confidence": 100 },
+    { "kind": "multi_kill", "count": 2, "at": 140000000, "source": "game_api", "confidence": 100 },
+    { "kind": "round_win", "at": 200000000, "source": "game_api", "confidence": 100 }
+  ],
+  "title": null,
+  "favourite": false,
+  "trim": null,
+  "labels": [
+    { "verdict": "missed", "at": 90000000, "kind": "kill", "headshot": true },
+    { "verdict": "kept" }
+  ],
+  "source_clip": null,
+  "tags": ["mirage"],
+  "facets": [{ "kind": "map", "value": "de_mirage" }],
+  "copies": [
+    {
+      "addon": "cloud-s3",
+      "label": "Cloud storage",
+      "target": "r2-main",
+      "size": 187654321,
+      "file_modified": 1794000700000,
+      "recorded": 1794086400000,
+      "stands_for_video": true,
+      "plays": true,
+      "detail": { "object": "backspin/cs2/a.mp4", "etag": "\"abc\"", "verified": true }
+    }
+  ]
+}

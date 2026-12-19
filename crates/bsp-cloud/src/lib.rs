@@ -1,0 +1,72 @@
+//! The cloud module (`docs/architecture.md`, Cloud): clips go to a storage target the user
+//! configured and come back from it. Only the add-ons link it (the direction table, repo-lint
+//! RL005). Since add-ons it is the add-on `cloud-s3`'s: its settings, its reading of a sidecar's
+//! copy and its files are its own.
+//!
+//! - [`http`]: the one client setup every target and add-on shares: no redirect, no proxy,
+//!   `https` unless loopback, our own timeouts and failure words.
+//! - [`settings`]: the add-on's settings ([`CloudSettings`]) and a target's id ([`TargetId`]).
+//! - [`copy`]: a clip's copy on a target, the typed view of a sidecar's generic copy.
+//! - [`files`]: the add-on's data folder: its settings file, the journals and the cache.
+//! - [`target`]: the contract a target fulfils ([`Target`]) and [`target::s3`], the S3 target
+//!   for any S3-compatible service. The transfers, the journal and the checks know only the
+//!   contract.
+//! - [`transfer`]: the upload of one file and of one clip (video, picture, sidecar), safe
+//!   against a crash through the [`journal`]; the download of a clip back to this PC; the retry
+//!   rule; the sweep of unfinished uploads no journal names; taking a video off this PC.
+//! - [`journal`]: the state of a running upload on disk, one file per clip.
+//! - [`pace`]: the rate limit, a token bucket around a `Read`.
+//! - [`verify`]: what was sent against what the target holds: size, `ETag`, CRC64NVME.
+//! - [`wait`]: how a transfer waits and learns that it must stop.
+//! - [`secret`]: a target's keys in memory; `platform` keeps them in Windows' Credential
+//!   Manager ([`KeyStore`]).
+//! - [`plan`]: which clips are due, pure, from the library, the settings and the wall time.
+//! - [`gate`]: whether an upload may run now, pure, with each reason to wait in words; the
+//!   facts about the line and the connection come from Windows ([`LineCounters`],
+//!   [`connection`]).
+//! - [`measure`]: the line measures itself: this PC's other traffic, the upload and download
+//!   rates, and the limits that start from them.
+//! - [`source`]: a clip only in the cloud as a byte source for the player: ranged reads in
+//!   blocks with a read-ahead, the block cache on the disk, a recording's layout object.
+//!
+//! # What may connect
+//! A request goes only to the endpoint of the target it was built for, over `https`; plain
+//! `http` only to a loopback address, which is the test server (rule `desktop`, Network). No
+//! redirect is followed and no proxy is used, so no other host is ever dialled.
+//!
+//! # Secrets
+//! Keys live in [`secret::Secret`], which has no `Debug` and clears itself on drop. No error
+//! text, log line or `Debug` output of this crate holds a key, a signature or a signed URL: the
+//! S3 target builds every message from its own words and the target's error code, and scrubs
+//! the keys out of what a server echoed (`target::s3`, module doc).
+//!
+//! # Nothing deletes in a bucket by itself
+//! [`Target::delete`] exists for the user's own delete in the app. No transfer calls it; the
+//! connection test removes only its own probe object.
+
+pub mod copy;
+pub mod files;
+pub mod gate;
+pub mod http;
+pub mod journal;
+pub mod measure;
+pub mod pace;
+pub mod plan;
+mod platform;
+pub mod secret;
+pub mod settings;
+pub mod source;
+pub mod target;
+pub mod transfer;
+pub mod verify;
+pub mod wait;
+
+pub use copy::CloudCopy;
+pub use platform::KeyStore;
+pub use platform::{LineCounters, connection};
+pub use settings::{CloudSettings, TargetId};
+pub use target::{Target, TargetError};
+
+// The streaming tests share the harness of `tests/server/`, which names this crate from outside.
+#[cfg(test)]
+extern crate self as bsp_cloud;

@@ -1,0 +1,69 @@
+size AMFContextVtbl 440
+offset AMFContextVtbl Release 8
+offset AMFContextVtbl Terminate 104
+offset AMFContextVtbl InitDX11 144
+offset AMFContextVtbl AllocBuffer 344
+size AMFComponentVtbl 224
+offset AMFComponentVtbl Release 8
+offset AMFComponentVtbl SetProperty 24
+offset AMFComponentVtbl Init 136
+offset AMFComponentVtbl Terminate 152
+offset AMFComponentVtbl Drain 160
+offset AMFComponentVtbl Flush 168
+offset AMFComponentVtbl SubmitInput 176
+offset AMFComponentVtbl QueryOutput 184
+offset AMFComponentVtbl GetCaps 208
+size AMFCapsVtbl 128
+offset AMFCapsVtbl Release 8
+offset AMFCapsVtbl GetAccelerationType 104
+offset AMFCapsVtbl GetInputCaps 112
+offset AMFCapsVtbl GetOutputCaps 120
+size AMFIOCapsVtbl 88
+offset AMFIOCapsVtbl Release 8
+offset AMFIOCapsVtbl GetWidthRange 24
+offset AMFIOCapsVtbl GetHeightRange 32
+offset AMFIOCapsVtbl GetNumOfFormats 48
+offset AMFIOCapsVtbl GetFormatAt 56
+size AMFDataVtbl 184
+offset AMFDataVtbl Release 8
+offset AMFDataVtbl QueryInterface 16
+size AMFBufferVtbl 224
+offset AMFBufferVtbl Release 8
+offset AMFBufferVtbl SetPts 152
+offset AMFBufferVtbl GetSize 192
+offset AMFBufferVtbl GetNative 200
+size AMFSurfaceVtbl 264
+offset AMFSurfaceVtbl Release 8
+offset AMFSurfaceVtbl GetMemoryType 104
+offset AMFSurfaceVtbl Convert 120
+offset AMFSurfaceVtbl GetPts 160
+offset AMFSurfaceVtbl GetFormat 184
+offset AMFSurfaceVtbl GetPlanesCount 192
+offset AMFSurfaceVtbl GetPlaneAt 200
+size AMFPlaneVtbl 104
+offset AMFPlaneVtbl GetNative 32
+offset AMFPlaneVtbl GetPixelSizeInBytes 40
+offset AMFPlaneVtbl GetOffsetX 48
+offset AMFPlaneVtbl GetOffsetY 56
+offset AMFPlaneVtbl GetWidth 64
+offset AMFPlaneVtbl GetHeight 72
+offset AMFPlaneVtbl GetHPitch 80
+const AMF_NOT_FOUND 11
+const AMF_RESOLUTION_CHANGED 26
+const AMF_INVALID_RESOLUTION 29
+const AMF_SURFACE_FORMAT_NOT_SUPPORTED 31
+const AMF_DECODER_NOT_PRESENT 33
+const AMF_DECODER_NO_FREE_SURFACES 35
+const AMF_ACCEL_HARDWARE 0
+const AMF_SURFACE_AYUV 15
+const AMF_SURFACE_Y410 16
+const AMF_VIDEO_DECODER_MODE_REGULAR 0
+const AMF_VIDEO_DECODER_MODE_LOW_LATENCY 2
+const AMF_TS_DECODE 2
+prop AMFVideoDecoderUVD_H264_AVC AMFVideoDecoderUVD_H264_AVC
+prop AMFVideoDecoderHW_H265_HEVC AMFVideoDecoderHW_H265_HEVC
+prop AMFVideoDecoderHW_AV1 AMFVideoDecoderHW_AV1
+prop AMF_TIMESTAMP_MODE TimestampMode
+prop AMF_VIDEO_DECODER_REORDER_MODE ReorderMode
+prop AMF_VIDEO_DECODER_SURFACE_CPU SurfaceCpu
+guid AMFSurface 3075dbe3 8718 4cfa 86fb2114c0a5a451

@@ -1,0 +1,21 @@
+{
+  "provider": { "name": "Dota 2", "appid": 570, "version": 48, "timestamp": 1794000500, "build": "x" },
+  "map": {
+    "name": "dota", "matchid": 7000000001, "game_time": 395, "clock_time": 305, "daytime": true,
+    "nightstalker_night": false, "game_state": "DOTA_GAMERULES_STATE_SOMETHING_NEW",
+    "paused": false, "win_team": "neutrals", "customgamename": "", "ward_purchase_cooldown": 0,
+    "radiant_score": 4, "dire_score": 2, "new_block": { "anything": [1, 2, 3] }
+  },
+  "player": {
+    "steamid": "76561198000000001", "accountid": "39734273", "name": "owner",
+    "activity": "playing", "kills": 2, "deaths": 1, "assists": 1, "team_name": "radiant",
+    "kill_list": { "victimid_7": 1, "victimid_8": 1 }, "new_number": 1.5
+  },
+  "hero": { "id": 1, "name": "npc_dota_hero_antimage", "level": 7, "alive": true },
+  "abilities": { "ability0": { "name": "antimage_mana_break", "level": 2 } },
+  "items": { "slot0": { "name": "item_power_treads" } },
+  "buildings": { "radiant": { "dota_goodguys_tower1_top": { "health": 1800, "max_health": 1800 } } },
+  "previously": { "player": { "kills": 1 } },
+  "added": { "hero": true },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

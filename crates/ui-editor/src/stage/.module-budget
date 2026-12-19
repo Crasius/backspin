@@ -1,0 +1,1 @@
+One module per region of the Viewer and Trim boards (header, picture, side panels, filmstrip, control rows, delete question) and one per step of the stage's frame (receive, act, files, jobs, session, mode, layout): all share the private Editor and Stage of mod.rs, and a sub-folder would only split the frame's steps from the parts they feed.

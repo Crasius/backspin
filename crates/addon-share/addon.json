@@ -1,0 +1,35 @@
+{
+  "id": "share",
+  "name": "Network share (NAS)",
+  "description": "Keeps copies of your clips on a network share or NAS.",
+  "version": "0.6.2",
+  "author": "Backspin",
+  "contract": 2,
+  "exe": "Backspin Share.exe",
+  "background": true,
+  "hosts": { "kind": "configured" },
+  "own_window": false,
+  "views": [
+    { "id": "settings", "kind": "page", "title": "Network share", "icon": "hard_drives", "place": "settings" }
+  ],
+  "capabilities": [
+    {
+      "kind": "target",
+      "targets": [
+        {
+          "id": "share",
+          "label": "Network share",
+          "abilities": {
+            "reads_ranges": true,
+            "proves_copy": true,
+            "keeps_bytes": true,
+            "resumes": true,
+            "needs_sign_in": false,
+            "daily_count": false
+          },
+          "playback": "one_track"
+        }
+      ]
+    }
+  ]
+}

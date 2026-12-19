@@ -1,0 +1,17 @@
+[package]
+name = "bsp-integration"
+description = "The contract of a game integration: what a game crate describes (executables, Steam app, match modes, its push, poll, stats-files and HUD sources) and the tracker traits the engine drives."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+

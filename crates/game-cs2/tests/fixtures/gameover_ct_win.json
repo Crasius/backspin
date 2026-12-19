@@ -1,0 +1,17 @@
+{
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 14078, "steamid": "76561198000000001", "timestamp": 1794002400 },
+  "map": {
+    "mode": "competitive", "name": "de_mirage", "phase": "gameover", "round": 22,
+    "team_ct": { "score": 13, "consecutive_round_losses": 0, "timeouts_remaining": 0, "matches_won_this_series": 0 },
+    "team_t": { "score": 9, "consecutive_round_losses": 3, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "num_matches_to_win_series": 0
+  },
+  "round": { "phase": "over", "win_team": "CT" },
+  "player": {
+    "steamid": "76561198000000001", "name": "owner", "observer_slot": 1, "team": "CT", "activity": "playing",
+    "state": { "health": 64, "armor": 70, "helmet": true, "flashed": 0, "smoked": 0, "burning": 0, "money": 9800, "round_kills": 2, "round_killhs": 2, "round_totaldmg": 200, "equip_value": 5200 }
+  },
+  "previously": { "map": { "phase": "live", "team_ct": { "score": 12 } }, "round": { "phase": "live" }, "player": { "state": { "round_kills": 1, "round_killhs": 1, "round_totaldmg": 100 } } },
+  "added": { "round": { "win_team": true } },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

@@ -1,0 +1,170 @@
+//! The installed add-ons: what the base finds in `addons\<id>\addon.json` beside its own
+//! executables.
+//!
+//! - **Discovery reads and starts nothing.** Only the folder `addons` beside the base is
+//!   searched; no path comes from the settings, the registry or the environment. Each subfolder
+//!   with a manifest is one add-on, listed also when its manifest does not read or is not one
+//!   the base accepts, so the user sees why it does not run.
+//! - **Installed** means the folder is there; **usable** means installed, accepted, of a
+//!   contract this build speaks, and switched on in the settings ([`UsableAddons`]). Retention
+//!   holds a video whose standing copy belongs to an add-on that is not usable
+//!   (`crate::retention`).
+//! - The product never writes into `addons\` (rule `desktop`); an add-on's own data lives in
+//!   [`AppPaths::addon_dir`](crate::AppPaths::addon_dir).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, Standing};
+use bsp_model::addon::AddonSettings;
+
+/// The folder beside the base's executables that holds the add-on packages.
+pub const ADDONS_FOLDER: &str = "addons";
+
+/// One add-on folder as discovery found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discovered {
+    /// The package folder, `addons\<folder name>`.
+    pub folder: PathBuf,
+    /// The manifest, or why the base does not accept it, in the user's words.
+    pub manifest: Result<Manifest, String>,
+}
+
+impl Discovered {
+    /// The add-on's id when its manifest was accepted.
+    pub fn id(&self) -> Option<&str> {
+        self.manifest.as_ref().ok().map(|manifest| manifest.id.as_str())
+    }
+
+    /// Whether the base can run it: an accepted manifest of a contract this build speaks with
+    /// only kinds it knows.
+    pub fn runs_here(&self) -> bool {
+        self.manifest.as_ref().is_ok_and(|manifest| manifest.standing() == Standing::Usable)
+    }
+}
+
+/// The add-ons in `base_dir\addons`, in the folders' order (module doc). A missing folder is
+/// no add-on; an unreadable one is none either, since the base runs without.
+pub fn discover(base_dir: &Path) -> Vec<Discovered> {
+    let root = base_dir.join(ADDONS_FOLDER);
+    let Ok(listing) = fs::read_dir(&root) else { return Vec::new() };
+    let mut folders: Vec<PathBuf> = listing
+        .filter_map(Result::ok)
+        .filter(|item| item.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|item| item.path())
+        .filter(|folder| folder.join(MANIFEST_FILE).is_file())
+        .collect();
+    folders.sort();
+    folders
+        .into_iter()
+        .map(|folder| Discovered { manifest: read_manifest(&folder), folder })
+        .collect()
+}
+
+/// The manifest in `folder`, checked against the folder's name (`Manifest::problem`).
+fn read_manifest(folder: &Path) -> Result<Manifest, String> {
+    let path = folder.join(MANIFEST_FILE);
+    let file = fs::File::open(&path).map_err(|e| format!("its manifest does not open: {e}"))?;
+    let mut bytes = Vec::new();
+    // One byte past the bound tells a file that is too large from one that fits exactly.
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("its manifest does not read: {e}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
+        return Err("its manifest is too large".to_owned());
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|e| format!("its manifest does not read: {e}"))?;
+    let name = folder.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    match manifest.problem(&name) {
+        Some(problem) => Err(format!("its manifest is refused: {problem}")),
+        None => Ok(manifest),
+    }
+}
+
+/// The add-ons that are installed, run here and are switched on (module doc).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsableAddons(BTreeSet<String>);
+
+impl UsableAddons {
+    /// The usable ones of `discovered` under the user's `switches`.
+    pub fn of(discovered: &[Discovered], switches: &AddonSettings) -> Self {
+        let usable = discovered
+            .iter()
+            .filter(|found| found.runs_here())
+            .filter_map(Discovered::id)
+            .filter(|id| switches.enabled(id));
+        Self(usable.map(str::to_owned).collect())
+    }
+
+    /// These ids, for a test or a caller that knows them.
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(ids.into_iter().map(str::to_owned).collect())
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::addon::AddonId;
+
+    use super::*;
+    use crate::scratch::Scratch;
+
+    fn manifest(id: &str, contract: u32) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"Cloud S3","version":"1.0.0","contract":{contract},
+                "exe":"Backspin Cloud.exe","background":true}}"#
+        )
+    }
+
+    fn package(base: &Path, folder: &str, manifest: &str) {
+        let dir = base.join(ADDONS_FOLDER).join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(MANIFEST_FILE), manifest).unwrap();
+    }
+
+    /// Every folder with a manifest is listed, a refused one with its reason; only an accepted
+    /// one of a spoken contract that is switched on is usable.
+    #[test]
+    fn discovery_lists_every_package_and_only_a_switched_on_accepted_one_is_usable() {
+        let scratch = Scratch::new("addons-discover");
+        let base = scratch.path();
+        assert_eq!(discover(base), [], "no addons folder: no add-on");
+        package(base, "cloud-s3", &manifest("cloud-s3", bsp_addon::CONTRACT));
+        package(base, "upcoming", &manifest("upcoming", bsp_addon::CONTRACT + 1));
+        package(base, "renamed", &manifest("cloud-s3", bsp_addon::CONTRACT));
+        package(base, "broken", "{");
+        fs::create_dir_all(base.join(ADDONS_FOLDER).join("empty")).unwrap();
+        fs::write(base.join(ADDONS_FOLDER).join("stray.json"), "{}").unwrap();
+
+        let found = discover(base);
+        let names: Vec<_> =
+            found.iter().map(|f| f.folder.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["broken", "cloud-s3", "renamed", "upcoming"]);
+        assert!(found[0].manifest.as_ref().unwrap_err().contains("does not read"));
+        assert!(found[2].manifest.as_ref().unwrap_err().contains("not the name of its folder"));
+        assert!(found[1].runs_here() && !found[3].runs_here(), "a contract this build lacks");
+
+        let mut switches = AddonSettings::default();
+        assert!(!UsableAddons::of(&found, &switches).contains("cloud-s3"), "off by default");
+        switches.set_enabled(AddonId::cloud_s3(), true);
+        switches.set_enabled(AddonId::new("upcoming").unwrap(), true);
+        let usable = UsableAddons::of(&found, &switches);
+        assert!(usable.contains("cloud-s3") && !usable.contains("upcoming"));
+    }
+
+    #[test]
+    fn a_manifest_over_the_bound_is_refused_unread() {
+        let scratch = Scratch::new("addons-large");
+        let padding = " ".repeat(usize::try_from(MAX_MANIFEST_BYTES).unwrap());
+        package(scratch.path(), "cloud-s3", &format!("{}{padding}", manifest("cloud-s3", 1)));
+        let found = discover(scratch.path());
+        assert_eq!(found[0].manifest, Err("its manifest is too large".to_owned()));
+    }
+}

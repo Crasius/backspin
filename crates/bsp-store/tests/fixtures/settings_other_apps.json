@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "audio": {
+    "game": true,
+    "system": true,
+    "microphone": false,
+    "microphone_device": null,
+    "bitrate": 192000
+  },
+  "general": { "theme": "light" }
+}

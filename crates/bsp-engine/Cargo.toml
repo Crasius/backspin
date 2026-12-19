@@ -1,0 +1,67 @@
+[package]
+name = "bsp-engine"
+description = "The recording pipeline: capture, conversion, encode, audio, replay ring, events, clip saves, health and statistics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-audio.workspace = true
+bsp-capture.workspace = true
+# The export's decoder: the GPU's own, on the adapter the export encodes on.
+bsp-decode.workspace = true
+bsp-detect.workspace = true
+bsp-encode.workspace = true
+bsp-events.workspace = true
+# The clip trigger policy each run decides its auto clips with.
+bsp-policy.workspace = true
+# Every game the engine records and integrates.
+bsp-games.workspace = true
+bsp-gpu.workspace = true
+# The input log's reader and the companion file of a clip's input track.
+bsp-input.workspace = true
+bsp-integration.workspace = true
+bsp-media.workspace = true
+bsp-model.workspace = true
+bsp-ring.workspace = true
+bsp-store.workspace = true
+rtrb.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# Only what the `platform` modules call: background mode for the threads that write files
+# (`clips::platform`), and the staging texture an export's frames pass through
+# (`export::platform`).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# The session memory measurement waits on the audio queue's pushes (`e2e_memory_tests`).
+bsp-audio = { workspace = true, features = ["test-support"] }
+# The pattern backend and the refusing GPUs of the export's decode tests (`export::frames`).
+bsp-decode = { workspace = true, features = ["test-support"] }
+# The synthetic THE FINALS banner crops of the detector tests.
+bsp-detect = { workspace = true, features = ["test-support"] }
+# The made-up input the input track tests feed the log with (`clips::input`).
+bsp-input = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+# The fixture clips the export and clip tests write (`bsp_media::test_support`).
+bsp-media = { workspace = true, features = ["test-support"] }
+# The control tests' clips and sidecars are scratch (`bsp_model::scratch`).
+bsp-store = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The job of the overlay's media run (`export::media_tests`).
+serde_json.workspace = true
+# The measurements read the process's memory (`clips::platform::probes`).
+windows = { workspace = true, features = ["Win32_System_ProcessStatus"] }
+# The engine's log on stderr in the end-to-end test, so a failure tells its story.
+tracing-subscriber.workspace = true

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "auto_clips": {
+    "enabled": true,
+    "rules": {
+      "kill": { "enabled": true, "pre_roll": 100000000, "post_roll": 30000000 },
+      "death": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 }
+    },
+    "game_events": {
+      "cs2": { "kill": false, "death": true },
+      "the-finals": { "kill": true }
+    }
+  }
+}

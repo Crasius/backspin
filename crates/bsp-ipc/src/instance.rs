@@ -1,0 +1,42 @@
+//! One recorder, one app and one program per add-on per user session (rule `desktop`,
+//! Processes and rights); an add-on's name is `crate::addon_instance`.
+
+use std::io;
+
+use crate::platform::NamedMutex;
+
+/// The instance name of `Backspin Recorder.exe`.
+pub const RECORDER: &str = "Recorder";
+/// The instance name of `Backspin.exe`.
+pub const APP: &str = "App";
+
+/// Held for the life of the process that acquired it.
+#[derive(Debug)]
+pub struct SingleInstance {
+    _mutex: NamedMutex,
+}
+
+impl SingleInstance {
+    /// The marker for `name` ([`RECORDER`], [`APP`], [`crate::addon_instance`]) in this
+    /// session's namespace (`Local\Backspin.<name>`); `None` when another process of this
+    /// session holds it.
+    pub fn acquire(name: &str) -> io::Result<Option<Self>> {
+        let mutex = NamedMutex::create_new(&format!(r"Local\Backspin.{name}"))?;
+        Ok(mutex.map(|mutex| Self { _mutex: mutex }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_acquire_fails_until_the_first_is_dropped() {
+        let name = format!("test.instance.{}", std::process::id());
+        let first = SingleInstance::acquire(&name).unwrap();
+        assert!(first.is_some());
+        assert!(SingleInstance::acquire(&name).unwrap().is_none());
+        drop(first);
+        assert!(SingleInstance::acquire(&name).unwrap().is_some());
+    }
+}

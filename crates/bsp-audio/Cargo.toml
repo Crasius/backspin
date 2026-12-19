@@ -1,0 +1,42 @@
+[package]
+name = "bsp-audio"
+description = "WASAPI capture of the game, the other apps and the microphone, QPC stamps, resampling, AAC encoding."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# `AudioConsumer::await_chunk`, the wait of a test on the capture thread's pushes (rule
+# `testing`, test-support).
+test-support = []
+
+[dependencies]
+bsp-model.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# WASAPI (process loopback, endpoints), Media Foundation (the AAC encoder MFT), COM, events
+# and MMCSS. Win32_Security only for the SECURITY_ATTRIBUTES parameter of CreateEventW.
+windows = { workspace = true, features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# #[implement] for the process-loopback activation completion handler.
+windows-core.workspace = true
+
+[dev-dependencies]
+bsp-testkit.workspace = true
+symphonia.workspace = true

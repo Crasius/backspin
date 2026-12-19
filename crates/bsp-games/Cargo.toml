@@ -1,0 +1,30 @@
+[package]
+name = "bsp-games"
+description = "The registry of every game the app knows: one line per integration crate, plus the games known by name only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+game-aimlab.workspace = true
+game-apex-legends.workspace = true
+game-battlefield-6.workspace = true
+game-cs2.workspace = true
+game-deadlock.workspace = true
+game-dota2.workspace = true
+game-kovaaks.workspace = true
+game-league.workspace = true
+game-overwatch.workspace = true
+game-the-finals.workspace = true
+game-valorant.workspace = true
+bsp-integration.workspace = true
+bsp-model.workspace = true
+
+[dev-dependencies]
+# Every shipped HUD language loads through the detector's own loader.
+bsp-detect.workspace = true

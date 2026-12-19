@@ -1,0 +1,275 @@
+size mfxVersion 4
+offset mfxVersion Minor 0
+offset mfxVersion Major 2
+size mfxExtBuffer 8
+offset mfxExtBuffer BufferId 0
+offset mfxExtBuffer BufferSz 4
+size mfxInitializationParam 40
+offset mfxInitializationParam AccelerationMode 0
+offset mfxInitializationParam NumExtParam 10
+offset mfxInitializationParam ExtParam 16
+offset mfxInitializationParam VendorImplID 24
+size mfxFrameId 8
+offset mfxFrameId TemporalId 0
+offset mfxFrameId PriorityId 2
+offset mfxFrameId DependencyId 4
+offset mfxFrameId QualityId 6
+size mfxHDLPair 16
+offset mfxHDLPair first 0
+offset mfxHDLPair second 8
+size mfxFrameInfo 68
+offset mfxFrameInfo ChannelId 16
+offset mfxFrameInfo BitDepthLuma 18
+offset mfxFrameInfo BitDepthChroma 20
+offset mfxFrameInfo Shift 22
+offset mfxFrameInfo FrameId 24
+offset mfxFrameInfo FourCC 32
+offset mfxFrameInfo Width 36
+offset mfxFrameInfo Height 38
+offset mfxFrameInfo CropX 40
+offset mfxFrameInfo CropY 42
+offset mfxFrameInfo CropW 44
+offset mfxFrameInfo CropH 46
+offset mfxFrameInfo FrameRateExtN 48
+offset mfxFrameInfo FrameRateExtD 52
+offset mfxFrameInfo AspectRatioW 58
+offset mfxFrameInfo AspectRatioH 60
+offset mfxFrameInfo PicStruct 62
+offset mfxFrameInfo ChromaFormat 64
+size mfxFrameData 96
+offset mfxFrameData ExtParam 0
+offset mfxFrameData NumExtParam 8
+offset mfxFrameData MemType 28
+offset mfxFrameData PitchHigh 30
+offset mfxFrameData TimeStamp 32
+offset mfxFrameData FrameOrder 40
+offset mfxFrameData Locked 44
+offset mfxFrameData PitchLow 46
+offset mfxFrameData Y 48
+offset mfxFrameData UV 56
+offset mfxFrameData V 64
+offset mfxFrameData A 72
+offset mfxFrameData MemId 80
+offset mfxFrameData Corrupted 88
+offset mfxFrameData DataFlag 90
+size mfxFrameSurfaceInterface 112
+offset mfxFrameSurfaceInterface Context 0
+offset mfxFrameSurfaceInterface Version 8
+offset mfxFrameSurfaceInterface AddRef 16
+offset mfxFrameSurfaceInterface Release 24
+offset mfxFrameSurfaceInterface GetRefCounter 32
+offset mfxFrameSurfaceInterface Map 40
+offset mfxFrameSurfaceInterface Unmap 48
+offset mfxFrameSurfaceInterface GetNativeHandle 56
+offset mfxFrameSurfaceInterface GetDeviceHandle 64
+offset mfxFrameSurfaceInterface Synchronize 72
+offset mfxFrameSurfaceInterface OnComplete 80
+offset mfxFrameSurfaceInterface QueryInterface 88
+size mfxFrameSurface1 184
+offset mfxFrameSurface1 FrameInterface 0
+offset mfxFrameSurface1 Version 8
+offset mfxFrameSurface1 Info 16
+offset mfxFrameSurface1 Data 88
+size mfxFrameAllocator 64
+offset mfxFrameAllocator pthis 16
+offset mfxFrameAllocator Alloc 24
+offset mfxFrameAllocator Lock 32
+offset mfxFrameAllocator Unlock 40
+offset mfxFrameAllocator GetHDL 48
+offset mfxFrameAllocator Free 56
+size mfxInfoMFX 136
+offset mfxInfoMFX LowPower 28
+offset mfxInfoMFX BRCParamMultiplier 30
+offset mfxInfoMFX FrameInfo 32
+offset mfxInfoMFX CodecId 100
+offset mfxInfoMFX CodecProfile 104
+offset mfxInfoMFX CodecLevel 106
+offset mfxInfoMFX NumThread 108
+offset mfxInfoMFX TargetUsage 110
+offset mfxInfoMFX GopPicSize 112
+offset mfxInfoMFX GopRefDist 114
+offset mfxInfoMFX GopOptFlag 116
+offset mfxInfoMFX IdrInterval 118
+offset mfxInfoMFX RateControlMethod 120
+offset mfxInfoMFX InitialDelayInKB 122
+offset mfxInfoMFX QPI 122
+offset mfxInfoMFX BufferSizeInKB 124
+offset mfxInfoMFX TargetKbps 126
+offset mfxInfoMFX QPP 126
+offset mfxInfoMFX MaxKbps 128
+offset mfxInfoMFX QPB 128
+offset mfxInfoMFX NumSlice 130
+offset mfxInfoMFX NumRefFrame 132
+offset mfxInfoMFX EncodedOrder 134
+size mfxVideoParam 208
+offset mfxVideoParam AllocId 0
+offset mfxVideoParam AsyncDepth 14
+offset mfxVideoParam mfx 16
+offset mfxVideoParam Protected 184
+offset mfxVideoParam IOPattern 186
+offset mfxVideoParam ExtParam 192
+offset mfxVideoParam NumExtParam 200
+size mfxBitstream 72
+offset mfxBitstream EncryptedData 0
+offset mfxBitstream ExtParam 8
+offset mfxBitstream NumExtParam 16
+offset mfxBitstream CodecId 20
+offset mfxBitstream DecodeTimeStamp 24
+offset mfxBitstream TimeStamp 32
+offset mfxBitstream Data 40
+offset mfxBitstream DataOffset 48
+offset mfxBitstream DataLength 52
+offset mfxBitstream MaxLength 56
+offset mfxBitstream PicStruct 60
+offset mfxBitstream FrameType 62
+offset mfxBitstream DataFlag 64
+size mfxEncodeCtrl 56
+offset mfxEncodeCtrl Header 0
+offset mfxEncodeCtrl MfxNalUnitType 26
+offset mfxEncodeCtrl SkipFrame 28
+offset mfxEncodeCtrl QP 30
+offset mfxEncodeCtrl FrameType 32
+offset mfxEncodeCtrl NumExtParam 34
+offset mfxEncodeCtrl NumPayload 36
+offset mfxEncodeCtrl ExtParam 40
+offset mfxEncodeCtrl Payload 48
+size mfxExtCodingOption 64
+offset mfxExtCodingOption NalHrdConformance 34
+offset mfxExtCodingOption AUDelimiter 56
+offset mfxExtCodingOption EndOfStream 58
+offset mfxExtCodingOption PicTimingSEI 60
+offset mfxExtCodingOption VuiNalHrdParameters 62
+size mfxExtCodingOptionSPSPPS 32
+offset mfxExtCodingOptionSPSPPS SPSBuffer 8
+offset mfxExtCodingOptionSPSPPS PPSBuffer 16
+offset mfxExtCodingOptionSPSPPS SPSBufSize 24
+offset mfxExtCodingOptionSPSPPS PPSBufSize 26
+offset mfxExtCodingOptionSPSPPS SPSId 28
+offset mfxExtCodingOptionSPSPPS PPSId 30
+size mfxExtCodingOptionVPS 32
+offset mfxExtCodingOptionVPS VPSBuffer 8
+offset mfxExtCodingOptionVPS VPSBufSize 16
+offset mfxExtCodingOptionVPS VPSId 18
+size mfxExtVideoSignalInfo 20
+offset mfxExtVideoSignalInfo VideoFormat 8
+offset mfxExtVideoSignalInfo VideoFullRange 10
+offset mfxExtVideoSignalInfo ColourDescriptionPresent 12
+offset mfxExtVideoSignalInfo ColourPrimaries 14
+offset mfxExtVideoSignalInfo TransferCharacteristics 16
+offset mfxExtVideoSignalInfo MatrixCoefficients 18
+size mfxExtEncoderResetOption 32
+offset mfxExtEncoderResetOption StartNewSequence 8
+size mfxExtEncoderROI 8224
+offset mfxExtEncoderROI NumROI 8
+offset mfxExtEncoderROI ROIMode 10
+offset mfxExtEncoderROI ROI 32
+size mfxExtEncoderROI.ROI[0] 32
+offset mfxExtEncoderROI ROI[0].Left 32
+offset mfxExtEncoderROI ROI[0].Top 36
+offset mfxExtEncoderROI ROI[0].Right 40
+offset mfxExtEncoderROI ROI[0].Bottom 44
+offset mfxExtEncoderROI ROI[0].DeltaQP 48
+offset mfxExtEncoderROI ROI[0].Priority 48
+size mfxExtAV1BitstreamParam 72
+offset mfxExtAV1BitstreamParam WriteIVFHeaders 8
+const MFX_ERR_NONE 0
+const MFX_ERR_UNKNOWN -1
+const MFX_ERR_NULL_PTR -2
+const MFX_ERR_UNSUPPORTED -3
+const MFX_ERR_MEMORY_ALLOC -4
+const MFX_ERR_NOT_ENOUGH_BUFFER -5
+const MFX_ERR_INVALID_HANDLE -6
+const MFX_ERR_LOCK_MEMORY -7
+const MFX_ERR_NOT_INITIALIZED -8
+const MFX_ERR_NOT_FOUND -9
+const MFX_ERR_MORE_DATA -10
+const MFX_ERR_MORE_SURFACE -11
+const MFX_ERR_ABORTED -12
+const MFX_ERR_DEVICE_LOST -13
+const MFX_ERR_INCOMPATIBLE_VIDEO_PARAM -14
+const MFX_ERR_INVALID_VIDEO_PARAM -15
+const MFX_ERR_UNDEFINED_BEHAVIOR -16
+const MFX_ERR_DEVICE_FAILED -17
+const MFX_ERR_MORE_BITSTREAM -18
+const MFX_ERR_GPU_HANG -21
+const MFX_ERR_REALLOC_SURFACE -22
+const MFX_ERR_RESOURCE_MAPPED -23
+const MFX_ERR_NOT_IMPLEMENTED -24
+const MFX_ERR_MORE_EXTBUFFER -25
+const MFX_WRN_IN_EXECUTION 1
+const MFX_WRN_DEVICE_BUSY 2
+const MFX_WRN_VIDEO_PARAM_CHANGED 3
+const MFX_WRN_PARTIAL_ACCELERATION 4
+const MFX_WRN_INCOMPATIBLE_VIDEO_PARAM 5
+const MFX_WRN_VALUE_NOT_CHANGED 6
+const MFX_WRN_OUT_OF_RANGE 7
+const MFX_WRN_FILTER_SKIPPED 10
+const MFX_ERR_NONE_PARTIAL_OUTPUT 12
+const MFX_WRN_ALLOC_TIMEOUT_EXPIRED 13
+const MFX_ERR_MORE_DATA_SUBMIT_TASK -10000
+const MFX_ACCEL_MODE_VIA_D3D11 768
+const MFX_HANDLE_D3D11_DEVICE 3
+const MFX_FOURCC_NV12 842094158
+const MFX_FOURCC_P010 808530000
+const MFX_FOURCC_AYUV 1448433985
+const MFX_FOURCC_Y410 808531033
+const MFX_CODEC_AVC 541283905
+const MFX_CODEC_HEVC 1129727304
+const MFX_CODEC_AV1 540104257
+const MFX_EXTBUFF_CODING_OPTION 1347372099
+const MFX_EXTBUFF_CODING_OPTION_SPSPPS 1347637059
+const MFX_EXTBUFF_CODING_OPTION_VPS 1347833667
+const MFX_EXTBUFF_VIDEO_SIGNAL_INFO 1313428310
+const MFX_EXTBUFF_ENCODER_RESET_OPTION 1330794053
+const MFX_EXTBUFF_ENCODER_ROI 1229935173
+const MFX_EXTBUFF_AV1_BITSTREAM_PARAM 1396846913
+const MFX_PROFILE_AVC_HIGH 100
+const MFX_PROFILE_HEVC_MAIN 1
+const MFX_PROFILE_HEVC_MAIN10 2
+const MFX_PROFILE_AV1_MAIN 1
+const MFX_TIER_HEVC_HIGH 256
+const MFX_TARGETUSAGE_BALANCED 4
+const MFX_RATECONTROL_CBR 1
+const MFX_RATECONTROL_CQP 3
+const MFX_GOP_CLOSED 1
+const MFX_GOP_STRICT 2
+const MFX_CODINGOPTION_ON 16
+const MFX_CODINGOPTION_OFF 32
+const MFX_IOPATTERN_IN_VIDEO_MEMORY 1
+const MFX_PICSTRUCT_PROGRESSIVE 1
+const MFX_IOPATTERN_OUT_SYSTEM_MEMORY 32
+const MFX_CHROMAFORMAT_YUV420 1
+const MFX_CHROMAFORMAT_YUV444 3
+const MFX_BITSTREAM_COMPLETE_FRAME 1
+const MFX_MAP_READ 1
+const MFX_IMPL_SOFTWARE 1
+const MFX_IMPL_HARDWARE 2
+const MFX_IMPL_HARDWARE_ANY 4
+const MFX_IMPL_HARDWARE2 5
+const MFX_IMPL_HARDWARE3 6
+const MFX_IMPL_HARDWARE4 7
+const MFX_FRAMETYPE_I 1
+const MFX_FRAMETYPE_REF 64
+const MFX_FRAMETYPE_IDR 128
+const MFX_ROI_MODE_QP_DELTA 1
+const ROI_CAPACITY 256
+dll libmfx64-gen.dll
+export MFXInitialize
+export MFXClose
+export MFXQueryVersion
+export MFXVideoCORE_SetHandle
+export MFXVideoCORE_SetFrameAllocator
+export MFXVideoCORE_SyncOperation
+export MFXVideoENCODE_Query
+export MFXVideoENCODE_Init
+export MFXVideoENCODE_Reset
+export MFXVideoENCODE_Close
+export MFXVideoENCODE_GetVideoParam
+export MFXVideoENCODE_EncodeFrameAsync
+export MFXQueryIMPL
+export MFXVideoDECODE_DecodeHeader
+export MFXVideoDECODE_Query
+export MFXVideoDECODE_Init
+export MFXVideoDECODE_Reset
+export MFXVideoDECODE_Close
+export MFXVideoDECODE_DecodeFrameAsync

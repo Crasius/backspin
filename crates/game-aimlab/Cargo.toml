@@ -1,0 +1,18 @@
+[package]
+name = "game-aimlab"
+description = "The integration of Aim Lab: its replay folder, the reader of the replay file it writes per finished run and the statement that asks its run history for a task's best."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+# The replay file is JSON (module `replay`).
+serde_json.workspace = true

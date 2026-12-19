@@ -1,0 +1,18 @@
+{
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 14078, "steamid": "76561198000000001", "timestamp": 1794003000 },
+  "map": {
+    "mode": "competitive", "name": "de_inferno", "phase": "live", "round": 7,
+    "team_ct": { "name": "Blue", "score": 3, "consecutive_round_losses": 2, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "team_t": { "name": "Red", "score": 4, "consecutive_round_losses": 0, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "num_matches_to_win_series": 0, "current_spectators": 1200
+  },
+  "round": { "phase": "over", "win_team": "T" },
+  "player": {
+    "steamid": "76561198000000099", "name": "a pro", "observer_slot": 6, "team": "T", "activity": "playing",
+    "state": { "health": 80, "armor": 90, "helmet": true, "flashed": 0, "smoked": 0, "burning": 0, "money": 5000, "round_kills": 3, "round_killhs": 1, "round_totaldmg": 300, "equip_value": 4700 },
+    "spectarget": "76561198000000099"
+  },
+  "previously": { "player": { "state": { "round_kills": 2, "round_totaldmg": 200 } }, "round": { "phase": "live" } },
+  "added": { "round": { "win_team": true } },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

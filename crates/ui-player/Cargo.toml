@@ -1,0 +1,46 @@
+[package]
+name = "ui-player"
+description = "The clip player: a decode thread per open clip on the GPU's decoder, a multi-track audio mixer on a realtime output that is the clock, keyframe-first scrubbing, frame stepping and a YUV renderer in egui's GL context."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bsp-model.workspace = true
+bsp-media.workspace = true
+ui-theme.workspace = true
+egui.workspace = true
+# egui_glow's paint callback comes through eframe's re-export.
+eframe.workspace = true
+glow.workspace = true
+# `realtime` puts the output callback on MMCSS, so parallel builds do not starve it (US-08).
+cpal = { workspace = true, features = ["realtime"] }
+rtrb.workspace = true
+tracing.workspace = true
+# The video decodes on the GPU's own decoder and nowhere else.
+bsp-decode.workspace = true
+
+[features]
+# Read-back of decoded pictures and bsp-decode's pattern backend, for the tests of this crate and
+# its callers.
+test-support = ["bsp-decode/test-support"]
+
+[dev-dependencies]
+# The real-MP4 fixture clips and recordings of the tests.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The integration tests read pictures back (`Picture::samples`).
+ui-player = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+# The GPU tests hash frames as `ffmpeg -f framemd5` does (bsp-decode's fixtures).
+md-5.workspace = true

@@ -1,0 +1,39 @@
+[package]
+name = "ui-library"
+description = "The Clips page: search, the Favourites scope, the virtualised grid of clip cards by day with their hover preview, the context menu, rename and delete, and the thumbnail tiers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-media.workspace = true
+# The thumbnail decoder of `Sources::on_disk`: stills on the GPU.
+bsp-decode.workspace = true
+ui-theme.workspace = true
+ui-base.workspace = true
+ui-widgets.workspace = true
+egui.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# Stills decode on the pattern backend in the tests.
+bsp-decode = { workspace = true, features = ["test-support"] }
+# The walkthroughs' temp libraries are scratch (`bsp_model::scratch`).
+bsp-store = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+serde_json.workspace = true
+# The walkthroughs read the log lines of a delete (select.rs).
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,123 @@
+{
+  "version": 2,
+  "auto_clips": {
+    "enabled": true,
+    "rules": {
+      "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+      "headshot": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+      "one_tap": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+      "assist": { "enabled": true, "pre_roll": 80000000, "post_roll": 30000000 },
+      "revive": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+      "death": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+      "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 },
+      "clutch": { "enabled": true, "pre_roll": 300000000, "post_roll": 40000000 },
+      "round_win": { "enabled": false, "pre_roll": 150000000, "post_roll": 40000000 },
+      "match_win": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 },
+      "highscore": { "enabled": true, "pre_roll": 50000000, "post_roll": 60000000 },
+      "bookmark": { "enabled": true, "pre_roll": 250000000, "post_roll": 50000000 }
+    },
+    "multi_kill": [2, 3, 4, 5],
+    "fight_kills": 3,
+    "fight_span": 900000000,
+    "watch": 300000000,
+    "cooldown": 300000000,
+    "daily_budget": 107374182400,
+    "games": {
+      "cs2": {
+        "rules": {
+          "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "headshot": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "one_tap": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "assist": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "revive": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "death": { "enabled": true, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 },
+          "clutch": { "enabled": true, "pre_roll": 300000000, "post_roll": 40000000 },
+          "round_win": { "enabled": false, "pre_roll": 150000000, "post_roll": 40000000 },
+          "match_win": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 },
+          "highscore": { "enabled": true, "pre_roll": 50000000, "post_roll": 60000000 },
+          "bookmark": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 }
+        },
+        "multi_kill": [3, 4, 5],
+        "fight_kills": 2,
+        "fight_span": 900000000,
+        "watch": 300000000,
+        "cooldown": 300000000,
+        "daily_budget": 107374182400
+      },
+      "dota-2": {
+        "rules": {
+          "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "headshot": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "one_tap": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "assist": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "revive": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "death": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 },
+          "clutch": { "enabled": true, "pre_roll": 300000000, "post_roll": 40000000 },
+          "round_win": { "enabled": false, "pre_roll": 150000000, "post_roll": 40000000 },
+          "match_win": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 },
+          "highscore": { "enabled": true, "pre_roll": 50000000, "post_roll": 60000000 },
+          "bookmark": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 }
+        },
+        "multi_kill": [2, 3, 4, 5],
+        "fight_kills": 2,
+        "fight_span": 900000000,
+        "watch": 300000000,
+        "cooldown": 0,
+        "daily_budget": 107374182400
+      },
+      "fortnite": {
+        "rules": {
+          "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "headshot": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "one_tap": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "assist": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "revive": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "death": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": false, "pre_roll": 120000000, "post_roll": 40000000 },
+          "clutch": { "enabled": false, "pre_roll": 300000000, "post_roll": 40000000 },
+          "round_win": { "enabled": false, "pre_roll": 150000000, "post_roll": 40000000 },
+          "match_win": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 },
+          "highscore": { "enabled": false, "pre_roll": 50000000, "post_roll": 60000000 },
+          "bookmark": { "enabled": true, "pre_roll": 200000000, "post_roll": 50000000 }
+        },
+        "multi_kill": [2, 3, 4, 5],
+        "fight_kills": 2,
+        "fight_span": 900000000,
+        "watch": 300000000,
+        "cooldown": 0,
+        "daily_budget": 107374182400
+      },
+      "battlefield-6": {
+        "rules": {
+          "kill": { "enabled": true, "pre_roll": 100000000, "post_roll": 30000000 },
+          "headshot": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "one_tap": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "assist": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "revive": { "enabled": false, "pre_roll": 80000000, "post_roll": 30000000 },
+          "death": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 },
+          "clutch": { "enabled": true, "pre_roll": 300000000, "post_roll": 40000000 },
+          "round_win": { "enabled": false, "pre_roll": 150000000, "post_roll": 40000000 },
+          "match_win": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 },
+          "highscore": { "enabled": true, "pre_roll": 50000000, "post_roll": 60000000 },
+          "bookmark": { "enabled": false, "pre_roll": 200000000, "post_roll": 50000000 }
+        },
+        "multi_kill": [2, 3, 4, 5],
+        "fight_kills": 3,
+        "fight_span": 900000000,
+        "watch": 300000000,
+        "cooldown": 300000000,
+        "daily_budget": 107374182400
+      }
+    },
+    "disabled_games": ["dota-2"],
+    "verdict_labels": true
+  },
+  "integrations": {
+    "installed": ["cs2"],
+    "gsi_port": 52318,
+    "games": { "cs2": { "modes": { "deathmatch": true } } }
+  }
+}

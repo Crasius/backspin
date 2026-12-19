@@ -1,0 +1,273 @@
+//! The payload: the base and every add-on, appended to the setup's own file. The CI
+//! builds the setup once and attaches the freshly built packages after their builds
+//! (`ci/pack-setup.sh`), so no `include_bytes!` waits on another build.
+//!
+//! ```text
+//! [ the setup program ][ payload: tar, gzip -9 ][ trailer: "BSPSETUP" + 16 hex digits ]
+//! ```
+//!
+//! The trailer is text so that a shell writes it with `printf`: the magic and the payload's
+//! length in bytes as 16 lower-case hex digits; the payload ends where the trailer starts.
+//! Inside the gzip stream is a ustar archive ([`tar`]) laid out as `dist\` is (rule
+//! `rust`, Ship): the base's files at the top (`Backspin.exe`, `Backspin Recorder.exe`, the
+//! notices), each add-on under `addons/<id>/` with its `addon.json`. Nothing else may stand in it
+//! ([`Place::of`]): a path that climbs out, a deeper folder or a file of `addons/` itself is an
+//! error, so an archive can never write outside the install folder.
+//!
+//! Deflate, not zstd: the workspace already links flate2's pure-Rust decoder, a shell packs it
+//! with `gzip` alone, and the decode of the whole payload takes a fraction of a second; the
+//! sizes are in `docs/release.md`, Packages. gzip's CRC-32 is checked at the end of every read
+//! ([`tar::Entries::finish`]), so a damaged download fails before anything is swapped
+//! in.
+#![warn(clippy::string_slice, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
+use std::path::{Path, PathBuf};
+
+use bsp_addon::manifest::{Capability, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
+use flate2::read::GzDecoder;
+
+pub mod tar;
+
+use crate::layout::ADDONS_DIR;
+use tar::Entries;
+
+/// What the trailer starts with.
+pub const MAGIC: &[u8; 8] = b"BSPSETUP";
+/// The trailer's length: the magic and 16 hex digits.
+pub const TRAILER_LEN: u64 = 24;
+
+/// Where a file of the payload goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A file of the base, at the top of the install folder.
+    Base(String),
+    /// A file of the add-on `id`, in `addons\<id>\`.
+    Addon { id: String, file: String },
+}
+
+impl Place {
+    /// The place of the archive path `path`, or why it may not stand in a payload.
+    pub fn of(path: &str) -> io::Result<Self> {
+        let parts: Vec<&str> = path.split('/').collect();
+        let bad = |why: &str| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("payload path {path:?}: {why}"))
+        };
+        if parts.iter().any(|part| !is_plain_name(part)) {
+            return Err(bad("each part must be a plain file or folder name"));
+        }
+        match parts.as_slice() {
+            [file] if *file != ADDONS_DIR => Ok(Self::Base((*file).to_owned())),
+            [ADDONS_DIR, id, file] if bsp_addon::is_id(id) => {
+                Ok(Self::Addon { id: (*id).to_owned(), file: (*file).to_owned() })
+            }
+            _ => Err(bad("only base files and files of addons/<id>/ may stand in it")),
+        }
+    }
+
+    /// The path below the install folder.
+    pub fn relative(&self) -> PathBuf {
+        match self {
+            Self::Base(file) => PathBuf::from(file),
+            Self::Addon { id, file } => [ADDONS_DIR, id, file].iter().collect(),
+        }
+    }
+}
+
+/// A name without separators, drive colons or the dot names.
+fn is_plain_name(part: &str) -> bool {
+    !part.is_empty()
+        && part != "."
+        && part != ".."
+        && !part.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+}
+
+/// One add-on the payload carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonPackage {
+    pub id: String,
+    pub name: String,
+    /// One line about it for the setup's list (module [`describe`]).
+    pub line: String,
+    pub version: String,
+    /// Its files' bytes, for the progress and the estimated size.
+    pub bytes: u64,
+}
+
+/// What a payload holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// The base's files and their total size.
+    pub base: Vec<String>,
+    pub base_bytes: u64,
+    /// The add-ons by id.
+    pub addons: BTreeMap<String, AddonPackage>,
+}
+
+/// The payload of a setup file.
+#[derive(Clone, Debug)]
+pub struct Payload {
+    file: PathBuf,
+    offset: u64,
+    len: u64,
+}
+
+impl Payload {
+    /// The payload on `file`'s tail; `None` when it has no trailer (a setup built without one).
+    pub fn of_file(file: &Path) -> io::Result<Option<Self>> {
+        let mut handle = File::open(file)?;
+        let size = handle.metadata()?.len();
+        let Some(start) = size.checked_sub(TRAILER_LEN) else { return Ok(None) };
+        handle.seek(SeekFrom::Start(start))?;
+        let mut trailer = [0_u8; 24];
+        handle.read_exact(&mut trailer)?;
+        let (magic, digits) = trailer.split_at(MAGIC.len());
+        if magic != MAGIC {
+            return Ok(None);
+        }
+        let len = std::str::from_utf8(digits)
+            .ok()
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the trailer's length"))?;
+        let offset = start.checked_sub(len).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "the trailer names more bytes than the file")
+        })?;
+        Ok(Some(Self { file: file.to_owned(), offset, len }))
+    }
+
+    /// The file the payload lives in.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The archive's files, read from the start.
+    pub fn entries(&self) -> io::Result<Entries<GzDecoder<Take<BufReader<File>>>>> {
+        let mut file = File::open(&self.file)?;
+        file.seek(SeekFrom::Start(self.offset))?;
+        Ok(Entries::new(GzDecoder::new(BufReader::new(file).take(self.len))))
+    }
+
+    /// Reads the whole payload once: its base files, its add-ons with their manifests, and
+    /// whether its checksum holds.
+    pub fn contents(&self) -> io::Result<Contents> {
+        let mut entries = self.entries()?;
+        let mut contents = Contents::default();
+        let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
+        while let Some(header) = entries.next_file()? {
+            match Place::of(&header.path)? {
+                Place::Base(file) => {
+                    contents.base.push(file);
+                    contents.base_bytes += header.size;
+                }
+                Place::Addon { id, file } => {
+                    *sizes.entry(id.clone()).or_default() += header.size;
+                    if file == MANIFEST_FILE {
+                        let bytes = entries.read_body(MAX_MANIFEST_BYTES)?;
+                        let package = describe(&id, &bytes)?;
+                        contents.addons.insert(id, package);
+                    }
+                }
+            }
+        }
+        entries.finish()?;
+        for (id, bytes) in sizes {
+            let Some(package) = contents.addons.get_mut(&id) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("addons/{id}/ has no {MANIFEST_FILE}"),
+                ));
+            };
+            package.bytes = bytes;
+        }
+        Ok(contents)
+    }
+}
+
+/// The add-on `id` from its manifest's `bytes`: checked as the base checks it
+/// (`Manifest::problem`), named by its `name` and described by its optional `description`, a
+/// field the base ignores; without one, by the targets it offers.
+pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
+    let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+    let manifest: Manifest = serde_json::from_slice(bytes)
+        .map_err(|error| invalid(format!("addons/{id}/{MANIFEST_FILE}: {error}")))?;
+    if let Some(problem) = manifest.problem(id) {
+        return Err(invalid(format!("addons/{id}/{MANIFEST_FILE}: {problem:?}")));
+    }
+    let description = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|value| value.get("description")?.as_str().map(str::to_owned))
+        .filter(|line| !line.trim().is_empty());
+    let line = description.unwrap_or_else(|| targets_line(&manifest));
+    Ok(AddonPackage {
+        id: id.to_owned(),
+        name: manifest.name,
+        line,
+        version: manifest.version,
+        bytes: 0,
+    })
+}
+
+/// "Keeps copies of your clips on S3-compatible storage." from the targets a manifest offers.
+fn targets_line(manifest: &Manifest) -> String {
+    let labels: Vec<&str> = manifest
+        .capabilities
+        .iter()
+        .flat_map(|capability| match capability {
+            Capability::Target { targets } => targets.iter().map(|t| t.label.as_str()).collect(),
+            Capability::Unknown => Vec::new(),
+        })
+        .collect();
+    if labels.is_empty() {
+        format!("Adds {} to Backspin.", manifest.name)
+    } else {
+        format!("Keeps copies of your clips on {}.", labels.join(" and "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_base_files_and_add_on_files_have_a_place() {
+        assert_eq!(Place::of("Backspin.exe").unwrap(), Place::Base("Backspin.exe".into()));
+        assert_eq!(
+            Place::of("addons/cloud-s3/addon.json").unwrap(),
+            Place::Addon { id: "cloud-s3".into(), file: "addon.json".into() }
+        );
+        for bad in [
+            "../evil.exe",
+            "addons/x/../../evil.exe",
+            "addons/Bad Id/addon.json",
+            "addons/x/sub/file",
+            "addons",
+            "C:/Windows/evil.exe",
+            "a\\b.exe",
+            "",
+        ] {
+            assert!(Place::of(bad).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn an_add_on_is_described_by_its_description_or_else_by_its_targets() {
+        let with = br#"{"id":"share","name":"Network share (NAS)","version":"0.1.0","contract":1,
+            "exe":"Backspin Share.exe","description":"Moves old clips to your NAS."}"#;
+        assert_eq!(describe("share", with).unwrap().line, "Moves old clips to your NAS.");
+        let without = br#"{"id":"cloud-s3","name":"Cloud storage (S3)","version":"0.1.0",
+            "contract":1,"exe":"Backspin Cloud.exe","capabilities":[{"kind":"target",
+            "targets":[{"id":"s3","label":"S3-compatible storage"}]}]}"#;
+        let package = describe("cloud-s3", without).unwrap();
+        assert_eq!(package.name, "Cloud storage (S3)");
+        assert_eq!(package.line, "Keeps copies of your clips on S3-compatible storage.");
+    }
+
+    #[test]
+    fn a_manifest_whose_id_is_not_its_folder_is_refused() {
+        let other =
+            br#"{"id":"other","name":"X","version":"1","contract":1,"exe":"Backspin X.exe"}"#;
+        assert!(describe("share", other).is_err());
+    }
+}

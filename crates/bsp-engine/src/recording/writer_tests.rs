@@ -1,0 +1,363 @@
+use std::sync::{Arc, Mutex};
+
+use bsp_media::Mp4File;
+use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, MatchMark, RoundMark};
+use bsp_model::event::Event;
+use bsp_model::event::RoundState::{Over, Playing};
+use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::units::Bitrate;
+use bsp_store::AppPaths;
+use bsp_testkit::Watchdog;
+
+use super::*;
+use crate::clips::platform::probes::thread_priorities;
+use crate::clips::timeline::SessionSpecs;
+use crate::clips::timeline::tests::{audio_spec, video_spec};
+use crate::recording::feed::{Cut, feed};
+use crate::recording::{Feeds, RecordingRun};
+
+/// 60 fps frames and AAC packets at 48 kHz, in 100 ns.
+const FRAME: i64 = 166_667;
+const AAC: i64 = 213_333;
+
+/// A recording of CS2 into `paths`, 60 fps video and the game's audio, read from `video` and
+/// `audio`.
+fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterParts {
+    let specs = SessionSpecs::default();
+    specs.set_video(video_spec(60));
+    specs.publish_audio(audio_spec(AudioTrackKind::Game), |_, _| {});
+    let clock =
+        ManualClock::new(Timestamp::default(), WallTime::from_unix_millis(1_700_000_000_000));
+    let draft = Draft {
+        id: ClipId::new(&clock),
+        game: GameId::new("cs2"),
+        game_name: "Counter-Strike 2".to_owned(),
+        kind: ClipKind::Recording,
+        created: WallTime::from_unix_millis(1_700_000_000_000),
+        bitrate: None,
+        title: None,
+        facets: Vec::new(),
+        events: &[],
+    };
+    WriterParts {
+        video,
+        audio,
+        specs: Arc::new(specs),
+        draft,
+        paths,
+        utc_offset_minutes: 0,
+        markers: Arc::default(),
+        rate_changed: Arc::default(),
+        facets: Arc::default(),
+        input: None,
+    }
+}
+
+/// A test's own data folders under the temp folder.
+fn scratch(name: &str) -> (std::path::PathBuf, AppPaths) {
+    let root =
+        std::env::temp_dir().join(format!("bsp-engine-writer-{name}-{}", std::process::id()));
+    let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+    (root, paths)
+}
+
+#[test]
+fn a_cut_video_ends_the_recording_with_its_reason_and_the_audio_up_to_the_last_frame() {
+    let _watchdog = Watchdog::new("cut recording", std::time::Duration::from_secs(30));
+    let (root, paths) = scratch("cut");
+    let (mut video, video_out) = feed(1 << 16);
+    let (mut audio, audio_out) = feed(1 << 16);
+    let at = |hns: i64| Timestamp::from_hns(10_000_000 + hns);
+    // One second of video, the audio running 0.5 s past its last frame.
+    for n in 0..60 {
+        assert!(video.push(Stream::Video, at(n * FRAME), n == 0, &[7; 64]));
+    }
+    for n in 0..70 {
+        assert!(audio.push(Stream::Audio(AudioTrackKind::Game), at(n * AAC), false, &[9; 32]));
+    }
+    let last_video = at(59 * FRAME);
+    let kept = (0..70).filter(|n| at(n * AAC) <= last_video).count();
+    video.cut(Cut::DeviceLost);
+    // The audio producer stays: only the cut ends the recording.
+    let outcome = run(parts(paths, video_out, audio_out));
+    drop(audio);
+
+    assert_eq!(outcome.cut_short.as_deref(), Some(Cut::DeviceLost.reason()));
+    let entry = outcome.entry.unwrap();
+    let file = Mp4File::open(&entry.video_path).unwrap();
+    let video_track = file.video_track().unwrap();
+    let audio_track = file.audio_tracks().next().unwrap();
+    assert_eq!(file.samples(video_track).len(), 60);
+    assert_eq!(file.samples(audio_track).len(), kept, "the audio up to the last frame");
+    let video_end = file.track(video_track).unwrap().presented_duration();
+    let audio_end = file.track(audio_track).unwrap().presented_duration();
+    assert!(audio_end <= video_end + TimeSpan::from_hns(AAC), "{audio_end} past {video_end}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_finished_recording_leaves_its_writer_in_background_mode() {
+    let _watchdog = Watchdog::new("recording priority", std::time::Duration::from_secs(30));
+    let (root, paths) = scratch("priority");
+    let (mut video, video_out) = feed(1 << 16);
+    let (audio, audio_out) = feed(1 << 16);
+    for n in 0..60 {
+        let at = Timestamp::from_hns(10_000_000 + n * FRAME);
+        assert!(video.push(Stream::Video, at, n == 0, &[7; 64]));
+    }
+    drop((video, audio));
+    let (outcome, memory) = std::thread::spawn(move || {
+        let outcome = run(parts(paths, video_out, audio_out));
+        (outcome, thread_priorities().1)
+    })
+    .join()
+    .unwrap();
+    assert!(outcome.entry.is_ok(), "{outcome:?}");
+    // The sidecar follows in background mode (module doc, Priority), which
+    // lowers the memory priority to very low.
+    assert_eq!(memory, 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A recording over a live rate change (`control::live`, Live changes): its sidecar names the
+/// file's own average, not the bitrate of its start.
+#[test]
+fn a_recording_whose_rate_control_changed_names_its_measured_bitrate() {
+    let _watchdog = Watchdog::new("recording rate change", std::time::Duration::from_secs(30));
+    let configured = Bitrate::from_mbps(80);
+    for changed in [false, true] {
+        let (root, paths) = scratch(if changed { "rate-changed" } else { "rate-kept" });
+        let (mut video, video_out) = feed(1 << 16);
+        let (audio, audio_out) = feed(1 << 16);
+        for n in 0..60 {
+            let at = Timestamp::from_hns(10_000_000 + n * FRAME);
+            assert!(video.push(Stream::Video, at, n == 0, &[7; 64]));
+        }
+        drop((video, audio));
+        let mut parts = parts(paths, video_out, audio_out);
+        parts.draft.bitrate = Some(configured);
+        parts.rate_changed.store(changed, Ordering::Relaxed);
+        let bitrate = run(parts).entry.unwrap().sidecar.video.bitrate;
+        if changed {
+            // 60 frames of 64 bytes in a second, and the file's boxes.
+            assert!((1..1_000_000).contains(&bitrate.as_bps()), "{bitrate:?}");
+        } else {
+            assert_eq!(bitrate, configured);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// A recording is filed under the facets that held last while it ran (`crate::clips::facets`, A
+/// recording's facets): the ones at its start, or the stretch the control thread told it last.
+#[test]
+fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
+    let _watchdog = Watchdog::new("recording facets", std::time::Duration::from_secs(30));
+    let facet = |kind, value: &str| Facet { kind, value: value.to_owned() };
+    let at_start = vec![facet(FacetKind::Mode, "Casual"), facet(FacetKind::Map, "de_dust2")];
+    let later = vec![facet(FacetKind::Mode, "Wingman"), facet(FacetKind::Map, "de_vertigo")];
+    for (name, told, filed) in [("start", None, &at_start), ("told", Some(&later), &later)] {
+        let (root, paths) = scratch(&format!("facets-{name}"));
+        let (sender, outcome) = std::sync::mpsc::channel();
+        let build = |video, audio, markers| {
+            let mut parts = parts(paths, video, audio);
+            parts.draft.facets.clone_from(&at_start);
+            parts.facets = Arc::new(Mutex::new(at_start.clone()));
+            parts.markers = markers;
+            parts
+        };
+        let report = move |outcome| {
+            // The test waits on the receiver; a send after it gave up has nobody to tell.
+            let _gone = sender.send(outcome);
+        };
+        let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, report).unwrap();
+        let Feeds { mut video, audio } = feeds;
+        for n in 0..60 {
+            let at = Timestamp::from_hns(10_000_000 + n * FRAME);
+            assert!(video.push(Stream::Video, at, n == 0, &[7; 64]));
+        }
+        if let Some(told) = told {
+            recording.set_facets(told);
+        }
+        drop((video, audio));
+        let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        recording.join();
+        assert_eq!(&outcome.entry.unwrap().sidecar.facets, filed, "{name}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// The events the control thread marked while the recording ran (a game's kill instead
+/// of its auto clip, a bookmark) are the sidecar's markers, each at its offset from the file's
+/// first frame and of its kind; one after the file's end marks nothing.
+#[test]
+fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
+    let _watchdog = Watchdog::new("recording markers", std::time::Duration::from_secs(30));
+    let (root, paths) = scratch("markers");
+    let (sender, outcome) = std::sync::mpsc::channel();
+    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let report = move |outcome| {
+        // The test waits on the receiver; a send after it gave up has nobody to tell.
+        let _gone = sender.send(outcome);
+    };
+    let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, report).unwrap();
+    let Feeds { mut video, audio } = feeds;
+    let first = Timestamp::from_hns(10_000_000);
+    for n in 0..60 {
+        assert!(video.push(Stream::Video, first + TimeSpan::from_hns(n * FRAME), n == 0, &[7; 64]));
+    }
+    let event = |kind, millis| {
+        let at = first + TimeSpan::from_millis(millis);
+        Event::new(kind, at, bsp_model::event::EventSource::GameApi)
+    };
+    recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 500));
+    recording.mark(event(&bsp_model::event::BOOKMARK, 750));
+    recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 5_000));
+    drop((video, audio));
+    let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    recording.join();
+    let sidecar = outcome.entry.unwrap().sidecar;
+    let marked: Vec<_> =
+        sidecar.markers.iter().map(|m| (m.kind.as_str(), m.at.as_millis())).collect();
+    assert_eq!(marked, [("kill", 500), ("bookmark", 750)]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The course the control thread logged while the recording ran is the sidecar's, each
+/// mark at its offset from the file's first frame; what stood before the first frame stands at
+/// its start, and a change after the file's end is left out.
+#[test]
+fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
+    let _watchdog = Watchdog::new("recording course", std::time::Duration::from_secs(30));
+    let (root, paths) = scratch("course");
+    let (sender, outcome) = std::sync::mpsc::channel();
+    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let report = move |outcome| {
+        // The test waits on the receiver; a send after it gave up has nobody to tell.
+        let _gone = sender.send(outcome);
+    };
+    let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, report).unwrap();
+    let Feeds { mut video, audio } = feeds;
+    let first = Timestamp::from_hns(10_000_000);
+    for n in 0..60 {
+        assert!(video.push(Stream::Video, first + TimeSpan::from_hns(n * FRAME), n == 0, &[7; 64]));
+    }
+    let map = vec![Facet { kind: FacetKind::Map, value: "de_mirage".to_owned() }];
+    recording.mark_match(&map, first - TimeSpan::from_secs(1));
+    recording.mark_round(Playing, first - TimeSpan::from_millis(500));
+    recording.mark_round(Over, first + TimeSpan::from_millis(600));
+    recording.mark_round(Playing, first + TimeSpan::from_millis(5_000));
+    drop((video, audio));
+    let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    recording.join();
+    let sidecar = outcome.entry.unwrap().sidecar;
+    let round = |millis, state| RoundMark { at: TimeSpan::from_millis(millis), state };
+    assert_eq!(sidecar.rounds, [round(0, Playing), round(600, Over)]);
+    assert_eq!(sidecar.matches, [MatchMark { at: TimeSpan::ZERO, facets: map }]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A recording whose clips folder cannot be made fails at its
+/// start with the folder and the reason, and writes nothing into the fallback folder that clips
+/// use, nor a state file.
+#[test]
+fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_the_folder() {
+    let _watchdog =
+        Watchdog::new("recording without clips folder", std::time::Duration::from_secs(30));
+    let (root, base) = scratch("no-folder");
+    // A file where the clips folder's drive would be: no folder can be made under it.
+    let unplugged = root.join("unplugged");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(&unplugged, b"not a folder").unwrap();
+    let folder = unplugged.join("Clips");
+    let paths = AppPaths::new(base.config_dir().to_owned(), base.local_dir().to_owned(), folder);
+    let (mut video, video_out) = feed(1 << 16);
+    let (audio, audio_out) = feed(1 << 16);
+    assert!(video.push(Stream::Video, Timestamp::from_hns(10_000_000), true, &[7; 64]));
+
+    let outcome = run(parts(paths.clone(), video_out, audio_out));
+    drop((video, audio));
+
+    let error = outcome.entry.unwrap_err();
+    assert!(error.starts_with("The recording did not start: the clips folder "), "{error}");
+    assert!(error.contains(&paths.clips_dir().display().to_string()), "{error}");
+    // A refactor once folded the literal's line continuation into its spaces.
+    assert!(error.ends_with("Connect its drive or choose another folder."), "{error}");
+    assert_eq!(outcome.cut_short, None, "it never ran, so it was not cut short");
+    assert!(!paths.fallback_clips_dir().exists(), "a recording never goes to the fallback folder");
+    assert!(!paths.recording_state_file().exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A recording of a session that records input writes its input track beside the file,
+/// from the lead before its first frame to the video's end, appended fragment by fragment.
+#[test]
+fn a_recordings_input_track_covers_its_lead_and_its_video_and_nothing_else() {
+    use bsp_input::file::LEAD_MS;
+    use bsp_input::synthetic;
+
+    use crate::clips::input::tests::{log, logged, read_beside};
+
+    let _watchdog = Watchdog::new("recording input", std::time::Duration::from_secs(30));
+    let (root, paths) = scratch("input");
+    let (mut writer, reader) = log();
+    synthetic::feed(&mut writer, 0, 16_000, 5);
+    let (mut video, video_out) = feed(1 << 18);
+    let (audio, audio_out) = feed(1 << 16);
+    // Six seconds of video from 8 s after the log began, a keyframe every second.
+    let first = synthetic::at(8_000);
+    for n in 0..360 {
+        let at = first + TimeSpan::from_hns(n * FRAME);
+        assert!(video.push(Stream::Video, at, n % 60 == 0, &[7; 64]));
+    }
+    drop((video, audio));
+    let mut parts = parts(paths, video_out, audio_out);
+    parts.input = Some(reader.clone());
+    let entry = run(parts).entry.unwrap();
+
+    let (header, track) = read_beside(&entry.video_path);
+    assert_eq!((header.lead_ms, header.keys_recorded), (LEAD_MS, true));
+    let zero = synthetic::at(3_000);
+    let whole = logged(&reader, zero, zero, first + entry.sidecar.duration);
+    assert!(whole.mouse.len() > 8_000 && whole.keys.len() > 20, "the feed moved and pressed");
+    assert_eq!((&track.mouse, &track.keys), (&whole.mouse, &whole.keys));
+    assert_eq!((track.buttons, &track.held), (whole.buttons, &whole.held));
+    assert_eq!(track.mouse_state(u32::MAX), whole.mouse_state(u32::MAX), "the sums at the end");
+    let after = logged(&reader, zero, synthetic::at(14_100), synthetic::at(15_000));
+    assert!(!after.mouse.is_empty(), "the log went on after the recording's end");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A recording whose session records no input, or whose input log began after its first frame,
+/// has no input track.
+#[test]
+fn a_recording_without_input_has_no_input_track() {
+    use bsp_store::library::input::input_path;
+
+    use crate::clips::input::tests::log;
+
+    let _watchdog = Watchdog::new("recording without input", std::time::Duration::from_secs(30));
+    for late_log in [false, true] {
+        let (root, paths) = scratch(if late_log { "input-late" } else { "input-none" });
+        let (mut video, video_out) = feed(1 << 16);
+        let (audio, audio_out) = feed(1 << 16);
+        for n in 0..60 {
+            // A second before the log of `log` began.
+            let at = bsp_input::synthetic::ORIGIN - TimeSpan::from_secs(1);
+            assert!(video.push(
+                Stream::Video,
+                at + TimeSpan::from_hns(n * FRAME),
+                n == 0,
+                &[7; 64]
+            ));
+        }
+        drop((video, audio));
+        let mut parts = parts(paths, video_out, audio_out);
+        parts.input = late_log.then(|| log().1);
+        let entry = run(parts).entry.unwrap();
+        assert!(!input_path(&entry.video_path).exists(), "late log: {late_log}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -1,0 +1,99 @@
+{
+  "version": 5,
+  "id": "0190f3c2a1b04c5e9d7a6b5c4d3e2f10",
+  "game": "cs2",
+  "game_name": "Counter-Strike 2",
+  "kind": "auto",
+  "created": 1794000615250,
+  "duration": 300000000,
+  "video": {
+    "codec": "av1",
+    "width": 2560,
+    "height": 1440,
+    "frame_rate": {
+      "num": 144,
+      "den": 1
+    },
+    "bitrate": 100000000,
+    "hdr": false
+  },
+  "audio": [
+    {
+      "kind": "game",
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    {
+      "kind": "microphone",
+      "sample_rate": 48000,
+      "channels": 1
+    }
+  ],
+  "markers": [
+    {
+      "kind": "multi_kill",
+      "count": 3,
+      "at": 200000000,
+      "source": "game_api",
+      "confidence": 100
+    }
+  ],
+  "title": "Triple on Mirage",
+  "favourite": true,
+  "trim": {
+    "start": 20000000,
+    "end": 280000000
+  },
+  "labels": [
+    {
+      "verdict": "correct",
+      "at": 200000000
+    },
+    {
+      "verdict": "kept"
+    }
+  ],
+  "source_clip": null,
+  "tags": [
+    "clutch"
+  ],
+  "facets": [
+    {
+      "kind": "map",
+      "value": "de_mirage"
+    }
+  ],
+  "copies": [
+    {
+      "addon": "cloud-s3",
+      "label": "Cloud storage",
+      "target": "r2-main",
+      "size": 187654321,
+      "file_modified": 1794000700000,
+      "recorded": 1794086400000,
+      "stands_for_video": true,
+      "plays": true,
+      "detail": {
+        "object": "backspin/cs2/Counter-Strike 2 2026-11-07 12-10-15 Clutch.mp4",
+        "etag": "\"9b2cf535f27731c974343645a3985328-12\"",
+        "crc64nvme": 1311768467463790320,
+        "verified": true
+      }
+    },
+    {
+      "addon": "cloud-s3",
+      "label": "Cloud storage",
+      "target": "b2",
+      "size": 187654321,
+      "file_modified": 1794000700000,
+      "recorded": 1794090000000,
+      "stands_for_video": false,
+      "plays": false,
+      "detail": {
+        "object": "clips/cs2/Counter-Strike 2 2026-11-07 12-10-15 Clutch.mp4",
+        "etag": "\"abc\"",
+        "verified": false
+      }
+    }
+  ]
+}

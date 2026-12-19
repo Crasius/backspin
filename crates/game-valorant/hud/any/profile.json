@@ -1,0 +1,349 @@
+{
+  "game": "valorant",
+  "version": 5,
+  "made_for": {
+    "game_version": "Patch 13.08 to 13.10 (public footage uploaded 2026-10-30 to 2026-11-16)",
+    "resolution": [
+      1920,
+      1080
+    ],
+    "hud_scale": "default",
+    "language": "any"
+  },
+  "classes": [
+    {
+      "name": "white",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 150
+        },
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            -1,
+            1
+          ],
+          "threshold": -50
+        }
+      ]
+    },
+    {
+      "name": "edge",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "threshold": 100
+        }
+      ],
+      "contrast": {
+        "skip": 2,
+        "rows": 2,
+        "reach": 2,
+        "threshold": 60
+      }
+    },
+    {
+      "name": "own",
+      "constraints": [
+        {
+          "weights": [
+            -1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "threshold": -22
+        },
+        {
+          "weights": [
+            1,
+            -1,
+            0,
+            0,
+            0
+          ],
+          "threshold": -60
+        },
+        {
+          "weights": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "threshold": 380
+        },
+        {
+          "weights": [
+            1,
+            1,
+            -2,
+            0,
+            0
+          ],
+          "threshold": 140
+        }
+      ]
+    },
+    {
+      "name": "teal",
+      "constraints": [
+        {
+          "weights": [
+            -1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "threshold": 55
+        },
+        {
+          "weights": [
+            0,
+            1,
+            0,
+            0,
+            0
+          ],
+          "threshold": 160
+        },
+        {
+          "weights": [
+            0,
+            1,
+            -1,
+            0,
+            0
+          ],
+          "threshold": 12
+        },
+        {
+          "weights": [
+            -1,
+            0,
+            1,
+            0,
+            0
+          ],
+          "threshold": 20
+        }
+      ]
+    },
+    {
+      "name": "tile",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "threshold": 119
+        },
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            1,
+            -1
+          ],
+          "threshold": 59
+        }
+      ]
+    }
+  ],
+  "dead": {
+    "classes": [
+      "white"
+    ],
+    "checks": [
+      {
+        "name": "SWITCH PLAYER, clear below",
+        "region": {
+          "x": 0.085,
+          "y": 0.785,
+          "w": 0.058,
+          "h": 0.03,
+          "grid_w": 112,
+          "grid_h": 32
+        },
+        "lit_rows": [
+          12,
+          19
+        ],
+        "clear_rows": [
+          25,
+          31
+        ],
+        "min_lit": 0.12,
+        "max_clear": 0.08
+      },
+      {
+        "name": "SWITCH PLAYER, clear above",
+        "region": {
+          "x": 0.085,
+          "y": 0.785,
+          "w": 0.058,
+          "h": 0.03,
+          "grid_w": 112,
+          "grid_h": 32
+        },
+        "lit_rows": [
+          12,
+          19
+        ],
+        "clear_rows": [
+          0,
+          6
+        ],
+        "min_lit": 0.12,
+        "max_clear": 0.08
+      }
+    ],
+    "enter_checks": 2,
+    "mixed_ticks": 2,
+    "hold_checks": 1,
+    "release_ticks": 10,
+    "settle_ticks": 2
+  },
+  "ring": {
+    "region": {
+      "x": 0.449375,
+      "y": 0.71,
+      "w": 0.10125,
+      "h": 0.18,
+      "grid_w": 96,
+      "grid_h": 96
+    },
+    "class": "edge",
+    "event": "kill",
+    "rank": 1,
+    "radius": [
+      23,
+      38
+    ],
+    "width": 1,
+    "sectors": 32,
+    "min_sectors": 22,
+    "clear": [
+      3,
+      5
+    ],
+    "max_clear": 0.35
+  },
+  "feed": {
+    "region": {
+      "x": 0.66,
+      "y": 0.08421,
+      "w": 0.34,
+      "h": 0.37194,
+      "grid_w": 652,
+      "grid_h": 206
+    },
+    "class": "own",
+    "first_row": 3,
+    "pitch": 20,
+    "slots": 10,
+    "height": 17,
+    "bar": {
+      "inset": 2,
+      "step": 2,
+      "min_rows": 5,
+      "cap": 3
+    },
+    "nose": {
+      "reach": 5,
+      "rows": [
+        6,
+        10
+      ],
+      "min_cells": 8,
+      "corner_rows": 3,
+      "corner_columns": [
+        2,
+        6
+      ],
+      "max_corner": 3,
+      "tip_columns": [
+        10,
+        13
+      ],
+      "max_tip": 2
+    },
+    "marks": [
+      {
+        "event": "kill",
+        "side": "left",
+        "columns": [
+          26,
+          470
+        ],
+        "badge": {
+          "class": "teal",
+          "columns": [
+            3,
+            26
+          ],
+          "rows": [
+            8,
+            16
+          ],
+          "min_cells": 60
+        }
+      },
+      {
+        "event": "death",
+        "side": "right",
+        "columns": [
+          596,
+          636
+        ]
+      }
+    ],
+    "drift": 4,
+    "fire_ticks": 6,
+    "gap_ticks": 8,
+    "wait_ticks": 12,
+    "life_ticks": 45,
+    "confidence": 90,
+    "pair_ms": 2000,
+    "late_ms": 5000,
+    "list": {
+      "class": "tile",
+      "columns": [
+        600,
+        630
+      ],
+      "min_cells": 15
+    }
+  },
+  "fusion": {
+    "fire_ticks": 3,
+    "rearm_ticks": 2,
+    "new_name_gap_ticks": 2,
+    "life_ticks": 200,
+    "word_shift": 2,
+    "confidence_cap": 90
+  }
+}

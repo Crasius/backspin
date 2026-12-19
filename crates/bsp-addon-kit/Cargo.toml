@@ -1,0 +1,46 @@
+[package]
+name = "bsp-addon-kit"
+description = "The add-on kit: what an add-on's program is built on. The process frame, the recorder's word on games, the placement of work threads, the stream server, the view runner and the sidecar patch."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-addon.workspace = true
+bsp-model.workspace = true
+# The data folders, the log, the sidecar patch under the clip's lock (src/program.rs,
+# src/library.rs).
+bsp-store.workspace = true
+# The control pipe server, the recorder's pipe, the single-instance marker and the data pipe's
+# framing (src/program.rs, src/recorder.rs, src/stream/).
+bsp-ipc.workspace = true
+tracing.workspace = true
+# The view runner's context and the app's theme and widgets (src/view/; never eframe).
+egui.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+# The server end of a data pipe, the add-on's end of a view's section, the work threads'
+# priority (src/platform/).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+# The processor topology and the thread's CPU sets (src/platform/cpu.rs), as in ui-base.
+windows-sys = { workspace = true, features = [
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true

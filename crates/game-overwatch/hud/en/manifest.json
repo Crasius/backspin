@@ -1,0 +1,65 @@
+{
+  "game": "overwatch",
+  "game_version": "Season 5 (A Grim Doctrine), mid-season patch of 2026-11-03 by the upload dates",
+  "files": {
+    "assist.png": "6aea13536bdee6a0bf7bf20d074217541dc2b94256e626d3149e1e01b15a778d",
+    "profile.json": "2dff6b06c687dfb62114f6bc681a8fe32f0a9cdd74688f1f3b9fb1b1983d3ce2",
+    "skull.png": "b9c724f77d10db275256bc9e1be78a07f38176334421f764db880b7a568e1bcb"
+  },
+  "masks": [
+    {
+      "file": "assist.png",
+      "word": "ASSIST",
+      "clip": "20261020_S9t2YjCDfoE.mkv",
+      "source": "https://www.youtube.com/watch?v=S9t2YjCDfoE",
+      "time_s": 143.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        160,
+        27,
+        198,
+        42
+      ]
+    },
+    {
+      "file": "skull.png",
+      "word": "SKULL",
+      "clip": "20261020_S9t2YjCDfoE.mkv",
+      "source": "https://www.youtube.com/watch?v=S9t2YjCDfoE",
+      "time_s": 54.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        138,
+        25,
+        154,
+        40
+      ]
+    }
+  ],
+  "evaluation": {
+    "run": "2026-11-16-ow-held2",
+    "labels": "6 clips, 4205 s in the label files' windows, labels of the run's label folder",
+    "kinds": [
+      {
+        "kind": "kill",
+        "labelled": 146,
+        "detected": 124,
+        "matched": 106
+      },
+      {
+        "kind": "assist",
+        "labelled": 21,
+        "detected": 23,
+        "matched": 19
+      }
+    ]
+  }
+}

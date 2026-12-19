@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "auto_clips": {
+    "enabled": true,
+    "rules": {
+      "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+      "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 }
+    },
+    "multi_kill": [2, 3, 4, 5],
+    "fight_span": 900000000,
+    "watch": 300000000,
+    "cooldown": 0,
+    "games": {
+      "the-finals": {
+        "rules": {
+          "kill": { "enabled": false, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 }
+        },
+        "multi_kill": [3, 4, 5],
+        "fight_span": 600000000,
+        "watch": 300000000,
+        "cooldown": 0
+      },
+      "cs2": {
+        "rules": {
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 }
+        },
+        "multi_kill": [4, 5]
+      },
+      "dota-2": {
+        "rules": {
+          "kill": { "enabled": true, "pre_roll": 100000000, "post_roll": 30000000 },
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 }
+        },
+        "multi_kill": [2, 3]
+      },
+      "league-of-legends": {
+        "rules": {
+          "multi_kill": { "enabled": true, "pre_roll": 120000000, "post_roll": 40000000 }
+        },
+        "multi_kill": []
+      },
+      "battlefield-6": {
+        "rules": {
+          "multi_kill": { "enabled": false, "pre_roll": 120000000, "post_roll": 40000000 }
+        },
+        "multi_kill": [5]
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "game-cs2"
+description = "The integration of Counter-Strike 2: its Game State Integration payloads, tracker and match modes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+# The one log line of a match whose payloads carry the player's weapons (module `tracker`).
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

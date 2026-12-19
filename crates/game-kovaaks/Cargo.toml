@@ -1,0 +1,15 @@
+[package]
+name = "game-kovaaks"
+description = "The integration of KovaaK's: its stats folder and the reader of its stats files, one per finished run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true

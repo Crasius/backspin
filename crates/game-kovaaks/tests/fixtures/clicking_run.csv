@@ -1,0 +1,51 @@
+Kill #,Timestamp,Bot,Weapon,TTK,Shots,Hits,Accuracy,Damage Done,Damage Possible,Efficiency,Cheated,OverShots
+1,22:30:15.102,Fly 1 Bot,BB Gun,0.000000s,1,1,1.000000,1.000000,1.000000,1.000000,0,0
+2,22:30:15.611,Fly 2 Bot,BB Gun,0.402000s,2,1,0.500000,1.000000,2.000000,0.500000,0,0
+3,22:30:16.230,Fly 3 Bot,BB Gun,0.000000s,1,1,1.000000,1.000000,1.000000,1.000000,0,0
+
+Weapon,Shots,Hits,Damage Done,Damage Possible,,Sens Scale,Horiz Sens,Vert Sens,FOV,Hide Gun,Crosshair,Crosshair Scale,Crosshair Color,ADS Sens,ADS Zoom Scale,Avg Target Scale,Avg Time Dilation
+BB Gun,4,3,3.0,4.0,,Quake/Source,1.0,1.0,103.0,true,Dot.png,1.0,FFFFFFFF,1.0,1.0,1.0,1.0,
+
+Kills:,3
+Deaths:,0
+Fight Time:,59.99
+Time Remaining:,0.0
+Avg TTK:,0.134
+Damage Done:,3.0
+Total Overshots:,0
+Damage Taken:,0.0
+Hit Count:,3
+Miss Count:,1
+Midairs:,0
+Midaired:,0
+Directs:,0
+Directed:,0
+Reloads:,0
+Distance Traveled:,0.0
+MBS Points:,0.0
+Score:,541.600037
+Scenario:,VT FlyTS Advanced S5
+Hash:,00000000000000000000000000000000
+Game Version:,3.9.9.2026-09-08-13-49-08-000000000000
+Challenge Start:,22:30:14.469
+Pause Count:,0
+Pause Duration:,0
+Avg Target Scale:,1.0
+Avg Time Dilation:,1.0
+
+Input Lag:,0
+Max FPS (config):,1000.0
+Sens Scale:,Quake/Source
+Sens Increment:,0.1
+Horiz Sens:,1.0
+Vert Sens:,1.0
+DPI:,800
+FOV:,103.0
+FOVScale:,Overwatch
+Hide Gun:,true
+Crosshair:,Dot.png
+Crosshair Scale:,1.0
+Crosshair Color:,FFFFFFFF
+Resolution:,2560x1440
+Avg FPS:,500.0
+Resolution Scale:,100.0

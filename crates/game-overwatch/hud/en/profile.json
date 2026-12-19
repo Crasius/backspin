@@ -1,0 +1,106 @@
+{
+  "game": "overwatch",
+  "version": 1,
+  "made_for": {
+    "game_version": "Season 5 (A Grim Doctrine), mid-season patch of 2026-11-03 by the upload dates",
+    "resolution": [2560, 1440],
+    "hud_scale": "default",
+    "language": "en"
+  },
+  "classes": [
+    {
+      "name": "ink",
+      "constraints": [
+        { "weights": [0, 0, 0, 0, 1], "threshold": 150 },
+        { "weights": [0, 0, 0, -1, 1], "threshold": -70 }
+      ],
+      "contrast": { "skip": 14, "rows": 2, "reach": 1, "threshold": 40 }
+    },
+    {
+      "name": "plate",
+      "constraints": [
+        { "weights": [1, 0, 0, 0, 0], "threshold": 110 },
+        { "weights": [1, -1, 0, 0, 0], "threshold": 50 },
+        { "weights": [0, -1, 0, 0, 0], "threshold": -135 }
+      ]
+    },
+    {
+      "name": "orange",
+      "constraints": [
+        { "weights": [1, 0, 0, 0, 0], "threshold": 150 },
+        { "weights": [1, -1, 0, 0, 0], "threshold": 50 },
+        { "weights": [0, 1, -1, 0, 0], "threshold": 30 },
+        { "weights": [0, 1, 0, 0, 0], "threshold": 60 }
+      ]
+    }
+  ],
+  "banner": {
+    "region": { "x": 0.38, "y": 0.68, "w": 0.24, "h": 0.10, "grid_w": 384, "grid_h": 90 },
+    "layouts": [
+      { "word_class": "ink", "name_classes": ["ink"] }
+    ],
+    "band": { "rows": 12, "min_cells": 40, "top": [23, 70], "max_bands": 4 },
+    "column_min_cells": 1,
+    "name": { "max_gap": 3, "width": [8, 150] },
+    "word": { "max_gap": 3, "search": 50, "line_pad": 2 },
+    "centre": { "at": 0.46, "tolerance": 0.08 },
+    "signature_bins": 48,
+    "plate": { "class": "plate", "min_share": 0.5 },
+    "newest_on_top": true,
+    "actions": [
+      {
+        "word": "SKULL",
+        "event": "kill",
+        "mask": "skull.png",
+        "name_class": "ink",
+        "width": [13, 19],
+        "gap": [6, 12],
+        "min_score": 0.75
+      },
+      {
+        "word": "ASSIST",
+        "event": "assist",
+        "mask": "assist.png",
+        "rank": 1,
+        "name_class": "ink",
+        "width": [32, 48],
+        "gap": [3, 6],
+        "min_score": 0.7
+      }
+    ]
+  },
+  "dead": {
+    "classes": ["orange"],
+    "checks": [
+      {
+        "name": "respawn in",
+        "region": { "x": 0.845, "y": 0.02, "w": 0.09, "h": 0.08, "grid_w": 45, "grid_h": 20 },
+        "lit_rows": [7, 13],
+        "clear_rows": [0, 3],
+        "min_lit": 0.2,
+        "max_clear": 0.05
+      },
+      {
+        "name": "eliminated by or death spectating header",
+        "region": { "x": 0.015, "y": 0.02, "w": 0.13, "h": 0.08, "grid_w": 52, "grid_h": 20 },
+        "lit_rows": [7, 13],
+        "clear_rows": [0, 3],
+        "min_lit": 0.15,
+        "max_clear": 0.05
+      }
+    ],
+    "enter_checks": 2,
+    "mixed_ticks": 5,
+    "hold_checks": 1,
+    "release_ticks": 10,
+    "settle_ticks": 2
+  },
+  "fusion": {
+    "fire_ticks": 2,
+    "rearm_ticks": 16,
+    "new_name_gap_ticks": 3,
+    "life_ticks": 28,
+    "word_shift": 3,
+    "confidence_cap": 90
+  }
+}

@@ -1,0 +1,85 @@
+[package]
+name = "bsp-recorder"
+description = "The Backspin Recorder process around the pipeline: single instance, IPC server, hotkeys, tray icon, clip sound, process priority and CPU sets, EcoQoS, autostart and logging."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `Backspin Recorder.exe`: a target name cannot hold a space (bsp_model::exe).
+[[bin]]
+name = "backspin-recorder"
+path = "src/main.rs"
+
+[dependencies]
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-ipc.workspace = true
+# The catalog of every game, for the tray's game names.
+bsp-games.workspace = true
+# Only `main.rs` starts the engine; the library drives it through `bsp_model::control::Pipeline`.
+bsp-engine.workspace = true
+# The input log the window thread writes and the engine reads (src/input.rs).
+bsp-input.workspace = true
+tracing.workspace = true
+# The hidden window with hotkeys, Raw Input, the tray icon and the session's lock notifications;
+# the clip sound; process priority, CPU sets and EcoQoS; the per-user Run value; the version
+# resource of a program file the user adds as a game; the window thread's cycle count for the
+# input session's summary; the HID collection of a keyboard with analog keys, listed through the
+# configuration manager and read with an overlapped `ReadFile` (src/platform/hid.rs;
+# Win32_Security only for the SECURITY_ATTRIBUTES parameter of CreateFileW and CreateEventW); the
+# tray menu's window, drawn with Direct2D and DirectWrite (its icons through Direct2D's SVG
+# documents, read from a COM memory stream), with DWM's round corners, and announced as a pop-up
+# menu with `NotifyWinEvent`, the one call taken from Win32_UI_Accessibility, which keeps Windows
+# 11's overflow flyout open (src/platform/menu.rs) (src/platform/).
+windows = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Com",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The synthetic Wooting report of the bsp-analog tests.
+bsp-input = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The manifests of the add-ons the recorder starts (src/run.rs).
+bsp-addon.workspace = true
+# The tray menu's offscreen shots through WIC and the working set they print
+# (src/platform/menu/shot_tests.rs).
+windows = { workspace = true, features = [
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_ProcessStatus",
+] }
+
+[build-dependencies]
+# The icon and the asInvoker manifest of Backspin Recorder.exe (build.rs).
+winresource.workspace = true

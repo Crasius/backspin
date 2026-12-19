@@ -1,0 +1,51 @@
+[package]
+name = "ui-editor"
+description = "The clip stage: the Viewer and Trim pages over one player, the 16-frame filmstrip with its preview popup and handles, the side panels, the sidecar trim, lossless new clips and deletes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-media.workspace = true
+# The clip's input track: its file, the trail model and its mesh.
+bsp-input.workspace = true
+ui-theme.workspace = true
+ui-base.workspace = true
+ui-widgets.workspace = true
+ui-player.workspace = true
+# The overlay's parts, their editing and the popover's rows, shared with the settings.
+ui-overlay.workspace = true
+egui.workspace = true
+# TrackLevel's file form in the app's UI state.
+serde.workspace = true
+tracing.workspace = true
+
+[features]
+# The shots name the sample clip's events in their own words (`Editor::tell_events`).
+test-support = []
+
+[dev-dependencies]
+# The real-MP4 fixture clips of the walkthroughs.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The player decodes on bsp-decode's pattern backend in the walkthroughs.
+ui-player = { workspace = true, features = ["test-support"] }
+# The synthetic input tracks of the overlay walkthroughs.
+bsp-input = { workspace = true, features = ["test-support"] }
+# The shots tell the stage their event words.
+ui-editor = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+# The stand-in frames of the shots (the fixture stills, `test_support`).
+image.workspace = true

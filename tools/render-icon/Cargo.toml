@@ -1,0 +1,15 @@
+[package]
+name = "render-icon"
+description = "Renders the app icon's SVG master into the committed .ico both exes embed and the window icon PNG, plus a preview sheet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+resvg.workspace = true
+image = { workspace = true, features = ["ico"] }

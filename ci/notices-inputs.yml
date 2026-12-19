@@ -1,0 +1,19 @@
+# The files the committed third-party notices are made from (scripts/notices.sh): a
+# change to one of them runs the notices' drift check. The one list: .gitlab-ci.yml includes it
+# for the `notices` job's rules:changes. Use the same inputs for the local check.
+# Format: one GitLab `changes` glob per line, as `  - "<glob>"`: `*` matches within a folder,
+# `**/` any number of folders; no braces.
+.notices-inputs:
+  - "Cargo.lock"
+  - "**/Cargo.toml"
+  - "ci/about.toml"
+  - "ci/about.hbs"
+  - "ci/install-build-deps.sh"
+  - "scripts/notices.sh"
+  - "scripts/windows-tool.sh"
+  - "assets/notices/**/*"
+  - "crates/ui-theme/assets/fonts/Inter-OFL.txt"
+  - "crates/bsp-input/AnalogSense-LICENSE.txt"
+  - "crates/bsp-encode/vendor/**/*LICENSE*"
+  - "crates/bsp-decode/vendor/**/*LICENSE*"
+  - "crates/bsp-sdk/vendor/**/*LICENSE*"

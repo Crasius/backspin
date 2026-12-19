@@ -1,0 +1,104 @@
+//! Everything the recording pipeline does on the GPU besides capture and encode (PL-06): the
+//! D3D11 device on the game's adapter, the texture pools, the conversion of a BGRA8 or, tone-mapped
+//! to SDR, an FP16 capture to NV12 (or, for 4:4:4, AYUV) with scaling, the HUD region statistics
+//! for the detectors, and GPU timers.
+//!
+//! # Flow per frame
+//!
+//! ```text
+//! WGC surface ─copy_from_surface─► capture lease ─Converter::convert─► NV12 lease ─► NVENC
+//!                                       └─RegionStats::submit (≤ 10 Hz)─► staging ring
+//!                                                    RegionStats::poll ─► ClassMasks ─► bsp-detect
+//! ```
+//!
+//! # API by consumer
+//!
+//! - **`bsp-capture`** creates its WGC frame pool on [`GpuDevice::device`]; the device comes from
+//!   [`GpuDevice::new`] with [`AdapterChoice::of_setting`] (the settings' GPU, else the
+//!   high-performance adapter), never "adapter 0". In the frame callback: [`CapturePool::acquire`],
+//!   then [`CaptureTexture::copy_from_surface`] on the lease's texture, release the WGC frame, and
+//!   hand the [`Lease`] with its `Timestamp` to the engine. `None` from `acquire` means the
+//!   converter is behind: drop the frame and count it (the pacer repeats the last one, PL-05).
+//! - **`bsp-engine`** owns an `Arc<GpuDevice>`, the pools, one [`Converter`] and one
+//!   [`RegionStats`] on its conversion thread. It sizes the output with [`output_size`] from the
+//!   content size and the setting, builds the pools with [`TexturePool::new`] and calls
+//!   [`TexturePool::resize`] when the content size changes. Per frame: an output lease,
+//!   [`Converter::convert`], the output lease to the encoder queue, and
+//!   [`Converter::take_mean_gpu_us`] into `PipelineStats::convert_gpu_us`. At the detector rate:
+//!   [`RegionStats::submit`] on the same capture texture; every frame [`RegionStats::poll`] into
+//!   the masks from [`RegionStats::masks`], allocated once.
+//! - **`bsp-encode`** registers each [`OutputTexture::texture`] of [`TexturePool::textures`] once per
+//!   [`TexturePool::generation_id`] (`D3D11_USAGE_DEFAULT`, `DXGI_FORMAT_NV12` or
+//!   `DXGI_FORMAT_AYUV`, bound as render target and unordered access, no CPU access) and maps the leased one per frame. Dropping the
+//!   lease after the packet is out returns the texture.
+//! - **`bsp-detect`** sees only `bsp_model::detect::ClassMasks`; no GPU type reaches it.
+//! - **Settings** list the GPUs with [`list_adapters`].
+//! - **Device loss.** A TDR or a driver update removes the device and every object on it.
+//!   [`GpuDevice::removal`] says why ([`DeviceRemoval`]); the engine asks after a failed call and
+//!   once a second, and rebuilds its stages on a new device.
+//!
+//! # Threads, waits and memory
+//!
+//! - [`GpuDevice`] is `Send + Sync` and shared through an `Arc`. Multithread protection serialises
+//!   the immediate context, so the capture thread's copies and the conversion thread's dispatches
+//!   may interleave; only the conversion thread binds compute state.
+//! - Leases move between threads; a slot returns on the thread that drops it.
+//! - Nothing here waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`, and both report
+//!   "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
+//!   the thumbnails of the black-capture check (BGRA, at most 160 pixels a side, at most twice a
+//!   second; see Thumbnails below) and timer queries; no full frame leaves the GPU (PL-06).
+//! - After setup, acquire, copy, convert, submit and poll allocate nothing (RS-ENG-02; the GPU test
+//!   `convert_submit_and_poll_allocate_nothing_in_steady_state` proves it).
+//!
+//! # HDR
+//!
+//! An FP16 scRGB capture (an HDR display) is tone-mapped to SDR inside each pass that reads
+//! it, the conversion, the region pass and the thumbnails, from one HLSL source (module `tone`), so
+//! the clip, the detector and the black-capture check see one SDR picture. The map's
+//! [`ToneState`] is the engine's: SDR content stays exact, HDR content gets the roll-off. An HDR
+//! clip (P010 with PQ) is not built.
+//!
+//! # Thumbnails
+//!
+//! **`bsp-engine`**'s black-capture check (PL-09) runs [`Thumbnails`] at most twice a second: one
+//! more read-back of a few KB besides the region masks and the timers. The pass is a dispatch,
+//! so it runs on the conversion thread, the only one that binds compute state (module
+//! `thumbnail`).
+
+mod convert;
+mod error;
+mod pending;
+mod platform;
+mod pool;
+mod regions;
+mod size;
+mod thumbnail;
+mod timer;
+mod tone;
+
+#[cfg(test)]
+mod gpu_tests;
+
+pub use convert::Converter;
+pub use error::GpuError;
+pub use platform::{
+    Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
+    GpuDevice, OutputFormat, OutputTexture, gpu_class, list_adapters,
+};
+pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
+pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
+pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};
+pub use thumbnail::{ALPHA_PER_WHITE, THUMBNAIL_SIDE, Thumbnails};
+pub use timer::{GpuTimer, TIMER_SLOTS};
+pub use tone::ToneState;
+
+/// The pool of captured frames.
+pub type CapturePool = TexturePool<CaptureTexture>;
+
+/// The pool of conversion outputs, NVENC's inputs.
+pub type OutputPool = TexturePool<OutputTexture>;
+
+// The allocation-free tests (RS-ENG-02) count through this allocator; it never ships.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: bsp_testkit::CountingAllocator = bsp_testkit::CountingAllocator;

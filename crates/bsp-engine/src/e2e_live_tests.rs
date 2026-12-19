@@ -1,0 +1,131 @@
+//! The end-to-end check of a live settings change (`control::live::changes`), a child of the
+//! engine's e2e module for its helpers and its scope (`super`, module doc, Only the test's own
+//! processes): the game's own bitrate changes while its replay buffer runs, and one clip over the
+//! change holds the frames before and after it, from an encoder that was opened once and took
+//! the rate control in its session. It needs a display, a GPU and NVENC, so the default test run
+//! skips it; run it when no game runs, alone in its process (the seam's counts are process-wide):
+//! `cargo test -p bsp-engine --lib e2e_a_new_bitrate -- --ignored --nocapture --test-threads 1`.
+//!
+//! The bytes do not show the change here: the pattern is a simple picture that takes about
+//! 0.5 Mbit/s at 20 Mbit/s and at 5 Mbit/s alike, and 5 Mbit/s is the
+//! lowest bitrate the settings take. That the bytes follow a rate control NVENC took is
+//! `bsp-encode`'s check on a picture that needs them
+//! (`a_new_rate_control_goes_into_the_running_session`); this one prints both rates.
+
+use bsp_model::settings::GameField;
+
+use super::*;
+use crate::frame::encode::seam;
+
+/// How long the session buffers before the change, and after it before the clip.
+const EACH_SIDE: TimeSpan = TimeSpan::from_secs(5);
+/// Left out on either side of the change when the clip's bytes are measured: the frames in flight
+/// when the settings arrived and the rate control settling on its new target.
+const MARGIN: TimeSpan = TimeSpan::from_secs(1);
+
+/// The video bits per second `path` holds between `from` and `to` of its presentation.
+#[expect(clippy::cast_precision_loss, reason = "a byte count printed as a rate")]
+fn video_bps(path: &Path, from: TimeSpan, to: TimeSpan) -> f64 {
+    let file = Mp4File::open(path).unwrap();
+    let video = file.video_track().unwrap();
+    let track = file.track(video).unwrap();
+    let samples = file.samples(video).iter().filter(|sample| {
+        let at = track.presentation_time(sample.pts);
+        at >= from && at < to
+    });
+    let bytes: u64 = samples.map(|sample| u64::from(sample.size)).sum();
+    bytes as f64 * 8.0 / (to - from).as_secs_f64()
+}
+
+/// A new bitrate of the game goes into the running session (rule `pipeline`; `frame::encode`, A
+/// new rate control): the replay buffer stays on, the encoder is not opened again and takes the
+/// rate control in its session, and a clip over the change decodes with every frame of both
+/// sides, its sidecar naming the bitrate it measured.
+#[test]
+#[ignore = "e2e: GPU, display"]
+fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change() {
+    let _watchdog = Watchdog::new("engine e2e live bitrate", Duration::from_secs(120));
+    let _log = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
+    // Declared first, so it drops last: after the engine has closed every file in it.
+    let root = RunRoot::new("e2e-live");
+    let paths = root.paths();
+    let Children { window, load, gpu, placement } = start_children_and_place();
+    let (sender, events) = mpsc::channel();
+    let sink = Box::new(move |event| {
+        // The receiver outlives the engine; a send after it is gone has nobody to tell.
+        let _gone = sender.send(event);
+    });
+    let scope = own_scope(&window);
+    let mut engine = Engine::start_scoped(paths.clone(), Arc::new(QpcClock), sink, scope).unwrap();
+    let mut settings = settings();
+    engine.apply_settings(&settings);
+    let mut seen = Vec::new();
+    buffering_own_game(&engine, &events, &mut seen);
+    collect_until(&events, QpcClock.now() + EACH_SIDE, &mut seen);
+    let (opens, rates) = (seam::encoder_opens(), seam::rates_taken());
+
+    // The game's own bitrate, as the settings page stores it: the lowest the settings take.
+    let low = Bitrate::from_mbps(5);
+    let mut own = settings.clone();
+    own.recording.rate_control = RateControl::Bitrate(low);
+    settings.per_game.set(&GameId::new(GAME), GameField::RateControl, &own);
+    let changed = QpcClock.now();
+    engine.apply_settings(&settings);
+    let mut buffering = true;
+    while QpcClock.now() < changed + EACH_SIDE {
+        collect_until(&events, QpcClock.now() + TimeSpan::from_millis(250), &mut seen);
+        buffering &= matches!(engine.status().state, RecorderState::Buffering { .. });
+    }
+
+    // One clip from 4 s before the change to now.
+    let at = QpcClock.now();
+    let after_change = at.since(changed);
+    let length = after_change + EACH_SIDE - MARGIN;
+    engine.command(PipelineCommand::SaveClip { length: Some(length), at });
+    let status =
+        await_status(&engine, &events, &mut seen, "the clip saved", |s| s.stats.clips_saved >= 1);
+    let (opens_after, rates_after) = (seam::encoder_opens(), seam::rates_taken());
+    print_placement_at_the_end(placement.as_ref());
+    Box::new(engine).shutdown();
+    let load_exit = load.map(ChildProcess::close);
+    let gpu_exit = close_gpu_load(gpu);
+    assert!(window.close().success(), "the pattern window process");
+    assert!(load_exit.is_none_or(|exit| exit.success()), "the CPU load process: {load_exit:?}");
+    assert!(gpu_exit.is_none_or(|exit| exit.success()), "the GPU load process: {gpu_exit:?}");
+    println!("status {status:#?}");
+
+    let failures: Vec<&PipelineEvent> =
+        seen.iter().filter(|e| matches!(e, PipelineEvent::CommandFailed { .. })).collect();
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(buffering, "the replay buffer stayed on over the change");
+    assert!(opens >= 1, "an encoder ran before the change");
+    assert_eq!(opens_after, opens, "the encoder was not opened again");
+    assert_eq!(rates_after, rates + 1, "the running encoder took the rate control");
+
+    let clip = saved(&seen, ClipKind::Manual);
+    let back = read_back(&clip);
+    describe("clip over the change", &back);
+    check_frames("clip over the change", &back);
+    // The window of the clip: `length`, from the keyframe at or before its start (GOPs of 1 s),
+    // less the frames still in the encoder when the command arrived.
+    let window_ok = back.video >= length - frame().mul(3)
+        && back.video <= length + TimeSpan::from_secs(1) + frame();
+    assert!(window_ok, "the clip window: {} for {length}", back.video);
+
+    // The change lies as far before the clip's end as the clip was saved after it.
+    let change = back.video - after_change;
+    let before = video_bps(&clip, TimeSpan::ZERO, change - MARGIN);
+    let after = video_bps(&clip, change + MARGIN, back.video);
+    println!(
+        "video before the change {:.0} kbit/s, after it {:.0} kbit/s (set: {low})",
+        before / 1e3,
+        after / 1e3
+    );
+
+    let sidecar = sidecar_of(&paths, &clip);
+    assert_eq!(sidecar.game, GameId::new(GAME));
+    assert_eq!(sidecar.video.codec, super::codec());
+    // The clip starts before the change, so its sidecar names what the file measures.
+    let named = sidecar.video.bitrate;
+    assert!(named != low && named != Bitrate::from_mbps(20), "a measured bitrate: {named}");
+}

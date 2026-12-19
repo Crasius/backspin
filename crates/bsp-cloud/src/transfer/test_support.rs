@@ -1,0 +1,167 @@
+//! A bench for the transfer tests: a temp folder with synthetic files, a manual clock, a wait
+//! that moves it, and transfers that cut files into parts of [`PART`] bytes, so a test of four
+//! parts moves a few kilobytes. Its transfers have one lane unless a test asks for more
+//! ([`Bench::lanes`]), so parts go up one after another and a test names the order of its sends.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::{CloudCopy, TargetId};
+use bsp_model::ids::ClipId;
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::units::{Bitrate, ByteSize};
+
+use super::{ClipUpload, FileUpload, Lanes, Transfer, TransferError, Uploaded};
+use crate::pace::{Pace, Progress};
+use crate::target::Target;
+use crate::wait::ClockWait;
+
+/// The part size of the bench's transfers.
+pub(crate) const PART: u64 = 1000;
+
+static SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) struct Bench {
+    dir: PathBuf,
+    pub clock: ManualClock,
+    pub wait: ClockWait,
+    pub progress: Progress,
+    lanes: Arc<Lanes>,
+}
+
+impl Bench {
+    /// A sidecar every version of the reader takes.
+    pub const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2",
+        "kind":"auto","created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
+        "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
+    pub const CLIP: ClipId = ClipId::from_u128(7);
+
+    pub fn new(name: &str) -> Self {
+        // The bench's folder is a test's own: no flush to the disk.
+        bsp_model::scratch::declare();
+        let unique = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join("bsp-cloud-tests")
+            .join(format!("{name}-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // 2026-11-12, so a journal's age is a real span.
+        let clock =
+            ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
+        Self {
+            dir,
+            wait: ClockWait::new(clock.clone()),
+            clock,
+            progress: Progress::new(),
+            lanes: Arc::new(Lanes::new(1)),
+        }
+    }
+
+    /// The same bench with `cap` lanes: up to `cap` parts go up at once.
+    pub fn lanes(mut self, cap: usize) -> Self {
+        self.lanes = Arc::new(Lanes::new(cap));
+        self
+    }
+
+    pub fn path(&self, relative: &str) -> PathBuf {
+        self.dir.join(relative)
+    }
+
+    /// Writes `len` bytes that differ from part to part to `relative` and returns its path.
+    pub fn file(&self, relative: &str, len: usize) -> PathBuf {
+        let path = self.path(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes(len)).unwrap();
+        path
+    }
+
+    pub fn journal(&self) -> PathBuf {
+        self.path("journals/00000000000000000000000000000007.json")
+    }
+
+    pub fn target_id() -> TargetId {
+        TargetId::new("fake").unwrap()
+    }
+
+    /// Runs `work` with a transfer on `target`, paced at `rate`.
+    pub fn with<T>(
+        &self,
+        target: &dyn Target,
+        rate: Option<Bitrate>,
+        work: impl FnOnce(&Transfer<'_>) -> T,
+    ) -> T {
+        let pace = Pace::new(&self.clock, &self.wait, rate);
+        let transfer = Transfer {
+            target,
+            pace: &pace,
+            progress: &self.progress,
+            part_size: ByteSize::from_bytes(PART),
+            lanes: Arc::clone(&self.lanes),
+            first: false,
+        };
+        work(&transfer)
+    }
+
+    /// Uploads `video` to `target` through the bench's journal.
+    pub fn upload(
+        &self,
+        target: &dyn Target,
+        video: &Path,
+        checksum: bool,
+    ) -> Result<Uploaded, TransferError> {
+        let (id, journal) = (Self::target_id(), self.journal());
+        self.with(target, None, |transfer| {
+            transfer.upload_file(&FileUpload {
+                clip: Self::CLIP,
+                target: &id,
+                path: video,
+                name: "cs2/clip.mp4",
+                journal: &journal,
+                checksum,
+            })
+        })
+    }
+
+    /// Uploads `video` as a clip without picture, with a sidecar written beside it; the copy.
+    pub fn upload_to(&self, target: &dyn Target, video: &Path) -> CloudCopy {
+        let sidecar = video.with_extension("json");
+        fs::write(&sidecar, Self::SIDECAR).unwrap();
+        let (id, journal) = (Self::target_id(), self.journal());
+        self.with(target, None, |transfer| {
+            transfer.upload_clip(&ClipUpload {
+                clip: Self::CLIP,
+                target: &id,
+                video,
+                picture: None,
+                sidecar: &sidecar,
+                recording: false,
+                journal: &journal,
+                checksum: false,
+            })
+        })
+        .unwrap()
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            // A folder that stays is in the temp folder; the next run uses a new one.
+            let _left_behind = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// `len` bytes of a fixed sequence without a short period.
+pub(crate) fn bytes(len: usize) -> Vec<u8> {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect()
+}

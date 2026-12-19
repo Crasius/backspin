@@ -1,0 +1,24 @@
+[package]
+name = "game-valorant"
+description = "The integration of VALORANT: its log reader, its match report from Riot's match details and its HUD profiles per language for the screen rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The Basic credentials of the Riot Client's local API (module `riot`).
+base64.workspace = true
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The pin of the shipped root's SHA-256: rustls reads the PEM, ring hashes the certificate.
+ring.workspace = true
+rustls.workspace = true

@@ -1,0 +1,270 @@
+//! The state of a running upload on disk (`docs/architecture.md`, Cloud, The upload, safe
+//! against a crash).
+//!
+//! One file per clip whose video is on its way, `<local folder>\cloud\uploads\<clip id>.json`
+//! (`crate::files::journal_file`): the target, the object, the upload id, the
+//! part size, the file's length and modified time when reading began, and each finished part
+//! with its number, length, MD5, its CRC64NVME when the upload sends checksums, and the `ETag`
+//! the target answered. It is written atomically (`bsp_store::atomic`) when the upload begins,
+//! so a crash right after leaves a file that names the upload, and again after every part. The
+//! caller deletes it once the copy is recorded in the clip's sidecar ([`remove`]).
+//!
+//! # A set of parts
+//! Parts go up side by side (`crate::transfer::upload`), so they finish in any order: the
+//! journal holds the set of finished parts, kept by number, with gaps while the upload runs.
+//! The whole object's checksum is not kept: it follows from the parts' own
+//! (`crate::verify::crc64_of_parts`). Version 1 held the parts up to a number and a running
+//! checksum; a journal of that version is no journal (below), and its upload starts over.
+//!
+//! # Resume
+//! A journal found at start may be picked up only when it still describes this upload
+//! ([`Journal::describes`]): the same target and object, the file's length and time unchanged,
+//! not older than [`MAX_AGE`]. The transfer then asks the target which parts it holds
+//! ([`Journal::agrees_with`]) and sends exactly the parts the journal lacks. Anything else
+//! aborts the upload at the target and starts over.
+//!
+//! # Rounds without progress
+//! A target may refuse the parts of one upload for good while it answers its other calls
+//! (`crate::transfer::upload`, A stuck upload). The journal counts the rounds in a row that
+//! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
+//! zero. A journal of an earlier build has no count and starts at zero.
+//!
+//! A journal that cannot be read (a damaged file, another version) is no journal: the upload
+//! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
+//! uploads (`crate::transfer::leftovers`).
+//!
+//! No key, signature or signed URL is ever written here; an upload id is no secret.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::TargetId;
+use bsp_model::ids::ClipId;
+use bsp_model::time::{TimeSpan, WallTime};
+
+use crate::target::{HeldPiece, PieceDone};
+use crate::verify::{FileStamp, bare_etag};
+
+/// The version this build writes and reads.
+const VERSION: u32 = 2;
+
+/// A journal older than this is not resumed (our own: a target may forget an unfinished upload
+/// after seven days \[docs: R2\]).
+pub const MAX_AGE: TimeSpan = TimeSpan::from_secs(6 * 86_400);
+
+/// Rounds in a row without a landed part after which an upload that holds parts starts over
+/// (our own; `crate::transfer::upload`, A stuck upload).
+pub const MAX_STALLED: u32 = 3;
+
+/// A running upload (module doc).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Journal {
+    version: u32,
+    pub clip: ClipId,
+    pub target: TargetId,
+    /// The object's name under the target's root, as the upload was asked for.
+    pub name: String,
+    /// The object's full name on the target.
+    pub object: String,
+    /// `None` for a file that goes up as one piece.
+    pub upload_id: Option<String>,
+    pub part_size: u64,
+    /// The file's length when reading began.
+    pub file_size: u64,
+    /// The file's modified time when reading began.
+    pub file_modified: WallTime,
+    pub started: WallTime,
+    /// The upload sends a CRC64NVME with every part and for the whole object.
+    pub checksum: bool,
+    /// The finished parts by rising number, each once (module doc, A set of parts).
+    pub parts: Vec<PieceDone>,
+    /// Rounds in a row that reached the parts and landed none (module doc, Rounds without
+    /// progress).
+    #[serde(default)]
+    pub stalled: u32,
+}
+
+/// What a new journal starts with.
+#[derive(Clone, Debug)]
+pub struct Opening {
+    pub clip: ClipId,
+    pub target: TargetId,
+    pub name: String,
+    pub object: String,
+    pub upload_id: Option<String>,
+    pub part_size: u64,
+    pub file: FileStamp,
+    pub started: WallTime,
+    pub checksum: bool,
+}
+
+impl Journal {
+    /// The journal of an upload that just began.
+    pub fn open(opening: Opening) -> Self {
+        Self {
+            version: VERSION,
+            clip: opening.clip,
+            target: opening.target,
+            name: opening.name,
+            object: opening.object,
+            upload_id: opening.upload_id,
+            part_size: opening.part_size,
+            file_size: opening.file.size.as_bytes(),
+            file_modified: opening.file.modified,
+            started: opening.started,
+            checksum: opening.checksum,
+            parts: Vec::new(),
+            stalled: 0,
+        }
+    }
+
+    /// The journal at `path`; `None` when there is none or it cannot be read (module doc).
+    pub fn load(path: &Path) -> Option<Self> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                tracing::warn!(
+                    "An upload journal could not be read, the upload starts over: {error}"
+                );
+                return None;
+            }
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(journal) if journal.version == VERSION && journal.is_whole() => Some(journal),
+            Ok(_) | Err(_) => {
+                tracing::warn!(
+                    "An upload journal is damaged or of another version; the upload starts over."
+                );
+                None
+            }
+        }
+    }
+
+    /// Writes the journal atomically.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        bsp_store::atomic::write_json(path, self)
+    }
+
+    /// The parts count from 1 and stand by rising number, each once.
+    fn is_whole(&self) -> bool {
+        self.part_size > 0
+            && self.parts.first().is_none_or(|part| part.number >= 1)
+            && self.parts.is_sorted_by(|before, after| before.number < after.number)
+    }
+
+    /// Whether the journal is of the upload of `file` as `name` to `target`, young enough to
+    /// go on (module doc, Resume).
+    pub fn describes(&self, target: &TargetId, name: &str, file: FileStamp, now: WallTime) -> bool {
+        &self.target == target
+            && self.name == name
+            && self.file_size == file.size.as_bytes()
+            && self.file_modified == file.modified
+            && (0..=MAX_AGE.as_millis()).contains(&self.age_ms(now))
+    }
+
+    /// Whether the journal is older than [`MAX_AGE`] at `now`: its upload is not resumed. One
+    /// from the future (the clock went back) is not resumed either, but is not expired.
+    pub fn expired(&self, now: WallTime) -> bool {
+        self.age_ms(now) > MAX_AGE.as_millis()
+    }
+
+    fn age_ms(&self, now: WallTime) -> i64 {
+        now.as_unix_millis().saturating_sub(self.started.as_unix_millis())
+    }
+
+    /// Whether the target holds every part of the journal as the journal knows it: the same
+    /// number, length and `ETag`. Parts the target holds beyond them are sent again.
+    pub fn agrees_with(&self, held: &[HeldPiece]) -> bool {
+        self.parts.iter().all(|part| {
+            held.iter().any(|piece| {
+                piece.number == part.number
+                    && piece.len == part.len
+                    && bare_etag(&piece.etag) == bare_etag(&part.etag)
+            })
+        })
+    }
+
+    /// Records a finished part at its place by number; a part recorded before is replaced.
+    /// The round is no longer one without progress.
+    pub fn record(&mut self, part: PieceDone) {
+        place(&mut self.parts, part);
+        self.stalled = 0;
+    }
+
+    /// Whether part `number` is finished.
+    pub fn has(&self, number: u32) -> bool {
+        holds(&self.parts, number)
+    }
+
+    /// Bytes of the finished parts.
+    pub fn bytes_done(&self) -> u64 {
+        self.parts.iter().fold(0, |sum, part| sum.saturating_add(part.len))
+    }
+}
+
+/// Puts `part` into `parts`, which stand by rising number, at its place; a part of the same
+/// number is replaced.
+pub(crate) fn place(parts: &mut Vec<PieceDone>, part: PieceDone) {
+    match parts.binary_search_by_key(&part.number, |held| held.number) {
+        Ok(at) => {
+            if let Some(held) = parts.get_mut(at) {
+                *held = part;
+            }
+        }
+        Err(at) => parts.insert(at, part),
+    }
+}
+
+/// Whether `parts`, which stand by rising number, hold part `number`.
+pub(crate) fn holds(parts: &[PieceDone], number: u32) -> bool {
+    parts.binary_search_by_key(&number, |held| held.number).is_ok()
+}
+
+/// Deletes the journal at `path`; a missing one is fine.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The upload ids the journals in `dir` name: the unfinished uploads the sweep must keep.
+pub fn upload_ids(dir: &Path) -> BTreeSet<String> {
+    journals(dir).filter_map(|(_, journal)| journal.upload_id).collect()
+}
+
+/// Deletes the journals in `dir` that are [`Journal::expired`] at `now`: no upload resumes from
+/// one, so the sweep may abort the upload it names (`crate::transfer::leftovers`). How many
+/// went; one that could not be deleted is logged and stays.
+pub fn remove_expired(dir: &Path, now: WallTime) -> u32 {
+    let mut removed = 0_u32;
+    for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
+        match remove(&path) {
+            Ok(()) => removed += 1,
+            Err(error) => {
+                tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);
+            }
+        }
+    }
+    removed
+}
+
+/// Every journal in `dir` that can be read, with its path.
+fn journals(dir: &Path) -> impl Iterator<Item = (PathBuf, Journal)> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+        .filter_map(|path| Journal::load(&path).map(|journal| (path, journal)))
+}
+
+#[cfg(test)]
+#[path = "journal_tests.rs"]
+mod tests;

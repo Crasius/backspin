@@ -1,0 +1,148 @@
+{
+  "game": "the-finals",
+  "version": 7,
+  "made_for": {
+    "game_version": "after the HUD rework of November 2026",
+    "resolution": [2560, 1440],
+    "hud_scale": "default",
+    "language": "en"
+  },
+  "classes": [
+    {
+      "name": "text",
+      "constraints": [
+        { "weights": [0, 0, 0, 0, 1], "threshold": 200 },
+        { "weights": [0, 0, 0, -1, 1], "threshold": -35 }
+      ]
+    },
+    {
+      "name": "warm",
+      "constraints": [
+        { "weights": [0, 0, 0, 1, -1], "threshold": 100 },
+        { "weights": [0, 0, 0, 1, 0], "threshold": 130 },
+        { "weights": [0, -1, 0, 1, 0], "threshold": 85 },
+        { "weights": [1, -1, 0, 0, 0], "threshold": 35 }
+      ]
+    },
+    {
+      "name": "green",
+      "constraints": [
+        { "weights": [0, 0, 0, 1, -1], "threshold": 100 },
+        { "weights": [0, 0, 0, 1, 0], "threshold": 130 },
+        { "weights": [0, 1, -1, 0, 0], "threshold": 85 },
+        { "weights": [-1, 1, 0, 0, 0], "threshold": -90 }
+      ]
+    },
+    {
+      "name": "blue",
+      "constraints": [
+        { "weights": [0, 0, 0, 1, -1], "threshold": 100 },
+        { "weights": [0, 0, 0, 1, 0], "threshold": 130 },
+        { "weights": [0, -1, 1, 0, 0], "threshold": -86 },
+        { "weights": [-1, 1, 0, 0, 0], "threshold": -90 }
+      ]
+    },
+    {
+      "name": "ink",
+      "constraints": [],
+      "contrast": { "skip": 12, "rows": 4, "reach": 1, "threshold": 48 }
+    },
+    {
+      "name": "crimson",
+      "constraints": [
+        { "weights": [1, -1, 0, 0, 0], "threshold": 85 },
+        { "weights": [1, 0, -1, 0, 0], "threshold": 75 },
+        { "weights": [0, -1, 0, 0, 0], "threshold": -90 },
+        { "weights": [1, 0, 0, 0, 0], "threshold": 130 }
+      ]
+    }
+  ],
+  "banner": {
+    "region": { "x": 0.35, "y": 0.58, "w": 0.30, "h": 0.10, "grid_w": 384, "grid_h": 72 },
+    "layouts": [
+      { "word_class": "text", "name_classes": ["warm", "green", "blue"] },
+      { "word_class": "ink", "name_classes": ["ink"] }
+    ],
+    "band": { "rows": 10, "min_cells": 40, "top": [14, 44], "max_bands": 4 },
+    "column_min_cells": 2,
+    "name": { "max_gap": 6, "width": [8, 140] },
+    "word": { "max_gap": 4, "search": 130, "line_pad": 2 },
+    "centre": { "at": 0.5, "tolerance": 0.08 },
+    "signature_bins": 48,
+    "actions": [
+      {
+        "word": "ELIMINATED",
+        "event": "kill",
+        "mask": "eliminated.png",
+        "name_class": "warm",
+        "width": [52, 70],
+        "gap": [2, 55],
+        "min_score": 0.6
+      },
+      {
+        "word": "ASSIST",
+        "event": "assist",
+        "mask": "assist.png",
+        "name_class": "warm",
+        "width": [29, 43],
+        "gap": [2, 55],
+        "min_score": 0.6
+      },
+      {
+        "word": "REVIVE",
+        "event": "revive",
+        "mask": "revive.png",
+        "name_class": "blue",
+        "width": [29, 43],
+        "gap": [2, 55],
+        "min_score": 0.6
+      }
+    ]
+  },
+  "dead": {
+    "classes": ["warm", "green", "blue"],
+    "checks": [
+      {
+        "name": "respawn bar",
+        "region": { "x": 0.60, "y": 0.90, "w": 0.30, "h": 0.09, "grid_w": 160, "grid_h": 30 },
+        "lit_rows": [17, 29],
+        "clear_rows": [2, 11],
+        "min_lit": 0.6,
+        "max_clear": 0.25
+      },
+      {
+        "name": "eliminated-by header",
+        "region": { "x": 0.89, "y": 0.27, "w": 0.06, "h": 0.0625, "grid_w": 24, "grid_h": 25 },
+        "lit_rows": [14, 24],
+        "clear_rows": [0, 9],
+        "min_lit": 0.5,
+        "max_clear": 0.25
+      }
+    ],
+    "enter_checks": 2,
+    "mixed_ticks": 5,
+    "hold_checks": 1,
+    "release_ticks": 20,
+    "settle_ticks": 3
+  },
+  "marker": {
+    "region": { "x": 0.4485, "y": 0.4084, "w": 0.1031, "h": 0.1834, "grid_w": 88, "grid_h": 88 },
+    "class": "crimson",
+    "event": "kill",
+    "stroke": 1,
+    "beside": [4, 6],
+    "length": [10, 16],
+    "max_beside": 0.45,
+    "debounce_ms": 300,
+    "lookback_ms": 10000,
+    "confidence": 95
+  },
+  "fusion": {
+    "fire_ticks": 3,
+    "rearm_ticks": 15,
+    "new_name_gap_ticks": 3,
+    "life_ticks": 36,
+    "word_shift": 1,
+    "confidence_cap": 90
+  }
+}

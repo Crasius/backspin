@@ -1,0 +1,56 @@
+[package]
+name = "bsp-store"
+description = "Data folders, settings, the clip library index and retention."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Lets a test of a crate above write its scratch files without the flush to the disk
+# (`bsp_model::scratch`, src/atomic.rs; rule testing, RL015).
+test-support = ["bsp-model/test-support"]
+
+[dependencies]
+# The add-on manifest the discovery reads (src/addons.rs).
+bsp-addon.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The log files of the recorder and the app (src/logging.rs).
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# Known folders (AppData, Videos), the clips' pictures through WIC, files on the clipboard (Copy
+# file) and dragged out as files (the shell's data object of item ids, SHDoDragDrop), the Steam folder from the registry, a drive's free space and its SSD check through
+# IOCTL_STORAGE_QUERY_PROPERTY, the clip's named mutex, a program file's icon
+# (SHDefExtractIconW and WIC's CreateBitmapFromHICON) (src/platform/; the JPEG encoder's quality
+# option is a property bag of VARIANTs).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The drag's test reads the files back from its data object (`IDataObject::GetData`).
+windows = { workspace = true, features = ["Win32_Graphics_Gdi"] }

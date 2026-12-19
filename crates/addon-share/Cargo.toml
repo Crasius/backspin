@@ -1,0 +1,54 @@
+[package]
+name = "addon-share"
+description = "The network share add-on's program: moves the user's old clips to a folder on a NAS or a Windows share by age under the game gate, proves each copy by reading it back, plays the clips that live there, runs the user's actions on them and draws its own settings page."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `addons\share\Backspin Share.exe` beside `addon.json`: a target name cannot hold
+# a space (bsp_model::exe), so the ship renames it.
+[[bin]]
+name = "backspin-addon-share"
+path = "src/main.rs"
+
+[dependencies]
+bsp-addon.workspace = true
+bsp-addon-kit.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-ipc.workspace = true
+# The share target, the transfer, the proof, the plan, the game gate's watch and the streaming
+# source; the Credential Manager for the share's optional sign-in.
+bsp-cloud.workspace = true
+# The byte source trait the remote source reads through (src/clip/stream.rs).
+bsp-media.workspace = true
+# The timeline strip kept before a video leaves this PC, on the GPU's decoder
+# (src/control/work.rs).
+bsp-decode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# The settings page (src/ui/): egui code on the app's theme and widgets, never eframe.
+egui.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The strip tests: a fixture clip, decoded on the pattern backend.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-decode = { workspace = true, features = ["test-support"] }
+# The settings page's walkthrough and shots (src/ui/tests.rs).
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+
+[build-dependencies]
+# The icon and the asInvoker manifest of the add-on's program (build.rs).
+winresource.workspace = true

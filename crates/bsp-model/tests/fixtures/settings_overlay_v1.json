@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "recording": {
+    "frame_rate": 240,
+    "input": false,
+    "input_keys": [
+      17,
+      30,
+      31,
+      32,
+      57
+    ]
+  },
+  "overlay": {
+    "defaults": {
+      "on": false,
+      "mouse": {
+        "on": true,
+        "place": {
+          "x": 9000,
+          "y": 8100,
+          "height": 2200
+        },
+        "style": {
+          "preset": "ink"
+        }
+      },
+      "keys": {
+        "on": true,
+        "place": {
+          "x": 1700,
+          "y": 8400,
+          "height": 2000
+        },
+        "style": {
+          "preset": "movement"
+        }
+      }
+    },
+    "games": {
+      "cs2": {
+        "on": true,
+        "mouse": {
+          "on": true,
+          "place": {
+            "x": 9000,
+            "y": 8100,
+            "height": 2200
+          },
+          "style": {
+            "preset": "drift"
+          }
+        },
+        "keys": {
+          "on": true,
+          "place": {
+            "x": 1700,
+            "y": 8400,
+            "height": 2000
+          },
+          "style": {
+            "custom": {
+              "gap": 8,
+              "radius": 14,
+              "idle_fill": [
+                0,
+                0,
+                0,
+                115
+              ],
+              "idle_text": [
+                241,
+                241,
+                243,
+                179
+              ],
+              "idle_edge": [
+                241,
+                241,
+                243,
+                46
+              ],
+              "pressed_fill": [
+                241,
+                241,
+                243,
+                255
+              ],
+              "pressed_text": [
+                18,
+                18,
+                20,
+                255
+              ],
+              "effect": "sink",
+              "animation": 100,
+              "weight": "medium",
+              "hide_idle": false,
+              "opacity": 100
+            }
+          }
+        }
+      },
+      "the-finals": {
+        "on": true,
+        "mouse": {
+          "on": true,
+          "place": {
+            "x": 9000,
+            "y": 8100,
+            "height": 2200
+          },
+          "style": {
+            "preset": "plate"
+          }
+        },
+        "keys": {
+          "on": true,
+          "place": {
+            "x": 1700,
+            "y": 8400,
+            "height": 2000
+          },
+          "style": {
+            "preset": "shooter"
+          }
+        }
+      }
+    }
+  }
+}

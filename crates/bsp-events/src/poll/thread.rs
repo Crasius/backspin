@@ -1,0 +1,304 @@
+//! One poll thread per running poll source: it runs its game's round
+//! (`bsp_integration::PollRound`) over the client once a second and hands each snapshot to a sink.
+//! It is no pipeline thread (PL-01): it may block on its socket, and nothing on the frame path
+//! waits for it.
+//!
+//! - **Rate.** One round per second, counted from the end of the round before, so a slow API
+//!   never stacks rounds (our own budget: the trigger policy's clips are seconds long, and a
+//!   round costs the game two small JSON answers over a kept connection).
+//! - **States.** Before a match loads, the game's API refuses connections; that is quiet. The
+//!   sink gets [`PollUpdate::Answering`] at the first round that returns data,
+//!   [`PollUpdate::Silent`] at the first round that does not after that, and
+//!   [`PollUpdate::Failed`] once for a failure that is not a missing API (a certificate that is
+//!   not the pinned root's, a malformed response) until a round succeeds again. A status other
+//!   than 200 counts as not answering: the API is up but has no data yet \[untested\]. After a
+//!   round that failed in any way the thread drops the connection, so the next round connects
+//!   again.
+//! - **Stop.** [`PollThread::stop`] closes the channel the thread waits on between rounds and
+//!   returns at once: it never waits for a round in flight, which ends first, bounded by the
+//!   client's timeouts (module `client`: a 500 ms connect, 1 s per read or write, one resend of
+//!   a stale request), seconds at worst. [`PollThread::is_finished`] tells when the thread
+//!   ended, and [`PollThread::join`] waits for that and returns the final counters, at once
+//!   after it ended. The owner of the threads decides when to join and keeps one thread per game
+//!   (the engine's `poll::Polls`). A dropped thread is stopped the same way and ends on its own.
+//! - **Counters** of rounds and their outcomes are in [`PollStats`].
+
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use bsp_integration::{PollDef, PollSnapshot, RoundError};
+use bsp_model::game::GameId;
+
+use crate::poll::client::ApiClient;
+use crate::poll::payload::PollUpdate;
+use crate::poll::verify::PinnedRoot;
+
+/// The wait between two rounds (module doc, Rate; our own number).
+pub const POLL_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, thiserror::Error)]
+pub enum PollError {
+    #[error("the TLS setup failed: {0}")]
+    Tls(#[source] rustls::Error),
+    #[error("cannot start the poll thread: {0}")]
+    Thread(#[source] io::Error),
+}
+
+/// Counters since the thread started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PollStats {
+    pub rounds: u64,
+    /// Rounds that returned data.
+    pub answered: u64,
+    /// Rounds the API did not answer or answered without data (module doc, States).
+    pub unanswered: u64,
+    /// Rounds that failed otherwise.
+    pub failed: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    rounds: AtomicU64,
+    answered: AtomicU64,
+    unanswered: AtomicU64,
+    failed: AtomicU64,
+}
+
+impl Counters {
+    fn snapshot(&self) -> PollStats {
+        let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        PollStats {
+            rounds: read(&self.rounds),
+            answered: read(&self.answered),
+            unanswered: read(&self.unanswered),
+            failed: read(&self.failed),
+        }
+    }
+}
+
+/// How the last round went, for the state changes the sink hears of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Waiting,
+    Answering,
+    Failing,
+}
+
+/// A running poll thread (module doc, Stop).
+pub struct PollThread {
+    game: GameId,
+    counters: Arc<Counters>,
+    /// Dropped to stop the thread: the closed channel ends its wait between rounds.
+    stop: Option<Sender<()>>,
+    thread: JoinHandle<()>,
+}
+
+impl PollThread {
+    /// Polls `game`'s API `def` once a second (module doc) and hands every update to `sink`.
+    pub fn start(
+        game: GameId,
+        def: &PollDef,
+        sink: impl FnMut(PollUpdate) + Send + 'static,
+    ) -> Result<Self, PollError> {
+        let root = PinnedRoot::from_pem(def.root_pem).map_err(PollError::Tls)?;
+        let mut client = ApiClient::new(def.port, root).map_err(PollError::Tls)?;
+        let mut round = def.tracker.round();
+        let read = move || {
+            let snapshot = round.read(&mut client);
+            if snapshot.is_err() {
+                // The server may have restarted with the next match (module doc, States).
+                client.disconnect();
+            }
+            snapshot
+        };
+        Self::spawn(game, read, sink)
+    }
+
+    /// Runs `round` once a second on a thread of its own; [`PollThread::start`] passes the game's
+    /// round over the client, the tests one of their own.
+    fn spawn(
+        game: GameId,
+        round: impl FnMut() -> Result<PollSnapshot, RoundError> + Send + 'static,
+        sink: impl FnMut(PollUpdate) + Send + 'static,
+    ) -> Result<Self, PollError> {
+        let counters = Arc::new(Counters::default());
+        let (stop, stopped) = mpsc::channel::<()>();
+        let thread_counters = Arc::clone(&counters);
+        let wait =
+            move || matches!(stopped.recv_timeout(POLL_EVERY), Err(RecvTimeoutError::Timeout));
+        let name = format!("poll {}", game.as_str());
+        let thread_game = game.clone();
+        let thread = thread::Builder::new()
+            .name(name)
+            .spawn(move || run(&thread_game, round, wait, &thread_counters, sink))
+            .map_err(PollError::Thread)?;
+        Ok(Self { game, counters, stop: Some(stop), thread })
+    }
+
+    /// The game whose API it polls.
+    pub fn game(&self) -> &GameId {
+        &self.game
+    }
+
+    pub fn stats(&self) -> PollStats {
+        self.counters.snapshot()
+    }
+
+    /// Asks the thread to end after its round in flight and returns at once (module doc, Stop).
+    pub fn stop(&mut self) {
+        self.stop = None;
+    }
+
+    /// Whether the thread ended: after [`PollThread::stop`], once its round in flight returned.
+    pub fn is_finished(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// Stops the thread if [`PollThread::stop`] did not, waits until it ended and returns its
+    /// final counters; at once when [`PollThread::is_finished`].
+    pub fn join(self) -> PollStats {
+        let Self { counters, stop, thread, .. } = self;
+        drop(stop);
+        // An error is a panic of the sink on the poll thread, already reported there.
+        let _sink_panicked = thread.join();
+        counters.snapshot()
+    }
+}
+
+/// Runs `round` until `wait`, called between rounds, says to stop (module doc, States).
+fn run(
+    game: &GameId,
+    mut round: impl FnMut() -> Result<PollSnapshot, RoundError>,
+    mut wait: impl FnMut() -> bool,
+    counters: &Counters,
+    mut sink: impl FnMut(PollUpdate),
+) {
+    let bump = |counter: &AtomicU64| counter.fetch_add(1, Ordering::Relaxed);
+    let mut link = Link::Waiting;
+    loop {
+        bump(&counters.rounds);
+        match round() {
+            Ok(snapshot) => {
+                bump(&counters.answered);
+                if link != Link::Answering {
+                    sink(PollUpdate::Answering(game.clone()));
+                }
+                link = Link::Answering;
+                sink(PollUpdate::Snapshot(game.clone(), snapshot));
+            }
+            Err(RoundError::NotAnswering) => {
+                bump(&counters.unanswered);
+                if link == Link::Answering {
+                    sink(PollUpdate::Silent(game.clone()));
+                }
+                link = Link::Waiting;
+            }
+            Err(RoundError::Failed(reason)) => {
+                bump(&counters.failed);
+                if link != Link::Failing {
+                    sink(PollUpdate::Failed(game.clone(), reason));
+                }
+                link = Link::Failing;
+            }
+        }
+        if !wait() {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_testkit::Watchdog;
+
+    use super::*;
+
+    fn data(n: u32) -> PollSnapshot {
+        PollSnapshot::new(n)
+    }
+
+    /// An update in words, for the comparison: a snapshot by its number.
+    fn said(update: &PollUpdate) -> String {
+        match update {
+            PollUpdate::Answering(game) => format!("{} answering", game.as_str()),
+            PollUpdate::Silent(game) => format!("{} silent", game.as_str()),
+            PollUpdate::Failed(game, reason) => format!("{} failed: {reason}", game.as_str()),
+            PollUpdate::Snapshot(game, snapshot) => {
+                format!("{} {:?}", game.as_str(), snapshot.get::<u32>())
+            }
+        }
+    }
+
+    #[test]
+    fn the_sink_hears_when_the_api_comes_goes_and_fails_once_each() {
+        let game = GameId::new("league-of-legends");
+        let missing = || Err(RoundError::NotAnswering);
+        let malformed = || Err(RoundError::Failed("malformed".to_owned()));
+        let script = vec![
+            missing(),
+            missing(),
+            Ok(data(1)),
+            Ok(data(2)),
+            missing(),
+            malformed(),
+            malformed(),
+            Ok(data(3)),
+        ];
+        let mut left = script.len();
+        let mut script = script.into_iter();
+        let mut updates = Vec::new();
+        let counters = Counters::default();
+        let wait = || {
+            left -= 1;
+            left > 0
+        };
+        run(
+            &game,
+            || script.next().unwrap(),
+            wait,
+            &counters,
+            |update| updates.push(said(&update)),
+        );
+
+        let expected = [
+            "league-of-legends answering",
+            "league-of-legends Some(1)",
+            "league-of-legends Some(2)",
+            "league-of-legends silent",
+            "league-of-legends failed: malformed",
+            "league-of-legends answering",
+            "league-of-legends Some(3)",
+        ];
+        assert_eq!(updates, expected, "quiet until it answers, then each change once");
+        let stats = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let counted =
+            [&counters.rounds, &counters.answered, &counters.unanswered, &counters.failed];
+        assert_eq!(counted.map(stats), [8, 3, 3, 2]);
+    }
+
+    #[test]
+    fn a_stop_returns_while_a_round_is_in_flight_and_the_thread_ends_after_that_round() {
+        let _watchdog = Watchdog::new("poll thread stop", Duration::from_secs(30));
+        let (entered, in_flight) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let round = move || {
+            entered.send(()).unwrap();
+            // The round in flight returns only when the test lets it.
+            released.recv().unwrap();
+            Err(RoundError::NotAnswering)
+        };
+        let game = GameId::new("league-of-legends");
+        let mut thread = PollThread::spawn(game, round, |_| {}).unwrap();
+        in_flight.recv().unwrap();
+        // A stop that waited for the round would wait for the release below; the watchdog ends it.
+        thread.stop();
+        assert!(!thread.is_finished(), "the round is still in flight");
+        release.send(()).unwrap();
+        let last = PollStats { rounds: 1, answered: 0, unanswered: 1, failed: 0 };
+        assert_eq!(thread.join(), last, "the round in flight ends, and no other starts");
+    }
+}

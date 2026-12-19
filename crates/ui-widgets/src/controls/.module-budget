@@ -1,0 +1,1 @@
+One module per control of the design: each is used on its own across the UI crates, and a grouping folder would only lengthen their paths.

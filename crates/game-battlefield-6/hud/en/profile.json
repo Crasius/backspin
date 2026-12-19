@@ -1,0 +1,178 @@
+{
+  "game": "battlefield-6",
+  "version": 2,
+  "made_for": {
+    "game_version": "Season 5, update 2.1.1.0 (public footage uploaded 2026-10-17 to 2026-11-12)",
+    "resolution": [
+      2560,
+      1440
+    ],
+    "hud_scale": "default",
+    "language": "en"
+  },
+  "classes": [
+    {
+      "name": "ink",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "threshold": 160
+        }
+      ],
+      "contrast": {
+        "skip": 17,
+        "rows": 4,
+        "reach": 1,
+        "threshold": 40
+      }
+    }
+  ],
+  "banner": {
+    "region": {
+      "x": 0.22,
+      "y": 0.629,
+      "w": 0.175,
+      "h": 0.107,
+      "grid_w": 448,
+      "grid_h": 154
+    },
+    "layouts": [
+      {
+        "word_class": "ink",
+        "name_classes": [
+          "ink"
+        ]
+      },
+      {
+        "word_class": "ink",
+        "name_classes": []
+      }
+    ],
+    "band": {
+      "rows": 16,
+      "min_cells": 100,
+      "top": [
+        21,
+        117
+      ],
+      "max_bands": 6
+    },
+    "column_min_cells": 1,
+    "name": {
+      "max_gap": 5,
+      "width": [
+        14,
+        78
+      ]
+    },
+    "word": {
+      "max_gap": 5,
+      "search": 120,
+      "line_pad": 2
+    },
+    "centre": {
+      "at": 0.5,
+      "tolerance": 0.5
+    },
+    "signature_bins": 48,
+    "actions": [
+      {
+        "word": "KILL x2",
+        "event": "kill",
+        "mask": "kill.png",
+        "rank": 2,
+        "name_class": "ink",
+        "width": [
+          37,
+          44
+        ],
+        "gap": [
+          6,
+          11
+        ],
+        "min_score": 0.7,
+        "name_width": [
+          14,
+          32
+        ]
+      },
+      {
+        "word": "HEADSHOT x2",
+        "event": "headshot",
+        "mask": "headshot.png",
+        "rank": 2,
+        "name_class": "ink",
+        "width": [
+          100,
+          112
+        ],
+        "gap": [
+          6,
+          11
+        ],
+        "min_score": 0.7,
+        "name_width": [
+          14,
+          32
+        ]
+      },
+      {
+        "word": "DAMAGE ASSIST",
+        "event": "assist",
+        "mask": "damage.png",
+        "name_class": "ink",
+        "width": [
+          74,
+          86
+        ],
+        "gap": [
+          8,
+          12
+        ],
+        "min_score": 0.7,
+        "name_width": [
+          36,
+          78
+        ]
+      },
+      {
+        "word": "KILL",
+        "event": "kill",
+        "mask": "kill.png",
+        "alone": true,
+        "rank": 1,
+        "width": [
+          37,
+          44
+        ],
+        "min_score": 0.7
+      },
+      {
+        "word": "HEADSHOT",
+        "event": "headshot",
+        "mask": "headshot.png",
+        "alone": true,
+        "rank": 1,
+        "width": [
+          100,
+          112
+        ],
+        "min_score": 0.7
+      }
+    ]
+  },
+  "fusion": {
+    "fire_ticks": 2,
+    "rearm_ticks": 15,
+    "new_name_gap_ticks": 10,
+    "life_ticks": 38,
+    "word_shift": 448,
+    "confidence_cap": 90
+  }
+}

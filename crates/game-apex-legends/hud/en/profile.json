@@ -1,0 +1,194 @@
+{
+  "game": "apex-legends",
+  "version": 2,
+  "made_for": {
+    "game_version": "Season 31 (Cipher), from 2026-11-03; Steam build 26445400 of 2026-11-12",
+    "resolution": [2560, 1440],
+    "hud_scale": "default",
+    "language": "en"
+  },
+  "classes": [
+    {
+      "name": "text",
+      "constraints": [
+        { "weights": [0, 0, 0, 0, 1], "threshold": 150 },
+        { "weights": [0, 0, 0, -1, 1], "threshold": -45 }
+      ]
+    },
+    {
+      "name": "ink",
+      "constraints": [
+        { "weights": [0, 0, 0, 0, 1], "threshold": 150 },
+        { "weights": [0, 0, 0, -1, 1], "threshold": -45 }
+      ],
+      "contrast": { "skip": 11, "rows": 2, "reach": 1, "threshold": 40 }
+    },
+    {
+      "name": "red",
+      "constraints": [
+        { "weights": [1, 0, 0, 0, 0], "threshold": 120 },
+        { "weights": [1, -1, 0, 0, 0], "threshold": 45 },
+        { "weights": [1, 0, -1, 0, 0], "threshold": 55 },
+        { "weights": [0, -1, 0, 0, 0], "threshold": -160 }
+      ]
+    },
+    {
+      "name": "black",
+      "constraints": [
+        { "weights": [0, 0, 0, -1, 0], "threshold": -24 }
+      ]
+    },
+    {
+      "name": "lit",
+      "constraints": [
+        { "weights": [0, 0, 0, 1, 0], "threshold": 130 }
+      ],
+      "contrast": { "skip": 11, "rows": 2, "reach": 1, "threshold": 40 }
+    }
+  ],
+  "banner": {
+    "region": { "x": 0.22, "y": 0.635, "w": 0.56, "h": 0.13, "grid_w": 704, "grid_h": 93 },
+    "layouts": [
+      { "word_class": "text", "name_classes": ["red"] },
+      { "word_class": "ink", "name_classes": ["lit"] }
+    ],
+    "band": { "rows": 10, "min_cells": 30, "top": [4, 79], "max_bands": 3 },
+    "column_min_cells": 1,
+    "name": { "max_gap": 2, "width": [6, 200] },
+    "word": { "max_gap": 6, "search": 300, "line_pad": 2 },
+    "centre": { "at": 0.465, "tolerance": 0.12 },
+    "signature_bins": 32,
+    "actions": [
+      {
+        "word": "KNOCKED DOWN",
+        "event": "knock",
+        "mask": "knocked.png",
+        "name_class": "red",
+        "width": [118, 136],
+        "gap": [1, 10],
+        "min_score": 0.55,
+        "word_gap": 12
+      },
+      {
+        "word": "ELIMINATED",
+        "event": "kill",
+        "mask": "eliminated.png",
+        "name_class": "red",
+        "width": [108, 126],
+        "gap": [1, 10],
+        "min_score": 0.55,
+        "word_gap": 12
+      },
+      {
+        "word": "ELIMINATED (no skull)",
+        "event": "kill",
+        "mask": "eliminated_plain.png",
+        "name_class": "red",
+        "width": [91, 109],
+        "gap": [1, 10],
+        "min_score": 0.6,
+        "word_gap": 12
+      },
+      {
+        "word": "ELIMINATED KILL LEADER,",
+        "event": "kill",
+        "mask": "eliminated_kill_leader.png",
+        "name_class": "red",
+        "width": [180, 240],
+        "gap": [1, 10],
+        "min_score": 0.6,
+        "word_gap": 12,
+        "name_class_only": true
+      },
+      {
+        "word": "KILLED",
+        "event": "kill",
+        "mask": "killed.png",
+        "name_class": "red",
+        "width": [30, 55],
+        "gap": [1, 10],
+        "min_score": 0.6,
+        "name_class_only": true
+      },
+      {
+        "word": "KILL ASSIST",
+        "event": "assist",
+        "mask": "kill_assist.png",
+        "name_class": "red",
+        "width": [55, 80],
+        "gap": [1, 10],
+        "min_score": 0.6,
+        "name_class_only": true
+      },
+      {
+        "word": "ASSIST, ELIMINATION",
+        "event": "assist",
+        "mask": "assist_elimination.png",
+        "name_class": "lit",
+        "width": [150, 230],
+        "gap": [1, 10],
+        "min_score": 0.7,
+        "rank": 1,
+        "word_gap": 12
+      },
+      {
+        "word": "ASSIST, ELIMINATION (no icon)",
+        "event": "assist",
+        "mask": "assist_elimination_plain.png",
+        "name_class": "lit",
+        "width": [150, 230],
+        "gap": [1, 10],
+        "min_score": 0.7,
+        "rank": 1
+      },
+      {
+        "word": "ASSIST, KNOCKED DOWN",
+        "event": "assist",
+        "mask": "assist_knocked.png",
+        "name_class": "lit",
+        "width": [150, 230],
+        "gap": [1, 10],
+        "min_score": 0.7,
+        "rank": 1,
+        "word_gap": 12
+      },
+      {
+        "word": "SQUAD WIPE",
+        "event": "squad_wipe",
+        "mask": "squad_wipe.png",
+        "name_class": "lit",
+        "width": [70, 130],
+        "gap": [1, 6],
+        "name_width": [4, 12],
+        "min_score": 0.55
+      }
+    ]
+  },
+  "dead": {
+    "classes": ["black"],
+    "checks": [
+      {
+        "name": "spectating bar",
+        "region": { "x": 0.3, "y": 0.9, "w": 0.3, "h": 0.1, "grid_w": 60, "grid_h": 20 },
+        "lit_rows": [12, 19],
+        "clear_rows": [0, 6],
+        "min_lit": 0.9,
+        "max_clear": 0.5,
+        "stay_ticks": 12
+      }
+    ],
+    "enter_checks": 1,
+    "mixed_ticks": 5,
+    "hold_checks": 1,
+    "release_ticks": 20,
+    "settle_ticks": 2
+  },
+  "fusion": {
+    "fire_ticks": 2,
+    "rearm_ticks": 15,
+    "new_name_gap_ticks": 3,
+    "life_ticks": 32,
+    "word_shift": 2,
+    "confidence_cap": 90
+  }
+}

@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Backspin does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem? Do not file it here: report it privately as SECURITY.md in the repository says.
+        Never paste an access key, a password or a private clip into an issue.
+  - type: input
+    id: version
+    attributes:
+      label: Backspin version
+      description: Settings, About shows the version and its commit. If you built it yourself, the commit you built.
+      placeholder: The version, or the commit you built
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and graphics card
+      placeholder: Windows 11 24H2, NVIDIA GeForce RTX 4070, driver 581.57
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: The game it happened in, if the problem is about one.
+      placeholder: Not about a game
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start ...
+        2. Press ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: 'The lines of the recorder''s or the app''s log from the time it happened. Settings, About, Log files opens the folder (`%LOCALAPPDATA%\Backspin\logs`). Remove any private names first.'
+      render: text

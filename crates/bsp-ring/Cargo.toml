@@ -1,0 +1,17 @@
+[package]
+name = "bsp-ring"
+description = "The replay buffer: a GOP-aligned ring of encoded packets with a byte budget."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-model.workspace = true
+
+[dev-dependencies]
+bsp-testkit.workspace = true

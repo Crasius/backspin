@@ -1,0 +1,74 @@
+{
+  "game": "valorant",
+  "game_version": "Patch 13.08 to 13.10 by the upload dates; 13.10 shown on the held-out footage",
+  "files": {
+    "profile.json": "051cc4cb601247a4f32929676cbd0f9854af25d59e93024bf577a1273d3fc982"
+  },
+  "masks": [],
+  "evaluation": {
+    "run": "2026-11-17-vr-heldout-recall",
+    "labels": "12 clips, 10668 s in the label files' windows, labels of the run's label folder",
+    "kinds": [
+      {
+        "kind": "clutch",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "kill",
+        "labelled": 294,
+        "detected": 304,
+        "matched": 279
+      },
+      {
+        "kind": "team_ace",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "flawless",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "thrifty",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "spike_defuse",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "spike_plant",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "assist",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "match_win",
+        "labelled": 0,
+        "detected": 0,
+        "matched": 0
+      },
+      {
+        "kind": "death",
+        "labelled": 170,
+        "detected": 163,
+        "matched": 144
+      }
+    ]
+  }
+}

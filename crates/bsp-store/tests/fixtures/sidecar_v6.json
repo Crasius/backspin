@@ -1,0 +1,142 @@
+{
+  "version": 6,
+  "id": "0190f3c2a1b04c5e9d7a6b5c4d3e2f16",
+  "game": "cs2",
+  "game_name": "Counter-Strike 2",
+  "kind": "auto",
+  "created": 1794000615250,
+  "duration": 300000000,
+  "video": {
+    "codec": "av1",
+    "width": 2560,
+    "height": 1440,
+    "frame_rate": {
+      "num": 144,
+      "den": 1
+    },
+    "bitrate": 100000000,
+    "hdr": false
+  },
+  "audio": [
+    {
+      "kind": "game",
+      "sample_rate": 48000,
+      "channels": 2
+    }
+  ],
+  "markers": [
+    {
+      "kind": "one_tap",
+      "at": 120000000,
+      "source": "game_api",
+      "confidence": 100
+    },
+    {
+      "kind": "kill",
+      "at": 140000000,
+      "source": "game_api",
+      "confidence": 100
+    },
+    {
+      "kind": "multi_kill",
+      "value": 2,
+      "at": 140000000,
+      "source": "game_api",
+      "confidence": 100
+    },
+    {
+      "kind": "round_win",
+      "at": 200000000,
+      "source": "game_api",
+      "confidence": 100
+    },
+    {
+      "kind": "highscore",
+      "lead": 600000000,
+      "at": 250000000,
+      "source": "detector",
+      "confidence": 87
+    }
+  ],
+  "kinds": [
+    {
+      "id": "one_tap",
+      "one": "One-tap",
+      "many": "One-taps",
+      "title": "one-tap",
+      "mark": "bullet",
+      "counts_as": [
+        "headshot",
+        "kill"
+      ],
+      "weight": 44
+    },
+    {
+      "id": "kill",
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill",
+      "mark": "diamond",
+      "weight": 40
+    },
+    {
+      "id": "multi_kill",
+      "one": "Multi-kill",
+      "many": "Multi-kills",
+      "title": "multi-kill",
+      "value": {
+        "pattern": "{n}K",
+        "named": [
+          {
+            "value": 5,
+            "name": "Ace"
+          }
+        ]
+      },
+      "mark": "diamond",
+      "weight": 40,
+      "streak_of": "kill"
+    },
+    {
+      "id": "round_win",
+      "one": "Round won",
+      "many": "Round wins",
+      "title": "round won",
+      "mark": "square",
+      "weight": 2
+    },
+    {
+      "id": "highscore",
+      "one": "Personal best",
+      "many": "Personal bests",
+      "title": "personal best",
+      "mark": "trophy",
+      "weight": 4
+    },
+    {
+      "id": "headshot",
+      "one": "Headshot",
+      "many": "Headshots",
+      "title": "headshot",
+      "mark": "ring_with_dot",
+      "counts_as": [
+        "kill"
+      ],
+      "weight": 42
+    }
+  ],
+  "title": null,
+  "favourite": false,
+  "trim": null,
+  "labels": [
+    {
+      "verdict": "missed",
+      "at": 90000000,
+      "kind": "headshot"
+    }
+  ],
+  "source_clip": null,
+  "tags": [
+    "mirage"
+  ]
+}

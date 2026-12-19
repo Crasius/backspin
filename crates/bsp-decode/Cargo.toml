@@ -1,0 +1,46 @@
+[package]
+name = "bsp-decode"
+description = "Hardware video decoding behind one seam: each GPU vendor's own decoder (NVDEC, AMF, oneVPL) on the adapter that records, the stills of a clip, never a decoder on the CPU."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# The pattern backend, which decodes nothing, and the guards that pick it or the real adapter
+# for a test (`test_support`; rule `testing`, test-support).
+test-support = []
+
+[dependencies]
+bsp-model.workspace = true
+bsp-media.workspace = true
+bsp-gpu.workspace = true
+# The vendor runtimes: AMF's loader, factory, variants and result names
+# (src/platform/amf/); oneVPL's Driver Store lookup, loader, declarations and status names.
+bsp-sdk.workspace = true
+tracing.workspace = true
+# The DXGI adapter's raw interface for `cuD3D11GetDevice` (src/platform/nvdec/context.rs); its
+# PCI device id and enumeration index for oneVPL's runtime and session (src/platform/vpl/).
+windows = { workspace = true, features = ["Win32_Graphics_Dxgi"] }
+# NVDEC and CUDA load from the driver's DLLs at run time (src/platform/nvdec/library.rs).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+bsp-decode = { workspace = true, features = ["test-support"] }
+# The fixture clips: AV1, HEVC, H.264 and HEVC 4:4:4.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# `VplLibrary::fake`, the oneVPL function table without a module (src/platform/vpl/session_tests.rs).
+bsp-sdk = { workspace = true, features = ["test-support"] }
+# The frames' MD5, as `ffmpeg -f framemd5` lists them (tests/fixtures/README.md).
+md-5.workspace = true
+# The AMF tests print the open's log and measure the process's memory (tests/amf/).
+tracing-subscriber.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

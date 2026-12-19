@@ -1,0 +1,243 @@
+//! A clip's copy on a target of this crate: the storage add-ons' own reading of a sidecar's copy
+//! (`bsp_model::clip::ClipCopy`): the S3 add-on `cloud-s3`'s and the network share add-on
+//! `share`'s. Each reads and writes only the entries of its own add-on id ([`CloudCopy::of_addon`],
+//! [`CloudCopy::into_copy_of`]); the calls without the id are the S3 add-on's.
+//!
+//! # A copy
+//! The uploader records one copy in the sidecar after the last part is up and the target was
+//! asked what it holds (`docs/architecture.md`, Cloud, Verify, then keep or remove). The base
+//! reads the generic fields: the add-on, the target's label and id, the size and modified time
+//! of the file that was read, when it was recorded, whether it stands for the video and plays.
+//! What only this add-on reads lies in the copy's `detail` ([`S3Detail`]): the video's object,
+//! the `ETag` the target returned, the full-object CRC64NVME when the target stores one, and
+//! whether the copy is **verified**: the size and the `ETag` equal what was sent. A verified
+//! copy stands for the video and plays; an unverified one does neither. One copy per target; a
+//! new upload to the same target replaces it.
+//!
+//! [`CloudCopy`] is the typed view of both parts, made from a sidecar's copy
+//! ([`CloudCopy::of`]) and written back as one ([`CloudCopy::into_copy`]).
+//!
+//! A copy is of the video as it was read. A video replaced since (a trim saved over the clip)
+//! differs in size or time from the copy ([`CloudCopy::matches_video`]): nothing removes such a
+//! video on the strength of the old copy, and the plan uploads it again.
+//!
+//! # An older build
+//! A build from before add-ons reads the copies of version 3 and 4 under `cloud`; the base reads
+//! those as copies of this add-on with these same fields in `detail`
+//! (`bsp_model::clip::copy`, Copies of version 3 and 4).
+
+use bsp_model::addon::{AddonId, CLOUD_S3};
+use bsp_model::clip::{ClipCopy, Sidecar};
+use bsp_model::time::WallTime;
+use bsp_model::units::ByteSize;
+use serde::{Deserialize, Serialize};
+
+use crate::settings::TargetId;
+
+/// One finished upload of a clip's video to one target (module doc, A copy).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudCopy {
+    pub target: TargetId,
+    /// The video's object name on the target, `<prefix>/<game folder>/<file name>`. The
+    /// picture and the sidecar lie beside it with the same stem ([`CloudCopy::sibling`]).
+    pub object: String,
+    /// The length of the file that was read.
+    pub size: ByteSize,
+    /// The file's modified time when the upload began to read it, to the millisecond.
+    pub file_modified: WallTime,
+    /// The `ETag` the target returned for the object; reads from the bucket send it as
+    /// `If-Match`, so a replaced object is an error, never a mixed picture.
+    pub etag: String,
+    /// The object's full-object CRC64NVME, when the target stores one (its connection test
+    /// says so).
+    pub crc64nvme: Option<u64>,
+    /// When the copy was recorded.
+    pub uploaded: WallTime,
+    /// The size and the `ETag` equal what was sent. Only a verified copy lets a clip live only
+    /// in the cloud; an unverified one is shown as such and never a reason to remove anything.
+    pub verified: bool,
+}
+
+/// What only this add-on reads of its copy: the copy's `detail`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3Detail {
+    pub object: String,
+    pub etag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crc64nvme: Option<u64>,
+    pub verified: bool,
+}
+
+impl CloudCopy {
+    /// Whether the copy is of the video as it is now: the same length and modified time.
+    pub fn matches_video(&self, size: ByteSize, modified: WallTime) -> bool {
+        self.size == size && self.file_modified == modified
+    }
+
+    /// The object name beside the video with `extension` (`jpg` for the picture, `json` for the
+    /// sidecar), or `None` when the video's name has no extension to replace.
+    pub fn sibling(&self, extension: &str) -> Option<String> {
+        let (folder, name) = match self.object.rsplit_once('/') {
+            Some((folder, name)) => (Some(folder), name),
+            None => (None, self.object.as_str()),
+        };
+        let (stem, _) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty())?;
+        Some(match folder {
+            Some(folder) => format!("{folder}/{stem}.{extension}"),
+            None => format!("{stem}.{extension}"),
+        })
+    }
+
+    /// The copy of a sidecar's entry, when it is one of the S3 add-on with a target id and a
+    /// detail this crate reads; another add-on's entry, or a damaged one, is none.
+    pub fn of(copy: &ClipCopy) -> Option<Self> {
+        Self::of_addon(copy, CLOUD_S3)
+    }
+
+    /// [`Self::of`] for the entries of the add-on `addon`.
+    pub fn of_addon(copy: &ClipCopy, addon: &str) -> Option<Self> {
+        if copy.addon.as_str() != addon {
+            return None;
+        }
+        let target = TargetId::new(&copy.target)?;
+        let detail = S3Detail::deserialize(&copy.detail).ok()?;
+        Some(Self {
+            target,
+            object: detail.object,
+            size: copy.size,
+            file_modified: copy.file_modified,
+            etag: detail.etag,
+            crc64nvme: detail.crc64nvme,
+            uploaded: copy.recorded,
+            verified: detail.verified,
+        })
+    }
+
+    /// The copies of the S3 add-on that `sidecar` records.
+    pub fn all(sidecar: &Sidecar) -> impl Iterator<Item = Self> + '_ {
+        Self::all_of(sidecar, CLOUD_S3)
+    }
+
+    /// The copies of the add-on `addon` that `sidecar` records.
+    pub fn all_of<'a>(sidecar: &'a Sidecar, addon: &'a str) -> impl Iterator<Item = Self> + 'a {
+        sidecar.copies.iter().filter_map(move |copy| Self::of_addon(copy, addon))
+    }
+
+    /// The S3 add-on's copy on `target` that `sidecar` records.
+    pub fn on(sidecar: &Sidecar, target: &TargetId) -> Option<Self> {
+        Self::on_addon(sidecar, CLOUD_S3, target)
+    }
+
+    /// The copy of the add-on `addon` on `target` that `sidecar` records.
+    pub fn on_addon(sidecar: &Sidecar, addon: &str, target: &TargetId) -> Option<Self> {
+        Self::all_of(sidecar, addon).find(|copy| &copy.target == target)
+    }
+
+    /// The copy as a sidecar's entry of the S3 add-on, with the target's name as the place's
+    /// `label`. A verified copy stands for the video and plays (module doc, A copy).
+    pub fn into_copy(self, label: &str) -> ClipCopy {
+        self.into_copy_of(AddonId::cloud_s3(), label)
+    }
+
+    /// [`Self::into_copy`] as an entry of the add-on `addon`.
+    pub fn into_copy_of(self, addon: AddonId, label: &str) -> ClipCopy {
+        let detail = S3Detail {
+            object: self.object,
+            etag: self.etag,
+            crc64nvme: self.crc64nvme,
+            verified: self.verified,
+        };
+        ClipCopy {
+            addon,
+            label: label.to_owned(),
+            target: self.target.as_str().to_owned(),
+            size: self.size,
+            file_modified: self.file_modified,
+            recorded: self.uploaded,
+            stands_for_video: self.verified,
+            plays: self.verified,
+            // A struct of strings, numbers and a bool always becomes JSON.
+            detail: serde_json::to_value(detail).unwrap_or_default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy(verified: bool) -> CloudCopy {
+        CloudCopy {
+            target: TargetId::new("r2").unwrap(),
+            object: "clips/cs2/Counter-Strike 2 2026-11-06 21-30-15 Ace.mp4".to_owned(),
+            size: ByteSize::from_mib(300),
+            file_modified: WallTime::from_unix_millis(1_794_000_615_250),
+            etag: "\"9b2cf535f27731c974343645a3985328-19\"".to_owned(),
+            crc64nvme: None,
+            uploaded: WallTime::from_unix_millis(1_794_100_000_000),
+            verified,
+        }
+    }
+
+    #[test]
+    fn a_copy_is_of_the_video_only_while_its_length_and_time_are_unchanged() {
+        let copy = copy(true);
+        assert!(copy.matches_video(copy.size, copy.file_modified));
+        let trimmed = ByteSize::from_mib(120);
+        assert!(!copy.matches_video(trimmed, copy.file_modified), "a trim saved over the clip");
+        let later = WallTime::from_unix_millis(copy.file_modified.as_unix_millis() + 1);
+        assert!(!copy.matches_video(copy.size, later), "the same length, written again");
+    }
+
+    #[test]
+    fn the_picture_and_the_sidecar_lie_beside_the_video() {
+        let copy = copy(true);
+        let picture = copy.sibling("jpg").unwrap();
+        assert_eq!(picture, "clips/cs2/Counter-Strike 2 2026-11-06 21-30-15 Ace.jpg");
+        let named = |object: &str| CloudCopy { object: object.to_owned(), ..copy.clone() };
+        assert_eq!(named("clips/v1.2/noext").sibling("json"), None, "a dot in a folder only");
+        assert_eq!(named("clips/v1.2/.mp4").sibling("json"), None, "no stem");
+        assert_eq!(named("a.mp4").sibling("json").as_deref(), Some("a.json"), "no prefix");
+    }
+
+    /// A copy goes into the sidecar's generic shape and comes back the same; only a verified
+    /// one stands for the video; another add-on's entry is none of ours.
+    #[test]
+    fn a_copy_round_trips_through_the_sidecars_generic_entry() {
+        for verified in [true, false] {
+            let held = CloudCopy { crc64nvme: Some(0x1234), ..copy(verified) };
+            let entry = held.clone().into_copy("R2 · clips");
+            assert_eq!((entry.stands_for_video, entry.plays), (verified, verified));
+            assert_eq!((entry.label.as_str(), entry.target.as_str()), ("R2 · clips", "r2"));
+            assert_eq!(CloudCopy::of(&entry), Some(held));
+        }
+        let mut theirs = copy(true).into_copy("Elsewhere");
+        theirs.addon = AddonId::new("elsewhere").unwrap();
+        assert_eq!(CloudCopy::of(&theirs), None);
+        let mut damaged = copy(true).into_copy("R2");
+        damaged.detail = serde_json::json!({"object": 5});
+        assert_eq!(CloudCopy::of(&damaged), None);
+    }
+
+    /// The share add-on's entry is read by its own id only, and the S3 add-on's reads
+    /// never take it for one of theirs.
+    #[test]
+    fn each_add_on_reads_only_its_own_entries() {
+        let share = AddonId::new("share").unwrap();
+        let entry = copy(true).into_copy_of(share.clone(), "NAS");
+        assert_eq!(entry.addon, share);
+        assert_eq!(CloudCopy::of_addon(&entry, "share"), Some(copy(true)));
+        assert_eq!(CloudCopy::of(&entry), None, "not the S3 add-on's");
+        let mut sidecar: Sidecar = serde_json::from_str(
+            r#"{"version":5,"id":"1","game":"t","game_name":"T","kind":"auto","created":1,
+            "duration":10,"video":{"codec":"av1","width":1,"height":1,
+            "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
+        )
+        .unwrap();
+        sidecar.copies = vec![copy(false).into_copy("R2"), entry];
+        let target = TargetId::new("r2").unwrap();
+        assert_eq!(CloudCopy::on(&sidecar, &target).map(|c| c.verified), Some(false));
+        assert_eq!(CloudCopy::on_addon(&sidecar, "share", &target).map(|c| c.verified), Some(true));
+        assert_eq!(CloudCopy::all_of(&sidecar, "elsewhere").count(), 0);
+    }
+}

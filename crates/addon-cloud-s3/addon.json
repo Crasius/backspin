@@ -1,0 +1,35 @@
+{
+  "id": "cloud-s3",
+  "name": "Cloud storage (S3)",
+  "description": "Uploads older clips to your own S3 storage and plays them from there.",
+  "version": "0.6.2",
+  "author": "Backspin",
+  "contract": 2,
+  "exe": "Backspin Cloud.exe",
+  "background": true,
+  "hosts": { "kind": "configured" },
+  "own_window": false,
+  "views": [
+    { "id": "settings", "kind": "page", "title": "Cloud storage", "icon": "cloud", "place": "settings" }
+  ],
+  "capabilities": [
+    {
+      "kind": "target",
+      "targets": [
+        {
+          "id": "s3",
+          "label": "S3-compatible storage",
+          "abilities": {
+            "reads_ranges": true,
+            "proves_copy": true,
+            "keeps_bytes": true,
+            "resumes": true,
+            "needs_sign_in": false,
+            "daily_count": false
+          },
+          "playback": "one_track"
+        }
+      ]
+    }
+  ]
+}

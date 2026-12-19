@@ -1,0 +1,124 @@
+//! The control thread's mailbox: everything that wakes it (crate doc, Queues).
+//!
+//! One bounded channel of [`CAPACITY`] messages. A sender waits when it is full and nothing is
+//! dropped: a recorder's report of a game must arrive, and in its order. A sender that waits
+//! holds up only itself: the pipe threads stop reading from the app or the recorder, whose own
+//! outboxes are bounded and count what they drop (`bsp_ipc`); the worker and the test have
+//! nothing else to do. The control thread drains the mailbox before each round. As the S3
+//! add-on's (`addon_cloud_s3`'s `mailbox`).
+//!
+//! How long it sleeps without mail is the clock's [`Pacing`]: real time in the product, a
+//! clock the test steps in the process tests, whose every step is a [`Mail::Tick`] and whose
+//! round barrier the mailbox feeds when it is about to sleep with nothing in it
+//! (`bsp_addon_kit::pacing`).
+
+use std::cell::Cell;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+use bsp_addon_kit::pacing::Pacing;
+
+use bsp_addon::message::ToAddon;
+use bsp_ipc::ClientId;
+use bsp_model::stats::RecorderState;
+use bsp_model::time::TimeSpan;
+
+use crate::control::work::Outcome;
+use crate::ui::Ask;
+
+/// Messages the mailbox holds before a sender waits (our own).
+pub(crate) const CAPACITY: usize = 64;
+
+/// What wakes the control thread.
+pub(crate) enum Mail {
+    /// The test stepped the clock (module doc); the round after it looks at the time.
+    Tick,
+    /// The app asked for something on the add-on's pipe.
+    Command { client: ClientId, command: ToAddon },
+    /// The recorder reported its state.
+    Recorder(RecorderState),
+    /// The pipe to the recorder closed.
+    RecorderLost,
+    /// The worker's job `job` ended (`crate::control::work`).
+    Done { job: u64, outcome: Outcome },
+    /// The user asked for something on the settings page (`crate::ui`).
+    View(Ask),
+    /// The test of the place `place` ended: what it found, or why it failed.
+    Checked { place: Box<crate::settings::SharePlace>, result: Result<crate::ui::Found, String> },
+}
+
+/// The sending side, one clone per thread that reports to the control thread.
+#[derive(Clone)]
+pub(crate) struct Post(SyncSender<Mail>);
+
+impl Post {
+    /// Queues `mail`, waiting while the mailbox is full. Mail for a control thread that has
+    /// ended goes nowhere: the process is on its way out.
+    pub(crate) fn send(&self, mail: Mail) {
+        let _control_gone = self.0.send(mail);
+    }
+}
+
+/// The receiving side, owned by the control thread.
+pub(crate) struct Mailbox {
+    arrived: Receiver<Mail>,
+    pacing: Pacing,
+    /// The recorder's reports and the clock's steps handed out so far, for the round barrier
+    /// (module doc).
+    reports: Cell<u64>,
+    ticks: Cell<u64>,
+}
+
+impl Mailbox {
+    pub(crate) fn new(pacing: Pacing) -> (Post, Self) {
+        let (post, arrived) = sync_channel(CAPACITY);
+        let post = Post(post);
+        if let Some(steps) = pacing.steps() {
+            let ticks = post.clone();
+            steps.on_advance(move || ticks.send(Mail::Tick));
+        }
+        (post, Self { arrived, pacing, reports: Cell::new(0), ticks: Cell::new(0) })
+    }
+
+    /// The next message; `None` when `wait` of the clock passed without one. Without a wait it
+    /// sleeps until a message comes, however long that takes.
+    pub(crate) fn recv(&self, wait: Option<TimeSpan>) -> Option<Mail> {
+        if let Some(mail) = self.try_recv() {
+            return Some(mail);
+        }
+        let steps = self.pacing.steps();
+        if let Some(steps) = steps {
+            steps.resting(self.reports.get(), self.ticks.get());
+        }
+        let mail = match wait.and_then(|wait| self.pacing.real_wait(wait)) {
+            Some(real) => self.arrived.recv_timeout(real).ok(),
+            None => self.arrived.recv().ok(),
+        };
+        if let Some(steps) = steps {
+            steps.woke();
+        }
+        mail.map(|mail| self.counted(mail))
+    }
+
+    /// A message that is already there.
+    pub(crate) fn try_recv(&self) -> Option<Mail> {
+        self.arrived.try_recv().ok().map(|mail| self.counted(mail))
+    }
+
+    fn counted(&self, mail: Mail) -> Mail {
+        match mail {
+            Mail::Recorder(_) => self.reports.set(self.reports.get() + 1),
+            Mail::Tick => self.ticks.set(self.ticks.get() + 1),
+            _ => {}
+        }
+        mail
+    }
+}
+
+impl Drop for Mailbox {
+    /// The control thread ended: a test that steps its clock waits for it no more.
+    fn drop(&mut self) {
+        if let Some(steps) = self.pacing.steps() {
+            steps.ended();
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "provider": { "name": "Dota 2", "appid": 570, "version": 47, "timestamp": 1794000260 },
+  "map": {
+    "name": "dota", "matchid": "7000000001", "game_time": 155, "clock_time": 65, "daytime": true,
+    "nightstalker_night": false, "game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS",
+    "paused": false, "win_team": "none", "customgamename": "", "ward_purchase_cooldown": 0
+  },
+  "player": {
+    "steamid": "76561198000000001", "name": "owner", "activity": "playing",
+    "kills": 1, "deaths": 0, "assists": 0, "last_hits": 6, "denies": 1, "kill_streak": 1,
+    "commands_issued": 480, "kill_list": { "victimid_7": 1 }, "team_name": "radiant",
+    "gold": 1020, "gold_reliable": 180, "gold_unreliable": 840, "gold_from_hero_kills": 180,
+    "gold_from_creep_kills": 230, "gold_from_income": 0, "gold_from_shared": 0, "gpm": 380, "xpm": 260
+  },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

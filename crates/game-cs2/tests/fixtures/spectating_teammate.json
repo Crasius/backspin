@@ -1,0 +1,17 @@
+{
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 14078, "steamid": "76561198000000001", "timestamp": 1794000150 },
+  "map": {
+    "mode": "competitive", "name": "de_mirage", "phase": "live", "round": 4,
+    "team_ct": { "score": 2, "consecutive_round_losses": 0, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "team_t": { "score": 2, "consecutive_round_losses": 1, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "num_matches_to_win_series": 0
+  },
+  "round": { "phase": "live", "bomb": "planted" },
+  "player": {
+    "steamid": "76561198000000002", "name": "teammate", "observer_slot": 2, "team": "CT", "activity": "playing",
+    "state": { "health": 55, "armor": 60, "helmet": true, "flashed": 0, "smoked": 0, "burning": 0, "money": 2100, "round_kills": 3, "round_killhs": 3, "round_totaldmg": 300, "equip_value": 3900 }
+  },
+  "previously": { "player": { "steamid": "76561198000000001", "name": "owner", "observer_slot": 1 } },
+  "added": { "round": { "bomb": true } },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

@@ -1,0 +1,247 @@
+//! Playing at a [`Rate`] (J, K, L): starting, changing and stopping it. The rates and what they do
+//! are our budgets (crate doc, Rates).
+//!
+//! - **A change of rate** stops first (the due frame goes on screen, the queued frames become the
+//!   step ring) and starts again from the position at the new rate, so every rate starts from one
+//!   known state.
+//! - **Normal play** runs on the sound when the clip has some, the device did not fail and the
+//!   speed has sound, and starts a sound segment at the position at that speed; so does every
+//!   return to it from another rate. Below half speed it runs on the injected clock, silent.
+//! - **Faster forward** runs on the injected clock that many times as fast and the output plays
+//!   nothing; each track keeps its volume and mute. The decode thread decodes as fast as the due
+//!   queue takes frames (`decode::LEAD` ahead at most), sends a late frame only while the UI
+//!   holds none, and jumps to the keyframe the clock passed when it has not reached it
+//!   (`decode::video`, Catching up); the due queue drops what is late.
+//! - **A change of speed** stops and starts again at the rate it plays at, like a change of
+//!   rate: the sound starts a segment at the new speed, the wall clock runs at it.
+//! - **Every play** tells the decode thread its start position before the command, so the
+//!   thread never catches up with the position of the play before.
+//! - **The first picture** ([`release`]). A forward play whose first frame the decode thread still
+//!   has to bring holds the position and stays silent until that frame is queued; then the clock
+//!   and the sound start together. Before, both started with the command: the sound of a seek
+//!   played while the picture's GOP was still read and decoded, and the clock ran away from a
+//!   picture that had to catch up. On a file the wait is a few milliseconds; on a clip read from
+//!   far away it is the fetch, and the user hears nothing ahead of what shows. A play that goes on
+//!   from frames at hand (the step ring after a pause) holds nothing, and neither does one past the
+//!   last frame.
+//! - **A starved source** ([`starve`]). Whoever knows how much of a clip read from far away is at
+//!   hand says when too little of it lies ahead of the position. A forward play then stops its
+//!   clock and its sound where they are and starts again from there once enough is at hand, through
+//!   the same hold as the first picture: the picture stands still and waits, and never plays a few
+//!   frames at a time as they arrive.
+//! - **Backward** runs back on the injected clock, silent, and the picture follows the position
+//!   (`reverse`).
+//! - **The ends.** Forward stops at the end (ended, on the last frame); backward stops at the start
+//!   (ready, on the first frame).
+
+use bsp_model::time::TimeSpan;
+
+use super::Player;
+use crate::audio::shared::Device;
+use crate::decode::{Command, SoundFrom};
+use crate::rate::{Rate, Speed};
+use crate::seek::VideoIndex;
+use crate::state::PlayerState;
+
+/// [`Player::set_rate`].
+pub(super) fn set_rate(player: &mut Player, rate: Rate) {
+    match player.state {
+        PlayerState::Playing if rate == player.rate => return,
+        PlayerState::Playing => stop(player),
+        PlayerState::Ready | PlayerState::Ended => {}
+        PlayerState::Empty | PlayerState::Loading | PlayerState::Failed(_) => return,
+    }
+    let Some(video) = player.video() else { return };
+    match rate {
+        Rate::Paused => {}
+        Rate::Forward1 | Rate::Forward2 | Rate::Forward4 => start_forward(player, rate, &video),
+        Rate::Back1 | Rate::Back2 | Rate::Back4 => start_backward(player, rate),
+    }
+}
+
+/// [`Player::set_speed`].
+pub(super) fn set_speed(player: &mut Player, speed: Speed) {
+    if speed == player.speed {
+        return;
+    }
+    if player.state != PlayerState::Playing {
+        player.speed = speed;
+        return;
+    }
+    let rate = player.rate;
+    stop(player);
+    player.speed = speed;
+    set_rate(player, rate);
+}
+
+/// Stops playing: forward on the frame on screen, backward on the frame at the position.
+pub(super) fn stop(player: &mut Player) {
+    let position = player.position();
+    if player.rate.is_backward() {
+        halt(player, PlayerState::Ready);
+        if let Some(video) = player.video() {
+            player.cursor = video.sample_at(position);
+            player.show_sample(player.cursor, true);
+        }
+        return;
+    }
+    // The frame due at this moment is the one to stop on.
+    if let Some(decode) = &player.decode {
+        player.frames.advance(position, decode.progress());
+    }
+    halt(player, PlayerState::Ready);
+}
+
+/// Stops playing on the frame on screen, in `state`.
+pub(super) fn halt(player: &mut Player, state: PlayerState) {
+    let (now, reading) = (player.env.clock.now(), player.reading());
+    let mut timeline = player.timeline.get();
+    timeline.pause(now, reading.as_ref());
+    player.timeline.set(timeline);
+    if let Some(audio) = &player.audio {
+        audio.pause();
+    }
+    player.held = None;
+    player.frames.stop_playing();
+    player.cursor = player.frames.shown().unwrap_or(player.cursor);
+    player.asked = None;
+    player.generation += 1;
+    player.send(Command::Pause { generation: player.generation });
+    player.state = state;
+}
+
+/// A seek while playing: forward, the play starts again at `at` and holds for its first
+/// picture; backward, the position jumps and the picture follows it.
+pub(super) fn seek_playing(player: &mut Player, at: TimeSpan, video: &VideoIndex) {
+    let at = at.clamp(TimeSpan::ZERO, player.duration());
+    player.generation += 1;
+    player.cursor = video.sample_at(at);
+    if player.rate.is_backward() {
+        player.epoch += 1;
+        let mut timeline = player.timeline.get();
+        timeline.seek(at, player.env.clock.now(), player.epoch);
+        player.timeline.set(timeline);
+        // What is in flight belongs to the old position; the new generation drops it.
+        player.asked = None;
+        return;
+    }
+    player.frames.restart_playing();
+    // Stops the clock and the sound of the old position at `at`.
+    let mut timeline = player.timeline.get();
+    timeline.pause(player.env.clock.now(), None);
+    timeline.seek(at, player.env.clock.now(), player.epoch);
+    player.timeline.set(timeline);
+    if let Some(audio) = &player.audio {
+        audio.pause();
+    }
+    let sound = start_clock(player, player.rate, player.cursor, video);
+    send_play(player, player.cursor, at, sound);
+}
+
+/// Sends a play of sample `from` on, the position `at` first: until the UI's next frame the
+/// decode thread would read the position of the last play, and chase a clock that is gone
+/// (`decode::video`, Catching up).
+fn send_play(player: &Player, from: usize, at: TimeSpan, sound: Option<SoundFrom>) {
+    if let Some(decode) = &player.decode {
+        decode.progress().set_position(at);
+    }
+    player.send(Command::Play { generation: player.generation, from, sound });
+}
+
+fn start_forward(player: &mut Player, rate: Rate, video: &VideoIndex) {
+    player.scrub = None;
+    if player.state == PlayerState::Ended || player.position() >= player.duration() {
+        player.cursor = *video.presented().start();
+        player.set_position(TimeSpan::ZERO);
+    }
+    if player.frames.shown() != Some(player.cursor)
+        && let Some(picture) = player.frames.held(player.cursor).cloned()
+    {
+        player.frames.show(player.cursor, picture);
+    }
+    let from = player.frames.start_playing(player.cursor, video);
+    player.generation += 1;
+    let sound = start_clock(player, rate, from, video);
+    send_play(player, from, player.position(), sound);
+    player.rate = rate;
+    player.state = PlayerState::Playing;
+}
+
+fn start_backward(player: &mut Player, rate: Rate) {
+    if player.position() <= TimeSpan::ZERO {
+        return;
+    }
+    player.scrub = None;
+    player.epoch += 1;
+    run_clock(player, rate);
+    player.rate = rate;
+    player.state = PlayerState::Playing;
+}
+
+/// Starts segment `epoch + 1` of a forward play whose decode thread brings sample `from`
+/// first: the clock runs at once when a frame is at hand or none will come, and waits for
+/// [`release`] otherwise (module doc, The first picture). Where the sound starts, with sound.
+fn start_clock(
+    player: &mut Player,
+    rate: Rate,
+    from: usize,
+    video: &VideoIndex,
+) -> Option<SoundFrom> {
+    let at = player.position();
+    player.epoch += 1;
+    // Before the play command: the callback reads the speed when it adopts the segment
+    // (`audio::shared`, Speed).
+    if let Some(audio) = &player.audio {
+        audio.set_speed(player.speed);
+    }
+    let comes = player.decode.is_some() && from <= *video.presented().end();
+    if comes && (player.starved || player.frames.upcoming().is_none()) {
+        player.held = Some(rate);
+    } else {
+        run_clock(player, rate);
+    }
+    rate.sounds(player.speed).then_some(SoundFrom { at, epoch: player.epoch })
+}
+
+/// [`Player::set_starved`] (module doc, A starved source).
+pub(super) fn starve(player: &mut Player, starved: bool) {
+    if std::mem::replace(&mut player.starved, starved) == starved || !starved {
+        return;
+    }
+    let runs = player.state == PlayerState::Playing && !player.rate.is_backward();
+    if runs
+        && player.held.is_none()
+        && let Some(video) = player.video()
+    {
+        let at = player.position();
+        seek_playing(player, at, &video);
+    }
+}
+
+/// The first picture of a held play is queued: the clock and the sound start (module doc).
+pub(super) fn release(player: &mut Player) {
+    if !player.starved
+        && player.frames.upcoming().is_some()
+        && let Some(rate) = player.held.take()
+    {
+        run_clock(player, rate);
+    }
+}
+
+/// Runs the timeline at `rate` and the player's speed from the position of now, as segment
+/// `epoch`: with sound on the sound unless the device failed, on the injected clock otherwise;
+/// a failed device is tried again with the sound.
+fn run_clock(player: &mut Player, rate: Rate) {
+    let (now, reading) = (player.env.clock.now(), player.reading());
+    let mut timeline = player.timeline.get();
+    let speed = player.speed;
+    let audio = player.audio.as_ref().filter(|audio| audio.device() != Device::Failed);
+    match audio.filter(|_| rate.sounds(speed)) {
+        Some(audio) => {
+            audio.play(player.epoch);
+            timeline.run_audio(now, reading.as_ref(), player.epoch);
+        }
+        None => timeline.run_wall(now, reading.as_ref(), (rate, speed)),
+    }
+    player.timeline.set(timeline);
+}

@@ -1,0 +1,368 @@
+//! Every path the app and the recorder keep data at (rule `desktop`, Data folders). A new file
+//! gets its accessor here; no other code builds a data path.
+//!
+//! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games, the
+//! collections' definitions), the
+//! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library index, caches, the
+//! crash-safe recording state, the fallback clips folder, each add-on's data folder) and the
+//! clips folder
+//! (`settings.storage.clips_folder`, else `Videos\Backspin`, one subfolder per game). The roots
+//! come from the shell's known folders, not from environment variables, which a launcher may
+//! leave out.
+//!
+//! File accessors are pure; folder accessors that callers write into create the folder on
+//! demand. Writers of files create their parent folders themselves ([`crate::atomic`]).
+//!
+//! # The fallback folder
+//! When the clips folder cannot be written (its drive is gone, or the folder cannot be created),
+//! a new clip goes to [`AppPaths::fallback_clips_dir`], `fallback-clips` in the local folder (our
+//! own choice: the local folder sits on the system drive, which is there whenever Windows runs),
+//! with the same game subfolders (`crate::library::new_clip_path_or_fallback`). Nothing moves a
+//! clip out of it on its own, since only the user knows whether the drive comes back; the
+//! library lists its clips while it holds any (`crate::library::scan`).
+//!
+//! # `OneDrive`
+//! [`check_clips_folder`] refuses a clips folder inside `OneDrive`: Files On-Demand can replace a
+//! file's local copy with an online placeholder, which breaks a clip the recorder writes or the
+//! player reads. The check is pure and goes by name: a path part named `OneDrive` (the personal
+//! folder) or `OneDrive - <organisation>` (how `OneDrive` names a work or school account's folder
+//! \[untested\]). A `OneDrive` folder the user renamed is not seen.
+
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use bsp_model::addon::AddonId;
+use bsp_model::game::GameId;
+use bsp_model::settings::StorageSettings;
+
+use crate::platform::{KnownFolder, known_folder, ssd_check};
+
+/// The folder name under each root.
+const APP_FOLDER: &str = "Backspin";
+/// The fallback clips folder under the local folder (module doc, The fallback folder).
+const FALLBACK_FOLDER: &str = "fallback-clips";
+/// The replay buffer's ring files under the local folder.
+const REPLAY_BUFFER_FOLDER: &str = "replay-buffer";
+/// The add-ons' data folders under the local folder.
+const ADDONS_FOLDER: &str = "addons";
+
+/// The data folders of one user (or one test).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPaths {
+    config: PathBuf,
+    local: PathBuf,
+    clips: PathBuf,
+    /// The clips folder without the settings' override.
+    default_clips: PathBuf,
+}
+
+impl AppPaths {
+    /// Folders of the current user with the default clips folder; apply the settings with
+    /// [`AppPaths::with_storage`] once they are loaded (they live in the config folder).
+    pub fn for_user() -> io::Result<Self> {
+        Ok(Self::new(
+            known_folder(KnownFolder::RoamingAppData)?.join(APP_FOLDER),
+            known_folder(KnownFolder::LocalAppData)?.join(APP_FOLDER),
+            known_folder(KnownFolder::Videos)?.join(APP_FOLDER),
+        ))
+    }
+
+    /// Explicit folders: tests pass temp folders, so they never touch the user's data.
+    pub fn new(config: PathBuf, local: PathBuf, clips: PathBuf) -> Self {
+        Self { config, local, default_clips: clips.clone(), clips }
+    }
+
+    /// The paths with the clips folder from the settings: their absolute override, else the
+    /// default. A relative override (a hand-edited file) is ignored.
+    #[must_use]
+    pub fn with_storage(mut self, storage: &StorageSettings) -> Self {
+        self.clips = match &storage.clips_folder {
+            Some(folder) if folder.is_absolute() => folder.clone(),
+            _ => self.default_clips.clone(),
+        };
+        self
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config
+    }
+
+    pub fn local_dir(&self) -> &Path {
+        &self.local
+    }
+
+    pub fn clips_dir(&self) -> &Path {
+        &self.clips
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.config.join("settings.json")
+    }
+
+    /// The games the recorder found without a profile and remembers, with their Record switch
+    /// ([`crate::games_file`]). The recorder is its only writer.
+    pub fn detected_games_file(&self) -> PathBuf {
+        self.config.join("games.json")
+    }
+
+    /// The definitions of the user's collections ([`crate::collections`]): the user's
+    /// own work, kept with the settings, apart from the clips folder whose scan reads every
+    /// `.json` in it as a sidecar.
+    pub fn collections_file(&self) -> PathBuf {
+        self.config.join("collections.json")
+    }
+
+    /// The user's own pictures of games ([`crate::game_picture`]): the user's own
+    /// choice, kept with the settings. Nothing is created.
+    pub fn game_pictures_dir(&self) -> PathBuf {
+        self.config.join("game-pictures")
+    }
+
+    /// The user's own picture of `game` ([`crate::game_picture`]): a JPEG named like the game's
+    /// clips folder.
+    pub fn game_picture_file(&self, game: &GameId) -> PathBuf {
+        self.game_pictures_dir().join(format!("{}.jpg", game_folder_name(game)))
+    }
+
+    /// The program file of each game the user added by it ([`crate::game_picture`], Programs):
+    /// the app is its only writer.
+    pub fn game_programs_file(&self) -> PathBuf {
+        self.config.join("game-programs.json")
+    }
+
+    /// The app's window, panel, filter and zoom state (rule `ui`, Owner preferences).
+    pub fn ui_state_file(&self) -> PathBuf {
+        self.local.join("ui-state.json")
+    }
+
+    pub fn library_index_file(&self) -> PathBuf {
+        self.local.join("library-index.json")
+    }
+
+    /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
+    pub fn recording_state_file(&self) -> PathBuf {
+        self.local.join("recording-state.json")
+    }
+
+    /// The log folder, created on demand.
+    pub fn logs_dir(&self) -> io::Result<PathBuf> {
+        created(self.local.join("logs"))
+    }
+
+    /// The game watcher's shadow log of its evidence, under the log folder; not created
+    /// here: the log creates it with its first line.
+    pub fn discovery_logs_dir(&self) -> PathBuf {
+        self.local.join("logs").join("discovery")
+    }
+
+    /// The thumbnail cache, created on demand ([`crate::cache`]).
+    pub fn thumbs_dir(&self) -> io::Result<PathBuf> {
+        created(self.local.join("cache").join("thumbs"))
+    }
+
+    /// The timeline strip cache, created on demand ([`crate::cache`]).
+    pub fn strips_dir(&self) -> io::Result<PathBuf> {
+        created(self.local.join("cache").join("strips"))
+    }
+
+    /// The strips kept for clips whose video left this PC, created on demand
+    /// ([`crate::library::strip`]). It is no cache: nothing evicts them.
+    pub fn kept_strips_dir(&self) -> io::Result<PathBuf> {
+        created(self.local.join("kept-strips"))
+    }
+
+    /// The clips subfolder of a game, created on demand.
+    pub fn game_dir(&self, game: &GameId) -> io::Result<PathBuf> {
+        created(self.clips.join(game_folder_name(game)))
+    }
+
+    /// The folder new clips go to while the clips folder cannot be written (module doc, The
+    /// fallback folder).
+    pub fn fallback_clips_dir(&self) -> PathBuf {
+        self.local.join(FALLBACK_FOLDER)
+    }
+
+    /// The fallback folder's subfolder of a game, created on demand.
+    pub fn fallback_game_dir(&self, game: &GameId) -> io::Result<PathBuf> {
+        created(self.fallback_clips_dir().join(game_folder_name(game)))
+    }
+
+    /// The token of the push integrations: one for every Game State Integration the user
+    /// installed (Counter-Strike 2, Dota 2). The recorder checks each payload against it, and the
+    /// same token goes into each game's config file. Local, never synced, never logged.
+    pub fn gsi_token_file(&self) -> PathBuf {
+        self.local.join("gsi-token.txt")
+    }
+
+    /// The folder of the replay buffer's ring files in SSD mode. It holds nothing else,
+    /// so the recorder removes every file in it that is not open when a session starts: the
+    /// leftover of a session that ended without closing its file (a power loss).
+    pub fn replay_buffer_dir(&self) -> PathBuf {
+        self.local.join(REPLAY_BUFFER_FOLDER)
+    }
+
+    /// The ring file of recording session `session` of this process, its folder created on
+    /// demand. A name per process and session, since a clip writer may still read the previous
+    /// session's file when the next one starts.
+    pub fn replay_buffer_file(&self, session: u64) -> io::Result<PathBuf> {
+        let name = format!("ring-{}-{session}.bin", std::process::id());
+        Ok(created(self.replay_buffer_dir())?.join(name))
+    }
+
+    /// The data folder of the add-on `id`: `addons\<id>` in the local folder. The add-on
+    /// alone writes in it and names what is inside (its settings, journals, caches); the base
+    /// never reads it. Nothing is created.
+    pub fn addon_dir(&self, id: &AddonId) -> PathBuf {
+        self.local.join(ADDONS_FOLDER).join(id.as_str())
+    }
+
+    /// `Ok` when the replay buffer's ring file would live on an SSD, so SSD mode may be offered
+    /// and used: no seek penalty, on a bus that is not USB, SD or MMC. An
+    /// [`io::ErrorKind::Unsupported`] error says why the drive is not one; any other error means
+    /// the drive did not answer, which counts as not an SSD.
+    pub fn check_replay_buffer_drive(&self) -> io::Result<()> {
+        ssd_check(&self.replay_buffer_dir())
+    }
+}
+
+fn created(dir: PathBuf) -> io::Result<PathBuf> {
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// A clips folder inside `OneDrive` (module doc, `OneDrive`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InsideOneDrive;
+
+impl InsideOneDrive {
+    /// The refusal in the user's words, beside the folder field.
+    pub const MESSAGE: &'static str = "This folder is inside OneDrive, which can keep a file \
+        only online and take its copy off this PC, so clips could break or go missing. Choose a \
+        folder outside OneDrive.";
+}
+
+/// Refuses a clips folder inside `OneDrive` (module doc, `OneDrive`); the folder picker's check.
+pub fn check_clips_folder(folder: &Path) -> Result<(), InsideOneDrive> {
+    let in_onedrive = folder.components().any(|part| match part {
+        Component::Normal(name) => is_onedrive_name(&name.to_string_lossy()),
+        _ => false,
+    });
+    if in_onedrive { Err(InsideOneDrive) } else { Ok(()) }
+}
+
+/// `OneDrive`, or `OneDrive - <organisation>`, in any case.
+fn is_onedrive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "onedrive" || lower.starts_with("onedrive - ")
+}
+
+/// The folder name of a game. Ids are slugs, but one read from a sidecar or a message could hold
+/// anything, so every character outside `a-z0-9-_` becomes `_` (no `..`, no separators), and
+/// Windows device names get a leading `_`.
+fn game_folder_name(game: &GameId) -> String {
+    let mut name: String = game
+        .as_str()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if name.is_empty() {
+        name.push_str("unknown");
+    }
+    if is_device_name(&name) {
+        name.insert(0, '_');
+    }
+    name
+}
+
+/// `CON`, `NUL`, `COM1` and the others Windows reserves in every folder, compared without case.
+pub(crate) fn is_device_name(stem: &str) -> bool {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let lower = stem.to_ascii_lowercase();
+    if RESERVED.contains(&lower.as_str()) {
+        return true;
+    }
+    let numbered = lower.strip_prefix("com").or_else(|| lower.strip_prefix("lpt"));
+    numbered.is_some_and(|n| n.len() == 1 && n.chars().all(|c| matches!(c, '1'..='9')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths() -> AppPaths {
+        AppPaths::new(PathBuf::from(r"C:\cfg"), PathBuf::from(r"C:\local"), PathBuf::from(r"C:\v"))
+    }
+
+    #[test]
+    fn game_ids_from_outside_cannot_leave_the_clips_folder() {
+        for (id, folder) in [
+            ("cs2", "cs2"),
+            ("the-finals", "the-finals"),
+            (r"..\..\Windows", "______Windows"),
+            ("a/b", "a_b"),
+            ("", "unknown"),
+            ("CON", "_CON"),
+            ("com3", "_com3"),
+            ("com10", "com10"),
+        ] {
+            assert_eq!(game_folder_name(&GameId::new(id)), folder, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_clips_folder_follows_an_absolute_override_and_falls_back() {
+        let mut storage = StorageSettings {
+            clips_folder: Some(PathBuf::from(r"D:\Clips")),
+            ..StorageSettings::default()
+        };
+        let moved = paths().with_storage(&storage);
+        assert_eq!(moved.clips_dir(), Path::new(r"D:\Clips"));
+        storage.clips_folder = Some(PathBuf::from(r"relative\clips"));
+        assert_eq!(moved.clone().with_storage(&storage).clips_dir(), Path::new(r"C:\v"));
+        storage.clips_folder = None;
+        assert_eq!(moved.with_storage(&storage).clips_dir(), Path::new(r"C:\v"));
+    }
+
+    #[test]
+    fn the_fallback_folder_sits_in_the_local_folder_whatever_the_clips_folder() {
+        let storage = StorageSettings {
+            clips_folder: Some(PathBuf::from(r"E:\Clips")),
+            ..StorageSettings::default()
+        };
+        let moved = paths().with_storage(&storage);
+        assert_eq!(moved.fallback_clips_dir(), Path::new(r"C:\local\fallback-clips"));
+        assert_eq!(moved.fallback_clips_dir(), paths().fallback_clips_dir());
+    }
+
+    #[test]
+    fn an_add_ons_data_folder_sits_in_the_local_folder_by_its_id() {
+        let id = AddonId::new("cloud-s3").unwrap();
+        assert_eq!(paths().addon_dir(&id), Path::new(r"C:\local\addons\cloud-s3"));
+    }
+
+    #[test]
+    fn a_clips_folder_inside_onedrive_is_refused() {
+        for (folder, refused) in [
+            (r"C:\Users\me\OneDrive\Videos\Clips", true),
+            (r"C:\Users\me\onedrive\Clips", true),
+            (r"C:\Users\me\OneDrive - Contoso\Clips", true),
+            (r"D:\OneDrive", true),
+            (r"D:\Clips", false),
+            (r"D:\OneDriveBackup\Clips", false),
+            (r"D:\Clips\Not OneDrive", false),
+        ] {
+            let found = check_clips_folder(Path::new(folder));
+            assert_eq!(found, if refused { Err(InsideOneDrive) } else { Ok(()) }, "{folder}");
+        }
+    }
+
+    #[test]
+    fn user_folders_resolve_to_absolute_backspin_folders() {
+        let user = AppPaths::for_user().unwrap();
+        for dir in [user.config_dir(), user.local_dir(), user.clips_dir()] {
+            assert!(dir.is_absolute() && dir.ends_with(APP_FOLDER), "{}", dir.display());
+        }
+        assert_ne!(user.config_dir(), user.local_dir());
+    }
+}

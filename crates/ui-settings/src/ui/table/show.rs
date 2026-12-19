@@ -1,0 +1,55 @@
+//! Which rows of the table show on a page and which the search finds.
+
+use super::{GROUPS, GroupDef, RowDef, RowId};
+use crate::logic::games::is_offered;
+use crate::logic::rules;
+use crate::page::{Page, SettingsPage, encoder};
+
+/// The groups of `page` the page itself draws (not its per-game ones).
+pub(crate) fn groups_of(page: Page) -> impl Iterator<Item = &'static GroupDef> {
+    GROUPS.iter().filter(move |group| group.page == page && !group.per_game)
+}
+
+/// Whether `row` shows. The 4:4:4 row shows nowhere unless this GPU records 4:4:4 and plays it back
+/// in hardware: what is not offered is not there, greyed or otherwise, and the search does not find
+/// it. On the pages of all games: every other row but "Keep it in", which shows only on an SSD
+/// (`crate::drive`), and "Own look for this game". On a game's page: the rows of the fields a game
+/// can own and of the input overlay, so neither "Keep it in" (a choice per drive), the graphics
+/// card (one for every game) nor the rows that set nothing (the game sound, the microphone test).
+pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
+    if row.id == RowId::FullChroma && !encoder::full_chroma_offer(page).any() {
+        return false;
+    }
+    match page.scope() {
+        Some(_) => row.id.is_overlay() || row.id.game_field().is_some_and(is_offered),
+        None => row.id != RowId::OverlayOwn && (row.id != RowId::KeepItIn || page.ssd.is_ssd()),
+    }
+}
+
+/// Whether the search `query` (trimmed, lower case, not empty) finds `row` of `group`: a row that
+/// shows ([`shows`]) whose label, hint, group's title, page's name or other words hold every word
+/// of the query. The targets' row is also found by the words of every game's targets, which the
+/// games declare (`rules::search_words`).
+pub(crate) fn matches(page: &SettingsPage, group: &GroupDef, row: &RowDef, query: &str) -> bool {
+    if !shows(page, row) {
+        return false;
+    }
+    let mut haystack =
+        format!("{} {} {} {}", row.label.text(page), group.title, group.page.label(), row.also);
+    if let Some(hint) = row.hint {
+        haystack.push(' ');
+        haystack.push_str(&hint.text(page));
+    }
+    if row.id == RowId::Targets {
+        haystack.push(' ');
+        haystack.push_str(rules::search_words());
+    }
+    let haystack = haystack.to_lowercase();
+    query.split_whitespace().all(|word| haystack.contains(word))
+}
+
+/// The query as the search compares it: trimmed and in lower case; `None` when it is empty.
+pub(crate) fn normalized(query: &str) -> Option<String> {
+    let query = query.trim().to_lowercase();
+    (!query.is_empty()).then_some(query)
+}

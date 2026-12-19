@@ -3,8 +3,8 @@
 //! nothing before the recorder has said that no game runs, and that an upload and a Bring back the
 //! user started by hand dial during a game. The target here is a loopback listener that counts what
 //! it is offered; for the uploads side by side one that takes every upload and never answers it
-//! (`support/holding.rs`); for a selection's Bring backs one that answers nothing until the test
-//! lets it (`support/silent.rs`).
+//! (`support/holding.rs`) and answers the sweep when the test lets it; for a selection's Bring
+//! backs one that answers nothing until the test lets it (`support/silent.rs`).
 //!
 //! The uploader runs on a clock the test steps (`support`, module doc): its own intervals are
 //! part of what the tests check, and they pass in the moment the test steps over them. Before
@@ -41,7 +41,7 @@ use bsp_testkit::Watchdog;
 use holding::Holding;
 use silent::Silent;
 use support::{
-    FakeApp, FakeRecorder, Rig, Stopwatch, Untouched, checked, place, steps, walk_until,
+    FakeApp, FakeRecorder, Rig, Stopwatch, Untouched, checked, place, steps, walk, walk_until,
 };
 
 /// The hang guard of every wait on an event.
@@ -437,9 +437,18 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     assert_eq!(uploader.ended(SOON), Ended::Stopped);
 }
 
+/// Takes a status that waits for `reason` (`None`: for nothing it names).
+fn waits(reason: Option<&str>) -> impl Fn(FromAddon) -> Option<()> + '_ {
+    move |message| match message {
+        FromAddon::Status(status) if status.waits_for.as_deref() == reason => Some(()),
+        _ => None,
+    }
+}
+
 /// Clips go up side by side. Ten clips are due by their age and the target takes every
-/// upload without ever answering it, so each one stays in flight: eight go at once and no
-/// more, each with a slot of its own. The clip the user then asks for starts beside the full
+/// upload without ever answering it, so each one stays in flight. The sweep of unfinished
+/// uploads goes first, and the clips wait for it however long it talks to the target; then
+/// eight go at once and no more, each with a slot of its own. The clip the user then asks for starts beside the full
 /// row. A game closes the connections of every automatic upload within 5 s, and the
 /// user's goes on.
 #[test]
@@ -474,23 +483,32 @@ fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
     recorder.heard(&steps);
     app.send(&ToAddon::Watch { on: true });
 
-    // The clips' files settle (`bsp_cloud::plan::SETTLE`), the minute without a game and the
-    // quiet line's samples pass a second of the clock at a time; the route to the target is
-    // resolved on a thread of the uploader's own, so the step the samples begin in is not
-    // fixed.
+    // The clips' files settle (`bsp_cloud::plan::SETTLE`) and the minute without a game passes
+    // a second of the clock at a time, until the line is measured.
+    let line = WaitReason::LineMeasuring.text();
+    let measuring = walk_until(&steps, &recorder, 900, || app.pending(waits(Some(line))));
+    measuring.expect("the minute without a game passes within 900 clock s");
+    // The route to the target is resolved on a thread of the uploader's own, in real time: the
+    // clock stands until the uploader took the answer in, so no step passes the line by unseen.
+    steps.wait_answers(1);
+    // The quiet line's samples pass a second of the clock at a time. Then the sweep of
+    // unfinished uploads goes first and alone, with no reason to show.
+    let sweeping = walk_until(&steps, &recorder, 900, || app.pending(waits(None)));
+    sweeping.expect("the line is quiet within 900 clock s");
+    target.listed().wait_for(1, SOON, "the sweep asks for the unfinished uploads");
+    // The sweep talks to the target in real time: while it waits, the clock goes on and no clip
+    // starts.
+    walk(&steps, &recorder, 2);
+    assert_eq!(target.taken().get(), 0, "the clips wait for the sweep");
+
+    // The sweep's answer starts the clips in the round it arrives in, the clock standing still.
+    target.answer_listings();
     let going =
         |slots: &[ClipSlot]| slots.iter().filter(|slot| slot.phase == Some(Phase::Going)).count();
-    let mut last = None;
-    let eight = walk_until(&steps, &recorder, 900, || {
-        app.pending(|message| match message {
-            FromAddon::Slots(slots) if going(&slots) == 8 => Some(()),
-            other => {
-                last = Some(format!("{other:?}"));
-                None
-            }
-        })
+    app.message(SOON, |message| match message {
+        FromAddon::Slots(slots) if going(&slots) == 8 => Some(()),
+        _ => None,
     });
-    assert!(eight.is_some(), "eight clips go at once within 900 clock s; the last: {last:?}");
     target.taken().wait_for(8, SOON, "eight clips at once");
     steps.walk(SECOND, 2, || recorder.reports());
     assert_eq!(target.held(), 8, "ten clips are due, and eight go at once");

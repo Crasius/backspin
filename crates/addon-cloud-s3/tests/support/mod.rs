@@ -93,9 +93,12 @@ impl Stopwatch {
 }
 
 /// Steps the clock a second at a time while the recorder reports, each step waiting for the
-/// uploader's rest after the report, until `done` finds what it waits for. For what a thread
-/// of the uploader's own answers (the resolver of the target's route), whose step is not
-/// fixed; `most` clock seconds are the hang guard. The report each second keeps the gate's
+/// uploader's rest after the report, until `done` finds what it waits for. For waits the clock
+/// owns whose step the test does not fix (a file's settling, the minute after a game, the quiet
+/// line); `most` clock seconds are the hang guard. What a thread of the uploader's own answers
+/// in real time (the resolver, a job) is no step's: a walk could pass it by as fast as the
+/// machine steps, so the test waits for it with `Steps::wait_answers` or on the target's own
+/// count, the clock standing. The report each second keeps the gate's
 /// word fresh: the uploader's own question to the recorder is answered on the pipe's thread,
 /// which the step does not wait for.
 pub fn walk_until<T>(

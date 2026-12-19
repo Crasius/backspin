@@ -8,8 +8,8 @@
 //!
 //! How long it sleeps without mail is the clock's [`Pacing`]: real time in the product, a
 //! clock the test steps in the process tests, whose every step is a [`Mail::Tick`] and whose
-//! round barrier the mailbox feeds when it is about to sleep with nothing in it
-//! (`bsp_addon_kit::pacing`).
+//! round barrier the mailbox feeds when it is about to sleep with nothing in it, and with every
+//! answer of the resolver, a job or a connection test it hands out (`bsp_addon_kit::pacing`).
 
 use std::cell::Cell;
 use std::net::IpAddr;
@@ -110,7 +110,14 @@ impl Mailbox {
         match mail {
             Mail::Recorder(_) => self.reports.set(self.reports.get() + 1),
             Mail::Tick => self.ticks.set(self.ticks.get() + 1),
-            _ => {}
+            // The answers of the threads the control thread started (`bsp_addon_kit::pacing`,
+            // Answers of the add-on's own threads).
+            Mail::Resolved { .. } | Mail::Done { .. } | Mail::Checked { .. } => {
+                if let Some(steps) = self.pacing.steps() {
+                    steps.answered();
+                }
+            }
+            Mail::Command { .. } | Mail::RecorderLost | Mail::View(_) => {}
         }
         mail
     }

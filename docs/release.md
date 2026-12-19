@@ -148,7 +148,7 @@ cdl token create --name "backspin release job" --expires-in 180 \
 The public repository is <https://github.com/Crasius/backspin>. Only the GitLab project's push mirror writes to it; nobody pushes or merges there (rule `git-flow`).
 
 - **GitLab side:** Settings, Repository, Mirroring repositories holds one push mirror to `ssh://git@github.com/Crasius/backspin.git` with SSH public key authentication and "Mirror only protected branches". It carries `main` and every tag, so a tag pushed to `origin` is public.
-- **GitHub side:** the mirror's public key is a deploy key with write access (Settings, Deploy keys). A ruleset lets only deploy keys update, delete or force-push `main`. Merging is limited to merge commits, GitHub Actions need approval for an outside contributor's first pull request, and private vulnerability reporting and secret scanning are on.
+- **GitHub side:** the mirror's public key is a deploy key with write access (Settings, Deploy keys). A ruleset lets only deploy keys update, delete or force-push `main`. Merging is limited to merge commits, GitHub Actions need approval for every pull request of an outside contributor, and private vulnerability reporting and secret scanning are on. The ruleset, the approval, vulnerability reporting and secret scanning need a public repository; while the repository is private they are off.
 - **A mirror run that fails:** the GitLab page shows the error. A rejected key means the deploy key was removed or lost its write access: read the key again (`GET /projects/:id/remote_mirrors/:mirror_id/public_key`) and add it as a deploy key.
 - **Pull requests** land through GitLab (`scripts/land-pr.sh`, rule `git-flow`); `.github/workflows/pull-request.yml` checks them on a Windows runner.
 

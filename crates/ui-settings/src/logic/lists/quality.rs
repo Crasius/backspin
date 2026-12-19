@@ -9,9 +9,10 @@
 //!   to a chosen height, at the settings' frame rate.
 //! - **An hour of play** is the video and every audio track turned on, in decimal GB as a
 //!   bitrate counts (`RecordingSettings::expected_bitrate`). Constant quality's size follows
-//!   the picture's detail as well: NVENC's is an estimate up to its maximum
-//!   (`RecordingSettings::QUALITY_CEILING`); AMF and oneVPL hold a fixed quantizer with no
-//!   number measured.
+//!   the picture's detail as well: NVENC's is the measured mean, named like a preset's. Its
+//!   maximum (`RecordingSettings::QUALITY_CEILING`) is the encoder's cap, not a size anyone
+//!   records, so the row does not name it. AMF and oneVPL hold a fixed quantizer with no number
+//!   measured.
 
 use bsp_model::control::EncoderBackend;
 use bsp_model::settings::{RateControl, RatePreset, RecordingSettings, Settings};
@@ -70,10 +71,8 @@ impl Quality {
 pub enum Hour {
     /// A bitrate of the user's own: about this many decimal GB.
     About(u64),
-    /// A preset: about this many on the picture named.
+    /// A preset, or constant quality on NVENC: about this many on the picture named.
     AboutAt(u64, String),
-    /// Constant quality on NVENC: about this many on the picture named, at most the second.
-    Estimate(u64, u64, String),
     /// Constant quality on AMF or oneVPL: no number holds.
     FollowsPicture,
 }
@@ -87,12 +86,9 @@ impl Hour {
         let picture = picture_words(recording, native);
         match (recording.rate_control, backend) {
             (RateControl::Bitrate(rate), _) => Self::About(gb(rate)),
-            (RateControl::Preset(_), _) => {
+            (RateControl::Preset(_), _)
+            | (RateControl::Quality(_), None | Some(EncoderBackend::Nvenc)) => {
                 Self::AboutAt(gb(recording.expected_bitrate(native)), picture)
-            }
-            (RateControl::Quality(_), None | Some(EncoderBackend::Nvenc)) => {
-                let most = gb(RecordingSettings::QUALITY_CEILING);
-                Self::Estimate(gb(recording.expected_bitrate(native)), most, picture)
             }
             (RateControl::Quality(_), Some(_)) => Self::FollowsPicture,
         }
@@ -101,9 +97,7 @@ impl Hour {
     /// The short words of the quick settings' row: "About 27 GB".
     pub fn short(&self) -> String {
         match self {
-            Self::About(gb) | Self::AboutAt(gb, _) | Self::Estimate(gb, ..) => {
-                format!("About {gb} GB")
-            }
+            Self::About(gb) | Self::AboutAt(gb, _) => format!("About {gb} GB"),
             Self::FollowsPicture => "Follows the picture".to_owned(),
         }
     }
@@ -114,12 +108,6 @@ impl Hour {
         match self {
             Self::About(gb) => format!("About {gb} GB per hour."),
             Self::AboutAt(gb, picture) => format!("About {gb} GB per hour at {picture}."),
-            Self::Estimate(gb, most, picture) if gb >= most => {
-                format!("Up to {most} GB per hour at {picture}.")
-            }
-            Self::Estimate(gb, most, picture) => {
-                format!("About {gb} GB per hour at {picture}, up to {most} GB.")
-            }
             Self::FollowsPicture => "Size per hour follows the picture.".to_owned(),
         }
     }
@@ -224,9 +212,10 @@ mod tests {
         let hours: Vec<_> = [10, 22, 34].map(|level| at(&quality(&settings, level), QHD)).into();
         assert!(hours[0] != hours[1] && hours[1] != hours[2], "{hours:?}");
         let hour = Hour::of(&quality(&settings, 1), None, QHD);
-        assert_eq!(hour.sentence(), "Up to 90 GB per hour at 1440p60.", "one number, not two");
-        let Hour::Estimate(gb, most, _) = hour else { panic!("{hour:?}") };
-        assert_eq!((gb, most), (90, 90), "level 1 is at the maximum");
+        assert_eq!(hour, Hour::AboutAt(90, "1440p60".to_owned()), "level 1 is at the maximum");
+        // Regression: the hint named the encoder's cap ("up to 90 GB") beside the mean.
+        let mean = Hour::of(&quality(&settings, 28), None, QHD).sentence();
+        assert!(mean.starts_with("About ") && mean.ends_with(" GB per hour at 1440p60."), "{mean}");
         // A bitrate of the user's own is the same on every picture.
         settings.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(60));
         assert_eq!(at(&settings, QHD), at(&settings, FrameSize::new(3840, 2160)));

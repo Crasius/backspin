@@ -382,7 +382,7 @@ fn the_quality_level_keeps_its_size_and_the_quality_row_says_the_note() {
     let note = second(&harness, "Quality");
     assert_eq!(note.as_deref(), Some("May restart the replay buffer"));
     let line = second(&harness, "Quality level").unwrap_or_default();
-    assert!(line.starts_with("About ") && line.ends_with(" at 1440p144, up to 90 GB."), "{line}");
+    assert!(line.starts_with("About ") && line.ends_with(" GB per hour at 1440p144."), "{line}");
     shot(&mut harness, "settings-quality-level-note");
 }
 

@@ -259,15 +259,19 @@ mod tests {
         let _watchdog = bsp_testkit::Watchdog::new("answers", Duration::from_secs(20));
         let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
         steps.resting(0, 0);
-        let mailbox = {
+        let (done, waited) = std::sync::mpsc::channel();
+        let test = {
             let steps = Arc::clone(&steps);
             std::thread::spawn(move || {
-                steps.answered();
-                steps.resting(0, 0);
+                steps.wait_answers(1);
+                done.send(()).unwrap();
             })
         };
-        steps.wait_answers(1);
-        mailbox.join().unwrap();
-        assert_eq!(steps.state().answers, 1);
+        // The mailbox takes the answer: it is busy until it rests again.
+        steps.answered();
+        assert!(waited.try_recv().is_err(), "no rest after the answer yet");
+        steps.resting(0, 0);
+        waited.recv_timeout(Duration::from_secs(10)).expect("the rest after the answer");
+        test.join().unwrap();
     }
 }

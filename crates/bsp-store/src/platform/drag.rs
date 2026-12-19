@@ -167,7 +167,12 @@ mod tests {
         }
         let _ole = Ole::enter().unwrap();
         let data = data_object(&[&a, &b]).unwrap();
-        assert_eq!(dropped_files(&data), [a, b]);
+        // The shell hands over the long form of a path whose temp folder has an 8.3 short name
+        // (`RUNNER~1` on a CI runner), so both sides are compared resolved.
+        let resolved = |files: &[PathBuf]| -> Vec<PathBuf> {
+            files.iter().map(|file| std::fs::canonicalize(file).unwrap()).collect()
+        };
+        assert_eq!(resolved(&dropped_files(&data)), resolved(&[a, b]));
         drop(data);
         std::fs::remove_dir_all(&root).unwrap();
     }

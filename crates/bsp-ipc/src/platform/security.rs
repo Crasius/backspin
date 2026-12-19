@@ -163,7 +163,9 @@ fn sid_to_string(sid: PSID) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use windows::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
-    use windows::Win32::Security::{DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION};
+    use windows::Win32::Security::{
+        DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION, OBJECT_SECURITY_INFORMATION,
+    };
 
     use super::*;
     use crate::platform::pipe::Instance;
@@ -185,6 +187,30 @@ mod tests {
             )
         };
         status.ok().unwrap();
+        into_sddl(descriptor, info)
+    }
+
+    /// The text Windows writes for `sddl`'s DACL. It names a well-known account by its alias,
+    /// such as `LA` for the built-in Administrator a CI runner signs in as, not by its SID.
+    fn dacl_as_written(sddl: &str) -> String {
+        let sddl = wide(sddl);
+        let mut descriptor = PSECURITY_DESCRIPTOR(null_mut());
+        // SAFETY: the string is NUL-terminated; on success `descriptor` holds a LocalAlloc'd
+        // descriptor that into_sddl frees.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                None,
+            )
+        }
+        .unwrap();
+        into_sddl(descriptor, DACL_SECURITY_INFORMATION)
+    }
+
+    /// The SDDL text of `descriptor`'s `info` parts; frees the descriptor, which `LocalAlloc` made.
+    fn into_sddl(descriptor: PSECURITY_DESCRIPTOR, info: OBJECT_SECURITY_INFORMATION) -> String {
         let mut text = PWSTR::null();
         // SAFETY: the descriptor is valid; `text` receives a LocalAlloc'd string.
         unsafe {
@@ -199,7 +225,7 @@ mod tests {
         .unwrap();
         // SAFETY: NUL-terminated on success.
         let sddl = unsafe { text.to_string() }.unwrap();
-        // SAFETY: both came from the calls above and are freed once.
+        // SAFETY: both were LocalAlloc'd for the caller and are freed once.
         let _freed = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
         // SAFETY: as above.
         let _freed = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
@@ -216,7 +242,8 @@ mod tests {
         let sddl = dacl_and_label(&pipe);
         // Generic rights are mapped to the pipe's file rights when the object is created, and
         // the system marks the stored label's SACL as auto-inherited (`AI`).
-        assert_eq!(sddl, format!("D:P(A;;FA;;;{sid})S:AI(ML;;NWNR;;;ME)"));
+        let dacl = dacl_as_written(&format!("D:P(A;;FA;;;{sid})"));
+        assert_eq!(sddl, format!("{dacl}S:AI(ML;;NWNR;;;ME)"));
         assert_eq!(pipe_owner_sid(&pipe).unwrap(), sid);
     }
 }

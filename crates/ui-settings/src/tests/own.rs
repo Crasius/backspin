@@ -370,6 +370,22 @@ fn a_change_says_what_it_does_only_to_the_game_that_runs() {
     assert!(!has_button(&harness, hold::APPLY));
 }
 
+/// Regression: on the defaults' page the quality level said the Quality row's note again after
+/// its long size per hour, and the row cut it off.
+#[test]
+fn the_quality_level_keeps_its_size_and_the_quality_row_says_the_note() {
+    let scratch = Scratch::new("own-quality-note");
+    let mut harness = games(&scratch, settings());
+    status(&mut harness, Some(&cs2()));
+    show_page(&mut harness, Page::Recording);
+    choose(&mut harness, "Quality", "Constant quality");
+    let note = second(&harness, "Quality");
+    assert_eq!(note.as_deref(), Some("May restart the replay buffer"));
+    let line = second(&harness, "Quality level").unwrap_or_default();
+    assert!(line.starts_with("About ") && line.ends_with(" at 1440p144, up to 90 GB."), "{line}");
+    shot(&mut harness, "settings-quality-level-note");
+}
+
 /// Moves the slider `label` by one step with `key`.
 fn step_slider(harness: &mut Harness<'_, State>, label: &str, key: Key) {
     harness.get_by_role_and_label(Role::Slider, label).focus();

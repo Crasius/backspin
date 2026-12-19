@@ -1,12 +1,13 @@
 //! A stand-in for an S3 server on loopback that takes uploads and never finishes one
-//! (`process.rs`): it answers a listing of unfinished uploads with none, so the uploader's
-//! sweep ends, and holds every `PUT`: it reads what it is sent and answers nothing, so each
-//! upload stays in flight until the uploader hangs up. It counts the `PUT`s it took and the
-//! held ones whose connection the uploader closed, and a test waits on either count.
+//! (`process.rs`): it holds a listing of unfinished uploads until the test lets it answer, then
+//! answers it with none, so the uploader's sweep ends when the test says; and it holds every
+//! `PUT`: it reads what it is sent and answers nothing, so each upload stays in flight until the
+//! uploader hangs up. It counts the listings it was asked for, the `PUT`s it took and the held
+//! ones whose connection the uploader closed, and a test waits on each count.
 
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use crate::support::Tally;
 
@@ -17,8 +18,12 @@ const NO_UPLOADS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 
 #[derive(Default)]
 struct Counts {
+    listed: Tally,
     taken: Tally,
     dropped: Tally,
+    /// Whether the listings are answered, and the word that they are now.
+    lists: Mutex<bool>,
+    word: Condvar,
 }
 
 /// The stand-in (module doc).
@@ -40,6 +45,17 @@ impl Holding {
             }
         });
         Self { endpoint, counts }
+    }
+
+    /// Answers the held listings and each one still to come.
+    pub fn answer_listings(&self) {
+        *self.counts.lists.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.counts.word.notify_all();
+    }
+
+    /// Listings of unfinished uploads asked for so far: the sweep's.
+    pub fn listed(&self) -> &Tally {
+        &self.counts.listed
     }
 
     /// `PUT`s that are held now: uploads in flight.
@@ -83,6 +99,16 @@ fn serve(mut stream: TcpStream, counts: &Counts) {
             return;
         }
         let listing = request.starts_with("GET ") && request.contains("uploads");
+        if listing {
+            counts.listed.add();
+            let lists = counts.lists.lock().unwrap_or_else(PoisonError::into_inner);
+            drop(
+                counts
+                    .word
+                    .wait_while(lists, |lists| !*lists)
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+        }
         let (status, body) = if listing { ("200 OK", NO_UPLOADS) } else { ("404 Not Found", "") };
         let answer = format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{body}",

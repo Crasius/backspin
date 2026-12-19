@@ -19,9 +19,17 @@
 //! clock's steps it handed out so far ([`Steps::resting`]); [`Steps::wait_rest`] blocks the
 //! test until the add-on rests having handled the reports the test sent and every step. A rest
 //! the mailbox declares while a step's message is on its way does not count, so a test never
-//! reads the rest before a step as the rest after it. One mailbox waits on one [`Steps`]. Only the clock and the add-on's mail move
-//! its rounds, so an add-on at rest does nothing more until the next step or message. A control
-//! thread that ended rests for good ([`Steps::ended`]).
+//! reads the rest before a step as the rest after it. One mailbox waits on one [`Steps`]. Only
+//! the clock and the add-on's mail move its rounds, so an add-on at rest does nothing more until
+//! the next step or message. A control thread that ended rests for good ([`Steps::ended`]).
+//!
+//! # Answers of the add-on's own threads
+//! Some of an add-on's work runs in real time on threads it starts (a resolver, a job that talks
+//! to a server), and their answers arrive as mail the clock knows nothing of. A test that steps
+//! the clock while such an answer is on its way can step past every round that needed it, as
+//! fast as the machine steps. So the mailbox counts those answers too ([`Steps::answered`]), and
+//! a test that needs one waits for the rest after it ([`Steps::wait_answers`]) instead of
+//! stepping.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -77,6 +85,8 @@ struct State {
     /// The steps of the clock, and the step messages the mailbox handed out so far.
     steps: u64,
     ticks: u64,
+    /// The answers of the add-on's own threads the mailbox handed out so far (module doc).
+    answers: u64,
     /// The control thread ended: it rests for good.
     ended: bool,
 }
@@ -153,6 +163,14 @@ impl Steps {
         self.state().resting = false;
     }
 
+    /// The add-on's mailbox: it handed out an answer of one of the add-on's own threads
+    /// (module doc, Answers of the add-on's own threads).
+    pub fn answered(&self) {
+        let mut state = self.state();
+        state.answers += 1;
+        state.resting = false;
+    }
+
     /// The add-on's mailbox: its control thread ended, so it rests for good and every
     /// [`Steps::wait_rest`] returns.
     pub fn ended(&self) {
@@ -172,6 +190,18 @@ impl Steps {
         let mut state = self.state();
         while !(state.ended
             || state.resting && state.reports >= reports && state.ticks >= state.steps)
+        {
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Blocks until the add-on rests having taken in at least `answers` answers of its own
+    /// threads and every step (module doc, Answers of the add-on's own threads). The test's
+    /// watchdog is the hang guard.
+    pub fn wait_answers(&self, answers: u64) {
+        let mut state = self.state();
+        while !(state.ended
+            || state.resting && state.answers >= answers && state.ticks >= state.steps)
         {
             state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
@@ -221,5 +251,23 @@ mod tests {
         assert_eq!(Pacing::Stepped(steps).real_wait(TimeSpan::from_secs(9)), None);
         let fast = Pacing::Speed(20).real_wait(TimeSpan::from_secs(10));
         assert_eq!(fast, Some(Duration::from_millis(500)));
+    }
+
+    /// A rest before an answer came does not end the wait for it; the rest after it does.
+    #[test]
+    fn a_wait_for_an_answer_ends_with_the_rest_after_it() {
+        let _watchdog = bsp_testkit::Watchdog::new("answers", Duration::from_secs(20));
+        let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
+        steps.resting(0, 0);
+        let mailbox = {
+            let steps = Arc::clone(&steps);
+            std::thread::spawn(move || {
+                steps.answered();
+                steps.resting(0, 0);
+            })
+        };
+        steps.wait_answers(1);
+        mailbox.join().unwrap();
+        assert_eq!(steps.state().answers, 1);
     }
 }

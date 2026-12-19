@@ -8,11 +8,12 @@
 //!   monitor the settings window is on for "Same as the game" (`SettingsPage::screen`), scaled
 //!   to a chosen height, at the settings' frame rate.
 //! - **An hour of play** is the video and every audio track turned on, in decimal GB as a
-//!   bitrate counts (`RecordingSettings::expected_bitrate`). Constant quality's size follows
-//!   the picture's detail as well: NVENC's is the measured mean, named like a preset's. Its
-//!   maximum (`RecordingSettings::QUALITY_CEILING`) is the encoder's cap, not a size anyone
-//!   records, so the row does not name it. AMF and oneVPL hold a fixed quantizer with no number
-//!   measured.
+//!   bitrate counts (`RecordingSettings::expected_bitrate`). The hint names the number alone:
+//!   the resolution and frame rate rows above it already say the picture it is for. Constant
+//!   quality's size follows the picture's detail as well: NVENC's is the measured mean, named
+//!   like a preset's. Its maximum (`RecordingSettings::QUALITY_CEILING`) is the encoder's cap,
+//!   not a size anyone records, so the row does not name it. AMF and oneVPL hold a fixed
+//!   quantizer with no number measured.
 
 use bsp_model::control::EncoderBackend;
 use bsp_model::settings::{RateControl, RatePreset, RecordingSettings, Settings};
@@ -69,10 +70,8 @@ impl Quality {
 /// What an hour of play takes (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hour {
-    /// A bitrate of the user's own: about this many decimal GB.
+    /// A bitrate, a preset or constant quality on NVENC: about this many decimal GB.
     About(u64),
-    /// A preset, or constant quality on NVENC: about this many on the picture named.
-    AboutAt(u64, String),
     /// Constant quality on AMF or oneVPL: no number holds.
     FollowsPicture,
 }
@@ -83,31 +82,26 @@ impl Hour {
     pub fn of(settings: &Settings, backend: Option<EncoderBackend>, native: FrameSize) -> Self {
         let recording = &settings.recording;
         let gb = |video| gb(RecordingSettings::bytes_over(video, &settings.audio, HOUR));
-        let picture = picture_words(recording, native);
         match (recording.rate_control, backend) {
-            (RateControl::Bitrate(rate), _) => Self::About(gb(rate)),
-            (RateControl::Preset(_), _)
-            | (RateControl::Quality(_), None | Some(EncoderBackend::Nvenc)) => {
-                Self::AboutAt(gb(recording.expected_bitrate(native)), picture)
+            (RateControl::Quality(_), Some(backend)) if backend != EncoderBackend::Nvenc => {
+                Self::FollowsPicture
             }
-            (RateControl::Quality(_), Some(_)) => Self::FollowsPicture,
+            _ => Self::About(gb(recording.expected_bitrate(native))),
         }
     }
 
     /// The short words of the quick settings' row: "About 27 GB".
     pub fn short(&self) -> String {
         match self {
-            Self::About(gb) | Self::AboutAt(gb, _) => format!("About {gb} GB"),
+            Self::About(gb) => format!("About {gb} GB"),
             Self::FollowsPicture => "Follows the picture".to_owned(),
         }
     }
 
-    /// The rate row's hint, short enough for one line beside a note: "About 27 GB per hour at
-    /// 1440p144."
+    /// The rate row's hint: "About 27 GB per hour."
     pub fn sentence(&self) -> String {
         match self {
             Self::About(gb) => format!("About {gb} GB per hour."),
-            Self::AboutAt(gb, picture) => format!("About {gb} GB per hour at {picture}."),
             Self::FollowsPicture => "Size per hour follows the picture.".to_owned(),
         }
     }
@@ -118,19 +112,6 @@ const HOUR: TimeSpan = TimeSpan::from_secs(3600);
 /// `bytes` in whole decimal GB, rounded.
 const fn gb(bytes: ByteSize) -> u64 {
     bytes.as_bytes().saturating_add(500_000_000) / 1_000_000_000
-}
-
-/// The recorded picture in words: "1440p144", or "2560 x 1080 at 144 fps" for a size that is
-/// not 16:9.
-fn picture_words(recording: &RecordingSettings, native: FrameSize) -> String {
-    let size = recording.output_size(native);
-    let fps = recording.frame_rate;
-    let is_wide = u64::from(size.width) * 9 == u64::from(size.height) * 16;
-    if is_wide {
-        format!("{}p{fps}", size.height)
-    } else {
-        format!("{} x {} at {fps} fps", size.width, size.height)
-    }
 }
 
 /// A preset's bitrate on the picture of `native` in words: "52 Mbps" (module doc, The
@@ -183,7 +164,7 @@ mod tests {
         // Balanced is 60 Mbit/s on the reference picture.
         settings.recording.rate_control = RateControl::Preset(RatePreset::Balanced);
         let hour = Hour::of(&settings, None, QHD);
-        assert_eq!(hour.sentence(), "About 27 GB per hour at 1440p120.");
+        assert_eq!(hour.sentence(), "About 27 GB per hour.", "the rows above name the picture");
         let amf = Hour::of(&quality(&settings, 20), Some(EncoderBackend::Amf), QHD);
         assert_eq!(amf, Hour::FollowsPicture);
     }
@@ -212,20 +193,12 @@ mod tests {
         let hours: Vec<_> = [10, 22, 34].map(|level| at(&quality(&settings, level), QHD)).into();
         assert!(hours[0] != hours[1] && hours[1] != hours[2], "{hours:?}");
         let hour = Hour::of(&quality(&settings, 1), None, QHD);
-        assert_eq!(hour, Hour::AboutAt(90, "1440p60".to_owned()), "level 1 is at the maximum");
+        assert_eq!(hour, Hour::About(90), "level 1 is at the maximum");
         // Regression: the hint named the encoder's cap ("up to 90 GB") beside the mean.
         let mean = Hour::of(&quality(&settings, 28), None, QHD).sentence();
-        assert!(mean.starts_with("About ") && mean.ends_with(" GB per hour at 1440p60."), "{mean}");
+        assert!(mean.starts_with("About ") && mean.ends_with(" GB per hour."), "{mean}");
         // A bitrate of the user's own is the same on every picture.
         settings.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(60));
         assert_eq!(at(&settings, QHD), at(&settings, FrameSize::new(3840, 2160)));
-    }
-
-    #[test]
-    fn a_picture_reads_as_its_height_or_its_size() {
-        let recording = RecordingSettings { frame_rate: 144, ..Default::default() };
-        assert_eq!(picture_words(&recording, QHD), "1440p144");
-        let wide = picture_words(&recording, FrameSize::new(3440, 1440));
-        assert_eq!(wide, "3440 x 1440 at 144 fps");
     }
 }

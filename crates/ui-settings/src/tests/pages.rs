@@ -106,7 +106,7 @@ fn recording_rows_change_and_save_their_settings() {
     };
     let estimate = hour(&harness);
     assert!(estimate.starts_with("About "), "{estimate}");
-    assert!(estimate.ends_with(" GB per hour at 1440p60."), "{estimate}");
+    assert!(estimate.ends_with(" GB per hour."), "{estimate}");
     assert!(shows(&harness, &estimate));
     // An own bitrate starts at Balanced's on the reference picture (`ui::View`).
     choose(&mut harness, "Quality", "Custom bitrate");
@@ -117,7 +117,7 @@ fn recording_rows_change_and_save_their_settings() {
     let preset = harness.state().page().settings().recording.rate_control;
     assert_eq!(preset, RateControl::Preset(RatePreset::Balanced), "the preset came back");
     assert!(shows(&harness, &hour(&harness)));
-    assert!(hour(&harness).ends_with("per hour at 1440p60."), "{}", hour(&harness));
+    assert!(hour(&harness).ends_with(" GB per hour."), "{}", hour(&harness));
     settle(&mut harness);
     let file = saved(&scratch).recording;
     assert_eq!((file.frame_rate, secs(file.replay_buffer), file.hdr), (60, 300, true));

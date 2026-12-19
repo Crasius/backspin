@@ -35,7 +35,7 @@ include:
   # The publish template of the Creative Downloads CLI; its project path is the CI variable
   # CDL_CI_PROJECT (docs/release.md, CI variables).
   - project: $CDL_CI_PROJECT
-    ref: v0.6.1
+    ref: v0.9.0
     file: templates/cdl.gitlab-ci.yml
   # XWIN_IMAGE, WINDOWS_TARGET, .image-inputs and .rust-env: what the CI image is made from, in a
   # file of its own so that an edit elsewhere here builds no image cold.

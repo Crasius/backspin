@@ -1,0 +1,84 @@
+{
+  "game": "battlefield-6",
+  "game_version": "Season 5, update 2.1.1.0 by the upload date (2026-11-12); not shown in the footage",
+  "files": {
+    "damage.png": "ee47a6cbc9890a605eecf758b35eced83eb08dbfbb66669283c91f9f76c86c5a",
+    "headshot.png": "5d4cf82de28b803cbc81ae89fd2065dc3f651911678b69bfda2186afe46c6d9b",
+    "kill.png": "4728bfc33ea534411bfc25240a788f348f4898126cbd7ff114ec434c214ef308",
+    "profile.json": "3fc7123c7477914268dc97d46d29c5958f5dea0116b33051801d9281fb6cabc9"
+  },
+  "masks": [
+    {
+      "file": "damage.png",
+      "word": "DAMAGE ASSIST",
+      "clip": "20261112_I_IE_1NZ73s.mkv",
+      "source": "https://www.youtube.com/watch?v=I_IE_1NZ73s",
+      "time_s": 92.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        265,
+        106,
+        344,
+        125
+      ]
+    },
+    {
+      "file": "headshot.png",
+      "word": "HEADSHOT",
+      "clip": "20261112_I_IE_1NZ73s.mkv",
+      "source": "https://www.youtube.com/watch?v=I_IE_1NZ73s",
+      "time_s": 614.8,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        321,
+        110,
+        426,
+        129
+      ]
+    },
+    {
+      "file": "kill.png",
+      "word": "KILL",
+      "clip": "20261112_I_IE_1NZ73s.mkv",
+      "source": "https://www.youtube.com/watch?v=I_IE_1NZ73s",
+      "time_s": 57.5,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        387,
+        111,
+        426,
+        130
+      ]
+    }
+  ],
+  "evaluation": {
+    "run": "2026-11-13-bf6-held3",
+    "labels": "4 held-out public videos, 5412 s in the label files' windows, labels bf6-public/held-corrected (reviewed 2026-11-13)",
+    "kinds": [
+      {
+        "kind": "kill",
+        "labelled": 88,
+        "detected": 87,
+        "matched": 84
+      },
+      {
+        "kind": "assist",
+        "labelled": 29,
+        "detected": 25,
+        "matched": 23
+      }
+    ]
+  }
+}

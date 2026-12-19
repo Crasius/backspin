@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "FPSAimTrainer",
+      "name": "FPSAimTrainer",
+      "found": { "store": "steam" },
+      "executables": ["FPSAimTrainer-Win64-Shipping.exe"],
+      "first_seen": 1794000000000,
+      "last_seen": 1794003600000,
+      "record": true
+    },
+    {
+      "id": "Celeste",
+      "name": "Celeste",
+      "found": "full_screen",
+      "executables": ["Celeste.exe"],
+      "first_seen": 1794000000000,
+      "last_seen": 1794000000000,
+      "record": false
+    }
+  ]
+}

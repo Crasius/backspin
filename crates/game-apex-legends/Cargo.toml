@@ -1,0 +1,15 @@
+[package]
+name = "game-apex-legends"
+description = "The integration of Apex Legends: its HUD profiles per language for the screen rules (the knock and elimination notice)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true

@@ -1,0 +1,238 @@
+[workspace]
+resolver = "3"
+# repo-lint RL005 names every crates/<name>/Cargo.toml that is not a member, so a crate cannot
+# land outside the checks.
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.6.2"
+edition = "2024"
+rust-version = "1.99.1"
+# Functional Source License 1.1, Apache 2.0 Future License (FSL-1.1-ALv2); the terms are LICENSE.
+license-file = "LICENSE"
+
+# The lint contract (.agents/rules/crates.md, Lints). Every
+# crate sets `lints.workspace = true`. Levels stay at warn; `-D warnings` on the command line
+# (local Rust checks, ship) makes them errors. Suppress only with #[expect(<lint>, reason = "...")] on the
+# narrowest item (RS-LINT-04).
+[workspace.lints.rust]
+# RS-DONT-03: unsafe only in platform/ modules, each with #![expect(unsafe_code, reason)].
+# The crates without platform FFI forbid it in their crate root.
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+# RS-LINT-02: the default groups stay as they are; pedantic joins as a group.
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints rejected on principle, each with its reason.
+# Nothing outside this workspace calls these crates, so #[must_use] on every pub fn that returns
+# a value is noise; the results that matter (Result, futures) are must_use already.
+must_use_candidate = "allow"
+# Rustdoc `# Errors` and `# Panics` sections are for published libraries; nothing is published.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+# RS-LINT-03: single lints from restriction (never the whole group).
+# RS-LINT-04, RS-AGENT-03: suppressions are #[expect] with a reason.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+# RS-AGENT-06: agent-loop leftovers.
+dbg_macro = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+todo = "warn"
+unimplemented = "warn"
+# RS-DONT-04: no panics on data from outside the process. expect stays allowed for named invariants.
+get_unwrap = "warn"
+panic = "warn"
+unwrap_in_result = "warn"
+unwrap_used = "warn"
+# RS-DONT-05: no silently dropped Result or #[must_use] value.
+let_underscore_must_use = "warn"
+# RS-DONT-03: documented, one-operation unsafe blocks.
+multiple_unsafe_ops_per_block = "warn"
+undocumented_unsafe_blocks = "warn"
+# RS-AGENT-02: no leaks to end a borrow.
+mem_forget = "warn"
+# RS-READ-06: one inherent impl block per type.
+multiple_inherent_impl = "warn"
+# RS-DONT-01: from nursery, the one clone lint the rules need.
+redundant_clone = "warn"
+
+# One place for every version and feature choice (rule rust, Dependencies; repo-lint RL011).
+# The workspace crates join with a path entry when they land (the layer table in
+# tools/repo-lint/src/manifest.rs).
+[workspace.dependencies]
+# The workspace crates (the layer table in tools/repo-lint/src/manifest.rs).
+bsp-model = { path = "crates/bsp-model" }
+bsp-integration = { path = "crates/bsp-integration" }
+game-aimlab = { path = "crates/game-aimlab" }
+game-apex-legends = { path = "crates/game-apex-legends" }
+game-battlefield-6 = { path = "crates/game-battlefield-6" }
+game-cs2 = { path = "crates/game-cs2" }
+game-deadlock = { path = "crates/game-deadlock" }
+game-dota2 = { path = "crates/game-dota2" }
+game-kovaaks = { path = "crates/game-kovaaks" }
+game-league = { path = "crates/game-league" }
+game-overwatch = { path = "crates/game-overwatch" }
+game-the-finals = { path = "crates/game-the-finals" }
+game-valorant = { path = "crates/game-valorant" }
+bsp-games = { path = "crates/bsp-games" }
+bsp-testkit = { path = "crates/bsp-testkit" }
+bsp-ring = { path = "crates/bsp-ring" }
+bsp-store = { path = "crates/bsp-store" }
+bsp-ipc = { path = "crates/bsp-ipc" }
+bsp-gpu = { path = "crates/bsp-gpu" }
+bsp-audio = { path = "crates/bsp-audio" }
+bsp-media = { path = "crates/bsp-media" }
+bsp-policy = { path = "crates/bsp-policy" }
+bsp-events = { path = "crates/bsp-events" }
+bsp-capture = { path = "crates/bsp-capture" }
+bsp-sdk = { path = "crates/bsp-sdk" }
+bsp-encode = { path = "crates/bsp-encode" }
+bsp-decode = { path = "crates/bsp-decode" }
+bsp-detect = { path = "crates/bsp-detect" }
+bsp-engine = { path = "crates/bsp-engine" }
+ui-theme = { path = "crates/ui-theme" }
+ui-base = { path = "crates/ui-base" }
+ui-widgets = { path = "crates/ui-widgets" }
+ui-player = { path = "crates/ui-player" }
+ui-settings = { path = "crates/ui-settings" }
+ui-library = { path = "crates/ui-library" }
+ui-editor = { path = "crates/ui-editor" }
+ui-overlay = { path = "crates/ui-overlay" }
+bsp-cloud = { path = "crates/bsp-cloud" }
+# The add-on contract as plain data, compiled into the base and into every add-on.
+bsp-addon = { path = "crates/bsp-addon" }
+# What an add-on's program is built on; only `crates/addon-*` link it.
+bsp-addon-kit = { path = "crates/bsp-addon-kit" }
+bsp-input = { path = "crates/bsp-input" }
+
+# Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
+# `cargo metadata` with serde_json too.
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2"
+# Logging to the file under the local data folder (rule desktop); no ANSI, no env filter.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# Win32, COM and WinRT. Crates add only the feature modules they call (rule rust, Dependencies).
+windows = { version = "0.62", default-features = false, features = ["std"] }
+windows-core = { version = "0.62", default-features = false, features = ["std"] }
+windows-sys = { version = "0.61", default-features = false }
+# Lock-free single-producer single-consumer queues between pipeline threads (PL-01, PL-02).
+rtrb = { version = "0.4", default-features = false }
+# AAC decode for the player (the recorder encodes AAC through Media Foundation).
+symphonia = { version = "0.6", default-features = false, features = ["aac"] }
+# Audio output for the player.
+cpal = { version = "0.18", default-features = false }
+# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect); the clips'
+# pictures go through WIC (bsp-store).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
+# nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.
+png = { version = "0.18", default-features = false }
+# The app UI on glow; the player's YUV renderer uses glow.
+# `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and
+# copied text never reaches Windows.
+eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
+egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui_kittest = "0.37"
+# The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
+raw-window-handle = "0.6"
+glow = "0.17"
+# Embeds the exe icon and the asInvoker manifest (rule desktop, Processes and rights).
+winresource = { version = "0.1", default-features = false }
+# Draws the app icon's SVG master into the committed .ico and PNG (tools/render-icon), and the
+# app's own icons into textures, once per size and display scale (ui-theme). Without
+# default features it reads no fonts, decodes no raster images and touches no file system: the
+# SVG tree and tiny-skia only.
+resvg = { version = "0.48", default-features = false }
+# TLS of the League poll client on 127.0.0.1:2999 (bsp-events): pure Rust on ring, TLS 1.2
+# and 1.3, no logging, no native library to ship, no trust store (Riot's root is pinned).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The poll client's certificate check (bsp-events): RSA and ECDSA verification, SHA-1 RSA for the
+# legacy signature Riot's root may carry down to its leaf; the crate rustls already runs on.
+ring = { version = "0.17", default-features = false, features = ["alloc"] }
+# Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# The cloud module's HTTP client, the workspace's HTTP client (rule `crates`, Dependencies): blocking, no async
+# runtime, TLS through the rustls and ring the workspace already has.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# S3 request signing (SigV4 presigned URLs), without I/O. The multipart calls exist only with
+# its `xml` feature; bsp-cloud reads and writes their few XML fields itself.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+# The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
+md-5 = { version = "0.11", default-features = false }
+# `Content-MD5` and the checksum headers are base64; the crate ureq already links.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+# Glyph outlines of the Inter face for the cap labels an export burns in (bsp-input): the
+# font reader egui already links in the app, with variable-font weights; no hinting, no shaping.
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# The setup's payload is a gzip'd tar (bsp-setup); pure Rust, no C library.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[profile.release]
+opt-level = 3
+# Thin LTO with parallel codegen against fat LTO with one unit, for the recorder's exe
+# (measured): clean build without sccache 38 s against 63 s,
+# rebuild after a change in bsp-engine 8 s against 33 s, 6.57 MB against 6.00 MB, and the same
+# recorder CPU within the runs' spread (32.9 against 32.8 ms per second, median of three e2e
+# runs each). The recorder's CPU goes to driver and OS calls, which LTO does not reach.
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true
+
+# The local ship of the UI programs (`backspin`, the add-ons; scripts/ship.ps1): release
+# without LTO and with incremental codegen. A one-constant change in ui-theme ships in 22 s
+# instead of 259 s, and the mesh bench of ui-overlay stays within 3.5 % of thin LTO (best of five,
+# 59-109 us a frame). The recorder and every published program keep `release`.
+[profile.ship]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256
+
+# Line tables keep file and line in backtraces; full debug info was most of `target/` (rule
+# rust-build, Workspace).
+[profile.dev]
+debug = "line-tables-only"
+
+# RS-PERF-05: dependencies (decoders, image and GPU crates) stay fast in debug builds; nobody steps
+# through them, so they carry no debug info.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Optimise the sample and pixel loops exercised by the resampler, detector
+# and export tests. Keep debug assertions and incremental builds everywhere.
+[profile.dev.package.bsp-model]
+opt-level = 1
+[profile.dev.package.bsp-detect]
+opt-level = 1
+[profile.dev.package.bsp-audio]
+opt-level = 1
+[profile.dev.package.bsp-input]
+opt-level = 1
+[profile.dev.package.bsp-engine]
+opt-level = 1
+
+# Test players convert each pattern frame, and the overlay draws its meshes at
+# every window size. Every allocation in a UI test goes through ui-base's
+# counting allocator, including allocations from optimised dependencies.
+[profile.dev.package.bsp-media]
+opt-level = 1
+[profile.dev.package.ui-overlay]
+opt-level = 1
+[profile.dev.package.ui-base]
+opt-level = 1
+# The accessibility tree is checked on every egui frame in every walkthrough.
+[profile.dev.package.ui-theme]
+opt-level = 1
+
+# RS-PERF-04: the release build with line tables and symbols, for samply or Windows Performance
+# Analyzer: `cargo build --profile profiling -p bsp-app` (target/profiling/backspin.exe).
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = false

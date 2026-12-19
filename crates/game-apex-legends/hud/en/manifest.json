@@ -1,0 +1,228 @@
+{
+  "game": "apex-legends",
+  "game_version": "Season 31 (Cipher), from 2026-11-03; Steam build 26445400 of 2026-11-12",
+  "files": {
+    "assist_elimination.png": "25a7670093147aa8193d4499b2bc40ba7a4c9763a66851180d60ae7106be5eff",
+    "assist_elimination_plain.png": "529eb04b3dc5f3a95eee597e5015c532157a08b2592819d3e3b3525e248426f7",
+    "assist_knocked.png": "d186d04e7454f777b79a620b618195347c0dd80ea3158db7de4e04115952682a",
+    "eliminated.png": "f6cfbd9fa419767dbf4c0eebb989286687f7afa949fe0e32504a16a29ee8dc6e",
+    "eliminated_kill_leader.png": "adfadefe387d1dd411a36aba60d58642d00b5552133e2984f54bc92076d4c529",
+    "eliminated_plain.png": "067f5fc30220ac909b9325add339bd819e6122d423e56cd4fcd638df893dab97",
+    "kill_assist.png": "cba565b2f203743717bb976bd2e53bf5aef5ce0e5d73dee6ee51d119f2467b4f",
+    "killed.png": "c36ad6c6b8d4dde064c3894007327e56916c5ee86164f35a9f504d82d26d9f05",
+    "knocked.png": "a6f1d3b22e645517c33f03e99287ae2cafc77b6ea9e1e015b5c4b233acae9da6",
+    "profile.json": "fd13bd44d71943355da8b963006d567f43b17310b27568a087f297516d5be7ac",
+    "squad_wipe.png": "750f30e9fb38ef54dd1a2bd18efa49735e7a307e4d3d1faa335bd7f8448b0a9f"
+  },
+  "masks": [
+    {
+      "file": "assist_elimination.png",
+      "word": "ASSIST, ELIMINATION",
+      "clip": "20261103_oMa89P9bTJw.mkv",
+      "time_s": 111.6,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "hud_scale": "default",
+      "cells": [
+        204,
+        54,
+        382,
+        67
+      ]
+    },
+    {
+      "file": "assist_elimination_plain.png",
+      "word": "ASSIST, ELIMINATION (no icon)",
+      "clip": "20261013_hcUOhIugt-s.mkv",
+      "source": "https://www.youtube.com/watch?v=hcUOhIugt-s",
+      "time_s": 193.0,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "hud_scale": "default",
+      "cells": [
+        207,
+        55,
+        376,
+        68
+      ]
+    },
+    {
+      "file": "assist_knocked.png",
+      "word": "ASSIST, KNOCKED DOWN",
+      "clip": "20261122_gO5PPnN8H1Y.mkv",
+      "source": "https://www.youtube.com/watch?v=gO5PPnN8H1Y",
+      "time_s": 731.6,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        146,
+        30,
+        337,
+        43
+      ]
+    },
+    {
+      "file": "eliminated.png",
+      "word": "ELIMINATED",
+      "clip": "20261124_uRxYYVBetz8.mkv",
+      "source": "https://www.youtube.com/watch?v=uRxYYVBetz8",
+      "time_s": 427.8,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        262,
+        55,
+        378,
+        68
+      ]
+    },
+    {
+      "file": "eliminated_kill_leader.png",
+      "word": "ELIMINATED KILL LEADER,",
+      "clip": "tw_genburten_v2932053314_13000.mp4",
+      "source": "https://www.twitch.tv/videos/2932053314",
+      "time_s": 1125.0,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "hud_scale": "default",
+      "cells": [
+        165,
+        54,
+        367,
+        67
+      ]
+    },
+    {
+      "file": "eliminated_plain.png",
+      "word": "ELIMINATED (no skull)",
+      "clip": "20261124_uRxYYVBetz8.mkv",
+      "source": "https://www.youtube.com/watch?v=uRxYYVBetz8",
+      "time_s": 427.8,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        281,
+        30,
+        378,
+        43
+      ]
+    },
+    {
+      "file": "kill_assist.png",
+      "word": "KILL ASSIST",
+      "clip": "20260806_4_lRoNZUqdI.mkv",
+      "source": "https://www.youtube.com/watch?v=4_lRoNZUqdI",
+      "time_s": 156.3,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "hud_scale": "default",
+      "cells": [
+        324,
+        56,
+        390,
+        69
+      ]
+    },
+    {
+      "file": "killed.png",
+      "word": "KILLED",
+      "clip": "20260806_4_lRoNZUqdI.mkv",
+      "source": "https://www.youtube.com/watch?v=4_lRoNZUqdI",
+      "time_s": 182.0,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "hud_scale": "default",
+      "cells": [
+        342,
+        56,
+        379,
+        69
+      ]
+    },
+    {
+      "file": "knocked.png",
+      "word": "KNOCKED DOWN",
+      "clip": "20261123_mkscut51Cd4.mkv",
+      "source": "https://www.youtube.com/watch?v=mkscut51Cd4",
+      "time_s": 205.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        194,
+        30,
+        320,
+        43
+      ]
+    },
+    {
+      "file": "squad_wipe.png",
+      "word": "SQUAD WIPE",
+      "clip": "20261122_gO5PPnN8H1Y.mkv",
+      "source": "https://www.youtube.com/watch?v=gO5PPnN8H1Y",
+      "time_s": 734.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        258,
+        29,
+        359,
+        42
+      ]
+    }
+  ],
+  "evaluation": {
+    "run": "2026-11-25-apex2-held2c",
+    "labels": "9 clips, 8841 s in the label files' windows, labels of the run's label folder",
+    "kinds": [
+      {
+        "kind": "knock",
+        "labelled": 137,
+        "detected": 135,
+        "matched": 135
+      },
+      {
+        "kind": "kill",
+        "labelled": 36,
+        "detected": 36,
+        "matched": 35
+      },
+      {
+        "kind": "squad_wipe",
+        "labelled": 44,
+        "detected": 33,
+        "matched": 31
+      },
+      {
+        "kind": "assist",
+        "labelled": 57,
+        "detected": 42,
+        "matched": 42
+      }
+    ]
+  }
+}

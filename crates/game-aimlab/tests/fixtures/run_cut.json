@@ -1,0 +1,46 @@
+{
+  "academyStepId": null,
+  "advancedPerformanceData": null,
+  "analyticsPayload": null,
+  "analyticsVersion": "2.1.0",
+  "app": "AIMLAB",
+  "appVersion": "v1.39.0.2",
+  "benchmarkSeasonId": null,
+  "country": null,
+  "deviceId": "",
+  "duration": 60.0,
+  "endedAt": 1778532515544,
+  "inputDevice": [
+    "MOUSE"
+  ],
+  "isVisible": null,
+  "map": 0,
+  "mapId": 0,
+  "mapVersion": null,
+  "matchPlaySubmissionInput": null,
+  "metaData": {
+    "taskCompleted": true
+  },
+  "mode": null,
+  "modeId": 42,
+  "multiplayerSessionId": null,
+  "pauseDuration": 0.0,
+  "performanceData": {
+    "shotsTotal": 6000,
+    "hitsTotal": 1900.0,
+    "missesTotal": 4100.0,
+    "avgDist": 40.0,
+    "damageTotal": 17.0,
+    "timePerKill": 0.5,
+    "killTotal": 123,
+    "targetsTotal": 125,
+    "accTotal": 31.6,
+    "headshots": 0,
+    "bodyshots": 1900
+  },
+  "playCosmetics": {
+    "armSkinSlug": "Glove",
+    "characterModelSkinSlug": null,
+    "targetPackSlug": "target_original"
+  },
+  

@@ -1,0 +1,19 @@
+[package]
+name = "game-dota2"
+description = "The integration of Dota 2: its Game State Integration payloads and tracker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "game-battlefield-6"
+description = "The integration of Battlefield 6: its HUD profiles per language for the screen rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true

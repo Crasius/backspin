@@ -1,0 +1,58 @@
+[package]
+name = "ui-base"
+description = "The app UI's window and what runs behind the views: the Windows platform glue with the integrated caption, background work, loads, caches and the frame stats, on the ui-theme theme."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# The caption's probes for the app's walkthroughs: a press on the window's frame as the window
+# procedure counts it, and the regions the title bar published. Enabled only from
+# [dev-dependencies] (rule testing, RL015). The checks and shots every UI crate's tests share are
+# `ui-theme`'s `test-support`.
+test-support = []
+
+[dependencies]
+bsp-model.workspace = true
+ui-theme.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+# The app is Windows only (docs/product.md), like bsp-model: no cfg(windows) split.
+raw-window-handle.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The shell's folder picker (IFileOpenDialog) and Show in folder (SHOpenFolderAndSelectItems with
+# its item ids) are COM, which windows-sys does not wrap; bsp-store already builds the same crate,
+# so the app gains no crate.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The placement test runs its windows on a desktop of its own (CreateDesktopW, SetThreadDesktop).
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_StationsAndDesktops"] }

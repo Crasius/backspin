@@ -1,0 +1,39 @@
+{
+  "Events": [
+    {
+      "EventID": 0,
+      "EventName": "GameStart",
+      "EventTime": 0.0325,
+      "Region": "EUW"
+    },
+    {
+      "EventID": 1,
+      "EventName": "FeatsOfStrength",
+      "EventTime": 90.0,
+      "KillerName": "Riot Tuxedo",
+      "Feat": {
+        "Kind": "FirstTower",
+        "Team": "ORDER"
+      }
+    },
+    {
+      "EventID": 2,
+      "EventName": "ChampionKill",
+      "EventTime": 140.5,
+      "VictimName": "Riot Gene",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": [],
+      "KillerChampion": "Ahri",
+      "Shutdown": true
+    },
+    {
+      "EventID": 3,
+      "EventName": "HeraldKill",
+      "EventTime": 400.0,
+      "Stolen": "True",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": []
+    }
+  ],
+  "NextEventID": 4
+}

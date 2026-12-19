@@ -1,0 +1,363 @@
+//! The decode thread's video side: one decoder on the GPU (`bsp_decode::Decoder`), positioned for
+//! each job, and the routing of its frames to the UI.
+//!
+//! - **Positioning.** A job needs the decoder to produce some sample next. When the decoder is
+//!   already on its way there (its next frame is at or before the sample and not before the
+//!   sample's keyframe), it goes on; otherwise it is flushed and starts at the keyframe, after the
+//!   decoder header (bsp-media's seek recipe). Stepping forward past the ring and scrubbing
+//!   forward inside a GOP so never decode a frame twice.
+//! - **One decoder for every job.** A job that waits for a frame (a seek's target) drains the
+//!   decoder for it; NVDEC hands each frame out when its sample is sent, AMF and oneVPL may hold
+//!   a few in flight, and the drain returns them as soon as they are done.
+//! - **Jobs.** `Show` decodes up to the target; an exact one sends up to [`BEHIND`] frames before
+//!   it and decodes [`AHEAD`] after it for stepping. `Play` decodes while the UI holds fewer than
+//!   [`LEAD`] frames and catches up with the clock (below). `Pause` drains the frames still in
+//!   flight as neighbours.
+//! - **Catching up.** A decoder slower than the clip falls behind the clock (a GPU busy with a
+//!   game, a clip beyond its decoder's speed). The picture keeps moving at the rate the decoder
+//!   allows, and the sound plays on:
+//!   - A frame whose successor is already due goes to the UI only while the UI holds no frame sent
+//!     before it ([`Progress::pending`] is zero). Then it is the newest picture there is, and the
+//!     screen shows it; otherwise the UI already holds a due frame for its next paint, and this one
+//!     would be dropped unseen. So the screen gets a new frame for every frame decoded, up to one
+//!     per paint, and a fast decoder at two or four times skips what the UI would not show.
+//!   - Before each sample, when the clock has passed a keyframe the decoder has not reached, the
+//!     decoder starts again there: every frame before it presents before a frame that is already
+//!     due, so decoding them would only add lag. The jump goes forward, to the newest keyframe the
+//!     clock passed, so the frame on screen trails the clock by less than one GOP plus the time the
+//!     decoder takes for that keyframe (our bound; the recorder's GOP is one second).
+//! - **The first frame of a play** wakes the UI, which holds the clock and the sound for it
+//!   (`player::transport`, The first picture), and until it is out the thread leaves the sound's
+//!   refill alone ([`VideoPart::starting`]): the refill reads half a second of packets ahead, and
+//!   on a clip read from far away those bytes would be fetched before the picture's.
+//! - **Taking over a drain.** A job that arrives while the last one drains (a step past the ring
+//!   while the neighbours of the step before drain) goes on from there: the frames still in
+//!   flight come out at the next sends, so they reach the new job in order and nothing is
+//!   decoded again from the keyframe.
+//! - **Errors.** A sample the GPU's decoder fails on is logged and the decoder skips to the next
+//!   keyframe; a job whose target lay in the skipped frames ends without it. A sample whose bytes
+//!   do not read fails the clip ([`VideoPart::lost`]): the source is gone (a clip only on a copy
+//!   whose add-on stopped, a drive that went away), and skipping on would read nothing further
+//!   and race the clip to its end without a picture.
+//!
+//! The sample index is the pts sent with each sample, so each frame names its own sample.
+
+use std::sync::Arc;
+
+use bsp_decode::{Backend, DecodeError, Decoded, Decoder, Gpu};
+use bsp_media::codec::av1::Chroma;
+use bsp_media::{MediaError, Mp4File};
+use bsp_model::time::TimeSpan;
+
+use super::worker::Outbox;
+use super::{AHEAD, BEHIND, Delivered, LEAD, Output, POOL_FRAMES, Progress, Role};
+use crate::render::{Colour, Picture};
+use crate::seek::{Timing, VideoIndex};
+use crate::state::FailReason;
+
+/// A failure on one sample: its bytes did not read, or the decoder failed on them.
+#[derive(Debug)]
+enum SampleError {
+    /// The sample's bytes did not read (module doc, Errors).
+    Read(MediaError),
+    Decode(DecodeError),
+}
+
+impl From<DecodeError> for SampleError {
+    fn from(error: DecodeError) -> Self {
+        Self::Decode(error)
+    }
+}
+
+impl std::fmt::Display for SampleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(error) => error.fmt(f),
+            Self::Decode(error) => error.fmt(f),
+        }
+    }
+}
+
+/// Where the decoded frames go.
+pub(super) struct Sink<'a> {
+    pub outbox: &'a mut Outbox,
+    pub progress: &'a Progress,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Job {
+    Idle,
+    Show { generation: u64, target: usize, exact: bool },
+    Play { generation: u64, from: usize },
+    Pause { generation: u64 },
+}
+
+pub(super) struct VideoPart {
+    track: usize,
+    index: Arc<VideoIndex>,
+    colour: Colour,
+    decoder: Decoder,
+    backend: Backend,
+    sample: Vec<u8>,
+    /// The decoder header went in since the last flush.
+    primed: bool,
+    /// The next sample to send.
+    fed: usize,
+    /// The sample whose frame comes out next.
+    out: usize,
+    job: Job,
+    /// Why the clip fails: a sample's bytes did not read (module doc, Errors).
+    lost: Option<FailReason>,
+    /// A play whose first frame is not out yet (module doc, The first frame of a play).
+    starting: bool,
+}
+
+impl VideoPart {
+    /// Opens the clip's video on `gpu`'s decoder, or fails with why it does not decode there:
+    /// nothing else decodes it.
+    pub(super) fn open(file: &Mp4File, gpu: &Gpu) -> Result<Self, FailReason> {
+        let track = file.video_track().ok_or(FailReason::NoVideo)?;
+        let source = file.track(track).ok_or(FailReason::NoVideo)?;
+        let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
+        let info = spec.config.info();
+        if matches!(info.chroma, Chroma::Mono) {
+            return Err(FailReason::Unsupported);
+        }
+        let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
+        let decoder = Decoder::open(gpu, &spec.config, POOL_FRAMES).map_err(FailReason::Video)?;
+        Ok(Self {
+            track,
+            index: Arc::new(index),
+            colour: Colour::of(Some(&info)),
+            decoder,
+            backend: gpu.backend(),
+            sample: Vec::new(),
+            primed: false,
+            fed: 0,
+            out: 0,
+            job: Job::Idle,
+            lost: None,
+            starting: false,
+        })
+    }
+
+    pub(super) fn track(&self) -> usize {
+        self.track
+    }
+
+    /// The sample the decoder is sent next: after a show or a play, the one it starts from.
+    pub(super) fn next_sample(&self) -> usize {
+        self.fed
+    }
+
+    pub(super) fn index(&self) -> &Arc<VideoIndex> {
+        &self.index
+    }
+
+    pub(super) fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    pub(super) fn show(&mut self, generation: u64, target: usize, exact: bool) {
+        self.aim(target);
+        self.job = Job::Show { generation, target, exact };
+    }
+
+    pub(super) fn play(&mut self, generation: u64, from: usize) {
+        self.aim(from);
+        self.job = Job::Play { generation, from };
+        self.starting = true;
+    }
+
+    /// Whether a play still owes its first frame (module doc, The first frame of a play).
+    pub(super) fn starting(&self) -> bool {
+        self.starting && matches!(self.job, Job::Play { .. })
+    }
+
+    pub(super) fn pause(&mut self, generation: u64) {
+        self.job = Job::Pause { generation };
+    }
+
+    /// One sample sent or one frame waited for; `false` when the job has nothing to do now.
+    pub(super) fn step(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> bool {
+        let result = match self.job {
+            Job::Idle => return false,
+            Job::Show { target, exact, .. } => self.step_show(file, sink, target, exact),
+            Job::Play { .. } => self.step_play(file, sink),
+            Job::Pause { .. } => self.step_pause(sink),
+        };
+        match result {
+            Ok(worked) => worked,
+            Err(SampleError::Read(error)) => {
+                tracing::warn!(%error, sample = self.fed.saturating_sub(1), "player: clip lost");
+                self.lost = Some(FailReason::of(&error));
+                self.job = Job::Idle;
+                false
+            }
+            Err(error) => {
+                self.recover(&error);
+                true
+            }
+        }
+    }
+
+    /// Why the clip fails, once a sample did not read (module doc, Errors).
+    pub(super) fn lost(&self) -> Option<FailReason> {
+        self.lost
+    }
+
+    fn step_show(
+        &mut self,
+        file: &Mp4File,
+        sink: &mut Sink<'_>,
+        target: usize,
+        exact: bool,
+    ) -> Result<bool, SampleError> {
+        let last = if exact { (target + AHEAD).min(*self.index.presented().end()) } else { target };
+        if self.out > last {
+            self.job = Job::Idle;
+            return Ok(false);
+        }
+        if self.fed <= last {
+            self.feed(file, sink)?;
+        } else {
+            self.drain_one(sink)?;
+        }
+        Ok(true)
+    }
+
+    fn step_play(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<bool, SampleError> {
+        if sink.progress.pending() >= LEAD {
+            return Ok(false);
+        }
+        if self.fed <= *self.index.presented().end() {
+            self.catch_up(sink.progress.position());
+            self.feed(file, sink)?;
+            return Ok(true);
+        }
+        self.step_pause(sink)
+    }
+
+    /// Drains the frames in flight; idle once none is left.
+    fn step_pause(&mut self, sink: &mut Sink<'_>) -> Result<bool, SampleError> {
+        if self.out >= self.fed {
+            self.job = Job::Idle;
+            return Ok(false);
+        }
+        self.drain_one(sink)?;
+        Ok(true)
+    }
+
+    /// Positions the decoder to produce `target` (module doc).
+    fn aim(&mut self, target: usize) {
+        let keyframe = self.index.keyframe_at_or_before(target).unwrap_or(0);
+        let on_its_way = self.primed && self.out <= target && keyframe <= self.out;
+        if !on_its_way {
+            self.restart_at(keyframe);
+        }
+    }
+
+    fn restart_at(&mut self, keyframe: usize) {
+        if let Err(error) = self.decoder.flush() {
+            // The next send fails too and skips on through `recover`.
+            tracing::warn!(%error, "player: video decoder flush failed");
+        }
+        self.primed = false;
+        self.fed = keyframe;
+        self.out = keyframe;
+    }
+
+    /// While playing, starts again at the keyframe the clock has passed when the decoder has not
+    /// reached it yet (module doc, Catching up).
+    fn catch_up(&mut self, position: TimeSpan) {
+        let passed = self.index.keyframe_at_or_before(self.index.sample_at(position));
+        if let Some(keyframe) = passed
+            && keyframe > self.fed
+        {
+            tracing::debug!(from = self.fed, to = keyframe, "player: video catches up");
+            self.restart_at(keyframe);
+        }
+    }
+
+    fn feed(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<(), SampleError> {
+        if !self.primed {
+            self.decoder.prime()?;
+            self.primed = true;
+        }
+        let index = self.fed;
+        // Counted before the send, so a failed sample is skipped by the recovery.
+        self.fed += 1;
+        file.read_sample(self.track, index, &mut self.sample).map_err(SampleError::Read)?;
+        self.decoder.send(&mut self.sample, i64::try_from(index).unwrap_or(i64::MAX))?;
+        while let Some(frame) = self.decoder.receive()? {
+            self.take(frame, sink);
+        }
+        Ok(())
+    }
+
+    fn drain_one(&mut self, sink: &mut Sink<'_>) -> Result<(), SampleError> {
+        match self.decoder.drain()? {
+            Some(frame) => self.take(frame, sink),
+            // The decoder holds nothing more: the frames it did not return are not coming.
+            None => self.out = self.fed,
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, frame: Decoded, sink: &mut Sink<'_>) {
+        let Ok(index) = usize::try_from(frame.pts()) else {
+            return;
+        };
+        self.out = index + 1;
+        let Some((generation, role)) = self.role_of(index, sink.progress) else {
+            return;
+        };
+        if role == Role::Play {
+            sink.progress.sent();
+        }
+        let picture = match frame {
+            Decoded::Video { frame, .. } => Picture::video(frame, self.colour, index),
+            Decoded::Host(frame) => Picture::host(frame, self.colour, index),
+        };
+        sink.outbox.push(Output::Frame(Delivered { generation, index, role, picture }));
+        if role == Role::Play && std::mem::take(&mut self.starting) {
+            sink.outbox.wake();
+        }
+    }
+
+    /// Whom frame `index` goes to under the current job, if anyone.
+    fn role_of(&self, index: usize, progress: &Progress) -> Option<(u64, Role)> {
+        let presented = self.index.presented();
+        if !presented.contains(&index) {
+            return None;
+        }
+        match self.job {
+            Job::Idle => None,
+            Job::Show { generation, target, exact } => {
+                let near =
+                    if index < target { target - index <= BEHIND } else { index - target <= AHEAD };
+                let role = if index == target { Role::Shown } else { Role::Neighbour };
+                (index == target || (exact && near)).then_some((generation, role))
+            }
+            Job::Play { generation, from } => {
+                // Late, and the UI already holds an earlier due frame (module doc, Catching up).
+                let skipped = progress.pending() > 0
+                    && index < *presented.end()
+                    && self.index.time(index + 1).is_some_and(|next| next <= progress.position());
+                (index >= from && !skipped).then_some((generation, Role::Play))
+            }
+            Job::Pause { generation } => Some((generation, Role::Neighbour)),
+        }
+    }
+
+    fn recover(&mut self, error: &SampleError) {
+        let failed = self.fed.saturating_sub(1);
+        tracing::warn!(%error, sample = failed, "player: video sample skipped");
+        let past_end = *self.index.presented().end() + 1;
+        self.restart_at(self.index.keyframe_after(failed).unwrap_or(past_end));
+    }
+}
+
+#[cfg(test)]
+#[path = "video_tests.rs"]
+mod tests;

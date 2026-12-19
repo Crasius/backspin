@@ -1,0 +1,58 @@
+[package]
+name = "addon-cloud-s3"
+description = "The S3 add-on's program: uploads the user's clips by age to their own S3-compatible bucket under the game gate, serves the player the clips that live there, runs the user's actions on them and draws its own settings page."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `addons\cloud-s3\Backspin Cloud.exe` beside `addon.json`: a target name cannot
+# hold a space (bsp_model::exe), so the ship renames it.
+[[bin]]
+name = "backspin-addon-cloud-s3"
+path = "src/main.rs"
+
+[features]
+# A test's launch of the program (src/launch.rs): its folders, pipes and key store in place of
+# the user's, taken only by a debug build; the app's end-to-end check builds the program with it.
+test-launch = ["bsp-cloud/test-support"]
+
+[dependencies]
+bsp-addon.workspace = true
+bsp-addon-kit.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+bsp-ipc.workspace = true
+bsp-cloud.workspace = true
+# The byte source trait the remote source reads through (src/clip/stream.rs).
+bsp-media.workspace = true
+# The kept timeline strip's pictures, on the GPU's decoder (src/upload/work.rs).
+bsp-decode.workspace = true
+tracing.workspace = true
+# The settings page (src/ui/): egui code on the app's theme and widgets, never eframe.
+egui.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The key store under a root of the tests' own, the target in memory.
+bsp-cloud = { workspace = true, features = ["test-support"] }
+# The rig's data folders are scratch (`bsp_model::scratch`).
+bsp-store = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The strip tests: a fixture clip, decoded on the pattern backend.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-decode = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+# The settings page's walkthroughs and shots (src/ui/tests.rs).
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+
+[build-dependencies]
+# The icon and the asInvoker manifest of the add-on's program (build.rs).
+winresource.workspace = true

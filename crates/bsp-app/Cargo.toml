@@ -1,0 +1,76 @@
+[package]
+name = "bsp-app"
+description = "The Backspin app: the window shell around the library, the editor stage and the settings, its link to the recorder over bsp-ipc, and the recorder's start."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `Backspin.exe`; the ship copies the lowercase target name under the shipped
+# spelling, as for the programs whose names hold a space (bsp_model::exe).
+[[bin]]
+name = "backspin"
+path = "src/main.rs"
+
+[dependencies]
+bsp-model.workspace = true
+# The catalog of every game, for the status line and the notices.
+bsp-games.workspace = true
+# The auto clip rules a recording is split into clips by (src/app/split.rs).
+bsp-policy.workspace = true
+bsp-store.workspace = true
+bsp-ipc.workspace = true
+# The add-on contract: the messages, a stream's blocks, a view's frame-in and paint
+# list (src/app/addons/). The base links no add-on.
+bsp-addon.workspace = true
+# The byte source a clip an add-on serves is read through, and its stored layout.
+bsp-media.workspace = true
+# The GPU the app decodes on follows the settings.
+bsp-decode.workspace = true
+ui-theme.workspace = true
+ui-base.workspace = true
+ui-widgets.workspace = true
+ui-player.workspace = true
+ui-library.workspace = true
+ui-settings.workspace = true
+ui-editor.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+tracing.workspace = true
+# The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).
+raw-window-handle.workspace = true
+# The recorder starts without a console window; a second start brings the running window to
+# the front (src/platform/). A view's section and events, the section's random token and the
+# cancel of a data pipe read that hangs (src/app/addons/view/platform.rs, src/platform/io.rs).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The synthetic thumbnails and the real fixture clip of the walkthroughs.
+bsp-media = { workspace = true, features = ["test-support"] }
+# The walkthroughs' data folders are scratch (`bsp_model::scratch`).
+bsp-store = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }
+ui-base = { workspace = true, features = ["test-support"] }
+# The sample pictures of the library's shots (`ui_editor::test_support`).
+ui-editor = { workspace = true, features = ["test-support"] }
+# The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.
+ui-player = { workspace = true, features = ["test-support"] }
+egui_kittest = { workspace = true, features = ["eframe"] }
+serde_json.workspace = true
+
+[build-dependencies]
+# The icon and the asInvoker manifest of Backspin.exe (build.rs).
+winresource.workspace = true

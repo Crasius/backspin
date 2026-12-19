@@ -1,0 +1,440 @@
+//! The clip stage (`ui_editor::Editor`), the Viewer and Trim: a click on a card, or Enter on it,
+//! opens the clip in the Viewer with its neighbours in the library's order (US-02) and its place in
+//! it ("3 of 42"), as an overlay over the library, which stays drawn under it without the pointer
+//! and the keys ([`Stage::stands_over`], `frame`). There is no player bar. E or the Viewer's Trim
+//! opens Trim on the same clip as a page over the window, and Trim's back, its Save and its Cancel
+//! come back to the Viewer. The library is not drawn while Trim or the Viewer's full screen stands,
+//! so it neither reflows nor loses its scroll (UL-10), and comes back as it was when the stage
+//! closes.
+//!
+//! A clip the Viewer deleted makes way for the next clip in the library's order, or the previous
+//! at its end; the stage closes when none is left.
+//!
+//! A rest on a card (`Prefetch`) opens that clip in the hidden editor, so its first frame is
+//! there when the click comes (US-01); the editor holds at most that one clip until the pointer
+//! leaves the card (`LetGo`), the next rest, the click or a navigation (UM-02).
+//!
+//! The stage is not a history entry. Escape, the Viewer's Close, a click on its scrim and Back
+//! return to the library with the keyboard focus it had; every other navigation closes the stage on
+//! the way (UI-13, `actions::navigate`). The stage keeps the user's unsaved start and end in the
+//! clip's sidecar when it closes (UW-07).
+//!
+//! One editor and its player live for the app's lifetime; closing the stage closes the clip and
+//! frees its decoder and strips (UM-02). On frames the stage is not drawn, the editor still takes
+//! its finished jobs (a save that ends after the user left).
+//!
+//! # Closing the window
+//! A close while the stage saves a new clip or writes a clip's files waits for that work,
+//! up to [`EXIT_HOLD`], and says so in a toast; a second close goes at once. The bound is our own:
+//! a new clip copies the kept samples without decoding or encoding, which takes seconds even
+//! for a long recording, and a minute also covers a slow or busy drive. Past it the window
+//! closes, and the app's exit waits only `ui_base::runtime::EXIT_WAIT` for the kept jobs.
+//!
+//! The hold runs in every pass's logic, because a minimized window gets only logic passes, a
+//! close from the taskbar included. Only a drawn pass lets the editor take its finished work, so
+//! while the close waits the window asks to be drawn also when minimized
+//! (`ViewportCommand::RequestPaintWhileHidden`) and looks again every [`HOLD_CHECK`] seconds.
+//! The bound runs on the app's clock: a minimized window's input time stands still.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::addons::stream::strip::Viewed;
+
+use bsp_model::ids::ClipId;
+use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use egui::{Id, ViewportCommand};
+use ui_base::runtime::{ColdTier, Spawner};
+use ui_editor::strips::StripMaker;
+use ui_editor::{
+    ClipFiles, Editor, EditorAction, EditorEnv, Labels, Mode, Neighbour, OpenClip, Opener,
+    RemoteClip, RemoteStream,
+};
+use ui_library::Library;
+use ui_library::logic::place;
+
+use super::addons::Streamer;
+use super::addons::ui::Streaming;
+use super::exports::Exports;
+use super::ui_state::UiState;
+use ui_library::logic::words;
+use ui_player::{Env, Player, Sound};
+use ui_theme::toasts::Toasts;
+
+/// How long a close waits for the editor's work (module doc).
+pub const EXIT_HOLD: TimeSpan = TimeSpan::from_secs(60);
+
+/// Seconds between two looks at the editor's work while a close waits; our own, short against
+/// a save and long against a frame.
+const HOLD_CHECK: f32 = 0.1;
+
+/// The open stage.
+struct Open {
+    /// The widget that had the keyboard focus when the stage opened.
+    focus: Option<Id>,
+}
+
+/// The editor's environment: the app's clock and workers, the strip cache and its writes next to
+/// a clip. Verdict labels (DT-10) start as the settings' opt-in at start; [`Stage::set_labels`]
+/// follows its changes.
+pub fn env(
+    clock: &Arc<dyn Clock>,
+    (spawner, cold, kept): (Spawner, Option<Arc<ColdTier>>, Option<PathBuf>),
+    utc_offset_minutes: i32,
+    verdict_labels: bool,
+    files: Arc<dyn ClipFiles>,
+) -> EditorEnv {
+    let labels = Labels::opted_in(verdict_labels);
+    EditorEnv { clock: Arc::clone(clock), spawner, cold, kept, utc_offset_minutes, labels, files }
+}
+
+/// Where a close of the window stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Exit {
+    Open,
+    /// The close waits for the editor's work since this time on the app's clock.
+    Holding {
+        since: Timestamp,
+    },
+    /// The window may close.
+    Leaving,
+}
+
+/// What the shell tells the window this pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Order {
+    None,
+    /// Keep the window: the editor's work runs.
+    Cancel,
+    /// The work ended or the wait ran out: close now.
+    Close,
+}
+
+pub struct Stage {
+    editor: Editor,
+    open: Option<Open>,
+    exit: Exit,
+    clock: Arc<dyn Clock>,
+    /// Opens a clip only on a copy through the add-on that serves it (`set_streamer`).
+    streamer: Option<Streamer>,
+    /// A game may run (`set_game`): no strip is made from a copy meanwhile.
+    game: Arc<AtomicBool>,
+}
+
+impl Stage {
+    /// The app's one editor on `env`, with its own player on `sound` decoding on the app's GPU,
+    /// and the levels, the listening level and the speed the app kept.
+    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
+        let clock = Arc::clone(&env.clock);
+        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound));
+        let mut editor = Editor::new(env, player);
+        editor.set_levels(kept.levels.clone());
+        editor.set_playback(kept.playback);
+        let game = Arc::new(AtomicBool::new(true));
+        Self { editor, open: None, exit: Exit::Open, clock, streamer: None, game }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Whether the stage stands as the Viewer over the library (`frame`): open, in the Viewer
+    /// and not in full screen. Trim and full screen are pages over the whole window.
+    pub fn stands_over(&self) -> bool {
+        self.is_open() && self.editor.mode() == Mode::Viewer && !self.editor.is_fullscreen()
+    }
+
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    /// What opens a clip only on a copy, from the add-on host whenever its links change.
+    pub fn set_streamer(&mut self, streamer: Streamer) {
+        self.streamer = Some(streamer);
+    }
+
+    /// Whether a game may run now (`retention::game_may_run`); until the app says, one may.
+    pub fn set_game(&self, may_run: bool) {
+        self.game.store(may_run, Ordering::Relaxed);
+    }
+
+    /// Opens clip `id` again from what `library` holds now, on a stage that stands on it or
+    /// let go of its file ([`Self::release`]): a clip whose video came to this PC plays from
+    /// its file, one whose video left plays from its copy (`addons::trim`).
+    pub fn reload(&mut self, library: &Library, id: ClipId) {
+        if self.is_open() && self.editor.clip().is_none_or(|clip| clip.id == id) {
+            self.editor.close();
+            self.load(library, id);
+        }
+    }
+
+    /// The app cut the video of clip `id` (`addons::trim`): the editor drops its points.
+    pub fn trimmed(&mut self, id: ClipId) {
+        self.editor.was_cut(id);
+    }
+
+    /// Lets go of the file of clip `id` while the stage stays open, before its video leaves
+    /// this PC; whether the stage stood on it. [`Self::reload`] opens the clip again.
+    pub fn release(&mut self, id: ClipId) -> bool {
+        let stands = self.is_open() && self.editor.clip().is_some_and(|clip| clip.id == id);
+        if stands {
+            self.editor.close();
+        }
+        stands
+    }
+
+    /// The user's opt-in to verdict labels from the settings (DT-10).
+    pub fn set_labels(&mut self, opted_in: bool) {
+        self.editor.set_labels(Labels::opted_in(opted_in));
+    }
+
+    /// The input overlay of the clips without their own, from the settings.
+    pub fn set_overlay_defaults(&mut self, defaults: &bsp_model::settings::OverlaySettings) {
+        self.editor.set_overlay_defaults(defaults);
+    }
+
+    /// The export presets the editor's Export list offers, from the settings.
+    pub fn set_presets(&mut self, presets: &[bsp_model::settings::ExportPreset]) {
+        self.editor.set_presets(presets);
+    }
+
+    /// The keys each game records ("Keys to record"), from the settings: the key picker marks the
+    /// open clip's game's others.
+    pub fn set_recorded_keys(&mut self, settings: &bsp_model::settings::Settings) {
+        self.editor.set_recorded_keys(|game| settings.recording_for(game).input_keys);
+    }
+
+    /// Opens clip `id` of `library` in the hidden editor, ahead of a click; the stage stays
+    /// closed.
+    pub fn prefetch(&mut self, library: &Library, id: ClipId) {
+        if !self.is_open() {
+            self.load(library, id);
+        }
+    }
+
+    /// Opens the viewer on clip `id` of `library` (a card's click or Enter); a clip the library
+    /// no longer holds opens nothing.
+    pub fn open(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
+        if !self.is_open() {
+            self.editor.enter(Mode::Viewer);
+        }
+        if self.load(library, id) {
+            self.remember_focus(ctx);
+        }
+    }
+
+    /// Opens Trim on clip `id` of `library` straight away (the library menu's Trim), as the page
+    /// the app opened: its back button returns to the library.
+    pub fn open_trim(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
+        self.open(ctx, library, id);
+        if self.is_open() {
+            self.editor.enter(Mode::Trim);
+        }
+    }
+
+    /// Opens clip `id` in the page that stands (Previous, Next); a clip the library no longer
+    /// holds opens nothing.
+    pub fn step_to(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
+        if self.load(library, id) {
+            self.remember_focus(ctx);
+        }
+    }
+
+    /// The Viewer deleted clip `id` of `library`, which still lists it: the next clip in the
+    /// library's order shows, or the previous at its end; the stage closes when none is left.
+    pub fn deleted(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
+        if !self.is_open() {
+            return;
+        }
+        let (previous, next) = library.neighbours(id);
+        match next.or(previous) {
+            Some(other) if self.editor.mode() == Mode::Viewer => self.step_to(ctx, library, other),
+            _ => self.leave(ctx),
+        }
+    }
+
+    /// The focus the library had under the stage, kept while one clip replaces another.
+    fn remember_focus(&mut self, ctx: &egui::Context) {
+        // A clip opened over the stage keeps the focus the library had under it.
+        let focus = match self.open.take() {
+            Some(open) => open.focus,
+            None => ctx.memory(egui::Memory::focused),
+        };
+        self.open = Some(Open { focus });
+    }
+
+    /// Clip `id` in the editor with the clips before and after it, unless the editor holds it as
+    /// the library has it already (a prefetch); false when the library no longer holds it.
+    fn load(&mut self, library: &Library, id: ClipId) -> bool {
+        let Some(entry) = library.entry(id) else { return false };
+        if self.editor.clip() != Some(entry) {
+            let (previous, next) = library.neighbours(id);
+            let around = |id: Option<ClipId>| {
+                let entry = id.and_then(|id| library.entry(id))?;
+                let here = library.is_here(entry.id);
+                Some(Neighbour { title: words::title(&entry.sidecar), entry: entry.clone(), here })
+            };
+            let (previous, next) = (around(previous), around(next));
+            let title = words::title(&entry.sidecar);
+            let place = library.position(id);
+            let clip = OpenClip { entry: entry.clone(), title, previous, next, place };
+            if library.is_here(id) {
+                self.editor.open(clip);
+            } else {
+                self.editor.open_remote(clip, self.copy_of(entry));
+            }
+        }
+        true
+    }
+
+    /// The opener of `entry`'s copy (`ui_editor::RemoteClip`), through the add-on that serves it.
+    fn copy_of(&self, entry: &bsp_store::library::ClipEntry) -> RemoteClip {
+        let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
+        let label = standing.map_or("its copy", |copy| place::short(&copy.label)).to_owned();
+        let viewed =
+            Arc::new(Viewed::new(self.streamer.clone(), entry.clone(), Arc::clone(&self.game)));
+        let played = Arc::clone(&viewed);
+        let open: Opener = Arc::new(move || {
+            let prepared = played.open()?;
+            Ok((prepared.clip, Box::new(Streaming::new(prepared.stream)) as Box<dyn RemoteStream>))
+        });
+        // The strip of a clip that left before strips were kept: the copy's keyframes through
+        // the player's stream, on a strip job, and never beside a game.
+        let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
+        RemoteClip { label, open, strip: Some(strip) }
+    }
+
+    /// Closes the stage and a prefetched clip on the way to another page; the next card opens
+    /// the viewer again, and a rest on a card loads it for the viewer.
+    pub fn close(&mut self) {
+        self.open = None;
+        self.editor.close();
+        self.editor.enter(Mode::Viewer);
+    }
+
+    /// The pointer left the card of clip `id`, or the library deleted it: a prefetched copy of it
+    /// closes, its decoder and its file let go (module doc).
+    pub fn let_go(&mut self, id: ClipId) {
+        if !self.is_open() && self.editor.clip().is_some_and(|clip| clip.id == id) {
+            self.editor.close();
+        }
+    }
+
+    /// Mouse Back and Alt+Left follow the Back button on the overlay settings page.
+    pub fn back(&mut self, ctx: &egui::Context) {
+        if !self.editor.back_to_details() {
+            self.leave(ctx);
+        }
+    }
+
+    /// Closes the stage back to the library under it, which gets its keyboard focus back.
+    fn leave(&mut self, ctx: &egui::Context) {
+        let focus = self.open.as_ref().and_then(|open| open.focus);
+        self.close();
+        if let Some(id) = focus {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+        }
+    }
+
+    /// The open clip's collections by hand, for the Viewer's side panel.
+    pub fn set_collections(&mut self, library: &Library) {
+        let Some(id) = self.editor.clip().map(|entry| entry.id) else { return };
+        if let Some(entry) = library.entry(id) {
+            self.editor.set_organizer(
+                library.viewer_tags(),
+                library.viewer_collections(),
+                entry,
+                library.is_here(id),
+            );
+        }
+    }
+
+    /// What the open clip's copies do now, for the Viewer's header (`addons::ui::copy_line`),
+    /// and the app's trim of its copy, for the line over the picture (`addons::trim`).
+    pub fn set_copy_lines(
+        &mut self,
+        line: Option<ui_editor::CopyLine>,
+        job: Option<ui_editor::CopyJob>,
+    ) {
+        self.editor.set_copy_line(line);
+        self.editor.set_copy_job(job);
+    }
+
+    /// Draws the open stage into `ui`, and the export card with the toasts above it into the
+    /// room it leaves for them (UL-14); the editor's actions for the shell.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        (toasts, exports): (&mut Toasts, &mut Exports),
+    ) -> Vec<EditorAction> {
+        let shown = self.editor.show(ui, toasts);
+        exports.show_with(ui.ctx(), toasts, shown.toasts);
+        shown.actions
+    }
+
+    /// A frame without the stage: the editor's finished jobs and their actions.
+    pub fn poll(&mut self, ui: &mut egui::Ui, toasts: &mut Toasts) -> Vec<EditorAction> {
+        self.editor.poll(ui, toasts)
+    }
+
+    /// Once per pass, in its logic, also minimized: holds a close of the window while the
+    /// editor's work runs (module doc).
+    pub fn hold_exit(&mut self, ctx: &egui::Context, toasts: &mut Toasts) {
+        let (asked, shown_at) = ctx.input(|input| (input.viewport().close_requested(), input.time));
+        if asked {
+            // The clip's unsaved points are written now; the close waits for that write too.
+            self.close();
+        }
+        let (exit, order) = next_exit(self.exit, asked, self.editor.is_busy(), self.clock.now());
+        self.exit = exit;
+        match order {
+            Order::None => {}
+            Order::Cancel => {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                toasts.info(shown_at, "Backspin closes once the editor has saved.");
+            }
+            Order::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+        }
+        if matches!(self.exit, Exit::Holding { .. }) {
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_after_secs(HOLD_CHECK);
+        }
+    }
+}
+
+/// The close's next step for a pass at `now`: `asked` is a close of the window this pass,
+/// `busy` the editor's running work.
+fn next_exit(exit: Exit, asked: bool, busy: bool, now: Timestamp) -> (Exit, Order) {
+    match exit {
+        Exit::Open if asked && busy => (Exit::Holding { since: now }, Order::Cancel),
+        // The user closes again: no more waiting.
+        Exit::Holding { .. } if asked => (Exit::Leaving, Order::None),
+        Exit::Holding { since } if !busy || now.since(since) >= EXIT_HOLD => {
+            (Exit::Leaving, Order::Close)
+        }
+        other => (other, Order::None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::time::{TimeSpan, Timestamp};
+
+    use super::{EXIT_HOLD, Exit, Order, next_exit};
+
+    #[test]
+    fn a_close_waits_for_the_editors_work_up_to_its_bound_and_a_second_close_goes_at_once() {
+        let at = |secs: i64| Timestamp::from_hns(0) + TimeSpan::from_secs(secs);
+        assert_eq!(next_exit(Exit::Open, true, false, at(1)), (Exit::Open, Order::None), "idle");
+        assert_eq!(next_exit(Exit::Open, false, true, at(1)), (Exit::Open, Order::None));
+        let holding = Exit::Holding { since: at(1) };
+        assert_eq!(next_exit(Exit::Open, true, true, at(1)), (holding, Order::Cancel));
+        assert_eq!(next_exit(holding, false, true, at(2)), (holding, Order::None), "saving");
+        assert_eq!(next_exit(holding, false, false, at(2)), (Exit::Leaving, Order::Close), "saved");
+        let late = at(1) + EXIT_HOLD;
+        assert_eq!(next_exit(holding, false, true, late), (Exit::Leaving, Order::Close), "bound");
+        assert_eq!(next_exit(holding, true, true, at(2)), (Exit::Leaving, Order::None), "again");
+        assert_eq!(next_exit(Exit::Leaving, true, true, at(3)), (Exit::Leaving, Order::None));
+    }
+}

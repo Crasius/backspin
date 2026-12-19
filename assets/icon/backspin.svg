@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Backspin: the replay ring. A ring that runs back around the record dot, flat,
+       on a transparent background.
+       Master for every size; render with `cargo run -p render-icon`. -->
+  <path d="M142.9 43.3 A86 86 0 1 1 47.2 98.6" fill="none" stroke="#F97316" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="16,126 84,126 50,82" fill="#F97316" stroke="#F97316" stroke-width="10" stroke-linejoin="round"/>
+  <circle cx="128" cy="128" r="40" fill="#EF4444"/>
+</svg>

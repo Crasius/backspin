@@ -1,0 +1,66 @@
+[package]
+name = "bsp-cloud"
+description = "The cloud module: the target contract, the S3 target and the network share target, the upload journal, transfers with pacing and retries, verification, credentials."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The in-memory target and the clock-driven wait for the tests of the uploader and the app
+# (rule testing, RL015).
+test-support = ["bsp-model/test-support"]
+
+[dependencies]
+bsp-model.workspace = true
+bsp-store.workspace = true
+# The byte source the player reads a clip in the cloud through, and a recording's layout
+# (src/source/).
+bsp-media.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# The workspace's HTTP client (rule `rust`, Dependencies). Certificates are checked by Windows
+# (`platform-verifier`), so a root the user's network adds works; no bundled root list.
+ureq.workspace = true
+# The crypto provider ureq's TLS runs on: ring, as in bsp-events; named here so the build of the
+# uploader alone has it.
+rustls.workspace = true
+rusty-s3.workspace = true
+md-5.workspace = true
+base64.workspace = true
+# Credential Manager: CredWriteW, CredReadW, CredDeleteW, CredFree, and the named mutex every
+# program of ours takes around them: CreateMutexW, WaitForSingleObject, ReleaseMutex
+# (src/platform/credentials.rs).
+# The quiet line and the connection's cost (src/platform/net*.rs): GetBestInterfaceEx and
+# GetIfEntry2 with their row and address types, and the WinRT class NetworkInformation.
+# A network share (src/platform/share.rs, src/target/share/): WNetAddConnection2W with the
+# user's sign-in, GetDiskFreeSpaceExW, and the no-buffering and write-through file flags.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Networking_Connectivity",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The real-MP4 fixtures the streaming tests read through the remote source.
+bsp-media = { workspace = true, features = ["test-support"] }
+# The transfer bench's journals are scratch (`bsp_model::scratch`).
+bsp-store = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+# The log lines a test greps for a secret.
+tracing-subscriber.workspace = true
+# SHA-256 of the pinned test server binary before the end-to-end check starts it.
+ring.workspace = true

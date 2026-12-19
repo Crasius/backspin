@@ -1,0 +1,146 @@
+//! What an add-on may change in a clip's sidecar: its own entry in the copies and the mark of a
+//! clip the user brought back ([`mark_brought_back`]); nothing else of the file. And how an add-on
+//! finds the clips the app names ([`entries`]).
+//!
+//! [`patch_own_copy`] goes through `bsp_store::library::patch_copy`, which takes the clip's lock,
+//! reads the file as it is now, replaces or removes the one entry and writes atomically, so a
+//! change the app made meanwhile stays. The answer is the [`FromAddon::ClipChanged`] the add-on
+//! sends the app, so the app reads the clip again.
+//!
+//! **Finding the clips the app names** ([`entries`]): a clip the add-on's last library read
+//! listed is read again from its own sidecar, without a scan
+//! (`bsp_store::library::read_listed`), also a clip whose video went and that lives on as its
+//! sidecar and its copy. The clips that read did not list are looked for in one scan of the
+//! library for all of them, so a menu's ask of thousands of clips costs at most one scan.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use bsp_addon::message::FromAddon;
+use bsp_model::ids::ClipId;
+use bsp_store::library::{self, ClipEntry, CopyPatch, patch_brought_back, patch_copy, read_listed};
+use bsp_store::{AppPaths, settings_file};
+
+/// Why a clip the app names is not found.
+const GONE: &str = "The clip is no longer in the library.";
+
+/// Changes the add-on's own entry in the copies of `clip`'s sidecar at `sidecar` (module doc).
+/// `Ok(None)` when the file already said so; otherwise the message for the app.
+pub fn patch_own_copy(
+    sidecar: &Path,
+    clip: ClipId,
+    patch: &CopyPatch,
+) -> io::Result<Option<FromAddon>> {
+    let changed = patch_copy(sidecar, clip, patch)?;
+    Ok(changed.then(|| FromAddon::ClipChanged { clip: clip.to_string() }))
+}
+
+/// Sets or clears the mark of a clip the user brought back in `clip`'s sidecar at `sidecar`
+/// (`bsp_model::clip::Sidecar::brought_back`; module doc); whether the file changed. An add-on
+/// sets it when its Bring back put the video in place and clears it when the user uploads the
+/// clip or removes it from this PC by hand.
+pub fn mark_brought_back(sidecar: &Path, clip: ClipId, brought_back: bool) -> io::Result<bool> {
+    patch_brought_back(sidecar, clip, brought_back)
+}
+
+/// The clips `clips` as their sidecars say now, in the order named, each or why not in the
+/// user's words (module doc): `known` is the video path of a clip by the add-on's last library
+/// read, where its video is or was; the clips it does not know cost one scan of the library
+/// under `paths` for all of them.
+pub fn entries<'a>(
+    paths: &AppPaths,
+    known: impl Fn(ClipId) -> Option<PathBuf>,
+    clips: impl IntoIterator<Item = &'a str>,
+) -> Vec<Result<ClipEntry, String>> {
+    let read = |id| known(id).and_then(|path| read_listed(&path).ok()).filter(|e| e.id == id);
+    let scan = || {
+        let storage = settings_file::load(paths).settings.storage;
+        let scan = library::scan(&paths.clone().with_storage(&storage));
+        // A clip only on its copy is what playback and Bring back are for (`bsp_store::library`).
+        let all = scan.entries.into_iter().chain(scan.remote_only);
+        all.map(|entry| (entry.id, entry)).collect()
+    };
+    found(clips, read, scan)
+}
+
+/// [`entries`] of the one clip `clip`.
+pub fn entry(
+    paths: &AppPaths,
+    known: impl Fn(ClipId) -> Option<PathBuf>,
+    clip: &str,
+) -> Result<ClipEntry, String> {
+    entries(paths, known, [clip]).pop().unwrap_or_else(|| Err(GONE.to_owned()))
+}
+
+/// [`entries`] over any record of a clip: `read` finds a clip the last read listed, `scan`
+/// lists every clip of the library and runs at most once, only for a clip `read` did not find.
+fn found<'a, T: Clone>(
+    clips: impl IntoIterator<Item = &'a str>,
+    read: impl Fn(ClipId) -> Option<T>,
+    scan: impl FnOnce() -> HashMap<ClipId, T>,
+) -> Vec<Result<T, String>> {
+    let first: Vec<Result<Result<T, ClipId>, String>> = clips
+        .into_iter()
+        .map(|clip| {
+            let id: ClipId =
+                clip.parse().map_err(|_unparsable| format!("{clip:?} is not a clip."))?;
+            Ok(read(id).ok_or(id))
+        })
+        .collect();
+    let unknown = first.iter().any(|clip| matches!(clip, Ok(Err(_))));
+    let scanned = if unknown { scan() } else { HashMap::new() };
+    first
+        .into_iter()
+        .map(|clip| match clip? {
+            Ok(entry) => Ok(entry),
+            Err(id) => scanned.get(&id).cloned().ok_or_else(|| GONE.to_owned()),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::HashMap;
+
+    use bsp_model::ids::ClipId;
+
+    use super::{GONE, found};
+
+    fn id(n: u128) -> String {
+        ClipId::from_u128(n).to_string()
+    }
+
+    /// Of a menu's ask of a hundred clips, those the last read listed cost no scan, and the two it
+    /// did not list cost one scan for both: one is found there, the other is gone. An ask of known
+    /// clips only costs none.
+    #[test]
+    fn the_clips_an_ask_names_cost_one_scan_at_most() {
+        let scans = Cell::new(0);
+        let scan = || {
+            scans.set(scans.get() + 1);
+            HashMap::from([(ClipId::from_u128(500), "scanned 500".to_owned())])
+        };
+        let known =
+            |clip: ClipId| (clip.as_u128() <= 98).then(|| format!("read {}", clip.as_u128()));
+        let clips: Vec<String> =
+            (1..=98).chain([500, 501]).map(id).chain(["x".to_owned()]).collect();
+        let found = found(clips.iter().map(String::as_str), known, scan);
+        assert_eq!(scans.get(), 1, "one scan for the two clips the read did not list");
+        assert_eq!(found.len(), 101, "one answer per clip, in the order named");
+        assert_eq!(found[0], Ok("read 1".to_owned()));
+        assert_eq!(found[97], Ok("read 98".to_owned()));
+        assert_eq!(found[98], Ok("scanned 500".to_owned()));
+        assert_eq!(found[99], Err(GONE.to_owned()));
+        assert_eq!(found[100], Err(r#""x" is not a clip."#.to_owned()));
+
+        let known_only: Vec<String> = (1..=98).map(id).collect();
+        let found = super::found(known_only.iter().map(String::as_str), known, || {
+            scans.set(scans.get() + 1);
+            HashMap::new()
+        });
+        assert!(found.iter().all(Result::is_ok));
+        assert_eq!(scans.get(), 1, "known clips cost no scan");
+    }
+}

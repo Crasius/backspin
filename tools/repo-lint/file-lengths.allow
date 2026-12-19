@@ -1,0 +1,5 @@
+# RS-READ-04 shrink-only allowlist: files over 700 shipped lines when the rule landed, each capped
+# at its length then (`<shipped lines> <path>`). An entry may only go down: repo-lint fails when a
+# file grows past its entry, when an entry is new or raised against the base revision, and when a
+# file shrank without its entry following (`cargo run -p repo-lint -- --shrink-allowlist`).
+# A file back within 700 lines leaves the list. Never add a line here: split the file instead.

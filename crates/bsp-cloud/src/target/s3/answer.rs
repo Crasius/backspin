@@ -1,0 +1,340 @@
+//! Reading what an S3 service answers: which failure a status and an error code are, and the
+//! few XML fields the calls need that `rusty-s3` does not parse.
+//!
+//! # Failures
+//! [`problem_of`] sorts an answer by its S3 error code first and its HTTP status second
+//! \[docs: Amazon S3 API Reference, Error responses, for the codes; the compatible services
+//! use the same names as far as their pages say\]. An unknown code falls to its
+//! status, so a service with codes of its own is still sorted.
+//!
+//! [`describe`] makes the error's text from our own words for the problem, the status, the code,
+//! reduced to letters and digits, and the service's own message ([`said`]): the code alone does not
+//! tell a wrong key from a cap that was reached, since a service answers both with `AccessDenied`
+//! (a storage refused a clip's reads and the log could not say why). Only the `<Message>` field is
+//! taken, never the fields beside it: a `SignatureDoesNotMatch` answer echoes the access key id and
+//! the string that was signed there. A message is cut to plain text of [`MESSAGE_MOST`] characters,
+//! and a word of it that is as long as a key id and holds a digit is left out, should a service
+//! write one into its sentence.
+//!
+//! # XML
+//! The fields are read by tag ([`field`], [`elements`]) without a parser: the answers are
+//! flat, the tags have no attributes besides the root's namespace, and a field that is not
+//! found is an answer this module does not understand, which the caller reports. Entities
+//! are resolved for the five XML names and numeric references ([`unescape`]); S3 object names
+//! and `ETag`s need no others.
+#![warn(clippy::string_slice, clippy::indexing_slicing)]
+
+use bsp_model::time::TimeSpan;
+
+use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
+
+/// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
+pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
+    let by_code = code.and_then(|code| match code {
+        "SlowDown"
+        | "ServiceUnavailable"
+        | "InternalError"
+        | "RequestTimeout"
+        | "OperationAborted"
+        | "Throttling"
+        | "TooManyRequests"
+        | "RequestTimeTooSkewed" => Some(Problem::Busy),
+        "BadDigest"
+        | "IncompleteBody"
+        | "XAmzContentSHA256Mismatch"
+        | "XAmzContentChecksumMismatch" => Some(Problem::Damaged),
+        "InvalidAccessKeyId"
+        | "SignatureDoesNotMatch"
+        | "AccessDenied"
+        | "AccountProblem"
+        | "AllAccessDisabled"
+        | "InvalidSecurity"
+        | "ExpiredToken"
+        | "InvalidToken"
+        | "NotSignedUp" => Some(Problem::KeysRefused),
+        "NoSuchBucket"
+        | "PermanentRedirect"
+        | "TemporaryRedirect"
+        | "AuthorizationHeaderMalformed"
+        | "IllegalLocationConstraintException" => Some(Problem::NoBucket),
+        "NoSuchKey" | "NoSuchUpload" | "NoSuchVersion" => Some(Problem::Missing),
+        "PreconditionFailed" => Some(Problem::Replaced),
+        "InvalidRange" => Some(Problem::PastEnd),
+        "NotImplemented" | "MethodNotAllowed" => Some(Problem::Unsupported),
+        _ => None,
+    });
+    by_code.unwrap_or(match status {
+        401 | 403 => Problem::KeysRefused,
+        404 => Problem::Missing,
+        412 => Problem::Replaced,
+        416 => Problem::PastEnd,
+        405 | 501 => Problem::Unsupported,
+        301 | 302 | 307 | 308 => Problem::NoBucket,
+        408 | 429 | 500..=599 => Problem::Busy,
+        _ => Problem::Rejected,
+    })
+}
+
+/// The most characters taken of a service's message (our own).
+const MESSAGE_MOST: usize = 160;
+/// A word of a message this long that holds a digit may be a key id (our own: an access key
+/// id of AWS has 20 characters, one of Backblaze B2 has 25 \[docs: their pages on keys\]).
+const KEY_LIKE: usize = 16;
+
+/// A service's message as plain text (module doc, Failures); `None` when nothing of it is left.
+pub(super) fn said(message: &str) -> Option<String> {
+    let plain = |ch: &char| ch.is_ascii_alphanumeric() || " .,:;'()%/_-".contains(*ch);
+    let is_key_like =
+        |word: &str| word.chars().count() >= KEY_LIKE && word.chars().any(|ch| ch.is_ascii_digit());
+    let text: String =
+        message.chars().map(|ch| if ch.is_whitespace() { ' ' } else { ch }).collect();
+    let words: Vec<String> = text
+        .split(' ')
+        .map(|word| word.chars().filter(plain).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .map(|word| if is_key_like(&word) { "(left out)".to_owned() } else { word })
+        .collect();
+    let said: String = words.join(" ").chars().take(MESSAGE_MOST).collect();
+    Some(said).filter(|said| !said.is_empty())
+}
+
+/// The text of a failed call (module doc, Failures); `message` is the service's own.
+pub(super) fn describe(
+    what: &str,
+    problem: Problem,
+    status: u16,
+    (code, message): (Option<&str>, Option<&str>),
+) -> String {
+    let words = match problem {
+        Problem::Busy => "the target is busy or failed inside",
+        Problem::Damaged => "the bytes arrived damaged",
+        Problem::KeysRefused => "the target refuses the keys or they lack the right",
+        Problem::NoBucket => "the bucket is not there, or in another place than the settings say",
+        Problem::Missing => "the object or the upload is not there",
+        Problem::Replaced => "the object was replaced since it was stored",
+        Problem::Unsupported => "the target lacks the call",
+        Problem::Rejected => "the target does not take the request",
+        Problem::PastEnd => "the read starts past the object's end",
+        Problem::Unreachable | Problem::Stopped | Problem::BadSetup => "the call failed",
+    };
+    let code: String =
+        code.unwrap_or_default().chars().filter(char::is_ascii_alphanumeric).take(48).collect();
+    let named = if code.is_empty() {
+        format!("{what}: {words} (HTTP {status})")
+    } else {
+        format!("{what}: {words} (HTTP {status}, {code})")
+    };
+    match message.and_then(said) {
+        Some(said) => format!("{named}. The storage says: {said}"),
+        None => named,
+    }
+}
+
+/// The wait a `Retry-After` header asks for, when it counts seconds.
+pub(super) fn retry_after(header: Option<&str>) -> Option<TimeSpan> {
+    let seconds = header?.trim().parse::<u32>().ok()?;
+    Some(TimeSpan::from_secs(i64::from(seconds)))
+}
+
+/// The text between the first `<tag>` and its end tag in `xml`, entities resolved.
+pub(super) fn field(xml: &str, tag: &str) -> Option<String> {
+    elements(xml, tag).next().map(unescape)
+}
+
+/// The raw text of every `<tag>…</tag>` in `xml`, in order (module doc, XML).
+pub(super) fn elements<'a>(xml: &'a str, tag: &str) -> impl Iterator<Item = &'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut rest = xml;
+    std::iter::from_fn(move || {
+        let (_, after_open) = rest.split_once(&open)?;
+        let (inner, after_close) = after_open.split_once(&close)?;
+        rest = after_close;
+        Some(inner)
+    })
+}
+
+/// `text` with its XML entities resolved; an entity this module does not know stays as it is.
+pub(super) fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let resolved = after.split_once(';').and_then(|(name, tail)| Some((entity(name)?, tail)));
+        if let Some((ch, tail)) = resolved {
+            out.push(ch);
+            rest = tail;
+        } else {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
+}
+
+/// One page of a `ListMultipartUploads` answer.
+pub(super) struct UnfinishedPage {
+    pub uploads: Vec<Session>,
+    /// Where the next page starts: the key and the upload id markers; `None` on the last page.
+    pub next: Option<(String, String)>,
+}
+
+/// Reads a `ListMultipartUploads` answer; `None` when it is not one.
+pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
+    if !xml.contains("<ListMultipartUploadsResult") {
+        return None;
+    }
+    let uploads = elements(xml, "Upload")
+        .filter_map(|upload| {
+            Some(Session {
+                object: field(upload, "Key")?,
+                upload_id: Some(field(upload, "UploadId")?),
+                held: Vec::new(),
+                checksum: false,
+            })
+        })
+        .collect();
+    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
+    let next = if truncated {
+        Some((field(xml, "NextKeyMarker")?, field(xml, "NextUploadIdMarker").unwrap_or_default()))
+    } else {
+        None
+    };
+    Some(UnfinishedPage { uploads, next })
+}
+
+/// One page of a `ListObjectVersions` answer.
+pub(super) struct VersionsPage {
+    /// Every version and every delete marker: the object's name and the version's id.
+    pub versions: Vec<(String, String)>,
+    /// Where the next page starts: the key and the version id markers; `None` on the last page.
+    pub next: Option<(String, String)>,
+}
+
+/// Reads a `ListObjectVersions` answer; `None` when it is not one. An entry without its name or
+/// its id makes the answer one this module does not understand: a version left out would stay
+/// on the target after a delete.
+pub(super) fn versions_page(xml: &str) -> Option<VersionsPage> {
+    if !xml.contains("<ListVersionsResult") {
+        return None;
+    }
+    let mut versions = Vec::new();
+    for tag in ["Version", "DeleteMarker"] {
+        for entry in elements(xml, tag) {
+            versions.push((field(entry, "Key")?, field(entry, "VersionId")?.trim().to_owned()));
+        }
+    }
+    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
+    let next = if truncated {
+        Some((field(xml, "NextKeyMarker")?, field(xml, "NextVersionIdMarker").unwrap_or_default()))
+    } else {
+        None
+    };
+    Some(VersionsPage { versions, next })
+}
+
+/// One page of a `ListParts` answer.
+pub(super) struct HeldPage {
+    pub held: Vec<HeldPiece>,
+    /// The part number the next page starts after; `None` on the last page.
+    pub next: Option<u16>,
+}
+
+/// Reads a `ListParts` answer; `None` when it is not one. A part without its number, size or
+/// `ETag` makes the answer one this module does not understand: a part left out would be sent
+/// again over the one the target holds.
+pub(super) fn held_page(xml: &str) -> Option<HeldPage> {
+    if !xml.contains("<ListPartsResult") {
+        return None;
+    }
+    let held = elements(xml, "Part")
+        .map(|part| {
+            Some(HeldPiece {
+                number: field(part, "PartNumber")?.trim().parse().ok()?,
+                len: field(part, "Size")?.trim().parse().ok()?,
+                etag: field(part, "ETag")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
+    let next = if truncated {
+        Some(field(xml, "NextPartNumberMarker")?.trim().parse().ok()?)
+    } else {
+        None
+    };
+    Some(HeldPage { held, next })
+}
+
+/// The body of a `CompleteMultipartUpload`: every part's number and `ETag`, and with
+/// `checksums` the CRC64NVME it was sent with.
+pub(super) fn complete_body(pieces: &[PieceDone], checksums: bool) -> String {
+    let mut body = String::from("<CompleteMultipartUpload>");
+    for piece in pieces {
+        body.push_str("<Part>");
+        element(&mut body, "PartNumber", &piece.number.to_string());
+        element(&mut body, "ETag", &escape(&piece.etag));
+        if let Some(crc) = piece.crc64nvme.filter(|_| checksums) {
+            element(&mut body, "ChecksumCRC64NVME", &crate::verify::crc64_to_base64(crc));
+        }
+        body.push_str("</Part>");
+    }
+    body.push_str("</CompleteMultipartUpload>");
+    body
+}
+
+/// Appends `<tag>text</tag>`; `text` is XML already.
+fn element(out: &mut String, tag: &str, text: &str) {
+    for part in ["<", tag, ">", text, "</", tag, ">"] {
+        out.push_str(part);
+    }
+}
+
+/// `text` as XML character data.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The failure an answer's body names, when the body is an S3 error document.
+pub(super) fn error_in(what: &str, status: u16, body: &str) -> Option<TargetError> {
+    if !body.contains("<Error>") {
+        return None;
+    }
+    let code = field(body, "Code");
+    let message = field(body, "Message");
+    let problem = problem_of(status, code.as_deref());
+    let named = (code.as_deref(), message.as_deref());
+    Some(TargetError::new(problem, describe(what, problem, status, named)))
+}
+
+#[cfg(test)]
+#[path = "answer_tests.rs"]
+mod tests;

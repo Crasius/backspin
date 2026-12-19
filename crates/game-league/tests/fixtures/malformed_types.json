@@ -1,0 +1,12 @@
+{
+  "Events": [
+    {
+      "EventID": "2",
+      "EventName": "ChampionKill",
+      "EventTime": 140.5,
+      "VictimName": "Riot Gene",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": []
+    }
+  ]
+}

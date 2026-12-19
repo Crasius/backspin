@@ -1,0 +1,303 @@
+//! The recording feeds: lock-free byte rings (rtrb, single producer, single consumer) from the
+//! encoder thread and the audio encoder thread to the recording writer (crate doc, Queues).
+//!
+//! - **Records.** A [`HEADER`]-byte header (stream, flags, payload length, pts in 100 ns) and the
+//!   packet. A record is committed in one piece, so the writer never sees half of one.
+//! - **Bound and overflow.** The ring's size is fixed at creation and nothing grows. A packet that
+//!   does not fit means the disk fell behind by the whole feed: the producer marks the feed as
+//!   overflowed and the caller drops it, which ends the recording with a finished file instead of
+//!   one with a hole (PL-02 for a recording: no silent gap).
+//! - **End.** The writer ends when the producer is gone and every record is read. A producer
+//!   that ends the video before the recording stops says why ([`FeedProducer::cut`]): the device
+//!   did not come back (`control::live`, Device loss), the capture of a parked buffer the
+//!   recording waited for did not come back (`control::live`, A recording waits) or the video's
+//!   format changed under the recording (`crate::ring`, Generations). The writer then ends the
+//!   file at the video's end.
+//! - **Copies.** Pushing copies the packet into the ring and allocates nothing. The writer reads
+//!   each record in place ([`FeedConsumer::next`]) and its fragment writer copies the bytes once,
+//!   into the open fragment; only a record split by the ring's wrap, once per turn of the ring,
+//!   goes through a scratch buffer first.
+
+#![warn(clippy::indexing_slicing)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+use bsp_model::clip::AudioTrackKind;
+use bsp_model::time::Timestamp;
+
+/// Bytes before each payload.
+pub(crate) const HEADER: usize = 16;
+
+/// Which stream a record belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stream {
+    Video,
+    Audio(AudioTrackKind),
+}
+
+/// One packet as the writer reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Record<'a> {
+    pub(crate) stream: Stream,
+    pub(crate) pts: Timestamp,
+    pub(crate) keyframe: bool,
+    pub(crate) data: &'a [u8],
+}
+
+/// Why a producer ended its feed before the recording stopped (module doc, End).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// The GPU device was lost and the rebuild's tries are spent.
+    DeviceLost,
+    /// The encoder reopened with another sequence header, which one file cannot take.
+    FormatChanged,
+    /// The recording waited for its parked buffer's resume, and the resume's tries are spent
+    /// (`control::live`, A recording waits).
+    CaptureLost,
+}
+
+impl Cut {
+    /// The reason the user reads.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::DeviceLost => "the GPU was lost and did not come back",
+            Self::FormatChanged => "the video format changed",
+            Self::CaptureLost => "the capture of the game did not come back",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::DeviceLost => 1,
+            Self::FormatChanged => 2,
+            Self::CaptureLost => 3,
+        }
+    }
+
+    fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::DeviceLost),
+            2 => Some(Self::FormatChanged),
+            3 => Some(Self::CaptureLost),
+            _ => None,
+        }
+    }
+}
+
+/// What both ends of a feed see besides the records.
+#[derive(Debug, Default)]
+struct Flags {
+    overflowed: AtomicBool,
+    /// A [`Cut`]'s code, 0 for none.
+    cut: AtomicU8,
+}
+
+pub(crate) struct FeedProducer {
+    ring: rtrb::Producer<u8>,
+    flags: Arc<Flags>,
+}
+
+pub(crate) struct FeedConsumer {
+    ring: rtrb::Consumer<u8>,
+    flags: Arc<Flags>,
+}
+
+/// A feed of `bytes` bytes.
+pub(crate) fn feed(bytes: usize) -> (FeedProducer, FeedConsumer) {
+    let (producer, consumer) = rtrb::RingBuffer::new(bytes);
+    let flags = Arc::new(Flags::default());
+    let producer = FeedProducer { ring: producer, flags: Arc::clone(&flags) };
+    (producer, FeedConsumer { ring: consumer, flags })
+}
+
+impl FeedProducer {
+    /// Appends one record; `false` when it does not fit: the feed is marked overflowed and the
+    /// caller drops it.
+    pub(crate) fn push(
+        &mut self,
+        stream: Stream,
+        pts: Timestamp,
+        keyframe: bool,
+        data: &[u8],
+    ) -> bool {
+        let header = encode_header(stream, pts, keyframe, data.len());
+        let total = HEADER + data.len();
+        let Ok(mut chunk) = self.ring.write_chunk(total) else {
+            self.flags.overflowed.store(true, Ordering::Release);
+            return false;
+        };
+        let (first, second) = chunk.as_mut_slices();
+        scatter([&header, data], first, second);
+        chunk.commit_all();
+        true
+    }
+
+    /// Ends the feed before the recording stops, for `why` (module doc, End).
+    pub(crate) fn cut(self, why: Cut) {
+        self.flags.cut.store(why.code(), Ordering::Release);
+    }
+
+    /// The bytes written and not yet read (`clips::save_measure_tests`).
+    #[cfg(test)]
+    pub(crate) fn used(&self) -> usize {
+        self.ring.buffer().capacity() - self.ring.slots()
+    }
+}
+
+impl FeedConsumer {
+    /// Hands the next whole record to `take` and returns what it returns; `None` when none is
+    /// complete yet. The payload is borrowed from the ring; only one split by the ring's wrap is
+    /// copied, into `scratch` (module doc).
+    pub(crate) fn next<R>(
+        &mut self,
+        scratch: &mut Vec<u8>,
+        take: impl FnOnce(Record<'_>) -> R,
+    ) -> Option<R> {
+        let mut header = [0_u8; HEADER];
+        {
+            let chunk = self.ring.read_chunk(HEADER).ok()?;
+            let (first, second) = chunk.as_slices();
+            for (slot, byte) in header.iter_mut().zip(first.iter().chain(second)) {
+                *slot = *byte;
+            }
+            // Not committed: the header stays until its payload is complete too.
+        }
+        let (stream, pts, keyframe, len) = decode_header(&header)?;
+        let chunk = self.ring.read_chunk(HEADER + len).ok()?;
+        let (first, second) = chunk.as_slices();
+        let data = if second.is_empty() {
+            first.get(HEADER..).unwrap_or_default()
+        } else if let Some(at) = HEADER.checked_sub(first.len()) {
+            second.get(at..).unwrap_or_default()
+        } else {
+            scratch.clear();
+            scratch.extend_from_slice(first.get(HEADER..).unwrap_or_default());
+            scratch.extend_from_slice(second);
+            scratch.as_slice()
+        };
+        let taken = take(Record { stream, pts, keyframe, data });
+        chunk.commit_all();
+        Some(taken)
+    }
+
+    /// The producer is gone and every record was read.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.ring.is_abandoned() && self.ring.is_empty()
+    }
+
+    /// A packet did not fit: the recording ends at the last whole record.
+    pub(crate) fn overflowed(&self) -> bool {
+        self.flags.overflowed.load(Ordering::Acquire)
+    }
+
+    /// Why the producer ended the feed early, if it did (module doc, End).
+    pub(crate) fn cut(&self) -> Option<Cut> {
+        Cut::from_code(self.flags.cut.load(Ordering::Acquire))
+    }
+}
+
+/// Copies `parts` one after the other into `first`, then `second` (a ring chunk's two halves,
+/// together exactly as long as the parts).
+fn scatter(parts: [&[u8]; 2], first: &mut [u8], second: &mut [u8]) {
+    let mut halves = [first, second].into_iter();
+    let mut out: &mut [u8] = &mut [];
+    for mut part in parts {
+        while !part.is_empty() {
+            if out.is_empty() {
+                let Some(next) = halves.next() else { return };
+                out = next;
+                continue;
+            }
+            let n = part.len().min(out.len());
+            let (head, tail) = std::mem::take(&mut out).split_at_mut(n);
+            let (now, rest) = part.split_at(n);
+            head.copy_from_slice(now);
+            out = tail;
+            part = rest;
+        }
+    }
+}
+
+fn encode_header(stream: Stream, pts: Timestamp, keyframe: bool, len: usize) -> [u8; HEADER] {
+    let mut header = [0_u8; HEADER];
+    let kind = match stream {
+        Stream::Video => 0,
+        Stream::Audio(AudioTrackKind::Game) => 1,
+        Stream::Audio(AudioTrackKind::System) => 2,
+        Stream::Audio(AudioTrackKind::Microphone) => 3,
+    };
+    let len = u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes();
+    let fields = [kind, u8::from(keyframe), 0, 0];
+    for (slot, byte) in
+        header.iter_mut().zip(fields.iter().chain(&len).chain(&pts.as_hns().to_le_bytes()))
+    {
+        *slot = *byte;
+    }
+    header
+}
+
+fn decode_header(header: &[u8; HEADER]) -> Option<(Stream, Timestamp, bool, usize)> {
+    let [kind, flags, _, _, l0, l1, l2, l3, rest @ ..] = *header;
+    let stream = match kind {
+        0 => Stream::Video,
+        1 => Stream::Audio(AudioTrackKind::Game),
+        2 => Stream::Audio(AudioTrackKind::System),
+        3 => Stream::Audio(AudioTrackKind::Microphone),
+        _ => return None,
+    };
+    let len = usize::try_from(u32::from_le_bytes([l0, l1, l2, l3])).ok()?;
+    Some((stream, Timestamp::from_hns(i64::from_le_bytes(rest)), flags & 1 == 1, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_come_out_whole_in_order_across_the_ring_wrap() {
+        let (mut producer, mut consumer) = feed(100);
+        let mut scratch = Vec::new();
+        let mut copied = 0;
+        for round in 0..20_i64 {
+            let data = vec![u8::try_from(round).unwrap(); 30];
+            let stream =
+                if round % 2 == 0 { Stream::Video } else { Stream::Audio(AudioTrackKind::Game) };
+            assert!(producer.push(stream, Timestamp::from_hns(round), round % 4 == 0, &data));
+            scratch.clear();
+            let read = consumer.next(&mut scratch, |record| {
+                assert_eq!(record.stream, stream);
+                assert_eq!(record.pts, Timestamp::from_hns(round));
+                assert_eq!(record.keyframe, round % 4 == 0);
+                assert_eq!(record.data, data.as_slice());
+            });
+            assert!(read.is_some());
+            copied += usize::from(!scratch.is_empty());
+            assert!(consumer.next(&mut scratch, |_| ()).is_none());
+        }
+        // 46-byte records in a 100-byte ring: the payload of one in four or five straddles the
+        // wrap; every other one is read in place.
+        assert!((1..20).contains(&copied), "{copied} of 20 payloads went through the scratch");
+        drop(producer);
+        assert!(consumer.is_finished() && !consumer.overflowed() && consumer.cut().is_none());
+    }
+
+    #[test]
+    fn a_cut_feed_ends_with_its_reason_after_its_records() {
+        let (mut producer, mut consumer) = feed(256);
+        assert!(producer.push(Stream::Video, Timestamp::from_hns(1), true, &[7; 40]));
+        producer.cut(Cut::DeviceLost);
+        assert_eq!(consumer.cut(), Some(Cut::DeviceLost));
+        assert!(!consumer.is_finished(), "one record is left");
+        assert_eq!(consumer.next(&mut Vec::new(), |record| record.keyframe), Some(true));
+        assert!(consumer.is_finished());
+    }
+
+    #[test]
+    fn a_packet_that_does_not_fit_marks_the_feed_overflowed() {
+        let (mut producer, consumer) = feed(64);
+        assert!(producer.push(Stream::Video, Timestamp::from_hns(1), true, &[7; 40]));
+        assert!(!producer.push(Stream::Video, Timestamp::from_hns(2), false, &[7; 40]));
+        assert!(consumer.overflowed());
+    }
+}

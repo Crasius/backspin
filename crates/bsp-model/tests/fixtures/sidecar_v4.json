@@ -1,0 +1,123 @@
+{
+  "version": 4,
+  "id": "0190f3c2a1b04c5e9d7a6b5c4d3e2f10",
+  "game": "cs2",
+  "game_name": "Counter-Strike 2",
+  "kind": "auto",
+  "created": 1794000615250,
+  "duration": 300000000,
+  "video": {
+    "codec": "av1",
+    "width": 2560,
+    "height": 1440,
+    "frame_rate": {
+      "num": 144,
+      "den": 1
+    },
+    "bitrate": 100000000,
+    "hdr": false
+  },
+  "audio": [
+    {
+      "kind": "game",
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    {
+      "kind": "microphone",
+      "sample_rate": 48000,
+      "channels": 1
+    }
+  ],
+  "markers": [
+    {
+      "kind": "multi_kill",
+      "count": 3,
+      "at": 200000000,
+      "source": "game_api",
+      "confidence": 100
+    }
+  ],
+  "title": "Triple on Mirage",
+  "favourite": true,
+  "trim": {
+    "start": 20000000,
+    "end": 280000000
+  },
+  "labels": [
+    {
+      "verdict": "correct",
+      "at": 200000000
+    },
+    {
+      "verdict": "kept"
+    }
+  ],
+  "source_clip": null,
+  "tags": [
+    "clutch"
+  ],
+  "facets": [
+    {
+      "kind": "map",
+      "value": "de_mirage"
+    }
+  ],
+  "overlay": {
+    "on": true,
+    "mouse": {
+      "on": true,
+      "place": {
+        "x": 8800,
+        "y": 7900,
+        "height": 2500
+      },
+      "style": {
+        "custom": {
+          "mode": "spring",
+          "trail_ms": 1200,
+          "sensitivity": {
+            "counts_per_pad": 4000
+          },
+          "speed": "colour",
+          "backdrop": "plate",
+          "colour": [
+            79,
+            140,
+            255
+          ]
+        }
+      }
+    },
+    "keys": {
+      "on": false,
+      "place": {
+        "x": 1700,
+        "y": 8400,
+        "height": 2000
+      },
+      "style": {
+        "preset": "shooter"
+      },
+      "caps": [
+        {
+          "key": {
+            "key": 17
+          }
+        },
+        {
+          "key": {
+            "key": 57
+          },
+          "cell": {
+            "x": 0,
+            "y": 8,
+            "w": 16,
+            "h": 4
+          },
+          "label": "Jump"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "bsp-input"
+description = "The input overlay's model: mouse, key and press depth samples, the analog keyboards' report decoders, the capture log, the typing guard, the companion file, the trail and key models, their mesh and its rasteriser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The synthetic track generator for the tests of other crates (rule testing, RL015).
+test-support = []
+
+[dependencies]
+bsp-model.workspace = true
+thiserror.workspace = true
+# Glyph outlines of the look's face for the export's cap labels (`raster::glyph`).
+skrifa.workspace = true
+
+[dev-dependencies]
+bsp-testkit.workspace = true

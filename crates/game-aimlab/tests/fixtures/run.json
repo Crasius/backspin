@@ -1,0 +1,74 @@
+{
+  "academyStepId": null,
+  "advancedPerformanceData": null,
+  "analyticsPayload": null,
+  "analyticsVersion": "2.1.0",
+  "app": "AIMLAB",
+  "appVersion": "v1.39.0.2",
+  "benchmarkSeasonId": null,
+  "country": null,
+  "deviceId": "",
+  "duration": 60.0,
+  "endedAt": 1778532515544,
+  "inputDevice": [
+    "MOUSE"
+  ],
+  "isVisible": null,
+  "map": 0,
+  "mapId": 0,
+  "mapVersion": null,
+  "matchPlaySubmissionInput": null,
+  "metaData": {
+    "taskCompleted": true
+  },
+  "mode": null,
+  "modeId": 42,
+  "multiplayerSessionId": null,
+  "pauseDuration": 0.0,
+  "performanceData": {
+    "shotsTotal": 6000,
+    "hitsTotal": 1900.0,
+    "missesTotal": 4100.0,
+    "avgDist": 40.0,
+    "damageTotal": 17.0,
+    "timePerKill": 0.5,
+    "killTotal": 123,
+    "targetsTotal": 125,
+    "accTotal": 31.6,
+    "headshots": 0,
+    "bodyshots": 1900
+  },
+  "playCosmetics": {
+    "armSkinSlug": "Glove",
+    "characterModelSkinSlug": null,
+    "targetPackSlug": "target_original"
+  },
+  "playDuration": 60004.0,
+  "region": null,
+  "score": 123.0,
+  "seasonId": null,
+  "sentAt": 1778532515545,
+  "startedAt": 1778532455540,
+  "steamId": "00000000000000000",
+  "studyId": "",
+  "taskId": "CsLevel.Lowgravity56.VT MiniT.RSM6Z5",
+  "taskName": "VT MiniTS VALORANT",
+  "taskVersion": null,
+  "userSettings": {
+    "audioSettings": {
+      "masterVolume": 0.5
+    },
+    "controlSettings": {
+      "fieldOfView": 90.0,
+      "mouseCounts": 800,
+      "mouseSensitivityX": 1.0
+    }
+  },
+  "userSkills": {
+    "composite_score": 0.0
+  },
+  "weaponId": "00000000-0000-0000-0000-000000000000",
+  "weaponName": "Custom_rA100HzSetLeaderboar",
+  "weaponSkin": "",
+  "weaponType": "Custom"
+}

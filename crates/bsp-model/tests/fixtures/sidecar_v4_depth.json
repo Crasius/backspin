@@ -1,0 +1,177 @@
+{
+  "version": 4,
+  "id": "0190f3c2a1b04c5e9d7a6b5c4d3e2f10",
+  "game": "cs2",
+  "game_name": "Counter-Strike 2",
+  "kind": "auto",
+  "created": 1794000615250,
+  "duration": 300000000,
+  "video": {
+    "codec": "av1",
+    "width": 2560,
+    "height": 1440,
+    "frame_rate": {
+      "num": 144,
+      "den": 1
+    },
+    "bitrate": 100000000,
+    "hdr": false
+  },
+  "audio": [
+    {
+      "kind": "game",
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    {
+      "kind": "microphone",
+      "sample_rate": 48000,
+      "channels": 1
+    }
+  ],
+  "markers": [
+    {
+      "kind": "multi_kill",
+      "count": 3,
+      "at": 200000000,
+      "source": "game_api",
+      "confidence": 100
+    }
+  ],
+  "title": "Triple on Mirage",
+  "favourite": true,
+  "trim": {
+    "start": 20000000,
+    "end": 280000000
+  },
+  "labels": [
+    {
+      "verdict": "correct",
+      "at": 200000000
+    },
+    {
+      "verdict": "kept"
+    }
+  ],
+  "source_clip": null,
+  "tags": [
+    "clutch"
+  ],
+  "facets": [
+    {
+      "kind": "map",
+      "value": "de_mirage"
+    }
+  ],
+  "overlay": {
+    "on": true,
+    "mouse": {
+      "on": true,
+      "place": {
+        "x": 8800,
+        "y": 7900,
+        "height": 2500
+      },
+      "style": {
+        "preset": "heat"
+      }
+    },
+    "keys": {
+      "on": false,
+      "place": {
+        "x": 1700,
+        "y": 8400,
+        "height": 500
+      },
+      "style": {
+        "custom": {
+          "depth": "edge",
+          "percent": true,
+          "gap": 40,
+          "idle": {
+            "key": [
+              26,
+              26,
+              26,
+              209
+            ],
+            "outline": [
+              241,
+              241,
+              243,
+              46
+            ],
+            "outline_width": 10,
+            "corners": 80,
+            "text": [
+              241,
+              241,
+              243,
+              184
+            ]
+          },
+          "pressed": {
+            "key": [
+              79,
+              140,
+              255,
+              255
+            ],
+            "outline": [
+              79,
+              140,
+              255,
+              255
+            ],
+            "outline_width": 25,
+            "corners": 80,
+            "text": [
+              18,
+              18,
+              20,
+              255
+            ]
+          },
+          "glow": [
+            79,
+            140,
+            255,
+            230
+          ],
+          "glow_radius": 120,
+          "font": "bahnschrift",
+          "bold": true,
+          "backdrop": "blurred",
+          "plate": [
+            0,
+            0,
+            0,
+            77
+          ],
+          "plate_padding": 80,
+          "plate_corners": 120
+        }
+      },
+      "layout": "movement",
+      "caps": [
+        {
+          "key": {
+            "key": 17
+          }
+        },
+        {
+          "key": {
+            "key": 57
+          },
+          "cell": {
+            "x": 0,
+            "y": 8,
+            "w": 16,
+            "h": 4
+          },
+          "label": "Jump"
+        }
+      ]
+    }
+  }
+}

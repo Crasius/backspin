@@ -1,0 +1,199 @@
+//! The system output through cpal: WASAPI shared mode on the default output device, opened at the
+//! clip's sample rate as stereo `f32`. cpal initialises output streams with `AUTOCONVERTPCM`
+//! (cpal 0.18.2, `host/wasapi/device.rs`), so the Windows mixer converts rate and channel count
+//! for any device and the player needs no resampler.
+//!
+//! - **The callback** runs [`FeedLease::fill`] on the stream's thread, which cpal's `realtime`
+//!   feature registers with MMCSS. The latency it passes on is cpal's prediction for this buffer:
+//!   from the callback to the moment the device plays it.
+//! - **Errors.** Every stream error except the informational ones (a followed route change, an
+//!   underrun, a refused realtime priority) asks for a reopen: the error callback flags it and
+//!   wakes the decode thread, which reopens on whatever the default output is by then. On Windows
+//!   a new default arrives as `StreamInvalidated` (cpal 0.18.2, `host/wasapi/stream.rs`).
+//! - **The lease.** The stream's closure owns the feed through a [`FeedLease`]; dropping the stream
+//!   drops the closure, and the lease sends the feed home, so the next stream goes on with the same
+//!   rings, frame counts and fade.
+//!
+//! Opening asks the system's audio service and may take tens of milliseconds: it runs on the decode
+//! thread, never on the UI thread (RS-DONT-06).
+//!
+//! - **The null output** (feature `test-support`, `Sound::Null`): a thread of its own takes the mix
+//!   every `NULL_PERIOD` at the pace of the injected clock and drops it, so a test runs the whole
+//!   sound path, the clock that follows the sound included, without a device and without a sound
+//!   from the user's speakers. While the injected clock stands it still takes an empty buffer every
+//!   period, the way a device's callback keeps coming: the segment of a play is adopted before the
+//!   clock moves, and `Player::sound_taken_at` (feature `test-support`) tells a test that drives
+//!   the clock when the output has taken the mix of the clock's moment. It takes a playing mix only
+//!   once the decode thread wrote it to the rings, as a decoder that always keeps up would have: a
+//!   test that moves the clock faster than the real time the decode thread takes hears no silence
+//!   it did not ask for, and the position follows the clock exactly. Each update of the player
+//!   wakes it before its period ends, and a take of a new moment wakes the player (`audio::shared`,
+//!   The tests' null output): a test that moves the clock waits on those, never on the period.
+
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use bsp_model::time::TimeSpan;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, StreamConfig};
+
+use crate::audio::mixer::MixFeed;
+
+/// What plays the mix: the device's stream, or the tests' null output (module doc).
+#[expect(dead_code, reason = "held for its drop, which stops the output")]
+pub(crate) enum OutputStream {
+    Device(cpal::Stream),
+    #[cfg(feature = "test-support")]
+    Null(NullOutput),
+}
+
+/// The feed lent to one stream; dropping it sends the feed home.
+pub(crate) struct FeedLease {
+    /// `None` only inside `drop`.
+    feed: Option<MixFeed>,
+    home: Sender<MixFeed>,
+}
+
+impl FeedLease {
+    pub(crate) fn new(feed: MixFeed, home: Sender<MixFeed>) -> Self {
+        Self { feed: Some(feed), home }
+    }
+
+    /// [`MixFeed::new_segment`].
+    #[cfg(feature = "test-support")]
+    fn new_segment(&self) -> bool {
+        self.feed.as_ref().is_some_and(MixFeed::new_segment)
+    }
+
+    /// [`MixFeed::holds`].
+    #[cfg(feature = "test-support")]
+    fn holds(&self, frames: usize) -> bool {
+        self.feed.as_ref().is_none_or(|feed| feed.holds(frames))
+    }
+
+    /// [`MixFeed::fill`]; realtime-safe like it.
+    fn fill(&mut self, out: &mut [f32], latency: TimeSpan) {
+        match &mut self.feed {
+            Some(feed) => feed.fill(out, latency),
+            None => out.fill(0.0),
+        }
+    }
+}
+
+impl Drop for FeedLease {
+    fn drop(&mut self) {
+        if let Some(feed) = self.feed.take() {
+            // The decode thread is gone only while the player closes; the feed goes with it.
+            let _thread_gone = self.home.send(feed).is_err();
+        }
+    }
+}
+
+/// Starts a stream on the default output at `rate`, playing `lease`; `lost` runs on the stream's
+/// threads when it needs a reopen. A failed start drops the lease, which sends the feed home.
+pub(crate) fn open(
+    lease: FeedLease,
+    rate: u32,
+    lost: impl Fn() + Send + 'static,
+) -> Result<OutputStream, String> {
+    let host = cpal::default_host();
+    let device = host.default_output_device().ok_or_else(|| "no output device".to_owned())?;
+    let config = StreamConfig { channels: 2, sample_rate: rate, buffer_size: BufferSize::Default };
+    let mut lease = lease;
+    let data = move |out: &mut [f32], info: &OutputCallbackInfo| {
+        let stamp = info.timestamp();
+        lease.fill(out, to_span(stamp.playback.duration_since(stamp.callback)));
+    };
+    let on_error = move |error: cpal::Error| {
+        if needs_reopen(error.kind()) {
+            lost();
+        }
+    };
+    let stream = device
+        .build_output_stream::<f32, _, _>(config, data, on_error, None)
+        .map_err(|error| format!("{device}: {error}"))?;
+    stream.play().map_err(|error| format!("{device}: {error}"))?;
+    Ok(OutputStream::Device(stream))
+}
+
+/// How often the null output takes the mix (module doc). Our own: a shared-mode period.
+#[cfg(feature = "test-support")]
+const NULL_PERIOD: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// The null output's thread; dropping it ends the thread and sends the feed home.
+#[cfg(feature = "test-support")]
+pub(crate) struct NullOutput {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "test-support")]
+impl Drop for NullOutput {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            // A panic there already failed the test that ran it.
+            let _ended = thread.join();
+        }
+    }
+}
+
+/// Starts the null output at `rate` on `clock`, driven by the looks `shared` counts (module doc).
+#[cfg(feature = "test-support")]
+pub(crate) fn open_null(
+    lease: FeedLease,
+    rate: u32,
+    clock: std::sync::Arc<dyn bsp_model::time::Clock>,
+    shared: std::sync::Arc<crate::audio::shared::Shared>,
+) -> Result<OutputStream, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let ending = std::sync::Arc::clone(&stop);
+    let mut lease = lease;
+    let take = move || {
+        let started = clock.now();
+        let mut out = vec![0.0_f32; 2 * 4096];
+        let (mut handed, mut seen, mut taken_at) = (0_u64, 0_u64, None);
+        while !ending.load(Ordering::Acquire) {
+            seen = shared.null_wait(seen, NULL_PERIOD);
+            let now = clock.now();
+            let hns = u64::try_from(now.since(started).as_hns()).unwrap_or(0);
+            let due =
+                u64::try_from(u128::from(hns) * u128::from(rate) / 10_000_000).unwrap_or(u64::MAX);
+            // Only a new moment or a new segment is stamped: a take of nothing more while the
+            // player reads the reading would only collide with its read.
+            if handed >= due && (taken_at != Some(now) || lease.new_segment()) {
+                // A device calls back every period, also while the clock stands: an empty take
+                // adopts a new segment and stamps the reading with the clock's moment.
+                lease.fill(&mut [], TimeSpan::ZERO);
+            }
+            // The mix it is due, once the decode thread wrote it (module doc).
+            let wanted = usize::try_from(due.saturating_sub(handed)).unwrap_or(usize::MAX);
+            if !lease.holds(wanted.min(4096)) {
+                continue;
+            }
+            while handed < due {
+                let frames = usize::try_from(due - handed).unwrap_or(usize::MAX).min(4096);
+                lease.fill(out.get_mut(..frames * 2).unwrap_or_default(), TimeSpan::ZERO);
+                handed += u64::try_from(frames).unwrap_or(0);
+            }
+            if taken_at.replace(now) != Some(now) {
+                shared.null_took();
+            }
+        }
+    };
+    let thread = std::thread::Builder::new()
+        .name("player-null-output".to_owned())
+        .spawn(take)
+        .map_err(|error| error.to_string())?;
+    Ok(OutputStream::Null(NullOutput { stop, thread: Some(thread) }))
+}
+
+/// Whether a stream error asks for a reopen (module doc).
+fn needs_reopen(kind: ErrorKind) -> bool {
+    !matches!(kind, ErrorKind::DeviceChanged | ErrorKind::Xrun | ErrorKind::RealtimeDenied)
+}
+
+fn to_span(duration: Duration) -> TimeSpan {
+    TimeSpan::from_hns(i64::try_from(duration.as_nanos() / 100).unwrap_or(i64::MAX))
+}

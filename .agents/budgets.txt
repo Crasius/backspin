@@ -1,0 +1,3 @@
+# Budgets of .agents/hooks/check-budgets.sh (rows: see its head). Our own design budgets, not research.
+# Never raise a limit to pass the check: split the file or the folder. A changed limit is a maintainer decision.
+top

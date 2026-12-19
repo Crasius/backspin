@@ -1,0 +1,21 @@
+{
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 14078, "steamid": "76561198000000001", "timestamp": 1794000140 },
+  "map": {
+    "mode": "competitive", "name": "de_mirage", "phase": "live", "round": 5,
+    "team_ct": { "score": 3, "consecutive_round_losses": 0, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "team_t": { "score": 2, "consecutive_round_losses": 1, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "num_matches_to_win_series": 0
+  },
+  "round": { "phase": "live" },
+  "player": {
+    "steamid": "76561198000000001", "name": "owner", "observer_slot": 1, "team": "CT", "activity": "playing",
+    "state": { "health": 100, "armor": 100, "helmet": true, "flashed": 0, "smoked": 0, "burning": 0, "money": 1200, "round_kills": 0, "round_killhs": 0, "round_totaldmg": 0, "equip_value": 1700 },
+    "weapons": {
+      "weapon_0": { "name": "weapon_knife", "paintkit": "default", "type": "Knife", "state": "holstered" },
+      "weapon_1": { "name": "weapon_deagle", "paintkit": "default", "type": "Pistol", "ammo_clip": 7, "ammo_clip_max": 7, "ammo_reserve": 35, "state": "active" },
+      "weapon_2": { "name": "weapon_taser", "paintkit": "default", "ammo_clip": 1, "ammo_clip_max": 1, "ammo_reserve": 0, "state": "holstered" },
+      "weapon_3": { "name": "weapon_flashbang", "paintkit": "default", "type": "Grenade", "ammo_reserve": 1, "state": "holstered" }
+    }
+  },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

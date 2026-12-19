@@ -1,0 +1,34 @@
+[package]
+name = "bsp-ipc"
+description = "The protocol between the recorder and the app over a named pipe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The add-on contract's messages and block format the add-on pipes carry (src/addon.rs, data.rs).
+bsp-addon.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Named pipes with overlapped I/O, the pipe's security descriptor from the user's SID, and the
+# single-instance mutex (src/platform/).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }
+
+[dev-dependencies]
+bsp-testkit.workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "bsp-model"
+description = "The shared vocabulary: QPC time base and the injectable clock, units, ids, events, clips and their sidecars, game profiles, settings and recorder statistics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# Test helpers (the manual clock, the scratch word) for the tests of other crates (rule testing,
+# RL015).
+test-support = []
+
+[dependencies]
+# The contract's spelling of an id (src/addon.rs); the crate holds data only.
+bsp-addon.workspace = true
+serde.workspace = true
+# A copy's part that only its add-on reads stays as the JSON it is (src/clip/copy.rs).
+serde_json.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Performance", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_Foundation"] }
+

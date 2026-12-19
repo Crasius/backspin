@@ -1,0 +1,22 @@
+[package]
+name = "game-league"
+description = "The integration of League of Legends: its Live Client Data API payloads, poll round, tracker and pinned root."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The pin of the shipped root's SHA-256: rustls reads the PEM, ring hashes the certificate.
+ring.workspace = true
+rustls.workspace = true

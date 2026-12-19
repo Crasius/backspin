@@ -1,0 +1,248 @@
+//! `recording-state.json` (bsp-store's `recording_state_file`): the running recording, so a crash
+//! leaves a record of what to finish (PL-08).
+//!
+//! - **Write.** The recording writer writes it (atomically) once the file exists, with the
+//!   sidecar drafted for it, and removes it after the sidecar is written.
+//! - **Recovery.** At the engine's start the disk thread reads it. A video whose sidecar is
+//!   missing was cut by a crash: its fragmented MP4 is playable to the last whole fragment, so
+//!   `bsp_media::probe` gives its duration, video and audio tracks, and the drafted sidecar with
+//!   those values becomes its sidecar. Markers of a recovered recording are lost (they lived in
+//!   the crashed process). Its input track `<stem>.bspinput` (`recording::input`) lies beside
+//!   the video under the same stem and needs nothing: it stays where it is, and its readers
+//!   take it up to its last whole chunk. Then the state file goes.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use bsp_model::clip::Sidecar;
+use bsp_store::library::{self, ClipEntry};
+use bsp_store::{AppPaths, atomic, json_file};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecordingState {
+    pub(crate) video_path: PathBuf,
+    pub(crate) sidecar: Sidecar,
+}
+
+pub(crate) fn save(paths: &AppPaths, state: &RecordingState) -> io::Result<()> {
+    atomic::write_json(&paths.recording_state_file(), state)
+}
+
+pub(crate) fn clear(paths: &AppPaths) -> io::Result<()> {
+    match std::fs::remove_file(paths.recording_state_file()) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Finishes a recording a crash left behind (module doc); `None` when there is none.
+pub(crate) fn recover(paths: &AppPaths) -> Option<Result<ClipEntry, String>> {
+    let load = json_file::load_json::<Option<RecordingState>>(&paths.recording_state_file());
+    if let Some(note) = load.note {
+        tracing::warn!("recording-state.json: {note:?}");
+    }
+    let state = load.value?;
+    let sidecar_path = state.video_path.with_extension("json");
+    let result = if sidecar_path.exists() || !state.video_path.exists() {
+        None
+    } else {
+        Some(finish_from_probe(&state.video_path, state.sidecar))
+    };
+    if let Err(error) = clear(paths) {
+        tracing::warn!("recording-state.json not removed: {error}");
+    }
+    result
+}
+
+/// The sidecar of `video` from its own content and the `draft` written at its start.
+pub(crate) fn finish_from_probe(video: &Path, mut draft: Sidecar) -> Result<ClipEntry, String> {
+    let probe = bsp_media::probe(video).map_err(|e| e.to_string())?;
+    draft.duration = probe.duration;
+    if let Some(info) = probe.video {
+        draft.video = info;
+    }
+    draft.audio = probe.audio;
+    library::write_new(&draft, video).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use bsp_model::clip::{ClipKind, SIDECAR_VERSION, VideoCodec, VideoInfo};
+    use bsp_model::game::GameId;
+    use bsp_model::ids::ClipId;
+    use bsp_model::time::{TimeSpan, WallTime};
+    use bsp_model::units::{Bitrate, FrameRate};
+
+    use super::*;
+
+    fn temp_paths(name: &str) -> (AppPaths, PathBuf) {
+        let root = std::env::temp_dir().join(format!("bsp-engine-{name}-{}", std::process::id()));
+        let _fresh = std::fs::remove_dir_all(&root);
+        let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+        std::fs::create_dir_all(paths.local_dir()).unwrap();
+        (paths, root)
+    }
+
+    pub(crate) fn sidecar() -> Sidecar {
+        Sidecar {
+            overlay: None,
+            version: SIDECAR_VERSION,
+            id: ClipId::from_u128(7),
+            game: GameId::new("cs2"),
+            game_name: "Counter-Strike 2".to_owned(),
+            kind: ClipKind::Recording,
+            created: WallTime::from_unix_millis(1_750_000_000_000),
+            duration: TimeSpan::ZERO,
+            video: VideoInfo {
+                codec: VideoCodec::Av1,
+                width: 2560,
+                height: 1440,
+                frame_rate: FrameRate::fps(144),
+                bitrate: Bitrate::from_mbps(100),
+                hdr: false,
+            },
+            audio: Vec::new(),
+            markers: Vec::new(),
+            kinds: Vec::new(),
+            title: None,
+            favourite: false,
+            trim: None,
+            labels: Vec::new(),
+            tags: Vec::new(),
+            source_clip: None,
+            facets: Vec::new(),
+            copies: Vec::new(),
+            brought_back: false,
+            collections: Vec::new(),
+            rounds: Vec::new(),
+            matches: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_finished_recording_or_a_missing_video_leaves_nothing_to_recover() {
+        let (paths, root) = temp_paths("state");
+        let video = paths.clips_dir().join("gone.mp4");
+        save(&paths, &RecordingState { video_path: video, sidecar: sidecar() }).unwrap();
+        assert!(recover(&paths).is_none(), "the video is not there");
+        assert!(!paths.recording_state_file().exists(), "the state goes either way");
+        assert!(recover(&paths).is_none(), "no state");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_recording_cut_by_a_crash_gets_its_sidecar_from_its_own_content() {
+        use bsp_media::{Durability, FragmentWriter, Sample};
+        use bsp_model::clip::AudioTrackKind;
+
+        use crate::clips::timeline::tests::{audio_spec, video_spec};
+
+        let (paths, root) = temp_paths("crash");
+        std::fs::create_dir_all(paths.clips_dir()).unwrap();
+        let video = paths.clips_dir().join("cut.mp4");
+        let specs = [video_spec(60), audio_spec(AudioTrackKind::Game)];
+        let mut writer =
+            FragmentWriter::create(&video, &specs, Durability::ProcessCrash, None).unwrap();
+        // Three 1 s GOPs at 60 fps; the third fragment is still open when the "crash" comes.
+        for frame in 0..180_i64 {
+            let sample = Sample {
+                data: &[0x32, 0x02, 0x10, 0x00],
+                pts: frame * 1_500,
+                duration: 1_500,
+                keyframe: frame % 60 == 0,
+            };
+            writer.push(0, sample).unwrap();
+            if frame % 4 == 0 {
+                let audio = Sample {
+                    data: &[0x21; 50],
+                    pts: frame / 4 * 3_200,
+                    duration: 1_024,
+                    keyframe: true,
+                };
+                writer.push(1, audio).unwrap();
+            }
+        }
+        drop(writer);
+        save(&paths, &RecordingState { video_path: video.clone(), sidecar: sidecar() }).unwrap();
+        let entry = recover(&paths).unwrap().unwrap();
+        assert_eq!(entry.video_path, video);
+        assert_eq!(entry.sidecar.kind, ClipKind::Recording);
+        assert_eq!(entry.sidecar.game, GameId::new("cs2"));
+        assert_eq!(entry.sidecar.duration, TimeSpan::from_secs(2), "the two whole fragments");
+        assert_eq!(entry.sidecar.audio.len(), 1);
+        assert!(video.with_extension("json").exists());
+        assert!(!paths.recording_state_file().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The input track of a recording a crash cut stays beside the recovered video and
+    /// reads up to the last chunk the writer got out.
+    #[test]
+    fn a_recovered_recording_keeps_its_input_track_up_to_the_last_whole_chunk() {
+        use std::io::Write;
+
+        use bsp_input::synthetic;
+        use bsp_media::{Durability, FragmentWriter, Sample};
+
+        use crate::clips::input::tests::{log, logged, read_beside};
+        use crate::clips::timeline::tests::video_spec;
+        use crate::recording::input::InputFile;
+
+        let (paths, root) = temp_paths("crash-input");
+        std::fs::create_dir_all(paths.clips_dir()).unwrap();
+        let video = paths.clips_dir().join("cut.mp4");
+        let (mut log_writer, reader) = log();
+        synthetic::feed(&mut log_writer, 0, 20_000, 9);
+        let mut writer =
+            FragmentWriter::create(&video, &[video_spec(60)], Durability::ProcessCrash, None)
+                .unwrap();
+        // Six 1 s GOPs from 8 s after the log began; the "crash" comes inside the sixth.
+        let first = synthetic::at(8_000);
+        let mut input = InputFile::create(reader.clone(), &video, first).unwrap().unwrap();
+        for frame in 0..330_i64 {
+            let keyframe = frame % 60 == 0;
+            let sample = Sample {
+                data: &[0x32, 0x02, 0x10, 0x00],
+                pts: frame * 1_500,
+                duration: 1_500,
+                keyframe,
+            };
+            writer.push(0, sample).unwrap();
+            if keyframe {
+                input.follow(first + TimeSpan::from_secs(frame / 60)).unwrap();
+            }
+        }
+        drop((writer, input));
+        // The crash came while a chunk was on its way out: half of one follows the whole ones.
+        let track_path = bsp_store::library::input::input_path(&video);
+        let whole_chunks = std::fs::metadata(&track_path).unwrap().len();
+        let mut file = std::fs::OpenOptions::new().append(true).open(&track_path).unwrap();
+        file.write_all(&[0x10, 0x27, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        drop(file);
+        save(&paths, &RecordingState { video_path: video.clone(), sidecar: sidecar() }).unwrap();
+
+        let entry = recover(&paths).unwrap().unwrap();
+        assert_eq!(entry.video_path, video);
+        assert_eq!(std::fs::metadata(&track_path).unwrap().len(), whole_chunks + 14);
+        let (_, track) = read_beside(&entry.video_path);
+        // The last keyframe came at 13 s of the log; the input up to 2 s before it is settled.
+        let zero = synthetic::at(3_000);
+        let settled = logged(&reader, zero, zero, synthetic::at(11_000));
+        assert!(settled.mouse.len() > 6_000, "the feed moved");
+        assert_eq!((&track.mouse, &track.keys), (&settled.mouse, &settled.keys));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_video_is_reported_and_the_state_cleared() {
+        let (paths, root) = temp_paths("probe");
+        std::fs::create_dir_all(paths.clips_dir()).unwrap();
+        let video = paths.clips_dir().join("cut.mp4");
+        std::fs::write(&video, b"not an mp4").unwrap();
+        save(&paths, &RecordingState { video_path: video, sidecar: sidecar() }).unwrap();
+        assert!(recover(&paths).is_some_and(|r| r.is_err()));
+        assert!(!paths.recording_state_file().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

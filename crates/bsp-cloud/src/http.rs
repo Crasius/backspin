@@ -1,0 +1,253 @@
+//! The one HTTP client setup every target and add-on of the workspace shares (rule `desktop`,
+//! Network): how a `ureq` agent is configured, and how a failure before any
+//! answer reads in our own words.
+//!
+//! # What an agent may do
+//! - It follows no redirect and uses no proxy, not even one from the environment: a request
+//!   reaches the host it was built for or nobody. A redirect is an answer like any other.
+//! - `https` only, unless the caller dials a loopback test server; certificates are checked by
+//!   Windows (`rustls-platform-verifier`), with ring as the crypto provider.
+//! - A status is never an error of the client: the answer comes back whole, and the caller
+//!   sorts it.
+//!
+//! # Timeouts (our own)
+//! Resolving a name [`RESOLVE`], connecting with the TLS handshake [`CONNECT`], sending the
+//! request's head [`SEND_HEAD`], the wait for the answer's head [`ANSWER`], and every single
+//! socket read and write [`PER_IO`]. No bound on a whole body: a part sent at 1 Mbit/s takes
+//! over two minutes, and a paced body waits in its reader, not in a socket. [`PER_IO`] is the
+//! stall guard of a body: a part whose bytes stop moving fails within it, whatever its size,
+//! and a part whose answer never comes fails after [`ANSWER`]. [`Timeouts::PRODUCT`] holds
+//! them; a test dials a loopback responder with shorter ones ([`agent_bounded`]).
+//!
+//! # Kept connections
+//! An agent keeps [`KEPT`] connections a host open for [`KEPT_FOR`] after their last request.
+//! A stream reads on several at once, and a seek after a pause must not wait for a handshake.
+//!
+//! # IPv4 first
+//! `ureq` tries a host's addresses one after another, not side by side (no Happy Eyeballs), and an
+//! address that does not answer keeps the next one waiting for its share of [`CONNECT`]. So an
+//! address family whose route hangs costs every new connection that budget, though the other family
+//! would answer at once \[measured: on a network whose IPv6 route hung, each new connection waited
+//! 10.0 to 10.1 s while IPv4 answered in milliseconds; an open took 80 s, 1.1 s with IPv4 first\].
+//! Every agent's resolver ([`Ipv4First`]) therefore puts a host's IPv4 addresses first, in the
+//! system's order; IPv6 is still tried after them, so a network without IPv4 connects as before.
+//!
+//! # No secret in an error
+//! `ureq`'s own error texts can hold the request's URL, which may carry a signature or a
+//! session. So [`transport_error`] builds the text from the error's kind alone.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::{Agent, Body};
+
+use crate::pace::is_stopped;
+use crate::target::{Problem, TargetError};
+
+/// Resolving a name (module doc, Timeouts).
+pub const RESOLVE: Duration = Duration::from_secs(10);
+/// Connecting with the TLS handshake.
+pub const CONNECT: Duration = Duration::from_secs(15);
+/// Sending the request's head.
+pub const SEND_HEAD: Duration = Duration::from_secs(30);
+/// The wait for the answer's head.
+pub const ANSWER: Duration = Duration::from_secs(120);
+/// Every single socket read and write.
+pub const PER_IO: Duration = Duration::from_secs(30);
+/// Connections an agent keeps open between requests (our own): a stream's fetch lanes
+/// (`crate::source::LANES`) each keep theirs, so a seek opens none. `ureq` keeps three a host
+/// unless told \[docs: `ConfigBuilder::max_idle_connections_per_host`\].
+pub const KEPT: usize = 16;
+/// How long a connection without a request is kept (our own): a clip paused for a minute
+/// seeks on without a new handshake.
+pub const KEPT_FOR: Duration = Duration::from_secs(90);
+/// Bytes of a text or error answer that are read at most (our own; a page of 1000 parts is
+/// below 300 KiB).
+pub const MAX_TEXT: u64 = 4 << 20;
+
+/// The bounds of an agent's calls (module doc, Timeouts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    pub resolve: Duration,
+    pub connect: Duration,
+    pub send_head: Duration,
+    pub answer: Duration,
+    pub per_io: Duration,
+}
+
+impl Timeouts {
+    /// The product's bounds: [`RESOLVE`], [`CONNECT`], [`SEND_HEAD`], [`ANSWER`], [`PER_IO`].
+    pub const PRODUCT: Self = Self {
+        resolve: RESOLVE,
+        connect: CONNECT,
+        send_head: SEND_HEAD,
+        answer: ANSWER,
+        per_io: PER_IO,
+    };
+}
+
+/// An agent as the module doc says, `https` only unless `https_only` is false, on the
+/// [`Ipv4First`] resolver, with the product's [`Timeouts`].
+pub fn agent(https_only: bool) -> Agent {
+    agent_bounded(https_only, Timeouts::PRODUCT)
+}
+
+/// [`agent`] with the bounds `timeouts`.
+pub fn agent_bounded(https_only: bool, timeouts: Timeouts) -> Agent {
+    Agent::with_parts(
+        config(https_only, timeouts),
+        DefaultConnector::default(),
+        Ipv4First(DefaultResolver::default()),
+    )
+}
+
+/// The system's resolver, a host's IPv4 addresses first (module doc, IPv4 first).
+#[derive(Debug, Default)]
+pub struct Ipv4First<R = DefaultResolver>(R);
+
+impl<R: Resolver> Resolver for Ipv4First<R> {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let mut addresses = self.0.resolve(uri, config, timeout)?;
+        // A stable sort: each family keeps the system's order.
+        addresses.sort_by_key(SocketAddr::is_ipv6);
+        Ok(addresses)
+    }
+}
+
+/// The configuration of [`agent_bounded`].
+pub fn config(https_only: bool, timeouts: Timeouts) -> Config {
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .https_only(https_only)
+        .proxy(None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .user_agent("Backspin")
+        .tls_config(tls)
+        .timeout_resolve(Some(timeouts.resolve))
+        .timeout_connect(Some(timeouts.connect))
+        .timeout_send_request(Some(timeouts.send_head))
+        .timeout_recv_response(Some(timeouts.answer))
+        .timeout_per_read(Some(timeouts.per_io))
+        .timeout_per_write(Some(timeouts.per_io))
+        .max_idle_connections(KEPT)
+        .max_idle_connections_per_host(KEPT)
+        .max_idle_age(KEPT_FOR)
+        .build()
+}
+
+/// The body as text, at most [`MAX_TEXT`] bytes; `None` when it broke off.
+pub fn read_text(body: &mut Body) -> Option<String> {
+    body.with_config().limit(MAX_TEXT).lossy_utf8(true).read_to_string().ok()
+}
+
+/// A failure before any answer, in our own words (module doc, No secret in an error). `what`
+/// names the call ("Sending a part").
+pub fn transport_error(what: &str, error: &ureq::Error) -> TargetError {
+    match error {
+        ureq::Error::Io(error) => io_error(what, error),
+        ureq::Error::Timeout(phase) => unreachable_error(what, &format!("timed out ({phase})")),
+        ureq::Error::HostNotFound => {
+            unreachable_error(what, "the endpoint's name does not resolve")
+        }
+        ureq::Error::ConnectionFailed => unreachable_error(what, "no connection to the endpoint"),
+        ureq::Error::Rustls(error) => unreachable_error(what, &format!("TLS failed: {error}")),
+        ureq::Error::Tls(reason) => unreachable_error(what, &format!("TLS failed: {reason}")),
+        ureq::Error::Protocol(_) | ureq::Error::BodyStalled => {
+            unreachable_error(what, "the answer was not HTTP")
+        }
+        ureq::Error::RequireHttpsOnly(_) | ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
+            TargetError::new(Problem::BadSetup, format!("{what}: the endpoint cannot be called"))
+        }
+        _ => unreachable_error(what, "the request failed"),
+    }
+}
+
+/// A failed read or write of a body: a stop the transfer was told, or a broken line.
+pub fn io_error(what: &str, error: &std::io::Error) -> TargetError {
+    if is_stopped(error) {
+        return TargetError::new(Problem::Stopped, format!("{what}: stopped"));
+    }
+    unreachable_error(what, &error.kind().to_string())
+}
+
+fn unreachable_error(what: &str, why: &str) -> TargetError {
+    TargetError::new(Problem::Unreachable, format!("{what}: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers with fixed addresses, IPv6 and IPv4 mixed, as a dual-stack host's lookup can.
+    #[derive(Debug)]
+    struct Fixed(Vec<SocketAddr>);
+
+    impl Resolver for Fixed {
+        fn resolve(
+            &self,
+            _uri: &Uri,
+            _config: &Config,
+            _timeout: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut addresses = self.empty();
+            for address in &self.0 {
+                addresses.push(*address);
+            }
+            Ok(addresses)
+        }
+    }
+
+    fn addr(text: &str) -> SocketAddr {
+        text.parse().unwrap()
+    }
+
+    /// What [`Ipv4First`] makes of the system's answer `system`.
+    fn first_v4(system: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        let uri: Uri = "https://example.invalid/".parse().unwrap();
+        let config = config(true, Timeouts::PRODUCT);
+        let answer = Ipv4First(Fixed(system)).resolve(&uri, &config, NextTimeout::default());
+        answer.unwrap().to_vec()
+    }
+
+    #[test]
+    fn ipv4_addresses_come_first_and_each_family_keeps_the_systems_order() {
+        let system = vec![
+            addr("[2001:db8::1]:443"),
+            addr("192.0.2.1:443"),
+            addr("[2001:db8::2]:443"),
+            addr("192.0.2.2:443"),
+        ];
+        assert_eq!(
+            first_v4(system),
+            [
+                addr("192.0.2.1:443"),
+                addr("192.0.2.2:443"),
+                addr("[2001:db8::1]:443"),
+                addr("[2001:db8::2]:443"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_host_of_one_family_resolves_as_the_system_answered() {
+        let only_v6 = vec![addr("[2001:db8::2]:443"), addr("[2001:db8::1]:443")];
+        assert_eq!(first_v4(only_v6.clone()), only_v6);
+    }
+}

@@ -1,0 +1,46 @@
+//! The add-on kit: what an add-on's program links to speak the contract of `bsp-addon` and to
+//! behave like a part of Backspin. The base links none of it: neither `Backspin.exe` nor `Backspin
+//! Recorder.exe` depends on this crate (repo-lint RL019).
+//!
+//! - [`program`]: the process frame: one program per add-on and session, its log, its control
+//!   pipe and the answer to the app's `Hello`.
+//! - [`recorder`]: the recorder's word on games, which binds every add-on that connects past
+//!   this machine (the contract's clause While a game runs).
+//! - [`threads`]: the placement of the add-on's work threads: below normal priority, background
+//!   I/O, and the recorder's processors while a game runs (PL-07).
+//! - [`stream`]: the stream server: a clip's bytes in blocks on data pipes for the app's player.
+//! - [`view`]: the view runner: an egui context without a window, dressed as the app's, frame
+//!   in through the shared section, paint list out.
+//! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
+//!   clip's lock, and how it finds the clips the app names.
+//! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
+//!   pipe.
+//! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
+//!   the test steps in the process tests, with the round barrier their negative checks wait on.
+//!
+//! **Threads an add-on gets from the kit:** the control pipe's (`bsp-ipc`, one per client and a
+//! dispatch thread), the recorder pipe's reader, per open stream one per data pipe, per open
+//! view one. None exists before it is needed; an idle add-on with no view and no stream has the
+//! pipe threads only.
+//!
+//! **No key** passes through the kit's own code: a key field is the add-on's view's text field,
+//! and the add-on writes the key to Windows' Credential Manager. Nothing here logs input.
+
+mod platform;
+
+pub mod library;
+pub mod menu;
+pub mod pacing;
+pub mod program;
+pub mod recorder;
+pub mod stream;
+pub mod view;
+
+/// The placement of an add-on's work threads (PL-07): [`NetworkThreads`](threads::NetworkThreads)
+/// for a thread that talks to the remote side, [`lower_thread_priority`](threads::lower_thread_priority)
+/// and [`begin_background_mode`](threads::begin_background_mode) for any work thread. A view's
+/// thread keeps normal priority (`view`).
+pub mod threads {
+    pub use crate::platform::cpu::NetworkThreads;
+    pub use crate::platform::{begin_background_mode, lower_thread_priority};
+}

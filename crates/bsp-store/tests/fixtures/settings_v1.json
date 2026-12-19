@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "recording": {
+    "codec": "av1",
+    "frame_rate": 240,
+    "resolution": { "height": 1440 },
+    "rate_control": { "quality": 19 },
+    "replay_buffer": 1800000000,
+    "buffer_with_game": false,
+    "clip_length": 600000000,
+    "short_clip_length": 150000000,
+    "hdr": true,
+    "capture": "monitor",
+    "cursor": true
+  },
+  "audio": {
+    "game": true,
+    "system": false,
+    "microphone": true,
+    "microphone_device": "{0.0.1.00000000}.{mic}",
+    "bitrate": 256000
+  },
+  "hotkeys": {
+    "bindings": {
+      "save_clip": { "modifiers": 5, "input": { "key": 119 } },
+      "bookmark": null
+    }
+  },
+  "storage": {
+    "clips_folder": "D:\\Clips",
+    "auto_clip_budget": 53687091200,
+    "recording_budget": 107374182400,
+    "max_age_days": 30
+  },
+  "auto_clips": {
+    "enabled": true,
+    "rules": {
+      "death": { "enabled": true, "pre_roll": 100000000, "post_roll": 30000000 }
+    },
+    "merge_window": 50000000,
+    "cooldown": 0,
+    "daily_budget": 10737418240,
+    "disabled_games": ["valorant"]
+  },
+  "integrations": { "cs2_gsi": true, "gsi_port": 52318 },
+  "general": {
+    "start_with_windows": true,
+    "clip_sound": false,
+    "gpu_luid": 4294967296,
+    "theme": "light"
+  },
+  "owner_games": [
+    { "id": "mygame", "name": "My Game", "executables": ["MyGame.exe"], "integration": "none" }
+  ]
+}

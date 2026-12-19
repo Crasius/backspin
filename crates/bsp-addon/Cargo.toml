@@ -1,0 +1,17 @@
+[package]
+name = "bsp-addon"
+description = "The add-on contract as plain data: the manifest, the messages of the control pipe, a stream's block request and answer, a view's frame-in record and its paint list. No workspace dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

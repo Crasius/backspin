@@ -1,0 +1,54 @@
+# Report every failure and list slow tests at the end. The one-second mark
+# is a diagnostic. Each test keeps its own hang guard.
+[profile.default]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "immediate-final"
+slow-timeout = "1s"
+
+# These tests take the one Windows mutex of the credential store in every call.
+# Run them one after another, so no test queues behind the hundreds of writes of
+# the store's race test: beside it, the add-on process tests took 1.2 to 2.0 s
+# and 0.1 to 0.2 s alone. The whole run is 1.4 s longer for it
+# (14.0 s against 12.6 s). Each race still runs its own threads, and
+# `the_turn_at_the_store_is_one_for_all_processes` holds the mutex in a second
+# process, so the group takes no proof away.
+[test-groups.credential-store]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = '''
+(package(=bsp-cloud) & (test(/^platform::credentials::tests::/) | test(/^target::share::login::tests::/)))
+| (package(=addon-cloud-s3) & (binary(=process) | binary(=e2e)))
+| (package(=addon-share) & binary(=shipped))
+'''
+test-group = "credential-store"
+
+# Give the real store and file races an early start so other tests can run
+# during the disk operations. The setup test runs the actual installer.
+[[profile.default.overrides]]
+filter = 'test(/(^|::)os_bound::/) | (package(=bsp-setup) & binary(=headless))'
+priority = 100
+
+# Each app walkthrough starts its own recorder stand-in and background workers.
+# Leave room for them and let other packages fill the remaining slots.
+[test-groups.walkthroughs]
+max-threads = 10
+
+[[profile.default.overrides]]
+filter = 'package(=bsp-app) & test(/^app::walkthrough::/)'
+test-group = "walkthroughs"
+
+# Account for the scoped workers of the independent UI matrices.
+[[profile.default.overrides]]
+filter = 'package(=ui-settings) & test(=tests::audit::every_section_fits_with_defaults_and_long_values)'
+threads-required = 5
+
+[[profile.default.overrides]]
+filter = 'package(=bsp-app) & test(=app::walkthrough::encoder_walkthrough::the_graphics_card_row_names_the_native_sdk_or_why_there_is_none)'
+threads-required = 3
+
+[[profile.default.overrides]]
+filter = 'package(=ui-editor) & test(=overlay::the_overlays_states_fit_every_window)'
+threads-required = 4

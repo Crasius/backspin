@@ -1,0 +1,23 @@
+# gitleaks: the default rules, and one allowlist for the placeholder GSI token of the tests.
+#
+# The Game State Integration fixtures and tests of CS2 and Dota 2 carry the made-up auth token
+# 0123456789abcdef0123456789abcdef, which the rule generic-api-key takes for a secret
+# (docs/release.md, Secret scan). The allowlist names only that rule and that exact
+# value, so every other rule still checks those files and that rule still checks every other value.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The placeholder GSI auth token of the test fixtures"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef0123456789abcdef$''']
+
+# .agents/toolkit.lock.yaml maps file paths to git blob hashes. A path such as ci/secret-scan.sh makes the
+# generic-api-key rule match the hash next to it. The file is generated and holds no secret.
+[[allowlists]]
+description = "Generated toolkit lock: git blob hashes only"
+paths = [
+    '''^\.agents/toolkit\.lock\.yaml$''',
+]

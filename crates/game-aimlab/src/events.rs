@@ -1,0 +1,23 @@
+//! The event kind Aim Lab declares: a highscore, which the stats-files machinery
+//! finds among the replay files the game writes (module `replay`; `bsp_integration::StatsDef`), with
+//! its words, its mark, its shipped clip values and its weight (`bsp_model::event`, module
+//! `def`).
+
+use bsp_model::event::{ClipDefault, EventDef, Mark, Role, Words};
+
+/// A finished run that beat the best earlier run of its series. Its event carries the
+/// run's length as its lead, so its clip shows the whole run: the seconds before count
+/// from the run's start (5 s for the countdown), the 6 s after hold the results.
+pub static HIGHSCORE: EventDef = EventDef {
+    id: "highscore",
+    words: Words { one: "Highscore", many: "Highscores", title: "highscore", hint: None },
+    value: None,
+    mark: Mark::Trophy,
+    clip: ClipDefault::new(true, 5, 6),
+    role: Role::Moment,
+    counts_as: None,
+    weight: 4,
+};
+
+/// Aim Lab's one kind.
+pub const EVENTS: &[&EventDef] = &[&HIGHSCORE];

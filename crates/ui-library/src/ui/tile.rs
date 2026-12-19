@@ -1,0 +1,507 @@
+//! One clip tile on the wall: the picture alone at rest, no words under it. A day's hero carries
+//! its title and "Best of the day" on the bottom gradient. Under the pointer a tile gets the white
+//! 2 px ring, the gradient with its title and length, and the star and More plates at its top
+//! right; after a rest the hover overlay grows from it (`super::hover::overlay`). A pointer on a
+//! plate or on the check aims at that button, so no rest counts there and no overlay covers it. The
+//! tile whose menu is open and the one the details panel shows carry the ring too.
+//!
+//! The tile is one focus stop. A click or Enter plays it; while the details panel is open a click
+//! shows it there instead (a double click plays). I opens the details, F2 renames, T adds a tag,
+//! F stars, Ctrl+C copies the file, X opens the menu with Export's presets (1 to 9 then pick
+//! one), Delete asks to delete, and Shift+F10 or the Menu key opens
+//! its menu below the More plate, as a click on that plate does; a secondary click opens the
+//! same menu at the pointer.
+//!
+//! Selection (`crate::logic::selection`): Ctrl+click toggles the clip, Shift+click selects the
+//! range from the anchor, Ctrl+Shift+click adds that range, and the check at the picture's top left
+//! toggles it for a mouse alone. The check shows on every tile while any is selected, and on the
+//! lit tile while Ctrl is held; a plain hover shows none. While anything is selected a plain click
+//! toggles instead of playing; Enter still plays. Space toggles with the keyboard and Shift+arrows
+//! extend the range. A selected tile shows the white check and the white ring, and carries the
+//! selected state for a screen reader.
+//!
+//! A clip not only on this PC carries its place's mark, and a clip whose upload lives its
+//! upload's pill with "Try again" after a failure (`super::card`); one that needs its
+//! add-on opens Settings, Add-ons on a click or Enter instead of the viewer, and shows no
+//! preview, as does any clip whose video is not here.
+//!
+//! A clip that cannot play opens nothing: the Open folder button on its veil is its one stop,
+//! and the tile's keys work while that button has the keyboard. A tile whose write runs is drawn
+//! at [`tokens::PENDING_OPACITY`]. The tile's rect is the layout's and never changes with its
+//! state (UL-19).
+//!
+//! On a clip of a selection of two or more, the keys, the star plate and the menu act on every
+//! selected clip, and a key rests where its menu entry rests (`super::menu`); the star shows
+//! whether every selected clip is a favourite.
+
+use std::path::Path;
+
+use bsp_model::clip::ClipKind;
+use bsp_model::ids::ClipId;
+use bsp_model::settings::ExportPreset;
+use bsp_store::library::ClipEntry;
+use egui::accesskit::Role;
+use egui::{Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, WidgetInfo};
+use ui_theme::keys;
+use ui_theme::theme::tokens::{self, TypeRole};
+use ui_theme::theme::{self, icons};
+use ui_widgets::feedback::skeleton::Loading;
+
+use super::card::{self, Copies, Mark};
+use super::menu;
+use super::picture;
+use crate::logic::derived::ClipTexts;
+use crate::sources::Unplayable;
+use crate::thumbs::Thumb;
+
+/// The hero's words on its gradient (`padding: 30px 14px 12px`, 16/600 and 13 px), and the hovered
+/// tile's (`padding: 28px 12px 10px`, 14/600 and 12 px).
+const HERO_WORDS: Words = Words { top: 30.0, side: 14.0, bottom: 12.0, title: 16.0, note: 13.0 };
+const HOVER_WORDS: Words = Words { top: 28.0, side: 12.0, bottom: 10.0, title: 14.0, note: 12.0 };
+/// The hero's note.
+pub const BEST: &str = "Best of the day";
+/// Between the title and the note when both share a line (our own number, the flex gap's room).
+const WORDS_GAP: f32 = tokens::SPACE_S;
+
+/// The padding and type of words on a picture's bottom gradient.
+#[derive(Clone, Copy)]
+struct Words {
+    top: f32,
+    side: f32,
+    bottom: f32,
+    title: f32,
+    note: f32,
+}
+
+/// What one tile shows.
+#[expect(clippy::struct_excessive_bools, reason = "one flag per state the tile draws")]
+pub(super) struct Tile<'a> {
+    pub entry: &'a ClipEntry,
+    pub texts: &'a ClipTexts,
+    pub rect: Rect,
+    pub is_hero: bool,
+    pub thumb: Thumb,
+    pub loading: Loading,
+    pub is_pending: bool,
+    /// The clip the user opened last: the accent ring.
+    pub is_opened: bool,
+    /// The details panel shows this clip: the white ring.
+    pub is_shown: bool,
+    /// The details panel is open: a click shows the clip there.
+    pub has_panel: bool,
+    /// The hover overlay stands over this tile: the tile itself stays at rest under it.
+    pub has_overlay: bool,
+    pub chosen: Chosen,
+    /// Where the clip is (`super::card`).
+    pub mark: &'a Mark,
+    pub copies: Option<&'a dyn Copies>,
+    /// The selection of two clips or more this clip is in, which its menu, keys and star act on
+    /// (`menu::Facts::many`).
+    pub many: Option<menu::Many>,
+    /// The selected clips whose entries for the selection join this tile's menu
+    /// (`menu::Facts::joined`).
+    pub joined: &'a [ClipId],
+    /// The export presets the menu's Export offers and what Re-encode's templates make
+    /// (`menu::Export`).
+    pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
+}
+
+/// The tile in the page's multi-selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Chosen {
+    /// Nothing is selected.
+    Idle,
+    /// Other clips are selected: the tile shows its check and a click toggles it.
+    Selecting,
+    Selected,
+}
+
+/// What the user asked of a tile this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ask {
+    /// Play it in the viewer.
+    Open,
+    /// Show it in the details panel (a click while the panel is open).
+    Show,
+    /// Open the details panel on it (I, Edit details).
+    Details,
+    /// The details panel with its name field focused (F2, Rename).
+    Rename,
+    /// The details panel with its tag field focused (T, Add tag).
+    AddTag,
+    /// The quick add of collections for the clip, or the selection it is in (C).
+    AddToCollection,
+    Trim,
+    /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
+    Split,
+    OpenFolder,
+    Favourite(bool),
+    Reveal,
+    CopyFile,
+    /// The preset at this place of the presets: the clip, or the selection it is in, is exported
+    /// (`super::menu`, Export).
+    Export(usize),
+    /// "Edit presets…" under Export's presets: Settings, Export.
+    EditPresets,
+    /// The template at this place of `Template::ALL`: the clip, or the selection it is in, is
+    /// re-encoded in place (`super::menu`, Re-encode).
+    Recode(usize),
+    Delete,
+    /// Add the clip to the selection or drop it.
+    Toggle,
+    /// Select the range from the anchor to this clip, instead of the selection or added to it.
+    Range {
+        is_added: bool,
+    },
+    /// Shift+arrow: extend the range to the tile in that direction.
+    Extend(Step),
+    /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
+    Addon(usize),
+    /// A click on a clip that needs its add-on: the way to the add-ons.
+    Blocked,
+    /// "Try again" on a failed upload: the add-on that failed it uploads it again.
+    Retry,
+}
+
+/// A direction on the wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[expect(clippy::struct_excessive_bools, reason = "one flag per thing the frame tells the grid")]
+pub(super) struct Out {
+    /// The pointer is on a tile that can play: a rest counts.
+    pub is_hovered: bool,
+    /// The tile's menu is open: no overlay covers the tile meanwhile.
+    pub is_menu_open: bool,
+    /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
+    /// their entries.
+    pub wants_offers: bool,
+    /// A drag of the tile started: its clips go onto the page's drag (`super::collections`).
+    pub is_dragged: bool,
+    pub ask: Option<Ask>,
+}
+
+pub(crate) fn tile_id(clip: ClipId) -> Id {
+    Id::unique(("library tile", clip))
+}
+
+pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
+    ui_widgets::within(ui, tile.rect, |ui| {
+        if tile.is_pending {
+            ui.multiply_opacity(tokens::PENDING_OPACITY);
+        }
+        let id = tile_id(tile.entry.id);
+        let is_selected = tile.chosen == Chosen::Selected;
+        // Space toggles the selection; taken before the tile's click reads it as a press.
+        let spaced = ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Space));
+        // A clip only on a copy has no video here to fail: its mark tells where it is.
+        let broken = match tile.thumb {
+            Thumb::Failed(reason) if tile.mark.is_here => Some(reason),
+            Thumb::Failed(_) | Thumb::Ready { .. } | Thumb::Loading => None,
+        };
+        // A tile that cannot play takes clicks for its menu, but no focus: its button does.
+        // A tile that can play drags its clip (or the selection) onto the collections rail.
+        let sense = if broken.is_some() { Sense::CLICK } else { Sense::click_and_drag() };
+        let response = ui.interact(tile.rect, id, sense);
+        response.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, broken.is_none(), spoken(tile, broken))
+        });
+        ui.ctx().accesskit_node_builder(id, |node| node.set_selected(is_selected));
+        let frame = tile.rect;
+        picture::paint(ui, frame, tile.thumb, tile.loading);
+        let folder_button =
+            broken.map(|reason| picture::veil(ui, frame, reason, folder(tile.entry)));
+        let is_pointed = ui.rect_contains_pointer(frame) && !tile.has_overlay;
+        let has_keyboard =
+            response.has_focus() || folder_button.as_ref().is_some_and(Response::has_focus);
+        let is_menu_open = menu::is_open(ui, &response);
+        let is_lit = (is_pointed || has_keyboard) && broken.is_none();
+        if tile.is_hero && broken.is_none() {
+            words(ui, frame, HERO_WORDS, (&tile.texts.title, BEST));
+        } else if is_lit {
+            let length = tile.entry.sidecar.duration.to_string();
+            words(ui, frame, HOVER_WORDS, (&tile.texts.title, &length));
+        }
+        rings(ui, tile, (is_lit || is_menu_open || tile.is_shown || is_selected, frame));
+        let mut ask = None;
+        if is_lit && !tile.has_overlay {
+            ask = plates(ui, tile, &response);
+        }
+        let is_selecting = ui.input(|input| input.modifiers.command);
+        let has_check = (is_lit && is_selecting) || tile.chosen != Chosen::Idle;
+        let checked = has_check
+            && picture::check(ui, (id, frame), (is_selected, &tile.texts.title)).clicked();
+        let retried = card::paint(ui, (tile.entry.id, frame), tile.mark, has_check);
+        if folder_button.as_ref().is_some_and(Response::clicked) {
+            ask = Some(Ask::OpenFolder);
+        }
+        if checked || spaced {
+            ask = Some(Ask::Toggle);
+        }
+        if retried {
+            ask = Some(Ask::Retry);
+        }
+        let keyed = keys(ui, tile, &response, has_keyboard);
+        let chosen = menu::show(ui, &response, &facts(tile));
+        if ask.is_none() {
+            ask = click(ui, (tile.chosen, tile.has_panel), &response, broken.is_some());
+        }
+        if ask == Some(Ask::Open) && tile.mark.blocked.is_some() {
+            ask = Some(Ask::Blocked);
+        }
+        let is_open_now = menu::is_open(ui, &response);
+        let wants_offers = is_open_now && !is_menu_open && tile.copies.is_some();
+        let is_menu_open = is_menu_open || is_open_now;
+        let is_dragged = response.drag_started();
+        if let Some(reason) = broken {
+            tooltip(response, tile, reason);
+        } else if let Some(why) = &tile.mark.blocked {
+            response.on_hover_text(why.as_str());
+        }
+        // A pointer on a plate or on the check aims at that button, not at the clip: no rest
+        // counts there, so no preview covers the button it is about to click.
+        let on_button = is_lit && on_buttons(ui, frame, !tile.has_overlay, has_check);
+        Out {
+            // A clip only on a copy rests like one here: its preview streams (`grid`,
+            // `rests_long`). One whose copy cannot be reached has nothing to play.
+            is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
+            is_menu_open,
+            wants_offers,
+            is_dragged,
+            ask: ask.or(chosen).or(keyed),
+        }
+    })
+}
+
+/// The rings around the tile: the accent one of the clip opened last, the white one while it
+/// is lit, its menu is open, the panel shows it or it is selected.
+fn rings(ui: &Ui, tile: &Tile<'_>, (is_ringed, frame): (bool, Rect)) {
+    if is_ringed {
+        picture::ring(ui, frame, theme::DARK.text_primary);
+    } else if tile.is_opened {
+        picture::ring(ui, frame, theme::palette(ui.ctx()).accent);
+    }
+}
+
+/// The title and its note on the bottom gradient of `frame` in `look`: the title at the left,
+/// the note at the right, on one baseline row.
+fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
+    let title_font = TypeRole::Lead.font_at(look.title);
+    let note_font = TypeRole::Body.font_at(look.note);
+    let height = look.top + ui_theme::text::rows_height(ui.ctx(), &title_font, 1) + look.bottom;
+    picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
+    let dark = theme::DARK;
+    let bottom = frame.bottom() - look.bottom;
+    let room = frame.width() - 2.0 * look.side;
+    let note_width =
+        ui_theme::text::line(ui, note, note_font.clone(), dark.text_strong, room).size().x;
+    let note_left = frame.right() - look.side - note_width;
+    picture::words(ui, (note_left, bottom), note, (note_font, dark.text_strong), note_width);
+    let title_room = (note_left - WORDS_GAP - frame.left() - look.side).max(0.0);
+    picture::words(
+        ui,
+        (frame.left() + look.side, bottom),
+        title,
+        (title_font, dark.text_primary),
+        title_room,
+    );
+}
+
+/// The star and More plates of a lit tile; what a click on one asks.
+fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
+    let [star_rect, more_rect] = picture::plates(tile.rect);
+    let is_favourite = is_starred(tile);
+    let star_name =
+        if is_favourite { "Remove from favourites (F)" } else { "Add to favourites (F)" };
+    let star = picture::plate(
+        ui,
+        response.id.with("star"),
+        star_rect,
+        (icons::STAR, is_favourite),
+        star_name,
+    );
+    let more_name = format!("More for {} (Shift+F10)", tile.texts.title);
+    let more = picture::plate(
+        ui,
+        response.id.with("more"),
+        more_rect,
+        (icons::DOTS_THREE, false),
+        &more_name,
+    );
+    if more.clicked() {
+        menu::toggle_below(ui, response, more_rect);
+    }
+    let star = star.on_hover_text(star_name);
+    let ask = Ask::Favourite(!is_favourite);
+    (star.clicked() && menu::allows(&facts(tile), ask)).then_some(ask)
+}
+
+/// Whether the tile's star is lit: its clip is a favourite, or every clip of the selection it is
+/// in is (module doc).
+fn is_starred(tile: &Tile<'_>) -> bool {
+    tile.many.map_or(tile.entry.sidecar.favourite, |many| many.is_all_starred)
+}
+
+/// Whether the pointer is on the plates (with the gap between them) of `frame`, while
+/// `has_plates`, or on its check, while `has_check`.
+fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
+    let [star, more] = picture::plates(frame);
+    (has_plates && ui.rect_contains_pointer(star.union(more)))
+        || (has_check && ui.rect_contains_pointer(picture::check_rect(frame)))
+}
+
+/// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
+/// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
+/// at the pointer (`response` is the overlay's).
+pub(super) fn on_overlay(
+    ui: &Ui,
+    response: &Response,
+    facts: &menu::Facts<'_>,
+    (chosen, has_panel): (Chosen, bool),
+) -> Option<Ask> {
+    let mut owner = response.clone();
+    owner.id = tile_id(facts.clip);
+    let chosen_item = menu::show(ui, &owner, facts);
+    click(ui, (chosen, has_panel), response, false).or(chosen_item)
+}
+
+/// What the menu of `tile` depends on.
+fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
+    menu::Facts {
+        clip: tile.entry.id,
+        is_favourite: tile.entry.sidecar.favourite,
+        is_pending: tile.is_pending,
+        is_here: tile.mark.is_here,
+        is_blocked: tile.mark.blocked.is_some(),
+        is_recording: tile.entry.sidecar.kind == ClipKind::Recording,
+        is_selected: tile.chosen == Chosen::Selected,
+        many: tile.many,
+        copies: tile.copies,
+        joined: tile.joined,
+        export: card::answer::export_of(tile.offered, tile.entry, tile.many),
+    }
+}
+
+/// What a click on the tile asks (module doc): a pointer click with Ctrl or Shift, or any while
+/// a selection exists, selects; with the panel open a plain click shows the clip there and a
+/// double click plays it; else a plain click and Enter play a clip that can play.
+fn click(
+    ui: &Ui,
+    (chosen, has_panel): (Chosen, bool),
+    response: &Response,
+    is_broken: bool,
+) -> Option<Ask> {
+    let by_pointer = response.clicked_by(PointerButton::Primary);
+    if by_pointer {
+        let modifiers = ui.input(|input| input.modifiers);
+        if modifiers.shift {
+            return Some(Ask::Range { is_added: modifiers.command });
+        }
+        if modifiers.command || chosen != Chosen::Idle {
+            return Some(Ask::Toggle);
+        }
+        if has_panel && !is_broken {
+            let is_double = response.double_clicked();
+            return Some(if is_double { Ask::Open } else { Ask::Show });
+        }
+    }
+    (response.clicked() && !is_broken).then_some(Ask::Open)
+}
+
+/// The tile's keys while it has the keyboard (module doc). A key rests where its menu entry
+/// rests ([`menu::allows`]): the writes while one runs, the file keys without the video here,
+/// the keys of one clip on a selection.
+fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Option<Ask> {
+    if !has_keyboard {
+        return None;
+    }
+    let ctx = ui.ctx();
+    let step = ui.input_mut(|input| {
+        [
+            (Key::ArrowLeft, Step::Left),
+            (Key::ArrowRight, Step::Right),
+            (Key::ArrowUp, Step::Up),
+            (Key::ArrowDown, Step::Down),
+        ]
+        .into_iter()
+        .find(|(key, _)| input.consume_key(Modifiers::SHIFT, *key))
+        .map(|(_, step)| step)
+    });
+    if let Some(step) = step {
+        return Some(Ask::Extend(step));
+    }
+    let menu_key = ui.input_mut(|input| {
+        input.consume_key(Modifiers::SHIFT, Key::F10)
+            || input.consume_key(Modifiers::NONE, Key::Menu)
+    });
+    if menu_key {
+        let [_, more] = picture::plates(tile.rect);
+        menu::open_below(ui, response, more);
+        ui_widgets::focus::use_keyboard(ctx);
+        return None;
+    }
+    let facts = facts(tile);
+    if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C)) {
+        return menu::allows(&facts, Ask::CopyFile).then_some(Ask::CopyFile);
+    }
+    // X: the menu with Export's presets open, where Export does not rest.
+    if keys::plain_key(ctx, Key::X) {
+        if menu::allows(&facts, Ask::Export(0)) {
+            let [_, more] = picture::plates(tile.rect);
+            menu::open_export_below(ui, response, more);
+        }
+        return None;
+    }
+    [
+        (Key::F, Ask::Favourite(!is_starred(tile))),
+        (Key::F2, Ask::Rename),
+        (Key::I, Ask::Details),
+        (Key::T, Ask::AddTag),
+        (Key::C, Ask::AddToCollection),
+        (Key::Delete, Ask::Delete),
+    ]
+    .into_iter()
+    .find(|(key, _)| keys::plain_key(ctx, *key))
+    .map(|(_, ask)| ask)
+    .filter(|ask| menu::allows(&facts, *ask))
+}
+
+/// The folder a clip's video lies in.
+fn folder(entry: &ClipEntry) -> &Path {
+    entry.video_path.parent().unwrap_or(&entry.video_path)
+}
+
+/// Why the clip cannot play and where it was looked for. Built only while the tooltip shows.
+fn tooltip(response: Response, tile: &Tile<'_>, reason: Unplayable) {
+    response.on_hover_ui(|ui| {
+        let place = reason.place(folder(tile.entry));
+        ui.label(format!("{}\n{}\n{place}", tile.texts.title, reason.sentence()));
+    });
+}
+
+/// What a screen reader says for the tile: "Headshot, Counter-Strike 2, 0:45, 21:30", then
+/// "best of the day" on a hero, "favourite" when starred, and why it cannot play and where when
+/// it cannot.
+fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
+    let mut said = format!("{}, {}", tile.texts.title, tile.texts.meta);
+    if tile.is_hero {
+        said.push_str(", best of the day");
+    }
+    if tile.entry.sidecar.favourite {
+        said.push_str(", favourite");
+    }
+    said.push_str(&card::spoken(tile.mark));
+    if let Some(reason) = broken {
+        said.push_str(", can't play: ");
+        said.push_str(reason.sentence());
+        said.push(' ');
+        said.push_str(&reason.place(folder(tile.entry)));
+    }
+    said
+}

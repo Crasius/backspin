@@ -1,0 +1,36 @@
+[package]
+name = "ui-theme"
+description = "What every piece of the app's egui code stands on, without a window: the theme (palettes, tokens, style, fonts, icons, motion), text, zoom, surfaces, keys, the pointer rules, the toasts' model, the caption facts and the test probes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# The per-frame accessibility check and the clip audit for the walkthroughs of the crates above,
+# and the probes their tests read. Enabled only from [dev-dependencies] (rule testing, RL015).
+# `wgpu` and `snapshot` render the offscreen shots of `test_support::shots`; a test run
+# without BSP_SHOTS never starts the renderer.
+test-support = ["dep:egui_kittest", "egui_kittest/wgpu", "egui_kittest/snapshot"]
+
+# No `eframe` and no Windows crate: an add-on's view draws with this crate and
+# `ui-widgets` in a process that has no window of egui's.
+[dependencies]
+bsp-model.workspace = true
+egui.workspace = true
+resvg.workspace = true
+egui_kittest = { workspace = true, optional = true }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+# The crate's own tests compile `test_support` by `cfg(test)`, without the feature `test-support`,
+# so they name the renderer features of `test_support::shots` themselves; `cargo test -p ui-theme`
+# alone does not compile without them.
+egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }

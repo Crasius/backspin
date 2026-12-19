@@ -1,0 +1,5 @@
+{
+  "provider": { "name": "Dota 2", "appid": 570, "version": 47, "timestamp": 1794000100 },
+  "player": { "steamid": "76561198000000001", "name": "owner", "activity": "menu" },
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

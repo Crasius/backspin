@@ -1,0 +1,95 @@
+//! A stand-in for an S3 server on loopback that takes uploads and never finishes one
+//! (`process.rs`): it answers a listing of unfinished uploads with none, so the uploader's
+//! sweep ends, and holds every `PUT`: it reads what it is sent and answers nothing, so each
+//! upload stays in flight until the uploader hangs up. It counts the `PUT`s it took and the
+//! held ones whose connection the uploader closed, and a test waits on either count.
+
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Arc;
+
+use crate::support::Tally;
+
+const OWN: &str = "the test's own loopback listener works";
+/// A `ListMultipartUploads` answer without an upload.
+const NO_UPLOADS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+    <ListMultipartUploadsResult><IsTruncated>false</IsTruncated></ListMultipartUploadsResult>";
+
+#[derive(Default)]
+struct Counts {
+    taken: Tally,
+    dropped: Tally,
+}
+
+/// The stand-in (module doc).
+pub struct Holding {
+    pub endpoint: String,
+    counts: Arc<Counts>,
+}
+
+impl Holding {
+    pub fn listen() -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect(OWN);
+        let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().expect(OWN).port());
+        let counts = Arc::new(Counts::default());
+        let shared = Arc::clone(&counts);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let counts = Arc::clone(&shared);
+                std::thread::spawn(move || serve(stream, &counts));
+            }
+        });
+        Self { endpoint, counts }
+    }
+
+    /// `PUT`s that are held now: uploads in flight.
+    pub fn held(&self) -> u32 {
+        self.counts.taken.get() - self.counts.dropped.get()
+    }
+
+    /// `PUT`s taken so far, held or dropped since.
+    pub fn taken(&self) -> &Tally {
+        &self.counts.taken
+    }
+
+    /// Held `PUT`s whose connection the uploader closed.
+    pub fn dropped(&self) -> &Tally {
+        &self.counts.dropped
+    }
+}
+
+/// The head of the next request on `stream`; `None` when the connection ended.
+fn head(stream: &mut TcpStream) -> Option<String> {
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).ok()
+}
+
+fn serve(mut stream: TcpStream, counts: &Counts) {
+    while let Some(head) = head(&mut stream) {
+        let request = head.lines().next().unwrap_or_default();
+        if request.starts_with("PUT ") {
+            counts.taken.add();
+            let mut sink = [0_u8; 4096];
+            // The body, then nothing: until the uploader closes the connection.
+            while matches!(stream.read(&mut sink), Ok(count) if count > 0) {}
+            counts.dropped.add();
+            return;
+        }
+        let listing = request.starts_with("GET ") && request.contains("uploads");
+        let (status, body) = if listing { ("200 OK", NO_UPLOADS) } else { ("404 Not Found", "") };
+        let answer = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        if stream.write_all(answer.as_bytes()).is_err() {
+            return;
+        }
+    }
+}

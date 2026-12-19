@@ -1,0 +1,53 @@
+[package]
+name = "bsp-setup"
+description = "The Windows setup of Backspin: one program that carries the base and every add-on as a payload on its own file's tail, installs them per user with the add-ons the user picks, changes the add-ons and updates the base when run again, and uninstalls; with a headless mode for tests and scripted installs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `Backspin Setup.exe`: a target name cannot hold a space (bsp_model::exe).
+[[bin]]
+name = "backspin-setup"
+path = "src/main.rs"
+
+[dependencies]
+# The base's program names (`bsp_model::exe`).
+bsp-model.workspace = true
+# An add-on's manifest, read from the payload and from an installed package.
+bsp-addon.workspace = true
+serde_json.workspace = true
+# The payload is a gzip'd tar (src/payload/); the decoder the workspace already links.
+flate2.workspace = true
+# The setup's window, on the app's theme and widgets so it looks like the app.
+eframe.workspace = true
+egui.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+# The Uninstall entry and the recorder's `Run` value under HKCU, the Restart Manager that finds and
+# ends the programs that hold the install's files, the windows a graceful close is posted to, and
+# the Start menu shortcut, and the change notification a folder's removal is awaited on
+# (src/platform/).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_RestartManager",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The walkthrough of the two views and their shots (src/ui/tests.rs).
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+
+[build-dependencies]
+# The icon and the asInvoker manifest of the setup (build.rs).
+winresource.workspace = true

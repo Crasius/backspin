@@ -1,0 +1,137 @@
+# The checks of a commit and what every pipeline of this project runs with (docs/release.md,
+# Checks). Two pipelines include this file: .gitlab-ci.yml for merge requests, tags and runs by
+# hand, and main's child pipeline for a push to main whose tree no merge request pipeline passed
+# (ci/main-scope.sh). A push to main never runs them in its own pipeline (.checks-not-on-main-push).
+# The tests of the Windows crates cannot run on the Linux runner and run only locally
+# (docs/release.md, Tests); repo-lint's own tests run on the host here.
+
+variables:
+  # The CI image the Rust jobs run in: `latest` is main's and protected in the registry, a merge
+  # request that changes the image's inputs builds and uses its own (.image-inputs, ci/image.yml).
+  CI_IMAGE_TAG: latest
+  CARGO_TERM_COLOR: always
+
+default:
+  tags: [build]
+  interruptible: true
+  retry:
+    max: 2
+    # The reasons that replaced stuck_or_timeout_failure (deprecated in GitLab 19.1).
+    when:
+      - runner_system_failure
+      - scheduler_failure
+      - stuck_pending_with_matching_runners
+      - stuck_pending_no_matching_runners
+      - no_updates_running
+      - no_updates_canceling
+
+# What a cargo pass can depend on, a coarse filter: cargo's fingerprints decide what builds again
+# (ci/rust-check.sh). A merge request that changes none of them, a docs-only one, runs no cargo
+# pass.
+.rust-inputs:
+  - crates/**/*
+  - tools/**/*
+  - assets/**/*
+  - .cargo/**/*
+  - Cargo.toml
+  - Cargo.lock
+  - rust-toolchain.toml
+  - clippy.toml
+  - rustfmt.toml
+  - LICENSE
+  - .gitlab-ci.yml
+  - ci/**/*
+
+# A push to main runs its checks in the child pipeline that ci/main-scope.sh decides, or not at
+# all when its tree is one a merge request pipeline passed (.gitlab-ci.yml, main-checks). In that
+# child CI_PIPELINE_SOURCE is `parent_pipeline`, so this rule lets the checks run there.
+.checks-not-on-main-push:
+  - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+    when: never
+
+.rust:
+  extends: .rust-env
+  image: $CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG
+  needs:
+    - job: ci-image
+      optional: true
+    - job: ci-image-update
+      optional: true
+
+.check-rules:
+  rules:
+    - !reference [.checks-not-on-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: !reference [.image-inputs]
+      variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: !reference [.rust-inputs]
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event"
+
+lint:
+  stage: check
+  extends: .rust
+  rules:
+    - !reference [.checks-not-on-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: !reference [.image-inputs]
+      variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
+    - when: on_success
+  script:
+    - cargo fmt --all --check
+    - sh .agents/hooks/repo-check.sh
+    - sh ci/repo-lint-base.sh
+    - cargo test --locked -p repo-lint
+
+# The committed notices the app embeds are what the lock and the manifests give. In a
+# merge request only when one of the notices' inputs changed (ci/notices-inputs.yml).
+notices:
+  stage: check
+  extends: .rust
+  rules:
+    - !reference [.checks-not-on-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: !reference [.image-inputs]
+      variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: !reference [.notices-inputs]
+    - if: $CI_PIPELINE_SOURCE != "merge_request_event"
+  script:
+    - sh scripts/notices.sh --check
+
+clippy-tests:
+  stage: check
+  extends: [.rust, .check-rules]
+  script:
+    - sh ci/rust-check.sh clippy-tests
+
+clippy:
+  stage: check
+  extends: [.rust, .check-rules]
+  script:
+    - sh ci/rust-check.sh clippy
+
+doc:
+  stage: check
+  extends: [.rust, .check-rules]
+  script:
+    - sh ci/rust-check.sh doc
+
+secret-scan:
+  stage: check
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+  needs: []
+  rules:
+    - !reference [.checks-not-on-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - when: on_success
+      variables: {GIT_DEPTH: "0"}
+  script:
+    - sh ci/secret-scan.sh

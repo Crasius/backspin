@@ -1,0 +1,52 @@
+[package]
+name = "bsp-encode"
+description = "Hardware video encoding with D3D11 input behind one backend seam: the GPU vendors' native SDKs only, NVENC, AMF and oneVPL."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# `Encoder::set_qp_regions` and NVENC's region steps for this crate's region test (rule
+# `testing`, test-support).
+test-support = []
+
+[dependencies]
+bsp-model.workspace = true
+bsp-sdk.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# Its own GPU tests (tests/regions/) write region maps of their own deltas.
+bsp-encode = { workspace = true, features = ["test-support"] }
+# The GPU tests read their streams back on the adapter that encoded them, never on the CPU
+# (tests/decode/): its decoder, the adapter by LUID, the codec configuration and frames.
+bsp-decode.workspace = true
+bsp-gpu.workspace = true
+bsp-media.workspace = true
+# The crops of the region and 4:4:4 proofs (tests/regions/, tests/full_chroma/).
+png.workspace = true
+# `VplLibrary::fake` for the oneVPL session tests.
+bsp-sdk = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }

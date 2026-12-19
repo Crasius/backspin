@@ -1,0 +1,86 @@
+{
+  "game": "the-finals",
+  "files": {
+    "assist.png": "a337eaef36bb23676d84361f5f932c593e6edccca4857dbe44d2125be76d4cf5",
+    "eliminated.png": "1cd36c6cf426d7c75918ffc44168ed022135574acf097b160294c701ffdd5cdd",
+    "profile.json": "a344743f416a2dde9c563f1ce1a96ec46e78adbb0b6f44020dd39a607e6aade3",
+    "revive.png": "fe037f7b533c09547b3bf6f1fb2a50c37c8b414f7a603719c05bcc019adbd681"
+  },
+  "masks": [
+    {
+      "file": "assist.png",
+      "word": "ASSIST",
+      "clip": "own recording A",
+      "time_s": 73.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        130,
+        26,
+        165,
+        39
+      ]
+    },
+    {
+      "file": "eliminated.png",
+      "word": "ELIMINATED",
+      "clip": "own recording B",
+      "time_s": 113.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        119,
+        27,
+        179,
+        40
+      ]
+    },
+    {
+      "file": "revive.png",
+      "word": "REVIVE",
+      "clip": "own recording C",
+      "time_s": 23.0,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        153,
+        27,
+        187,
+        40
+      ]
+    }
+  ],
+  "evaluation": {
+    "run": "contrast-v6",
+    "labels": "13 recorded clips, 2223 s in the label files' windows",
+    "kinds": [
+      {
+        "kind": "kill",
+        "labelled": 34,
+        "detected": 33,
+        "matched": 33
+      },
+      {
+        "kind": "assist",
+        "labelled": 4,
+        "detected": 4,
+        "matched": 4
+      },
+      {
+        "kind": "revive",
+        "labelled": 10,
+        "detected": 10,
+        "matched": 10
+      }
+    ]
+  }
+}

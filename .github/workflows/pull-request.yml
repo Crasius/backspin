@@ -1,0 +1,67 @@
+# The checks of a pull request on GitHub, the mirror that takes contributions; the main work and its
+# pipeline are on GitLab (docs/release.md). No push starts this workflow, and nothing runs on a
+# schedule. It runs the same scripts a contributor runs locally (CONTRIBUTING.md): the repository
+# rules (scripts/repo-lint.sh) and the format, clippy and test steps of scripts/rust-check.sh, on a
+# Windows runner, because Backspin is Windows only. Tests that need a graphics card, an audio
+# device or a game are #[ignore] and do not run here. `required` is the one check to require.
+name: Pull request
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+# Pull requests come from anyone: the jobs only read the repository. Every action is pinned to a
+# full commit SHA, its version in the comment; update both together.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  repo-lint:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: repo-lint
+      - run: sh scripts/repo-lint.sh
+
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+      - run: sh scripts/rust-check.sh --all
+
+  required:
+    if: always()
+    needs: [repo-lint, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All checks passed
+        run: |
+          [ "${{ needs.repo-lint.result }}" = success ] && [ "${{ needs.rust.result }}" = success ]

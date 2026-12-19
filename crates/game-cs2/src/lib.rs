@@ -1,0 +1,58 @@
+//! Counter-Strike 2: recorded as `cs2.exe`, auto clips through Valve's Game State
+//! Integration (rule `anticheat`, AC-04; `docs/games.md`, Counter-Strike 2). The payload CS2 posts
+//! (module `payload`), the tracker that derives kills, headshots, one-taps, deaths,
+//! round and match wins from it (module `tracker`), and the match modes the user chooses for
+//! auto clips (module `mode`), and the event kinds it declares (module `events`).
+//!
+//! - **The config file** goes into `<Steam library>\steamapps\common\Counter-Strike Global
+//!   Offensive\game\csgo\cfg\`, a folder every install has, and asks for `provider`, `map`,
+//!   `round`, `player_id`, `player_state` and `player_weapons` (for one-taps).
+//! - **Steam app 730** is the `provider.appid` of its payloads and the key of its art.
+
+pub mod events;
+mod mode;
+mod one_tap;
+mod payload;
+mod tracker;
+
+use bsp_integration::{Game, GsiDef, GsiTrackerDef, SourceAbout};
+use bsp_model::game::GameSource;
+
+pub use mode::{Cs2Mode, MODES};
+pub use payload::{
+    Cs2Map, Cs2Payload, Cs2Player, Cs2PlayerState, Cs2Provider, Cs2Round, Cs2TeamScore, Cs2Weapon,
+    MapPhase, RoundPhase, Team, WeaponState, WeaponType,
+};
+pub use tracker::Cs2Tracker;
+
+/// Counter-Strike 2 (crate doc).
+pub const GAME: Game = Game {
+    id: "cs2",
+    name: "Counter-Strike 2",
+    executables: &["cs2.exe"],
+    steam_app_id: Some(730),
+    modes: &MODES,
+    rounds: true,
+    round_ends: &["round_win", "match_win"],
+    auto_clip_facts: &[],
+    about: &[SourceAbout {
+        source: GameSource::LocalApiPush,
+        delivers: "Your kills, deaths, rounds and wins",
+        fires: &["kill", "headshot", "one_tap", "death", "round_win", "match_win"],
+    }],
+    hud_elements: &[],
+    events: events::EVENTS,
+    gsi: Some(GsiDef {
+        install_dir: "Counter-Strike Global Offensive",
+        config_dir: &["game", "csgo", "cfg"],
+        config_dir_may_be_missing: false,
+        launch_option: None,
+        components: &["provider", "map", "round", "player_id", "player_state", "player_weapons"],
+        tracker: GsiTrackerDef::of::<Cs2Tracker>(),
+    }),
+    poll: None,
+    stats: None,
+    log: None,
+    report: None,
+    hud: None,
+};

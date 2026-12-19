@@ -1,0 +1,331 @@
+//! The contract a storage target fulfils (`docs/architecture.md`, Cloud, The target contract).
+//!
+//! One trait, [`Target`], implemented by S3 ([`s3`]) and by a folder on a network share
+//! ([`share`]); the transfers, the journal and the checks know only the trait. What a kind of
+//! target can do is data, [`TargetTraits`], and the two rules that hang on it hang on the traits,
+//! never on a target's name: a local file leaves this PC only for a target that proves an unchanged
+//! copy and reads ranges ([`TargetTraits::lets_local_file_go`]), and a clip plays from the cloud
+//! only from such a target.
+//!
+//! # An upload in calls
+//! [`Target::begin`] starts an upload or picks up the one a journal names and says which parts
+//! the target still holds; [`Target::send`] sends one piece; [`Target::finish`] makes the
+//! object; [`Target::abort`] gives up an unfinished upload, which costs storage until then.
+//! A file within one part is one piece and needs no upload id.
+//!
+//! # Names
+//! An [`ObjectPlan`] names its object relative to the target's own root (an S3 target's prefix
+//! in its bucket): `<game folder>/<file name>`. A [`Session`] and a [`RemoteRef`] carry the
+//! object's full name on the target, which is what a sidecar records
+//! (`crate::CloudCopy::object`) and what [`Target::stat`], [`Target::read`] and
+//! [`Target::delete`] take.
+//!
+//! # Errors
+//! [`TargetError`] says what failed in the target's own words and sorts every failure into one
+//! of four classes ([`ErrorClass`]): try again later, the target refuses this setup, this clip
+//! cannot go, the target lacks the call. The retry rule keys on the class
+//! (`crate::transfer::retry`). No error holds a key, a signature or a signed URL.
+//!
+//! # Deleting
+//! [`Target::delete`] is the user's own action in the app. Nothing in this crate calls it on
+//! an object a clip was uploaded to.
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
+pub mod s3;
+pub mod share;
+
+use std::fmt;
+use std::io::Read;
+
+use serde::{Deserialize, Serialize};
+
+use crate::CloudCopy;
+use crate::settings::TargetCheck;
+use bsp_model::time::{TimeSpan, WallTime};
+use bsp_model::units::ByteSize;
+
+use crate::verify::Md5;
+
+/// A storage target (module doc).
+pub trait Target: Send + Sync {
+    /// What this kind of target can do; decides what the settings offer.
+    fn traits(&self) -> TargetTraits;
+    /// Whether the target answers and the credentials hold; what the probe found.
+    fn check(&self) -> Result<Probe, TargetError>;
+    /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
+    /// knows is [`Problem::Missing`].
+    fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError>;
+    /// Sends one piece of a session; the answer goes into the journal.
+    fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError>;
+    /// Makes the object from the pieces, all of them, in order. `crc64nvme` is the checksum of
+    /// the whole object, for a session that sends checksums.
+    fn finish(
+        &self,
+        session: &Session,
+        pieces: &[PieceDone],
+        crc64nvme: Option<u64>,
+    ) -> Result<RemoteRef, TargetError>;
+    /// Gives up an unfinished upload and frees what it holds.
+    fn abort(&self, session: &Session) -> Result<(), TargetError>;
+    /// The unfinished uploads of `object` (its name under the target's root), or with `None`
+    /// every one under the root, whoever began them. A target may answer the second with
+    /// fewer than there are: `MinIO` lists unfinished uploads by their object's whole name only.
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError>;
+    /// What the target holds for a finished upload: size and checksum, as far as it tells.
+    fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError>;
+    /// Bytes of a stored object from `range.start`, at most `into.len()` and `range.len` of
+    /// them; fewer at the object's end. With an `ETag` in `remote`, a replaced object is
+    /// [`Problem::Replaced`]. A target without ranged reads answers [`Problem::Unsupported`].
+    fn read(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut [u8],
+    ) -> Result<usize, TargetError>;
+    /// Deletes a stored object (module doc, Deleting).
+    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError>;
+    /// Closes every connection to the target now; a call in flight on another thread fails at
+    /// once instead of waiting on its socket. Later calls connect anew.
+    fn hang_up(&self);
+}
+
+/// What a kind of target can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "six independent abilities of a target; each is asked for by its name"
+)]
+pub struct TargetTraits {
+    /// It returns any range of a stored object.
+    pub reads_ranges: bool,
+    /// It reports the size and a checksum of the bytes it holds.
+    pub proves_copy: bool,
+    /// It stores the bytes as they were sent (a video platform re-encodes).
+    pub keeps_bytes: bool,
+    /// An upload goes on after a pause or a crash.
+    pub resumes: bool,
+    /// The user signs in in a browser instead of entering keys.
+    pub needs_sign_in: bool,
+    /// The target counts uploads per day.
+    pub daily_count: bool,
+}
+
+impl TargetTraits {
+    /// Whether a verified copy on such a target lets the local file go, and whether a clip
+    /// plays from it (module doc).
+    pub const fn lets_local_file_go(self) -> bool {
+        self.reads_ranges && self.proves_copy && self.keeps_bytes
+    }
+}
+
+/// What a connection test found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Probe {
+    /// The key may delete objects.
+    pub can_delete: bool,
+    /// The target stores a full-object CRC64NVME and returns it.
+    pub stores_crc64nvme: bool,
+}
+
+impl Probe {
+    /// The probe as the settings record it for a target.
+    pub const fn as_check(self, at: WallTime) -> TargetCheck {
+        TargetCheck { at, can_delete: self.can_delete, stores_crc64nvme: self.stores_crc64nvme }
+    }
+}
+
+/// The object an upload makes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectPlan {
+    /// The object's name under the target's root (module doc, Names).
+    pub name: String,
+    pub size: ByteSize,
+    /// The size of every piece but the last.
+    pub part_size: ByteSize,
+    /// The upload sends a CRC64NVME with every piece and for the whole object.
+    pub checksum: bool,
+}
+
+impl ObjectPlan {
+    /// Whether the object goes up as one piece, without an upload id.
+    pub fn is_single(&self) -> bool {
+        self.size <= self.part_size
+    }
+}
+
+/// The upload a journal names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resume {
+    pub upload_id: String,
+}
+
+/// A running upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    /// The object's full name on the target.
+    pub object: String,
+    /// `None` for an object that goes up as one piece.
+    pub upload_id: Option<String>,
+    /// The pieces the target holds of a resumed upload.
+    pub held: Vec<HeldPiece>,
+    pub checksum: bool,
+}
+
+/// A piece the target holds of an unfinished upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPiece {
+    pub number: u32,
+    pub len: u64,
+    pub etag: String,
+}
+
+/// One piece on its way: its number from 1, its length, its MD5 and its bytes.
+pub struct Piece<'a> {
+    pub number: u32,
+    pub len: u64,
+    pub md5: Md5,
+    /// The CRC64NVME of this piece, for a session that sends checksums.
+    pub crc64nvme: Option<u64>,
+    pub body: &'a mut (dyn Read + Send),
+}
+
+/// A piece the target took, as the journal keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PieceDone {
+    pub number: u32,
+    pub len: u64,
+    pub md5: Md5,
+    /// What the target answered; [`Target::finish`] sends it back.
+    pub etag: String,
+    /// The CRC64NVME this piece was sent with; [`Target::finish`] names it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crc64nvme: Option<u64>,
+}
+
+/// A stored object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteRef {
+    /// The object's full name on the target.
+    pub object: String,
+    /// The `ETag` it had when it was stored; reads send it, so a replaced object is an error.
+    pub etag: Option<String>,
+}
+
+impl RemoteRef {
+    /// The video a sidecar's copy records.
+    pub fn of_copy(copy: &CloudCopy) -> Self {
+        Self { object: copy.object.clone(), etag: Some(copy.etag.clone()) }
+    }
+
+    /// An object by its name alone, whatever it holds now.
+    pub fn named(object: String) -> Self {
+        Self { object, etag: None }
+    }
+}
+
+/// What the target reports for a stored object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteStat {
+    pub size: ByteSize,
+    pub etag: String,
+    pub crc64nvme: Option<u64>,
+}
+
+/// `len` bytes from `start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub len: u64,
+}
+
+/// What a caller does about a failure (module doc, Errors).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// It may pass: try again later.
+    Later,
+    /// The target refuses the keys or is not where the settings say; it stays stopped until
+    /// the user tests the connection again.
+    Refused,
+    /// This object cannot go, or is not there.
+    Clip,
+    /// The target lacks the call.
+    Unsupported,
+}
+
+/// What went wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// No route, no name, a timeout, a dropped connection.
+    Unreachable,
+    /// The target is busy or failed inside (5xx, 429, a request timeout).
+    Busy,
+    /// A piece arrived damaged; it is sent again.
+    Damaged,
+    /// The transfer was told to stop, or the connections were hung up.
+    Stopped,
+    /// The keys are refused or lack the right.
+    KeysRefused,
+    /// The bucket is not there, or is somewhere else than the settings say.
+    NoBucket,
+    /// The target's place is not one this module connects to (an endpoint that is neither
+    /// `https` nor loopback, a name that is no bucket's).
+    BadSetup,
+    /// The target will not take this object.
+    Rejected,
+    /// The object or the upload is not there.
+    Missing,
+    /// The object was replaced since it was stored.
+    Replaced,
+    /// A read starts at or past the object's end.
+    PastEnd,
+    /// The target lacks the call.
+    Unsupported,
+}
+
+impl Problem {
+    pub const fn class(self) -> ErrorClass {
+        match self {
+            Self::Unreachable | Self::Busy | Self::Damaged | Self::Stopped => ErrorClass::Later,
+            Self::KeysRefused | Self::NoBucket | Self::BadSetup => ErrorClass::Refused,
+            Self::Rejected | Self::Missing | Self::Replaced | Self::PastEnd => ErrorClass::Clip,
+            Self::Unsupported => ErrorClass::Unsupported,
+        }
+    }
+}
+
+/// A failed call on a target (module doc, Errors).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{what}")]
+pub struct TargetError {
+    pub problem: Problem,
+    /// What failed, for the log and the settings page. Never a secret.
+    pub what: String,
+    /// How long the target asked to wait (`Retry-After`).
+    pub retry_after: Option<TimeSpan>,
+}
+
+impl TargetError {
+    pub fn new(problem: Problem, what: impl Into<String>) -> Self {
+        Self { problem, what: what.into(), retry_after: None }
+    }
+
+    pub const fn class(&self) -> ErrorClass {
+        self.problem.class()
+    }
+
+    pub fn is(&self, problem: Problem) -> bool {
+        self.problem == problem
+    }
+}
+
+impl fmt::Display for ErrorClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Later => "try again later",
+            Self::Refused => "the target refuses this setup",
+            Self::Clip => "this clip cannot go",
+            Self::Unsupported => "the target lacks the call",
+        })
+    }
+}

@@ -1,0 +1,460 @@
+//! The S3 target: any service that speaks the S3 protocol (Amazon S3, Backblaze B2,
+//! Cloudflare R2, `MinIO`).
+//!
+//! # How a request is made
+//! `rusty-s3` builds each call's URL and signs it into its query string (`SigV4`, a presigned
+//! URL); `ureq` sends it (`wire`). The headers a call adds (`Content-MD5`, the checksum
+//! headers, `Range`, `If-Match`) are signed with it and sent as signed. A URL is signed for
+//! `SIGNED_FOR`; the service checks that when the request arrives, so a part that takes
+//! longer to send is not cut off \[untested for B2 and R2\].
+//!
+//! # The calls
+//! | Contract | S3 |
+//! |---|---|
+//! | `begin` | nothing for a file within one part; `CreateMultipartUpload`; `ListParts` for a resume |
+//! | `send` | `PutObject` or `UploadPart`, with the length and `Content-MD5` |
+//! | `finish` | `CompleteMultipartUpload` |
+//! | `abort` | `AbortMultipartUpload` |
+//! | `unfinished` | `ListMultipartUploads` under the prefix, or with an object's whole name as the prefix |
+//! | `stat` | `HeadObject` |
+//! | `read` | `GetObject` with `Range` and `If-Match` |
+//! | `delete` | `DeleteObject` of every version (`versions`) |
+//! | `check` | the probe of `check` |
+//!
+//! `rusty-s3` has no `ListMultipartUploads`. Its `GetObject` on the empty key is a signed GET
+//! on the bucket \[docs: `rusty_s3::Bucket`, Object keys\], which with the query `uploads` is
+//! that call; `answer` reads its XML.
+//!
+//! # Checksums
+//! A target whose connection test showed a stored full-object CRC64NVME gets
+//! `x-amz-checksum-crc64nvme` with every piece and, for a multipart upload, the algorithm and the
+//! type `FULL_OBJECT` at its begin, each part's checksum again in the list of parts at its finish
+//! (`MinIO` refuses the list without them: `InvalidPart` \[seen in the end-to-end check\]) with the
+//! whole object's checksum in a header, and `HeadObject` asks for it back (`x-amz-checksum-mode`)
+//! \[docs\]. Every other target gets none of these headers: a service that does not know them may
+//! refuse the request \[untested\]. Its copies are proven by size and `ETag`. The connection test
+//! writes one object; a target that then refuses the headers at the begin of an upload in parts
+//! gets that upload, and every one after it, without them.
+//!
+//! # A replaced object
+//! A read sends the copy's `ETag` as `If-Match`. B2's page for `GetObject` does not name the
+//! header \[docs, absence: <https://www.backblaze.com/apidocs/s3-get-object>\], so the `ETag` of
+//! the answer is held against the copy's as well: a service that ignores the condition still
+//! cannot hand out bytes of another object unseen.
+//!
+//! # Limits of the services
+//! B2 takes parts of 5 MB to 5 GB, 10,000 at most \[docs:
+//! <https://www.backblaze.com/docs/cloud-storage-large-files>,
+//! <https://www.backblaze.com/apidocs/s3-upload-part>\]. Nothing here enforces them;
+//! `crate::transfer::parts` cuts within them and the service says so itself.
+//!
+//! # What is untested here
+//! Everything here runs against a local `MinIO` only. Backblaze B2 (addressing, the checksum
+//! headers, `If-Match` on a ranged read, the listing of unfinished uploads) has a live check of
+//! its own (`tests/b2_live.rs`); Cloudflare R2 is untested.
+
+mod answer;
+mod check;
+pub mod endpoint;
+mod place;
+mod versions;
+mod wire;
+
+use std::fmt;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rusty_s3::{Bucket, S3Action};
+
+use crate::settings::{CloudTarget, S3Target as S3Settings, TargetKind};
+use bsp_model::units::ByteSize;
+
+use self::wire::{Answer, Call, Payload, Wire};
+use super::{
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
+    Resume, Session, Target, TargetError, TargetTraits,
+};
+use crate::http::Timeouts;
+use crate::secret::S3Keys;
+use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
+
+/// How long a signed URL is taken (our own; module doc).
+const SIGNED_FOR: Duration = Duration::from_secs(3600);
+
+const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
+
+/// An S3 bucket as a target (module doc).
+pub struct S3Target {
+    bucket: Bucket,
+    prefix: String,
+    wire: Wire,
+    /// The connection test showed a stored full-object CRC64NVME, and no upload in parts was
+    /// refused with it since (module doc, Checksums).
+    checksum: AtomicBool,
+}
+
+/// No key: the bucket and the prefix only.
+impl fmt::Debug for S3Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3Target")
+            .field("bucket", &self.bucket.name())
+            .field("prefix", &self.prefix)
+            .finish_non_exhaustive()
+    }
+}
+
+impl S3Target {
+    /// The target at `place`, signed for with `keys`. Fails for a place this module does not
+    /// connect to (`place`); nothing is sent yet.
+    pub fn new(
+        place: &S3Settings,
+        keys: &S3Keys,
+        stores_crc64nvme: bool,
+    ) -> Result<Self, TargetError> {
+        Self::bounded(place, keys, stores_crc64nvme, Timeouts::PRODUCT)
+    }
+
+    /// [`Self::new`] whose calls are bounded by `timeouts` (`crate::http`, Timeouts).
+    pub fn bounded(
+        place: &S3Settings,
+        keys: &S3Keys,
+        stores_crc64nvme: bool,
+        timeouts: Timeouts,
+    ) -> Result<Self, TargetError> {
+        let bucket = place::bucket_of(place)?;
+        let https_only = bucket.base_url().scheme() == "https";
+        Ok(Self {
+            bucket,
+            prefix: place.prefix.trim_matches('/').to_owned(),
+            wire: Wire::new(keys, https_only, timeouts),
+            checksum: AtomicBool::new(stores_crc64nvme),
+        })
+    }
+
+    /// The configured target `target`, with what its last passing connection test found.
+    pub fn of(target: &CloudTarget, keys: &S3Keys) -> Result<Self, TargetError> {
+        let TargetKind::S3(place) = &target.kind;
+        let stores = target.last_check.is_some_and(|check| check.stores_crc64nvme);
+        Self::new(place, keys, stores)
+    }
+
+    fn sends_checksums(&self) -> bool {
+        self.checksum.load(Ordering::Relaxed)
+    }
+
+    /// `CreateMultipartUpload`; the answer's text.
+    fn create(&self, object: &str, checksum: bool) -> Result<String, TargetError> {
+        const WHAT: &str = "Beginning the upload";
+        let headers: &[(&str, &str)] = if checksum {
+            &[("x-amz-checksum-algorithm", "CRC64NVME"), ("x-amz-checksum-type", "FULL_OBJECT")]
+        } else {
+            &[]
+        };
+        let action = self.bucket.create_multipart_upload(Some(self.wire.credentials()), object);
+        self.call(WHAT, action, headers, Payload::Bytes(&[]))?.text(WHAT)
+    }
+
+    /// Signs `action` with `headers` and sends it.
+    /// One address of the target's host, for the route the quiet-line rule watches
+    /// (`crate::LineCounters::to`). A name is asked of the system's resolver, so the call may
+    /// take long and belongs on a thread that may wait; it is the uploader's first step past
+    /// this PC and comes after every gate that needs none.
+    pub fn address(&self) -> Result<IpAddr, TargetError> {
+        place::address_of(&self.bucket)
+    }
+
+    fn call<'a, A: S3Action<'a>>(
+        &self,
+        what: &'static str,
+        mut action: A,
+        headers: &'a [(&'a str, &'a str)],
+        payload: Payload<'a>,
+    ) -> Result<Answer, TargetError> {
+        for (name, value) in headers {
+            action.headers_mut().insert(*name, *value);
+        }
+        let url = String::from(action.sign(SIGNED_FOR));
+        self.wire.send(Call { what, method: method_of(A::METHOD), url, headers, payload })
+    }
+
+    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers.
+    fn put(
+        &self,
+        object: &str,
+        part: Option<(&str, u16)>,
+        piece: Piece<'_>,
+        checksum: bool,
+    ) -> Result<String, TargetError> {
+        let Piece { len, md5, crc64nvme, body, .. } = piece;
+        let md5 = md5.to_base64();
+        let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
+        let mut headers = vec![("content-md5", md5.as_str())];
+        if let Some(crc) = &crc {
+            headers.push((CHECKSUM_HEADER, crc.as_str()));
+        }
+        let credentials = Some(self.wire.credentials());
+        let payload = Payload::Stream(body, len);
+        let answer = if let Some((upload_id, number)) = part {
+            let action = self.bucket.upload_part(credentials, object, number, upload_id);
+            self.call("Sending a part", action, &headers, payload)?
+        } else {
+            let action = self.bucket.put_object(credentials, object);
+            self.call("Sending the object", action, &headers, payload)?
+        };
+        answer.header("etag").map(str::to_owned).ok_or_else(|| odd("Sending a part", "no ETag"))
+    }
+
+    /// `ListParts`, every page.
+    fn held(&self, object: &str, upload_id: &str) -> Result<Vec<HeldPiece>, TargetError> {
+        const WHAT: &str = "Asking for the upload's parts";
+        let mut held = Vec::new();
+        let mut marker = None;
+        loop {
+            let mut action =
+                self.bucket.list_parts(Some(self.wire.credentials()), object, upload_id);
+            if let Some(marker) = marker {
+                action.set_part_number_marker(marker);
+            }
+            let text = self.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
+            let page = answer::held_page(&text).ok_or_else(|| odd(WHAT, "not a part list"))?;
+            held.extend(page.held);
+            marker = page.next;
+            if marker.is_none() {
+                return Ok(held);
+            }
+        }
+    }
+
+    /// `HeadObject`, asking for the stored checksum when `with_checksum`.
+    fn head(&self, object: &str, with_checksum: bool) -> Result<RemoteStat, TargetError> {
+        const WHAT: &str = "Asking for the object";
+        let headers: &[(&str, &str)] =
+            if with_checksum { &[("x-amz-checksum-mode", "ENABLED")] } else { &[] };
+        let action = self.bucket.head_object(Some(self.wire.credentials()), object);
+        let answer = self.call(WHAT, action, headers, Payload::None)?;
+        let size = answer.header("content-length").and_then(|len| len.parse::<u64>().ok());
+        let etag = answer.header("etag").map(str::to_owned);
+        let (Some(size), Some(etag)) = (size, etag) else {
+            return Err(odd(WHAT, "no length or ETag"));
+        };
+        let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
+        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme })
+    }
+
+    /// `GetObject` of a range into `into`.
+    fn get(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut [u8],
+    ) -> Result<usize, TargetError> {
+        const WHAT: &str = "Reading the object";
+        let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
+        let Some(last) = range.start.checked_add(len).and_then(|end| end.checked_sub(1)) else {
+            return Ok(0);
+        };
+        let bytes = format!("bytes={}-{last}", range.start);
+        let mut headers = vec![("range", bytes.as_str())];
+        if let Some(etag) = &remote.etag {
+            headers.push(("if-match", etag.as_str()));
+        }
+        let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
+        let answer = match self.call(WHAT, action, &headers, Payload::None) {
+            Ok(answer) => answer,
+            // A range that starts at or past the object's end: nothing to read.
+            Err(error) if error.is(Problem::PastEnd) => return Ok(0),
+            Err(error) => return Err(error),
+        };
+        if answer.status != 206 && range.start > 0 {
+            return Err(TargetError::new(
+                Problem::Unsupported,
+                format!("{WHAT}: the target does not read ranges"),
+            ));
+        }
+        // Module doc, A replaced object.
+        if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
+            && bare_etag(stored) != bare_etag(found)
+        {
+            let what = format!("{WHAT}: the object was replaced since it was stored");
+            return Err(TargetError::new(Problem::Replaced, what));
+        }
+        let wanted = usize::try_from(len).unwrap_or(usize::MAX);
+        answer.read_into(WHAT, into.get_mut(..wanted).unwrap_or_default())
+    }
+}
+
+fn method_of(method: rusty_s3::Method) -> &'static str {
+    method.to_str()
+}
+
+/// Whether a failure is the target's "I do not know this header": the request itself was
+/// refused, not the keys and not for a passing reason.
+fn takes_no_header(error: &TargetError) -> bool {
+    error.is(Problem::Unsupported) || error.is(Problem::Rejected)
+}
+
+/// An answer this module does not understand: the target is not speaking S3 as expected.
+fn odd(what: &str, why: &str) -> TargetError {
+    TargetError::new(Problem::Unsupported, format!("{what}: the answer was not understood ({why})"))
+}
+
+impl Target for S3Target {
+    fn traits(&self) -> TargetTraits {
+        TargetTraits {
+            reads_ranges: true,
+            proves_copy: true,
+            keeps_bytes: true,
+            resumes: true,
+            needs_sign_in: false,
+            daily_count: false,
+        }
+    }
+
+    fn check(&self) -> Result<Probe, TargetError> {
+        check::probe(self)
+    }
+
+    fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
+        const WHAT: &str = "Beginning the upload";
+        let name = place::full_name(&self.prefix, &object.name)?;
+        let checksum = object.checksum && self.sends_checksums();
+        let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
+        if let Some(resume) = resume {
+            let held = self.held(&name, &resume.upload_id)?;
+            return Ok(session(Some(resume.upload_id.clone()), held));
+        }
+        if object.is_single() {
+            return Ok(session(None, Vec::new()));
+        }
+        let (text, checksum) = match self.create(&name, checksum) {
+            Err(error) if checksum && takes_no_header(&error) => {
+                tracing::warn!(
+                    "The target refuses the checksum of an upload in parts ({error}); its \
+                     uploads go without one from here on."
+                );
+                self.checksum.store(false, Ordering::Relaxed);
+                (self.create(&name, false)?, false)
+            }
+            other => (other?, checksum),
+        };
+        let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
+        let upload_id = answer::field(&text, "UploadId").filter(|id| !id.is_empty());
+        Ok(session(Some(upload_id.ok_or_else(|| odd(WHAT, "no upload id"))?), Vec::new()))
+    }
+
+    fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
+        let (number, len, md5) = (piece.number, piece.len, piece.md5);
+        let crc64nvme = piece.crc64nvme.filter(|_| session.checksum);
+        let part = match &session.upload_id {
+            Some(upload_id) => {
+                let number = u16::try_from(number).map_err(|_| {
+                    TargetError::new(Problem::Rejected, "an upload has at most 10,000 parts")
+                })?;
+                Some((upload_id.as_str(), number))
+            }
+            None => None,
+        };
+        let etag = self.put(&session.object, part, piece, session.checksum)?;
+        Ok(PieceDone { number, len, md5, etag, crc64nvme })
+    }
+
+    fn finish(
+        &self,
+        session: &Session,
+        pieces: &[PieceDone],
+        crc64nvme: Option<u64>,
+    ) -> Result<RemoteRef, TargetError> {
+        const WHAT: &str = "Finishing the upload";
+        let Some(upload_id) = &session.upload_id else {
+            let etag = pieces.first().map(|piece| piece.etag.clone());
+            return Ok(RemoteRef { object: session.object.clone(), etag });
+        };
+        let crc = crc64nvme.filter(|_| session.checksum).map(crc64_to_base64);
+        let headers: Vec<(&str, &str)> = match &crc {
+            Some(crc) => {
+                vec![(CHECKSUM_HEADER, crc.as_str()), ("x-amz-checksum-type", "FULL_OBJECT")]
+            }
+            None => Vec::new(),
+        };
+        let etags = pieces.iter().map(|piece| piece.etag.as_str());
+        let credentials = Some(self.wire.credentials());
+        let action =
+            self.bucket.complete_multipart_upload(credentials, &session.object, upload_id, etags);
+        let body = answer::complete_body(pieces, session.checksum);
+        let text =
+            self.call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))?.text(WHAT)?;
+        // The service may answer 200 and name a failure in the body.
+        if let Some(error) = answer::error_in(WHAT, 200, &text) {
+            return Err(error);
+        }
+        let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, "no ETag"))?;
+        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag) })
+    }
+
+    fn abort(&self, session: &Session) -> Result<(), TargetError> {
+        let Some(upload_id) = &session.upload_id else {
+            return Ok(());
+        };
+        let credentials = Some(self.wire.credentials());
+        let action = self.bucket.abort_multipart_upload(credentials, &session.object, upload_id);
+        self.call("Aborting the upload", action, &[], Payload::None).map(|_| ())
+    }
+
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+        const WHAT: &str = "Listing the unfinished uploads";
+        let prefix = match object {
+            Some(name) => place::full_name(&self.prefix, name)?,
+            None if self.prefix.is_empty() => String::new(),
+            None => format!("{}/", self.prefix),
+        };
+        let mut uploads = Vec::new();
+        let mut markers: Option<(String, String)> = None;
+        loop {
+            // The empty key is the bucket itself (module doc, The calls).
+            let mut action = self.bucket.get_object(Some(self.wire.credentials()), "");
+            let query = action.query_mut();
+            query.insert("uploads", "");
+            query.insert("prefix", prefix.as_str());
+            if let Some((key, upload_id)) = &markers {
+                query.insert("key-marker", key.as_str());
+                query.insert("upload-id-marker", upload_id.as_str());
+            }
+            let text = self.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
+            let page =
+                answer::unfinished_page(&text).ok_or_else(|| odd(WHAT, "not a list of uploads"))?;
+            // A prefix also matches longer names; an object's uploads are the ones of its name.
+            let of_object = |upload: &Session| object.is_none() || upload.object == prefix;
+            uploads.extend(page.uploads.into_iter().filter(of_object));
+            markers = page.next;
+            if markers.is_none() {
+                return Ok(uploads);
+            }
+        }
+    }
+
+    fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
+        self.head(&remote.object, self.sends_checksums())
+    }
+
+    fn read(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut [u8],
+    ) -> Result<usize, TargetError> {
+        self.get(remote, range, into)
+    }
+
+    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
+        versions::delete_all(self, &remote.object)
+    }
+
+    fn hang_up(&self) {
+        self.wire.hang_up();
+    }
+}
+
+#[cfg(test)]
+#[path = "wire_tests.rs"]
+mod wire_tests;

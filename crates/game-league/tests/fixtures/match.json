@@ -1,0 +1,96 @@
+{
+  "Events": [
+    {
+      "EventID": 0,
+      "EventName": "GameStart",
+      "EventTime": 0.0325
+    },
+    {
+      "EventID": 1,
+      "EventName": "MinionsSpawning",
+      "EventTime": 65.0
+    },
+    {
+      "EventID": 2,
+      "EventName": "ChampionKill",
+      "EventTime": 140.5,
+      "VictimName": "Riot Gene",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": [
+        "Player 1"
+      ]
+    },
+    {
+      "EventID": 3,
+      "EventName": "FirstBlood",
+      "EventTime": 140.5,
+      "Recipient": "Riot Tuxedo"
+    },
+    {
+      "EventID": 4,
+      "EventName": "ChampionKill",
+      "EventTime": 300.25,
+      "VictimName": "Riot Gene",
+      "KillerName": "Player 1",
+      "Assisters": [
+        "Riot Tuxedo"
+      ]
+    },
+    {
+      "EventID": 5,
+      "EventName": "ChampionKill",
+      "EventTime": 412.0,
+      "VictimName": "Riot Tuxedo",
+      "KillerName": "Riot Gene",
+      "Assisters": []
+    },
+    {
+      "EventID": 6,
+      "EventName": "TurretKilled",
+      "EventTime": 500.0,
+      "TurretKilled": "Turret_T2_L_03_A",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": []
+    },
+    {
+      "EventID": 7,
+      "EventName": "ChampionKill",
+      "EventTime": 610.0,
+      "VictimName": "Riot Gene",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": []
+    },
+    {
+      "EventID": 8,
+      "EventName": "ChampionKill",
+      "EventTime": 612.5,
+      "VictimName": "Player 2",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": []
+    },
+    {
+      "EventID": 9,
+      "EventName": "Multikill",
+      "EventTime": 612.5,
+      "KillerName": "Riot Tuxedo",
+      "KillStreak": 2
+    },
+    {
+      "EventID": 10,
+      "EventName": "DragonKill",
+      "EventTime": 700.0,
+      "DragonType": "Earth",
+      "Stolen": "False",
+      "KillerName": "Riot Tuxedo",
+      "Assisters": [
+        "Player 1"
+      ]
+    },
+    {
+      "EventID": 11,
+      "EventName": "GameEnd",
+      "EventTime": 1500.0,
+      "Result": "Win"
+    }
+  ]
+}

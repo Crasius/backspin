@@ -1,0 +1,27 @@
+[package]
+name = "bsp-media"
+description = "Containers: MP4 and fragmented MP4 writing and reading, clip remux and cut, the codec configurations, the picture in memory and its still recipe, AAC decode. No video decoder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The real-MP4 fixtures (`test_support`) for the tests of this crate and the crates above it, and
+# a test's scratch clips without the flush to the disk (`bsp_model::scratch`, src/write/direct.rs;
+# rule `testing`, test-support).
+test-support = ["bsp-model/test-support"]
+
+[dependencies]
+bsp-model.workspace = true
+thiserror.workspace = true
+symphonia.workspace = true
+
+[dev-dependencies]
+# Its own integration tests (tests/media/) use the fixtures of test_support.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-testkit.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "detect-eval"
+description = "Offline evaluation of the bsp-detect detectors on recorded clips: precision, recall and contact sheets (rule detect, DT-06), plus the profile's mask and manifest tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-model.workspace = true
+bsp-detect.workspace = true
+# The games' shipped HUD profiles, by game id and language.
+bsp-games.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+# The ffmpeg child process: no console window, killed with this process (rule desktop, Processes).
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

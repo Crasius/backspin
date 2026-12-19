@@ -1,0 +1,36 @@
+[package]
+name = "bsp-events"
+description = "Event sources and the clip trigger policy: the GSI listener and config files, the loopback poll client and thread, the stats-files watch, the trackers of every game's integration, pre and post roll, merge, cooldown."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The games' integrations: payload types, trackers, folders, ports and roots.
+bsp-integration.workspace = true
+bsp-model.workspace = true
+# The clip trigger policy the match report replays its events through (module `report::replay`).
+bsp-policy.workspace = true
+# The poll client's certificate check (module `poll::verify`).
+ring.workspace = true
+# The poll client's TLS to 127.0.0.1:2999 (module `poll`).
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# A match report's HTTPS GETs to its provider's declared hosts (module `report::net`).
+ureq.workspace = true
+# The GSI token from the system RNG, the listener's socket wait, the stats thread's folder wait and the user's LocalLow folder (platform/).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell"] }
+
+[dev-dependencies]
+# The config writer and the verifier test on the shipped games.
+bsp-games.workspace = true
+# The poll client's tests: a CA and a server certificate made at test time.
+rcgen.workspace = true
+bsp-testkit.workspace = true

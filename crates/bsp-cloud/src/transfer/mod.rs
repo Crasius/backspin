@@ -1,0 +1,232 @@
+//! Moving one clip: up, back down, and off this PC (`docs/architecture.md`, Cloud, The upload,
+//! safe against a crash; Verify, then keep or remove).
+//!
+//! A [`Transfer`] is a target with the pace and the progress of one clip's work. Several run
+//! side by side, one a clip, and an upload sends its parts side by side too; what bounds them
+//! all is the [`Lanes`] they share ([`lanes`]).
+//!
+//! - [`upload`]: [`Transfer::upload_file`] sends one file through the journal, resumes it and
+//!   verifies it; [`Transfer::upload_clip`] sends a clip's video, then its picture, then its
+//!   sidecar, and returns the copy the caller records in the sidecar. The sidecar goes last,
+//!   so a sidecar in the bucket means the clip beside it is whole.
+//! - [`download`]: [`Transfer::download`] brings a clip's video back: ranged reads into a temp
+//!   file beside the target path, checked against the copy's size and `ETag`, then renamed.
+//! - [`parts`]: how a file is cut ([`PartPlan`]).
+//! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
+//! - `book`: a file's parts on their way and what their threads share.
+//! - [`retry`]: what follows a failed call ([`Backoff`]). Every call on the target that may
+//!   pass later is tried again inside the transfer, with the back-off's waits, up to [`TRIES`]
+//!   times in a row; then the transfer ends with the failure, the journal stays, and the
+//!   caller tries the clip again later from it. A stop ends the wait and the transfer with
+//!   [`TransferError::Stopped`], and the journal stays for the resume.
+//! - [`leftovers`]: aborts the unfinished uploads no journal names.
+//! - [`release`]: takes a video off this PC once its copy is proven.
+//!
+//! Which clips are due and whether an upload may run now is not decided here (`plan` and
+//! `gate`): the caller starts a transfer and stops it through the pace's
+//! wait and [`crate::Target::hang_up`].
+
+mod book;
+pub mod download;
+pub mod lanes;
+pub mod leftovers;
+pub mod parts;
+pub mod release;
+pub mod retry;
+pub mod upload;
+
+use std::fs::Metadata;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::CloudCopy;
+use bsp_model::units::ByteSize;
+
+pub use download::Downloaded;
+pub use lanes::{CONNECTIONS, Lane, Lanes};
+pub use leftovers::{abort_leftovers, sweep_leftovers};
+pub use parts::{PART_SIZE, PartPlan};
+pub use release::{Kept, release_copy, release_video};
+pub use retry::{Backoff, Next, TRIES};
+pub use upload::{ClipUpload, FileUpload, Uploaded};
+
+use crate::pace::{Pace, Progress};
+use crate::target::{Problem, Target, TargetError};
+use crate::verify::{FileStamp, Mismatch};
+
+/// A target with the pace and the progress of one clip's transfers (module doc).
+pub struct Transfer<'a> {
+    pub target: &'a dyn Target,
+    pub pace: &'a Pace<'a>,
+    pub progress: &'a Progress,
+    /// The size of every part but a file's last: [`PART_SIZE`] in the product. A download
+    /// checks a multipart `ETag` with the same cut, so both sides of a clip use one value;
+    /// tests cut smaller.
+    pub part_size: ByteSize,
+    /// The lanes an upload's calls take ([`lanes`]): those of this transfer alone, unless
+    /// [`Transfer::sharing`] put the process's in their place.
+    pub lanes: Arc<Lanes>,
+    /// An upload the user started by hand: its calls take the next free lane ([`lanes`],
+    /// First).
+    pub first: bool,
+}
+
+/// Why a transfer ended without its result.
+#[derive(Debug, thiserror::Error)]
+pub enum TransferError {
+    /// The target failed in a way a retry does not mend.
+    #[error("{0}")]
+    Target(#[from] TargetError),
+    /// A file on this PC could not be read or written.
+    #[error("{what}: {source}")]
+    File { what: &'static str, source: io::Error },
+    /// The file changed while it was read; nothing of it stays on the target as a copy.
+    #[error("the file changed while it was uploaded")]
+    FileChanged,
+    /// The target holds something else than what was sent or recorded.
+    #[error("the copy on the target is not the file: {0}")]
+    WrongCopy(Mismatch),
+    /// The transfer was told to stop; an upload's journal stays for the resume.
+    #[error("the transfer was stopped")]
+    Stopped,
+}
+
+impl TransferError {
+    fn file(what: &'static str) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self::File { what, source }
+    }
+}
+
+impl<'a> Transfer<'a> {
+    /// A transfer that cuts files as the product does, on lanes of its own.
+    pub fn new(target: &'a dyn Target, pace: &'a Pace<'a>, progress: &'a Progress) -> Self {
+        Self {
+            target,
+            pace,
+            progress,
+            part_size: ByteSize::from_bytes(PART_SIZE),
+            lanes: Arc::new(Lanes::default()),
+            first: false,
+        }
+    }
+
+    /// The same transfer on `lanes`, which other transfers share; `first` for an upload the
+    /// user started by hand ([`lanes`], First).
+    #[must_use]
+    pub fn sharing(mut self, lanes: Arc<Lanes>, first: bool) -> Self {
+        self.lanes = lanes;
+        self.first = first;
+        self
+    }
+
+    /// Uploads one file through its journal ([`upload`], One file).
+    pub fn upload_file(&self, upload: &FileUpload<'_>) -> Result<Uploaded, TransferError> {
+        upload::Uploading(self).upload_file(upload)
+    }
+
+    /// Uploads a clip: its video, then its picture, then its sidecar ([`upload`], One clip).
+    /// The copy is the caller's to record in the sidecar; the journal goes after that.
+    pub fn upload_clip(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
+        upload::Uploading(self).upload_clip(clip)
+    }
+
+    /// Downloads the video of `copy` to `dest` ([`download`]). On any failure `dest` is as it
+    /// was and no temp file stays.
+    pub fn download(&self, copy: &CloudCopy, dest: &Path) -> Result<Downloaded, TransferError> {
+        self.download_told(copy, dest, &|_done, _total| {})
+    }
+
+    /// [`Self::download`] for a job that shows how far it is: `told` hears the bytes done of
+    /// the copy's size, on this thread.
+    pub fn download_told(
+        &self,
+        copy: &CloudCopy,
+        dest: &Path,
+        told: &dyn Fn(u64, u64),
+    ) -> Result<Downloaded, TransferError> {
+        download::Downloading(self).download(copy, dest, told)
+    }
+
+    /// Runs `call` until it succeeds, waiting out a failure that may pass up to [`TRIES`]
+    /// times in a row (module doc, [`retry`]).
+    fn attempt<T>(
+        &self,
+        backoff: &mut Backoff,
+        what: &str,
+        mut call: impl FnMut() -> Result<T, TargetError>,
+    ) -> Result<T, TransferError> {
+        loop {
+            if self.pace.wait.stopped() {
+                return Err(TransferError::Stopped);
+            }
+            let error = match call() {
+                Ok(value) => {
+                    backoff.succeeded();
+                    self.progress.set_problem(None);
+                    return Ok(value);
+                }
+                Err(error) => error,
+            };
+            if self.pace.wait.stopped() {
+                return Err(TransferError::Stopped);
+            }
+            let wait = match backoff.after(&error) {
+                Next::RetryIn(wait) => wait,
+                Next::GiveUp => {
+                    tracing::warn!("{what} failed {TRIES} times in a row, giving up: {error}");
+                    return Err(TransferError::Target(error));
+                }
+                Next::StopTarget | Next::SkipClip(_) => return Err(TransferError::Target(error)),
+            };
+            tracing::warn!("{what} failed, trying again in {wait}: {error}");
+            self.progress.set_problem(Some(error.what));
+            if self.pace.wait.wait(wait) {
+                return Err(TransferError::Stopped);
+            }
+        }
+    }
+
+    /// [`Transfer::attempt`] for a call of an upload: each try holds a lane while it runs and
+    /// gives it back before a wait ([`lanes`]).
+    fn attempt_on_lane<T>(
+        &self,
+        backoff: &mut Backoff,
+        what: &str,
+        mut call: impl FnMut() -> Result<T, TargetError>,
+    ) -> Result<T, TransferError> {
+        self.attempt(backoff, what, || {
+            let Some(_lane) = self.lanes.take(self.pace.wait, self.first) else {
+                return Err(TargetError::new(Problem::Stopped, format!("{what}: stopped")));
+            };
+            call()
+        })
+    }
+
+    /// A back-off seeded by the clock.
+    fn backoff(&self) -> Backoff {
+        Backoff::new(self.pace.clock.now().as_hns().cast_unsigned())
+    }
+}
+
+/// The length and modified time of the file at `path`, as the library's scan stamps a video
+/// (`bsp_store::library::ClipEntry`): the time to the millisecond.
+pub fn file_stamp(path: &Path) -> io::Result<FileStamp> {
+    stamp_of(&std::fs::metadata(path)?)
+}
+
+fn stamp_of(meta: &Metadata) -> io::Result<FileStamp> {
+    Ok(FileStamp {
+        size: ByteSize::from_bytes(meta.len()),
+        modified: bsp_store::library::wall_time(meta.modified()?),
+    })
+}
+
+#[cfg(test)]
+mod download_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
+mod throughput_tests;
+#[cfg(test)]
+mod upload_tests;

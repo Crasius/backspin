@@ -1,0 +1,166 @@
+size CUresult 4
+align CUresult 4
+size CUdevice 4
+align CUdevice 4
+size CUdeviceptr 8
+align CUdeviceptr 8
+size CUcontext 8
+align CUcontext 8
+size CUstream 8
+align CUstream 8
+size CUarray 8
+align CUarray 8
+size CUgraphicsResource 8
+align CUgraphicsResource 8
+size CUDA_MEMCPY2D 128
+align CUDA_MEMCPY2D 8
+offset CUDA_MEMCPY2D srcXInBytes 0
+offset CUDA_MEMCPY2D srcY 8
+offset CUDA_MEMCPY2D srcMemoryType 16
+offset CUDA_MEMCPY2D srcHost 24
+offset CUDA_MEMCPY2D srcDevice 32
+offset CUDA_MEMCPY2D srcArray 40
+offset CUDA_MEMCPY2D srcPitch 48
+offset CUDA_MEMCPY2D dstXInBytes 56
+offset CUDA_MEMCPY2D dstY 64
+offset CUDA_MEMCPY2D dstMemoryType 72
+offset CUDA_MEMCPY2D dstHost 80
+offset CUDA_MEMCPY2D dstDevice 88
+offset CUDA_MEMCPY2D dstArray 96
+offset CUDA_MEMCPY2D dstPitch 104
+offset CUDA_MEMCPY2D WidthInBytes 112
+offset CUDA_MEMCPY2D Height 120
+const CUDA_SUCCESS 0
+const CU_CTX_SCHED_BLOCKING_SYNC 4
+const CU_MEMORYTYPE_HOST 1
+const CU_MEMORYTYPE_DEVICE 2
+const CU_MEMORYTYPE_ARRAY 3
+const CU_GRAPHICS_REGISTER_FLAGS_WRITE_DISCARD 2
+const CU_GL_DEVICE_LIST_ALL 1
+const CU_STREAM_NON_BLOCKING 1
+size CUVIDDECODECAPS 88
+align CUVIDDECODECAPS 4
+offset CUVIDDECODECAPS eCodecType 0
+offset CUVIDDECODECAPS eChromaFormat 4
+offset CUVIDDECODECAPS nBitDepthMinus8 8
+offset CUVIDDECODECAPS reserved1 12
+offset CUVIDDECODECAPS bIsSupported 24
+offset CUVIDDECODECAPS nNumNVDECs 25
+offset CUVIDDECODECAPS nOutputFormatMask 26
+offset CUVIDDECODECAPS nMaxWidth 28
+offset CUVIDDECODECAPS nMaxHeight 32
+offset CUVIDDECODECAPS nMaxMBCount 36
+offset CUVIDDECODECAPS nMinWidth 40
+offset CUVIDDECODECAPS nMinHeight 42
+offset CUVIDDECODECAPS bIsHistogramSupported 44
+offset CUVIDDECODECAPS nCounterBitDepth 45
+offset CUVIDDECODECAPS nMaxHistogramBins 46
+offset CUVIDDECODECAPS bIsDecodeStatsSupported 48
+offset CUVIDDECODECAPS reserved4 49
+offset CUVIDDECODECAPS reserved3 52
+size CUVIDDECODECREATEINFO 112
+align CUVIDDECODECREATEINFO 8
+offset CUVIDDECODECREATEINFO ulWidth 0
+offset CUVIDDECODECREATEINFO ulHeight 4
+offset CUVIDDECODECREATEINFO ulNumDecodeSurfaces 8
+offset CUVIDDECODECREATEINFO CodecType 12
+offset CUVIDDECODECREATEINFO ChromaFormat 16
+offset CUVIDDECODECREATEINFO ulCreationFlags 20
+offset CUVIDDECODECREATEINFO bitDepthMinus8 24
+offset CUVIDDECODECREATEINFO ulIntraDecodeOnly 28
+offset CUVIDDECODECREATEINFO ulMaxWidth 32
+offset CUVIDDECODECREATEINFO ulMaxHeight 36
+offset CUVIDDECODECREATEINFO Reserved1 40
+offset CUVIDDECODECREATEINFO display_area 44
+offset CUVIDDECODECREATEINFO OutputFormat 52
+offset CUVIDDECODECREATEINFO DeinterlaceMode 56
+offset CUVIDDECODECREATEINFO ulTargetWidth 60
+offset CUVIDDECODECREATEINFO ulTargetHeight 64
+offset CUVIDDECODECREATEINFO ulNumOutputSurfaces 68
+offset CUVIDDECODECREATEINFO vidLock 72
+offset CUVIDDECODECREATEINFO target_rect 80
+offset CUVIDDECODECREATEINFO enableHistogram 88
+offset CUVIDDECODECREATEINFO enableDecodeFeatures 92
+offset CUVIDDECODECREATEINFO Reserved2 96
+size CUVIDPICPARAMS 4280
+align CUVIDPICPARAMS 8
+size CUVIDPROCPARAMS 264
+align CUVIDPROCPARAMS 8
+offset CUVIDPROCPARAMS progressive_frame 0
+offset CUVIDPROCPARAMS second_field 4
+offset CUVIDPROCPARAMS top_field_first 8
+offset CUVIDPROCPARAMS unpaired_field 12
+offset CUVIDPROCPARAMS reserved_flags 16
+offset CUVIDPROCPARAMS reserved_zero 20
+offset CUVIDPROCPARAMS raw_input_dptr 24
+offset CUVIDPROCPARAMS raw_input_pitch 32
+offset CUVIDPROCPARAMS raw_input_format 36
+offset CUVIDPROCPARAMS raw_output_dptr 40
+offset CUVIDPROCPARAMS raw_output_pitch 48
+offset CUVIDPROCPARAMS Reserved1 52
+offset CUVIDPROCPARAMS output_stream 56
+offset CUVIDPROCPARAMS Reserved 64
+offset CUVIDPROCPARAMS histogram_dptr 248
+offset CUVIDPROCPARAMS pCuvidProcExt 256
+const cudaVideoCodec_H264 4
+const cudaVideoCodec_HEVC 8
+const cudaVideoCodec_AV1 11
+const cudaVideoChromaFormat_420 1
+const cudaVideoChromaFormat_444 3
+const cudaVideoSurfaceFormat_NV12 0
+const cudaVideoSurfaceFormat_P016 1
+const cudaVideoSurfaceFormat_YUV444 2
+const cudaVideoSurfaceFormat_YUV444_16Bit 3
+const cudaVideoDeinterlaceMode_Weave 0
+const cudaVideoCreate_PreferCUVID 4
+size CUVIDEOFORMAT 64
+align CUVIDEOFORMAT 4
+offset CUVIDEOFORMAT codec 0
+offset CUVIDEOFORMAT frame_rate 4
+offset CUVIDEOFORMAT progressive_sequence 12
+offset CUVIDEOFORMAT bit_depth_luma_minus8 13
+offset CUVIDEOFORMAT bit_depth_chroma_minus8 14
+offset CUVIDEOFORMAT min_num_decode_surfaces 15
+offset CUVIDEOFORMAT coded_width 16
+offset CUVIDEOFORMAT coded_height 20
+offset CUVIDEOFORMAT display_area 24
+offset CUVIDEOFORMAT chroma_format 40
+offset CUVIDEOFORMAT bitrate 44
+offset CUVIDEOFORMAT display_aspect_ratio 48
+offset CUVIDEOFORMAT video_signal_description 56
+offset CUVIDEOFORMAT seqhdr_data_length 60
+size CUVIDEOFORMATEX 1088
+align CUVIDEOFORMATEX 4
+offset CUVIDEOFORMATEX format 0
+offset CUVIDEOFORMATEX raw_seqhdr_data 64
+size CUVIDSOURCEDATAPACKET 24
+align CUVIDSOURCEDATAPACKET 8
+offset CUVIDSOURCEDATAPACKET flags 0
+offset CUVIDSOURCEDATAPACKET payload_size 4
+offset CUVIDSOURCEDATAPACKET payload 8
+offset CUVIDSOURCEDATAPACKET timestamp 16
+size CUVIDPARSERDISPINFO 24
+align CUVIDPARSERDISPINFO 8
+offset CUVIDPARSERDISPINFO picture_index 0
+offset CUVIDPARSERDISPINFO progressive_frame 4
+offset CUVIDPARSERDISPINFO top_field_first 8
+offset CUVIDPARSERDISPINFO repeat_first_field 12
+offset CUVIDPARSERDISPINFO timestamp 16
+size CUVIDPARSERPARAMS 136
+align CUVIDPARSERPARAMS 8
+offset CUVIDPARSERPARAMS CodecType 0
+offset CUVIDPARSERPARAMS ulMaxNumDecodeSurfaces 4
+offset CUVIDPARSERPARAMS ulClockRate 8
+offset CUVIDPARSERPARAMS ulErrorThreshold 12
+offset CUVIDPARSERPARAMS ulMaxDisplayDelay 16
+offset CUVIDPARSERPARAMS uReserved1 24
+offset CUVIDPARSERPARAMS pUserData 40
+offset CUVIDPARSERPARAMS pfnSequenceCallback 48
+offset CUVIDPARSERPARAMS pfnDecodePicture 56
+offset CUVIDPARSERPARAMS pfnDisplayPicture 64
+offset CUVIDPARSERPARAMS pfnGetOperatingPoint 72
+offset CUVIDPARSERPARAMS pfnGetSEIMsg 80
+offset CUVIDPARSERPARAMS pvReserved2 88
+offset CUVIDPARSERPARAMS pExtVideoInfo 128
+const CUVID_PKT_TIMESTAMP 2
+const CUVID_PKT_ENDOFPICTURE 8

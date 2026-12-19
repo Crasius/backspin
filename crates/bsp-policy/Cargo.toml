@@ -1,0 +1,14 @@
+[package]
+name = "bsp-policy"
+description = "The clip trigger policy: per-kind rolls, one clip per fight or round, streaks, the pause between clips, the replay buffer's limit; and the split of a long recording into the clips the same rules make."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-model.workspace = true

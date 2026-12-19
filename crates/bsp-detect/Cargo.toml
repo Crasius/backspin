@@ -1,0 +1,32 @@
+[package]
+name = "bsp-detect"
+description = "Game-event detection without machine learning: HUD rules on region statistics, fusion, game profiles."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The synthetic banner crops (`synthetic`) for the engine's detector tests (rule `testing`,
+# test-support).
+test-support = []
+
+# The rules read only `bsp_model::detect::ClassMasks`; the GPU reduction that fills them lives in
+# `bsp-gpu` and reaches the detector through the engine, so this crate links no GPU code.
+[dependencies]
+# The HUD half of a game integration: a game's languages and their profile files.
+bsp-integration.workspace = true
+bsp-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+png.workspace = true
+
+[dev-dependencies]
+# The tests run the rules on the shipped THE FINALS profile, found through the registry.
+bsp-games.workspace = true
+bsp-testkit.workspace = true

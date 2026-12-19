@@ -1,0 +1,103 @@
+{
+  "game": "deadlock",
+  "game_version": "the builds after the update of 2026-09-29 by the upload dates (2026-10-18 to 2026-11-14); not shown in the footage. Measured on English-HUD footage plus ten badges of a German HUD (recorded clips); other languages not checked",
+  "files": {
+    "assis.png": "7fc7d11914d7e38cd8ae04bc5da34e295385da156524034ad3b68fbdc838f507",
+    "assist.png": "36bba813bf87695ca2727f53c9bb5767193da03f9d5032245579034547e37502",
+    "kil.png": "01eb54c3849754a19e413c534efa2dc36aaa32dcb785e2c1cbb64619debfa5ed",
+    "kill.png": "ff685a0105495c3abf2176c1458bf170be5b3b6cbd95afb61eb829c37681ae2a",
+    "profile.json": "535e65dd5d858d436f3d406fd69dcbf8e0cf6737e219683be89c7e055fea97a5"
+  },
+  "masks": [
+    {
+      "file": "assis.png",
+      "word": "ASSIS",
+      "clip": "20261026_I3-gaj194IQ.mkv",
+      "source": "https://www.youtube.com/watch?v=I3-gaj194IQ",
+      "time_s": 968.6,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        149,
+        52,
+        200,
+        67
+      ]
+    },
+    {
+      "file": "assist.png",
+      "word": "ASSIST",
+      "clip": "20261018_hE7XxjskuUM.mkv",
+      "source": "https://www.youtube.com/watch?v=hE7XxjskuUM",
+      "time_s": 269.5,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        284,
+        39,
+        354,
+        54
+      ]
+    },
+    {
+      "file": "kil.png",
+      "word": "KIL",
+      "clip": "20261114_r2jWH0L2XW0.mkv",
+      "source": "https://www.youtube.com/watch?v=r2jWH0L2XW0",
+      "time_s": 847.4,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        297,
+        53,
+        335,
+        68
+      ]
+    },
+    {
+      "file": "kill.png",
+      "word": "KILL",
+      "clip": "20261018_hE7XxjskuUM.mkv",
+      "source": "https://www.youtube.com/watch?v=hE7XxjskuUM",
+      "time_s": 252.5,
+      "resolution": [
+        2560,
+        1440
+      ],
+      "hud_scale": "default",
+      "cells": [
+        296,
+        39,
+        343,
+        54
+      ]
+    }
+  ],
+  "evaluation": {
+    "run": "2026-11-17-dlf-held2 (one run per video: 2026-11-17-dlf-held2-20261101_MIZX3zqJtbg, -20261116_76WqrRATrhI, -20261116_cX-hmO9T_3o)",
+    "labels": "3 public videos (Standard, Ranked, Street Brawl), 4500 s in the label files' windows, labels deadlock-public/held-out-2 (reviewed 2026-11-17, made before the first tuning run of profile version 2 and hashed then). Held out until this run, which is the only one on them. The 4 misses are badges shown while the player was dead and spectating, which the dead state does not count",
+    "kinds": [
+      {
+        "kind": "kill",
+        "labelled": 30,
+        "detected": 29,
+        "matched": 29
+      },
+      {
+        "kind": "assist",
+        "labelled": 38,
+        "detected": 35,
+        "matched": 35
+      }
+    ]
+  }
+}

@@ -1,0 +1,723 @@
+//! Crate-level rules from `cargo metadata` and the member manifests: the dependency direction
+//! (RS-DO-03), UI crates only in the app's crates, profiles only in the root manifest
+//! (RS-PERF-05), every dependency declared once in `[workspace.dependencies]` (rule `rust`,
+//! Dependencies), and the `test-support` feature only for tests (rule `testing`).
+
+use crate::finding::{Finding, Rule};
+use crate::items::TEST_FEATURE;
+use crate::repo::Crate;
+
+/// The direction table (.agents/rules/crates.md, Workspace; keep both in step): each member, the
+/// workspace crates it may depend on as a normal, build or dev dependency, and the ones it may
+/// use only as a dev-dependency. A new member needs a row here before it builds clean; crates
+/// are checked the moment they appear under `crates/`. A member may also name itself as a
+/// dev-dependency: that only turns on its own `test-support` for its integration tests and
+/// crosses to no other crate. A name ending in `*` stands for every crate it starts: `game-*` is
+/// each game's integration crate, one row for all of them, and only `bsp-games` may
+/// depend on them, so a new game adds no row.
+const DIRECTION: &[(&str, &[&str], &[&str])] = &[
+    // Layer 0: the add-on contract as plain data, and the domain model on it.
+    ("bsp-addon", &[], &[]),
+    ("bsp-model", &["bsp-addon"], &[]),
+    // Layer 1.
+    ("bsp-testkit", &["bsp-model"], &[]),
+    ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-store", &["bsp-addon", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-input", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-ipc", &["bsp-addon", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-integration", &["bsp-model"], &[]),
+    // Layer 2: the games' integrations and their registry.
+    ("game-*", &["bsp-model", "bsp-integration"], &[]),
+    ("bsp-games", &["bsp-model", "bsp-integration", "game-*"], &["bsp-detect"]),
+    // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
+    // split of a long recording decide by it.
+    ("bsp-policy", &["bsp-model"], &[]),
+    // Layer 3.
+    ("bsp-gpu", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-audio", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-media", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-events", &["bsp-model", "bsp-integration", "bsp-policy"], &["bsp-testkit", "bsp-games"]),
+    ("bsp-detect", &["bsp-model", "bsp-integration"], &["bsp-testkit", "bsp-games"]),
+    ("bsp-sdk", &["bsp-model"], &[]),
+    // Layer 4.
+    ("bsp-capture", &["bsp-model", "bsp-gpu"], &["bsp-testkit", "bsp-games"]),
+    // Its GPU tests read their streams back on the encoding adapter's decoder.
+    (
+        "bsp-encode",
+        &["bsp-model", "bsp-gpu", "bsp-sdk"],
+        &["bsp-testkit", "bsp-decode", "bsp-media"],
+    ),
+    // Hardware video decode for the app: the vendors' decoders on the recording adapter.
+    ("bsp-decode", &["bsp-model", "bsp-gpu", "bsp-media", "bsp-sdk"], &["bsp-testkit"]),
+    // The cloud module: the upload engine the cloud add-ons share.
+    ("bsp-cloud", &["bsp-model", "bsp-store", "bsp-media"], &["bsp-testkit"]),
+    // Layer 5.
+    (
+        "bsp-engine",
+        &[
+            "bsp-model",
+            "bsp-ring",
+            "bsp-store",
+            "bsp-input",
+            "bsp-gpu",
+            "bsp-audio",
+            "bsp-media",
+            "bsp-events",
+            "bsp-policy",
+            "bsp-capture",
+            "bsp-encode",
+            "bsp-decode",
+            "bsp-detect",
+            "bsp-integration",
+            "bsp-games",
+        ],
+        &["bsp-testkit"],
+    ),
+    // Layer 6: the recorder process (bin backspin-recorder, shipped as Backspin Recorder.exe).
+    (
+        "bsp-recorder",
+        &["bsp-model", "bsp-store", "bsp-ipc", "bsp-games", "bsp-engine", "bsp-input"],
+        &["bsp-testkit", "bsp-addon"],
+    ),
+    // Layers 7 to 9: the UI crates.
+    // The theme without a window: what the widgets and an add-on's view stand on.
+    ("ui-theme", &["bsp-model"], &[]),
+    ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
+    ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
+    // The add-on kit: what an add-on's program links; no crate of the base may.
+    (
+        "bsp-addon-kit",
+        &["bsp-addon", "bsp-model", "bsp-store", "bsp-ipc", "ui-theme", "ui-widgets"],
+        &["bsp-testkit"],
+    ),
+    // The add-ons' programs: `addon-cloud-s3` (bin backspin-addon-cloud-s3, shipped as
+    // `addons\cloud-s3\Backspin Cloud.exe`) and every later one, one row for all of them
+    // as for the games. No row lists an add-on or the kit but this one: the base never links
+    // either (RL019, module `base`).
+    (
+        "addon-*",
+        &[
+            "bsp-addon",
+            "bsp-addon-kit",
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-cloud",
+            "bsp-media",
+            "bsp-decode",
+            "ui-theme",
+            "ui-widgets",
+        ],
+        &["bsp-testkit"],
+    ),
+    (
+        "ui-player",
+        &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
+        &["bsp-testkit"],
+    ),
+    // The input overlay's editing, shared by the clip editor and the settings: no window, no
+    // player, no store.
+    ("ui-overlay", &["bsp-model", "bsp-input", "ui-theme", "ui-widgets"], &[]),
+    (
+        "ui-library",
+        &[
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-media",
+            "bsp-decode",
+            "ui-theme",
+            "ui-base",
+            "ui-widgets",
+            "ui-player",
+        ],
+        &["bsp-testkit"],
+    ),
+    (
+        "ui-editor",
+        &[
+            "bsp-model",
+            "bsp-store",
+            "bsp-input",
+            "bsp-media",
+            "ui-theme",
+            "ui-base",
+            "ui-widgets",
+            "ui-overlay",
+            "ui-player",
+        ],
+        &["bsp-testkit"],
+    ),
+    (
+        "ui-settings",
+        &[
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-integration",
+            "bsp-games",
+            "bsp-input",
+            "ui-theme",
+            "ui-base",
+            "ui-widgets",
+            "ui-overlay",
+        ],
+        &["bsp-testkit"],
+    ),
+    // Layer 10: the app (bin backspin, shipped as Backspin.exe), on every ui-* crate.
+    (
+        "bsp-app",
+        &[
+            "bsp-model",
+            "bsp-games",
+            "bsp-policy",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-media",
+            "bsp-decode",
+            "bsp-addon",
+            "ui-theme",
+            "ui-base",
+            "ui-widgets",
+            "ui-player",
+            "ui-library",
+            "ui-editor",
+            "ui-settings",
+        ],
+        &["bsp-testkit"],
+    ),
+    // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
+    // window on the app's theme and widgets; it links no program it installs.
+    ("bsp-setup", &["bsp-model", "bsp-addon", "ui-theme", "ui-widgets"], &[]),
+    ("repo-lint", &[], &[]),
+    ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games"], &[]),
+    ("render-icon", &[], &[]),
+    // The anti-cheat proof: the product's reads through bsp-capture, run against the
+    // pattern window in its ignored test.
+    ("ac-proof", &["bsp-capture"], &["bsp-model", "bsp-testkit"]),
+];
+
+/// The workspace crates a member may depend on: any kind, and dev-only.
+type Allowed = (&'static [&'static str], &'static [&'static str]);
+
+/// The workspace crates `name` may depend on, or `None` when it has no row.
+fn allowed_dependencies(name: &str) -> Option<Allowed> {
+    DIRECTION.iter().find(|(row, _, _)| names(row, name)).map(|&(_, normal, dev)| (normal, dev))
+}
+
+/// Whether the table's `pattern` names the crate `name`: itself, or with a trailing `*` every
+/// crate it starts (module doc of [`DIRECTION`]).
+fn names(pattern: &str, name: &str) -> bool {
+    pattern.strip_suffix('*').map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
+/// UI crates; only the app's crates may depend on them, so the recorder and the domain crates
+/// stay testable without a window.
+const UI_CRATES: &[&str] = &["egui", "eframe", "egui_extras", "egui_kittest", "resvg"];
+/// The window crate: the app's window. A crate that draws without a window of its own may not
+/// depend on it ([`is_windowless`]).
+const WINDOW_CRATE: &str = "eframe";
+
+/// The UI owners without a window: the theme and the widgets, which an add-on's view
+/// links, the add-on kit and the add-ons' programs, whose views draw into the app's frame.
+fn is_windowless(name: &str) -> bool {
+    matches!(name, "ui-theme" | "ui-widgets" | "bsp-addon-kit") || name.starts_with("addon-")
+}
+
+/// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `render-icon`, the dev
+/// tool that draws the app icon (a UI asset; it ships nothing and links into no binary), and the
+/// add-on kit and the add-ons' programs, whose views are egui code without a window, and
+/// `bsp-setup`, the setup with its own window.
+fn is_ui_owner(name: &str) -> bool {
+    name == "bsp-app"
+        || name == "bsp-setup"
+        || name == "render-icon"
+        || name == "bsp-addon-kit"
+        || name.starts_with("ui-")
+        || name.starts_with("addon-")
+}
+
+pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
+    let members: Vec<&str> = crates.iter().map(|c| c.name.as_str()).collect();
+    let mut findings = Vec::new();
+    for krate in crates {
+        let manifest = format!("{}/Cargo.toml", krate.dir);
+        let Some((normal, dev)) = allowed_dependencies(&krate.name) else {
+            findings.push(Finding::file(
+                Rule::CrateDirection,
+                &manifest,
+                format!(
+                    "crate {} has no row in the dependency direction table (tools/repo-lint/src/manifest.rs); \
+                     add it with the workspace crates it may use (.agents/rules/crates.md, Workspace)",
+                    krate.name
+                ),
+            ));
+            continue;
+        };
+        for dependency in &krate.dependencies {
+            let name = dependency.name.as_str();
+            let listed = |list: &[&str]| list.iter().any(|pattern| names(pattern, name));
+            let allowed =
+                listed(normal) || (dependency.dev_only && (listed(dev) || name == krate.name));
+            if members.contains(&name) && !allowed {
+                findings.push(Finding::file(
+                    Rule::CrateDirection,
+                    &manifest,
+                    format!(
+                        "{} depends on {name}; {}. Move the shared item down to a crate both may \
+                         use: bsp-model for domain types, ui-theme or ui-base for UI code (RS-DO-03)",
+                        krate.name,
+                        allowed_text(normal, dev)
+                    ),
+                ));
+            }
+            if UI_CRATES.contains(&name) && !is_ui_owner(&krate.name) {
+                findings.push(Finding::file(
+                    Rule::UiDependency,
+                    &manifest,
+                    format!(
+                        "{} depends on the UI crate {name}; only bsp-app and the ui-* crates may (RS-DO-03)",
+                        krate.name
+                    ),
+                ));
+            }
+            if name == WINDOW_CRATE && is_windowless(&krate.name) {
+                findings.push(Finding::file(
+                    Rule::UiDependency,
+                    &manifest,
+                    format!(
+                        "{} depends on {WINDOW_CRATE}; it draws without a window of its own (the \
+                         theme, the widgets, the add-on kit and the add-ons' views). Use \
+                         egui and ui-theme; the window code stays in ui-base",
+                        krate.name
+                    ),
+                ));
+            }
+        }
+    }
+    findings
+}
+
+/// Crate manifests under `crates/` that are not workspace members: cargo would not check them,
+/// and neither would the direction table.
+pub fn check_membership(manifests: &[String], crates: &[Crate]) -> Vec<Finding> {
+    manifests
+        .iter()
+        .filter(|manifest| {
+            !crates.iter().any(|krate| format!("{}/Cargo.toml", krate.dir) == **manifest)
+        })
+        .map(|manifest| {
+            Finding::file(
+                Rule::CrateDirection,
+                manifest,
+                "this crate is not a workspace member: add \"crates/*\" to [workspace] members in \
+                 the root Cargo.toml (.agents/rules/crates.md, Workspace)"
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn allowed_text(normal: &[&str], dev: &[&str]) -> String {
+    let normal = if normal.is_empty() {
+        "it may use no workspace crate".to_owned()
+    } else {
+        format!("it may use {}", normal.join(", "))
+    };
+    if dev.is_empty() {
+        normal
+    } else {
+        format!("{normal}, and {} only as a dev-dependency", dev.join(", "))
+    }
+}
+
+/// Profile tables, dependencies that bypass `[workspace.dependencies]`, and the test feature in a
+/// shipped dependency, in a member manifest.
+pub fn check_member_manifest(path: &str, text: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("[profile") {
+            findings.push(Finding::at(
+                Rule::MemberProfile,
+                path,
+                index + 1,
+                "Cargo ignores profiles outside the root manifest: move it to the root Cargo.toml (RS-PERF-05)".to_owned(),
+            ));
+        }
+    }
+    for dependency in dependencies(text).into_iter().filter(|d| !d.inherits) {
+        findings.push(Finding::at(
+            Rule::WorkspaceDependency,
+            path,
+            dependency.line,
+            format!(
+                "{} is declared here; declare it once in [workspace.dependencies] of the root Cargo.toml \
+                 and use `{}.workspace = true` (rule rust, Dependencies)",
+                dependency.name, dependency.name
+            ),
+        ));
+    }
+    for line in test_feature_lines(text) {
+        findings.push(Finding::at(
+            Rule::TestSupportFeature,
+            path,
+            line,
+            format!(
+                "a shipped dependency turns on `{TEST_FEATURE}`, which links test fakes into the \
+                 app; enable it under [dev-dependencies] or forward it from [features] (rule testing)"
+            ),
+        ));
+    }
+    findings
+}
+
+/// Lines that turn on a dependency's `test-support` feature outside `[dev-dependencies]`: in a
+/// normal or build dependency table, per target or dotted. A `[features]` list may forward the
+/// feature (`test-support = ["bsp-model/test-support"]`), since a feature only adds test items.
+fn test_feature_lines(text: &str) -> Vec<usize> {
+    let quoted = format!("\"{TEST_FEATURE}\"");
+    let mut in_shipped_table = false;
+    let mut lines = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.split(" #").next().unwrap_or_default().trim();
+        if line.starts_with('[') {
+            let header = line.trim_matches(|c| c == '[' || c == ']');
+            let lists_dependencies =
+                header.ends_with("dependencies") || header.contains("dependencies.");
+            in_shipped_table = lists_dependencies && !header.contains("dev-dependencies");
+            continue;
+        }
+        if in_shipped_table && line.contains(&quoted) {
+            lines.push(index + 1);
+        }
+    }
+    lines
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Dependency {
+    pub name: String,
+    pub line: usize,
+    /// Declared with `workspace = true`.
+    pub inherits: bool,
+}
+
+/// The dependencies of a member manifest, from every `[*dependencies]` table (normal, dev, build,
+/// per target) and every `[dependencies.<name>]` table. Not a TOML parser: it follows the layout
+/// Cargo manifests use (one key per line, values that may span lines).
+pub fn dependencies(text: &str) -> Vec<Dependency> {
+    let mut out: Vec<Dependency> = Vec::new();
+    let mut in_table = false;
+    let mut in_dotted = false;
+    let mut open: Option<(String, usize, String)> = None;
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.split(" #").next().unwrap_or_default().trim();
+        if let Some((name, start, mut value)) = open.take() {
+            value.push_str(line);
+            finish_or_keep(&mut out, &mut open, name, start, value);
+            continue;
+        }
+        if line.starts_with('[') {
+            let header = line.trim_matches(|c| c == '[' || c == ']');
+            in_table = header.ends_with("dependencies") && !header.starts_with("workspace");
+            let dotted =
+                header.rsplit_once("dependencies.").filter(|_| !header.starts_with("workspace"));
+            in_dotted = dotted.is_some();
+            if let Some((_, name)) = dotted {
+                out.push(Dependency { name: name.to_owned(), line: index + 1, inherits: false });
+            }
+            continue;
+        }
+        if in_dotted
+            && line.replace(' ', "") == "workspace=true"
+            && let Some(last) = out.last_mut()
+        {
+            last.inherits = true;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|_| in_table) else {
+            continue;
+        };
+        finish_or_keep(
+            &mut out,
+            &mut open,
+            key.trim().to_owned(),
+            index + 1,
+            value.trim().to_owned(),
+        );
+    }
+    out
+}
+
+fn finish_or_keep(
+    out: &mut Vec<Dependency>,
+    open: &mut Option<(String, usize, String)>,
+    key: String,
+    line: usize,
+    value: String,
+) {
+    if nesting(&value) > 0 {
+        *open = Some((key, line, value));
+        return;
+    }
+    let (name, inherits) = match key.strip_suffix(".workspace") {
+        Some(name) => (name.to_owned(), value == "true"),
+        None => (key, value.replace(' ', "").contains("workspace=true")),
+    };
+    out.push(Dependency { name, line, inherits });
+}
+
+/// How many `{`/`[` of a TOML value are still open at its end.
+pub fn nesting(value: &str) -> i32 {
+    value.chars().fold(0i32, |depth, c| match c {
+        '{' | '[' => depth + 1,
+        '}' | ']' => depth - 1,
+        _ => depth,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repo::CrateDependency;
+
+    #[test]
+    fn reads_dependencies_from_every_kind_of_table() {
+        let manifest = "[package]\nname = \"x\"\n\n[dependencies]\nserde.workspace = true\n\
+            arboard = { version = \"3.7\", default-features = false }\n\
+            windows-sys = { workspace = true, features = [\n    \"A\",\n] }\n\
+            [target.'cfg(windows)'.build-dependencies]\nwinresource = \"0.1\"\n\
+            [dev-dependencies.wiremock]\nworkspace = true\n\
+            [package.metadata.bundle]\nname = \"Backspin\"\n";
+        let summary: Vec<(String, usize, bool)> =
+            dependencies(manifest).into_iter().map(|d| (d.name, d.line, d.inherits)).collect();
+        assert_eq!(
+            summary,
+            [
+                ("serde".to_owned(), 5, true),
+                ("arboard".to_owned(), 6, false),
+                ("windows-sys".to_owned(), 7, true),
+                ("winresource".to_owned(), 11, false),
+                ("wiremock".to_owned(), 12, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn workspace_table_and_package_keys_are_not_dependencies() {
+        let root = "[workspace.dependencies]\nserde = \"1\"\n[package]\nversion = \"1\"\n";
+        assert_eq!(dependencies(root), []);
+    }
+
+    fn krate(name: &str, dependencies: &[(&str, bool)]) -> Crate {
+        Crate {
+            name: name.to_owned(),
+            dir: format!("crates/{name}"),
+            dependencies: dependencies
+                .iter()
+                .map(|&(dependency, dev_only)| CrateDependency::new(dependency, dev_only))
+                .collect(),
+            roots: Vec::new(),
+        }
+    }
+
+    fn found(crates: &[Crate]) -> Vec<(Rule, String)> {
+        check_crates(crates).into_iter().map(|f| (f.rule, f.path)).collect()
+    }
+
+    #[test]
+    fn every_crate_the_table_names_has_a_row_and_only_the_app_crates_own_ui() {
+        for (name, normal, dev) in DIRECTION {
+            for dependency in normal.iter().chain(dev.iter()) {
+                assert!(allowed_dependencies(dependency).is_some(), "{name} -> {dependency}");
+            }
+        }
+        assert!(is_ui_owner("bsp-app"));
+        assert!(is_ui_owner("ui-library"));
+        assert!(!is_ui_owner("bsp-recorder"));
+        assert!(!is_ui_owner("bsp-engine"));
+    }
+
+    #[test]
+    fn the_test_kit_is_allowed_only_as_a_dev_dependency() {
+        let crates = [
+            krate("bsp-model", &[]),
+            krate("bsp-testkit", &[("bsp-model", false)]),
+            krate("bsp-ring", &[("bsp-model", false), ("bsp-testkit", true)]),
+            krate("bsp-store", &[("bsp-model", false), ("bsp-testkit", false)]),
+            krate("ui-base", &[("bsp-model", false), ("bsp-testkit", true)]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::CrateDirection, "crates/bsp-store/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/ui-base/Cargo.toml".to_owned()),
+            ]
+        );
+    }
+
+    /// The widgets and the theme stay off the window crate: an add-on's view links them
+    /// without `eframe`.
+    #[test]
+    fn the_theme_and_the_widgets_never_depend_on_the_window_crate() {
+        let crates = [
+            krate("bsp-model", &[]),
+            krate("bsp-store", &[("bsp-model", false)]),
+            krate("ui-theme", &[("bsp-model", false), ("ui-base", false)]),
+            krate("ui-base", &[("bsp-model", false), ("ui-theme", false)]),
+            krate("ui-widgets", &[("ui-theme", false), ("ui-base", false)]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::CrateDirection, "crates/ui-theme/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/ui-widgets/Cargo.toml".to_owned()),
+            ]
+        );
+    }
+
+    /// An add-on's view draws into the app's frame, so the kit and every add-on stand on
+    /// egui and the theme, never on the window crate, not even in their tests.
+    #[test]
+    fn the_kit_and_the_add_ons_never_depend_on_the_window_crate() {
+        let crates = [
+            krate("bsp-addon-kit", &[("egui", false), ("eframe", true)]),
+            krate("addon-cloud-s3", &[("bsp-addon-kit", false), ("egui", false)]),
+            krate("addon-share", &[("bsp-addon-kit", false), ("eframe", false)]),
+            krate("ui-player", &[("egui", false), ("eframe", false)]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::UiDependency, "crates/bsp-addon-kit/Cargo.toml".to_owned()),
+                (Rule::UiDependency, "crates/addon-share/Cargo.toml".to_owned()),
+            ]
+        );
+    }
+
+    /// One row holds every add-on; no other row lists an add-on or the kit, and nothing
+    /// may depend on an add-on's program.
+    #[test]
+    fn only_the_add_ons_row_names_the_kit_and_no_row_names_an_add_on() {
+        for (row, normal, dev) in DIRECTION {
+            for dependency in normal.iter().chain(dev.iter()) {
+                assert!(!dependency.starts_with("addon-"), "{row} may not depend on {dependency}");
+                assert!(*dependency != "bsp-addon-kit" || *row == "addon-*", "{row} -> the kit");
+            }
+        }
+        let crates = [
+            krate("bsp-addon-kit", &[("bsp-addon", false)]),
+            krate("addon-cloud-s3", &[("bsp-addon-kit", false), ("bsp-cloud", false)]),
+            krate("addon-share", &[("bsp-addon-kit", false), ("addon-cloud-s3", false)]),
+            krate("bsp-app", &[("bsp-addon", false), ("bsp-addon-kit", false)]),
+            krate("ui-settings", &[("addon-cloud-s3", true)]),
+            krate("bsp-addon", &[]),
+            krate("bsp-cloud", &[]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::CrateDirection, "crates/addon-share/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/bsp-app/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/ui-settings/Cargo.toml".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crate_may_name_itself_only_as_a_dev_dependency() {
+        let crates = [
+            krate("bsp-model", &[]),
+            krate("bsp-media", &[("bsp-model", false), ("bsp-media", true)]),
+            krate("bsp-store", &[("bsp-model", false), ("bsp-store", false)]),
+        ];
+        let normal_self = (Rule::CrateDirection, "crates/bsp-store/Cargo.toml".to_owned());
+        assert_eq!(found(&crates), [normal_self], "the dev-only self edge of bsp-media passes");
+    }
+
+    #[test]
+    fn upward_and_sideways_edges_and_ui_crates_outside_the_app_are_refused() {
+        let crates = [
+            krate("bsp-model", &[("egui", false)]),
+            krate("bsp-gpu", &[("bsp-model", false)]),
+            krate(
+                "bsp-capture",
+                &[("bsp-model", false), ("bsp-gpu", false), ("bsp-encode", false)],
+            ),
+            krate("bsp-encode", &[("bsp-gpu", false)]),
+            krate("bsp-recorder", &[("bsp-engine", false), ("bsp-media", false)]),
+            krate("bsp-engine", &[("bsp-capture", false), ("bsp-encode", false)]),
+            krate("bsp-media", &[("bsp-model", false)]),
+            krate("ui-player", &[("bsp-media", false), ("egui", false), ("eframe", false)]),
+            krate("bsp-app", &[("ui-player", false), ("egui_kittest", true)]),
+            krate("repo-lint", &[("bsp-model", false)]),
+            krate("render-icon", &[("resvg", false)]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::UiDependency, "crates/bsp-model/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/bsp-capture/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/bsp-recorder/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/repo-lint/Cargo.toml".to_owned()),
+            ]
+        );
+    }
+
+    /// One row holds every game crate, a new game needs none, and only the registry
+    /// links a game; a game links no other game and none of the machinery.
+    #[test]
+    fn every_game_crate_shares_one_row_and_only_the_registry_depends_on_one() {
+        let game = |name| krate(name, &[("bsp-model", false), ("bsp-integration", false)]);
+        let crates = [
+            game("game-cs2"),
+            game("game-new-one"),
+            krate("game-dota2", &[("bsp-integration", false), ("bsp-events", false)]),
+            krate("game-league", &[("bsp-integration", false), ("game-cs2", false)]),
+            krate("bsp-events", &[("bsp-model", false), ("bsp-integration", false)]),
+            krate(
+                "bsp-games",
+                &[("game-cs2", false), ("game-new-one", false), ("bsp-detect", true)],
+            ),
+            krate("bsp-engine", &[("bsp-games", false), ("game-cs2", false)]),
+            krate("ui-settings", &[("bsp-games", false), ("bsp-integration", false)]),
+        ];
+        assert_eq!(
+            found(&crates),
+            [
+                (Rule::CrateDirection, "crates/game-dota2/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/game-league/Cargo.toml".to_owned()),
+                (Rule::CrateDirection, "crates/bsp-engine/Cargo.toml".to_owned()),
+            ]
+        );
+        assert!(allowed_dependencies("gamey").is_none(), "the prefix is the dash too");
+    }
+
+    #[test]
+    fn a_crate_folder_outside_the_members_is_named() {
+        let manifests =
+            ["crates/bsp-model/Cargo.toml".to_owned(), "crates/bsp-ring/Cargo.toml".to_owned()];
+        let findings = check_membership(&manifests, &[krate("bsp-model", &[])]);
+        let paths: Vec<&str> = findings.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["crates/bsp-ring/Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_crate_without_a_row_is_named() {
+        assert_eq!(
+            found(&[krate("bsp-overlay", &[])]),
+            [(Rule::CrateDirection, "crates/bsp-overlay/Cargo.toml".to_owned())]
+        );
+    }
+
+    #[test]
+    fn test_support_is_enabled_only_for_tests() {
+        let manifest = "[features]\ntest-support = [\"bsp-model/test-support\", \"dep:bsp-testkit\"]\n\
+            [dependencies]\nbsp-model.workspace = true\n\
+            bsp-store = { workspace = true, features = [\"test-support\"] } # wrong\n\
+            [target.'cfg(windows)'.dependencies.bsp-gpu]\nworkspace = true\nfeatures = [\"test-support\"]\n\
+            [dev-dependencies]\nbsp-model = { workspace = true, features = [\"test-support\"] }\n\
+            [target.'cfg(windows)'.dev-dependencies]\nbsp-gpu = { workspace = true, features = [\"test-support\"] }\n";
+        assert_eq!(test_feature_lines(manifest), [5, 8]);
+    }
+}

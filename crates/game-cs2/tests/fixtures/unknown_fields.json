@@ -1,0 +1,20 @@
+{
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 14079, "steamid": "76561198000000001", "timestamp": 1794004000, "build_channel": "beta" },
+  "map": {
+    "mode": "premier", "name": "de_ancient", "phase": "a_phase_from_a_later_version", "round": 0,
+    "team_ct": { "score": 0, "consecutive_round_losses": 0, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "team_t": { "score": 0, "consecutive_round_losses": 0, "timeouts_remaining": 1, "matches_won_this_series": 0 },
+    "num_matches_to_win_series": 0, "current_spectators": 0, "souvenirs_total": 0,
+    "round_wins": { "1": "ct_win_elimination" }
+  },
+  "round": { "phase": "paused" },
+  "phase_countdowns": { "phase": "paused", "phase_ends_in": "12.4" },
+  "player": {
+    "steamid": "76561198000000001", "clan": "tag", "name": "owner", "observer_slot": 1, "team": "SPECTATOR", "activity": "textinput",
+    "state": { "health": 100, "armor": 0, "helmet": false, "flashed": 0, "smoked": 0, "burning": 0, "money": 800, "round_kills": 0, "round_killhs": 0, "round_totaldmg": 0, "equip_value": 200, "defusekit": false },
+    "match_stats": { "kills": 0, "assists": 0, "deaths": 0, "mvps": 0, "score": 0 },
+    "weapons": { "weapon_0": { "name": "weapon_knife", "paintkit": "default", "type": "Knife", "state": "holstered" } }
+  },
+  "allplayers": {},
+  "auth": { "token": "0123456789abcdef0123456789abcdef" }
+}

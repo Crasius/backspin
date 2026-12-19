@@ -106,7 +106,7 @@ fn recording_rows_change_and_save_their_settings() {
     };
     let estimate = hour(&harness);
     assert!(estimate.starts_with("About "), "{estimate}");
-    assert!(estimate.ends_with(" per hour at 1440p60, up to 90 GB."), "{estimate}");
+    assert!(estimate.ends_with(" GB per hour at 1440p60."), "{estimate}");
     assert!(shows(&harness, &estimate));
     // An own bitrate starts at Balanced's on the reference picture (`ui::View`).
     choose(&mut harness, "Quality", "Custom bitrate");

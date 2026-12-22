@@ -101,6 +101,17 @@ pub fn head_title(ui: &mut Ui, words: &str) -> Response {
 /// the rows above): the tone's icon and its words in the tone's ink, wrapped to the card, 16 in,
 /// with the button of its fix at the right when it has one; true when the user pressed the fix.
 pub fn message(ui: &mut Ui, words: &str, tone: Tone, fix: Option<&str>) -> bool {
+    message_named(ui, words, tone, fix.map(|label| (label, None)))
+}
+
+/// [`message`] whose fix can have an accessible name of its own, for a card where two lines have
+/// the same button ("Open" named "Open Network share").
+pub fn message_named(
+    ui: &mut Ui,
+    words: &str,
+    tone: Tone,
+    fix: Option<(&str, Option<&str>)>,
+) -> bool {
     let palette = theme::palette(ui.ctx());
     let (color, icon) = match tone {
         Tone::Warning => (palette.warning, icons::WARNING),
@@ -110,7 +121,7 @@ pub fn message(ui: &mut Ui, words: &str, tone: Tone, fix: Option<&str>) -> bool 
         Tone::Neutral | Tone::Marker(_) => (palette.text_secondary, icons::INFO),
     };
     let width = ui.available_width();
-    let fix_width = fix.map_or(0.0, |label| width_of(ui, label, false) + CONTROL_GAP);
+    let fix_width = fix.map_or(0.0, |(label, _)| width_of(ui, label, false) + CONTROL_GAP);
     let text_left = ROW_PAD_X + tokens::ICON + tokens::SPACE_S;
     let room = (width - text_left - ROW_PAD_X - fix_width).max(1.0);
     let body =
@@ -124,14 +135,14 @@ pub fn message(ui: &mut Ui, words: &str, tone: Tone, fix: Option<&str>) -> bool 
     crate::glyph::paint(ui, icon, center, tokens::ICON, color);
     let at = pos2(rect.left() + text_left, middle - body.size().y / 2.0);
     ui.painter().galley(at, body, color);
-    let Some(label) = fix else { return false };
+    let Some((label, name)) = fix else { return false };
     let slot = Rect::from_min_max(
         pos2(rect.right() - ROW_PAD_X - fix_width, rect.top() + ROW_PAD_Y),
         pos2(rect.right() - ROW_PAD_X, rect.bottom() - ROW_PAD_Y),
     );
     let mut child =
         ui.new_child(UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)));
-    Button::secondary(label).show(&mut child).clicked()
+    Button::secondary(label).named(name.unwrap_or(label)).show(&mut child).clicked()
 }
 
 /// A group's title (module doc), with the gap to its card below it.

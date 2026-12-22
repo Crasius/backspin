@@ -40,6 +40,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 use super::App;
 use super::addons::link::Note;
 use super::addons::trim;
+use super::addons::ui::places;
 use super::drag_out;
 use super::exports;
 use super::frame::sidebar::{Asked, SUPPORT_URL};
@@ -104,6 +105,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
+        ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
     }
 }
 

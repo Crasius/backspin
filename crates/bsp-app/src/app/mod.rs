@@ -303,9 +303,19 @@ impl App {
         quick::follow(self, ctx, refused.as_deref());
     }
 
-    /// The add-ons follow their switches when the settings changed, and what their links noted
-    /// changes the library (`addons`).
+    /// What the add-ons' links noted changes the library, and the settings get the places that
+    /// keep clips (`addons`).
     fn take_addons(&mut self, ctx: &egui::Context) {
+        self.follow_addons();
+        for note in self.addons.poll(ctx) {
+            actions::on_addon(self, ctx, note);
+        }
+        addons::trim::follow(self, ctx);
+        addons::ui::places::follow(self);
+    }
+
+    /// The add-ons follow their switches when the settings changed (`addons`).
+    fn follow_addons(&mut self) {
         let revision = self.settings.revision();
         if self.addons_kept.follow != Some(revision) {
             self.addons_kept.follow = Some(revision);
@@ -314,10 +324,6 @@ impl App {
             self.preview.set_remote(preview::streamed(streamer.clone()));
             self.stage.set_streamer(streamer);
         }
-        for note in self.addons.poll(ctx) {
-            actions::on_addon(self, ctx, note);
-        }
-        addons::trim::follow(self, ctx);
     }
 
     /// A new clips folder gets a library of its own; the editor follows the opt-in to verdict

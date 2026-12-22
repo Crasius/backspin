@@ -46,6 +46,10 @@ fn secs(span: TimeSpan) -> i64 {
 fn every_page_shows_its_groups_in_the_boards_lines_and_columns() {
     let scratch = Scratch::new("pages-layout");
     let mut harness = harness(&scratch, Settings::default(), AREA);
+    // Storage shows "Where clips go" only while a place can be picked.
+    let id = bsp_model::addon::AddonId::new("a-place").unwrap();
+    let place = crate::Place { id, name: "A place".to_owned(), standing: crate::Standing::Off };
+    harness.state_mut().page_mut().set_places(vec![place]);
     for which in [Page::Recording, Page::Audio, Page::Keys, Page::Storage, Page::General] {
         show_page(&mut harness, which);
         // The title in the page head: at the head's 20 px padding, on the centre of the 55 px above

@@ -22,6 +22,7 @@ filter = '''
 (package(=bsp-cloud) & (test(/^platform::credentials::tests::/) | test(/^target::share::login::tests::/)))
 | (package(=addon-cloud-s3) & (binary(=process) | binary(=e2e)))
 | (package(=addon-share) & binary(=shipped))
+| (package(=addon-backspin-cloud) & test(/^process_tests::/))
 '''
 test-group = "credential-store"
 

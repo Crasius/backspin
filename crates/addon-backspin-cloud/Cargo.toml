@@ -1,0 +1,62 @@
+[package]
+name = "addon-backspin-cloud"
+description = "The Backspin Cloud add-on's program: signs in through the browser, moves the user's old clips to the storage of Backspin Cloud by age under the game gate, plays the clips that live there, runs the user's actions on them and draws its own settings page."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Shipped as `addons\backspin-cloud\Backspin Cloud Storage.exe` beside `addon.json`: a target name
+# cannot hold a space (bsp_model::exe), so the ship renames it.
+[[bin]]
+name = "backspin-addon-backspin-cloud"
+path = "src/main.rs"
+
+[dependencies]
+bsp-addon.workspace = true
+# The whole loop around one place (`copies`): this crate brings the place and its page.
+bsp-addon-kit.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+# The target contract, the HTTP client setup, the gates and the Credential Manager.
+bsp-cloud.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+# The sign-in: the authorization code flow with PKCE and the refresh (src/service/).
+oauth2.workspace = true
+# The timestamps the service names.
+chrono.workspace = true
+# The SHA-256 that names an account's copies.
+ring.workspace = true
+# The settings page (src/ui/): egui code on the app's theme and widgets, never eframe.
+egui.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+# ShellExecuteW, which opens the browser (src/platform.rs).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-ipc.workspace = true
+bsp-testkit.workspace = true
+# The log the secrets test reads.
+tracing-subscriber.workspace = true
+ui-theme = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+# GetProcessTimes, for the CPU of the waiting add-on.
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
+[build-dependencies]
+# The icon and the asInvoker manifest of the add-on's program (build.rs).
+winresource.workspace = true

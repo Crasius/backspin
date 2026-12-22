@@ -165,6 +165,11 @@ rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto
 md-5 = { version = "0.11", default-features = false }
 # `Content-MD5` and the checksum headers are base64; the crate ureq already links.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
+# The browser sign-in of the Backspin Cloud add-on: the authorization code flow with PKCE and the
+# refresh, without an HTTP client of its own; the add-on hands it the workspace's.
+oauth2 = { version = "5", default-features = false }
+# The service's timestamps (RFC 3339); oauth2 brings the crate along.
+chrono = { version = "0.4.31", default-features = false }
 # Glyph outlines of the Inter face for the cap labels an export burns in (bsp-input): the
 # font reader egui already links in the app, with variable-font weights; no hinting, no shaping.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }

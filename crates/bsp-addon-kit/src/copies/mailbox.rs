@@ -113,7 +113,12 @@ impl<M: Send + 'static> Mailbox<M> {
         match mail {
             Mail::Recorder(_) => self.reports.set(self.reports.get() + 1),
             Mail::Tick => self.ticks.set(self.ticks.get() + 1),
-            _ => {}
+            // Everything else comes from a thread of real time: a job, an ask, the app.
+            _ => {
+                if let Some(steps) = self.pacing.steps() {
+                    steps.answered();
+                }
+            }
         }
         mail
     }

@@ -155,6 +155,11 @@ pub trait Desk {
     /// A gate in this add-on's words.
     fn waits_text(&self, reason: WaitReason) -> &'static str;
 
+    /// A gate on the card of a clip that waits for it.
+    fn badge(&self, reason: WaitReason) -> &'static str {
+        reason.badge()
+    }
+
     /// The way to the place for a new copy; why not, in the user's words.
     fn target(&self) -> Result<Arc<dyn Target>, String>;
 
@@ -163,6 +168,10 @@ pub trait Desk {
 
     /// One of the add-on's own messages.
     fn on(&mut self, mail: Self::Mail, moves: &mut Moves<Self::Mail>);
+
+    /// Once a round, before anything starts: `in_game` while the game gate is closed. A place
+    /// with work of its own on another thread ends here what it started by itself.
+    fn round(&mut self, _in_game: bool, _moves: &mut Moves<Self::Mail>) {}
 
     /// Work of the place's own waits for a time without a game.
     fn is_due(&self) -> bool;

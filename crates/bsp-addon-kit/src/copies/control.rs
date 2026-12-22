@@ -550,6 +550,7 @@ impl<D: Desk> Control<D> {
             tracing::info!("A game: the copy the add-on started stops.");
             running.stop();
         }
+        self.desk.round(game.is_some(), &mut self.moves);
         if self.desk.is_due() && game.is_none() && self.moves.running.is_none() {
             self.desk.start_due(&mut self.moves);
         }

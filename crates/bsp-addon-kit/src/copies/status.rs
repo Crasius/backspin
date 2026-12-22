@@ -203,7 +203,7 @@ fn slots<D: Desk>(
         slots.push(match (holds_asked, &moves.halted) {
             (_, Some(why)) => ClipSlot::upload(clip, Phase::Waiting, why.clone(), Tone::Bad),
             (Some(reason), None) => ClipSlot {
-                badge: Some(reason.badge().to_owned()),
+                badge: Some(desk.badge(reason).to_owned()),
                 ..ClipSlot::upload(
                     clip,
                     Phase::Waiting,

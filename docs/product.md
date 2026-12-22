@@ -1,12 +1,12 @@
 # Product: Backspin
 
-Backspin is a game recorder for Windows. It keeps a replay buffer of your game, saves clips by hotkey or by itself when something happens in the game, records long sessions, and gives you a clip library and a trim editor. It works without any network. An optional cloud module, off by default, moves old clips to your own storage and plays them from there.
+Backspin is a game recorder for Windows. It keeps a replay buffer of your game, saves clips by hotkey or by itself when something happens in the game, records long sessions, and gives you a clip library and a trim editor. It works without any network. An optional cloud module, off by default, moves old clips to your own storage or to storage you rent from us, and plays them from there.
 
 ## Principles
 1. **The game comes first.** Recording must not cost the game frames you can feel (budgets: rule `pipeline`, PL-07).
 2. **No frame lost.** At the chosen quality the recording drops nothing, and every drop is counted and shown.
 3. **Anti-cheat safe.** No injection, no hooks, no game memory, no overlay (rule `anticheat`).
-4. **Your data, your storage.** No account with us, no telemetry, no update check, no social features. The cloud module connects only while you have it switched on, and then only to the storage you named. A game integration may call its game publisher's own services (rule `desktop`, Network).
+4. **Your data, your choice.** The app works without an account; only the optional Backspin Cloud needs one (Cloud). No telemetry, no update check, no social features. The cloud module connects only while you have it switched on, and then only to the storage you picked. A game integration may call its game publisher's own services (rule `desktop`, Network).
 5. **Quiet.** It lives in the tray, starts with a game, and asks for nothing while one runs.
 
 ## Recording
@@ -40,6 +40,8 @@ Backspin is a game recorder for Windows. It keeps a replay buffer of your game, 
 Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - **Target.** One S3-compatible bucket of yours: Amazon S3, Backblaze B2, Cloudflare R2, MinIO or any other by its endpoint. You enter the endpoint, bucket and keys once and test the connection. The keys go to Windows' Credential Manager.
 - **Network share.** A second, separate add-on moves old clips to a folder on a NAS or another PC's share (`\\nas\clips`) by the same age, kinds and keep-or-remove rules, checks each copy by reading it back and plays the clips from there. It uses Windows' own sign-in, or a user name and password kept in the Credential Manager. The page's test says whether the folder answers, takes files and how much space is free.
+- **Backspin Cloud.** A third add-on for players without storage of their own. You sign in with an account in your browser and pay for a plan with a fixed amount of space every month. Your clips are stored on storage that we rent. When it is full, new clips stay on this PC. When your plan ends, your clips stay there for at least 30 days; we email you before they are deleted.
+- **Where to find it.** Settings, Storage asks where clips go: only on this PC, or to one of the installed places. A place that holds the only copy of a clip stays on when you pick another one, so the clip still plays. The quick settings show how much of a limited storage is used.
 - **Automatic upload.** Clips older than an age you set (days, weeks or months), of the kinds you chose (auto clips, manual clips, long recordings), upload by themselves with their sidecar and picture. A clip can also be uploaded right away from its menu.
 - **Only when it disturbs nothing.** An automatic upload never runs while a game runs; one started by hand does. Only while this PC's line is quiet, within a rate limit, in hours you can set, and not on a metered connection unless allowed. An upload that stops continues where it stopped.
 - **Verified.** A clip counts as uploaded once the bucket reports it with the right size and checksum. Then the local file stays, or is deleted from this PC if you chose that for the target; staying is the default.
@@ -59,7 +61,7 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - **Per game.** The Recording and Audio pages are the defaults for all games. Under Games each game has its own Recording and Audio tabs: a value follows the default until you set it for that game. You add games there by hand, from the ones the recorder has seen or as a program file. A change for the game that runs right now says what it does: it applies from the next use, applies now (bitrate, quality level, buffer length, cursor), or restarts the replay buffer, and then it waits for your Apply.
 
 ## Out of scope
-- An account with us, sharing links, feeds, comments, watermarks, telemetry, an update check. Storage of our own: the cloud module writes only to a bucket or share you own.
+- An account for anything but Backspin Cloud, sharing links, feeds, comments, watermarks, telemetry, an update check.
 - An in-game overlay (rule `anticheat`, AC-05).
 - Live streaming to a platform.
 - macOS and Linux.

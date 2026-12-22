@@ -34,14 +34,17 @@ Backspin can record your mouse movement and your key presses beside the video. S
 
 The optional cloud add-on moves clips older than an age you pick to your own S3-compatible bucket (Amazon S3, Backblaze B2, Cloudflare R2, MinIO and others), and the network share add-on moves them to a folder on your NAS. Automatic uploads wait until no game runs, every copy is checked, and a clip in the cloud stays in your library and plays from there.
 
+If you have no storage of your own, you can use Backspin Cloud, an optional add-on that you pay for monthly. It needs an account, and your clips are stored on storage that we rent. When your plan ends, your clips stay there for at least 30 days. We email you before they are deleted.
+
 ![The cloud add-on's rules: upload clips older than one week, which kinds, and whether the local copy stays](docs/media/cloud.webp)
 
 ## It stays outside your game
 
 Backspin sees your game through the screen capture built into Windows and hears it through the audio capture built into Windows. It injects nothing, sets no hooks and never reads game memory. It never draws over the game; a short sound tells you that a clip is saved. [docs/product.md](docs/product.md) lists everything it does.
 
-- No account, no telemetry, no update check and no crash upload.
-- Your clips are files on your PC. They go nowhere unless you turn on an add-on that sends them to storage you own.
+- Backspin works without an account. Only the optional Backspin Cloud needs one.
+- It has no telemetry, no update check and no crash upload.
+- Your clips are files on your PC. They go nowhere unless you turn on an add-on that sends them to your own storage or to Backspin Cloud.
 
 ## Build from source
 

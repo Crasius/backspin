@@ -2,7 +2,7 @@
 //! point at. The manifest names the same ones (`crate::addon`).
 //!
 //! An address the service hands out (a part, a read, the account page) is used only when it is
-//! `https` on one of them ([`Hosts::may_fetch`], [`Hosts::may_open`]): a wrong or a forged answer
+//! `https` on one of them (`Hosts::may_fetch`, `Hosts::may_open`): a wrong or a forged answer
 //! never sends a clip or the browser anywhere else. A test's service lies on loopback
 //! ([`Hosts::loopback`]) and may name loopback addresses only.
 

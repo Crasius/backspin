@@ -22,7 +22,7 @@
 //!   clip's card.
 //! - **The place's own work** ([`Desk::is_due`]) runs once no game runs and no copy is on its way.
 //!
-//! [`Moves`] is the loop's state, which the desk reaches in its own messages; [`Control`] is the
+//! [`Moves`] is the loop's state, which the desk reaches in its own messages; `Control` is the
 //! loop around both.
 
 use std::collections::HashMap;

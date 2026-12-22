@@ -1,13 +1,13 @@
 //! The control thread's mailbox: everything that wakes it (`super`, Threads).
 //!
-//! One bounded channel of [`CAPACITY`] messages. A sender waits when it is full and nothing is
+//! One bounded channel of `CAPACITY` messages. A sender waits when it is full and nothing is
 //! dropped: a recorder's report of a game must arrive, and in its order. A sender that waits
 //! holds up only itself: the pipe threads stop reading from the app or the recorder, whose own
 //! outboxes are bounded and count what they drop (`bsp_ipc`); the add-on's own threads have
 //! nothing else to do. The control thread drains the mailbox before each round.
 //!
 //! How long it sleeps without mail is the clock's [`Pacing`]: real time in the product, a
-//! clock the test steps in the process tests, whose every step is a [`Mail::Tick`] and whose
+//! clock the test steps in the process tests, whose every step is a `Mail::Tick` and whose
 //! round barrier the mailbox feeds when it is about to sleep with nothing in it
 //! (`crate::pacing`).
 
@@ -51,7 +51,7 @@ impl<M> Clone for Post<M> {
 }
 
 impl<M: Send + 'static> Post<M> {
-    /// Queues the add-on's own `mail`, as [`Self::send`] does.
+    /// Queues the add-on's own `mail`, as `Self::send` does.
     pub fn own(&self, mail: M) {
         self.send(Mail::Own(mail));
     }

@@ -44,6 +44,7 @@ pub struct Object {
 pub struct State {
     pub port: u16,
     pub plan: Option<&'static str>,
+    pub email: &'static str,
     pub limit: u64,
     pub deletion_at: Option<String>,
     pub uploads: BTreeMap<String, Upload>,
@@ -144,7 +145,8 @@ impl StandIn {
     pub fn start(limit: u64) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect(OWN);
         let port = listener.local_addr().expect(OWN).port();
-        let state = State { port, limit, plan: Some("Active"), ..State::default() };
+        let plan = Some("Active");
+        let state = State { port, limit, plan, email: "ada@example.com", ..State::default() };
         let service = Self(Arc::new((Mutex::new(state), Condvar::new())));
         let serving = service.clone();
         std::thread::spawn(move || {
@@ -349,7 +351,7 @@ fn api(state: &mut State, call: &Call) -> Reply {
             });
             reply(
                 200,
-                &json!({ "email": "ada@example.com", "plan": plan,
+                &json!({ "email": state.email, "plan": plan,
                 "accountPage": format!("http://127.0.0.1:{}/account", state.port) }),
             )
         }

@@ -4,10 +4,15 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
 use bsp_testkit::Watchdog;
 
 use super::rig::{OWN, Rig, Running, SOON, in_game};
+use super::service::problem;
+use crate::purge;
+use crate::settings::account_id;
+use crate::target::CloudTarget;
 use crate::ui::{Ask, Stand};
 
 const GB: u64 = 1_000_000_000;
@@ -103,6 +108,47 @@ fn net_a_sign_in_ends_with_a_page_with_cancel_or_after_half_an_hour() {
     assert!(answer.contains("You are signed in"), "{answer}");
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
     running.stop();
+}
+
+/// Another account signs in and cannot be read at once: the copies of the one before stay, whatever
+/// the user asks of them and whatever the new one's list holds.
+#[test]
+fn net_another_account_never_takes_the_copies_of_the_one_before() {
+    let _watchdog = guard("another account");
+    let rig = Rig::signed_in(250 * GB);
+    let video = rig.clip(1, 300_000);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    running.open_the_gate();
+    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    running.pass(130);
+    running.changed(1);
+    running.ask(Ask::SignOut);
+    running.until(|page| page.stand == Stand::Out);
+
+    rig.service.set(|state| {
+        state.email = "bob@example.org";
+        state.objects.clear();
+        for _read in 0..2 {
+            state.once.push(("GET", "/api/v1/account", 502, problem("store-refused")));
+        }
+    });
+    let back = start(&running, &rig);
+    assert!(visit(&back).expect("the redirect is taken").contains("You are signed in"));
+    running.until(|page| page.stand == Stand::Unread && page.trouble.is_some());
+    assert!(
+        running.done(running.invoke(DELETE_REMOTE, 1)).is_err(),
+        "whose clip it is, is unknown"
+    );
+    running.pass(61);
+    let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    assert_eq!(page.email.as_deref(), Some("bob@example.org"));
+    assert!(running.done(running.invoke(DELETE_REMOTE, 1)).is_err(), "it is the other account's");
+    running.stop();
+
+    let looked =
+        purge::run(&rig.paths, &account_id("ada@example.com"), &CloudTarget::new(rig.ways()));
+    assert_eq!(looked, Err("another account is signed in".to_owned()));
+    assert!(Rig::copy(&video).is_some(), "the copy waits for its own account");
 }
 
 /// An access token that ran out is renewed once and the new refresh token stored; a sign-in the

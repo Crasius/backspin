@@ -252,6 +252,10 @@ impl CloudDesk {
                 self.trouble = None;
                 if let Some(account) = account {
                     self.take_account(*account, moves);
+                } else {
+                    // It may be another one: until it is read, no copy counts as this account's.
+                    self.settings.account = None;
+                    self.save(moves);
                 }
                 moves.go_on();
                 // Still the user's sign-in: the page follows it, also while a game runs.
@@ -599,7 +603,8 @@ impl Desk for CloudDesk {
 
     fn show(&mut self, status: &Status, paused: bool) {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
-            account: self.settings.account.clone(),
+            // A sign-in may bring another account before its outcome is here.
+            account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
             takes_clips: self.is_signed_in() && self.has_running_plan(),
         };
         let model = self.model(status, paused);

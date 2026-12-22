@@ -3,7 +3,8 @@
 //!
 //! [`run`] reads the sidecars first and the service's whole list of objects second, so a clip that
 //! goes up meanwhile is not judged. Only a list that came whole decides: a call that fails leaves
-//! every copy as it is. Only copies of the account that is signed in are looked at.
+//! every copy as it is. Only copies of the account that is signed in are looked at: the service names
+//! it after the list, so the list of another account, signed in meanwhile, never judges them.
 
 use std::collections::HashSet;
 
@@ -36,6 +37,9 @@ pub(crate) fn run(
         return Ok(Vec::new());
     }
     let objects = target.objects().map_err(|error| error.what)?;
+    if target.account().map_err(|error| error.what)? != *account {
+        return Err("another account is signed in".to_owned());
+    }
     let there: HashSet<&str> = objects.iter().map(|object| object.id.as_str()).collect();
     let mut gone = Vec::new();
     for (entry, copy) in &recorded {

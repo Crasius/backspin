@@ -36,6 +36,7 @@ pub(crate) mod addresses;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bsp_cloud::TargetId;
 use bsp_cloud::http::{Line, Timeouts, read_into, retry_after, transport_error};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::target::{
@@ -56,6 +57,7 @@ use crate::service::answers::{
 };
 use crate::service::tokens::Tokens;
 use crate::service::{Api, Ask, News, NoRoom, Refused, Tell, Why};
+use crate::settings::account_id;
 
 /// The smallest part the service takes, but for an upload's last.
 const LEAST_PART: u64 = 5 * 1024 * 1024;
@@ -105,6 +107,11 @@ impl CloudTarget {
             stop: StopSignal::new(),
             ways,
         }
+    }
+
+    /// The account the calls are made for, as its copies are recorded (`crate::settings`).
+    pub(crate) fn account(&self) -> Result<TargetId, TargetError> {
+        Ok(account_id(&self.api.account()?.email))
     }
 
     /// Every stored object of the account.

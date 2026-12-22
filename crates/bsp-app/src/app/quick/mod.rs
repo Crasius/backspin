@@ -46,12 +46,16 @@
 //!   buffer, the foot says what Apply does, with Undo and Apply, the pages' own hold. Closing the
 //!   popover keeps the change waiting (the Settings pages show the same bar), and the state line in
 //!   the head says so: nothing the user chose is lost or applied silently.
+//! - **Storage** (`space`): one row per add-on that is on and says how much of its space is used,
+//!   its name and "120 GB of 250 GB", or "Full. Clips stay on this PC." as a warning; a click opens
+//!   its page. Without such an add-on nothing stands there.
 //! - **All settings**: the one link left, to the picked game's Recording tab while "Only" is
 //!   chosen, else Settings, Recording.
 //!
 //! The popover itself is `popover`. A navigation closes it; every control keeps it open.
 
 pub(in crate::app) mod popover;
+pub(in crate::app) mod space;
 
 use std::borrow::Cow;
 
@@ -68,9 +72,11 @@ use ui_settings::quick::{
 use ui_settings::{GameTab, RecorderLink, Section, SettingsPage};
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
+use self::space::SpaceRow;
 use super::App;
+use super::actions::navigate;
 use super::link::{LinkState, Status};
-use super::nav::Page;
+use super::nav::{Move, Page};
 
 /// How long the switch waits for the recorder's status to follow it, in seconds (our own
 /// number: the recorder sends a status at least once a second while a game runs).
@@ -97,6 +103,8 @@ pub enum Asked {
     Microphone(usize),
     Apply,
     Undo,
+    /// A storage's row: the page of the add-on at this place of the host's list.
+    Storage(usize),
     AllSettings,
 }
 
@@ -145,6 +153,8 @@ pub struct Quick {
     picked: Option<GameId>,
     /// "All games" chosen while it is open; false, "Only `<game>`", at each opening and pick.
     all: bool,
+    /// The add-ons with a storage row while it is open (`space`).
+    pub(in crate::app) spaces: Vec<usize>,
 }
 
 impl Quick {
@@ -213,6 +223,7 @@ pub struct Facts {
     pub microphones: Microphones,
     /// What Apply does, while a change waits.
     pub held: Option<String>,
+    pub spaces: Vec<SpaceRow>,
 }
 
 impl Facts {
@@ -347,6 +358,7 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
         span_choices(&KEEP_SECS, length).current
     });
     Facts {
+        spaces: space::rows(app),
         buffer: front.as_ref().map(|(_, is_on)| wanted(Switch::Buffer).unwrap_or(*is_on)),
         off: off_game,
         keeps,
@@ -374,6 +386,7 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
         } else {
             // Enter or Space on the focused state: no pointer clicked.
             app.quick.open = Some(!ctx.input(|input| input.pointer.any_click()));
+            app.quick.spaces = space::at_opening(app);
         }
     }
     let by_keyboard = app.quick.open?;
@@ -478,6 +491,12 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         }
         Asked::Undo => {
             undo_held(&mut app.settings);
+            return;
+        }
+        Asked::Storage(at) => {
+            app.quick.close(ctx);
+            app.settings_query.clear();
+            navigate(app, ctx, Move::Open(Page::Addon(at)));
             return;
         }
         Asked::AddGame => open_add_game(&mut app.settings, ctx),

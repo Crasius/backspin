@@ -6,7 +6,8 @@
 //! in the library head's state, what asks for frames, a shot start that changes no clip, the memory
 //! a left view gives back (`memory_walkthrough`), the hover preview that closes with its overlay
 //! (`preview_walkthrough`), the Settings sidebar's support link (`support_walkthrough`), the Games
-//! page's note that asks for a tip (`tip_walkthrough`), and the library's six shots
+//! page's note that asks for a tip (`tip_walkthrough`), the storage add-ons on the Storage page and
+//! in the quick settings (`places_walkthrough`), and the library's six shots
 //! (`shots_walkthrough`: each shot's data and state, its rects at fixed values, its frame rendered
 //! when `BSP_SHOTS` is set).
 //!
@@ -46,6 +47,7 @@ mod memory_walkthrough;
 mod menu_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
+mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
 mod reconnect_walkthrough;

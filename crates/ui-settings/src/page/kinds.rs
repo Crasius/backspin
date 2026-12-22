@@ -10,6 +10,7 @@ use bsp_store::settings_file::SettingsLoad;
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::Spawner;
 
+use super::addons::PlaceAsked;
 use crate::free::FreeSpace;
 use crate::logic::backdrop::Backdrops;
 use crate::playback::PlaybackProbe;
@@ -147,4 +148,6 @@ pub enum Action {
     /// Open the support page in the default browser: the Games page's "Leave a tip". The shell
     /// holds its address, the one the settings sidebar's support link opens.
     OpenSupport,
+    /// Storage's "Where clips go": a place was picked, or its line's button pressed.
+    Place(PlaceAsked),
 }

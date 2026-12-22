@@ -18,7 +18,7 @@ mod row_id;
 mod show;
 
 pub(crate) use row_id::RowId;
-pub(crate) use show::{groups_of, matches, normalized, shows};
+pub(crate) use show::{groups_of, has_rows, matches, normalized, shows};
 
 use bsp_model::settings::HotkeyAction;
 
@@ -393,6 +393,19 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         rows: &[found(
             row(RowId::CleanUp, "Delete old auto clips permanently", Some("Also long recordings.")),
             "delete age days",
+        )],
+        section: None,
+        per_game: false,
+    },
+    GroupDef {
+        page: Page::Storage,
+        line: 1,
+        right: true,
+        title: "Where clips go",
+        head: None,
+        rows: &[found(
+            row(RowId::Places, "Copies off this PC", None),
+            "cloud upload backup online network share nas s3",
         )],
         section: None,
         per_game: false,

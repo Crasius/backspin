@@ -202,13 +202,26 @@ impl Card {
     /// (`ui_widgets::layout::panel::message`), the add-on pages' too; true when the user pressed
     /// its fix.
     pub(crate) fn message(&mut self, ui: &mut Ui, message: &FieldMessage) -> bool {
-        self.is_first = false;
         let tone = match message.tone {
             Tone::Warning => chips::Tone::Warning,
             Tone::Error => chips::Tone::Error,
         };
-        let fix = message.remedy.as_ref().map(|remedy| remedy.label.as_str());
-        panel::message(ui, &message.text, tone, fix)
+        let fix = message.remedy.as_ref().map(|remedy| (remedy.label.as_str(), None));
+        self.line(ui, &message.text, tone, fix)
+    }
+
+    /// A line of `words` about the control above in `tone`, with the button `fix` (its words and,
+    /// where two lines of a card have the same button, its accessible name); true when the user
+    /// pressed it.
+    pub(crate) fn line(
+        &mut self,
+        ui: &mut Ui,
+        words: &str,
+        tone: chips::Tone,
+        fix: Option<(&str, Option<&str>)>,
+    ) -> bool {
+        self.is_first = false;
+        panel::message_named(ui, words, tone, fix)
     }
 }
 

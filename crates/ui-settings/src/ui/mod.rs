@@ -254,6 +254,7 @@ pub(crate) fn lines(ui: &mut Ui, page: &mut SettingsPage, which: Page, now: f64)
         }
         let left = table::groups_of(which).find(|group| group.line == line && !group.right);
         let right = table::groups_of(which).find(|group| group.line == line && group.right);
+        let right = right.filter(|group| table::has_rows(page, group));
         columns(
             ui,
             page,

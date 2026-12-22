@@ -58,6 +58,8 @@ pub(crate) enum RowId {
     LongBudget,
     KeptClips,
     CleanUp,
+    /// The place off this PC that gets copies; shown only while one can be picked.
+    Places,
     StartWithWindows,
     Theme,
     ClipSound,
@@ -173,6 +175,7 @@ impl RowId {
             Self::AutoBudget => Field::AutoClipBudget,
             Self::LongBudget => Field::RecordingBudget,
             Self::CleanUp => Field::MaxAge,
+            Self::Places => Field::Addons,
             Self::StartWithWindows => Field::StartWithWindows,
             Self::Theme => Field::Theme,
             Self::ClipSound => Field::ClipSound,

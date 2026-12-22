@@ -87,7 +87,17 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // The add-on kit: what an add-on's program links; no crate of the base may.
     (
         "bsp-addon-kit",
-        &["bsp-addon", "bsp-model", "bsp-store", "bsp-ipc", "ui-theme", "ui-widgets"],
+        &[
+            "bsp-addon",
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-cloud",
+            "bsp-media",
+            "bsp-decode",
+            "ui-theme",
+            "ui-widgets",
+        ],
         &["bsp-testkit"],
     ),
     // The add-ons' programs: `addon-cloud-s3` (bin backspin-addon-cloud-s3, shipped as

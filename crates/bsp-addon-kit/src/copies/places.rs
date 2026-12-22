@@ -1,5 +1,4 @@
-//! The places of the Bring backs (`crate::front`; `bsp_addon::message::action`, A selection), as
-//! the S3 add-on's (`addon_cloud_s3`'s `places`).
+//! The places of the Bring backs (`super::front`; `bsp_addon::message::action`, A selection).
 //!
 //! A Bring back picked on a multi-selection arrives as one job per selected clip, and each download
 //! takes the line and the disk as fast as they go (no speed limit applies to it). So
@@ -15,10 +14,10 @@
 use std::collections::VecDeque;
 
 /// Bring backs that download at once (module doc; our own).
-pub(crate) const BACKS_AT_ONCE: usize = 4;
+pub(super) const BACKS_AT_ONCE: usize = 4;
 
 /// Who runs and who waits (module doc).
-pub(crate) struct Places<J> {
+pub(super) struct Places<J> {
     taken: usize,
     waiting: VecDeque<J>,
 }
@@ -32,7 +31,7 @@ impl<J> Default for Places<J> {
 impl<J> Places<J> {
     /// `job` back when a place is free, which it then holds until [`Self::leave`]; else it
     /// waits here.
-    pub(crate) fn enter(&mut self, job: J) -> Option<J> {
+    pub(super) fn enter(&mut self, job: J) -> Option<J> {
         if self.taken < BACKS_AT_ONCE {
             self.taken += 1;
             return Some(job);
@@ -43,7 +42,7 @@ impl<J> Places<J> {
 
     /// A job that held a place ended: the job that waited longest takes the place over, or the
     /// place is free.
-    pub(crate) fn leave(&mut self) -> Option<J> {
+    pub(super) fn leave(&mut self) -> Option<J> {
         let next = self.waiting.pop_front();
         if next.is_none() {
             self.taken = self.taken.saturating_sub(1);
@@ -52,7 +51,7 @@ impl<J> Places<J> {
     }
 
     /// Takes the waiting job `is_it` names out of the line: the user stopped it.
-    pub(crate) fn withdraw(&mut self, is_it: impl Fn(&J) -> bool) -> Option<J> {
+    pub(super) fn withdraw(&mut self, is_it: impl Fn(&J) -> bool) -> Option<J> {
         let at = self.waiting.iter().position(is_it)?;
         self.waiting.remove(at)
     }

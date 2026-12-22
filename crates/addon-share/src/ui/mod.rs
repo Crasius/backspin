@@ -11,8 +11,8 @@
 //! - **What moves** and **After the copy**: the kit's rules' cards (`bsp_addon_kit::view::rules`),
 //!   the same the S3 page draws, in this add-on's words.
 //!
-//! **Data, not calls.** The page reads [`Model`], which the control thread keeps current in
-//! `crate::front::Facts`, and says what the user asked for as an [`Ask`] in the control
+//! **Data, not calls.** The page reads [`Model`], which the control thread keeps current
+//! (`crate::desk`), and says what the user asked for as an [`Ask`] in the control
 //! thread's mailbox. It never touches a file, the Credential Manager or the share itself.
 //!
 //! **The password** is typed into a masked field, lives in the page's form only until the user

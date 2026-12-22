@@ -1,26 +1,15 @@
-//! The add-on `share`: its manifest, the one the program was built with, and the
-//! actions `Invoke` runs.
+//! The add-on `share`: its manifest, the one the program was built with, and its words.
 //!
 //! The base reads the file `addons\share\addon.json` beside it ([`MANIFEST_JSON`], shipped from
 //! this crate's folder) before it starts the program, and `Hello`'s answer repeats it. A test
 //! holds the file and [`manifest`] to the same value, so the two never differ.
-//!
-//! **Actions**, as the S3 add-on's: [`UPLOAD_NOW`] on a clip moves it next, whatever its age;
-//! [`UPLOAD_EDITED`] is the same for a video the app finished writing (its trim of a clip only
-//! on its copy); [`STOP_UPLOAD`] stops the clip's copy and holds the clip back until the
-//! user asks again; [`RELOAD_SETTINGS`] reads the settings again. The user's actions on a
-//! clip's copy ([`BRING_BACK`], [`FETCH_VIDEO`], [`REMOVE_FROM_PC`], [`DELETE_REMOTE`]) are jobs
-//! of their own (`crate::clip::actions`).
 
 use bsp_addon::CONTRACT;
 use bsp_addon::manifest::{
     Capability, Hosts, Manifest, PagePlace, Playback, TargetAbilities, TargetDecl, ViewDecl,
     ViewKind,
 };
-use bsp_addon::message::action::{
-    BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED, UPLOAD_NOW,
-};
-use bsp_model::ids::ClipId;
+use bsp_addon_kit::copies::Words;
 
 use crate::settings::{PLACE_ID, SHARE};
 
@@ -30,59 +19,21 @@ pub const MANIFEST_JSON: &str = include_str!("../addon.json");
 /// it.
 pub const EXE: &str = "Backspin Share.exe";
 /// The settings page's view id.
-pub const SETTINGS_VIEW: &str = "settings";
-/// The action that reads the settings again.
-pub(crate) const RELOAD_SETTINGS: &str = "reload_settings";
-/// The answer to a message the add-on does not serve.
-pub(crate) const NOT_OFFERED: &str = "The network share add-on does not offer this.";
+pub const SETTINGS_VIEW: &str = bsp_addon_kit::copies::front::SETTINGS_VIEW;
 
-/// An action `Invoke` asked for, checked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Asked {
-    ReloadSettings,
-    UploadNow(ClipId),
-    /// [`UPLOAD_EDITED`]: as `UploadNow`, for a video the app finished writing.
-    UploadEdited(ClipId),
-    StopUpload(ClipId),
-    /// An action on the clip's copy (`crate::clip::actions`).
-    OnCopy(OnCopy, ClipId),
-}
-
-/// The user's actions on a clip's copy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OnCopy {
-    /// [`BRING_BACK`]: the video back to this PC, then the copy off the share.
-    BringBack,
-    /// [`FETCH_VIDEO`]: the video to this PC for the app's trim.
-    Fetch,
-    RemoveFromPc,
-    DeleteRemote,
-}
-
-/// The action `action` on `clip`, or why it cannot run.
-pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, String> {
-    let on_copy = match action {
-        BRING_BACK => Some(OnCopy::BringBack),
-        FETCH_VIDEO => Some(OnCopy::Fetch),
-        REMOVE_FROM_PC => Some(OnCopy::RemoveFromPc),
-        DELETE_REMOTE => Some(OnCopy::DeleteRemote),
-        _ => None,
-    };
-    let clip_id = |clip: &str| {
-        clip.parse::<ClipId>().map_err(|_unparsable| format!("{clip:?} is not a clip's id."))
-    };
-    match (action, clip, on_copy) {
-        (RELOAD_SETTINGS, None, _) => Ok(Asked::ReloadSettings),
-        (UPLOAD_NOW, Some(clip), _) => clip_id(clip).map(Asked::UploadNow),
-        (UPLOAD_EDITED, Some(clip), _) => clip_id(clip).map(Asked::UploadEdited),
-        (STOP_UPLOAD, Some(clip), _) => clip_id(clip).map(Asked::StopUpload),
-        (_, Some(clip), Some(on_copy)) => clip_id(clip).map(|clip| Asked::OnCopy(on_copy, clip)),
-        (UPLOAD_NOW | UPLOAD_EDITED | STOP_UPLOAD, None, _) | (_, None, Some(_)) => {
-            Err("This action needs a clip.".to_owned())
-        }
-        _ => Err(format!("The network share add-on has no action {action:?} for this.")),
-    }
-}
+/// What the add-on says about the share.
+pub(crate) const WORDS: Words = Words {
+    addon: "The network share add-on",
+    place: "the network share",
+    place_first: "The network share",
+    at: "on the network share",
+    send: "Move to",
+    icon: "hard_drives",
+    stop: "Stop copy",
+    going: "Copying to",
+    went: "Moved to",
+    no_delete: "Files on this network share cannot be deleted.",
+};
 
 /// The manifest the program was built with (module doc).
 pub fn manifest() -> Manifest {
@@ -126,22 +77,6 @@ mod tests {
     use bsp_cloud::target::share::ShareTarget;
 
     use super::*;
-
-    #[test]
-    fn the_actions_are_checked_before_they_run() {
-        let clip = ClipId::from_u128(0xab);
-        let id = clip.to_string();
-        assert_eq!(asked(UPLOAD_NOW, Some(&id)), Ok(Asked::UploadNow(clip)));
-        assert_eq!(asked(UPLOAD_EDITED, Some(&id)), Ok(Asked::UploadEdited(clip)));
-        assert_eq!(asked(STOP_UPLOAD, Some(&id)), Ok(Asked::StopUpload(clip)));
-        assert_eq!(asked(RELOAD_SETTINGS, None), Ok(Asked::ReloadSettings));
-        assert_eq!(asked(BRING_BACK, Some(&id)), Ok(Asked::OnCopy(OnCopy::BringBack, clip)));
-        assert_eq!(asked(FETCH_VIDEO, Some(&id)), Ok(Asked::OnCopy(OnCopy::Fetch, clip)));
-        assert_eq!(asked(DELETE_REMOTE, Some(&id)), Ok(Asked::OnCopy(OnCopy::DeleteRemote, clip)));
-        for (action, clip) in [(UPLOAD_NOW, None), (UPLOAD_NOW, Some("x")), ("x", None)] {
-            assert!(asked(action, clip).is_err(), "{action} {clip:?}");
-        }
-    }
 
     /// The shipped `addon.json` is the manifest the program answers `Hello` with, the base
     /// accepts it, and its abilities are the share target's own.

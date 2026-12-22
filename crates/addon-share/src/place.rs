@@ -1,4 +1,5 @@
-//! The share as the settings and the key store give it, and its test.
+//! The share as the settings and the key store give it, for the threads that serve the app
+//! ([`SharePlaces`]), and its test.
 //!
 //! **The target** ([`target`]): the folder of the settings, and with the access "User name and
 //! password" the login from Windows' Credential Manager (`bsp_cloud::target::share::ShareLogin`).
@@ -12,13 +13,65 @@
 
 use std::sync::Arc;
 
-use bsp_cloud::KeyStore;
-use bsp_cloud::target::Target as _;
+use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::copies::{Place, Words};
+use bsp_cloud::target::Target;
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
+use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_model::addon::AddonId;
+use bsp_store::AppPaths;
+use bsp_store::library::ClipEntry;
 
-use crate::mailbox::{Mail, Post};
-use crate::settings::{Access, SharePlace, place_id};
+use crate::addon::WORDS;
+use crate::desk::Mail;
+use crate::settings::{self, Access, SHARE, SharePlace, place_id, share_id};
 use crate::ui::Found;
+
+/// The share for the threads that serve the app: each call reads the settings file again.
+pub(crate) struct SharePlaces {
+    paths: AppPaths,
+    keys: KeyStore,
+}
+
+impl SharePlaces {
+    pub(crate) fn new(paths: AppPaths, keys: KeyStore) -> Self {
+        Self { paths, keys }
+    }
+
+    fn place(&self) -> Option<SharePlace> {
+        settings::load(&self.paths).settings.place
+    }
+}
+
+impl Place for SharePlaces {
+    fn addon(&self) -> AddonId {
+        share_id()
+    }
+
+    fn words(&self) -> &'static Words {
+        &WORDS
+    }
+
+    /// The folder, once it passed its test.
+    fn takes_clips(&self) -> Option<String> {
+        self.place().filter(|place| place.last_check.is_some()).map(|place| place.label())
+    }
+
+    /// As the last test found.
+    fn may_delete(&self) -> bool {
+        self.place().and_then(|place| place.last_check).is_some_and(|check| check.can_delete)
+    }
+
+    fn copy_of(&self, entry: &ClipEntry) -> Option<CloudCopy> {
+        CloudCopy::on_addon(&entry.sidecar, SHARE, &place_id())
+    }
+
+    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
+        let place = self.place();
+        let gone = || "The network share is not in the settings any more.".to_owned();
+        Ok(Arc::new(target(&place.ok_or_else(gone)?, &self.keys)?))
+    }
+}
 
 /// The share of `place` (module doc); why not, in the user's words.
 pub(crate) fn target(place: &SharePlace, keys: &KeyStore) -> Result<ShareTarget, String> {
@@ -47,7 +100,7 @@ pub(crate) fn stored_user(keys: &KeyStore) -> Option<String> {
 }
 
 /// Tests `place` on a thread of its own and posts what it found (module doc).
-pub(crate) fn test(place: SharePlace, keys: KeyStore, post: Post) {
+pub(crate) fn test(place: SharePlace, keys: KeyStore, post: Post<Mail>) {
     let spawned = std::thread::Builder::new().name("share-check".to_owned()).spawn(move || {
         let result = target(&place, &keys).and_then(|share| {
             let share = Arc::new(share);
@@ -55,7 +108,7 @@ pub(crate) fn test(place: SharePlace, keys: KeyStore, post: Post) {
             let free = share.free_space().ok();
             Ok(Found { can_delete: probe.can_delete, free })
         });
-        post.send(Mail::Checked { place: Box::new(place), result });
+        post.own(Mail::Checked { place: Box::new(place), result });
     });
     if let Err(error) = spawned {
         tracing::error!("The test of the share did not start: {error}");

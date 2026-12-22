@@ -1,7 +1,6 @@
-//! The add-on's own settings and files: its data folder (`bsp_store::AppPaths::addon_dir`), which
-//! only it writes. Inside: `settings.json` ([`load`], [`save`]), `uploads\<clip id>.json` (the
-//! journals of the running copies, [`journal_file`]) and `cache\<clip id>\` (the blocks read of
-//! clips that play from the share, [`cache_dir`]).
+//! The add-on's own settings, in its data folder (`bsp_store::AppPaths::addon_dir`), which
+//! only it writes. Inside: `settings.json` ([`load`], [`save`]) and what the kit keeps there
+//! (`bsp_addon_kit::copies::Files`).
 //!
 //! **The settings** are the S3 add-on's rules where they mean the same (the age, the kinds,
 //! keep or remove; `bsp_cloud::settings`) and one place ([`SharePlace`]): the folder and how
@@ -20,7 +19,6 @@ use bsp_cloud::settings::{
     AfterUpload, CloudSettings, TargetCheck, TargetId, UploadAge, UploadKinds,
 };
 use bsp_model::addon::AddonId;
-use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{LoadNote, load_json, save_json};
 use serde::{Deserialize, Serialize};
@@ -123,21 +121,6 @@ fn settings_file(paths: &AppPaths) -> PathBuf {
     data_dir(paths).join("settings.json")
 }
 
-/// The journals of the running copies, one per clip.
-pub fn journals_dir(paths: &AppPaths) -> PathBuf {
-    data_dir(paths).join("uploads")
-}
-
-/// The journal of the running copy of `clip`.
-pub fn journal_file(paths: &AppPaths, clip: ClipId) -> PathBuf {
-    journals_dir(paths).join(format!("{clip}.json"))
-}
-
-/// The blocks of clips that play from the share, one subfolder per clip.
-pub fn cache_dir(paths: &AppPaths) -> PathBuf {
-    data_dir(paths).join("cache")
-}
-
 /// The settings and why they are not exactly the file's content, if they are not.
 pub struct Loaded {
     pub settings: ShareSettings,
@@ -184,7 +167,6 @@ mod tests {
         assert_eq!((place.folder.as_str(), place.access), (r"\\nas\clips\backspin", Access::Saved));
         let text = std::fs::read_to_string(settings_file(&paths)).unwrap();
         assert!(!text.contains("password"), "{text}");
-        assert!(journal_file(&paths, ClipId::from_u128(1)).starts_with(data_dir(&paths)));
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 }

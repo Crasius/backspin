@@ -1,22 +1,22 @@
-//! The front, as the S3 add-on's (`addon_cloud_s3`'s `front`): every message of the app on the
-//! add-on's pipe arrives here, on the pipe's dispatch thread, and goes where it is served.
+//! The front: every message of the app on the add-on's pipe arrives here, on the pipe's dispatch
+//! thread, and goes where it is served.
 //!
 //! | Messages | Served by |
 //! |---|---|
-//! | `OpenStream`, `CloseStream` | a thread per open (`crate::clip::stream`), the kit's pipes |
-//! | `OpenView`, `CloseView` | the kit's view thread with the settings page (`crate::ui`) |
-//! | `ClipActions` | a thread per ask, for all its clips (`crate::clip::actions`, `offered`) |
-//! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`crate::clip::actions`); a Bring back beyond the places waits its turn (`crate::places`) |
-//! | everything else: `Hello`, the status, pause and resume, `Shutdown`, the move's actions | the control thread's mailbox (`crate::control`) |
+//! | `OpenStream`, `CloseStream` | a thread per open (`super::clip::stream`), the kit's pipes |
+//! | `OpenView`, `CloseView` | the kit's view thread with the settings page (`super::Pages`) |
+//! | `ClipActions` | a thread per ask, for all its clips (`super::clip::actions`, `offered`) |
+//! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`super::places`) |
+//! | everything else: `Hello`, the status, pause and resume, `Shutdown`, the move's actions | the control thread's mailbox (`super::control`) |
 //!
-//! The dispatch thread never waits for the share or the disk: an open, a menu's actions and a
+//! The dispatch thread never waits for the place or the disk: an open, a menu's actions and a
 //! job each run on a thread of their own and answer the app themselves. An app that goes away
 //! takes its streams with it (their pipes close) and its views (a view thread asks whether its
 //! app is still connected).
 //!
-//! **Bring backs of a selection** (`crate::clip::actions`, A selection). The pipe's thread first
+//! **Bring backs of a selection** (`super::clip::actions`, A selection). The pipe's thread first
 //! asks whether the clip's video is here (a look at one file): then the job is done at once,
-//! with nothing to say. Else the job takes one of the places (`crate::places`) and runs on a
+//! with nothing to say. Else the job takes one of the places (`super::places`) and runs on a
 //! thread of its own, or joins the line without one, in the order the app asked; a job that
 //! ends runs the next one of the line on its own thread. `Cancel` for a job in the line takes it out and ends it with the sentence of a
 //! stopped download.
@@ -25,13 +25,13 @@
 //! (`bsp_addon::message::action`, One ask per menu), answered on one thread: the settings read
 //! once, each clip the last library read listed, its video here or only on its copy, read from
 //! its own sidecar without a scan, the others found with one scan for them all
-//! (`crate::clip::Site`), and the answer sent in as few messages as fit the pipe
-//! (`bsp_addon_kit::menu`). So the answers, Bring back among them, come at once whatever the
+//! (`super::clip::Site`), and the answer sent in as few messages as fit the pipe
+//! (`crate::menu`). So the answers, Bring back among them, come at once whatever the
 //! size of the selection and of the library.
 //!
 //! [`Facts`] is what the control thread keeps for the front: the recorder's word on games, the
 //! placement of the fetch threads, the video paths of the last library read (of the clips here
-//! and of those only on a copy), the clip being copied and what the settings page shows.
+//! and of those only on a copy) and the clip being copied.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,38 +39,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bsp_addon::message::{FromAddon, Outcome, Progress, StreamState, ToAddon};
-use bsp_addon_kit::threads::NetworkThreads;
-use bsp_addon_kit::view::OpenView;
-use bsp_cloud::KeyStore;
 use bsp_cloud::source::StreamSetup;
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::ids::ClipId;
-use bsp_model::time::Clock;
-use bsp_store::AppPaths;
 
-use crate::addon::{self, Asked, OnCopy, SETTINGS_VIEW};
-use crate::clip::stream::Opened;
-use crate::clip::{Site, actions, stream};
-use crate::mailbox::{Mail, Post};
-use crate::places::Places;
-use crate::ui;
+use super::Pages;
+use super::asked::{Asked, OnCopy, asked};
+use super::clip::stream::Opened;
+use super::clip::{Site, actions, stream};
+use super::mailbox::{Mail, Post};
+use super::places::Places;
+use crate::threads::NetworkThreads;
+use crate::view::OpenView;
+
+/// The settings page's view id, the one view such an add-on has.
+pub const SETTINGS_VIEW: &str = "settings";
 
 /// What the control thread keeps for the front (module doc).
 #[derive(Default)]
-pub(crate) struct Facts {
+pub struct Facts {
     no_game: AtomicBool,
     /// Where the fetch threads run (PL-07).
     pub(crate) threads: NetworkThreads,
     clips: Mutex<HashMap<ClipId, PathBuf>>,
     copying: Mutex<Option<ClipId>>,
-    /// What the settings page shows.
-    pub(crate) page: Mutex<ui::Model>,
 }
 
 impl Facts {
     /// The recorder is there and last said that no game runs.
-    pub(crate) fn no_game(&self) -> bool {
+    pub fn no_game(&self) -> bool {
         self.no_game.load(Ordering::Acquire)
     }
 
@@ -90,17 +88,13 @@ impl Facts {
         *lock(&self.clips) = clips;
     }
 
-    /// The clip being copied to the share, if one is.
+    /// The clip being copied to the place, if one is.
     pub(crate) fn copying(&self) -> Option<ClipId> {
         *lock(&self.copying)
     }
 
     pub(crate) fn set_copying(&self, clip: Option<ClipId>) {
         *lock(&self.copying) = clip;
-    }
-
-    pub(crate) fn page(&self) -> MutexGuard<'_, ui::Model> {
-        lock(&self.page)
     }
 }
 
@@ -128,29 +122,23 @@ struct CopyJob {
 }
 
 /// The front (module doc).
-pub(crate) struct Front {
+pub(super) struct Front<M> {
     site: Arc<Site>,
     /// The add-on id the data pipes are named by.
     data_pipes: String,
-    post: Post,
+    post: Post<M>,
+    pages: Pages,
     notices: OnceLock<PipeSender<AddonPipe>>,
     open: Mutex<Open>,
 }
 
-impl Front {
-    pub(crate) fn new(
-        paths: &AppPaths,
-        clock: &Arc<dyn Clock>,
-        keys: &KeyStore,
-        data_pipes: String,
-        post: Post,
-    ) -> Self {
-        let facts = Arc::new(Facts::default());
-        let site = Site::new(paths.clone(), Arc::clone(clock), keys.clone(), facts);
+impl<M: Send + 'static> Front<M> {
+    pub(super) fn new(site: Site, data_pipes: String, post: Post<M>, pages: Pages) -> Self {
         Self {
             site: Arc::new(site),
             data_pipes,
             post,
+            pages,
             notices: OnceLock::new(),
             open: Mutex::new(Open::default()),
         }
@@ -159,10 +147,6 @@ impl Front {
     /// The pipe's sending side, once the server runs.
     pub(crate) fn connect(&self, notices: PipeSender<AddonPipe>) {
         let _set_once = self.notices.set(notices);
-    }
-
-    pub(crate) fn facts(&self) -> Arc<Facts> {
-        Arc::clone(&self.site.facts)
     }
 
     fn send(&self, client: ClientId, message: &FromAddon) {
@@ -196,15 +180,16 @@ impl Front {
             }
             ToAddon::ClipActions { ask, clips } => {
                 let front = Arc::clone(self);
-                spawn("share-menu", move || {
+                spawn("copy-menu", move || {
                     let offers = actions::offered(&front.site, &clips);
-                    for answer in bsp_addon_kit::menu::answers(ask, offers) {
+                    for answer in crate::menu::answers(ask, offers) {
                         front.send(client, &answer);
                     }
                 });
             }
             ToAddon::Invoke { job, action, clip, choice } => {
-                if let Ok(Asked::OnCopy(on_copy, _)) = addon::asked(&action, clip.as_deref()) {
+                let words = self.site.place.words();
+                if let Ok(Asked::OnCopy(on_copy, _)) = asked(words, &action, clip.as_deref()) {
                     self.run_job(client, job, on_copy, clip.unwrap_or_default());
                 } else {
                     let command = ToAddon::Invoke { job, action, clip, choice };
@@ -218,7 +203,7 @@ impl Front {
 
     fn open_stream(self: &Arc<Self>, client: ClientId, (number, near): (u32, bool), clip: String) {
         let front = Arc::clone(self);
-        spawn("share-open", move || {
+        spawn("copy-open", move || {
             // A preview's stream fetches near what it reads, never the clip whole.
             let setup = if near { StreamSetup::near() } else { StreamSetup::default() };
             // Weak: the stream it is kept in is held by the front.
@@ -249,14 +234,13 @@ impl Front {
 
     fn open_view(&self, client: ClientId, open: u32, view: &str, section: &str) {
         if view != SETTINGS_VIEW {
-            let sentence = format!("The network share add-on has no view {view:?}.");
+            let sentence = format!("{} has no view {view:?}.", self.site.place.words().addon);
             return self.send(client, &FromAddon::ViewFailed { open, sentence });
         }
         let notices = self.notices.get().cloned();
         let alive =
             Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
-        let draw = ui::page(self.facts(), self.post.clone());
-        match OpenView::open(section, format!("share-view-{open}"), draw, alive) {
+        match OpenView::open(section, format!("copy-view-{open}"), (self.pages)(), alive) {
             Ok(view) => {
                 lock(&self.open).views.insert((client, open), view);
                 self.send(client, &FromAddon::ViewOpened { open });
@@ -275,7 +259,7 @@ impl Front {
         let asked = CopyJob { client, job, on_copy, clip, stop };
         // Here, on the pipe's thread: the places and the line go in the order asked.
         let Some(first) = self.admit(asked) else { return };
-        spawn("share-job", move || {
+        spawn("copy-job", move || {
             let mut next = Some(first);
             while let Some(job) = next {
                 front.work(&job);
@@ -363,7 +347,7 @@ impl Front {
 /// Runs `work` on a thread of its own, below normal priority (module doc).
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
-        if let Err(error) = bsp_addon_kit::threads::lower_thread_priority() {
+        if let Err(error) = crate::threads::lower_thread_priority() {
             tracing::debug!("A clip thread keeps normal priority: {error}");
         }
         work();

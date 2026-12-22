@@ -1,11 +1,10 @@
-//! A clip only on the share for the app's player, as the S3 add-on's (`addon_cloud_s3`'s
-//! `clip::stream`; `docs/architecture.md`, Cloud, Playing from the bucket):
-//! [`open`] makes the clip's verified copy a `RemoteSource` and serves it on the kit's data
+//! A clip only at the place for the app's player (`docs/architecture.md`, Cloud, Playing from the
+//! bucket): [`open`] makes the clip's verified copy a `RemoteSource` and serves it on the kit's data
 //! pipes, one track.
 //!
 //! - **Allowed while a game runs.** Serving a stream the app opened is the one exception to the
 //!   contract's game clause: the user opened the clip. The fetch thread runs below normal
-//!   priority and, while a game runs, on the recorder's processors (`bsp_addon_kit::threads`).
+//!   priority and, while a game runs, on the recorder's processors (`crate::threads`).
 //! - **Wanted first.** The track's first pipe reads with `read_at`, its second with
 //!   `read_ahead_at`, so a seek's block is never fetched after the app's read-ahead
 //!   (`bsp_cloud::source::remote`, A read ahead).
@@ -19,9 +18,9 @@
 //!   the target does not answer fails the open, with "Try again".
 //! - **What is held.** The track's map pipe hands the app the blocks the cache holds
 //!   (`bsp_cloud::source::Stream::map_after`), for the timeline's buffered band.
-//! - **A stream that ends** (the share refuses the sign-in, cannot be reached, the file is
-//!   gone or replaced) tells the app why once, in `bsp_cloud`'s sentence for the state
-//!   ([`Lost`]), before the read that found it answers: the picture then says what happened to
+//! - **A stream that ends** (the place refuses the sign-in, cannot be reached, the file is
+//!   gone or replaced) tells the app why once, in the place's sentence for the state
+//!   (`Place::ended`, [`Lost`]), before the read that found it answers: the picture then says what happened to
 //!   the copy, not only that its bytes stopped (a storage that refused every read with HTTP 403
 //!   left the picture saying only "The connection to the copy was lost.").
 //! - **Closing** ([`Opened::close`]) ends the source's fetch thread and the pipes; a read that
@@ -32,7 +31,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bsp_addon::message::Track;
-use bsp_addon_kit::stream::{self, BlockSource, Placement, Served, TrackSource, Want};
 use bsp_cloud::source::{RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip, fetch_layout};
 use bsp_cloud::verify::bare_etag;
 use bsp_ipc::held::HeldMap;
@@ -42,36 +40,39 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::Site;
+use crate::copies::Place;
+use crate::stream::{self, BlockSource, Placement, Served, TrackSource, Want};
 
 /// An open stream (module doc).
-pub(crate) struct Opened {
+pub(in crate::copies) struct Opened {
     served: Served,
     stream: Stream,
 }
 
 impl Opened {
-    pub(crate) fn tracks(&self) -> &[Track] {
+    pub(in crate::copies) fn tracks(&self) -> &[Track] {
         self.served.tracks()
     }
 
     /// Ends the stream (module doc, Closing).
-    pub(crate) fn close(self) {
+    pub(in crate::copies) fn close(self) {
         self.stream.close();
         self.served.close();
     }
 }
 
 /// Why a stream did not open: the sentence, and whether "Try again" makes sense.
-pub(crate) type Refusal = (String, bool);
+pub(in crate::copies) type Refusal = (String, bool);
 
 /// Tells the app why a stream ended, in the user's words (module doc, A stream that ends).
-pub(crate) type Lost = Arc<dyn Fn(&str) + Send + Sync>;
+pub(in crate::copies) type Lost = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The remote source behind the kit's source trait (module doc, Wanted first), with its
 /// stream's handle for the map of what the cache holds.
 struct Remote {
     source: RemoteSource,
     stream: Stream,
+    place: Arc<dyn Place>,
     lost: Lost,
     /// The app was told why the stream ended.
     told: AtomicBool,
@@ -80,8 +81,7 @@ struct Remote {
 impl Remote {
     /// A read failed: an ended stream says why, once (module doc, A stream that ends).
     fn tell_if_ended(&self) {
-        let state = self.stream.state();
-        let Some(sentence) = state.sentence().filter(|_| state.is_ended()) else { return };
+        let Some(sentence) = self.place.ended(self.stream.state()) else { return };
         if !self.told.swap(true, Ordering::AcqRel) {
             (self.lost)(sentence);
         }
@@ -117,22 +117,22 @@ impl BlockSource for Remote {
 
 /// Opens `clip` as stream `number` of the add-on `addon`'s data pipes (module doc); `lost`
 /// hears why the stream ended, should it end. It blocks: a thread of the front runs it.
-pub(crate) fn open(
+pub(in crate::copies) fn open(
     site: &Site,
     (addon, number): (&str, u32),
     clip: &str,
     setup: StreamSetup,
     lost: Lost,
 ) -> Result<Opened, Refusal> {
-    let settings = site.settings();
+    let (place, words) = (Arc::clone(&site.place), site.place.words());
     let entry = site.entry(clip).map_err(|sentence| (sentence, false))?;
-    let no_copy = || ("This clip has no checked copy on the network share.".to_owned(), false);
-    let copy = Site::copy_of(&entry).filter(|copy| copy.verified).ok_or_else(no_copy)?;
-    let line = site.target(&settings).map_err(|sentence| (sentence, false))?;
+    let no_copy = || (format!("This clip has no checked copy {}.", words.at), false);
+    let copy = place.copy_of(&entry).filter(|copy| copy.verified).ok_or_else(no_copy)?;
+    let line = place.reach(&copy).map_err(|sentence| (sentence, false))?;
     let env = env(site, setup);
     let layout = if entry.sidecar.kind == ClipKind::Recording {
         let fetched = fetch_layout(line.as_ref(), &copy)
-            .map_err(|error| (format!("The network share did not answer: {error}."), true))?;
+            .map_err(|error| (format!("{} did not answer: {error}.", words.place_first), true))?;
         fetched.and_then(|layout| layout.encode().ok()).map(Arc::<[u8]>::from)
     } else {
         None
@@ -146,7 +146,7 @@ pub(crate) fn open(
     let disk = |error: io::Error| (format!("The clip could not be opened: {error}."), true);
     let (source, stream) = RemoteSource::open(line, site.cache(), &streamed, env).map_err(disk)?;
     let told = AtomicBool::new(false);
-    let remote = Remote { source, stream: stream.clone(), lost, told };
+    let remote = Remote { source, stream: stream.clone(), place, lost, told };
     let track = TrackSource { source: Arc::new(remote), identity: bare_etag(&copy.etag), layout };
     let facts = Arc::clone(&site.facts);
     let place: Placement = Arc::new(move || facts.threads.place_current());

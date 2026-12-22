@@ -5,11 +5,11 @@
 //! each group's title over one card, 20 between groups, two columns once each gets
 //! [`COLUMN_MIN`]: Status and Where clips go at the left, the rules at the right.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
-use bsp_cloud::settings::{AfterUpload, AgeUnit, UploadAge, UploadKinds};
 use egui::{Ui, vec2};
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::toggles::switch;
@@ -18,8 +18,7 @@ use ui_widgets::layout::panel::{card, group_title, message};
 
 use super::place::Form;
 use super::{Ask, Model, words};
-use crate::front::Facts;
-use crate::mailbox::{Mail, Post};
+use crate::desk::Mail;
 use crate::settings::ShareSettings;
 
 /// Between groups (`gap: 20px`).
@@ -73,12 +72,12 @@ impl Page {
 }
 
 /// The page as a view's draw (module doc).
-pub(crate) fn page(facts: Arc<Facts>, post: Post) -> Draw {
+pub(crate) fn page(shown: Arc<Mutex<Model>>, post: Post<Mail>) -> Draw {
     let mut page = Page::default();
     Box::new(move |ui, _anchor| {
-        let model = facts.page().clone();
+        let model = shown.lock().unwrap_or_else(PoisonError::into_inner).clone();
         for ask in page.show(ui, &model) {
-            post.send(Mail::View(ask));
+            post.own(Mail::View(ask));
         }
     })
 }
@@ -114,31 +113,16 @@ fn rules_group(ui: &mut Ui, form: &mut RulesForm, model: &Model, asks: &mut Vec<
 
 /// The rules the cards show.
 fn rules_of(settings: &ShareSettings) -> Rules {
-    let unit = AgeUnit::ALL.iter().position(|unit| *unit == settings.upload_after.unit);
-    let unit = unit.unwrap_or(0);
-    let kinds = settings.kinds;
-    Rules {
-        age: settings.upload_after.count,
-        unit,
-        auto_clips: kinds.auto_clips,
-        manual_clips: kinds.manual_clips,
-        recordings: kinds.recordings,
-        remove: settings.place.as_ref().map(|place| place.after_upload == AfterUpload::Remove),
-    }
+    let after = settings.place.as_ref().map(|place| place.after_upload);
+    Rules::of(settings.upload_after, settings.kinds, after)
 }
 
 /// `settings` with the cards' rules.
 fn take(settings: &ShareSettings, rules: &Rules) -> ShareSettings {
-    let unit = AgeUnit::ALL.get(rules.unit).copied().unwrap_or(settings.upload_after.unit);
     let mut taken = settings.clone();
-    taken.upload_after = UploadAge { count: rules.age, unit };
-    taken.kinds = UploadKinds {
-        auto_clips: rules.auto_clips,
-        manual_clips: rules.manual_clips,
-        recordings: rules.recordings,
-    };
-    if let (Some(place), Some(remove)) = (taken.place.as_mut(), rules.remove) {
-        place.after_upload = if remove { AfterUpload::Remove } else { AfterUpload::Keep };
+    (taken.upload_after, taken.kinds) = (rules.upload_after(), rules.kinds());
+    if let (Some(place), Some(after)) = (taken.place.as_mut(), rules.after_upload()) {
+        place.after_upload = after;
     }
     taken.normalized()
 }

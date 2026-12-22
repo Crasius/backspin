@@ -19,6 +19,13 @@ bsp-store.workspace = true
 # The control pipe server, the recorder's pipe, the single-instance marker and the data pipe's
 # framing (src/program.rs, src/recorder.rs, src/stream/).
 bsp-ipc.workspace = true
+# The upload engine, the gates, the plan and the streaming source of an add-on that keeps copies in
+# one place (src/copies/), and the settings the rules' cards show.
+bsp-cloud.workspace = true
+# The byte source trait the remote source reads through (src/copies/clip/stream.rs).
+bsp-media.workspace = true
+# The timeline strip kept before a video leaves this PC, on the GPU's decoder (src/copies/work.rs).
+bsp-decode.workspace = true
 tracing.workspace = true
 # The view runner's context and the app's theme and widgets (src/view/; never eframe).
 egui.workspace = true
@@ -44,3 +51,7 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
+# The strip tests: a fixture clip, decoded on the pattern backend.
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-decode = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

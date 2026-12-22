@@ -78,6 +78,7 @@ fn a_video_leaves_this_pc_only_when_every_condition_of_the_removal_holds() {
     };
     let modified = WallTime::from_unix_millis(1_794_500_000_000);
     let copy = CloudCopy {
+        beside: std::collections::BTreeMap::new(),
         target: TargetId::new("b2").unwrap(),
         object: "clips/cs2/a.mp4".to_owned(),
         size: ByteSize::from_bytes(10),

@@ -70,7 +70,8 @@
 //! # One clip
 //! [`Transfer::upload_clip`] sends the video as above, then the picture, then the sidecar,
 //! under `<game folder>/<file name>`, the names they have in the clips folder. The picture and
-//! the sidecar are small and go up whole. It returns the [`CloudCopy`] of the video.
+//! the sidecar are small and go up whole. It returns the [`CloudCopy`] of the video, with the
+//! objects beside it when the target named them itself ([`CloudCopy::beside`]).
 //!
 //! A long recording that went up verified gets its layout object right after the video
 //! (`crate::source::layout`), so the app opens it from the cloud without reading a fragment.
@@ -83,7 +84,7 @@
 //! whole). A buffer exists only while its part holds a lane, so every upload of the process
 //! together holds at most lanes times the part size: 16 x 16 MiB = 256 MiB (`super::lanes`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
@@ -563,30 +564,57 @@ impl Uploading<'_, '_> {
     }
 
     /// Uploads a small file whole, without a journal: a clip's picture or sidecar.
-    fn upload_whole(&self, path: &Path, name: &str, checksum: bool) -> Result<(), TransferError> {
+    fn upload_whole(
+        &self,
+        path: &Path,
+        name: &str,
+        checksum: bool,
+    ) -> Result<String, TransferError> {
         let bytes = std::fs::read(path).map_err(TransferError::file("read the file"))?;
         self.upload_bytes(&bytes, name, checksum)
     }
 
-    /// Uploads `bytes` as the object `name` in one piece.
-    fn upload_bytes(&self, bytes: &[u8], name: &str, checksum: bool) -> Result<(), TransferError> {
+    /// Uploads `bytes` as the object `name` in one piece; the object it became. An upload the
+    /// target began and that does not end well is aborted there.
+    fn upload_bytes(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        checksum: bool,
+    ) -> Result<String, TransferError> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let object = ObjectPlan { name: name.to_owned(), size, part_size: size, checksum };
         let mut backoff = self.backoff();
         let session = self.attempt_on_lane(&mut backoff, "Beginning the upload", || {
             self.target.begin(&object, None)
         })?;
+        let sent = self.send_whole(&session, (bytes, checksum), &mut backoff);
+        if sent.is_err()
+            && let Err(error) = self.abort(&session, &mut backoff)
+        {
+            tracing::warn!("The unfinished upload of {name} stays on the target: {error}");
+        }
+        sent.map(|remote| remote.object)
+    }
+
+    /// Sends `bytes` as the one piece of `session` and finishes it.
+    fn send_whole(
+        &self,
+        session: &Session,
+        (bytes, checksum): (&[u8], bool),
+        backoff: &mut Backoff,
+    ) -> Result<RemoteRef, TransferError> {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let md5 = Md5::of(bytes);
         let crc64nvme = checksum.then(|| Crc64Nvme::of(bytes));
-        let done = self.attempt_on_lane(&mut backoff, "Sending the file", || {
+        let done = self.attempt_on_lane(backoff, "Sending the file", || {
             let mut body = Cursor::new(bytes);
-            let piece = Piece { number: 1, len: size.as_bytes(), md5, crc64nvme, body: &mut body };
-            self.target.send(&session, piece)
+            let piece = Piece { number: 1, len, md5, crc64nvme, body: &mut body };
+            self.target.send(session, piece)
         })?;
-        self.attempt_on_lane(&mut backoff, "Finishing the upload", || {
-            self.target.finish(&session, std::slice::from_ref(&done), crc64nvme)
-        })?;
-        Ok(())
+        self.attempt_on_lane(backoff, "Finishing the upload", || {
+            self.target.finish(session, std::slice::from_ref(&done), crc64nvme)
+        })
     }
 
     /// Uploads a clip: its video, then its picture, then its sidecar (module doc, One clip).
@@ -601,9 +629,10 @@ impl Uploading<'_, '_> {
             journal: clip.journal,
             checksum: clip.checksum,
         })?;
-        let copy = CloudCopy {
+        let mut copy = CloudCopy {
             target: clip.target.clone(),
             object: uploaded.remote.object,
+            beside: BTreeMap::new(),
             size: uploaded.file.size,
             file_modified: uploaded.file.modified,
             etag: uploaded.remote.etag.unwrap_or_default(),
@@ -611,30 +640,62 @@ impl Uploading<'_, '_> {
             uploaded: self.pace.clock.wall_now(),
             verified: uploaded.verdict == Verdict::Verified,
         };
-        if clip.recording && copy.verified {
-            self.upload_layout(clip, &copy)?;
+        // A target that names objects by itself: their names are recorded, and an object an
+        // earlier try stored is not stored again under another one.
+        let by_itself = !copy.object.ends_with(&video);
+        if by_itself {
+            copy.beside = Journal::load(clip.journal).map(|held| held.beside).unwrap_or_default();
         }
-        if let Some(picture) = clip.picture {
-            self.upload_whole(picture, &object_name(picture)?, clip.checksum)?;
+        let held = |copy: &CloudCopy, extension: &str| copy.beside.contains_key(extension);
+        if clip.recording
+            && copy.verified
+            && !held(&copy, LAYOUT_EXTENSION)
+            && let Some(layout) = self.upload_layout(clip, &copy)?
+            && by_itself
+        {
+            note_beside(clip, &mut copy, LAYOUT_EXTENSION, layout);
         }
-        self.upload_whole(clip.sidecar, &object_name(clip.sidecar)?, clip.checksum)?;
+        let small = clip.picture.map(|picture| ("jpg", picture)).into_iter();
+        for (extension, file) in small.chain([("json", clip.sidecar)]) {
+            if held(&copy, extension) {
+                continue;
+            }
+            let object = self.upload_whole(file, &object_name(file)?, clip.checksum)?;
+            if by_itself {
+                note_beside(clip, &mut copy, extension, object);
+            }
+        }
         Ok(copy)
     }
 
     /// Stores the layout object of a recording's verified `copy` (module doc, One clip). A
     /// video no layout can be made from goes without one; a failure of the target is the
     /// clip's, as for the picture and the sidecar.
-    fn upload_layout(&self, clip: &ClipUpload<'_>, copy: &CloudCopy) -> Result<(), TransferError> {
+    fn upload_layout(
+        &self,
+        clip: &ClipUpload<'_>,
+        copy: &CloudCopy,
+    ) -> Result<Option<String>, TransferError> {
         // Named as the picture and the sidecar are, from the file's place in the clips folder:
         // the target puts its own folder before it, and `layout_object` names the result.
         let name = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
         match layout_to_store(clip.video, copy) {
-            Ok(bytes) => self.upload_bytes(&bytes, &name, clip.checksum),
+            Ok(bytes) => self.upload_bytes(&bytes, &name, clip.checksum).map(Some),
             Err(error) => {
                 tracing::warn!("cloud: no layout object for clip {}: {error}", clip.clip);
-                Ok(())
+                Ok(None)
             }
         }
+    }
+}
+
+/// Records `object` beside the video, in `copy` and in the clip's journal for the next try.
+fn note_beside(clip: &ClipUpload<'_>, copy: &mut CloudCopy, extension: &str, object: String) {
+    copy.beside.insert(extension.to_owned(), object);
+    let Some(mut journal) = Journal::load(clip.journal) else { return };
+    journal.beside.clone_from(&copy.beside);
+    if let Err(error) = journal.save(clip.journal) {
+        tracing::warn!("The journal of clip {} could not be written: {error}", clip.clip);
     }
 }
 

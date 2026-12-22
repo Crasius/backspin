@@ -142,7 +142,10 @@ const fn back_label(copy: &CloudCopy, can_delete: bool) -> &'static str {
 /// delete that fails halfway leaves a clip that still plays from the copy (module doc). One
 /// that was never uploaded (a clip without a picture, no layout) or is gone already counts as
 /// deleted.
-fn delete_copy(line: &dyn Target, copy: &CloudCopy) -> Result<(), TargetError> {
+pub(in crate::copies) fn delete_copy(
+    line: &dyn Target,
+    copy: &CloudCopy,
+) -> Result<(), TargetError> {
     let beside = [copy.sibling("json"), copy.sibling("jpg"), layout_object(copy)];
     for object in beside.into_iter().flatten().chain([copy.object.clone()]) {
         match line.delete(&RemoteRef::named(object)) {

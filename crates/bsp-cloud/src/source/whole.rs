@@ -23,7 +23,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use super::remote::{RemoteSource, Stream};
 use crate::CloudCopy;
 use crate::transfer::{PART_SIZE, PartPlan};
-use crate::verify::{Crc64Nvme, PartHasher, bare_etag, expected_etag};
+use crate::verify::{Crc64Nvme, PartHasher, bare_etag, expected_etag, is_of_parts};
 use crate::wait::Wait;
 use bsp_media::ByteSource as _;
 
@@ -123,9 +123,10 @@ fn read_into(
         }
         md5s.push(hasher.finish());
     }
+    let single = plan.is_single() && !is_of_parts(&copy.etag);
     let is_copy = source.len() == total
         && copy.crc64nvme.is_none_or(|recorded| recorded == crc.value())
-        && expected_etag(&md5s, plan.is_single()) == bare_etag(&copy.etag);
+        && expected_etag(&md5s, single) == bare_etag(&copy.etag);
     if !is_copy {
         return Err(FetchError::WrongCopy);
     }

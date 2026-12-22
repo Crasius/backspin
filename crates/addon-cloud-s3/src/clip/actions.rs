@@ -509,6 +509,7 @@ mod tests {
     /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
     fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
         let copy = CloudCopy {
+            beside: std::collections::BTreeMap::new(),
             target: TargetId::new("main").unwrap(),
             object: OBJECT.to_owned(),
             size: entry.size,

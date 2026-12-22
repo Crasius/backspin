@@ -19,6 +19,11 @@
 //! and a part whose answer never comes fails after [`ANSWER`]. [`Timeouts::PRODUCT`] holds
 //! them; a test dials a loopback responder with shorter ones ([`agent_bounded`]).
 //!
+//! # Hanging up
+//! A [`Line`] is an agent that can be hung up: [`Line::hang_up`] shuts it down, which closes its
+//! connections and fails a call blocked on one in another thread at once \[docs:
+//! `ureq::Agent::shutdown`\], and puts a new agent in its place for the calls after.
+//!
 //! # Kept connections
 //! An agent keeps [`KEPT`] connections a host open for [`KEPT_FOR`] after their last request.
 //! A stream reads on several at once, and a seek after a pause must not wait for a handshake.
@@ -36,10 +41,12 @@
 //! `ureq`'s own error texts can hold the request's URL, which may carry a signature or a
 //! session. So [`transport_error`] builds the text from the error's kind alone.
 
+use std::io::Read;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bsp_model::time::TimeSpan;
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -107,6 +114,35 @@ pub fn agent_bounded(https_only: bool, timeouts: Timeouts) -> Agent {
     )
 }
 
+/// An agent whose calls another thread can end (module doc, Hanging up).
+#[derive(Debug)]
+pub struct Line {
+    agent: Mutex<Agent>,
+    https_only: bool,
+    timeouts: Timeouts,
+}
+
+impl Line {
+    pub fn new(https_only: bool, timeouts: Timeouts) -> Self {
+        Self { agent: Mutex::new(agent_bounded(https_only, timeouts)), https_only, timeouts }
+    }
+
+    /// The agent for a call that starts now.
+    pub fn agent(&self) -> Agent {
+        self.agent.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Closes every connection and fails the calls in flight (module doc, Hanging up).
+    pub fn hang_up(&self) {
+        let fresh = agent_bounded(self.https_only, self.timeouts);
+        let old = {
+            let mut agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *agent, fresh)
+        };
+        old.shutdown();
+    }
+}
+
 /// The system's resolver, a host's IPv4 addresses first (module doc, IPv4 first).
 #[derive(Debug, Default)]
 pub struct Ipv4First<R = DefaultResolver>(R);
@@ -155,6 +191,26 @@ pub fn config(https_only: bool, timeouts: Timeouts) -> Config {
 /// The body as text, at most [`MAX_TEXT`] bytes; `None` when it broke off.
 pub fn read_text(body: &mut Body) -> Option<String> {
     body.with_config().limit(MAX_TEXT).lossy_utf8(true).read_to_string().ok()
+}
+
+/// Fills `into` from `body`; how many bytes came. `what` names the call.
+pub fn read_into(what: &str, body: Body, into: &mut [u8]) -> Result<usize, TargetError> {
+    let mut reader = body.into_reader();
+    let mut filled = 0;
+    while let Some(rest) = into.get_mut(filled..).filter(|rest| !rest.is_empty()) {
+        match reader.read(rest) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) => return Err(io_error(what, &error)),
+        }
+    }
+    Ok(filled)
+}
+
+/// The wait a `Retry-After` header asks for, when it counts seconds.
+pub fn retry_after(header: Option<&str>) -> Option<TimeSpan> {
+    let seconds = header?.trim().parse::<u32>().ok()?;
+    Some(TimeSpan::from_secs(i64::from(seconds)))
 }
 
 /// A failure before any answer, in our own words (module doc, No secret in an error). `what`
@@ -249,5 +305,13 @@ mod tests {
     fn a_host_of_one_family_resolves_as_the_system_answered() {
         let only_v6 = vec![addr("[2001:db8::2]:443"), addr("[2001:db8::1]:443")];
         assert_eq!(first_v4(only_v6.clone()), only_v6);
+    }
+
+    #[test]
+    fn retry_after_counts_seconds_or_is_nothing() {
+        assert_eq!(retry_after(Some(" 120 ")), Some(TimeSpan::from_secs(120)));
+        assert_eq!(retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
+        assert_eq!(retry_after(Some("-1")), None);
+        assert_eq!(retry_after(None), None);
     }
 }

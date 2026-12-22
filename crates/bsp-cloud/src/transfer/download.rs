@@ -32,7 +32,7 @@ use bsp_model::units::ByteSize;
 use super::{PartPlan, Transfer, TransferError};
 use crate::pace::is_stopped;
 use crate::target::{ByteRange, RemoteRef};
-use crate::verify::{Crc64Nvme, Md5, Mismatch, PartHasher, bare_etag, expected_etag};
+use crate::verify::{Crc64Nvme, Md5, Mismatch, PartHasher, bare_etag, expected_etag, is_of_parts};
 
 /// Bytes one ranged read asks for at most (our own).
 const BLOCK: u64 = 4 << 20;
@@ -158,7 +158,8 @@ fn check(copy: &CloudCopy, md5s: &[Md5], plan: &PartPlan, crc: u64) -> Result<bo
     if copy.crc64nvme.is_some_and(|recorded| recorded != crc) {
         return Err(TransferError::WrongCopy(Mismatch::Checksum));
     }
-    let proven = expected_etag(md5s, plan.is_single()) == bare_etag(&copy.etag);
+    let single = plan.is_single() && !is_of_parts(&copy.etag);
+    let proven = expected_etag(md5s, single) == bare_etag(&copy.etag);
     if !proven && copy.verified {
         return Err(TransferError::WrongCopy(Mismatch::Etag));
     }

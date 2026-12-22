@@ -39,6 +39,7 @@ use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
 use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
+use super::clip::actions::delete_copy;
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep};
 
@@ -170,13 +171,25 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         })
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
+    let before = CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id);
     let recorded = record(entry, copy.clone().into_copy_of(bench.addon.clone(), &bench.label))
         .map_err(|error| file_failure("The copy could not be written into the sidecar", &error))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
+    if let Some(before) = before.filter(|before| is_left_over(before, &copy))
+        && let Err(error) = delete_copy(bench.target.as_ref(), &before)
+    {
+        tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id);
+    }
     let removed = verified && release(bench, &recorded, &copy);
     Ok(Stored { verified, removed })
+}
+
+/// Whether the new copy `now` left the objects of `before` behind: a target that names objects by
+/// itself stores a clip that changed beside the old one, where another writes over it.
+fn is_left_over(before: &CloudCopy, now: &CloudCopy) -> bool {
+    !before.beside.is_empty() && before.object != now.object
 }
 
 /// Writes `copy` into the sidecar of `entry`; the entry as it is now.

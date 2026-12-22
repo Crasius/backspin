@@ -48,6 +48,7 @@ fn target() -> TargetId {
 /// A copy of `entry`'s video as it is now.
 fn copy_of(entry: &ClipEntry, on: &TargetId, verified: bool) -> CloudCopy {
     CloudCopy {
+        beside: std::collections::BTreeMap::new(),
         target: on.clone(),
         object: format!("backspin/cs2/{}.mp4", entry.id),
         size: entry.size,

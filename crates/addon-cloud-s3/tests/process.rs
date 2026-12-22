@@ -260,6 +260,7 @@ fn with_copy(rig: &Rig, video: &Path, now: &dyn Clock) -> ClipId {
 fn with_copy_of(rig: &Rig, video: &Path, now: &dyn Clock, file_modified: WallTime) -> ClipId {
     let mut sidecar = Rig::sidecar(video);
     let copy = CloudCopy {
+        beside: std::collections::BTreeMap::new(),
         target: rig.target.clone(),
         object: "Test Game/clip.mp4".to_owned(),
         size: ByteSize::from_bytes(4096),

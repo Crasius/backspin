@@ -35,7 +35,7 @@
 //!
 //! No key, signature or signed URL is ever written here; an upload id is no secret.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,6 +86,10 @@ pub struct Journal {
     /// progress).
     #[serde(default)]
     pub stalled: u32,
+    /// The objects stored beside the video so far, by their extension, on a target that names
+    /// objects by itself (`crate::CloudCopy::beside`): the next try stores no second one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub beside: BTreeMap<String, String>,
 }
 
 /// What a new journal starts with.
@@ -119,6 +123,7 @@ impl Journal {
             checksum: opening.checksum,
             parts: Vec::new(),
             stalled: 0,
+            beside: BTreeMap::new(),
         }
     }
 

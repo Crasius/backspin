@@ -146,6 +146,12 @@ pub fn expected_etag(parts: &[Md5], single: bool) -> String {
     }
 }
 
+/// Whether `etag` is one of an object made of parts, also of a single one (`...-1`): a target may
+/// take every object as a multipart upload.
+pub fn is_of_parts(etag: &str) -> bool {
+    etag.contains('-')
+}
+
 /// An `ETag` as targets and the sidecar spell it, reduced to what is compared: without the
 /// weak mark, the quotes and upper case.
 pub fn bare_etag(etag: &str) -> String {

@@ -67,6 +67,17 @@ pub struct Problem {
     pub message: String,
 }
 
+/// The space the add-on's target gives the user, for a target that sets a limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Space {
+    /// Bytes that count against `limit`.
+    pub used: u64,
+    pub limit: u64,
+    /// A clip that is due does not fit, so new clips stay on this PC until the user makes room.
+    /// The add-on says it, not the two numbers: a clip can be too large before `used` is `limit`.
+    pub full: bool,
+}
+
 /// An add-on's state as the app shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,6 +92,8 @@ pub struct Status {
     /// The clips skipped for now, at most [`MAX_FAILED_LISTED`], the newest first.
     pub failed: Vec<FailedClip>,
     pub last_problem: Option<Problem>,
+    /// `None` for a target without a limit, and while the add-on does not know it.
+    pub space: Option<Space>,
 }
 
 impl Status {

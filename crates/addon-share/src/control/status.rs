@@ -182,6 +182,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
         waits_for,
         failed,
         last_problem: control.board.problem.clone(),
+        space: None,
     };
     control.board.show(status.clone());
     *control.facts.page() = Model {

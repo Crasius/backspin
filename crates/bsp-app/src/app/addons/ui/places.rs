@@ -11,7 +11,8 @@
 //!   clips, nothing goes off. A place that stays on also goes on taking clips, and the toast says
 //!   so. Its uploads cannot rest instead: an add-on forgets its pause when it ends
 //!   (`bsp_addon::message::ToAddon::Pause`), and the recorder starts it again, so a lasting rest
-//!   would be a setting the user never sees.
+//!   would be a setting the user never sees. A place that is missing here goes off by the same
+//!   rule, without a toast: one that stays keeps its line.
 //! - The places are built while a settings page shows, in the app's logic, so the page and the
 //!   sidebar's search draw what holds in that frame.
 
@@ -178,8 +179,9 @@ fn open(app: &mut App, ctx: &Context, id: &str) {
 
 fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
     let now = ctx.input(|input| input.time);
-    let is_on = |place: &Place| matches!(place.standing, Standing::On(_));
-    let on: Vec<Place> = places(app).into_iter().filter(is_on).collect();
+    let places = places(app);
+    let is_on = |place: &&Place| matches!(place.standing, Standing::On(_));
+    let on: Vec<&Place> = places.iter().filter(is_on).collect();
     let mut stay: Vec<AddonId> = on.iter().map(|place| place.id.clone()).collect();
     for place in on.iter().filter(|place| Some(&place.id) != picked.as_ref()) {
         let why = if app.library.is_loading() {
@@ -204,6 +206,15 @@ fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
             app.toasts.info(now, format!("{name} stays on and still gets clips: {why}"));
         } else {
             stay.retain(|id| *id != place.id);
+            app.settings.set_addon(place.id.clone(), false, now);
+        }
+    }
+    let is_missing = |place: &&Place| matches!(place.standing, Standing::Missing(_));
+    for place in places.iter().filter(is_missing) {
+        let others: Vec<&AddonId> = stay.iter().collect();
+        let is_here = |entry: &ClipEntry| app.library.is_here(entry.id);
+        let alone = only_there(app.library.entries(), is_here, (&place.id, &others));
+        if alone == 0 && !app.library.is_loading() {
             app.settings.set_addon(place.id.clone(), false, now);
         }
     }

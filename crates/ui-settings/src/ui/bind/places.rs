@@ -8,7 +8,9 @@
 //! - With one place on, the row shows its name. With several, the row says how many and names them
 //!   in its second line, each line under it starts with its place's name, and no entry of the list
 //!   is checked.
-//! - A place that is switched on but missing here has its line too, while another can be picked.
+//! - A place that is switched on but missing here has its line too, while another can be picked. No
+//!   entry is checked then without a place that is on, so "Only on this PC" can be picked and
+//!   switches the missing one off.
 
 use bsp_model::addon::AddonId;
 use egui::Ui;
@@ -72,8 +74,9 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
 fn choices(places: &[Place], on: &[&str]) -> Choices {
     let names = std::iter::once(ONLY_HERE).chain(entries(places).map(|place| place.name.as_str()));
     let entries: Vec<(String, &'static str)> = names.map(|name| (name.to_owned(), "")).collect();
+    let none_is_missing = entries.len() == places.len() + 1;
     let (current, selected) = match on {
-        [] => (ONLY_HERE.to_owned(), Some(0)),
+        [] => (ONLY_HERE.to_owned(), none_is_missing.then_some(0)),
         [one] => ((*one).to_owned(), entries.iter().position(|(name, _)| name == one)),
         several => (format!("{} places", several.len()), None),
     };

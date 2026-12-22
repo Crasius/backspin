@@ -325,10 +325,29 @@ fn a_place_that_is_not_installed_any_more_says_so_and_without_any_there_is_no_ca
     let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
                 Backspin setup installs it again.";
     assert!(says(&stage, gone));
+    pick(&mut stage, ONLY_HERE);
+    assert_eq!(saved(&mut stage), [SHARE], "a clip is only there");
+    assert!(says(&stage, gone));
 
     let mut stage = Installed::new(&[]).start(stage.into_world(), &[]);
     stage.open(Page::Settings(Section::Storage));
     assert!(says(&stage, "Clean up") && !says(&stage, CARD) && !says(&stage, ROW));
+}
+
+/// A pick switches a missing place off when every clip is on this PC, so its line can go.
+#[test]
+fn a_pick_switches_off_a_missing_place_that_no_clip_needs() {
+    let world = world("places-missing-off", &[SHARE]);
+    copied(&world, 1, SHARE, false);
+    let mut stage = Installed::new(&[CLOUD]).start(world, &[]);
+    stage.open(Page::Settings(Section::Storage));
+    let gone = "Network share \u{b7} nas isn't installed any more, so no clips go there. The \
+                Backspin setup installs it again.";
+    assert!(says(&stage, gone));
+    pick(&mut stage, ONLY_HERE);
+    assert_eq!(saved(&mut stage), [""; 0]);
+    assert!(!says(&stage, gone));
+    assert_eq!(toasts(&stage), [""; 0]);
 }
 
 fn open_quick(stage: &mut Stage) {

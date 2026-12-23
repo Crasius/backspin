@@ -48,4 +48,4 @@ pub use error::{BackendStatus, EncodeError};
 pub use packet::{DrainWait, EncodedPacket, InputId, KeyframeRequest, SubmitOutcome};
 #[cfg(feature = "test-support")]
 pub use platform::nvenc_qp_delta;
-pub use platform::{CompletionMode, Encoder, RateChange, encode_support};
+pub use platform::{CompletionMode, Encoder, RateChange, encode_support, width_step};

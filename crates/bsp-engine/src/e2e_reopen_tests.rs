@@ -336,6 +336,7 @@ impl FramePath {
             device: Arc::clone(&device),
             rate: FrameRate::fps(FPS),
             resolution: recording.resolution,
+            width_step: 2,
             format: bsp_gpu::OutputFormat::Nv12,
             input: Arc::clone(&input),
             output: to_encoder,

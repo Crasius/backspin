@@ -9,4 +9,4 @@ mod roi;
 mod setup;
 
 pub(super) use encoder::AmfSession;
-pub(super) use setup::support;
+pub(super) use setup::{AV1_STEP, support};

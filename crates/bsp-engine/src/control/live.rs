@@ -356,6 +356,7 @@ impl Live {
             device: Arc::clone(device),
             rate,
             resolution: recording.resolution,
+            width_step: bsp_encode::width_step(self.encoder_health.backend(), recording.codec),
             format: if recording.full_chroma { OutputFormat::Ayuv } else { OutputFormat::Nv12 },
             input: Arc::clone(&to_convert),
             output: to_encoder,

@@ -25,6 +25,7 @@
 //!   engine's encoder thread only ever drains with `DrainWait::Oldest(period)` while frames are
 //!   in flight and `Never` after a submit, which every mode answers within its rules.
 
+use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, EncoderBackend, NativeRuntime};
 use bsp_model::settings::{RateControl, SharpRegions};
 use bsp_model::time::Timestamp;
@@ -147,6 +148,15 @@ pub fn encode_support(device: &ID3D11Device) -> Result<EncodeSupport, EncodeErro
         EncoderBackend::Vpl => vpl::support(device, adapter.index, adapter.device),
     };
     Ok(answered(backend, asked, adapter.luid))
+}
+
+/// The step of the widths `backend` codes `codec` in without padding: 8 for AV1 on AMF
+/// (`amf::setup`, AV1's picture size), else any even width.
+pub const fn width_step(backend: EncoderBackend, codec: VideoCodec) -> u32 {
+    match (backend, codec) {
+        (EncoderBackend::Amf, VideoCodec::Av1) => amf::AV1_STEP[0],
+        _ => 2,
+    }
 }
 
 /// The support of an adapter whose backend is known (module doc, No encoder): the backend's own

@@ -16,10 +16,12 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::core::{Interface as _, PCWSTR};
 
 use super::amf_sys::{
-    AMF_DX11_0, AMF_MEMORY_HOST, AMF_OK, AMF_VARIANT_BOOL, AMF_VARIANT_INT64,
+    AMF_DX11_0, AMF_MEMORY_CPU_DEFAULT, AMF_MEMORY_HOST, AMF_OK, AMF_SURFACE_GRAY32,
+    AMF_SURFACE_USAGE_DEFAULT, AMF_SURFACE_USAGE_LINEAR, AMF_VARIANT_BOOL, AMF_VARIANT_INT64,
     AMF_VARIANT_INTERFACE, AmfResult, AmfVariant, Buffer, BufferVtbl, Caps, CapsVtbl, Component,
-    ComponentVtbl, Context, ContextVtbl, Data, DataVtbl, Factory, FactoryVtbl, IID_AMF_BUFFER,
-    Interface, InterfaceVtbl, IoCaps, IoCapsVtbl, Plane, PlaneVtbl, Surface, SurfaceVtbl,
+    ComponentVtbl, Context, Context1, Context1Vtbl, ContextVtbl, Data, DataVtbl, Factory,
+    FactoryVtbl, IID_AMF_BUFFER, IID_AMF_CONTEXT1, Interface, InterfaceVtbl, IoCaps, IoCapsVtbl,
+    Plane, PlaneVtbl, Surface, SurfaceVtbl,
 };
 use super::library::AmfLibrary;
 
@@ -41,6 +43,7 @@ objects!(
     Interface => InterfaceVtbl,
     Factory => FactoryVtbl,
     Context => ContextVtbl,
+    Context1 => Context1Vtbl,
     Component => ComponentVtbl,
     Caps => CapsVtbl,
     IoCaps => IoCapsVtbl,
@@ -150,6 +153,38 @@ impl AmfContext {
                 &raw mut raw,
             )
         };
+        checked(status)?;
+        NonNull::new(raw).map(AmfSurface).ok_or(status)
+    }
+
+    /// A region map: a linear GRAY32 surface in host memory of `width` x `height` entries
+    /// (`AMFContext1::AllocSurfaceEx`, with the flags of AMD's `SimpleROI` sample).
+    pub fn region_map(&self, width: i32, height: i32) -> Result<AmfSurface, AmfResult> {
+        let mut context: *mut c_void = std::ptr::null_mut();
+        // SAFETY: a live context, the header's interface id and a valid out pointer.
+        let status = unsafe {
+            (self.vtbl().query_interface)(self.ptr(), &IID_AMF_CONTEXT1, &raw mut context)
+        };
+        checked(status)?;
+        let context = NonNull::new(context.cast::<Context1>()).ok_or(status)?.as_ptr();
+        // SAFETY: the query handed out a live `AMFContext1`.
+        let vtbl = unsafe { vtable(context) };
+        let mut raw: *mut Surface = std::ptr::null_mut();
+        // SAFETY: a live context and a valid out pointer.
+        let status = unsafe {
+            (vtbl.alloc_surface_ex)(
+                context,
+                AMF_MEMORY_HOST,
+                AMF_SURFACE_GRAY32,
+                width,
+                height,
+                AMF_SURFACE_USAGE_DEFAULT | AMF_SURFACE_USAGE_LINEAR,
+                AMF_MEMORY_CPU_DEFAULT,
+                &raw mut raw,
+            )
+        };
+        // SAFETY: gives back the query's one reference; this wrapper still holds its own.
+        let _count = unsafe { (vtbl.release)(context) };
         checked(status)?;
         NonNull::new(raw).map(AmfSurface).ok_or(status)
     }

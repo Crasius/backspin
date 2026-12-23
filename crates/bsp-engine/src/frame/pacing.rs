@@ -15,7 +15,8 @@
 //!   duplicates and paced-out arrivals since the last call.
 //! - **Output size.** The first frame sets it: [`target_size`] of its content size, the
 //!   resolution setting and, once an encoder opened, NVENC's largest AV1 frame (even, aspect
-//!   kept, never larger than the content). A later content whose target is larger and smaller
+//!   kept, never larger than the content), its width floored to what the session's encoder
+//!   codes (`bsp_encode::width_step`). A later content whose target is larger and smaller
 //!   on neither axis, and stays so for [`GROW_HOLD`] ([`SizeFollow`]), is proposed to the encoder
 //!   thread, which takes it while no recording's feed is installed ([`OutputSize`]): one file
 //!   keeps one size, so a recording keeps its own and the output grows after it. A content whose
@@ -47,14 +48,18 @@ pub(crate) const PARKED: usize = 4;
 pub(crate) const GROW_HOLD: TimeSpan = TimeSpan::from_secs(1);
 
 /// The NV12 size for content of `content` (module doc, Output size): `bsp_gpu::output_size`, then
-/// fitted within `max`, NVENC's largest frame, when it is known.
+/// fitted within `max`, NVENC's largest frame, when it is known, then the width floored to a
+/// multiple of `width_step`.
 pub(crate) fn target_size(
     content: FrameSize,
     resolution: OutputResolution,
     max: Option<FrameSize>,
+    width_step: u32,
 ) -> Result<FrameSize, GpuError> {
     let size = output_size(content, resolution)?;
-    Ok(max.map_or(size, |max| fit_within(size, max)))
+    let size = max.map_or(size, |max| fit_within(size, max));
+    let width = size.width - size.width % width_step;
+    Ok(FrameSize::new(width.max(width_step), size.height))
 }
 
 /// `size` scaled down to fit `max` with its aspect kept, both sides floored to even; `size`

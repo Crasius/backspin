@@ -167,9 +167,14 @@ fn the_target_size_keeps_the_setting_never_upscales_and_fits_the_encoder() {
         (size(2560, 1440), native, Some(size(8192, 8192)), size(2560, 1440)),
     ];
     for (content, setting, max, expected) in cases {
-        let got = target_size(content, setting, max).unwrap();
+        let got = target_size(content, setting, max, 2).unwrap();
         assert_eq!(got, expected, "{content} {setting:?} {max:?}");
         assert!(got.is_even() && got.width <= content.width && got.height <= content.height);
+    }
+    // AMD's AV1 encoder codes widths in steps of 8: the screen sizes stay, a window's is floored.
+    for (width, floored) in [(1920, 1920), (2560, 2560), (3440, 3440), (1366, 1360)] {
+        let got = target_size(size(width, 768), native, None, 8).unwrap();
+        assert_eq!(got, size(floored, 768));
     }
 }
 

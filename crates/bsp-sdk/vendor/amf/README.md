@@ -19,7 +19,7 @@ layout test checks them against what a C compiler makes of them.
 
 `layout_probe.c` prints the size and field offsets of every struct, the slot offset of every
 vtable entry, every `AMF_RESULT`, the constants and the property names per codec that bsp-sdk
-declares, the `AMFBuffer` interface id, and the DLL and export names. Its output is the fixture
+declares, the `AMFBuffer` and `AMFContext1` interface ids, and the DLL and export names. Its output is the fixture
 `tests/fixtures/amf_layout.txt`, which the (not ignored) test
 `platform::amf::layout_tests::ffi_declarations_match_the_vendored_headers` compares with
 `size_of`, `offset_of!`, the constants and the property strings of the Rust side, both ways.

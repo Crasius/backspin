@@ -219,7 +219,7 @@ impl CloudTarget {
         }
         let (problem, words) = match status.as_u16() {
             400 => (Problem::Damaged, "the storage did not take the bytes"),
-            // The address ran out; the caller asks for a new one.
+            // The address ran out, 401 or 403 by the store; the caller asks for a new one.
             401 | 403 => (Problem::Busy, "the storage did not take the address"),
             404 => (Problem::Missing, "it is not in Backspin Cloud"),
             412 => (Problem::Replaced, "it was replaced"),
@@ -300,7 +300,7 @@ impl Target for CloudTarget {
             .header("content-md5", piece.md5.to_base64());
         let sent = self.store(WHAT, request, SendBody::from_reader(piece.body));
         let answer = sent.map_err(|(status, error)| {
-            if status == 403 {
+            if matches!(status, 401 | 403) {
                 self.parts.forget();
             }
             error
@@ -400,7 +400,7 @@ impl Target for CloudTarget {
         let address = self.ways.reads.address(&self.api, id).map_err(gone)?;
         let answer = match get(&address.url) {
             // The address ran out before its time: a new one, once.
-            Err((403, _refused)) => {
+            Err((401 | 403, _refused)) => {
                 self.ways.reads.forget(id);
                 get(&self.ways.reads.address(&self.api, id).map_err(gone)?.url)
             }

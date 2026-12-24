@@ -57,9 +57,10 @@ pub struct State {
     pub revoked: u32,
     /// The code and the challenge of the browser's part.
     code: Option<(String, String)>,
-    /// Signed addresses given out before this count are refused by the store.
+    /// Signed addresses given out before this count ran out: the store answers `ran_out`, or 403.
     pub signed: u32,
     pub signed_from: u32,
+    pub ran_out: Option<u16>,
     /// Answers to give once in place of the real one, by the method and a part of the path.
     pub once: Vec<(&'static str, &'static str, u16, Value)>,
     /// The host its signed addresses name in place of its own.
@@ -501,7 +502,7 @@ fn store(state: &mut State, call: &Call, path: &str) -> Reply {
         .and_then(|signature| signature.strip_prefix("hush-")?.parse().ok())
         .unwrap_or(0);
     if signed == 0 || signed <= state.signed_from {
-        return reply(403, &Value::Null);
+        return reply(state.ran_out.unwrap_or(403), &Value::Null);
     }
     if call.headers.keys().any(|name| name.starts_with("x-amz-") || name == "authorization") {
         state.problems.push("a header the store must not get".to_owned());

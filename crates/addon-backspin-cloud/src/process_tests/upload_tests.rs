@@ -14,11 +14,13 @@ use bsp_addon::message::action::UPLOAD_NOW;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
 use bsp_cloud::journal::Journal;
-use bsp_cloud::target::{ByteRange, RemoteRef, Target as _};
+use bsp_cloud::target::{ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Target as _};
+use bsp_cloud::verify::Md5;
 use bsp_ipc::data;
 use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
+use bsp_model::units::ByteSize;
 use bsp_testkit::Watchdog;
 
 use super::rig::{OWN, Rig, Running, in_game};
@@ -320,8 +322,41 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
     assert_eq!(reads(1), 1);
     rig.clock().advance(TimeSpan::from_secs(61));
     assert_eq!(reads(2), 2, "a new one before the last runs out");
-    rig.service.set(|state| state.signed_from = state.signed);
-    assert_eq!(reads(2), 3, "the store took the last one no more");
+    for (status, asked) in [(403, 3), (401, 4)] {
+        rig.service.set(|state| (state.signed_from, state.ran_out) = (state.signed, Some(status)));
+        assert_eq!(reads(2), asked, "the store took the last one no more ({status})");
+    }
+}
+
+/// A part whose address ran out goes up with a new one at the next try, whichever status the
+/// store answers: Backblaze B2 says 401, others 403.
+#[test]
+fn net_a_part_address_that_ran_out_is_asked_for_again() {
+    let _watchdog = guard("part addresses");
+    let rig = Rig::signed_in(GB);
+    let target = CloudTarget::new(rig.ways());
+    let bytes = vec![7; 1000];
+    for status in [401, 403] {
+        let plan = ObjectPlan {
+            name: "clip".to_owned(),
+            size: ByteSize::from_bytes(1000),
+            part_size: ByteSize::from_bytes(5_242_880),
+            checksum: false,
+        };
+        let session = target.begin(&plan, None).expect("it begins");
+        let send = || {
+            let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
+            target.send(
+                &session,
+                Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body },
+            )
+        };
+        // The first send keeps the address, which then runs out.
+        send().expect("the first address holds");
+        rig.service.set(|state| (state.signed_from, state.ran_out) = (state.signed, Some(status)));
+        assert_eq!(send().expect_err("it ran out").problem, Problem::Busy, "{status}");
+        send().expect("a new address");
+    }
 }
 
 /// Milliseconds of CPU the waiting add-on may use per second of its clock: the S3 add-on's own

@@ -50,7 +50,7 @@ pub use download::Downloaded;
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use leftovers::{abort_leftovers, sweep_leftovers};
 pub use parts::{PART_SIZE, PartPlan};
-pub use release::{Kept, release_copy, release_video};
+pub use release::{Kept, release_copy, release_video, still_holds};
 pub use retry::{Backoff, Next, TRIES};
 pub use upload::{FileUpload, Uploaded};
 

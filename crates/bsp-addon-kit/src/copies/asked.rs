@@ -5,10 +5,11 @@
 //! video the app finished writing (its trim of a clip only on its copy); [`STOP_UPLOAD`] stops the
 //! clip's copy and holds the clip back until the user asks again; [`RELOAD_SETTINGS`] reads the
 //! settings again. The user's actions on a clip's copy ([`BRING_BACK`], [`FETCH_VIDEO`],
-//! [`REMOVE_FROM_PC`], [`DELETE_REMOTE`]) are jobs of their own (`super::clip::actions`).
+//! [`REMOVE_FROM_PC`], [`DELETE_REMOTE`]) and the app's [`CHECK_COPY`] are jobs of their own (`super::clip::actions`).
 
 use bsp_addon::message::action::{
-    BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED, UPLOAD_NOW,
+    BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED,
+    UPLOAD_NOW,
 };
 use bsp_model::ids::ClipId;
 
@@ -38,6 +39,8 @@ pub enum OnCopy {
     Fetch,
     RemoveFromPc,
     DeleteRemote,
+    /// [`CHECK_COPY`]: whether the place holds the copy now, before the app deletes another one.
+    Check,
 }
 
 /// The answer to a message the add-on does not serve.
@@ -52,6 +55,7 @@ pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, S
         FETCH_VIDEO => Some(OnCopy::Fetch),
         REMOVE_FROM_PC => Some(OnCopy::RemoveFromPc),
         DELETE_REMOTE => Some(OnCopy::DeleteRemote),
+        CHECK_COPY => Some(OnCopy::Check),
         _ => None,
     };
     let clip_id = |clip: &str| {

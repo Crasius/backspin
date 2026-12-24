@@ -291,10 +291,14 @@ pub fn removal(
     if !copy.matches_video(now.size, now.modified) {
         return Err(Keep::FileChanged);
     }
-    let same_object = stat.size == copy.size
+    if is_same_object(copy, stat) { Ok(()) } else { Err(Keep::TargetChanged) }
+}
+
+/// Whether the target reports the object `copy` records.
+pub fn is_same_object(copy: &CloudCopy, stat: &RemoteStat) -> bool {
+    stat.size == copy.size
         && bare_etag(&stat.etag) == bare_etag(&copy.etag)
-        && (copy.crc64nvme.is_none() || stat.crc64nvme == copy.crc64nvme);
-    if same_object { Ok(()) } else { Err(Keep::TargetChanged) }
+        && (copy.crc64nvme.is_none() || stat.crc64nvme == copy.crc64nvme)
 }
 
 /// The running CRC-64/NVME of a byte stream (module doc, CRC64NVME).

@@ -2,6 +2,7 @@
 //! the test steps (`rig`): the sign-in, the uploads, the streams, the game gate and what an ended
 //! plan does.
 
+mod move_tests;
 mod real_tests;
 mod rig;
 mod service;

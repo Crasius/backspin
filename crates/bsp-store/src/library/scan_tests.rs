@@ -304,3 +304,22 @@ fn an_index_from_before_the_copies_is_rebuilt() {
     let library = scan(&paths);
     assert_eq!((library.parsed, library.remote_only.len(), library.notes.len()), (1, 1, 0));
 }
+
+/// Regression: an index of the build before the move may hold a sidecar parsed without the places
+/// the clip was moved away from, and its add-on would upload the clip to one of them again.
+#[test]
+fn an_index_from_before_the_moves_is_rebuilt() {
+    let scratch = Scratch::new("scan-index-v7");
+    let paths = scratch.paths();
+    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
+    let entry = scan(&paths).entries.remove(0);
+    let left = copy_of(&entry, true).addon;
+    update_sidecar(&entry, |s| s.moved_from.push(left.clone())).unwrap();
+    scan(&paths);
+    let index = paths.library_index_file();
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    old["version"] = serde_json::json!(7);
+    old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("moved_from");
+    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(scan(&paths).entries.remove(0).sidecar.moved_from, [left]);
+}

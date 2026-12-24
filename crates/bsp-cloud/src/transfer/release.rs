@@ -17,6 +17,9 @@
 //! [`release_copy`] is the same for a copy the caller already read: the network share add-on's,
 //! whose entries carry its own add-on id.
 //!
+//! [`still_holds`] asks the same question for a copy elsewhere: whether the target has this one, so
+//! another one may go.
+//!
 //! Nothing here deletes anything in a bucket.
 
 use std::io;
@@ -26,8 +29,8 @@ use crate::{CloudCopy, TargetId};
 use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips};
 
 use super::file_stamp;
-use crate::target::{RemoteRef, Target, TargetError};
-use crate::verify::{Keep, removal};
+use crate::target::{Problem, RemoteRef, Target, TargetError};
+use crate::verify::{Keep, is_same_object, removal};
 
 /// Why a video stayed on this PC.
 #[derive(Debug, thiserror::Error)]
@@ -82,6 +85,16 @@ pub fn release_copy(
     }
 }
 
+/// Whether `target` holds `copy` now, as it was recorded: asked at this moment. An object that is
+/// gone or another one is a definite no; every other failure is no answer.
+pub fn still_holds(target: &dyn Target, copy: &CloudCopy) -> Result<bool, TargetError> {
+    match target.stat(&RemoteRef::of_copy(copy)) {
+        Ok(stat) => Ok(is_same_object(copy, &stat)),
+        Err(error) if error.is(Problem::Missing) || error.is(Problem::Replaced) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// What the target reported when the copy was recorded.
 fn as_recorded(copy: &CloudCopy) -> crate::target::RemoteStat {
     crate::target::RemoteStat {
@@ -96,7 +109,7 @@ mod tests {
     use bsp_model::clip::Sidecar;
 
     use super::*;
-    use crate::target::fake::FakeTarget;
+    use crate::target::fake::{Call, FakeTarget};
     use crate::transfer::test_support::Bench;
 
     fn entry_of(video: &std::path::Path, copy: Option<CloudCopy>) -> ClipEntry {
@@ -146,6 +159,23 @@ mod tests {
         assert_eq!(release(&uploaded, AfterUpload::Remove), Err(Keep::FileChanged));
         assert!(rewritten.exists(), "every refusal left the video where it was");
         assert_eq!(target.deleted(), 0, "and nothing was deleted on the target");
+    }
+
+    /// The question before another copy of the clip goes: only the object as it was recorded is
+    /// there, one that is gone or replaced is not, and a target that does not answer is neither.
+    #[test]
+    fn a_target_says_whether_it_holds_the_copy_or_nothing() {
+        let bench = Bench::new("still-holds");
+        let target = FakeTarget::new();
+        let copy = bench.upload_to(&target, &bench.file("cs2/clip.mp4", 2000));
+        assert_eq!(still_holds(&target, &copy), Ok(true));
+        for problem in [Problem::Unreachable, Problem::KeysRefused, Problem::NoBucket] {
+            target.fail_next(Call::Stat, 1, &TargetError::new(problem, "no answer"));
+            assert!(still_holds(&target, &copy).is_err(), "{problem:?}");
+        }
+        assert_eq!(still_holds(&FakeTarget::new(), &copy), Ok(false), "another bucket");
+        target.put_object(&copy.object, b"something else");
+        assert_eq!(still_holds(&target, &copy), Ok(false), "replaced since the upload");
     }
 
     /// A video whose verified copy stands for it is deleted for good, not moved to the Recycle Bin,

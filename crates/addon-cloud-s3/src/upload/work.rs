@@ -24,7 +24,8 @@
 //!    stayed. Before the video goes its timeline strip is kept on this PC ([`keep_strip`]), so the
 //!    app shows the clip's timeline and hover preview without the network; a strip that cannot be
 //!    made (the GPU's decoder refuses the clip) holds nothing up, the app makes it from the copy
-//!    later.
+//!    later. The video of a clip the app moves between two places
+//!    (`bsp_store::library::clip_move`) stays: the move takes the one it fetched away itself.
 //!
 //! A crash after step 1 finds the journal with every part and the object on the target; the
 //! next try checks the object instead of sending it again. A crash after step 2 leaves a
@@ -46,6 +47,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use bsp_addon_kit::library::leaves_after_upload;
 use bsp_cloud::CloudCopy;
 use bsp_cloud::files;
 use bsp_cloud::journal;
@@ -238,7 +240,7 @@ fn record(entry: &ClipEntry, copy: CloudCopy, label: &str) -> io::Result<ClipEnt
 
 /// Takes the video off this PC when the target is set to remove and the copy allows it.
 fn release(bench: &Bench, entry: &ClipEntry) -> bool {
-    if bench.config.after_upload != AfterUpload::Remove {
+    if !leaves_after_upload(&bench.paths, bench.config.after_upload, entry.id) {
         return false;
     }
     keep_strip(&bench.paths, entry);

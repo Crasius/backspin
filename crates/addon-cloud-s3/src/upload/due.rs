@@ -28,6 +28,9 @@
 //! it would go up again in the next round. The user's "Upload now" on it clears the mark in
 //! the sidecar, at the read that finds the asked clip ([`Due::read`]).
 //!
+//! A clip the app moves from one storage place to another (`bsp_store::library::clip_move`) is
+//! the move's: it goes up only when it is asked for.
+//!
 //! A clip whose upload ended or that the user stopped leaves the plan of the last read at
 //! once ([`Due::ended`], [`Due::stop`]): during a game no new read follows, and the old plan
 //! would name the clip as the next one again. Clips go up several at a time
@@ -48,7 +51,7 @@ use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
-use bsp_store::library::{self, ClipEntry};
+use bsp_store::library::{self, ClipEntry, clip_move};
 
 /// The library is read again after this without any other reason (our own).
 pub(crate) const READ_AGAIN: TimeSpan = TimeSpan::from_secs(15 * 60);
@@ -163,8 +166,11 @@ impl Due {
             tracing::debug!("Library: {} ({:?})", note.path.display(), note.problem);
         }
         let mut entries = scan.entries;
+        // After the scan: a video it found that is here only for the app's move is listed by now.
+        let moving = clip_move::on_the_way(&self.paths.clip_move_file());
         self.clear_marks(&mut entries);
-        let plan = self.plan_over(&entries, cloud, target, now);
+        let mut plan = self.plan_over(&entries, cloud, target, now);
+        plan.due.retain(|due| due.asked || !moving.contains(&due.clip));
         self.use_up(&plan);
         self.read = Some(Read { entries, remote: scan.remote_only, plan, at: now });
         self.stale = false;

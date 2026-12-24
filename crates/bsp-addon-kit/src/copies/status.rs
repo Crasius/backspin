@@ -173,6 +173,7 @@ pub(super) fn publish<D: Desk>(
         failed,
         last_problem: moves.board.problem.clone(),
         space: desk.space(),
+        can_delete: desk.can_delete(),
     };
     desk.show(&status, moves.paused);
     moves.board.show(status);

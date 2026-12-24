@@ -7,7 +7,9 @@
 //!
 //! - **The plan** is `bsp_cloud::plan::plan_of` over this add-on's copies: a clip of a kind the
 //!   user picked, older than the age, whose video is here and has no checked copy at the place, or
-//!   one the user asked for, first.
+//!   one the user asked for, first. A clip the app moves between two places now
+//!   (`bsp_store::library::clip_move`) goes only when it is asked for, and an ask the plan has
+//!   nothing for is dropped at the read that shows it.
 //! - **The gates**, in order: the place's own ([`Desk::closed`]), no refusal since the last word
 //!   that ends one, the copies not paused, the connection ([`Desk::line_closed`]); then, for the
 //!   copies the add-on starts by itself, the game gate (`bsp_cloud::gate::game_gate`): the
@@ -40,7 +42,7 @@ use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
-use bsp_store::library::{self, ClipEntry};
+use bsp_store::library::{self, ClipEntry, clip_move};
 use bsp_store::{AppPaths, settings_file};
 
 use super::asked::{Asked, asked, not_offered};
@@ -50,6 +52,7 @@ use super::recorder::RecorderLink;
 use super::status::{self, Board};
 use super::work::{self, Bench, Failure, Job, Outcome};
 use super::{Desk, Files, Words};
+use crate::recorder::RECONNECT;
 
 /// The pace of the rounds while something changes by the second (the S3 add-on's).
 const TICK: TimeSpan = TimeSpan::from_secs(1);
@@ -103,6 +106,8 @@ pub struct Moves<M> {
     complete: Vec<ClipId>,
     /// The clips the user stopped, held back until asked again.
     held_back: Vec<ClipId>,
+    /// The clips the app moves between two places now, left to it (`bsp_store::library::clip_move`).
+    moving: Vec<ClipId>,
     pub(super) skipped: Vec<FailedUpload>,
     pub(super) running: Option<Running>,
     jobs: u64,
@@ -280,6 +285,20 @@ impl<M: Send + 'static> Moves<M> {
         self.plan.due.retain(|due| due.clip != clip);
     }
 
+    /// Drops the asks the plan has nothing for: the clip has its copy as its video is now, or its
+    /// video left this PC. Nothing would ever answer them, and their cards would stay queued.
+    fn use_up(&mut self) {
+        let plan = &self.plan;
+        let running = self.running.as_ref().and_then(|running| running.clip).map(|(clip, _)| clip);
+        let planned = |clip: &ClipId| {
+            running == Some(*clip)
+                || plan.due.iter().any(|due| due.clip == *clip)
+                || plan.held.iter().any(|held| held.clip == *clip)
+        };
+        self.asked.retain(planned);
+        self.complete.retain(planned);
+    }
+
     /// A job ended; whether it was a clip's.
     fn done(&mut self, job: u64, outcome: Outcome) -> bool {
         let Some(running) = self.running.take_if(|running| running.job == job) else {
@@ -352,8 +371,11 @@ impl<M: Send + 'static> Moves<M> {
             listed.map(|entry| (entry.id, entry.video_path.clone())).collect();
         self.facts.set_clips(paths);
         self.entries = scan.entries;
+        // After the scan: a video it found that is here only for the app's move is listed by now.
+        self.moving = clip_move::on_the_way(&self.paths.clip_move_file());
         self.scanned = Some(now);
         self.plan_again(desk);
+        self.use_up();
     }
 
     fn plan_again<D: Desk>(&mut self, desk: &D) {
@@ -370,7 +392,9 @@ impl<M: Send + 'static> Moves<M> {
             skipped: &self.skipped,
         };
         let mut plan = plan_of(&input, self.addon.as_str());
-        plan.due.retain(|due| due.asked || !self.held_back.contains(&due.clip));
+        let left_alone =
+            |clip: &ClipId| self.held_back.contains(clip) || self.moving.contains(clip);
+        plan.due.retain(|due| due.asked || !left_alone(&due.clip));
         self.plan = plan;
     }
 
@@ -473,6 +497,7 @@ impl<D: Desk> Control<D> {
             asked: Vec::new(),
             complete: Vec::new(),
             held_back: Vec::new(),
+            moving: Vec::new(),
             skipped: Vec::new(),
             running: None,
             jobs: 0,
@@ -579,8 +604,19 @@ impl<D: Desk> Control<D> {
         status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
     }
 
-    /// How long the mailbox may sleep (the S3 add-on's Waking, without its line).
+    /// How long the mailbox may sleep: until something is worth a look ([`Self::rest`]), and while
+    /// the recorder is not there no longer than until the next try to reach it. Without its word
+    /// the user's actions on a copy are refused, whatever the gates of the copies say.
     fn sleep(&self) -> Option<TimeSpan> {
+        let rest = self.rest();
+        if self.recorder.connected() {
+            return rest;
+        }
+        Some(rest.map_or(RECONNECT, |rest| rest.min(RECONNECT)))
+    }
+
+    /// How long nothing is to do (the S3 add-on's Waking, without its line).
+    fn rest(&self) -> Option<TimeSpan> {
         let moves = &self.moves;
         let busy = moves.running.is_some() || self.desk.is_due() || self.desk.is_busy();
         let module = self.closed();

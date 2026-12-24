@@ -40,13 +40,13 @@ fn guard(name: &'static str) -> Watchdog {
 }
 
 /// The gate opened and the account read.
-fn ready(running: &Running<'_>) {
+pub fn ready(running: &Running<'_>) {
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
 }
 
 /// Reads the first block of stream `stream` of `clip` as the app's player does.
-fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
+pub fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
     blocks(running, stream, clip, 1)
 }
 

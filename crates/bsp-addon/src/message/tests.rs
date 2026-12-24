@@ -52,6 +52,7 @@ fn a_full_status() -> Status {
         failed: vec![FailedClip { clip: a_clip(), reason: "Refused.".to_owned(), retry_after: 9 }],
         last_problem: Some(Problem { at: 5, message: "The connection broke.".to_owned() }),
         space: Some(Space { used: 120, limit: 250, full: false }),
+        can_delete: Some(true),
     }
 }
 

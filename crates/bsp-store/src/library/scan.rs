@@ -43,8 +43,9 @@ use crate::{AppPaths, at_path, atomic};
 /// generic copies of sidecar version 5. 6: the self-describing markers of sidecar
 /// version 6 (an index of version 5 holds markers in the shape before and no kinds). 7:
 /// the sidecar's collections of version 7 (an index of version 6 may hold a sidecar
-/// parsed without them).
-const INDEX_VERSION: u32 = 7;
+/// parsed without them). 8: the places a clip was moved away from (an index of version 7 may hold
+/// a sidecar parsed without them, and its place would upload the clip again).
+const INDEX_VERSION: u32 = 8;
 
 /// The index as it is read.
 #[derive(Deserialize)]

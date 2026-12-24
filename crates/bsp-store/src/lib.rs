@@ -4,8 +4,7 @@
 //! detected games the recorder remembers ([`games_file`]), the user's own pictures of games and
 //! their programs' icons ([`game_picture`]), small JSON state files such as the
 //! app's UI state ([`json_file`]), the clip library and its index ([`library`]), the user's
-//! collections ([`collections`]), retention
-//! ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both programs
+//! collections ([`collections`]), retention ([`retention`]), the size-limited disk caches ([`cache`]), the log files of both programs
 //! ([`logging`]), the Steam client's folder with its pictures of the games ([`steam`]), read
 //! only, and the installed add-ons ([`addons`]), read only.
 //!

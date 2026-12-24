@@ -10,9 +10,11 @@
 //!   (`bsp_cloud::transfer::release_copy`).
 //! - **Delete at the place**: sidecar, picture, layout, then the video.
 //! - **Fetch for a trim**: the video to its place through a stream over the cache.
+//! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
+//!   app, before it deletes another copy of the clip.
 //!
 //! **While a game runs** Bring back and the fetch run (the user asked for this clip now);
-//! Remove from this PC and Delete at the place are refused ([`NOT_IN_GAME`]). Nothing here runs
+//! Remove from this PC, Delete at the place and the check are refused ([`NOT_IN_GAME`]). Nothing here runs
 //! unasked: every call is the user's action on one clip.
 //!
 //! **The copy's own entries** lead the menu: the one that stops it while the clip is copied
@@ -37,6 +39,7 @@ use bsp_cloud::wait::StopSignal;
 use bsp_store::library::{ClipEntry, CopyPatch};
 
 use super::{Site, stream};
+use crate::check::check;
 use crate::copies::asked::OnCopy;
 use crate::copies::{Place, work};
 use crate::library::{mark_brought_back, patch_own_copy};
@@ -55,7 +58,7 @@ impl OnCopy {
     pub(in crate::copies) const fn waits_for_game(self) -> bool {
         match self {
             Self::BringBack | Self::Fetch => false,
-            Self::RemoveFromPc | Self::DeleteRemote => true,
+            Self::RemoveFromPc | Self::DeleteRemote | Self::Check => true,
         }
     }
 }
@@ -273,6 +276,16 @@ fn fetch(
     })
 }
 
+/// Whether the place, as it is set up now, holds its copy of `entry` (module doc, Check the copy).
+fn check_copy(site: &Site, entry: &ClipEntry) -> Ran {
+    let Some(copy) = site.place.current_copy(entry)? else {
+        return Ok((Outcome::NotThere, None, None));
+    };
+    let line = site.place.reach(&copy)?;
+    let (outcome, changed) = check(line.as_ref(), &site.place.addon(), (entry, &copy))?;
+    Ok((outcome, None, changed))
+}
+
 /// Runs `on_copy` on `clip` (module doc); `told` hears how far a fetch or a Bring back is.
 pub(in crate::copies) fn run(
     site: &Site,
@@ -288,6 +301,9 @@ pub(in crate::copies) fn run(
     // A clip of a selection that needs no Bring back (module doc, A selection).
     if on_copy == OnCopy::BringBack && entry.video_path.exists() {
         return Ok((Outcome::Nothing, None, None));
+    }
+    if on_copy == OnCopy::Check {
+        return check_copy(site, &entry);
     }
     let copy = site.place.copy_of(&entry);
     let copy = copy.ok_or_else(|| format!("This clip has no copy {}.", words.at))?;
@@ -308,6 +324,8 @@ pub(in crate::copies) fn run(
             Ok((Outcome::Changed, Some(here), changed()))
         }
         OnCopy::RemoveFromPc => remove_from_pc(site, (&entry, &copy), line.as_ref()),
+        // Answered above: it asks for the copy on the place as it is set up now.
+        OnCopy::Check => check_copy(site, &entry),
         OnCopy::DeleteRemote => {
             if !site.place.may_delete() {
                 return Err(format!("{} Nothing was deleted.", words.no_delete));

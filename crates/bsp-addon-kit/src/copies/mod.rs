@@ -108,6 +108,10 @@ pub trait Place: Send + Sync + 'static {
     /// The copy of `entry` this add-on made, when it has one.
     fn copy_of(&self, entry: &ClipEntry) -> Option<CloudCopy>;
 
+    /// The copy of `entry` on the place as it is set up now, by its target and account: where the
+    /// next copy would go. Why that is not known (signed out, not set up), in the user's words.
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String>;
+
     /// The way to `copy`; building it touches nothing. Why not, in the user's words.
     fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, String>;
 
@@ -195,6 +199,9 @@ pub trait Desk {
         None
     }
 
+    /// Whether copies at the place may be deleted; `None` while that is not known.
+    fn can_delete(&self) -> Option<bool>;
+
     /// Once a round: what the page shows from now on.
     fn show(&mut self, status: &Status, paused: bool);
 }
@@ -272,6 +279,10 @@ mod test_support {
 
         fn copy_of(&self, _entry: &ClipEntry) -> Option<CloudCopy> {
             None
+        }
+
+        fn current_copy(&self, _entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+            Ok(None)
         }
 
         fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {

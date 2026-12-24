@@ -92,7 +92,7 @@ impl<M: Send + 'static> Mailbox<M> {
         }
         let steps = self.pacing.steps();
         if let Some(steps) = steps {
-            steps.resting(self.reports.get(), self.ticks.get());
+            steps.resting(self.reports.get(), self.ticks.get(), wait);
         }
         let mail = match wait.and_then(|wait| self.pacing.real_wait(wait)) {
             Some(real) => self.arrived.recv_timeout(real).ok(),

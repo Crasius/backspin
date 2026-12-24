@@ -14,7 +14,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
-use bsp_addon::message::{FromAddon, ToAddon};
+use bsp_addon::message::{FromAddon, Outcome, ToAddon};
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::Connection;
@@ -225,7 +225,7 @@ impl Rig {
         let setup = Setup {
             paths: self.paths.clone(),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
-            recorder_pipe,
+            recorder_pipe: recorder_pipe.clone(),
             addon_pipe: name.clone(),
             data_pipes: format!("cloud-test-{}-{run}", self.unique),
             instance: format!("test.backspin-cloud.{}", self.unique),
@@ -260,6 +260,7 @@ impl Rig {
         Running {
             rig: PhantomData,
             clock,
+            recorder_pipe,
             recorder,
             post,
             model,
@@ -283,6 +284,7 @@ impl Drop for Rig {
 pub struct Running<'a> {
     rig: PhantomData<&'a Rig>,
     clock: Arc<Steps>,
+    recorder_pipe: String,
     recorder: Option<FakeRecorder>,
     post: Post<Mail>,
     model: Arc<Mutex<Model>>,
@@ -396,6 +398,33 @@ impl Running<'_> {
             }
             _ => None,
         })
+    }
+
+    /// What `job` did to the clip; `Err` when it failed.
+    pub fn outcome(&self, job: u64) -> Result<Outcome, String> {
+        self.message("the job ends", |message| match message {
+            FromAddon::Done { job: done, outcome, .. } if *done == job => Some(Ok(*outcome)),
+            FromAddon::Failed { job: done, sentence } if *done == job => {
+                Some(Err(sentence.clone()))
+            }
+            _ => None,
+        })
+    }
+
+    /// How long the add-on at rest would sleep in the product.
+    pub fn sleeps(&self) -> Option<TimeSpan> {
+        self.clock.wait_rest(self.reports());
+        self.clock.sleeps()
+    }
+
+    /// The recorder ends.
+    pub fn end_recorder(&mut self) {
+        drop(self.recorder.take());
+    }
+
+    /// Another recorder starts on the pipe of the one that ended, and says `state`.
+    pub fn start_recorder(&mut self, state: RecorderState) {
+        self.recorder = Some(FakeRecorder::start(&self.recorder_pipe, state));
     }
 
     /// Ends the program and waits for its end.

@@ -21,7 +21,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use addon_cloud_s3::Ended;
-use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW};
+use bsp_addon::message::action::{
+    BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW,
+};
 use bsp_addon::message::slot::{ClipSlot, Phase};
 use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
@@ -346,6 +348,36 @@ fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     app.invoke(BRING_BACK, Some(away));
     target.accepted.wait_for(1, SOON, "the user's Bring back dials");
     recorder.report();
+    app.send(&ToAddon::Shutdown);
+    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+}
+
+/// While the uploads are paused the uploader still finds a recorder that came later: the user's
+/// action on a copy dials, and is not refused for a game that does not run.
+#[test]
+fn a_paused_uploader_finds_the_recorder_that_came_later() {
+    let _watchdog = Watchdog::new("paused reconnect", Duration::from_mins(1));
+    let rig = Rig::new("paused-reconnect");
+    let target = Untouched::listen();
+    rig.store_keys("test-access", "test-secret-0001");
+    rig.save(&rig.cloud(place(&target.endpoint, "clips", ""), Some(checked(false))));
+    let steps = steps();
+    let now = steps.wall_now();
+    // `Rig::clip` stamps its video a day before `now`: the copy is of the video as it is.
+    let written = WallTime::from_unix_millis(now.as_unix_millis() - 86_400_000);
+    let clip = with_copy_of(&rig, &rig.clip("here", 1, 4096, 1, now), &*steps, written);
+    let uploader = rig.serve(&steps);
+    let app = FakeApp::connect(&rig.addon_pipe, &steps);
+    app.send(&ToAddon::Pause);
+    app.status(SOON, |status| status.activity == Activity::Paused);
+    steps.wait_rest(0);
+    let sleeps = steps.sleeps();
+    assert!(sleeps.is_some_and(|span| span <= RECONNECT), "it looks again by itself: {sleeps:?}");
+    let recorder = FakeRecorder::start(&rig.recorder_pipe, RecorderState::WaitingForGame);
+    steps.advance(RECONNECT);
+    recorder.heard(&steps);
+    app.invoke(CHECK_COPY, Some(clip));
+    target.accepted.wait_for(1, SOON, "the check asks the target");
     app.send(&ToAddon::Shutdown);
     assert_eq!(uploader.ended(SOON), Ended::Stopped);
 }

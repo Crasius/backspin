@@ -35,11 +35,14 @@
 //!   the library instead of a decode of the video.
 //! - [`input`]: the clip's input track `<stem>.bspinput` beside the pair, which the
 //!   operations above carry and the library never reads.
+//! - [`clip_move`]: which clips the app moves from one storage place to another now, for the
+//!   add-ons, whose own rules leave them alone.
 //! - [`view`]: pure sorting and grouping for the UI (newest first, by game, by local day), the
 //!   storage per game and kind, and the library's tag index.
 //!
 //! Scans and operations touch the disk: callers run them on a background thread (RS-DONT-06).
 
+pub mod clip_move;
 mod delete;
 pub mod input;
 mod lock;

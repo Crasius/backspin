@@ -21,7 +21,9 @@
 //! the mailbox declares while a step's message is on its way does not count, so a test never
 //! reads the rest before a step as the rest after it. One mailbox waits on one [`Steps`]. Only
 //! the clock and the add-on's mail move its rounds, so an add-on at rest does nothing more until
-//! the next step or message. A control thread that ended rests for good ([`Steps::ended`]).
+//! the next step or message. In the product it wakes by itself as well, so the mailbox says too
+//! how long it would sleep ([`Steps::sleeps`]): a step wakes it even where that is for ever. A
+//! control thread that ended rests for good ([`Steps::ended`]).
 //!
 //! # Answers of the add-on's own threads
 //! Some of an add-on's work runs in real time on threads it starts (a resolver, a job that talks
@@ -85,6 +87,8 @@ struct State {
     /// The steps of the clock, and the step messages the mailbox handed out so far.
     steps: u64,
     ticks: u64,
+    /// How long the mailbox would sleep now without a message.
+    sleep: Option<TimeSpan>,
     /// The answers of the add-on's own threads the mailbox handed out so far (module doc).
     answers: u64,
     /// The control thread ended: it rests for good.
@@ -148,14 +152,21 @@ impl Steps {
     }
 
     /// The add-on's mailbox: it handed out `reports` of the recorder's reports and `ticks` of
-    /// the clock's step messages so far and sleeps now with nothing in it.
-    pub fn resting(&self, reports: u64, ticks: u64) {
+    /// the clock's step messages so far and sleeps now with nothing in it, for `sleep` in the
+    /// product.
+    pub fn resting(&self, reports: u64, ticks: u64, sleep: Option<TimeSpan>) {
         let mut state = self.state();
         state.resting = true;
         state.reports = reports;
         state.ticks = ticks;
+        state.sleep = sleep;
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// How long the add-on that rests would sleep in the product; `None` until a message comes.
+    pub fn sleeps(&self) -> Option<TimeSpan> {
+        self.state().sleep
     }
 
     /// The add-on's mailbox: a message woke it.
@@ -233,7 +244,7 @@ mod tests {
         steps.on_advance(move || {
             counted.fetch_add(1, Ordering::SeqCst);
         });
-        steps.resting(2, 0);
+        steps.resting(2, 0, None);
         steps.wait_rest(2);
         steps.advance(TimeSpan::from_secs(1));
         assert_eq!(woken.load(Ordering::SeqCst), 1);
@@ -241,10 +252,10 @@ mod tests {
         assert_eq!(steps.wall_now(), WallTime::from_unix_millis(2000));
         // The step made it busy, and a rest declared before its message was taken does not
         // count: the test's wait ends with the rest that follows the step.
-        steps.resting(3, 0);
+        steps.resting(3, 0, None);
         let mailbox = {
             let steps = Arc::clone(&steps);
-            std::thread::spawn(move || steps.resting(3, 1))
+            std::thread::spawn(move || steps.resting(3, 1, None))
         };
         steps.wait_rest(3);
         mailbox.join().unwrap();
@@ -258,7 +269,7 @@ mod tests {
     fn a_wait_for_an_answer_ends_with_the_rest_after_it() {
         let _watchdog = bsp_testkit::Watchdog::new("answers", Duration::from_secs(20));
         let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
-        steps.resting(0, 0);
+        steps.resting(0, 0, None);
         let (done, waited) = std::sync::mpsc::channel();
         let test = {
             let steps = Arc::clone(&steps);
@@ -270,7 +281,7 @@ mod tests {
         // The mailbox takes the answer: it is busy until it rests again.
         steps.answered();
         assert!(waited.try_recv().is_err(), "no rest after the answer yet");
-        steps.resting(0, 0);
+        steps.resting(0, 0, None);
         waited.recv_timeout(Duration::from_secs(10)).expect("the rest after the answer");
         test.join().unwrap();
     }

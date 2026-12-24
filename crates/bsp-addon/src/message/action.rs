@@ -17,8 +17,8 @@
 //!
 //! **Well-known ids** ([`UPLOAD_NOW`], [`BRING_BACK`], [`REMOVE_FROM_PC`], [`DELETE_REMOTE`],
 //! [`STOP_UPLOAD`]) are placed by the app in its own menus; [`FETCH_VIDEO`] and [`UPLOAD_EDITED`]
-//! are the app's own: it invokes them itself, for a trim of a clip that is only on its copy. Any
-//! other action appears in the clip's menu under the add-on's label.
+//! are the app's own: it invokes them itself, for a trim of a clip that is only on its copy; so is
+//! [`CHECK_COPY`], for a move of clips to another add-on's place. Any other action appears in the clip's menu under the add-on's label.
 //!
 //! **What picking one does** ([`Does`]): it runs as a job, asks a confirmation first, opens the
 //! add-on's sheet view over the app, or puts the entry's text on the clipboard. The last needs
@@ -56,6 +56,13 @@ pub const UPLOAD_EDITED: &str = "upload_edited";
 pub const REMOVE_FROM_PC: &str = "remove_from_pc";
 /// Delete the clip's copy on the target: the choice "also there" of the delete confirmation.
 pub const DELETE_REMOTE: &str = "delete_remote";
+/// Ask the add-on's place now, as it is set up now and with the account signed in now, whether it
+/// holds its checked copy of the clip as the sidecar records it. The app asks right before it
+/// deletes another copy, so no cache and no earlier answer counts. The job ends with `Done` in both
+/// cases: [`Outcome::Nothing`] when the copy is there, [`Outcome::NotThere`] when the place answered
+/// that it is not; [`UPLOAD_NOW`] then uploads the clip again. A place that does not answer is
+/// `Failed`: nothing is known.
+pub const CHECK_COPY: &str = "check_copy";
 /// Stop the add-on's own upload of the clip that runs now; the clip waits until the user asks
 /// for it again. An add-on offers it only while it uploads that clip.
 pub const STOP_UPLOAD: &str = "stop_upload";
@@ -172,6 +179,8 @@ pub enum Outcome {
     ChangedInPart,
     /// The clip is gone from this PC.
     Deleted,
+    /// The answer to [`CHECK_COPY`]: the place has no such copy.
+    NotThere,
 }
 
 #[cfg(test)]

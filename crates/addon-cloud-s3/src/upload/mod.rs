@@ -259,9 +259,15 @@ impl Control {
             });
             return Flow::End;
         }
+        // Whatever holds the uploads: without the recorder's word the user's actions on a copy are
+        // refused (`crate::clip::actions`).
+        self.gates.recorder.connect(self.clock.now());
         let (reason, wait) = self.advance(module);
         status::publish(self, reason);
-        Flow::Wait(wait)
+        if self.gates.recorder.connected() {
+            return Flow::Wait(wait);
+        }
+        Flow::Wait(Some(wait.map_or(RECONNECT, |wait| wait.min(RECONNECT))))
     }
 
     /// Steps 2 to 4 of a round: the reason nothing more goes up, and how long to sleep.
@@ -283,7 +289,6 @@ impl Control {
             _ => return (None, None),
         }
         let (now, wall) = (self.clock.now(), self.clock.wall_now());
-        self.gates.recorder.connect(now);
         let no_game = self.gates.recorder.no_game();
         // The user's own clip goes up during a game too, so it is looked up then.
         if (no_game || !self.due.asked().is_empty())
@@ -419,7 +424,6 @@ impl Control {
     /// The target waits for its connection test (`asks`): test it while no game runs. How long
     /// to sleep: until the test's mail, the recorder's next report or the next try to reach it.
     fn test_wait(&mut self) -> Option<TimeSpan> {
-        self.gates.recorder.connect(self.clock.now());
         if !self.gates.recorder.connected() {
             return Some(RECONNECT);
         }

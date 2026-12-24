@@ -17,6 +17,8 @@ use bsp_store::library::ClipEntry;
 use crate::addon::{BACKSPIN_CLOUD, LABEL, WORDS, addon_id};
 use crate::target::{CloudTarget, Ways};
 
+const SIGN_IN: &str = "Sign in to Backspin Cloud in the settings to use this clip.";
+
 /// What the control thread knows, for the other threads.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Standing {
@@ -68,9 +70,15 @@ impl Place for CloudPlaces {
         copies().find(own).or_else(|| copies().next())
     }
 
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+        let account = self.standing().account.filter(|_| self.ways.tokens.is_signed_in());
+        let account = account.ok_or_else(|| SIGN_IN.to_owned())?;
+        Ok(CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, &account))
+    }
+
     fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
         if !self.ways.tokens.is_signed_in() {
-            return Err("Sign in to Backspin Cloud in the settings to use this clip.".to_owned());
+            return Err(SIGN_IN.to_owned());
         }
         if self.standing().account.as_ref() != Some(&copy.target) {
             return Err("This clip is in another Backspin Cloud account.".to_owned());

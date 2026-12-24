@@ -94,6 +94,8 @@ pub struct Status {
     pub last_problem: Option<Problem>,
     /// `None` for a target without a limit, and while the add-on does not know it.
     pub space: Option<Space>,
+    /// Whether the add-on may delete copies on its target; `None` while it does not know.
+    pub can_delete: Option<bool>,
 }
 
 impl Status {

@@ -236,6 +236,10 @@ impl Desk for ShareDesk {
         }
     }
 
+    fn can_delete(&self) -> Option<bool> {
+        self.settings.place.as_ref()?.last_check.map(|check| check.can_delete)
+    }
+
     fn show(&mut self, status: &Status, paused: bool) {
         *self.page.lock().unwrap_or_else(PoisonError::into_inner) = Model {
             settings: self.settings.clone(),

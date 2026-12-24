@@ -601,6 +601,10 @@ impl Desk for CloudDesk {
         Some(Space { used: self.storage.used_bytes, limit, full })
     }
 
+    fn can_delete(&self) -> Option<bool> {
+        Some(true)
+    }
+
     fn show(&mut self, status: &Status, paused: bool) {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
             // A sign-in may bring another account before its outcome is here.

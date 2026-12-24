@@ -34,6 +34,10 @@ impl RecorderLink {
         Self { link: link::RecorderLink::new(pipe, on), watch: GameWatch::new() }
     }
 
+    pub(super) fn connected(&self) -> bool {
+        self.link.connected()
+    }
+
     /// Opens the pipe when it is not open (`crate::recorder::RecorderLink::connect`).
     pub(super) fn connect(&mut self, now: Timestamp) {
         self.link.connect(now);

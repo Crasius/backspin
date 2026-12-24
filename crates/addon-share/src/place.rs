@@ -66,11 +66,19 @@ impl Place for SharePlaces {
         CloudCopy::on_addon(&entry.sidecar, SHARE, &place_id())
     }
 
-    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
-        let place = self.place();
-        let gone = || "The network share is not in the settings any more.".to_owned();
-        Ok(Arc::new(target(&place.ok_or_else(gone)?, &self.keys)?))
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+        self.place().ok_or_else(gone)?;
+        Ok(self.copy_of(entry))
     }
+
+    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
+        Ok(Arc::new(target(&self.place().ok_or_else(gone)?, &self.keys)?))
+    }
+}
+
+/// Why nothing is reached without a folder in the settings.
+fn gone() -> String {
+    "The network share is not in the settings any more.".to_owned()
 }
 
 /// The share of `place` (module doc); why not, in the user's words.

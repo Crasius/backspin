@@ -23,6 +23,8 @@ use std::time::Duration;
 
 use addon_share::{Access, Ended, SHARE, Setup, SharePlace, ShareSettings};
 use bsp_addon::manifest::{Manifest, Standing};
+use bsp_addon::message::action::UPLOAD_NOW;
+use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::KeyStore;
@@ -293,4 +295,45 @@ fn net_while_a_game_is_reported_nothing_moves_and_after_it_the_clip_goes_proven(
     // The app ends the program.
     app.send(&ToAddon::Shutdown).unwrap();
     assert_eq!(program.recv_timeout(SOON).unwrap().unwrap(), Ended::Stopped);
+}
+
+/// The library is not read again while a game runs: a clip the user sends by hand is copied once,
+/// not in every round.
+#[test]
+fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
+    let rig = Rig::new();
+    let recorder_pipe = format!(r"\\.\pipe\Backspin.test.share.recorder.{}", rig.unique);
+    let addon_pipe = format!(r"\\.\pipe\Backspin.test.share.{}", rig.unique);
+    let recorder =
+        FakeRecorder::start(&recorder_pipe, RecorderState::Buffering { game: GameId::new("test") });
+    let setup = rig.setup(recorder_pipe, addon_pipe.clone());
+    let (ended, program) = mpsc::channel();
+    std::thread::spawn(move || drop(ended.send(addon_share::serve(setup))));
+    rig.clock.wait_rest(0);
+    let (sender, events) = mpsc::channel();
+    let app = AddonClient::connect(&addon_pipe, move |event| {
+        let _test_gone = sender.send(event);
+    })
+    .unwrap();
+    recorder.heard(&rig.clock);
+    // The clip's file, written just after the clock's start, settles.
+    walk(&rig.clock, &recorder, u32::try_from(SETTLE.as_millis() / 1000).expect(OWN) + 2);
+
+    let clip = ClipId::from_u128(7).to_string();
+    let action = UPLOAD_NOW.to_owned();
+    app.send(&ToAddon::Invoke { job: 1, action, clip: Some(clip.clone()), choice: None }).unwrap();
+    let copied = |event: &AddonEvent| matches!(event, AddonEvent::Notice(FromAddon::ClipChanged { clip: changed }) if *changed == clip);
+    while !copied(&events.recv_timeout(SOON).expect("the clip is copied")) {}
+    assert!(rig.copy().is_some());
+    walk(&rig.clock, &recorder, 5);
+    app.send(&ToAddon::QueryStatus).unwrap();
+    app.send(&ToAddon::Shutdown).unwrap();
+    assert_eq!(program.recv_timeout(SOON).unwrap().unwrap(), Ended::Stopped);
+    let after: Vec<AddonEvent> = events.try_iter().collect();
+    assert_eq!(after.iter().filter(|event| copied(event)).count(), 0, "it was copied again");
+    let doing = after.iter().rev().find_map(|event| match event {
+        AddonEvent::Notice(FromAddon::Status(status)) => Some(status.activity),
+        _ => None,
+    });
+    assert_eq!(doing, Some(Activity::Waiting), "nothing starts again");
 }

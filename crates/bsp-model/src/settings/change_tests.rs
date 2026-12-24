@@ -104,7 +104,7 @@ fn several_changes_have_the_class_of_the_largest_and_another_gpu_restarts() {
     assert_eq!(change_class(&old, &new), Some(ChangeClass::Restart));
 
     let mut gpu = old.clone();
-    gpu.general.gpu_luid = Some(7);
+    gpu.general.gpu = Some(7.into());
     assert_eq!(change_class(&old, &gpu), Some(ChangeClass::Restart));
     // What no pipeline was built from is no change of this kind.
     let mut other = old.clone();

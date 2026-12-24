@@ -70,7 +70,7 @@
 //!
 //! # GPU
 //!
-//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `gpu_luid`, else the
+//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `general.gpu`, else the
 //! high-performance adapter (PL-06: `bsp_gpu::AdapterChoice::of_setting`, the rule the
 //! settings' GPU row, the decoders and the export share). bsp-gpu turns multithread protection on, so the
 //! WGC callback's copies, the conversion thread's dispatches and NVENC's maps share the one

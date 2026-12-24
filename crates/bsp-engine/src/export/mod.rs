@@ -108,8 +108,9 @@ pub fn run(
     }
     // Before anything is read: a graphics card without the codec, without a free session, or
     // whose decoder does not take the clip, says so at once.
-    let mut first = Some(Stage::open(target.stream(target.plan.video_bitrate), job.adapter)?);
-    let mut decoder = frames::open_decoder(job.adapter, &clip)?;
+    let mut first =
+        Some(Stage::open(target.stream(target.plan.video_bitrate), job.adapter.as_ref())?);
+    let mut decoder = frames::open_decoder(job.adapter.as_ref(), &clip)?;
     let frames = target.pick.frames() as u64;
     told(Event::Started { plan: target.plan, frames });
     let mut timings = Timings::default();
@@ -124,7 +125,7 @@ pub fn run(
     let fitted = fit::fit(target.limit, target.plan.video_bitrate, beside, |number, bitrate| {
         let stage = match first.take() {
             Some(stage) => stage,
-            None => Stage::open(target.stream(bitrate), job.adapter)?,
+            None => Stage::open(target.stream(bitrate), job.adapter.as_ref())?,
         };
         let spec = video_spec(&stage, &target, &clip)?;
         let spool = Spool::create(&job.destination, target.codec, target.pick.frames())

@@ -45,7 +45,7 @@ pub(crate) mod regions;
 mod video;
 
 use bsp_model::settings::{
-    BufferStorage, HotkeyAction, HoverPreview, LibrarySort, RateControl, Theme, TileSize,
+    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LibrarySort, RateControl, Theme, TileSize,
 };
 use bsp_model::units::Bitrate;
 use egui::{Id, Key, TextEdit, Ui};
@@ -297,11 +297,14 @@ fn buffer_and_capture(
                 (name, label),
                 tokens::PANEL_DROPDOWN_WIDTH,
             )?;
-            let luid = match picked {
+            let gpu = match picked {
                 0 => None,
-                at => Some(page.gpus()?.get(at - 1)?.luid),
+                at => {
+                    let gpu = page.gpus()?.get(at - 1)?;
+                    Some(GpuChoice { name: Some(gpu.name.clone()), luid: gpu.luid })
+                }
             };
-            page.draft.general.gpu_luid = luid;
+            page.draft.general.gpu = gpu;
             now
         }
         _ => None,

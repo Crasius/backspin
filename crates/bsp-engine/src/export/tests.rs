@@ -226,6 +226,7 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
             bit_depth: 8,
             why: Refusal::FullChroma,
         },
+        DecodeError::NoAdapter,
         DecodeError::NoBackend { vendor: 0x1414 },
         DecodeError::Runtime(RuntimeState::Missing),
     ];
@@ -236,9 +237,6 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
         assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
         assert_eq!(failed.cause(), Cause::Undecodable(refusal));
     }
-    // The export decodes on the adapter it encodes on: one that is not there is no decoder.
-    let Err(gone) = open_decoder(Some(u64::MAX), &clip) else { panic!("no such adapter") };
-    assert_eq!(gone.cause(), Cause::Undecodable(DecodeError::NoAdapter), "{gone}");
 }
 
 /// A rectangle of a picture: left, top, right, bottom in pixels.

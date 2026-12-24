@@ -93,7 +93,7 @@ impl GameField {
 /// largest class of the recording and audio fields that changed, and [`ChangeClass::Restart`]
 /// for another GPU. `None` when none of them changed, whatever else did.
 pub fn change_class(old: &Settings, new: &Settings) -> Option<ChangeClass> {
-    let gpu = (old.general.gpu_luid != new.general.gpu_luid).then_some(ChangeClass::Restart);
+    let gpu = (old.general.gpu != new.general.gpu).then_some(ChangeClass::Restart);
     GameField::ALL.iter().filter_map(|field| field.change(old, new)).chain(gpu).max()
 }
 

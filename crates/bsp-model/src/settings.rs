@@ -37,6 +37,7 @@
 mod auto_clips;
 mod change;
 mod export;
+mod gpu;
 mod library;
 mod overlay;
 mod per_game;
@@ -67,6 +68,7 @@ pub use export::{
     RateCap, SIZE_RANGE, SOUND_BITRATES, Sound, Step, TooLong, export_file_name, file_safe, plan,
 };
 pub use export::{Columns, Lowered, Recode, TRACK_BITRATE, Taken, Template, clip_facts, columns};
+pub use gpu::GpuChoice;
 pub use library::{HoverPreview, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
@@ -672,15 +674,16 @@ pub struct GeneralSettings {
     pub start_with_windows: bool,
     /// The short sound after a saved clip (the only feedback while a game runs).
     pub clip_sound: bool,
-    /// The GPU by adapter LUID; `None` is the GPU that renders the game. Its vendor alone decides
-    /// the encoder (no choice).
-    pub gpu_luid: Option<u64>,
+    /// The chosen GPU; `None` is the GPU that renders the game. Its vendor alone decides the
+    /// encoder (no choice).
+    #[serde(alias = "gpu_luid")]
+    pub gpu: Option<GpuChoice>,
     pub theme: Theme,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        Self { start_with_windows: false, clip_sound: true, gpu_luid: None, theme: Theme::Dark }
+        Self { start_with_windows: false, clip_sound: true, gpu: None, theme: Theme::Dark }
     }
 }
 
@@ -742,7 +745,7 @@ mod tests {
     fn a_stored_encoder_choice_is_ignored_and_leaves_the_file() {
         let old = r#"{"general":{"gpu_luid":7,"encoder_backend":"media_foundation"}}"#;
         let s: Settings = serde_json::from_str(old).unwrap();
-        assert_eq!(s.general.gpu_luid, Some(7), "the rest as stored");
+        assert_eq!(s.general.gpu, Some(7.into()), "the rest as stored");
         let saved = serde_json::to_string(&s).unwrap();
         assert!(!saved.contains("encoder_backend"), "{saved}");
     }

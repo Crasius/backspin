@@ -184,7 +184,7 @@ impl App {
         let files = Arc::clone(&parts.editor_files);
         let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
         // Every clip decodes on the adapter that records: the settings' GPU.
-        bsp_decode::select(settings.settings.general.gpu_luid);
+        bsp_decode::select(settings.settings.general.gpu.as_ref());
         let setup = Setup {
             paths: paths.clone(),
             load: settings,
@@ -326,7 +326,7 @@ impl App {
     /// labels, the input overlay's defaults and the keys each game records.
     fn follow_settings(&mut self) {
         // The next clip and still decode on the settings' GPU.
-        bsp_decode::select(self.settings.settings().general.gpu_luid);
+        bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
         self.stage.set_overlay_defaults(&self.settings.settings().overlay);
         self.stage.set_presets(&self.settings.settings().export.presets);

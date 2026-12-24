@@ -227,7 +227,7 @@ impl Live {
                 Some((game.clone(), field, note))
             }));
         }
-        let waits = self.applied.general.gpu_luid != draft.general.gpu_luid;
+        let waits = self.applied.general.gpu != draft.general.gpu;
         self.gpu = waits.then_some(Note::Class(ChangeClass::Restart));
         self.applied != before
     }
@@ -259,7 +259,7 @@ fn held(draft: &Settings, applied: &Settings, games: &[GameId]) -> Settings {
     let mut file = draft.clone();
     file.recording = applied.recording;
     file.audio.clone_from(&applied.audio);
-    file.general.gpu_luid = applied.general.gpu_luid;
+    file.general.gpu.clone_from(&applied.general.gpu);
     for game in games {
         match applied.per_game.get(game) {
             Some(own) => *file.per_game.add(game) = own.clone(),
@@ -399,7 +399,7 @@ mod tests {
     fn a_game_that_stops_ends_the_hold() {
         let mut draft = Settings::default();
         let mut live = running(&draft);
-        draft.general.gpu_luid = Some(7);
+        draft.general.gpu = Some(7.into());
         live.changed(&draft);
         assert!(live.is_held());
         assert_eq!(live.gpu_note(), Some(Note::Class(ChangeClass::Restart)));

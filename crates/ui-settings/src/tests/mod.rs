@@ -491,7 +491,7 @@ pub(crate) fn long_settings(scratch: &Scratch) -> Settings {
     settings.storage.clips_folder = Some(scratch.root().join(folder));
     settings.audio.microphone = true;
     settings.audio.microphone_device = Some("mic-2".to_owned());
-    settings.general.gpu_luid = Some(2);
+    settings.general.gpu = Some(2.into());
     settings.integrations.installed =
         bsp_games::gsi_games().map(bsp_integration::Game::game_id).collect();
     settings

@@ -21,7 +21,7 @@
 //!   and the move asks again after [`check::ASK_AGAIN`] s.
 //! - **One step at a time** ([`Doing`]): the worker's look, an add-on's job or an upload. The end
 //!   of each comes with an event: the task's wake, the job's [`Note`], the add-on's slots. A place
-//!   that is switched off ends its job without one ([`Addons::knows_job`]).
+//!   that is switched off ends its job without one ([`knows_job`](crate::app::addons::Addons::knows_job)).
 //! - **An upload** runs on after its job answered. Only slots the add-on pushed after that answer
 //!   count ([`follow_upload`]): a failed one fails the clip, a clip that is done or gone from the
 //!   slots is looked at, and the copy in its sidecar proves it.

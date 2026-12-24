@@ -256,7 +256,7 @@ impl<M: Send + 'static> Moves<M> {
             }
             Asked::StopUpload(clip) => {
                 tracing::info!("The user stops the copy of clip {clip}.");
-                self.asked.retain(|held| *held != clip);
+                self.settled(clip);
                 if !self.held_back.contains(&clip) {
                     self.held_back.push(clip);
                 }
@@ -269,6 +269,15 @@ impl<M: Send + 'static> Moves<M> {
             Asked::OnCopy(..) => return Err(not_offered(self.words)),
         }
         Ok(false)
+    }
+
+    /// `clip` has its answer: it leaves the asks and the plan that stands. While the
+    /// game gate is closed (a game, the minute after one, no word from the recorder) the library is
+    /// not read without an ask, so the old plan would name the clip in every round and send it
+    /// again and again.
+    fn settled(&mut self, clip: ClipId) {
+        self.asked.retain(|held| *held != clip);
+        self.plan.due.retain(|due| due.clip != clip);
     }
 
     /// A job ended; whether it was a clip's.
@@ -301,7 +310,7 @@ impl<M: Send + 'static> Moves<M> {
                     stored.verified,
                     stored.removed
                 );
-                self.asked.retain(|held| *held != clip);
+                self.settled(clip);
                 self.complete.retain(|held| *held != clip);
                 self.board.moved(clip);
                 self.clip_changed(clip);
@@ -315,7 +324,7 @@ impl<M: Send + 'static> Moves<M> {
             }
             Outcome::Clip { clip, result: Err(Failure::Skipped { reason, retry_in }) } => {
                 self.board.problem(wall, reason.clone());
-                self.asked.retain(|held| *held != clip);
+                self.settled(clip);
                 let retry_after = later(wall, retry_in);
                 self.skipped.retain(|skipped| skipped.clip != clip);
                 self.skipped.push(FailedUpload { clip, reason, retry_after });

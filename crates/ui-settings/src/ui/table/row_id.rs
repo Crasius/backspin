@@ -68,6 +68,8 @@ pub(crate) enum RowId {
     BestClipBig,
     HoverPreview,
     Sort,
+    /// What the wall's headings stand for.
+    GroupBy,
     /// The wall's tile size.
     TileSize,
     /// About's licence of Backspin itself, whose View shows its text.
@@ -184,6 +186,7 @@ impl RowId {
             Self::BestClipBig => Field::BestClipBig,
             Self::HoverPreview => Field::HoverPreview,
             Self::Sort => Field::LibrarySort,
+            Self::GroupBy => Field::LibraryGroups,
             Self::TileSize => Field::TileSize,
             Self::Port => Field::GsiPort,
             Self::JoinWithin => Field::FightSpan,

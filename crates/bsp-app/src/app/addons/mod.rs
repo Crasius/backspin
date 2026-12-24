@@ -56,17 +56,19 @@ pub(in crate::app) mod fake_sheet;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
+use bsp_addon::message::slot::Tone;
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
 use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipCopy;
-use bsp_model::time::Clock;
+use bsp_model::ids::ClipId;
+use bsp_model::time::{Clock, WallTime};
 use bsp_store::addons::{Discovered, UsableAddons};
 use bsp_store::library::ClipEntry;
 
@@ -376,6 +378,7 @@ impl Addons {
             phase,
             rate: None,
             portrait: None,
+            group: None,
         };
         for link in &self.links {
             let board = link.board();
@@ -408,6 +411,37 @@ impl Addons {
             (flight.clip == clip).then(|| on(link, bare(Some(Phase::Going), progress)))
         });
         flying.or_else(|| self.links.iter().find_map(|link| Some(on(link, slot_of(link, true)?))))
+    }
+
+    /// The match the add-ons name for each clip, in the library's words.
+    pub fn groups(&self) -> HashMap<ClipId, ui_library::Group> {
+        let mut groups = HashMap::new();
+        for link in &self.links {
+            for slot in &link.board().slots {
+                let (Some(group), Ok(clip)) = (&slot.group, slot.clip.parse()) else {
+                    continue;
+                };
+                groups.entry(clip).or_insert_with(|| ui_library::Group {
+                    id: group.id.clone(),
+                    at: WallTime::from_unix_millis(group.at),
+                    title: group.title.clone(),
+                    result: (group.result.as_ref())
+                        .map(|result| (result.text.clone(), result.tone == Tone::Good)),
+                    details: group.details.clone(),
+                    picture: slot.portrait.as_ref().map(|portrait| portrait.file.clone()),
+                });
+            }
+        }
+        groups
+    }
+
+    /// Another number whenever slots came or went.
+    pub fn groups_key(&self) -> u64 {
+        self.links.iter().fold(0, |key: u64, link| {
+            let board = link.board();
+            let of_link = board.slots_seen.wrapping_mul(2) + u64::from(board.slots.is_empty());
+            key.wrapping_mul(1_000_003).wrapping_add(of_link)
+        })
     }
 
     /// Whether an add-on that runs here serves a copy that stands for `entry`'s video; else the

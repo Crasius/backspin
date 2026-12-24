@@ -45,7 +45,8 @@ pub(crate) mod regions;
 mod video;
 
 use bsp_model::settings::{
-    BufferStorage, HotkeyAction, HoverPreview, LibrarySort, RateControl, Theme, TileSize,
+    BufferStorage, HotkeyAction, HoverPreview, LibraryGroups, LibrarySort, RateControl, Theme,
+    TileSize,
 };
 use bsp_model::units::Bitrate;
 use egui::{Id, Key, TextEdit, Ui};
@@ -217,6 +218,7 @@ pub(crate) fn control(
         | RowId::BestClipBig
         | RowId::HoverPreview
         | RowId::Sort
+        | RowId::GroupBy
         | RowId::TileSize => general(ui, page, id, labels),
         RowId::OwnLicence
         | RowId::ThirdParty
@@ -445,6 +447,14 @@ fn general(
             let picked =
                 controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
             library.sort = *LibrarySort::ALL.get(picked)?;
+            now
+        }
+        RowId::GroupBy => {
+            let library = &mut page.draft.library;
+            let names = LibraryGroups::ALL.map(LibraryGroups::label);
+            let at = LibraryGroups::ALL.iter().position(|by| *by == library.groups);
+            let picked = controls::segments(ui, &names, at.unwrap_or(usize::MAX))?;
+            library.groups = *LibraryGroups::ALL.get(picked)?;
             now
         }
         RowId::TileSize => {

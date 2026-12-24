@@ -67,7 +67,8 @@ use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{
-    ExportPreset, HotkeySettings, LibrarySettings, PresetId, RecordingSettings, Template, TileSize,
+    ExportPreset, HotkeySettings, LibraryGroups, LibrarySettings, PresetId, RecordingSettings,
+    Template, TileSize,
 };
 use bsp_model::time::{Clock, TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
@@ -85,7 +86,8 @@ use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
 pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, TRY_AGAIN, Upload, icon_of as upload_icon,
+    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, TRY_AGAIN, Upload,
+    icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;
 pub use self::head::HEAD_DRAG_ROOM;
@@ -423,6 +425,9 @@ pub(crate) fn show_over(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// Draws the page into the rest of `ui`.
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
+    let copies = view.copies.filter(|_| view.library.groups == LibraryGroups::Match);
+    let key = copies.map_or(u64::MAX, card::Copies::groups_key);
+    page.derived.group(key, || copies.map(card::Copies::groups).unwrap_or_default());
     page.derive();
     let order = page.order();
     page.state.selection.keep_shown(&order);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_addon::message::action::{Action, Does};
-use bsp_addon::message::slot::{MAX_SLOTS, Portrait, SlotLine, Tone};
+use bsp_addon::message::slot::{Group, MAX_SLOTS, Portrait, SlotLine, Tone};
 use bsp_addon::message::{ClipOffer, ClipSlot};
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
@@ -13,6 +13,9 @@ use bsp_store::{AppPaths, settings_file};
 
 use crate::matches::Matches;
 use crate::{portraits, words};
+
+/// The most bytes of slots handed over at once (our own bound, under the pipe's 1 MiB a message).
+const LARGEST: usize = 960 * 1024;
 
 /// A clip of the library.
 pub struct Clip {
@@ -108,11 +111,30 @@ pub fn slots(clips: &[Clip], matches: &Matches) -> Vec<ClipSlot> {
             phase: None,
             rate: None,
             portrait,
+            group: Some(Group {
+                id: found.started.to_string(),
+                at: found.started,
+                title: words::title(found),
+                result: words::result(found).map(|text| {
+                    let tone = match found.won {
+                        Some(true) => Tone::Good,
+                        Some(false) => Tone::Bad,
+                        None => Tone::Neutral,
+                    };
+                    SlotLine { text, tone }
+                }),
+                details: words::about(found),
+            }),
         })
     };
     let mut clips: Vec<&Clip> = clips.iter().collect();
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.league));
-    clips.into_iter().filter_map(slot).take(MAX_SLOTS).collect()
+    let mut left = LARGEST;
+    let fits = |slot: &ClipSlot| {
+        let size = serde_json::to_vec(slot).map_or(usize::MAX, |json| json.len() + 1);
+        left.checked_sub(size).map(|rest| left = rest).is_some()
+    };
+    clips.into_iter().filter_map(slot).take(MAX_SLOTS).take_while(fits).collect()
 }
 
 #[cfg(test)]
@@ -181,6 +203,10 @@ mod tests {
         assert!(slots.iter().all(|slot| slot.phase.is_none() && slot.badge.is_none()));
         assert_eq!(slots[0].line.as_ref().unwrap().text, "Ahri 5/1/7, 2nd place");
         assert_eq!(slots[0].portrait, None, "its picture is not here");
+        let group = slots[0].group.clone().unwrap();
+        assert_eq!((group.title.as_str(), group.details.as_str()), ("Ahri 5/1/7", "Arena, 10 min"));
+        let result = group.result.unwrap();
+        assert_eq!((result.text.as_str(), result.tone), ("2nd place", Tone::Good));
         let portraits = folder.join("matches").join("portraits");
         std::fs::create_dir_all(&portraits).unwrap();
         std::fs::write(portraits.join("103.png"), "").unwrap();
@@ -215,5 +241,21 @@ mod tests {
         assert_eq!(moment(id(4), &clips), Some(5_000), "an edit of an edit");
         assert_eq!(moment(id(5), &clips), None, "the source is gone: not known, not guessed");
         assert_eq!(moment(id(6), &clips), None, "a circle ends");
+    }
+
+    #[test]
+    fn many_clips_still_fit_in_one_message() {
+        let (folder, mut clips, matches) = library("many");
+        let first = clips.iter().position(|clip| clip.league.is_some()).unwrap();
+        let (video, league) = (clips[first].video.clone(), clips[first].league);
+        clips.extend((0..MAX_SLOTS).map(|at| Clip {
+            id: format!("{at:0>2000}"),
+            video: video.clone(),
+            league,
+        }));
+        let slots = super::slots(&clips, &matches);
+        assert!(serde_json::to_vec(&slots).unwrap().len() < LARGEST, "the pipe takes 1 MiB");
+        assert!(slots.len() > 100);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

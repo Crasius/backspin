@@ -67,7 +67,7 @@ pub use export::{
     RateCap, SIZE_RANGE, SOUND_BITRATES, Sound, Step, TooLong, export_file_name, file_safe, plan,
 };
 pub use export::{Columns, Lowered, Recode, TRACK_BITRATE, Taken, Template, clip_facts, columns};
-pub use library::{HoverPreview, LibrarySettings, LibrarySort, TileSize};
+pub use library::{HoverPreview, LibraryGroups, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
 pub use recording::RatePreset;

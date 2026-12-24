@@ -9,7 +9,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use super::{INSET, PILL_ALPHA, PILL_PAD, white};
 
 /// The picture's side (our own): large enough to tell a face on the smallest card.
-const SIDE: f32 = 32.0;
+pub(in crate::ui) const SIDE: f32 = 32.0;
 /// The largest picture read, a side in pixels (our own bound; champions' are 128).
 const LARGEST: u32 = 512;
 
@@ -34,7 +34,7 @@ pub(super) fn paint(ui: &Ui, (frame, at): (Rect, Pos2), (file, words): (&Path, &
 }
 
 /// The texture of `file`, read once: a few kilobytes, one for each picture on the wall.
-fn texture(ui: &Ui, file: &Path) -> Option<TextureHandle> {
+pub(in crate::ui) fn texture(ui: &Ui, file: &Path) -> Option<TextureHandle> {
     let id = Id::unique(("library portrait", file));
     if let Some(known) = ui.data(|data| data.get_temp::<Option<TextureHandle>>(id)) {
         return known;

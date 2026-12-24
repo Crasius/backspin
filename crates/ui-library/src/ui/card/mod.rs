@@ -24,8 +24,9 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
-mod portrait;
+pub(super) mod portrait;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_model::ids::ClipId;
@@ -35,6 +36,7 @@ use egui::{Color32, CornerRadius, Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 
+pub use crate::logic::derived::Group;
 use crate::logic::upload::Shown;
 pub use crate::logic::upload::{Live, Upload};
 use crate::logic::{Model, place, upload};
@@ -103,6 +105,14 @@ pub trait Copies {
     /// Whether the add-on `addon` answered what it offers for `clip` since the page last asked:
     /// only then does a missing entry say that the add-on has nothing to do for the clip.
     fn answered(&self, addon: &str, clip: ClipId) -> bool;
+    /// The match of each clip that has one, asked for when [`Self::groups_key`] changed.
+    fn groups(&self) -> HashMap<ClipId, Group> {
+        HashMap::new()
+    }
+    /// Another number whenever the add-ons may tell other matches.
+    fn groups_key(&self) -> u64 {
+        0
+    }
 }
 
 /// What stands at the picture's top left (module doc).
@@ -154,6 +164,17 @@ pub(super) struct Mark {
 }
 
 impl Mark {
+    /// This mark on a tile; under a match's heading, which shows the portrait, without it.
+    pub fn under(mut self, is_match: bool) -> Self {
+        match self.look {
+            _ if !is_match => {}
+            Look::Portrait { place: true, .. } => self.look = Look::Quiet,
+            Look::Portrait { place: false, .. } => self.look = Look::Nothing,
+            _ => {}
+        }
+        self
+    }
+
     /// Whether its video plays now: from this PC, or from a copy that can be reached.
     pub fn plays(&self) -> bool {
         self.is_here || self.blocked.is_none()
@@ -396,5 +417,9 @@ mod tests {
         let pill = Look::Pill { icon: icons::ARROW_UP, words, is_warning: false, retry: false };
         assert_eq!(pill.clone().or_portrait(Some(&live)), pill, "an upload comes first");
         assert_eq!(Look::Nothing.or_portrait(None), Look::Nothing);
+        for (place, left) in [(false, Look::Nothing), (true, Look::Quiet)] {
+            let mark = Mark { look: shown(place), ..Mark::default() };
+            assert_eq!(mark.under(true).look, left, "its heading shows the portrait");
+        }
     }
 }

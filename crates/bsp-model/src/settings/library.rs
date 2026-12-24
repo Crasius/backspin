@@ -49,6 +49,27 @@ impl LibrarySort {
     }
 }
 
+/// What the wall's headings stand for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryGroups {
+    /// Each match an add-on knows; the other clips by their day.
+    #[default]
+    Match,
+    Day,
+}
+
+impl LibraryGroups {
+    pub const ALL: [Self; 2] = [Self::Match, Self::Day];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Match => "Match",
+            Self::Day => "Day",
+        }
+    }
+}
+
 /// How big the wall's tiles are: fewer and larger or more and smaller clips a row. Medium is the
 /// default; the library turns each step into its column rule (`ui_library::ui::layout::columns`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +119,8 @@ pub struct LibrarySettings {
     pub best_clip_big: bool,
     pub hover_preview: HoverPreview,
     pub sort: LibrarySort,
+    /// "Group by".
+    pub groups: LibraryGroups,
     /// "Tile size"; Ctrl+wheel and Ctrl+Plus/Minus over the wall step it too.
     pub tile_size: TileSize,
 }
@@ -108,6 +131,7 @@ impl Default for LibrarySettings {
             best_clip_big: true,
             hover_preview: HoverPreview::Moments,
             sort: LibrarySort::NewestFirst,
+            groups: LibraryGroups::Match,
             tile_size: TileSize::Medium,
         }
     }

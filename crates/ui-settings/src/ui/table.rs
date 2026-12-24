@@ -466,6 +466,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
             ),
             found(row(RowId::Sort, "Sort", None), "newest oldest order"),
             found(
+                row(RowId::GroupBy, "Group by", Some("Match needs an add-on that knows it.")),
+                "day match group heading",
+            ),
+            found(
                 row(
                     RowId::TileSize,
                     "Tile size",

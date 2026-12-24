@@ -49,6 +49,26 @@ pub struct ClipSlot {
     /// or a warning takes its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portrait: Option<Portrait>,
+    /// What the clip belongs to with others (a match): the wall may stand them together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+}
+
+/// Clips that belong together, as the heading over them says it. Every clip of the group carries
+/// the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// The add-on's own name for the group.
+    pub id: String,
+    /// When it began, in milliseconds since the Unix epoch: its place on the wall.
+    pub at: i64,
+    /// "Kha'Zix 8/3/12".
+    pub title: String,
+    /// How it ended ("Victory").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<SlotLine>,
+    /// "ARAM: Mayhem, 18 min".
+    pub details: String,
 }
 
 /// A picture that stands for what a clip shows (who was played), and a few words beside it.
@@ -71,6 +91,7 @@ impl ClipSlot {
             phase: Some(phase),
             rate: None,
             portrait: None,
+            group: None,
         }
     }
 }
@@ -142,6 +163,7 @@ mod tests {
             phase: None,
             rate: None,
             portrait: None,
+            group: None,
         };
         assert_eq!(serde_json::to_string(&slot).unwrap(), r#"{"clip":"07"}"#);
         let read: ClipSlot =

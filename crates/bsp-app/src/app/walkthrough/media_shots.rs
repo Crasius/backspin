@@ -347,6 +347,7 @@ fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
         progress: Some(Progress { done: 420, total: 1_000 }),
         rate: Some(4_200_000),
         portrait: None,
+        group: None,
         ..slot(102, Phase::Going, &format!("Uploading to {PLACE}"))
     };
     let game = "A game is running. The upload starts a minute after the game ends.";

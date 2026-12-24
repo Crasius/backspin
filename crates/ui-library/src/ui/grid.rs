@@ -36,6 +36,7 @@
 //! last frame egui's input asks for, and the frame after it is the first that finds the wall
 //! standing and starts the rest.
 
+mod heading;
 mod hero;
 mod tile_size;
 
@@ -48,11 +49,8 @@ use bsp_model::settings::{LibrarySettings, TileSize};
 use bsp_model::time::TimeSpan;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
-    Context, Id, Margin, Pos2, Rect, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder, WidgetInfo,
-    pos2, vec2,
+    Context, Id, Margin, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use ui_theme::text;
-use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::feedback::skeleton::{self, Loading};
 
@@ -71,12 +69,6 @@ use crate::thumbs::Thumb;
 const WALL_TOP: f32 = 6.0;
 /// The sticky day line (44 high, the words 12 under its top, the frame at .94).
 const BAND_HEIGHT: f32 = 44.0;
-const BAND_TOP: f32 = 12.0;
-const BAND_ALPHA: f32 = 0.94;
-/// Between a heading's name and its count (`gap: 10px`).
-const HEADING_GAP: f32 = tokens::GAP_10;
-/// Where a line's baseline sits in its height, for Inter (ascent over line height, about).
-const BASELINE_SHARE: f32 = 0.8;
 /// The skeleton's rows, and its heading bar's width: about "Yesterday" (our own numbers).
 const SKELETON_ROWS: usize = 2;
 const SKELETON_HEADING_WIDTH: f32 = 120.0;
@@ -102,8 +94,8 @@ pub struct DrawnCard {
 #[derive(Default)]
 pub(crate) struct GridState {
     anchor: Option<Anchor>,
-    /// The filter, library version, width and tile size the last frame laid out.
-    laid_out: Option<(Filter, u64, u32, TileSize)>,
+    /// The filter, library and matches version, width and tile size the last frame laid out.
+    laid_out: Option<(Filter, (u64, u64), u32, TileSize)>,
     pub drawn: Vec<DrawnCard>,
     /// An offset the rail, Back to today or the panel's steps asked for.
     jump: Option<f32>,
@@ -200,7 +192,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
     page.state.grid.offset = offset;
     page.state.grid.view = output.inner_rect.height();
     if offset > 0.0 {
-        band(ui, wall, page, layout.day_at(offset));
+        heading::band(ui, wall, page, layout.day_at(offset));
     }
     if has_rail {
         rail_beside(
@@ -224,8 +216,11 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
     hovered.or_else(|| page.state.overlay.pointed(pointer))
 }
 
-/// The day headings of a wall with heroes or without (`layout::Headings`).
-fn headings(has_heroes: bool) -> layout::Headings {
+/// The headings of a wall with heroes or without, and of one with matches (`layout::Headings`).
+fn headings(has_heroes: bool, has_matches: bool) -> layout::Headings {
+    if has_matches {
+        return layout::Headings { line: card::portrait::SIDE, pad: layout::PLAIN_PAD };
+    }
     let pad = if has_heroes { layout::HEADING_PAD } else { layout::PLAIN_PAD };
     layout::Headings { line: layout::line_box(TypeRole::Heading.size()), pad }
 }
@@ -233,12 +228,14 @@ fn headings(has_heroes: bool) -> layout::Headings {
 /// The wall's layout in `area` and whether it needs the date rail: laid out without the rail
 /// first, and again beside it when the wall is taller than its view.
 fn lay_out(page: &Page<'_>, area: Rect, library: LibrarySettings) -> (Layout, bool) {
-    let heading = headings(library.best_clip_big);
+    let has_matches = page.derived.sections().iter().any(|section| section.group.is_some());
+    let heading = headings(library.best_clip_big, has_matches);
     let lay = |with_rail: bool| {
         let width = area.width() - if with_rail { rail::WIDTH } else { 0.0 };
         let columns = layout::columns(width, library.tile_size);
         let days = page.derived.sections().iter().map(|section| layout::Day {
             count: section.range.len(),
+            // A day with a hero is one section (`hero::pick`).
             hero: page.state.grid.heroes.get(&section.day).and_then(|hero| {
                 hero::place(page.model, page.derived, section.range.clone(), hero.clip)
             }),
@@ -312,7 +309,12 @@ fn scroll_to(
             return Some(to.min(end).max(0.0));
         }
     }
-    let now = (page.filter.clone(), page.model.version(), width.to_bits(), size);
+    let now = (
+        page.filter.clone(),
+        (page.model.version(), page.derived.groups_version()),
+        width.to_bits(),
+        size,
+    );
     let before = page.state.grid.laid_out.replace(now.clone())?;
     if before.0 != now.0 {
         page.state.grid.anchor = None;
@@ -388,11 +390,11 @@ fn draw(
     let overlay_pointed = page.state.overlay.pointed(pointer);
     let (selected, many) = (card::answer::selected(page), card::answer::many(page));
     for (section, places) in layout.visible(viewport.y_range()) {
-        if let (Some(day), Some(rect)) = (
-            page.derived.sections().get(section),
-            layout.heading_rect(section, origin, heading_width),
-        ) {
-            heading(ui, rect, section, (&day.label, &day.count));
+        let day = page.derived.sections().get(section);
+        let is_match = day.is_some_and(|day| day.group.is_some());
+        let heading = layout.heading_rect(section, origin, heading_width);
+        if let (Some(day), Some(rect)) = (day, heading) {
+            heading::show(ui, rect, section, day);
             in_view.insert(day.day);
         }
         for place in places {
@@ -412,7 +414,7 @@ fn draw(
             if let Some(band) = band {
                 under_band(ui, band.intersect(rect), rect, (thumb, loading));
             }
-            let mark = card::mark(page.model, entry, view.copies, now);
+            let mark = card::mark(page.model, entry, view.copies, now).under(is_match);
             let is_long =
                 rests_long(page, view, (entry.id, &mark), (pointer, overlay_pointed, rect));
             let tile = Tile {
@@ -566,59 +568,12 @@ fn chosen(page: &Page<'_>, clip: ClipId) -> Chosen {
     }
 }
 
-/// A day's heading: its name in 15/600 and its count in 13 px secondary, on one baseline 10
-/// apart; a screen reader moves through the wall by its days.
-fn heading(ui: &Ui, rect: Rect, section: usize, (label, count): (&str, &str)) {
-    let response = ui.interact(rect, Id::unique(("library day", section)), Sense::hover());
-    let spoken = format!("{label}, {count}");
-    // The widget info gives the node its bounds; a heading is named by its label.
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &spoken));
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(Role::Heading);
-        node.set_label(spoken);
-    });
-    day_line(ui, rect, (label, count));
-}
-
-/// A day's name and count from `rect`'s top left, the count on the name's baseline 10 after it.
-fn day_line(ui: &Ui, rect: Rect, (name, count): (&str, &str)) {
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let palette = theme::palette(ui.ctx());
-    let name = text::line(ui, name, TypeRole::Heading.font(), palette.text_primary, rect.width());
-    let left = rect.left() + name.size().x + HEADING_GAP;
-    let room = (rect.right() - left).max(0.0);
-    let count = text::line(ui, count, TypeRole::Body.font(), palette.text_secondary, room);
-    // Same family: the baseline sits at the same share of each line's height.
-    let down = (name.size().y - count.size().y) * BASELINE_SHARE;
-    ui.painter().galley(rect.min, name, palette.text_primary);
-    ui.painter().galley(pos2(left, rect.top() + down), count, palette.text_secondary);
-}
-
-/// The sticky day line over the wall's top while scrolled down, naming day `day`.
-fn band(ui: &Ui, wall: Rect, page: &Page<'_>, day: Option<usize>) {
-    let Some(section) = day.and_then(|day| page.derived.sections().get(day)) else {
-        return;
-    };
-    let palette = theme::palette(ui.ctx());
-    let rect = Rect::from_min_size(wall.min, vec2(wall.width(), BAND_HEIGHT));
-    ui.painter().rect_filled(rect, 0, palette.frame.gamma_multiply(BAND_ALPHA));
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, palette.line));
-    let line = layout::line_box(TypeRole::Heading.size());
-    let words = Rect::from_min_size(
-        pos2(rect.left() + PAGE_PADDING, rect.top() + BAND_TOP),
-        vec2(rect.width() - 2.0 * PAGE_PADDING, line),
-    );
-    day_line(ui, words, (&section.label, &section.count));
-}
-
 /// The skeleton of the wall before the first scan: one heading and two rows of tiles with the
 /// loaded wall's geometry, the first one big while heroes are on (a newest day of at least three
 /// clips), so nothing moves when the clips arrive (UL-07).
 fn skeleton(ui: &mut Ui, page: &mut Page<'_>, area: Rect, library: LibrarySettings) {
     let has_hero = library.best_clip_big;
-    let heading = headings(has_hero);
+    let heading = headings(has_hero, false);
     let columns = layout::columns(area.width(), library.tile_size);
     let count = if has_hero { 1 + 2 * (columns - 2) } else { columns * SKELETON_ROWS };
     let day = layout::Day { count, hero: has_hero.then_some(0) };

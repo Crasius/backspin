@@ -375,6 +375,7 @@ fn slots(
             progress: Some(Progress { done: flight.done, total: flight.total }),
             rate: *rate,
             portrait: None,
+            group: None,
             ..ClipSlot::upload(flight.clip.clone(), Phase::Going, text, Tone::Neutral)
         });
     }

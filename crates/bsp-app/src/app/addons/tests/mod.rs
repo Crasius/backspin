@@ -467,6 +467,7 @@ fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
         phase: None,
         rate: None,
         portrait: None,
+        group: None,
     };
     dial.push(FromAddon::Slots(vec![slot.clone()]));
     assert_eq!(addons.status(ID), Some(status));
@@ -555,6 +556,7 @@ fn a_line_that_only_describes_a_clip_hides_no_upload() {
         phase: None,
         rate: None,
         portrait: None,
+        group: None,
     };
     dial.push(FromAddon::Slots(vec![slot.clone()]));
     assert_eq!(addons.live("09").map(|on| on.slot), Some(slot));

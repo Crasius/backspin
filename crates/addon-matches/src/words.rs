@@ -4,8 +4,13 @@ use crate::matches::Match;
 
 /// "Kha'Zix 8/3/12, Victory"; in Arena "Kha'Zix 8/3/12, 3rd place".
 pub fn label(found: &Match) -> String {
-    let score = format!("{} {}", found.champion, score(found));
+    let score = title(found);
     result(found).map_or_else(|| score.clone(), |result| format!("{score}, {result}"))
+}
+
+/// "Kha'Zix 8/3/12".
+pub fn title(found: &Match) -> String {
+    format!("{} {}", found.champion, score(found))
 }
 
 /// [`label`] beside the champion's picture, which stands for the name: "8/3/12 Victory".
@@ -19,7 +24,7 @@ fn score(found: &Match) -> String {
 }
 
 /// How the match ended, as far as it is known.
-fn result(found: &Match) -> Option<String> {
+pub fn result(found: &Match) -> Option<String> {
     match (found.place, found.won) {
         (Some(place), _) => Some(format!("{place}{} place", ordinal(place))),
         (None, Some(true)) => Some("Victory".to_owned()),
@@ -40,9 +45,13 @@ fn ordinal(place: u32) -> &'static str {
 
 /// "ARAM: Mayhem, 18 min. 4 clips from this match."
 pub fn details(found: &Match, clips: usize) -> String {
-    let minutes = found.seconds / 60;
     let s = if clips == 1 { "" } else { "s" };
-    format!("{}, {minutes} min. {clips} clip{s} from this match.", mode(&found.mode))
+    format!("{}. {clips} clip{s} from this match.", about(found))
+}
+
+/// "ARAM: Mayhem, 18 min"
+pub fn about(found: &Match) -> String {
+    format!("{}, {} min", mode(&found.mode), found.seconds / 60)
 }
 
 /// A mode as players call it; one we do not know as the game does.

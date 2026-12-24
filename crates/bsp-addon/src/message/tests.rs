@@ -74,6 +74,7 @@ fn every_from_addon() -> Vec<FromAddon> {
         phase: Some(super::slot::Phase::Going),
         rate: Some(3_100_000),
         portrait: None,
+        group: None,
     };
     let action = Action {
         id: action::UPLOAD_NOW.to_owned(),

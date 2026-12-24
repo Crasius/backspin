@@ -102,6 +102,7 @@ pub enum Field {
     BestClipBig,
     HoverPreview,
     LibrarySort,
+    LibraryGroups,
     /// The wall's tile size; the library's Ctrl+wheel sets it too.
     TileSize,
     /// The export presets: the list and the chosen preset's rows.

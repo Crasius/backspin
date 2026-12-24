@@ -28,6 +28,8 @@ pub mod places;
 pub mod sheet;
 pub mod storage;
 
+use std::collections::HashMap;
+
 use super::stream::PipeState;
 use super::stream::open::Streamed;
 use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
@@ -137,6 +139,14 @@ impl ui_library::Copies for HostCopies<'_> {
 
     fn answered(&self, addon: &str, clip: ClipId) -> bool {
         self.addons.answered(addon, &clip.to_string())
+    }
+
+    fn groups(&self) -> HashMap<ClipId, ui_library::Group> {
+        self.addons.groups()
+    }
+
+    fn groups_key(&self) -> u64 {
+        self.addons.groups_key()
     }
 }
 

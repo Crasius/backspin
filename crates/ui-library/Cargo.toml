@@ -23,6 +23,8 @@ ui-theme.workspace = true
 ui-base.workspace = true
 ui-widgets.workspace = true
 egui.workspace = true
+# The PNG of an add-on's portrait.
+image.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

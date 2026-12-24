@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_addon::message::action::{Action, Does};
-use bsp_addon::message::slot::{MAX_SLOTS, SlotLine, Tone};
+use bsp_addon::message::slot::{MAX_SLOTS, Portrait, SlotLine, Tone};
 use bsp_addon::message::{ClipOffer, ClipSlot};
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
@@ -12,7 +12,7 @@ use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 
 use crate::matches::Matches;
-use crate::words;
+use crate::{portraits, words};
 
 /// A clip of the library.
 pub struct Clip {
@@ -96,7 +96,10 @@ pub fn offer(id: &str, clips: &[Clip], matches: &Matches) -> ClipOffer {
 /// The line in the details of every clip whose match is known, the newest clips first.
 pub fn slots(clips: &[Clip], matches: &Matches) -> Vec<ClipSlot> {
     let slot = |clip: &Clip| {
-        let text = words::label(matches.of_clip(clip.league?)?);
+        let found = matches.of_clip(clip.league?)?;
+        let text = words::label(found);
+        let portrait = found.champion_id.and_then(|id| portraits::of(matches.folder(), id));
+        let portrait = portrait.map(|file| Portrait { file, words: words::beside_portrait(found) });
         Some(ClipSlot {
             clip: clip.id.clone(),
             badge: None,
@@ -104,6 +107,7 @@ pub fn slots(clips: &[Clip], matches: &Matches) -> Vec<ClipSlot> {
             progress: None,
             phase: None,
             rate: None,
+            portrait,
         })
     };
     let mut clips: Vec<&Clip> = clips.iter().collect();
@@ -149,6 +153,7 @@ mod tests {
             won: Some(true),
             place: Some(2),
             confirmed: true,
+            champion_id: Some(103),
         };
         matches.join(vec![found]).unwrap();
         (folder, clips, matches)
@@ -175,6 +180,15 @@ mod tests {
         assert_eq!(slots.len(), 3);
         assert!(slots.iter().all(|slot| slot.phase.is_none() && slot.badge.is_none()));
         assert_eq!(slots[0].line.as_ref().unwrap().text, "Ahri 5/1/7, 2nd place");
+        assert_eq!(slots[0].portrait, None, "its picture is not here");
+        let portraits = folder.join("matches").join("portraits");
+        std::fs::create_dir_all(&portraits).unwrap();
+        std::fs::write(portraits.join("103.png"), "").unwrap();
+        let portrait = super::slots(&clips, &matches)[0].portrait.clone().unwrap();
+        assert_eq!(
+            (portrait.file, portrait.words.as_str()),
+            (portraits.join("103.png"), "5/1/7 2nd place")
+        );
         std::fs::remove_dir_all(folder).unwrap();
     }
 

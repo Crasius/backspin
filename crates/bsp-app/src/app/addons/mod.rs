@@ -375,6 +375,7 @@ impl Addons {
             progress,
             phase,
             rate: None,
+            portrait: None,
         };
         for link in &self.links {
             let board = link.board();

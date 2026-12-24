@@ -73,6 +73,7 @@ fn every_from_addon() -> Vec<FromAddon> {
         progress: Some(Progress { done: 48, total: 310 }),
         phase: Some(super::slot::Phase::Going),
         rate: Some(3_100_000),
+        portrait: None,
     };
     let action = Action {
         id: action::UPLOAD_NOW.to_owned(),

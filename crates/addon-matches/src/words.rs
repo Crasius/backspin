@@ -4,12 +4,27 @@ use crate::matches::Match;
 
 /// "Kha'Zix 8/3/12, Victory"; in Arena "Kha'Zix 8/3/12, 3rd place".
 pub fn label(found: &Match) -> String {
-    let score = format!("{} {}/{}/{}", found.champion, found.kills, found.deaths, found.assists);
+    let score = format!("{} {}", found.champion, score(found));
+    result(found).map_or_else(|| score.clone(), |result| format!("{score}, {result}"))
+}
+
+/// [`label`] beside the champion's picture, which stands for the name: "8/3/12 Victory".
+pub fn beside_portrait(found: &Match) -> String {
+    let score = score(found);
+    result(found).map_or_else(|| score.clone(), |result| format!("{score} {result}"))
+}
+
+fn score(found: &Match) -> String {
+    format!("{}/{}/{}", found.kills, found.deaths, found.assists)
+}
+
+/// How the match ended, as far as it is known.
+fn result(found: &Match) -> Option<String> {
     match (found.place, found.won) {
-        (Some(place), _) => format!("{score}, {place}{} place", ordinal(place)),
-        (None, Some(true)) => format!("{score}, Victory"),
-        (None, Some(false)) => format!("{score}, Defeat"),
-        (None, None) => score,
+        (Some(place), _) => Some(format!("{place}{} place", ordinal(place))),
+        (None, Some(true)) => Some("Victory".to_owned()),
+        (None, Some(false)) => Some("Defeat".to_owned()),
+        (None, None) => None,
     }
 }
 
@@ -59,6 +74,7 @@ mod tests {
             won,
             place,
             confirmed: true,
+            champion_id: None,
         }
     }
 

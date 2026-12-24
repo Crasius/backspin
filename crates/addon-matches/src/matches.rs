@@ -41,6 +41,9 @@ pub struct Match {
     /// Whether the client's history told it: only that knows a remake and the place in Arena.
     #[serde(default)]
     pub confirmed: bool,
+    /// The champion's id, which names its picture ([`crate::portraits`]); the history tells it.
+    #[serde(default)]
+    pub champion_id: Option<i64>,
 }
 
 /// The matches, in the order they were played.
@@ -65,6 +68,11 @@ impl Matches {
         Self { folder, list, written }
     }
 
+    /// Where the matches are kept.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Takes what a round saw at `now`, and writes the match when its facts changed, or a minute
     /// after the last write so that a crash costs little.
     pub fn see(&mut self, seen: &Seen, now: i64) -> io::Result<()> {
@@ -82,6 +90,7 @@ impl Matches {
             won: seen.won,
             place: None,
             confirmed: false,
+            champion_id: None,
         };
         let last = self.list.pop_if(|last| {
             // The game's time stands still in a pause, which moves the start it gives.
@@ -254,6 +263,7 @@ mod tests {
             won: Some(true),
             place,
             confirmed: true,
+            champion_id: Some(121),
         }
     }
 

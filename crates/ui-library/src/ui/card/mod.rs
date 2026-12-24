@@ -24,6 +24,9 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
+mod portrait;
+
+use std::path::PathBuf;
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -113,6 +116,23 @@ pub(super) enum Look {
     /// A pill with its icon and words; `is_warning` inks it in the warning colour; `retry`
     /// puts "Try again" beside it.
     Pill { icon: icons::Icon, words: String, is_warning: bool, retry: bool },
+    /// An add-on's small picture and its words; the quiet cloud stands before it with a `place`.
+    Portrait { file: PathBuf, words: String, place: bool },
+}
+
+impl Look {
+    /// This look, or the portrait of `live` where the card would stay quiet.
+    fn or_portrait(self, live: Option<&Live>) -> Self {
+        let place = match self {
+            Self::Nothing => false,
+            Self::Quiet => true,
+            other => return other,
+        };
+        match live.and_then(|live| live.portrait.clone()) {
+            Some((file, words)) => Self::Portrait { file, words, place },
+            None => self,
+        }
+    }
 }
 
 /// What one card shows about its place and its upload (module doc).
@@ -181,6 +201,7 @@ pub(super) fn mark(
         Some(Shown::Quiet) => Look::Quiet,
         None => Look::Nothing,
     };
+    let look = look.or_portrait(live.as_ref());
     Mark { look, progress, said, blocked: None, is_here, moment_left, has_place }
 }
 
@@ -212,6 +233,19 @@ pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_che
     let shown = mark.moment_left.map_or(1.0, |left| moment_opacity(ui.ctx(), left));
     match &mark.look {
         Look::Nothing => {}
+        Look::Portrait { file, words, place } => {
+            let at = if *place {
+                quiet(ui, (id, at), mark.said.as_deref());
+                pos2(at.x + PILL_HEIGHT + PILLS_GAP, at.y)
+            } else {
+                at
+            };
+            let rect = portrait::paint(ui, (frame, at), (file, words));
+            let room = ui.interact(rect, id.with("portrait"), Sense::hover());
+            if let Some(said) = &mark.said {
+                room.on_hover_text(said.as_str());
+            }
+        }
         Look::Quiet => quiet(ui, (id, at), mark.said.as_deref()),
         Look::Pill { icon, words, is_warning, retry } => {
             let opacity = shown;
@@ -341,4 +375,26 @@ pub(super) fn spoken(mark: &Mark) -> String {
         said.push_str(why);
     }
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_portrait_stands_only_where_the_card_is_quiet() {
+        let portrait = Some((PathBuf::from("121.png"), "8/3/12 Victory".to_owned()));
+        let live = Live { portrait, ..Live::default() };
+        let shown = |place| Look::Portrait {
+            file: PathBuf::from("121.png"),
+            words: "8/3/12 Victory".to_owned(),
+            place,
+        };
+        assert_eq!(Look::Nothing.or_portrait(Some(&live)), shown(false));
+        assert_eq!(Look::Quiet.or_portrait(Some(&live)), shown(true));
+        let words = "42 %".to_owned();
+        let pill = Look::Pill { icon: icons::ARROW_UP, words, is_warning: false, retry: false };
+        assert_eq!(pill.clone().or_portrait(Some(&live)), pill, "an upload comes first");
+        assert_eq!(Look::Nothing.or_portrait(None), Look::Nothing);
+    }
 }

@@ -16,6 +16,7 @@ mod clips;
 mod history;
 mod league;
 mod matches;
+mod portraits;
 mod words;
 
 use std::collections::HashSet;
@@ -249,6 +250,7 @@ impl Desk {
             tracing::warn!("The account was not kept: {error}");
         }
         self.client = run;
+        portraits::fetch(&self.folder, list.iter().filter_map(|found| found.champion_id), &get);
         self.keep(|matches| matches.join(list));
         self.push();
         Ok(())

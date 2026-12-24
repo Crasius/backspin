@@ -45,6 +45,7 @@ fn read(game: serde_json::Value, names: &HashMap<i64, String>) -> Option<Match> 
         place: Some(stats.subteam_placement).filter(|place| is_arena && *place > 0),
         mode: game.mode,
         confirmed: true,
+        champion_id: Some(player.champion_id),
     })
 }
 
@@ -121,7 +122,7 @@ mod tests {
         ]);
         assert_eq!(list.iter().map(|m| m.won).collect::<Vec<_>>(), [Some(true), Some(false)]);
         let first = &list[0];
-        assert_eq!(first.champion, "Kha'Zix");
+        assert_eq!((first.champion.as_str(), first.champion_id), ("Kha'Zix", Some(121)));
         assert_eq!((first.kills, first.deaths, first.assists, first.seconds), (8, 3, 12, 600));
         assert_eq!((first.started, first.place), (1_000_000, None));
         assert!(first.holds(1_000_000 + 600_000 + 90_000), "the loading screen comes on top");

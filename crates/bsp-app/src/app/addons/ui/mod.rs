@@ -190,6 +190,7 @@ pub fn live_of(on: super::OnClip) -> Live {
         rate: slot.rate,
         is_warning,
         done_at,
+        portrait: slot.portrait.map(|portrait| (portrait.file, portrait.words)),
     }
 }
 

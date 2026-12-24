@@ -18,6 +18,8 @@
 //! [`super::action::UPLOAD_NOW`] until the add-on's next `Slots`, so an add-on that queues the
 //! clip pushes its slots with the clip in them after its `Done`.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 /// Clips one [`super::FromAddon::Slots`] names at most (our own bound: the message crosses
@@ -43,13 +45,33 @@ pub struct ClipSlot {
     /// Bytes a second while the upload goes, as the add-on measured them lately.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<u64>,
+    /// A small picture with a few words on the card, for a plain line in a calm tone; an upload
+    /// or a warning takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<Portrait>,
+}
+
+/// A picture that stands for what a clip shows (who was played), and a few words beside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Portrait {
+    /// A PNG of the add-on's own on this PC.
+    pub file: PathBuf,
+    pub words: String,
 }
 
 impl ClipSlot {
     /// A slot of `clip` in `phase` with the line `text`, nothing else.
     pub fn upload(clip: String, phase: Phase, text: String, tone: Tone) -> Self {
         let line = Some(SlotLine { text, tone });
-        Self { clip, badge: None, line, progress: None, phase: Some(phase), rate: None }
+        Self {
+            clip,
+            badge: None,
+            line,
+            progress: None,
+            phase: Some(phase),
+            rate: None,
+            portrait: None,
+        }
     }
 }
 
@@ -119,6 +141,7 @@ mod tests {
             progress: None,
             phase: None,
             rate: None,
+            portrait: None,
         };
         assert_eq!(serde_json::to_string(&slot).unwrap(), r#"{"clip":"07"}"#);
         let read: ClipSlot =

@@ -4965,6 +4965,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "image",
  "serde",
  "serde_json",
  "tracing",

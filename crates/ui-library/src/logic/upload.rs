@@ -10,6 +10,8 @@
 //! stays. The card carries the short form ([`pill`]); the tooltip, the screen reader and the
 //! viewer's header carry the sentence ([`sentence`]).
 
+use std::path::PathBuf;
+
 /// Where an upload stands (`bsp_addon::message::slot::Phase` in the library's words).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Upload {
@@ -42,6 +44,8 @@ pub struct Live {
     /// When the app saw it go up, in the frame clock's seconds (`egui::InputState::time`), while
     /// the "Uploaded" moment may still show.
     pub done_at: Option<f64>,
+    /// A picture on this PC and a few words, for a card that shows nothing else.
+    pub portrait: Option<(PathBuf, String)>,
 }
 
 /// The "Uploaded" moment stands this long before it fades (our own: long enough to be seen after a

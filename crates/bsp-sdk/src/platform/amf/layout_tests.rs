@@ -101,8 +101,12 @@ fn vtable_facts(f: &mut Facts) {
         CreateContext: create_context, CreateComponent: create_component,
     });
     layout!(f, "AMFContextVtbl" => sys::ContextVtbl {
-        Release: release, Terminate: terminate, InitDX11: init_dx11,
+        Release: release, QueryInterface: query_interface, Terminate: terminate,
+        InitDX11: init_dx11,
         AllocSurface: alloc_surface, CreateSurfaceFromDX11Native: create_surface_from_dx11_native,
+    });
+    layout!(f, "AMFContext1Vtbl" => sys::Context1Vtbl {
+        Release: release, AllocSurfaceEx: alloc_surface_ex,
     });
     layout!(f, "AMFComponentVtbl" => sys::ComponentVtbl {
         Release: release, SetProperty: set_property, GetProperty: get_property, Init: init,
@@ -145,6 +149,9 @@ fn constant_facts(f: &mut Facts) {
         sys::AMF_SURFACE_P010,
         sys::AMF_SURFACE_GRAY32,
         sys::AMF_MEMORY_HOST,
+        sys::AMF_SURFACE_USAGE_DEFAULT,
+        sys::AMF_SURFACE_USAGE_LINEAR,
+        sys::AMF_MEMORY_CPU_DEFAULT,
         sys::AMF_DX11_0,
         p::AMF_VIDEO_ENCODER_USAGE_TRANSCODING,
         p::AMF_VIDEO_ENCODER_PROFILE_HIGH,
@@ -168,6 +175,7 @@ fn constant_facts(f: &mut Facts) {
         p::AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CBR,
         p::AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CONSTANT_QP,
         p::AMF_VIDEO_ENCODER_AV1_HEADER_INSERTION_MODE_KEY_FRAME_ALIGNED,
+        p::AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE_NO_RESTRICTIONS,
         p::AMF_VIDEO_ENCODER_AV1_FORCE_FRAME_TYPE_KEY,
         p::AMF_VIDEO_ENCODER_AV1_OUTPUT_FRAME_TYPE_KEY,
         p::AMF_VIDEO_CONVERTER_COLOR_PROFILE_709,
@@ -179,10 +187,11 @@ fn constant_facts(f: &mut Facts) {
         p::AMF_COLOR_BIT_DEPTH_8,
         p::AMF_COLOR_BIT_DEPTH_10,
     );
-    let g = sys::IID_AMF_BUFFER;
-    let data4 = u64::from_be_bytes(g.data4);
-    let value = format!("{:08x} {:04x} {:04x} {data4:016x}", g.data1, g.data2, g.data3);
-    insert(f, String::from("guid AMFBuffer"), value);
+    for (name, g) in [("AMFBuffer", sys::IID_AMF_BUFFER), ("AMFContext1", sys::IID_AMF_CONTEXT1)] {
+        let data4 = u64::from_be_bytes(g.data4);
+        let value = format!("{:08x} {:04x} {:04x} {data4:016x}", g.data1, g.data2, g.data3);
+        insert(f, format!("guid {name}"), value);
+    }
     // The library and its exports, by the literal names `library` loads.
     for line in ["dll amfrt64.dll", "export AMFInit", "export AMFQueryVersion"] {
         insert(f, line.to_owned(), String::new());
@@ -312,6 +321,7 @@ fn av1_property_facts(f: &mut Facts) {
         AMF_VIDEO_ENCODER_AV1_INPUT_COLOR_PROFILE,
         AMF_VIDEO_ENCODER_AV1_INPUT_TRANSFER_CHARACTERISTIC,
         AMF_VIDEO_ENCODER_AV1_INPUT_COLOR_PRIMARIES,
+        AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE,
         AMF_VIDEO_ENCODER_AV1_CAP_WIDTH_ALIGNMENT_FACTOR,
         AMF_VIDEO_ENCODER_AV1_CAP_HEIGHT_ALIGNMENT_FACTOR,
     );

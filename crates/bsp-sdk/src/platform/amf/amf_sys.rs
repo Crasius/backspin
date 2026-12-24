@@ -44,6 +44,11 @@ pub const AMF_SURFACE_P010: i32 = 10;
 pub const AMF_SURFACE_GRAY32: i32 = 18;
 /// `AMF_MEMORY_TYPE` host memory.
 pub const AMF_MEMORY_HOST: i32 = 1;
+/// `AMF_SURFACE_USAGE_BITS` and `AMF_MEMORY_CPU_ACCESS_BITS` for `AllocSurfaceEx`; the default
+/// bits are C enum values with the sign bit set, which the slot takes as 32-bit flags.
+pub const AMF_SURFACE_USAGE_DEFAULT: i32 = i32::MIN;
+pub const AMF_SURFACE_USAGE_LINEAR: i32 = 0x20;
+pub const AMF_MEMORY_CPU_DEFAULT: i32 = i32::MIN;
 /// `AMF_DX_VERSION` for `InitDX11`.
 pub const AMF_DX11_0: i32 = 110;
 
@@ -63,6 +68,14 @@ pub const IID_AMF_BUFFER: AmfGuid = AmfGuid {
     data2: 0xb6f0,
     data3: 0x4321,
     data4: [0xb6, 0x91, 0xba, 0xa4, 0x74, 0x0f, 0x9f, 0xcb],
+};
+
+/// `IID_AMFContext1()`.
+pub const IID_AMF_CONTEXT1: AmfGuid = AmfGuid {
+    data1: 0xd9e9_f868,
+    data2: 0x6220,
+    data3: 0x44c6,
+    data4: [0xa2, 0x2f, 0x7c, 0xd6, 0xda, 0xc6, 0x86, 0x46],
 };
 
 #[repr(C)]
@@ -187,7 +200,9 @@ pub struct Context {
 pub struct ContextVtbl {
     _acquire: Pad,
     pub release: unsafe extern "system" fn(*mut Context) -> i32,
-    _query_interface_and_storage: [Pad; 11],
+    pub query_interface:
+        unsafe extern "system" fn(*mut Context, *const AmfGuid, *mut *mut c_void) -> AmfResult,
+    _storage: [Pad; 10],
     pub terminate: unsafe extern "system" fn(*mut Context) -> AmfResult,
     _dx9: [Pad; 4],
     pub init_dx11: unsafe extern "system" fn(*mut Context, *mut c_void, i32) -> AmfResult,
@@ -202,6 +217,30 @@ pub struct ContextVtbl {
         *mut c_void,
     ) -> AmfResult,
     _opengl_gralloc_opencl_compute: [Pad; 5],
+}
+
+/// `AMFContext1`, which extends `AMFContext`: its vtable starts with [`ContextVtbl`]'s slots.
+#[repr(C)]
+pub struct Context1 {
+    pub vtbl: *const Context1Vtbl,
+}
+
+#[repr(C)]
+pub struct Context1Vtbl {
+    _acquire: Pad,
+    pub release: unsafe extern "system" fn(*mut Context1) -> i32,
+    _context_and_buffers: [Pad; 55],
+    pub alloc_surface_ex: unsafe extern "system" fn(
+        *mut Context1,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+        *mut *mut Surface,
+    ) -> AmfResult,
+    _vulkan: [Pad; 7],
 }
 
 /// `AMFComponent`.

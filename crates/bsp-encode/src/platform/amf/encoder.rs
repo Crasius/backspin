@@ -20,10 +20,14 @@
 //!   calls false the default. A forced key frame is the forced picture type IDR (AV1: frame type
 //!   key) with the header flags on that surface; \[measured\] it restarts the GOP.
 //! - **Regions** (`super::roi`). Where the codec's `CAP_ROI` is set and the session
-//!   records a bitrate, every in-flight slot has a host-memory GRAY32 surface made at open, and
-//!   every frame from the first carries its slot's map, a map of zeros without regions
-//!   (\[measured\] the first map on a running HEVC session can force an IDR,
-//!   so the map is never switched on later). The map of the regions in force is kept once; a
+//!   records a bitrate, every in-flight slot has a linear GRAY32 surface in host memory made at
+//!   open, as AMD's `SimpleROI` sample makes it. The frames carry their slot's map from the
+//!   session's first marked region on, and then always, a map of zeros once the regions are
+//!   gone; a session that never marks one submits none. \[measured, runtime 1.5.2 on an RX 9000,
+//!   `recorder.log`\] With a map of zeros made by `AllocSurface` on every frame, `SubmitInput`
+//!   answered `AMF_FAIL` for H.264 and HEVC, while a constant quality, which takes no map,
+//!   recorded. \[measured\] The first map on a running HEVC session can force
+//!   an IDR. The map of the regions in force is kept once; a
 //!   slot's surface is rewritten at its next submit when the regions changed since it was last
 //!   written, after its packet left, so a map the encoder may still read is never written. The
 //!   runtime moves a submitted map out of host memory: \[measured\] a write into the plane of a
@@ -54,8 +58,7 @@ use bsp_model::settings::{RateControl, SharpRegions};
 use bsp_model::time::Timestamp;
 use bsp_model::units::FrameSize;
 use bsp_sdk::amf::amf_sys::{
-    AMF_EOF, AMF_INPUT_FULL, AMF_MEMORY_HOST, AMF_NEED_MORE_INPUT, AMF_OK, AMF_REPEAT,
-    AMF_SURFACE_GRAY32, AmfVariant,
+    AMF_EOF, AMF_INPUT_FULL, AMF_MEMORY_HOST, AMF_NEED_MORE_INPUT, AMF_OK, AMF_REPEAT, AmfVariant,
 };
 use bsp_sdk::amf::library::AmfLibrary;
 use bsp_sdk::amf::object::{AmfComponent, AmfContext, AmfData, AmfSurface};
@@ -105,6 +108,8 @@ pub(in crate::platform) struct AmfSession {
     caps: setup::Capabilities,
     /// The map of the regions in force and its generation; `None` without `CAP_ROI`.
     roi_map: Option<(RegionMap, u64)>,
+    /// The frames carry their map: a region was marked in this session (module doc, Regions).
+    roi_attached: bool,
     /// H.264's header as the stream carries it, until the first packet left (module doc,
     /// Header).
     opening_header: Option<Vec<u8>>,
@@ -139,6 +144,7 @@ impl Backend for AmfSession {
             map.fill(roi::importances(&config.regions));
             (map, 0)
         });
+        let roi_attached = roi_map.as_ref().is_some_and(|(map, _)| roi::marks(map));
         let mut session = Self {
             component,
             slots: Vec::with_capacity(config.queue_depth),
@@ -151,6 +157,7 @@ impl Backend for AmfSession {
             codec,
             caps,
             roi_map,
+            roi_attached,
             opening_header,
         };
         session.create_slots()?;
@@ -468,8 +475,8 @@ impl AmfSession {
         let to_i32 = |value: usize| i32::try_from(value).unwrap_or(i32::MAX);
         let surface = self
             .context
-            .host_surface(AMF_SURFACE_GRAY32, to_i32(columns as usize), to_i32(rows))
-            .map_err(|s| setup::failed("AMFContext::AllocSurface", s, "a region map"))?;
+            .region_map(to_i32(columns as usize), to_i32(rows))
+            .map_err(|s| setup::failed("AMFContext1::AllocSurfaceEx", s, "a region map"))?;
         let fits = surface.plane().is_some_and(|(_, pitch)| pitch >= columns as usize * 4);
         if !fits {
             return Err(EncodeError::InvalidConfig("AMF made a region map without room for it"));
@@ -484,6 +491,7 @@ impl AmfSession {
         if let Some((map, generation)) = self.roi_map.as_mut() {
             map.fill(regions);
             *generation += 1;
+            self.roi_attached |= roi::marks(map);
         }
     }
 
@@ -506,7 +514,7 @@ impl AmfSession {
                 surface.set(flag, AmfVariant::boolean(true)).map_err(|s| refused(flag, s))?;
             }
         }
-        let Some((map, generation)) = self.roi_map.as_ref() else {
+        let Some((map, generation)) = self.roi_map.as_ref().filter(|_| self.roi_attached) else {
             return Ok(());
         };
         let slot = &mut self.slots[slot_index];

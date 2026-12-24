@@ -146,6 +146,7 @@ pub const AMF_VIDEO_ENCODER_AV1_INPUT_COLOR_PROFILE: PCWSTR = w!("Av1InputColorP
 pub const AMF_VIDEO_ENCODER_AV1_INPUT_TRANSFER_CHARACTERISTIC: PCWSTR =
     w!("Av1InputColorTransferChar");
 pub const AMF_VIDEO_ENCODER_AV1_INPUT_COLOR_PRIMARIES: PCWSTR = w!("Av1InputColorPrimaries");
+pub const AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE: PCWSTR = w!("Av1AlignmentMode");
 pub const AMF_VIDEO_ENCODER_AV1_CAP_WIDTH_ALIGNMENT_FACTOR: PCWSTR = w!("Av1WidthAlignmentFactor");
 pub const AMF_VIDEO_ENCODER_AV1_CAP_HEIGHT_ALIGNMENT_FACTOR: PCWSTR =
     w!("Av1HeightAlignmentFactor");
@@ -156,6 +157,7 @@ pub const AMF_VIDEO_ENCODER_AV1_QUALITY_PRESET_BALANCED: i64 = 70;
 pub const AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CBR: i64 = 3;
 pub const AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_METHOD_CONSTANT_QP: i64 = 0;
 pub const AMF_VIDEO_ENCODER_AV1_HEADER_INSERTION_MODE_KEY_FRAME_ALIGNED: i64 = 2;
+pub const AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE_NO_RESTRICTIONS: i64 = 3;
 pub const AMF_VIDEO_ENCODER_AV1_FORCE_FRAME_TYPE_KEY: i64 = 1;
 pub const AMF_VIDEO_ENCODER_AV1_OUTPUT_FRAME_TYPE_KEY: i64 = 0;
 
@@ -219,6 +221,8 @@ pub struct Codec {
     pub input_colour: [PCWSTR; 3],
     pub cap_roi: Option<PCWSTR>,
     pub cap_query_timeout: Option<PCWSTR>,
+    /// AV1's alignment mode, and the value that takes every size.
+    pub alignment_mode: Option<(PCWSTR, i64)>,
     /// AV1's width and height alignment factors.
     pub cap_alignment: Option<[PCWSTR; 2]>,
 }
@@ -267,6 +271,7 @@ pub const H264: Codec = Codec {
     ],
     cap_roi: Some(AMF_VIDEO_ENCODER_CAP_ROI),
     cap_query_timeout: Some(AMF_VIDEO_ENCODER_CAP_QUERY_TIMEOUT_SUPPORT),
+    alignment_mode: None,
     cap_alignment: None,
 };
 
@@ -326,6 +331,7 @@ pub const HEVC: Codec = Codec {
     ],
     cap_roi: Some(AMF_VIDEO_ENCODER_HEVC_CAP_ROI),
     cap_query_timeout: Some(AMF_VIDEO_ENCODER_HEVC_CAP_QUERY_TIMEOUT_SUPPORT),
+    alignment_mode: None,
     cap_alignment: None,
 };
 
@@ -385,6 +391,10 @@ pub const AV1: Codec = Codec {
     ],
     cap_roi: None,
     cap_query_timeout: None,
+    alignment_mode: Some((
+        AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE,
+        AMF_VIDEO_ENCODER_AV1_ALIGNMENT_MODE_NO_RESTRICTIONS,
+    )),
     cap_alignment: Some([
         AMF_VIDEO_ENCODER_AV1_CAP_WIDTH_ALIGNMENT_FACTOR,
         AMF_VIDEO_ENCODER_AV1_CAP_HEIGHT_ALIGNMENT_FACTOR,

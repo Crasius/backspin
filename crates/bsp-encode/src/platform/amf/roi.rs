@@ -44,11 +44,29 @@ pub(super) fn importances(regions: &SharpRegions) -> impl Iterator<Item = Marked
     marked(regions, importance)
 }
 
+/// Whether `map` marks a block: the frames of a session carry a map only once one does
+/// (`super::encoder`, Regions).
+pub(super) fn marks(map: &RegionMap) -> bool {
+    map.values().iter().any(|&value| value != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use bsp_model::settings::SharpRegion;
 
     use super::*;
+
+    /// Regression: every frame carried a map of zeros, and an RX 9000 refused every frame.
+    #[test]
+    fn a_session_without_regions_marks_nothing_and_a_region_does() {
+        let mut map = map(VideoCodec::Hevc, FrameSize::new(2560, 1440));
+        map.fill(importances(&SharpRegions::NONE));
+        assert!(!marks(&map));
+        let strength = Sharpness::Low;
+        let region = SharpRegion { strength, ..SharpRegion::CENTRE };
+        map.fill(importances(&SharpRegions::from_slice(&[region])));
+        assert!(marks(&map));
+    }
 
     #[test]
     fn the_map_has_an_entry_per_block_of_the_codec() {

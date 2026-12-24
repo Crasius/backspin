@@ -26,6 +26,13 @@
 //!   `level_idc`), `HEVC_PROFILE_LEVEL` with `HEVC_TIER`, or `AV1_LEVEL` (its `seq_level_idx`;
 //!   AV1 has no tier property). An open that fails while a level is named is `LevelRefused`, and
 //!   so is one whose header names another level than the one asked for.
+//! - **AV1's picture size.** AMD's hardware codes AV1 in steps of a width and a height, which its
+//!   alignment capabilities name, and pads any other size with black that the sequence header
+//!   counts as picture. The RX 9000 needs 8 x 2, the RX 7000 64 x 16 \[docs: AMD's answers in
+//!   AMF issue 423\]. AV1 is offered up to steps of 8 x 2 ([`AV1_STEP`]), which the usual screen
+//!   sizes keep; the engine floors any other width to it (`crate::width_step`). With 64 x 16 a
+//!   1080p recording would carry two black rows, so such an encoder offers no AV1. The alignment
+//!   mode is "no restrictions": the header's default takes multiples of 64 x 16 alone.
 //! - **Colour.** The description of NVENC's backend: BT.709 for NV12, BT.2020 with PQ for P010,
 //!   limited range (the colour profiles 709 and 2020 are studio range), as output and as input,
 //!   so the encoder converts nothing.
@@ -60,17 +67,15 @@ use windows::core::PCWSTR;
 
 use crate::config::{EncoderConfig, InputFormat, RatePlan, StreamLevel};
 use crate::error::EncodeError;
-use crate::nal;
+use crate::{nal, obu};
 
+/// The steps of a width and a height AV1 is offered up to (module doc, AV1's picture size).
+pub(crate) const AV1_STEP: [u32; 2] = [8, 2];
 /// The highest AV1 quantiser index.
 const AV1_Q_INDEX_MAX: i64 = 255;
 
 /// What one codec's component reports before `Init`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "four independent answers of the runtime's caps, read and tested one by one"
-)]
 pub(super) struct Capabilities {
     pub(super) widths: RangeInclusive<u32>,
     pub(super) heights: RangeInclusive<u32>,
@@ -80,17 +85,21 @@ pub(super) struct Capabilities {
     pub(super) roi: bool,
     /// `CAP_QUERY_TIMEOUT_SUPPORT`.
     pub(super) query_timeout: bool,
-    /// AV1's width and height alignment factors are both 1: the encoder codes any even size as
-    /// it is. True for the other codecs.
-    pub(super) unaligned: bool,
+    /// The steps of the width and the height the encoder codes without padding: AV1's alignment
+    /// factors, `None` where the runtime names none; 1 x 1 for the other codecs, which crop in
+    /// the stream.
+    pub(super) alignment: Option<[u32; 2]>,
 }
 
 impl Capabilities {
-    /// What the codec's entry in `EncodeSupport` says: `No` for AV1 on an encoder that only
-    /// codes aligned sizes, 8-bit only
-    /// for H.264 (our own rule, as NVENC's), 10-bit where the input takes P010.
+    /// What the codec's entry in `EncodeSupport` says: `No` for AV1 on an encoder that needs
+    /// larger steps than [`AV1_STEP`], 8-bit only for H.264 (our own rule, as NVENC's), 10-bit
+    /// where the input takes P010.
     pub(super) fn support(&self, codec: VideoCodec) -> CodecSupport {
-        match (codec, self.unaligned, self.p010) {
+        let steps_fit = self.alignment.is_some_and(|[width, height]| {
+            AV1_STEP[0].is_multiple_of(width) && AV1_STEP[1].is_multiple_of(height)
+        });
+        match (codec, steps_fit, self.p010) {
             (_, false, _) => CodecSupport::No,
             (VideoCodec::H264, true, _) | (_, true, false) => CodecSupport::EightBit,
             (_, true, true) => CodecSupport::TenBit,
@@ -103,7 +112,7 @@ impl Capabilities {
 }
 
 /// What a missing or odd capability value counts as (module doc of `props`): a flag is set only
-/// where the runtime says so; an alignment factor is 1 only where it says so.
+/// where the runtime says so.
 pub(super) fn flag(value: Option<i64>) -> bool {
     value.is_some_and(|value| value != 0)
 }
@@ -118,16 +127,18 @@ pub(super) fn capabilities(
     let ([min_width, max_width], [min_height, max_height]) = input.sizes();
     let to_u32 = |value: i32| u32::try_from(value).unwrap_or(0);
     let cap = |name: Option<PCWSTR>| name.and_then(|name| caps.get(name)).and_then(|v| v.int());
-    let unaligned = codec
-        .cap_alignment
-        .is_none_or(|[width, height]| cap(Some(width)) == Some(1) && cap(Some(height)) == Some(1));
+    let step = |name| cap(Some(name)).and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
+    let alignment = match codec.cap_alignment {
+        Some([width, height]) => step(width).zip(step(height)).map(<[u32; 2]>::from),
+        None => Some([1, 1]),
+    };
     Ok(Capabilities {
         widths: to_u32(min_width)..=to_u32(max_width),
         heights: to_u32(min_height)..=to_u32(max_height),
         p010: input.takes(AMF_SURFACE_P010),
         roi: flag(cap(codec.cap_roi)),
         query_timeout: flag(cap(codec.cap_query_timeout)),
-        unaligned,
+        alignment,
     })
 }
 
@@ -154,14 +165,14 @@ pub(in crate::platform) fn support(device: &ID3D11Device) -> Result<EncodeSuppor
         };
         let support = caps.support(codec);
         tracing::info!(
-            "AMF {} {}: {support:?}, sizes {:?} x {:?}, regions {}, query timeout {}, unaligned {}",
+            "AMF {} {}: {support:?}, sizes {:?} x {:?}, regions {}, query timeout {}, size steps {:?}",
             library.version,
             codec.label(),
             caps.widths,
             caps.heights,
             caps.roi,
             caps.query_timeout,
-            caps.unaligned
+            caps.alignment
         );
         match codec {
             VideoCodec::Av1 => answer.av1 = support,
@@ -231,6 +242,13 @@ pub(super) fn check(caps: &Capabilities, config: &EncoderConfig) -> Result<(), E
             max_height: *caps.heights.end(),
         });
     }
+    let [step_x, step_y] = AV1_STEP;
+    let on_step = config.width.is_multiple_of(step_x) && config.height.is_multiple_of(step_y);
+    if codec == VideoCodec::Av1 && !on_step {
+        return Err(EncodeError::InvalidConfig(
+            "AMD's AV1 encoder takes a width that is a multiple of 8 and an even height",
+        ));
+    }
     if config.format == InputFormat::P010 && caps.support(codec) != CodecSupport::TenBit {
         return Err(EncodeError::TenBitUnsupported(codec));
     }
@@ -280,6 +298,9 @@ pub(super) fn static_properties(
         codec.frame_size,
         AmfVariant::size(i32::try_from(width).unwrap_or(0), i32::try_from(height).unwrap_or(0)),
     ));
+    if let Some((mode, any_size)) = codec.alignment_mode {
+        list.push((mode, int(any_size)));
+    }
     list.push((codec.frame_rate, AmfVariant::rate(config.frame_rate.num, config.frame_rate.den)));
     if let Some(b_pictures) = codec.b_pictures {
         list.push((b_pictures, int(0)));
@@ -417,7 +438,9 @@ pub(super) fn sequence_header(
         detail: String::from("the stream header is not a buffer"),
     })?;
     Ok(match codec {
-        VideoCodec::Av1 => buffer.bytes().to_vec(),
+        VideoCodec::Av1 => {
+            obu::sequence_header(buffer.bytes())?.ok_or(obu::ObuError::NoSequenceHeader)?.to_vec()
+        }
         VideoCodec::Hevc | VideoCodec::H264 => stream_order(codec, buffer.bytes()),
     })
 }
@@ -526,7 +549,7 @@ mod tests {
             p010: true,
             roi: true,
             query_timeout: true,
-            unaligned: true,
+            alignment: Some([1, 1]),
         };
         let caps_failed = |(): &()| Err(failed("AMFComponent::GetCaps", 1, "the encoder"));
         assert_eq!(codec_caps(Ok(()), caps_failed, "AV1"), None, "caps refused");
@@ -606,7 +629,7 @@ mod tests {
             &config(VideoCodec::Av1, InputFormat::Nv12, RateControl::Quality(40)),
         ));
         for expected in
-            ["Av1QIndex_Intra = 160", "Av1QIndex_Inter = 160", "Av1HeaderInsertionMode = 2"]
+            ["Av1QIndex_Intra = 160", "Av1HeaderInsertionMode = 2", "Av1AlignmentMode = 3"]
         {
             assert!(av1.iter().any(|line| line == expected), "{expected} not in {av1:#?}");
         }
@@ -688,31 +711,41 @@ mod tests {
 
     #[test]
     fn a_codec_is_offered_by_its_alignment_its_formats_and_its_bit_depth_rule() {
-        let caps = |p010, unaligned| Capabilities {
+        let caps = |p010, alignment| Capabilities {
             widths: 128..=4096,
             heights: 128..=4096,
             p010,
             roi: true,
             query_timeout: true,
-            unaligned,
+            alignment,
         };
-        assert_eq!(caps(true, true).support(VideoCodec::Hevc), CodecSupport::TenBit);
-        assert_eq!(caps(false, true).support(VideoCodec::Hevc), CodecSupport::EightBit);
-        assert_eq!(caps(true, true).support(VideoCodec::H264), CodecSupport::EightBit);
-        assert_eq!(caps(true, false).support(VideoCodec::Av1), CodecSupport::No);
+        let any = Some([1, 1]);
+        assert_eq!(caps(true, any).support(VideoCodec::Hevc), CodecSupport::TenBit);
+        assert_eq!(caps(false, any).support(VideoCodec::Hevc), CodecSupport::EightBit);
+        assert_eq!(caps(true, any).support(VideoCodec::H264), CodecSupport::EightBit);
+        // Regression: the RX 9000's steps of 8 x 2 counted as no AV1 encoder at all.
+        let rx9000 = caps(true, Some([8, 2]));
+        assert_eq!(rx9000.support(VideoCodec::Av1), CodecSupport::TenBit);
+        assert_eq!(caps(true, any).support(VideoCodec::Av1), CodecSupport::TenBit);
+        assert_eq!(caps(true, Some([64, 16])).support(VideoCodec::Av1), CodecSupport::No);
+        assert_eq!(caps(true, None).support(VideoCodec::Av1), CodecSupport::No);
+        let av1 =
+            |width| EncoderConfig { width, ..config(VideoCodec::Av1, InputFormat::Nv12, cbr(10)) };
+        assert!(check(&rx9000, &av1(2560)).is_ok());
+        assert!(matches!(check(&rx9000, &av1(2558)), Err(EncodeError::InvalidConfig(_))));
         assert!(!flag(None) && !flag(Some(0)) && flag(Some(1)));
         let c = config(VideoCodec::H264, InputFormat::Nv12, cbr(10));
-        assert!(check(&caps(true, true), &c).is_ok());
+        assert!(check(&caps(true, any), &c).is_ok());
         let ayuv = EncoderConfig { format: InputFormat::Ayuv, ..c };
         assert!(matches!(
-            check(&caps(true, true), &ayuv),
+            check(&caps(true, any), &ayuv),
             Err(EncodeError::FullChromaUnsupported(_))
         ));
         let p010 = EncoderConfig { format: InputFormat::P010, ..c };
-        assert!(matches!(check(&caps(true, true), &p010), Err(EncodeError::TenBitUnsupported(_))));
+        assert!(matches!(check(&caps(true, any), &p010), Err(EncodeError::TenBitUnsupported(_))));
         let large = EncoderConfig { width: 8192, ..c };
         assert!(matches!(
-            check(&caps(true, true), &large),
+            check(&caps(true, any), &large),
             Err(EncodeError::SizeUnsupported { .. })
         ));
     }

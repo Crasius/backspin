@@ -60,6 +60,7 @@ pub(crate) struct GpuConvert {
     format: OutputFormat,
     pool: Option<OutputPool>,
     resolution: OutputResolution,
+    width_step: u32,
     size: Arc<OutputSize>,
     follow: SizeFollow,
     /// A larger size is proposed to the encoder thread.
@@ -71,7 +72,7 @@ impl GpuConvert {
     /// Sizes the output for content of `content` arriving at `at` (module doc, Output size):
     /// the pool at the current output size, a larger size proposed once it held.
     fn prepare(&mut self, content: FrameSize, at: Timestamp) -> Result<(), GpuError> {
-        let target = target_size(content, self.resolution, self.size.max())?;
+        let target = target_size(content, self.resolution, self.size.max(), self.width_step)?;
         let current = self.size.start(target);
         let grow = self.follow.grow(target, current, at);
         if grow.is_some() || self.proposing {
@@ -126,6 +127,8 @@ pub(crate) struct ConvertParts {
     pub(crate) device: Arc<GpuDevice>,
     pub(crate) rate: FrameRate,
     pub(crate) resolution: OutputResolution,
+    /// The step of the widths the session's encoder codes (`bsp_encode::width_step`).
+    pub(crate) width_step: u32,
     /// What the conversion writes: NV12, or AYUV in a 4:4:4 session.
     pub(crate) format: OutputFormat,
     pub(crate) input: Arc<CaptureHandOff>,
@@ -160,6 +163,7 @@ pub(crate) fn spawn(
         format: parts.format,
         pool: None,
         resolution: parts.resolution,
+        width_step: parts.width_step,
         size: Arc::clone(&parts.size),
         follow: SizeFollow::default(),
         proposing: false,

@@ -33,7 +33,7 @@ use bsp_model::ids::ClipId;
 pub const MANIFEST_JSON: &str = include_str!("../addon.json");
 /// The program's file name in the package; the ship renames cargo's `backspin-addon-cloud-s3.exe`
 /// to it.
-pub const EXE: &str = "Backspin Cloud.exe";
+pub const EXE: &str = "Backspin S3 Storage.exe";
 /// The settings page's view id.
 pub const SETTINGS_VIEW: &str = "settings";
 /// The action that reads the settings again.

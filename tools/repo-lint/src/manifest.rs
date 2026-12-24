@@ -101,7 +101,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-testkit"],
     ),
     // The add-ons' programs: `addon-cloud-s3` (bin backspin-addon-cloud-s3, shipped as
-    // `addons\cloud-s3\Backspin Cloud.exe`) and every later one, one row for all of them
+    // `addons\cloud-s3\Backspin S3 Storage.exe`) and every later one, one row for all of them
     // as for the games. No row lists an add-on or the kit but this one: the base never links
     // either (RL019, module `base`).
     (

@@ -18,9 +18,9 @@ fn main() {
             .set("ProductName", "Backspin")
             .set("CompanyName", "Northbyte")
             .set("LegalCopyright", COPYRIGHT)
-            .set("FileDescription", "Backspin Cloud")
-            .set("InternalName", "Backspin Cloud")
-            .set("OriginalFilename", "Backspin Cloud.exe");
+            .set("FileDescription", "Backspin S3 Storage")
+            .set("InternalName", "Backspin S3 Storage")
+            .set("OriginalFilename", "Backspin S3 Storage.exe");
         resource.compile().expect("embed the Windows icon resource");
     }
 }

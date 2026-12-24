@@ -257,7 +257,7 @@ mod tests {
             "exe":"Backspin Share.exe","description":"Moves old clips to your NAS."}"#;
         assert_eq!(describe("share", with).unwrap().line, "Moves old clips to your NAS.");
         let without = br#"{"id":"cloud-s3","name":"Cloud storage (S3)","version":"0.1.0",
-            "contract":1,"exe":"Backspin Cloud.exe","capabilities":[{"kind":"target",
+            "contract":1,"exe":"Backspin S3 Storage.exe","capabilities":[{"kind":"target",
             "targets":[{"id":"s3","label":"S3-compatible storage"}]}]}"#;
         let package = describe("cloud-s3", without).unwrap();
         assert_eq!(package.name, "Cloud storage (S3)");

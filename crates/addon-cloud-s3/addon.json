@@ -5,7 +5,7 @@
   "version": "0.6.3",
   "author": "Backspin",
   "contract": 2,
-  "exe": "Backspin Cloud.exe",
+  "exe": "Backspin S3 Storage.exe",
   "background": true,
   "hosts": { "kind": "configured" },
   "own_window": false,

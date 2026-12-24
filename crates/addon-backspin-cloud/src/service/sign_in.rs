@@ -113,6 +113,7 @@ pub(crate) fn start(
 
 /// Waits for the redirect (module doc); `None` when the attempt was ended.
 fn wait(listener: &TcpListener, waiting: Waiting, over: &AtomicBool) -> Option<Outcome> {
+    let read = waiting.tokens.hosts().within(READ);
     loop {
         let accepted = listener.accept();
         if over.load(Ordering::Acquire) {
@@ -125,7 +126,7 @@ fn wait(listener: &TcpListener, waiting: Waiting, over: &AtomicBool) -> Option<O
                 return Some(Outcome::Failed(format!("The sign-in could not wait: {error}.")));
             }
         };
-        let Some(address) = asked_for(&mut browser) else {
+        let Some(address) = asked_for(&mut browser, read) else {
             answer(&mut browser, &Page::Unknown);
             continue;
         };
@@ -171,10 +172,11 @@ fn finish(waiting: Waiting, code: AuthorizationCode) -> (Page, Outcome) {
     (page, Outcome::SignedIn(Some(Box::new(account))))
 }
 
-/// The path and query a request asks for; `None` for anything that is no `GET`.
-fn asked_for(browser: &mut TcpStream) -> Option<String> {
-    browser.set_read_timeout(Some(READ)).ok()?;
-    browser.set_write_timeout(Some(READ)).ok()?;
+/// The path and query a request asks for, each read of it within `bound`; `None` for anything that
+/// is no `GET`.
+fn asked_for(browser: &mut TcpStream, bound: Option<Duration>) -> Option<String> {
+    browser.set_read_timeout(bound).ok()?;
+    browser.set_write_timeout(bound).ok()?;
     let mut head = Vec::new();
     let mut chunk = [0_u8; 1024];
     while !head.windows(4).any(|end| end == b"\r\n\r\n") {

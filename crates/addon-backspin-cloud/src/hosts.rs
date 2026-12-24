@@ -5,7 +5,14 @@
 //! `https` on one of them (`Hosts::may_fetch`, `Hosts::may_open`): a wrong or a forged answer
 //! never sends a clip or the browser anywhere else. A test's service lies on loopback
 //! ([`Hosts::loopback`]) and may name loopback addresses only.
+//!
+//! The bounds in real time of the calls to them are here too. A call to a test's service has none:
+//! it ends with an answer or a closed connection. The resource guard suspends a test run for longer
+//! than any bound of ours, and a call that ran out meanwhile failed tests of something else.
 
+use std::time::Duration;
+
+use bsp_cloud::http::Timeouts;
 use ureq::http::Uri;
 
 /// The service.
@@ -13,6 +20,9 @@ pub const SERVICE: &str = "cloud.backspin.northbyte.sh";
 /// The store: Backblaze B2 in the EU, in the region the service's account is in. Its address stands alone or behind a
 /// bucket's name.
 pub const STORE: &str = "s3.eu-central-003.backblazeb2.com";
+
+/// No bound a test meets: a day.
+const NONE: Duration = Duration::from_hours(24);
 
 /// Where the service is and what its answers may point at (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +51,25 @@ impl Hosts {
     /// Every call goes over `https`.
     pub(crate) const fn https_only(&self) -> bool {
         !self.is_loopback
+    }
+
+    /// The bounds of a line to them (module doc).
+    pub(crate) const fn timeouts(&self) -> Timeouts {
+        if self.is_loopback {
+            return Timeouts {
+                resolve: NONE,
+                connect: NONE,
+                send_head: NONE,
+                answer: NONE,
+                per_io: NONE,
+            };
+        }
+        Timeouts::PRODUCT
+    }
+
+    /// `bound` for the whole of a call (module doc).
+    pub(crate) fn within(&self, bound: Duration) -> Option<Duration> {
+        (!self.is_loopback).then_some(bound)
     }
 
     /// Whether bytes may go to or come from `address`.

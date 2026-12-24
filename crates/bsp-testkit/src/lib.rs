@@ -22,9 +22,13 @@ use std::time::Duration;
 
 pub use platform::counting_alloc::{CountingAllocator, count_allocations};
 
+/// The most one look of a [`Watchdog`] counts.
+const LOOK: Duration = Duration::from_secs(1);
+
 /// Aborts the process when it is not dropped within its deadline. Hold it for the length of a
 /// test that drives threads: a deadlock then fails the run with the test's name instead of
-/// hanging it.
+/// hanging it. It counts the looks it gets to take, not the time that passed: the resource guard
+/// suspends a whole run for minutes, which counts as one look and is no hang.
 pub struct Watchdog {
     stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -34,16 +38,20 @@ impl Watchdog {
     pub fn new(name: &'static str, deadline: Duration) -> Self {
         let (stop, wait) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
-            if let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(deadline) {
-                #[expect(
-                    clippy::print_stderr,
-                    reason = "the only report a test aborted by the watchdog gets"
-                )]
-                {
-                    eprintln!("watchdog: test '{name}' exceeded {deadline:?}; aborting");
-                }
-                std::process::abort();
+            let mut left = deadline;
+            while !left.is_zero() {
+                let look = left.min(LOOK);
+                let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(look) else { return };
+                left -= look;
             }
+            #[expect(
+                clippy::print_stderr,
+                reason = "the only report a test aborted by the watchdog gets"
+            )]
+            {
+                eprintln!("watchdog: test '{name}' exceeded {deadline:?}; aborting");
+            }
+            std::process::abort();
         });
         Self { stop: Some(stop), thread: Some(thread) }
     }

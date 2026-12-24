@@ -20,7 +20,7 @@ use bsp_cloud::verify::Md5;
 use bsp_ipc::data;
 use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
-use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use bsp_testkit::Watchdog;
 
@@ -289,7 +289,9 @@ fn net_in_a_game_a_stopped_upload_stays_stopped() {
     rig.service.until("the part is on its way", |state| state.stalled > 0);
     let job = running.invoke(STOP_UPLOAD, 1);
     assert!(running.done(job).is_ok());
-    rig.service.until("the upload ends", |state| state.open == 0);
+    rig.service.until("the connections close", |state| state.open == 0);
+    // They close before the add-on has taken in that the upload ended.
+    running.until(|page| page.status.activity == Activity::Waiting);
     running.pass(5);
     assert_eq!(running.page().status.activity, Activity::Waiting, "it stays stopped");
     assert!(Rig::copy(&video).is_none());
@@ -307,11 +309,9 @@ fn net_a_game_that_starts_closes_every_connection() {
     ready(&running);
     running.pass(130);
     rig.service.until("the part is on its way", |state| state.stalled > 0);
-    let starts = QpcClock.now();
     running.recorder_says(in_game());
+    // The store answers nothing and no call has a bound: only hanging up closes them.
     rig.service.until("every connection closes", |state| state.open == 0);
-    let took = QpcClock.now().since(starts);
-    assert!(took < TimeSpan::from_secs(5), "closed after {took}");
     let opened = rig.service.now().opened;
     running.pass(1000);
     assert_eq!(rig.service.now().opened, opened, "nothing connects while the game runs");

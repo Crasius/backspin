@@ -2,8 +2,9 @@
 //! the test speaks for, the app's end of the pipe, the page's two ends and the browser.
 //!
 //! No helper waits a time. The clock is the test's (`bsp_addon_kit::pacing`); what a thread of the
-//! add-on answers in real time is waited for as the answer it is ([`Running::until`]), and every
-//! bound only fails the test.
+//! add-on answers in real time is waited for as the answer it is ([`Running::until`]). No wait has
+//! a bound of its own: the test's [`bsp_testkit::Watchdog`] is the one hang guard, because it alone
+//! knows a suspended run from a hang.
 
 use std::cell::RefCell;
 use std::fs;
@@ -45,8 +46,12 @@ use crate::{Ended, Setup};
 
 /// Why a helper's `expect` cannot fail in a sound test.
 pub const OWN: &str = "the test's own files, pipes and names are sound";
-/// The hang guard of a wait for one event.
-pub const SOON: Duration = Duration::from_secs(20);
+
+/// Names the event a test waits for next, so a test its watchdog ends says what never came.
+pub fn waits_for(what: &str) {
+    eprintln!("waits for: {what}");
+}
+
 const DAY_MS: i64 = 86_400_000;
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -249,7 +254,7 @@ impl Rig {
             });
             let _test_gone = end.send(served);
         });
-        let (post, model) = ends.recv_timeout(SOON).expect("the add-on is built");
+        let (post, model) = ends.recv().expect("the add-on is built");
         // Its pipe stands before its control thread first rests.
         clock.wait_rest(0);
         let (sender, events) = mpsc::channel();
@@ -349,7 +354,7 @@ impl Running<'_> {
     /// Lets the add-on hear that no game runs, for longer than the gate asks.
     pub fn open_the_gate(&self) {
         let recorder = self.recorder.as_ref().expect(OWN);
-        recorder.asked.recv_timeout(SOON).expect("the add-on asks the recorder");
+        recorder.asked.recv().expect("the add-on asks the recorder");
         self.recorder_says(RecorderState::WaitingForGame);
         self.pass(62);
     }
@@ -368,9 +373,10 @@ impl Running<'_> {
 
     /// The first message `pick` takes, past every other.
     pub fn message<T>(&self, what: &str, pick: impl Fn(&FromAddon) -> Option<T>) -> T {
+        waits_for(what);
         let mut last = None;
         loop {
-            match self.events.recv_timeout(SOON) {
+            match self.events.recv() {
                 Ok(AddonEvent::Notice(message)) => {
                     if let Some(picked) = pick(&message) {
                         return picked;
@@ -434,7 +440,7 @@ impl Running<'_> {
         self.recorder =
             Some(FakeRecorder::start(&self.recorder_pipe, state.clone(), self.ended_reports));
         self.pass(seconds);
-        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv_timeout(SOON));
+        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv());
         assert_eq!(asked, Some(Ok(())), "the add-on finds the recorder");
         self.recorder_says(state);
     }
@@ -442,7 +448,7 @@ impl Running<'_> {
     /// Ends the program and waits for its end.
     pub fn stop(self) {
         self.send(&ToAddon::Shutdown);
-        let ended = self.ended.recv_timeout(SOON).expect("the program ends");
+        let ended = self.ended.recv().expect("the program ends");
         assert_eq!(ended.expect(OWN), Ended::Stopped);
     }
 }

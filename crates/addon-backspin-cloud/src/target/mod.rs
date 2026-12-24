@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::TargetId;
-use bsp_cloud::http::{Line, Timeouts, read_into, retry_after, transport_error};
+use bsp_cloud::http::{Line, read_into, retry_after, transport_error};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::target::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
@@ -100,7 +100,7 @@ impl CloudTarget {
     pub(crate) fn new(ways: Ways) -> Self {
         Self {
             api: Api::new(Arc::clone(&ways.tokens)),
-            store: Line::new(ways.tokens.hosts().https_only(), Timeouts::PRODUCT),
+            store: Line::new(ways.tokens.hosts().https_only(), ways.tokens.hosts().timeouts()),
             parts: Parts::new(Arc::clone(&ways.clock)),
             finished: Mutex::new(None),
             asked: Mutex::new(None),

@@ -4,8 +4,9 @@
 //! was asked ([`StandIn::calls`]).
 //!
 //! It is strict where the real one is: a part with another length than signed, without its
-//! `Content-MD5`, or with an `x-amz-` header is refused, a spent refresh token ends the sign-in,
-//! and a call without the last access token gets 401.
+//! `Content-MD5`, or with an `x-amz-` header is refused, and a call without the last access token
+//! gets 401. The refresh token spent last is taken once more, for an answer that was lost; any other
+//! spent one ends the sign-in.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -15,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use bsp_cloud::verify::{Md5, expected_etag};
 use serde_json::{Value, json};
 
-use super::rig::{OWN, SOON};
+use super::rig::{OWN, waits_for};
 
 /// The bytes of a part a stalling store takes first.
 const STALLS_AT: u64 = 1000;
@@ -52,6 +53,8 @@ pub struct State {
     ids: u32,
     /// The tokens that hold now, and how many were given out.
     refresh: Option<String>,
+    /// The refresh token spent last, until it is taken once more.
+    spent: Option<String>,
     access: Option<String>,
     given: u32,
     pub revoked: u32,
@@ -65,6 +68,8 @@ pub struct State {
     pub once: Vec<(&'static str, &'static str, u16, Value)>,
     /// The host its signed addresses name in place of its own.
     pub foreign: Option<&'static str>,
+    /// The answers to a refresh it loses from now on: the tokens are spent, the connection closes.
+    pub loses_refreshes: u32,
     /// It keeps the answer to a sign-out until this is false again.
     pub holds_sign_outs: bool,
     /// The store stalls in the middle of every part from this number on.
@@ -194,11 +199,11 @@ impl StandIn {
         self.now().calls.iter().filter(|call| call.contains(part)).count()
     }
 
-    /// Blocks until `wanted` holds; the bound only fails the test.
+    /// Blocks until `wanted` holds; the test's watchdog is the hang guard.
     pub fn until(&self, what: &str, wanted: impl Fn(&State) -> bool) {
-        let wait = self.0.1.wait_timeout_while(self.now(), SOON, |state| !wanted(state));
-        let (state, timeout) = wait.unwrap_or_else(PoisonError::into_inner);
-        assert!(!timeout.timed_out(), "{what}: {:?}", state.calls);
+        waits_for(what);
+        let held = self.0.1.wait_while(self.now(), |state| !wanted(state));
+        drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 
     /// A refresh token of a sign-in that holds.
@@ -242,6 +247,15 @@ impl StandIn {
                 self.until("the sign-out is let go on", |state| !state.holds_sign_outs);
             }
             let reply = self.set(|state| answer(state, &call));
+            let is_lost = call.path == "/connect/token"
+                && self.set(|state| {
+                    let left = state.loses_refreshes.checked_sub(1);
+                    state.loses_refreshes = left.unwrap_or(0);
+                    left.is_some()
+                });
+            if is_lost {
+                return;
+            }
             let mut head = format!("HTTP/1.1 {} X\r\n", reply.status);
             for (name, value) in &reply.headers {
                 head.extend([*name, ": ", value, "\r\n"]);
@@ -339,6 +353,11 @@ fn connect(state: &mut State, call: &Call) -> Reply {
             reply(200, &state.tokens())
         }
         "refresh_token" if state.refresh.as_ref() == Some(&of("refresh_token")) => {
+            state.spent = state.refresh.take();
+            reply(200, &state.tokens())
+        }
+        "refresh_token" if state.spent.as_ref() == Some(&of("refresh_token")) => {
+            state.spent = None;
             reply(200, &state.tokens())
         }
         _ => {

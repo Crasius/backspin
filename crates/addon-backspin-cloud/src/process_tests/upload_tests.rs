@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
-use bsp_addon::message::action::UPLOAD_NOW;
+use bsp_addon::message::action::{STOP_UPLOAD, UPLOAD_NOW};
+use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
 use bsp_cloud::journal::Journal;
@@ -251,6 +252,47 @@ fn net_in_a_game_only_the_users_own_asks_connect() {
     assert_eq!(rig.service.now().objects.len(), 3);
     let _played = first_block(&running, 1, 1);
     running.send(&ToAddon::CloseStream { stream: 1 });
+    running.stop();
+}
+
+/// While a game runs the library is not read again after the upload: the clip the user sent goes
+/// up once, not in every round.
+#[test]
+fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
+    let _watchdog = guard("once");
+    let rig = Rig::signed_in(GB);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    running.recorder_says(in_game());
+    let _video = rig.clip(1, 300_000);
+    let job = running.invoke(UPLOAD_NOW, 1);
+    assert!(running.done(job).is_ok());
+    running.changed(1);
+    running.pass(5);
+    assert_eq!(running.page().status.activity, Activity::Waiting, "nothing starts again");
+    assert_eq!(rig.service.calls("/store/part/"), 3, "video, picture and sidecar, once each");
+    running.stop();
+}
+
+/// The user's stop holds in a game too: the clip does not start again by itself.
+#[test]
+fn net_in_a_game_a_stopped_upload_stays_stopped() {
+    let _watchdog = guard("stopped");
+    let rig = Rig::signed_in(GB);
+    rig.service.set(|state| state.stalls_from = Some(1));
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    running.recorder_says(in_game());
+    let video = rig.clip(1, 300_000);
+    let job = running.invoke(UPLOAD_NOW, 1);
+    assert!(running.done(job).is_ok());
+    rig.service.until("the part is on its way", |state| state.stalled > 0);
+    let job = running.invoke(STOP_UPLOAD, 1);
+    assert!(running.done(job).is_ok());
+    rig.service.until("the upload ends", |state| state.open == 0);
+    running.pass(5);
+    assert_eq!(running.page().status.activity, Activity::Waiting, "it stays stopped");
+    assert!(Rig::copy(&video).is_none());
     running.stop();
 }
 

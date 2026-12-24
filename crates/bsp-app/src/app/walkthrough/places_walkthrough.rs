@@ -219,8 +219,10 @@ fn a_pick_switches_the_place_on_opens_its_page_and_holds_after_a_restart() {
     until_ready(&mut stage, CLOUD);
     stage.settle();
     assert_eq!(stage.page(), Page::Addon(2), "its page");
-    let asked = installed.of(CLOUD).sent();
-    assert!(asked.iter().any(|sent| matches!(sent, ToAddon::OpenView { .. })), "its view");
+    // The message crosses the link's own thread, so it may arrive after the page stands.
+    stage.until_drawn("its view to be asked for", |_| {
+        installed.of(CLOUD).sent().iter().any(|sent| matches!(sent, ToAddon::OpenView { .. }))
+    });
     assert_eq!(saved(&mut stage), [CLOUD]);
 
     let mut stage = installed.start(stage.into_world(), &[CLOUD]);

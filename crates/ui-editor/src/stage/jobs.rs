@@ -377,6 +377,8 @@ fn write_sentence(error: &io::Error) -> String {
         io::ErrorKind::PermissionDenied => {
             "Windows did not let Backspin change the clip's files. Another program may have them open.".to_owned()
         }
+        // Another part of the app needs the clip as it is, and says why.
+        io::ErrorKind::ResourceBusy if error.get_ref().is_some() => error.to_string(),
         _ => "Backspin could not change the clip's files. Check the drive and try again.".to_owned(),
     }
 }

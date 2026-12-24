@@ -12,6 +12,8 @@ use bsp_model::units::ByteSize;
 use super::super::Addons;
 use super::super::link::LinkState;
 use super::super::ui::places::size;
+use super::run::Run;
+use super::step::{Place, Step};
 use crate::app::App;
 use crate::app::link::LinkState as RecorderLink;
 use crate::app::retention::{self, Gate, Recorder};
@@ -23,6 +25,8 @@ pub struct Wait {
     pub fix: Option<Fix>,
     /// A place does not run: a move the user stops does not wait for it.
     pub is_place: bool,
+    /// Something does not work, so the words stand out as a place's do.
+    pub is_trouble: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,13 +37,18 @@ pub enum Fix {
 }
 
 pub fn wait(words: impl Into<String>) -> Wait {
-    Wait { words: words.into(), fix: None, is_place: false }
+    Wait { words: words.into(), fix: None, is_place: false, is_trouble: false }
+}
+
+/// The wait for the library's first read.
+pub fn reading() -> Wait {
+    wait("Reading your clips\u{2026}")
 }
 
 /// Why no step may start now, `None` when one may.
 pub fn waits(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
     if app.library.is_loading() {
-        return Some(wait("Reading your clips\u{2026}"));
+        return Some(reading());
     }
     recorder(app, ctx).or_else(|| places(app))
 }
@@ -76,12 +85,12 @@ fn recorder(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
 
 fn places(app: &App) -> Option<Wait> {
     let run = app.moves.run.as_ref()?;
+    // A clip that is put away needs only the place that lets its video go.
+    if app.moves.is_putting_away() {
+        return place(&app.addons, addon_of(run, app.moves.way.needs?));
+    }
     if let Some(wait) = [&run.from, &run.to].into_iter().find_map(|id| place(&app.addons, id)) {
         return Some(wait);
-    }
-    // A clip that is put away needs nothing of the place it was to go to.
-    if run.stopping {
-        return None;
     }
     let status = app.addons.status(run.to.as_str())?;
     trouble(&name_of(&app.addons, &run.to), &status).map(wait)
@@ -98,7 +107,7 @@ fn place(addons: &Addons, id: &AddonId) -> Option<Wait> {
         None => (format!("{name} is switched off. Switch it on to go on."), false),
     };
     let fix = again.then(|| Fix::StartAgain(id.clone()));
-    Some(Wait { words, fix, is_place: true })
+    Some(Wait { words, fix, is_place: true, is_trouble: true })
 }
 
 /// What keeps the place `name` from taking any clip, in its add-on's words.
@@ -130,4 +139,34 @@ pub fn name_of(addons: &Addons, id: &AddonId) -> String {
     let found = addons.listed().iter().find(|found| found.id() == Some(id.as_str()));
     let named = found.and_then(|found| Some(found.manifest.as_ref().ok()?.name.clone()));
     named.unwrap_or_else(|| id.as_str().to_owned())
+}
+
+/// The place that takes `step`.
+pub const fn place_of(step: Step) -> Place {
+    match step {
+        Step::Fetch(_) | Step::Delete | Step::Remove(Place::X) => Place::X,
+        _ => Place::Y,
+    }
+}
+
+pub fn addon_of(run: &Run, place: Place) -> &AddonId {
+    match place {
+        Place::X => &run.from,
+        Place::Y => &run.to,
+    }
+}
+
+pub fn place_name(app: &App, place: Place) -> String {
+    let addon = app.moves.run.as_ref().map(|run| addon_of(run, place));
+    addon.map(|addon| name_of(&app.addons, addon)).unwrap_or_default()
+}
+
+pub fn status_of(app: &App, place: Place) -> Option<Status> {
+    app.addons.status(addon_of(app.moves.run.as_ref()?, place).as_str())
+}
+
+pub fn is_ready(app: &App, place: Place) -> bool {
+    let addon = app.moves.run.as_ref().map(|run| addon_of(run, place));
+    let link = addon.and_then(|addon| app.addons.link(addon.as_str()));
+    link.is_some_and(|link| link.state() == LinkState::Ready)
 }

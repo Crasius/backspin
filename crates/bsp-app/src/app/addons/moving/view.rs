@@ -2,7 +2,8 @@
 //! page shows) and what the user asks of it ([`run`]).
 //!
 //! - **The plan** counts the clips a move would take ([`Facts::moves`]) and the room they need: the
-//!   clips the second place does not hold yet. A place that says its space must have that room; one
+//!   clips the second place is not recorded to hold. The recorded ones are named: the move only
+//!   checks them there. With the delete, a first place that says it may not delete takes no move. A place that says its space must have that room; one
 //!   that does not is named, because then only its own refusal tells. Nothing is counted before
 //!   the library read the clips.
 //! - **A move** says one thing at a time: why it holds or waits, else what it does with the clip on
@@ -17,10 +18,10 @@ use ui_settings::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving, PlaceTone, Sta
 
 use super::super::link::LinkState;
 use super::super::ui::places::{places, size};
-use super::gate::{Fix, free_in, name_of};
-use super::run::Run;
+use super::gate::{Fix, free_in, name_of, place_name};
+use super::holds;
+use super::run::{Run, UNREAD};
 use super::step::{Facts, Place, Step};
-use super::{holds, place_name};
 use crate::app::App;
 
 /// Failed clips the card names (our own); it counts the others.
@@ -38,6 +39,8 @@ pub struct Choice {
 struct Load {
     clips: Vec<ClipId>,
     bytes: u64,
+    /// The clips recorded in the second place already.
+    recorded: usize,
     /// The bytes that are not in the second place yet.
     new_bytes: u64,
 }
@@ -75,23 +78,25 @@ fn picked(app: &App, places: &[(AddonId, String)]) -> Option<(usize, usize)> {
     Some((from, to))
 }
 
-fn load(app: &App, (from, to): (&AddonId, &AddonId), delete: bool) -> Load {
+fn load(app: &App, (from, to): (&AddonId, &AddonId)) -> Load {
     let mut clips = Vec::new();
-    let (mut bytes, mut new_bytes) = (0_u64, 0_u64);
+    let (mut recorded, mut bytes, mut new_bytes) = (0, 0_u64, 0_u64);
     for entry in app.library.entries() {
         let is_here = app.library.is_here(entry.id);
         let facts = Facts::of(entry, is_here, (from.as_str(), to.as_str()));
-        if !facts.moves(delete) {
+        if !facts.moves() {
             continue;
         }
         clips.push((entry.sidecar.created, entry.id));
         bytes = bytes.saturating_add(entry.size.as_bytes());
-        if !facts.is_in_y() {
+        if facts.is_in_y() {
+            recorded += 1;
+        } else {
             new_bytes = new_bytes.saturating_add(entry.size.as_bytes());
         }
     }
     clips.sort_unstable();
-    Load { clips: clips.into_iter().map(|(_, id)| id).collect(), bytes, new_bytes }
+    Load { clips: clips.into_iter().map(|(_, id)| id).collect(), recorded, bytes, new_bytes }
 }
 
 fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -> MovePlan {
@@ -113,34 +118,16 @@ fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -
     else {
         return plan;
     };
-    let load = load(app, (x, y), delete);
+    let load = load(app, (x, y));
     if load.clips.is_empty() {
         plan.amount = format!("No clips to move from {x_name}");
         return plan;
     }
-    let is_ready = |id: &AddonId| {
-        app.addons.link(id.as_str()).map(|link| link.state()) == Some(LinkState::Ready)
-    };
-    let free = app.addons.status(y.as_str()).as_ref().and_then(free_in);
     let amount = format!("{}, {}", clips(load.clips.len()), size(load.bytes));
-    let (can_start, warning) = match free {
-        _ if !is_ready(x) => (false, Some(format!("{x_name} isn't running."))),
-        _ if !is_ready(y) => (false, Some(format!("{y_name} isn't running."))),
-        Some(free) if free < load.new_bytes => {
-            let (free, needs) = (size(free), size(load.new_bytes));
-            (
-                false,
-                Some(format!(
-                    "Too little space: {y_name} has {free} free, and this needs {needs}."
-                )),
-            )
-        }
-        None if load.new_bytes > 0 => {
-            let needs = size(load.new_bytes);
-            (true, Some(format!("{y_name} doesn't say how much space it has. This needs {needs}.")))
-        }
-        _ => (true, None),
-    };
+    let trouble = trouble(app, (x, x_name), (y, y_name), &load);
+    let can_start = trouble.is_none();
+    let unread = app.moves.is_unread.then(|| UNREAD.to_owned());
+    let warning = trouble.or(unread).or_else(|| note(app, (y, y_name), &load));
     let question = vec![
         format!("Move {} to {y_name}?", clips(load.clips.len())),
         format!(
@@ -148,6 +135,51 @@ fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -
         ),
     ];
     MovePlan { amount, can_start, warning, question, ..plan }
+}
+
+/// Why the move of `load` from the place `x` to the place `y` cannot start.
+fn trouble(
+    app: &App,
+    (x, x_name): (&AddonId, &str),
+    (y, y_name): (&AddonId, &str),
+    load: &Load,
+) -> Option<String> {
+    let is_ready = |id: &AddonId| {
+        app.addons.link(id.as_str()).map(|link| link.state()) == Some(LinkState::Ready)
+    };
+    if let Some((_, name)) = [(x, x_name), (y, y_name)].into_iter().find(|(id, _)| !is_ready(id)) {
+        return Some(format!("{name} isn't running."));
+    }
+    let may_delete = app.addons.status(x.as_str()).and_then(|status| status.can_delete);
+    if app.moves.choice.delete && may_delete == Some(false) {
+        return Some(format!(
+            "Backspin may not delete in {x_name}, so its copies can't go. Keep them, or give it \
+             the right to delete."
+        ));
+    }
+    let free = app.addons.status(y.as_str()).as_ref().and_then(free_in)?;
+    (free < load.new_bytes).then(|| {
+        let (free, needs) = (size(free), size(load.new_bytes));
+        format!("Too little space: {y_name} has {free} free, and this needs {needs}.")
+    })
+}
+
+/// What the user should know of the move of `load` to the place `y` before it starts.
+fn note(app: &App, (y, y_name): (&AddonId, &str), load: &Load) -> Option<String> {
+    let recorded = (load.recorded > 0).then(|| {
+        let are = if load.recorded == 1 { "is" } else { "are" };
+        format!(
+            "{} {are} in {y_name} already. Backspin checks that and copies only what is missing.",
+            clips(load.recorded)
+        )
+    });
+    let is_unsaid = app.addons.status(y.as_str()).as_ref().and_then(free_in).is_none();
+    let space = (is_unsaid && load.new_bytes > 0).then(|| {
+        let needs = size(load.new_bytes);
+        format!("{y_name} doesn't say how much space it has. This needs {needs}.")
+    });
+    let notes: Vec<String> = [recorded, space].into_iter().flatten().collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 fn shown(app: &App, run: &Run) -> MoveRun {
@@ -170,6 +202,7 @@ fn shown(app: &App, run: &Run) -> MoveRun {
         };
         lines.push(MoveLine { words, tone: PlaceTone::Quiet, fix });
     }
+    lines.extend(left_here(app, run));
     for failed in run.failed.iter().rev().take(FAILED_SHOWN) {
         let words = format!("\u{201c}{}\u{201d}: {}", failed.title, failed.reason);
         lines.push(MoveLine { words, tone: PlaceTone::Warning, fix: None });
@@ -186,6 +219,24 @@ fn shown(app: &App, run: &Run) -> MoveRun {
         amount: format!("{} of {}", size(run.done_bytes), size(run.bytes)),
         lines,
     }
+}
+
+/// The videos a move that ended fetched and could not take off this PC again: "Close" forgets that
+/// they were the move's, so the card names them before.
+fn left_here(app: &App, run: &Run) -> Option<MoveLine> {
+    let here = run.fetched.iter().filter(|clip| run.ended && app.library.is_here(**clip));
+    let names: Vec<String> = here
+        .filter_map(|clip| app.library.entry(*clip))
+        .map(|entry| format!("\u{201c}{}\u{201d}", title(&entry.sidecar)))
+        .collect();
+    let (shown, more) = names.split_at(names.len().min(FAILED_SHOWN));
+    let more = (!more.is_empty()).then(|| format!(" and {} more", number(more.len())));
+    let words = format!(
+        "Fetched for the move and still on this PC: {}{}.",
+        shown.join(", "),
+        more.unwrap_or_default()
+    );
+    (!names.is_empty()).then_some(MoveLine { words, tone: PlaceTone::Warning, fix: None })
 }
 
 fn has_more(run: &Run) -> bool {
@@ -245,7 +296,7 @@ fn state(app: &App, run: &Run) -> MoveLine {
             None if run.stopping => None,
             None => Some(stop()),
         };
-        let tone = if wait.fix.is_some() || wait.is_place { warning } else { quiet };
+        let tone = if wait.fix.is_some() || wait.is_trouble { warning } else { quiet };
         let words =
             if run.stopping { format!("Stopping. {}", wait.words) } else { wait.words.clone() };
         return line(words, tone, fix);
@@ -358,8 +409,9 @@ fn start(app: &mut App) {
         return;
     }
     let Some((from, to)) = picked_ids(app) else { return };
-    let load = load(app, (&from, &to), plan.is_delete);
+    let load = load(app, (&from, &to));
     app.moves.in_a_row = 0;
+    app.moves.is_unread = false;
     app.moves.unsaved = true;
     app.moves.run = Some(Run {
         from,

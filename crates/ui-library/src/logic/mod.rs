@@ -91,6 +91,8 @@ pub enum Failure {
     BadTitle,
     /// The delete left the clip in place, for this reason.
     Kept(KeptReason),
+    /// Another part of the app needs the clip as it is; its own sentence why.
+    Busy(String),
     /// The write's worker stopped before it reported.
     Lost,
     Other(String),
@@ -103,6 +105,9 @@ impl Failure {
             io::ErrorKind::NotFound => Self::Gone,
             io::ErrorKind::PermissionDenied => Self::Denied,
             io::ErrorKind::InvalidInput => Self::BadTitle,
+            io::ErrorKind::ResourceBusy if error.get_ref().is_some() => {
+                Self::Busy(error.to_string())
+            }
             _ => Self::Other(error.to_string()),
         }
     }
@@ -120,6 +125,7 @@ impl Failure {
             Self::Kept(KeptReason::Failed(_)) => {
                 "Windows kept its files; another program may have them open.".to_owned()
             }
+            Self::Busy(why) => why.clone(),
             Self::Lost => "The write stopped unexpectedly.".to_owned(),
             Self::Other(detail) => format!("Windows reported: {detail}."),
         }
@@ -688,6 +694,8 @@ pub(crate) mod tests {
         }
         let other = Failure::of(&io::Error::other("disk full"));
         assert_eq!(other.reason(), "Windows reported: disk full.");
+        let busy = Failure::of(&io::Error::new(io::ErrorKind::ResourceBusy, "It is moved."));
+        assert_eq!((busy.reason().as_str(), busy.can_retry()), ("It is moved.", false));
         assert!(other.can_retry() && !Failure::BadTitle.can_retry());
         let unbacked = Failure::Kept(KeptReason::NoStandingCopy);
         assert!(!unbacked.can_retry(), "no copy comes by waiting");

@@ -1,22 +1,25 @@
 //! Moving clips from one storage place to another on Settings, Storage, against add-ons in memory
 //! that change the clips' real files as the shipped ones do ([`Yard`]): S3 to Backspin Cloud with
 //! the delete, Backspin Cloud to the NAS without; the app gone after each step and before each
-//! step's effect, then started again; a delete only once the second place showed its copy; a full
-//! place, a clip that fails, places that fail, Stop, a game, a place that ends. After every change
-//! an add-on makes, the clip has its video or a checked copy ([`Yard::act`]). With `BSP_SHOTS` set,
-//! the card in its states.
+//! step's effect, then started again; a full place, a clip that fails, places that fail, Stop, a
+//! game, a place that ends. What the clips' files say and what the places hold are two things
+//! ([`Yard::there`]), as with the shipped add-ons: `faults` has the moves where they differ, and
+//! those that something disturbs. After every change an add-on makes, the clip has its video or an
+//! object in a place ([`Yard::act`]). With `BSP_SHOTS` set, the card in its states.
 
-use std::collections::BTreeMap;
+mod faults;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::action::{
-    DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
+    CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
 use bsp_addon::message::slot::{Phase, Tone};
 use bsp_addon::message::status::{Activity, Space, Status};
-use bsp_addon::message::{ClipSlot, FromAddon, Outcome, ToAddon, Track};
+use bsp_addon::message::{ClipSlot, FromAddon, Outcome, ToAddon};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
@@ -31,7 +34,7 @@ use ui_theme::test_support::shots;
 
 use super::recorder::buffering;
 use super::{Clip, Stage, World};
-use crate::app::addons::fake::{FakeDial, Serve, pipe_name, serve_track};
+use crate::app::addons::fake::FakeDial;
 use crate::app::addons::link::{Addon, Deliver, Dial, LinkState, Wire};
 use crate::app::nav::{Page, Section};
 use crate::app::parts::AddonParts;
@@ -69,13 +72,13 @@ struct Mood {
     hangs: Option<String>,
     /// The app is gone at this action: its effect came (`true`) or not, its answer never does.
     cut: Option<(usize, bool)>,
-    /// The places do not serve their copies.
-    serves_nothing: bool,
 }
 
 /// The add-ons, the clips they hold and what was asked of them.
 struct Yard {
     clips: Mutex<BTreeMap<String, (u128, ClipEntry)>>,
+    /// The objects in the places, by place and clip, whatever the clips' files say of them.
+    there: Mutex<BTreeSet<(String, u128)>>,
     log: Mutex<Vec<String>>,
     mood: Mutex<Mood>,
     held: Mutex<Option<(u64, String)>>,
@@ -85,6 +88,7 @@ impl Yard {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             clips: Mutex::default(),
+            there: Mutex::default(),
             log: Mutex::default(),
             mood: Mutex::default(),
             held: Mutex::default(),
@@ -94,7 +98,8 @@ impl Yard {
     /// Clip `n` with a checked copy at `place`, its video on this PC only when it `is_here`.
     fn clip(&self, world: &World, n: u128, place: &str, is_here: bool) {
         let entry = Clip::new(n).write(&world.scratch.paths());
-        record(&entry, place);
+        record(&entry, place, true);
+        self.there.lock().unwrap().insert((place.to_owned(), n));
         if !is_here {
             std::fs::remove_file(&entry.video_path).unwrap();
         }
@@ -119,37 +124,55 @@ impl Yard {
         (entry.video_path.exists(), copies.map(|copy| copy.addon.as_str().to_owned()).collect())
     }
 
+    /// Whether `place` holds an object of clip `n`.
+    fn has(&self, place: &str, n: u128) -> bool {
+        self.there.lock().unwrap().contains(&(place.to_owned(), n))
+    }
+
     /// What was asked since the last call.
     fn asked(&self) -> Vec<String> {
         std::mem::take(&mut *self.log.lock().unwrap())
     }
 
-    /// The effect of `action` at `place` on the disk, as the shipped add-ons have it.
-    fn act(&self, place: &str, action: &str, clip: &str) {
+    /// The effect of `action` at `place` on the disk and there, as the shipped add-ons have it, and
+    /// what it did.
+    fn act(&self, place: &str, action: &str, clip: &str) -> Outcome {
         let (n, entry) = self.clips.lock().unwrap().get(clip).unwrap().clone();
         let addon = AddonId::new(place).unwrap();
+        let object = (place.to_owned(), n);
+        let mut outcome = Outcome::Changed;
         match action {
+            CHECK_COPY if self.has(place, n) => outcome = Outcome::Nothing,
+            CHECK_COPY => {
+                record(&entry, place, false);
+                outcome = Outcome::NotThere;
+            }
             FETCH_VIDEO => {
-                assert!(self.state(n).1.contains(&place.to_owned()), "a fetch without a copy");
+                assert!(self.has(place, n), "a fetch without a copy");
                 std::fs::write(&entry.video_path, super::clips::VIDEO).unwrap();
                 let file = std::fs::File::options().write(true).open(&entry.video_path).unwrap();
                 let since = u64::try_from(entry.modified.as_unix_millis()).unwrap();
                 let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since);
                 file.set_modified(at).unwrap();
             }
-            UPLOAD_NOW => record(&read_entry(&entry.video_path).unwrap(), place),
+            UPLOAD_NOW => {
+                self.there.lock().unwrap().insert(object);
+                record(&read_entry(&entry.video_path).unwrap(), place, true);
+            }
             DELETE_REMOTE => {
+                self.there.lock().unwrap().remove(&object);
                 let gone = CopyPatch::Remove { addon, target: "main".to_owned() };
                 patch_copy(&entry.sidecar_path, entry.id, &gone).unwrap();
             }
             REMOVE_FROM_PC => {
-                assert!(self.state(n).1.contains(&place.to_owned()), "a removal without a copy");
+                assert!(self.has(place, n), "a removal without a copy");
                 std::fs::remove_file(&entry.video_path).unwrap();
             }
             other => panic!("the move asked for {other}"),
         }
-        let (is_here, copies) = self.state(n);
-        assert!(is_here || !copies.is_empty(), "clip {n} is lost after {place} {action}");
+        let is_there = self.there.lock().unwrap().iter().any(|(_, held)| *held == n);
+        assert!(self.state(n).0 || is_there, "clip {n} is lost after {place} {action}");
+        outcome
     }
 
     fn answer(&self, place: &'static str, message: &ToAddon) -> Vec<FromAddon> {
@@ -165,7 +188,6 @@ impl Yard {
                 let held = self.held.lock().unwrap().take_if(|(held, _)| held == job);
                 held.map(|_| failed(*job, "The download was stopped.")).into_iter().collect()
             }
-            ToAddon::OpenStream { stream, .. } => self.stream(place, *stream),
             _ => Vec::new(),
         }
     }
@@ -216,25 +238,9 @@ impl Yard {
             let changed = FromAddon::ClipChanged { clip: clip.to_owned() };
             return vec![done(job, Outcome::Nothing), queued, changed, slots(Phase::Done, "Up")];
         }
-        self.act(place, action, clip);
+        let outcome = self.act(place, action, clip);
         let changed = FromAddon::ClipChanged { clip: clip.to_owned() };
-        vec![done(job, Outcome::Changed), changed]
-    }
-
-    /// A stream of the place's copy, which gives its bytes.
-    fn stream(&self, place: &str, stream: u32) -> Vec<FromAddon> {
-        self.log.lock().unwrap().push(format!("{place} stream"));
-        if self.mood().serves_nothing {
-            let sentence = "The copy is not there.".to_owned();
-            return vec![FromAddon::StreamFailed { stream, sentence, retry: false }];
-        }
-        let pipes = vec![pipe_name("moving-a"), pipe_name("moving-b")];
-        for pipe in &pipes {
-            serve_track(pipe, super::clips::VIDEO.into(), Serve::Blocks);
-        }
-        let len = super::clips::VIDEO.len() as u64;
-        let track = Track { len, identity: "etag".to_owned(), pipes, layout_pipe: None };
-        vec![FromAddon::Opened { stream, tracks: vec![track] }]
+        vec![done(job, outcome), changed]
     }
 }
 
@@ -246,8 +252,9 @@ fn failed(job: u64, why: &str) -> FromAddon {
     FromAddon::Failed { job, sentence: why.to_owned() }
 }
 
-/// Records a checked copy of the video of `entry` at `place`.
-fn record(entry: &ClipEntry, place: &str) {
+/// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
+/// video or not.
+fn record(entry: &ClipEntry, place: &str, stands: bool) {
     let copy = ClipCopy {
         addon: AddonId::new(place).unwrap(),
         label: place.to_owned(),
@@ -255,7 +262,7 @@ fn record(entry: &ClipEntry, place: &str) {
         size: entry.size,
         file_modified: entry.modified,
         recorded: entry.modified,
-        stands_for_video: true,
+        stands_for_video: stands,
         plays: true,
         detail: serde_json::Value::Null,
     };
@@ -348,9 +355,10 @@ fn moved_from(yard: &Yard, n: u128) -> Vec<String> {
     entry.sidecar.moved_from.iter().map(|id| id.as_str().to_owned()).collect()
 }
 
-const DELETING: [&str; 4] = [
+const DELETING: [&str; 5] = [
     "cloud-s3 fetch_video 1",
     "backspin-cloud upload_now 1",
+    "backspin-cloud check_copy 1",
     "cloud-s3 delete_remote 1",
     "backspin-cloud remove_from_pc 1",
 ];
@@ -383,9 +391,11 @@ fn clips_go_from_s3_to_backspin_cloud_and_leave_s3_once_they_are_checked() {
     let first = [
         at(S3, FETCH_VIDEO, 2),
         at(CLOUD, UPLOAD_NOW, 2),
+        at(CLOUD, CHECK_COPY, 2),
         at(S3, DELETE_REMOTE, 2),
         at(CLOUD, REMOVE_FROM_PC, 2),
         at(CLOUD, UPLOAD_NOW, 1),
+        at(CLOUD, CHECK_COPY, 1),
         at(S3, DELETE_REMOTE, 1),
     ];
     assert_eq!(yard.asked(), first);
@@ -416,7 +426,8 @@ fn clips_go_from_backspin_cloud_to_the_nas_and_both_keep_them() {
 }
 
 /// The app goes at each step, its effect on the disk or not, and starts again: the move goes on by
-/// itself, does no step twice whose effect came, and ends as one that was never cut off.
+/// itself, does no step twice whose effect came but the check, whose answer went with the app, and
+/// ends as one that was never cut off.
 #[test]
 fn a_move_goes_on_after_the_app_was_gone_at_any_step() {
     for cut in 1..=DELETING.len() {
@@ -435,42 +446,14 @@ fn a_move_goes_on_after_the_app_was_gone_at_any_step() {
             let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
             until_says(&mut stage, "Every clip is moved.");
             stage.settle();
-            let rest = if has_effect { cut } else { cut - 1 };
+            let next = if has_effect { cut } else { cut - 1 };
+            let is_delete = DELETING.get(next).is_some_and(|step| step.contains(DELETE_REMOTE));
+            let rest = if is_delete { next - 1 } else { next };
             assert_eq!(yard.asked(), DELETING[rest..], "{name}");
             assert_eq!(yard.state(1), (false, vec![CLOUD.to_owned()]), "{name}");
             assert!(has(&stage, "1 of 1 clip moved"), "{name}");
         }
     }
-}
-
-/// A clip both places hold, its video on neither: the first copy goes only when the second place
-/// serves its own.
-#[test]
-fn a_copy_is_deleted_only_after_the_other_place_showed_its_own() {
-    let (world, yard) = (world("moving-proof", &[S3, CLOUD]), Yard::new());
-    yard.clip(&world, 1, S3, false);
-    record(&yard.entry(1), CLOUD);
-    yard.mood().serves_nothing = true;
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    assert!(has(&stage, "No clips to move from"), "kept, there is nothing to do");
-    // Both hold the clip; the card's own pick is a tie, so the user says where from.
-    let from = stage.harness.get_by_role_and_label(Role::ComboBox, "From");
-    from.click();
-    stage.settle();
-    stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, S3_NAME).click();
-    stage.settle();
-    start_and_delete(&mut stage);
-    until_says(&mut stage, "Backspin Cloud could not show its copy, so nothing was deleted.");
-    stage.settle();
-    assert_eq!(yard.asked(), ["backspin-cloud stream"]);
-    assert_eq!(yard.state(1).1.len(), 2, "both copies are there");
-
-    yard.mood().serves_nothing = false;
-    press(&mut stage, "Try again: move clips");
-    until_says(&mut stage, "Every clip is moved.");
-    stage.settle();
-    assert_eq!(yard.asked(), ["backspin-cloud stream", "cloud-s3 delete_remote 1"]);
-    assert_eq!(yard.state(1), (false, vec![CLOUD.to_owned()]));
 }
 
 #[test]
@@ -698,6 +681,15 @@ fn the_moving_shots() {
     shoot(&mut stage, "move-plan");
     delete_copies(&mut stage);
     shoot(&mut stage, "move-plan-delete");
+    let mut no_right = Status { activity: Activity::Waiting, ..Status::default() };
+    no_right.can_delete = Some(false);
+    dials.of(S3).push(FromAddon::Status(no_right.clone()));
+    shoot(&mut stage, "move-no-right");
+    no_right.can_delete = Some(true);
+    dials.of(S3).push(FromAddon::Status(no_right));
+    record(&yard.entry(1), CLOUD, true);
+    stage.harness.state_mut().library.put(read_listed(&yard.entry(1).video_path).unwrap());
+    shoot(&mut stage, "move-recorded");
     dials.of(CLOUD).push(FromAddon::Status(space(250 * GB)));
     shoot(&mut stage, "move-too-full");
     dials.of(CLOUD).push(FromAddon::Status(space(0)));
@@ -720,8 +712,17 @@ fn the_moving_shots() {
     until_says(&mut stage, "Backspin Cloud stopped.");
     let again = "Start again Backspin Cloud";
     stage.harness.query_all_by_role_and_label(Role::Button, again).last().unwrap().click();
-    until_says(&mut stage, "1 clip was not moved.");
-    shoot(&mut stage, "move-ended");
+    yard.mood().fails.insert(at(CLOUD, CHECK_COPY, 1), "You are offline.");
+    until_says(&mut stage, "did not say whether it has the clip");
+    shoot(&mut stage, "move-unanswered");
+    yard.mood().fails.remove(&at(CLOUD, CHECK_COPY, 1));
+    yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
+    until_says(&mut stage, "Copying");
+    dials.of(S3).kill();
+    press(&mut stage, STOP);
+    until_says(&mut stage, "Fetched for the move");
+    shoot(&mut stage, "move-left");
+    stage.harness.query_all_by_role_and_label(Role::Button, "Try again: move clips").last();
 }
 
 #[test]

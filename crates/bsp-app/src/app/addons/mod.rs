@@ -64,12 +64,11 @@ use std::sync::mpsc;
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
-use bsp_model::addon::{AddonId, AddonSettings};
+use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipCopy;
 use bsp_model::time::Clock;
 use bsp_store::addons::{Discovered, UsableAddons};
 use bsp_store::library::ClipEntry;
-use ui_player::ClipSource;
 
 use self::link::{Addon, Dial, Link, LinkState, Note};
 use self::stream::open::{self, Prepared};
@@ -232,6 +231,17 @@ impl Addons {
             // A gone add-on ends the job by itself (`link`, a link that ends).
             let _gone = link.send(&ToAddon::Cancel { job });
         }
+    }
+
+    /// Whether the end of job `job` of add-on `id` is still to come or to be read: a job whose
+    /// add-on was switched off since ends without a word, its link gone with it.
+    pub fn knows_job(&self, id: &str, job: u64) -> bool {
+        self.link(id).is_some_and(|link| {
+            let board = link.board();
+            let is_it =
+                |note: &Note| matches!(note, Note::Finished { job: ended, .. } if *ended == job);
+            board.jobs.iter().any(|running| running.number == job) || board.notes.iter().any(is_it)
+        })
     }
 
     /// The app's job that runs on `clip` now: its add-on's id, its number and its action.
@@ -527,31 +537,6 @@ impl Streamer {
     /// near what the preview reads, never the clip whole.
     pub fn open_near(&self, entry: &ClipEntry) -> Result<Prepared, String> {
         self.open_as(entry, true)
-    }
-
-    /// Whether `addon` serves its copy of `entry` now: a stream of that copy alone gives its first
-    /// byte. It blocks as [`Self::open`] does.
-    pub fn shows(&self, entry: &ClipEntry, addon: &AddonId) -> Result<(), String> {
-        let mut only = entry.clone();
-        only.sidecar.copies.retain(|copy| copy.addon == *addon);
-        let Prepared { clip, stream, again } = self.open_near(&only)?;
-        drop(again);
-        let mut byte = [0_u8];
-        let read = match &clip {
-            ClipSource::Bytes { source, .. } => source.read_at(0, &mut byte),
-            ClipSource::TwoFiles(files) => files[0].source.read_at(0, &mut byte),
-            ClipSource::File(_) => Ok(0),
-        };
-        let why = stream.why_lost();
-        drop(clip);
-        stream.close();
-        match read {
-            Ok(1..) => Ok(()),
-            Ok(0) => Err("The copy is empty.".to_owned()),
-            Err(error) => {
-                Err(why.unwrap_or_else(|| format!("The copy could not be read: {error}.")))
-            }
-        }
     }
 
     fn open_as(&self, entry: &ClipEntry, near: bool) -> Result<Prepared, String> {

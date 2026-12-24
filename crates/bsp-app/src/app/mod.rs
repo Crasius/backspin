@@ -162,18 +162,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn start(cc: &eframe::CreationContext<'_>, parts: Parts) -> Self {
+    pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
         let ctx = &cc.egui_ctx;
+        let moves = addons::moving::Moves::new(&mut parts);
         let Parts {
-            paths,
-            settings,
-            ui_state,
-            clock,
-            utc_offset_minutes,
-            pictures,
-            writes,
-            recorder,
-            ..
+            paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
         let look = (settings.settings.general.theme, parts.reduced_motion);
         let (is_caption, placed) = dress_window(cc, look, ui_state.value.window);
@@ -183,7 +176,7 @@ impl App {
             clock: Arc::clone(&clock),
             utc_offset_minutes,
             pictures,
-            writes,
+            writes: parts.writes,
             collections: parts.collections,
         };
         let labels = settings.settings.auto_clips.verdict_labels;
@@ -214,7 +207,7 @@ impl App {
             addons: addons_host(ctx, parts.addons, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
-            moves: addons::moving::Moves::new(paths.clip_move_file(), parts.free_space),
+            moves,
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
             exports: exports::Exports::new(ctx, &clock, paths.local_dir()),

@@ -30,7 +30,7 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
 use bsp_addon::message::Outcome;
-use bsp_addon::message::action::{Does, UPLOAD_NOW};
+use bsp_addon::message::action::{DELETE_REMOTE, Does, UPLOAD_NOW};
 use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
@@ -187,6 +187,9 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     if ask.action == super::addons::ui::STOP {
         app.addons_kept.stopped.extend(app.addons.stop_job(&clip));
         return;
+    }
+    if ask.action == DELETE_REMOTE && moving::holds(app, ask.clip) {
+        return app.toasts.info(now, moving::writes::MOVING);
     }
     let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);

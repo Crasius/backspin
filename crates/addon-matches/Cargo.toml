@@ -23,6 +23,8 @@ bsp-addon-kit.workspace = true
 bsp-events.workspace = true
 bsp-integration.workspace = true
 bsp-ipc.workspace = true
+# Joins the parts of a highlights video.
+bsp-media.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 # The port and Riot's root certificate.
@@ -30,3 +32,6 @@ game-league.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+bsp-media = { workspace = true, features = ["test-support"] }

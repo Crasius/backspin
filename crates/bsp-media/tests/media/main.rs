@@ -18,6 +18,8 @@ mod ffprobe;
 #[cfg(test)]
 mod fragmented;
 #[cfg(test)]
+mod join;
+#[cfg(test)]
 mod nal;
 #[cfg(test)]
 mod trim;

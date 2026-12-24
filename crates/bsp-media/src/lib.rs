@@ -16,6 +16,7 @@
 //!   demand; truncated and garbage input ends in typed errors ([`MediaError`]).
 //! - [`trim`](mod@trim): from the keyframe before the in point, with an edit list that starts presentation
 //!   exactly at the in frame and ends after the out frame; audio cut to match.
+//! - [`join`](mod@join): parts of several clips one after another, without re-encoding.
 //! - [`decode`]: AAC through symphonia, and [`Frame`], the picture a GPU decoder hands over.
 //! - [`thumbnail`](mod@thumbnail): which frames a still and a film strip show and their
 //!   conversion to RGBA, on the caller's decoder ([`StillDecoder`]); [`probe()`] for library
@@ -27,6 +28,7 @@ pub mod codec;
 pub mod decode;
 mod edit;
 mod error;
+pub mod join;
 pub mod probe;
 pub mod read;
 #[cfg(any(test, feature = "test-support"))]
@@ -48,6 +50,7 @@ pub use codec::{PictureInfo, VideoConfig};
 pub use decode::{AudioDecoder, Frame, Plane, PlaneRef};
 pub use edit::Edit;
 pub use error::{MediaError, Result};
+pub use join::{JoinReport, Part, Placed, join};
 pub use probe::{ClipProbe, probe};
 pub use read::{ByteSource, FileSource, Layout, Mp4File, SampleInfo, SourceIdentity, Track};
 pub use thumbnail::{

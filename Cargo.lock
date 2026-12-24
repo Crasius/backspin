@@ -178,6 +178,7 @@ dependencies = [
  "bsp-events",
  "bsp-integration",
  "bsp-ipc",
+ "bsp-media",
  "bsp-model",
  "bsp-store",
  "game-league",

@@ -12,7 +12,7 @@ use bsp_addon::manifest::{
 use bsp_addon_kit::copies::Words;
 use bsp_model::addon::AddonId;
 
-use crate::hosts::{SERVICE, STORE};
+use crate::hosts::{SERVICE, STORES};
 
 /// The add-on's id.
 pub const BACKSPIN_CLOUD: &str = "backspin-cloud";
@@ -65,7 +65,8 @@ pub fn manifest() -> Manifest {
         icon: WORDS.icon.to_owned(),
         place: PagePlace::Settings,
     };
-    let hosts = vec![SERVICE.to_owned(), STORE.to_owned(), format!("*.{STORE}")];
+    let stores = STORES.iter().flat_map(|store| [(*store).to_owned(), format!("*.{store}")]);
+    let hosts = std::iter::once(SERVICE.to_owned()).chain(stores).collect();
     Manifest {
         id: BACKSPIN_CLOUD.to_owned(),
         name: LABEL.to_owned(),

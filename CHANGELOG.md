@@ -2,6 +2,11 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.7.2
+
+- Backspin Cloud can now keep clips at more than one storage provider in the EU. If you use Backspin Cloud, install this version: a later change of the provider then needs nothing from you.
+- Your chosen graphics card stays chosen after a Windows restart.
+
 ## v0.7.1
 
 - **Move clips from one storage place to another**, in any direction: your own S3 storage, your NAS or Backspin Cloud. You find it in Settings, Storage once two places are on. The first copies stay unless you choose to delete them, and then each one goes only after the new place confirmed its own copy. The move runs while Backspin is open and no game runs.

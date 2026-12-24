@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use bsp_gpu::GpuDevice;
+use bsp_gpu::{AdapterChoice, GpuDevice};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::control::EncodeSupport;
 use bsp_model::settings::{RecordingSettings, Settings};
@@ -144,7 +144,7 @@ fn resume_device(
     let wanted = super::wanted(start, recording);
     match capture::kept_device(&mut live.capture, &wanted, lost) {
         Some(device) => Ok(device),
-        None => open_device(Some(live.luid)).map(Arc::new),
+        None => open_device(AdapterChoice::Luid(live.luid)).map(Arc::new),
     }
 }
 

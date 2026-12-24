@@ -2,7 +2,8 @@
 //! high-performance preference, never as "adapter 0" (a CPU's integrated GPU and virtual display
 //! adapters can enumerate first). The one adapter rule
 //! ([`AdapterChoice::of_setting`]): the settings' GPU, else the high-performance adapter,
-//! for the recorder, the settings' GPU row, the decoders and the export alike.
+//! for the recorder, the settings' GPU row, the decoders and the export alike. A chosen GPU that
+//! is not there gives way to the high-performance adapter in [`Adapter::find`], the same for all.
 //!
 //! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or `11_0`
 //! (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread while
@@ -16,6 +17,7 @@
 //! frame.
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
+use bsp_model::settings::GpuChoice;
 use bsp_model::units::ByteSize;
 use windows::Win32::Foundation::{HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{
@@ -55,25 +57,24 @@ use crate::error::{CallContext, GpuError, created};
 pub const GPU_CLASS: GpuClass = GpuClass::BelowNormal;
 
 /// Which adapter the device lives on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdapterChoice {
-    /// The adapter with this LUID (the settings' `gpu_luid`).
+    /// The adapter with this LUID and no other, one this run of Windows named.
     Luid(u64),
+    /// The settings' GPU; the high-performance adapter while it is not there.
+    Chosen(GpuChoice),
     /// DXGI's high-performance preference (the discrete GPU on a hybrid machine).
     HighPerformance,
 }
 
 impl AdapterChoice {
-    /// The adapter every part of the app uses (module doc): the settings' `gpu_luid`
+    /// The adapter every part of the app uses (module doc): the settings' `general.gpu`
     /// when one is chosen, else the high-performance adapter, which Windows runs games on by
     /// default. Not the adapter of the game's monitor: on a laptop without a MUX that is the iGPU
     /// driving the panel while the game renders on the discrete GPU, and the settings, the
     /// decoders and the export do not know the game's monitor.
-    pub const fn of_setting(gpu_luid: Option<u64>) -> Self {
-        match gpu_luid {
-            Some(luid) => Self::Luid(luid),
-            None => Self::HighPerformance,
-        }
+    pub fn of_setting(gpu: Option<&GpuChoice>) -> Self {
+        gpu.map_or(Self::HighPerformance, |gpu| Self::Chosen(gpu.clone()))
     }
 }
 
@@ -118,6 +119,7 @@ impl Adapter {
             unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
         let dxgi = match choice {
             AdapterChoice::Luid(luid) => adapter_by_luid(&factory, luid)?,
+            AdapterChoice::Chosen(gpu) => chosen_adapter(&factory, &gpu)?,
             AdapterChoice::HighPerformance => high_performance_adapter(&factory)?,
         };
         let (info, software) = adapter_info(&dxgi)?;
@@ -277,15 +279,32 @@ impl std::fmt::Display for DeviceRemoval {
 pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     // SAFETY: no preconditions; the factory is released when it drops.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
+    Ok(hardware_adapters(&factory)?.into_iter().map(|(_, info)| info).collect())
+}
+
+fn hardware_adapters(
+    factory: &IDXGIFactory1,
+) -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, GpuError> {
     let mut adapters = Vec::new();
     for index in 0_u32.. {
-        let Some(adapter) = enum_adapter(&factory, index)? else { break };
+        let Some(adapter) = enum_adapter(factory, index)? else { break };
         let (info, software) = adapter_info(&adapter)?;
         if !software {
-            adapters.push(info);
+            adapters.push((adapter, info));
         }
     }
     Ok(adapters)
+}
+
+/// The settings' GPU, else the high-performance adapter (module doc).
+fn chosen_adapter(factory: &IDXGIFactory1, gpu: &GpuChoice) -> Result<IDXGIAdapter1, GpuError> {
+    let mut adapters = hardware_adapters(factory)?;
+    let at = gpu.position(adapters.iter().map(|(_, info)| (info.luid, info.name.as_str())));
+    let Some(at) = at else {
+        tracing::warn!(?gpu, "the chosen GPU is not there, using the high-performance one");
+        return high_performance_adapter(factory);
+    };
+    Ok(adapters.swap_remove(at).0)
 }
 
 fn adapter_by_luid(factory: &IDXGIFactory1, luid: u64) -> Result<IDXGIAdapter1, GpuError> {
@@ -438,6 +457,25 @@ mod tests {
         for value in [0, 1, 0x0000_0001_0000_d2a8, u64::MAX, 0x8000_0000_0000_0000] {
             assert_eq!(luid_to_u64(luid_from_u64(value)), value);
         }
+    }
+
+    /// Regression: only the recorder fell back to another adapter, so the library had no decoder
+    /// and showed no pictures after Windows gave the chosen card another LUID. It asks DXGI
+    /// alone and makes no device.
+    #[test]
+    fn a_chosen_gpu_under_a_stale_luid_is_found_by_name_and_a_missing_one_falls_back() {
+        let find = |choice| Adapter::find(choice).ok().map(|adapter| adapter.info);
+        let default = find(AdapterChoice::HighPerformance);
+        let bare = AdapterChoice::of_setting(Some(&GpuChoice::from(u64::MAX)));
+        assert_eq!(find(bare), default, "an older build's choice");
+        let gone = GpuChoice { name: Some("No such card".to_owned()), luid: u64::MAX };
+        assert_eq!(find(AdapterChoice::Chosen(gone)), default);
+        for gpu in list_adapters().unwrap() {
+            let stale = GpuChoice { name: Some(gpu.name.clone()), luid: u64::MAX };
+            let found = find(AdapterChoice::Chosen(stale)).map(|found| found.name);
+            assert_eq!(found, Some(gpu.name));
+        }
+        assert!(Adapter::find(AdapterChoice::Luid(u64::MAX)).is_err(), "a LUID stays exact");
     }
 
     #[test]

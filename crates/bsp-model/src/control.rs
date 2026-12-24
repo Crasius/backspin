@@ -277,7 +277,7 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-/// A GPU the settings can choose (`GeneralSettings::gpu_luid`).
+/// A GPU the settings can choose (`GeneralSettings::gpu`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GpuInfo {
     /// The adapter LUID as one number (high part shifted left by 32).

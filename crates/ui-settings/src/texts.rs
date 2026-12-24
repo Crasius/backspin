@@ -370,16 +370,17 @@ const fn codecs_mark(encode: EncodeSupport) -> &'static str {
 
 /// The GPU list: the one running the game first, each GPU marked with the codecs it encodes.
 fn gpus(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Choices {
-    let chosen = settings.general.gpu_luid;
+    let chosen = settings.general.gpu.as_ref();
     let list = gpus.unwrap_or_default();
     let mut entries = vec![(GAME_GPU.to_owned(), "")];
     entries.extend(list.iter().map(|gpu| (gpu.name.clone(), codecs_mark(gpu.encode))));
-    let at = chosen.and_then(|luid| list.iter().position(|gpu| gpu.luid == luid));
+    let at = chosen
+        .and_then(|choice| choice.position(list.iter().map(|gpu| (gpu.luid, gpu.name.as_str()))));
     let current = match (chosen, at, gpus) {
         (None, ..) => GAME_GPU.to_owned(),
         (Some(_), Some(at), _) => list.get(at).map(|gpu| gpu.name.clone()).unwrap_or_default(),
         (Some(_), None, None) => "The GPU you chose".to_owned(),
-        (Some(_), None, Some(_)) => "A GPU that is not in the computer".to_owned(),
+        (Some(_), None, Some(_)) => "GPU not found".to_owned(),
     };
     let selected = if chosen.is_none() { Some(0) } else { at.map(|at| at + 1) };
     Choices { current, entries, selected }
@@ -434,10 +435,10 @@ mod tests {
         let texts = build(&settings, Some(&gpus), None);
         assert_eq!((texts.gpus.current.as_str(), texts.gpus.selected), (GAME_GPU, Some(0)));
         assert_eq!(texts.gpus.entries.get(2), Some(&("RTX".to_owned(), "HEVC")));
-        settings.general.gpu_luid = Some(2);
+        settings.general.gpu = Some(2.into());
         let texts = build(&settings, Some(&gpus), None);
         assert_eq!((texts.gpus.current.as_str(), texts.gpus.selected), ("RTX", Some(2)));
-        settings.general.gpu_luid = Some(9);
+        settings.general.gpu = Some(9.into());
         assert_eq!(build(&settings, Some(&gpus), None).gpus.selected, None, "a GPU that is gone");
     }
 

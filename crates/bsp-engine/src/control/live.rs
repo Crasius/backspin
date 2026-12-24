@@ -2,8 +2,8 @@
 //! the ring and track specs of one run, with the device, encoder, conversion, capture and audio
 //! that fill it, started, parked, resumed and stopped by the control thread.
 //!
-//! - **Start**, from the end of the data flow: the GPU device (the settings' `gpu_luid`, else the
-//!   high-performance adapter, as everywhere; a LUID that does not open falls back), the
+//! - **Start**, from the end of the data flow: the GPU device (the settings' `general.gpu`, else the
+//!   high-performance adapter, as everywhere; a chosen GPU that does not open falls back), the
 //!   ring in the storage the settings and the drive allow (`crate::ring::spill`) and the track
 //!   specs, the encoder thread, the game's detector (`crate::detect`, its flag
 //!   set from the settings) and the conversion thread, the capture (the game's window, or its
@@ -252,7 +252,8 @@ impl Live {
         start: LiveStart<'_>,
         hold: Option<TimeSpan>,
     ) -> Result<(Self, Vec<(AudioTrackKind, String)>), String> {
-        let device = Arc::new(open_device(start.settings.general.gpu_luid)?);
+        let gpu = AdapterChoice::of_setting(start.settings.general.gpu.as_ref());
+        let device = Arc::new(open_device(gpu)?);
         let (recording, audio) = (&start.settings.recording, &start.settings.audio);
         let owner = config::ring_plan(recording, audio, None);
         let longer = hold.map(|hold| config::ring_plan(recording, audio, Some(hold)));
@@ -519,7 +520,7 @@ impl Live {
     /// that waited goes to the new encoder thread.
     fn rebuild_video(&mut self, start: LiveStart<'_>) -> Option<u64> {
         let rebuilt = encode::seam::rebuild_refused()
-            .map_or_else(|| open_device(Some(self.luid)).map(Arc::new), Err);
+            .map_or_else(|| open_device(AdapterChoice::Luid(self.luid)).map(Arc::new), Err);
         let rebuilt = rebuilt.and_then(|device| {
             // The encoder's health may name a fallback codec now (module doc, Device loss).
             let recording = resume::session_recording(self, &device, start.settings);
@@ -778,9 +779,9 @@ fn wanted(start: LiveStart<'_>, recording: &RecordingSettings) -> capture::Wante
 }
 
 /// The device on the adapter of the one rule (module doc, Start).
-fn open_device(luid: Option<u64>) -> Result<GpuDevice, String> {
-    if let Some(luid) = luid {
-        match GpuDevice::new(AdapterChoice::Luid(luid)) {
+fn open_device(choice: AdapterChoice) -> Result<GpuDevice, String> {
+    if choice != AdapterChoice::HighPerformance {
+        match GpuDevice::new(choice) {
             Ok(device) => return Ok(device),
             Err(error) => tracing::warn!("the chosen GPU did not open, using the default: {error}"),
         }

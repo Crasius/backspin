@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
 use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
-use bsp_model::settings::{Limit, Picture, Plan, RateCap, RateControl};
+use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -31,8 +31,8 @@ pub struct Job {
     /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
     /// is left out of a preset's export.
     pub overlay: Option<InputOverlay>,
-    /// The LUID of the adapter the settings name; `None` takes the high-performance one.
-    pub adapter: Option<u64>,
+    /// The settings' GPU; `None` takes the high-performance one.
+    pub adapter: Option<GpuChoice>,
 }
 
 /// The picture a job asks for.

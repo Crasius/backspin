@@ -1,6 +1,6 @@
 //! The adapter a process decodes on and its vendor's backend.
 //!
-//! - **The adapter rule:** the settings' `general.gpu_luid` when set, else DXGI's
+//! - **The adapter rule:** the settings' `general.gpu` when set and there, else DXGI's
 //!   high-performance adapter (`bsp_gpu::AdapterChoice::of_setting`): the adapter that records,
 //!   so "this GPU records it and plays it" is one adapter's answer. Each binary names its choice
 //!   with [`select`] at its start and whenever the settings' GPU changes; every [`process`] after
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_gpu::{Adapter, AdapterChoice};
 use bsp_model::control::FullChroma;
+use bsp_model::settings::GpuChoice;
 
 use crate::error::DecodeError;
 
@@ -70,7 +71,7 @@ impl Gpu {
     /// The adapter `choice` names and its backend.
     pub fn of(choice: AdapterChoice) -> Result<Self, DecodeError> {
         let adapter = Adapter::find(choice).map_err(|error| {
-            tracing::warn!(%error, ?choice, "decode: no adapter");
+            tracing::warn!(%error, "decode: no adapter");
             DecodeError::NoAdapter
         })?;
         let info = adapter.info();
@@ -126,9 +127,9 @@ struct Selection {
 static SELECTION: Mutex<Selection> =
     Mutex::new(Selection { choice: AdapterChoice::HighPerformance, found: None });
 
-/// Decode on the settings' GPU `luid`, or the high-performance adapter without one (module doc).
-pub fn select(luid: Option<u64>) {
-    let choice = AdapterChoice::of_setting(luid);
+/// Decode on the settings' `gpu`, or the high-performance adapter without one (module doc).
+pub fn select(gpu: Option<&GpuChoice>) {
+    let choice = AdapterChoice::of_setting(gpu);
     let mut selection = SELECTION.lock().unwrap_or_else(PoisonError::into_inner);
     if selection.choice != choice {
         *selection = Selection { choice, found: None };
@@ -142,8 +143,8 @@ pub fn process() -> Result<Gpu, DecodeError> {
         return Ok(Gpu::pattern(crate::pattern::Plan::default()));
     }
     let mut selection = SELECTION.lock().unwrap_or_else(PoisonError::into_inner);
-    let choice = selection.choice;
-    selection.found.get_or_insert_with(|| Gpu::of(choice)).clone()
+    let Selection { choice, found } = &mut *selection;
+    found.get_or_insert_with(|| Gpu::of(choice.clone())).clone()
 }
 
 /// What `gpu`'s decoder plays in 4:4:4, per codec, and the device's name: the recorder

@@ -23,7 +23,7 @@ use bsp_model::control::{
     DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
 };
 use bsp_model::game::GameId;
-use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
+use bsp_model::settings::{GpuChoice, Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue};
 
 use super::hotkeys::{self, Refusal};
@@ -247,9 +247,11 @@ impl Messages {
             .with("Use the default microphone", Fix::DefaultMicrophone);
             self.derived.insert(Field::MicrophoneDevice, message);
         }
-        if let (Some(luid), Some(gpus)) = (settings.general.gpu_luid, gpus) {
-            let message = match gpus.iter().find(|gpu| gpu.luid == luid) {
-                None => Some(FieldMessage::warning("This GPU is not in the computer any more.")),
+        if let (Some(chosen), Some(gpus)) = (&settings.general.gpu, gpus) {
+            let message = match chosen_gpu(chosen, gpus) {
+                None => Some(FieldMessage::warning(
+                    "This GPU was not found, so Backspin uses the game's GPU.",
+                )),
                 Some(gpu) if gpu.encode.offered().next().is_none() => {
                     Some(FieldMessage::warning("This GPU has no encoder Backspin can record with."))
                 }
@@ -341,7 +343,7 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
             let text = format!("The encoder of this GPU failed: {detail}");
             let message = FieldMessage::error(text);
             // Without a chosen GPU the recorder already runs on the default one.
-            let message = match settings.general.gpu_luid {
+            let message = match settings.general.gpu {
                 Some(_) => message.with("Use the game's GPU", Fix::DefaultGpu),
                 None => message,
             };
@@ -409,7 +411,8 @@ fn is_microphone(track: &str) -> bool {
 }
 
 /// What the GPU's encoder offers, as far as the app knows it: the chosen GPU's, else that of the
-/// GPU the recorder takes when none is chosen (`GpuInfo::is_default`, the high-performance one);
+/// GPU the recorder takes when none is chosen or the chosen one is not there
+/// (`GpuInfo::is_default`, the high-performance one);
 /// `None` when that GPU has no encoder.
 pub fn encoder_of(settings: &Settings, gpus: &[GpuInfo]) -> Option<EncodeSupport> {
     gpu_of(settings, gpus).map(|gpu| gpu.encode)
@@ -418,10 +421,19 @@ pub fn encoder_of(settings: &Settings, gpus: &[GpuInfo]) -> Option<EncodeSupport
 /// The GPU [`encoder_of`] speaks of.
 pub fn gpu_of<'a>(settings: &Settings, gpus: &'a [GpuInfo]) -> Option<&'a GpuInfo> {
     let has_encoder = |gpu: &&GpuInfo| gpu.encode.offered().next().is_some();
-    match settings.general.gpu_luid {
-        Some(luid) => gpus.iter().find(|gpu| gpu.luid == luid).filter(has_encoder),
-        None => gpus.iter().find(|gpu| gpu.is_default).filter(has_encoder),
-    }
+    recording_gpu(settings, gpus).filter(has_encoder)
+}
+
+/// The GPU `choice` names, when it is there.
+fn chosen_gpu<'a>(choice: &GpuChoice, gpus: &'a [GpuInfo]) -> Option<&'a GpuInfo> {
+    gpus.get(choice.position(gpus.iter().map(|gpu| (gpu.luid, gpu.name.as_str())))?)
+}
+
+/// The GPU the recorder takes, with or without an encoder: the rule of
+/// `bsp_gpu::AdapterChoice::of_setting`.
+fn recording_gpu<'a>(settings: &Settings, gpus: &'a [GpuInfo]) -> Option<&'a GpuInfo> {
+    let chosen = settings.general.gpu.as_ref().and_then(|choice| chosen_gpu(choice, gpus));
+    chosen.or_else(|| gpus.iter().find(|gpu| gpu.is_default))
 }
 
 /// What the Graphics card row says: the native SDK that records on the GPU [`gpu_of`] speaks of,
@@ -432,11 +444,7 @@ pub fn backend_words(settings: &Settings, gpus: &[GpuInfo]) -> String {
     if let Some(gpu) = gpu_of(settings, gpus) {
         return format!("Records through {}.", gpu.encode.backend.label());
     }
-    let gpu = match settings.general.gpu_luid {
-        Some(luid) => gpus.iter().find(|gpu| gpu.luid == luid),
-        None => gpus.iter().find(|gpu| gpu.is_default),
-    };
-    match gpu.map(|gpu| gpu.encode.native) {
+    match recording_gpu(settings, gpus).map(|gpu| gpu.encode.native) {
         Some(NativeRuntime::TooOld) => "No encoder: update the graphics driver.".to_owned(),
         Some(_) => "No hardware encoder on this graphics card.".to_owned(),
         None => String::new(),
@@ -691,7 +699,7 @@ mod tests {
     #[test]
     fn a_chosen_gpu_without_av1_points_back_to_the_games_gpu() {
         let mut settings = Settings::default();
-        settings.general.gpu_luid = Some(7);
+        settings.general.gpu = Some(7.into());
         let gpus = [GpuInfo {
             luid: 7,
             name: "Old GPU".to_owned(),
@@ -718,7 +726,7 @@ mod tests {
         assert_eq!(message.text, "The encoder of this GPU failed: the AMF runtime refused");
         assert_eq!(message.remedy, None, "the default GPU is already in use");
         let mut chosen = Settings::default();
-        chosen.general.gpu_luid = Some(7);
+        chosen.general.gpu = Some(7.into());
         let (_, message) = health_message(&issue, &chosen).unwrap();
         assert_eq!(message.remedy.unwrap().fix, Fix::DefaultGpu);
     }
@@ -762,12 +770,14 @@ mod tests {
         // encoder, which never records.
         let hybrid = [gpu(2, EncodeSupport::default()), gpu(3, newest)];
         assert_eq!(encoder_of(&settings, &hybrid), None, "the default GPU has no encoder");
-        settings.general.gpu_luid = Some(3);
+        settings.general.gpu = Some(9.into());
+        assert_eq!(encoder_of(&settings, &gpus), Some(older), "a GPU that is gone");
+        settings.general.gpu = Some(3.into());
         assert_eq!(encoder_of(&settings, &gpus), Some(newest));
         let mut messages = Messages::default();
         messages.derive(&settings, None, Some(&gpus));
         assert_eq!(messages.get(Field::Codec), None, "the chosen GPU records AV1");
-        settings.general.gpu_luid = Some(2);
+        settings.general.gpu = Some(2.into());
         messages.derive(&settings, None, Some(&gpus));
         let note = messages.get(Field::Codec).unwrap();
         assert!(note.text.starts_with("This GPU has no AV1 encoder, so Backspin records HEVC."));
@@ -868,7 +878,7 @@ mod tests {
             old_words
         );
         let mut chosen = Settings::default();
-        chosen.general.gpu_luid = Some(3);
+        chosen.general.gpu = Some(3.into());
         assert_eq!(words(&chosen, &[missing, too_old]), no_words, "the chosen GPU");
         assert_eq!(words(&all, &[]), "", "no GPU named yet");
 

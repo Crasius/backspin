@@ -876,6 +876,7 @@ dependencies = [
  "bsp-model",
  "bsp-testkit",
  "thiserror 2.0.21",
+ "tracing",
  "windows",
 ]
 

@@ -300,7 +300,7 @@ mod tests {
             ("hdr", |s| s.recording.hdr = !s.recording.hdr),
             ("system audio", |s| s.audio.system = true),
             ("audio bitrate", |s| s.audio.bitrate = Bitrate::from_kbps(96)),
-            ("gpu", |s| s.general.gpu_luid = Some(7)),
+            ("gpu", |s| s.general.gpu = Some(7.into())),
             // The ring is built for its storage.
             ("buffer storage", |s| {
                 s.recording.buffer_storage = match s.recording.buffer_storage {

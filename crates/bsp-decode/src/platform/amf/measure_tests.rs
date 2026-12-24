@@ -54,7 +54,7 @@ fn decode_rate_with_the_read_back_at_1440p144_and_2160p60_per_codec() {
     let _hardware = hardware();
     let adapters = bsp_gpu::list_adapters().unwrap();
     let adapter = adapters.iter().find(|adapter| adapter.vendor == AMD).expect("an AMD adapter");
-    select(Some(adapter.luid));
+    select(Some(&adapter.luid.into()));
     let gpu = process().unwrap();
     assert_eq!(gpu.backend(), Backend::Amf, "{}", gpu.name());
     println!("decoding on {} (driver {:#x})", gpu.name(), gpu.driver());

@@ -27,7 +27,7 @@ fn amd() -> Amd {
     let hardware = hardware();
     let adapters = bsp_gpu::list_adapters().unwrap();
     let adapter = adapters.iter().find(|adapter| adapter.vendor == AMD).expect("an AMD adapter");
-    select(Some(adapter.luid));
+    select(Some(&adapter.luid.into()));
     let gpu = process().unwrap();
     assert_eq!(gpu.backend(), Backend::Amf, "{}", gpu.name());
     println!("decoding on {} (driver {:#x})", gpu.name(), gpu.driver());

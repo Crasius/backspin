@@ -10,7 +10,9 @@
 //!   the page after a trip to the account page, and for a clip the user asked to upload before the
 //!   account was known. Nothing asks in between.
 //! - **A sign-in** (`crate::service::sign_in`) ends with the browser's redirect, or after
-//!   [`TRIP`] without one.
+//!   [`TRIP`] without one. One asked for while a sign-out still speaks to the service starts after
+//!   it: both use the one line of the tokens, and the end of the sign-out closes the line and
+//!   deletes the tokens held.
 //! - **No room.** An upload that did not fit stops the uploads. They go on when a read of the space
 //!   shows room for that clip, and are tried once more every [`AGAIN`].
 //! - **Copies whose clip is gone** (`crate::purge`) are looked for when a clip was not there, and
@@ -92,6 +94,14 @@ struct Shortage {
     is_tried: bool,
 }
 
+/// A sign-out that still speaks to the service, and what follows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SigningOut {
+    Rest,
+    /// The user asked to sign in again meanwhile (module doc).
+    SignIn,
+}
+
 /// The look for copies whose clip is gone, made while the clips were due to go at this time.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Purged {
@@ -125,7 +135,7 @@ pub(crate) struct CloudDesk {
     purged: Option<Purged>,
     /// The clips only in the cloud, while the page asks whether to sign out.
     leaving: Option<usize>,
-    is_signing_out: bool,
+    signing_out: Option<SigningOut>,
     line: Cell<Option<(Timestamp, Option<WaitReason>)>>,
 }
 
@@ -152,7 +162,7 @@ impl CloudDesk {
             purging: None,
             purged: None,
             leaving: None,
-            is_signing_out: false,
+            signing_out: None,
             line: Cell::new(None),
         }
     }
@@ -162,7 +172,7 @@ impl CloudDesk {
     }
 
     fn is_signed_in(&self) -> bool {
-        self.office.ways.tokens.is_signed_in() && !self.is_signing_out
+        self.office.ways.tokens.is_signed_in() && self.signing_out.is_none()
     }
 
     fn has_running_plan(&self) -> bool {
@@ -217,6 +227,10 @@ impl CloudDesk {
     }
 
     fn sign_in(&mut self) {
+        if let Some(then) = &mut self.signing_out {
+            *then = SigningOut::SignIn;
+            return;
+        }
         // The one before listens no more.
         self.attempt = None;
         self.note = None;
@@ -280,7 +294,7 @@ impl CloudDesk {
     }
 
     fn sign_out(&mut self, moves: &mut Moves<Mail>) {
-        self.is_signing_out = true;
+        self.signing_out = Some(SigningOut::Rest);
         self.signed_out(None, moves);
         let (tokens, post) = (Arc::clone(&self.office.ways.tokens), self.office.post.clone());
         spawn("cloud-sign-out", move || {
@@ -529,7 +543,11 @@ impl Desk for CloudDesk {
             Mail::SignIn(outcome) => self.signed_in(outcome, moves),
             Mail::Read(read) => self.was_read(read, moves),
             Mail::Purged(purged) => self.was_purged(purged, moves),
-            Mail::SignedOut => self.is_signing_out = false,
+            Mail::SignedOut => {
+                if self.signing_out.take() == Some(SigningOut::SignIn) {
+                    self.sign_in();
+                }
+            }
             Mail::NoBrowser(error) => {
                 let why = format!("Your browser did not open: {error}.");
                 moves.problem(why.clone());

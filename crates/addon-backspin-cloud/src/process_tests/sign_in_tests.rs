@@ -181,6 +181,35 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     running.stop();
 }
 
+/// A sign-in asked for while the sign-out still speaks to the service starts after it, so the end
+/// of the one takes neither the line nor the tokens of the other.
+#[test]
+fn net_a_sign_in_starts_after_the_sign_out_before_it() {
+    let _watchdog = guard("out and in");
+    let rig = Rig::signed_in(250 * GB);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    running.open_the_gate();
+    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    rig.service.set(|state| state.holds_sign_outs = true);
+    running.ask(Ask::SignOut);
+    rig.service.until("the sign-out asks", |state| state.called("POST /connect/revoke"));
+    running.ask(Ask::Start);
+    running.pass(1);
+    assert_eq!(running.page().stand, Stand::Out, "no sign-in beside the sign-out");
+
+    rig.service.set(|state| {
+        state.holds_sign_outs = false;
+        state.email = "bob@example.org";
+    });
+    let address = running.browser.recv_timeout(SOON).expect("the browser opens by itself");
+    let back = rig.service.connect(&address);
+    assert!(visit(&back).expect("the redirect is taken").contains("You are signed in"));
+    let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    assert_eq!(page.email.as_deref(), Some("bob@example.org"));
+    assert!(rig.stored_token().is_some(), "the new sign-in is kept");
+    running.stop();
+}
+
 /// Signing out ends the refresh token at the service and deletes it here.
 #[test]
 fn net_signing_out_ends_the_sign_in_on_both_sides() {

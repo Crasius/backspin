@@ -65,6 +65,8 @@ pub struct State {
     pub once: Vec<(&'static str, &'static str, u16, Value)>,
     /// The host its signed addresses name in place of its own.
     pub foreign: Option<&'static str>,
+    /// It keeps the answer to a sign-out until this is false again.
+    pub holds_sign_outs: bool,
     /// The store stalls in the middle of every part from this number on.
     pub stalls_from: Option<u32>,
     /// Parts it stalled in so far.
@@ -81,6 +83,11 @@ impl State {
     fn id(&mut self) -> String {
         self.ids += 1;
         format!("00000000-0000-7000-8000-{:012x}", self.ids)
+    }
+
+    /// Whether it was asked `call`.
+    pub fn called(&self, call: &str) -> bool {
+        self.calls.iter().any(|asked| asked == call)
     }
 
     pub fn used(&self) -> u64 {
@@ -231,6 +238,9 @@ impl StandIn {
     fn serve(&self, stream: &TcpStream) {
         let mut reader = BufReader::new(stream);
         while let Some(call) = self.read(&mut reader) {
+            if call.path == "/connect/revoke" {
+                self.until("the sign-out is let go on", |state| !state.holds_sign_outs);
+            }
             let reply = self.set(|state| answer(state, &call));
             let mut head = format!("HTTP/1.1 {} X\r\n", reply.status);
             for (name, value) in &reply.headers {

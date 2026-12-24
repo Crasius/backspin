@@ -44,6 +44,7 @@ use bsp_model::game::GameId;
 
 use self::io::Machinery;
 pub use self::io::{MAX_FILE, MAX_HEADER_VALUE, MAX_HEADERS, MAX_PATH_PARTS, MAX_URL_PATH};
+pub use self::net::loopback_get;
 pub use self::schedule::NoReport;
 use self::schedule::{Next, Schedule};
 

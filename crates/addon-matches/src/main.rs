@@ -1,0 +1,341 @@
+//! `Backspin Matches.exe`: the matches add-on's program.
+//!
+//! - **During a match** it reads champion, score and result once a second from the game's own
+//!   API on this PC ([`league`]), and keeps one file per match ([`matches`]).
+//! - **Between matches**, while the League client runs, it reads the finished matches from the
+//!   client's list ([`client`], [`history`]): when it first sees the client, and after a match
+//!   until the list tells how it ended.
+//! - **In the app** a League clip's menu and details name its match ([`clips`]).
+//!
+//! It opens no window, reaches nothing outside this PC and changes no clip.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod client;
+mod clips;
+mod history;
+mod league;
+mod matches;
+mod words;
+
+use std::collections::HashSet;
+use std::io;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use bsp_addon::manifest::Manifest;
+use bsp_addon::message::{FromAddon, Status, ToAddon};
+use bsp_addon_kit::program::{self, Program};
+use bsp_addon_kit::{menu, threads};
+use bsp_events::poll::{PollThread, PollUpdate};
+use bsp_integration::{PollDef, PollTracker, PollTrackerDef};
+use bsp_ipc::{AddonServer, ClientId, addon_instance, addon_pipe_name};
+use bsp_model::addon::AddonId;
+use bsp_model::event::Event;
+use bsp_model::game::GameId;
+use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
+use bsp_store::{AppPaths, settings_file};
+
+use crate::clips::Clip;
+use crate::league::{MatchRound, Seen};
+use crate::matches::Matches;
+
+const ID: &str = "matches";
+/// How often the League client is looked for between matches.
+const LOOK: TimeSpan = TimeSpan::from_secs(30);
+
+enum Mail {
+    App(ClientId, ToAddon),
+    Game(PollUpdate),
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!("The add-on ends: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> io::Result<()> {
+    let Some(mut program) = Program::claim(&addon_instance(ID)?)? else {
+        return Ok(());
+    };
+    let paths = paths()?;
+    program.open_log(&paths, "addon-matches.log", Arc::new(QpcClock));
+    if !settings_file::load(&paths).settings.addons.enabled(ID) {
+        tracing::info!("The add-on is switched off.");
+        return Ok(());
+    }
+    if let Err(error) = threads::lower_thread_priority() {
+        tracing::warn!("The thread keeps normal priority: {error}");
+    }
+    let manifest: Manifest = serde_json::from_str(include_str!("../addon.json"))?;
+    let id: AddonId = AddonId::new(ID).ok_or_else(|| io::Error::other("no add-on id"))?;
+
+    let (post, mail) = mpsc::channel();
+    let app = post.clone();
+    // A send fails only once the loop below ended.
+    let server = program::serve(&addon_pipe_name(ID)?, move |client, command| {
+        drop(app.send(Mail::App(client, command)));
+    });
+    let league = game_league::GAME.poll.as_ref().ok_or_else(|| io::Error::other("no API"))?;
+    let def = PollDef {
+        port: league.port,
+        root_pem: league.root_pem,
+        tracker: PollTrackerDef::of::<MatchRound, NoTracker>(),
+    };
+    let game = GameId::new(game_league::GAME.id);
+    let poll = PollThread::start(game, &def, move |update| drop(post.send(Mail::Game(update))))
+        .map_err(io::Error::other)?;
+
+    let mut desk = Desk {
+        manifest,
+        matches: Matches::open(paths.addon_dir(&id)),
+        clips: Vec::new(),
+        paths,
+        server,
+        watching: HashSet::new(),
+        client: None,
+        in_match: false,
+    };
+    let mut next_look = QpcClock.now();
+    loop {
+        // By the clock, not by silence: a match sends mail every second.
+        if QpcClock.now() >= next_look {
+            if desk.is_off() {
+                tracing::info!("The add-on was switched off.");
+                break;
+            }
+            desk.look();
+            next_look = QpcClock.now() + LOOK;
+        }
+        let left = (next_look - QpcClock.now()).as_millis();
+        match mail.recv_timeout(Duration::from_millis(u64::try_from(left).unwrap_or(0))) {
+            Ok(Mail::App(client, command)) => {
+                if desk.on_app(client, &command) {
+                    break;
+                }
+            }
+            Ok(Mail::Game(update)) => desk.on_game(&update),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    poll.join();
+    desk.keep(Matches::close);
+    Ok(())
+}
+
+/// The user's folders; in a debug build those of a shot start of the app (`bsp_app::shot`).
+fn paths() -> io::Result<AppPaths> {
+    #[cfg(debug_assertions)]
+    if let Some(data) = std::env::var_os("BSP_SHOT_DATA").map(PathBuf::from) {
+        let clips =
+            std::env::var_os("BSP_SHOT_CLIPS").map_or_else(|| data.join("clips"), PathBuf::from);
+        return Ok(AppPaths::new(data.join("config"), data.join("local"), clips));
+    }
+    AppPaths::for_user()
+}
+
+struct Desk {
+    manifest: Manifest,
+    matches: Matches,
+    clips: Vec<Clip>,
+    paths: AppPaths,
+    server: Option<AddonServer>,
+    /// The apps whose library shows.
+    watching: HashSet<ClientId>,
+    /// The lockfile of the League client whose list was read.
+    client: Option<String>,
+    in_match: bool,
+}
+
+impl Desk {
+    /// One message of the app; whether the program ends.
+    fn on_app(&mut self, client: ClientId, command: &ToAddon) -> bool {
+        match command {
+            ToAddon::Hello { contracts, .. } => {
+                self.send(client, &program::welcome(&self.manifest, contracts));
+            }
+            ToAddon::QueryStatus => self.send(client, &FromAddon::Status(Status::default())),
+            ToAddon::Shutdown => return true,
+            ToAddon::Watch { on: true } => {
+                self.watching.insert(client);
+                self.push();
+            }
+            ToAddon::Watch { on: false } => {
+                self.watching.remove(&client);
+            }
+            ToAddon::ClipActions { ask, clips } => {
+                if clips.iter().any(|id| self.clips.iter().all(|clip| clip.id != *id)) {
+                    self.clips = clips::scan(&self.paths);
+                }
+                let offer = |id: &String| clips::offer(id, &self.clips, &self.matches);
+                for answer in menu::answers(*ask, clips.iter().map(offer).collect()) {
+                    self.send(client, &answer);
+                }
+            }
+            ToAddon::Pause | ToAddon::Resume => {}
+            other => {
+                let what = other.label().to_owned();
+                let reason = "This add-on does not offer that.".to_owned();
+                self.send(client, &FromAddon::CommandFailed { what, reason });
+            }
+        }
+        false
+    }
+
+    fn on_game(&mut self, update: &PollUpdate) {
+        match update {
+            PollUpdate::Answering(_) => self.in_match = true,
+            PollUpdate::Snapshot(_, snapshot) => {
+                if let Some(seen) = snapshot.get::<Seen>() {
+                    self.keep(|matches| matches.see(seen, now()));
+                }
+            }
+            PollUpdate::Silent(_) => self.pause(),
+            // No `Silent` follows a failed round; `Answering` comes again if the match goes on.
+            PollUpdate::Failed(_, why) => {
+                tracing::warn!("The game's API: {why}");
+                self.pause();
+            }
+        }
+    }
+
+    /// The game's API does not answer: the match is over, or goes on with the next round.
+    fn pause(&mut self) {
+        self.in_match = false;
+        self.keep(Matches::close);
+        self.push();
+    }
+
+    /// Reads the League client's list when there is something to learn from it (module doc).
+    fn look(&mut self) {
+        if self.in_match {
+            return;
+        }
+        // No lockfile: the client does not run.
+        let Some(lockfile) = client::lockfile().and_then(|file| client::read_short(&file)) else {
+            return;
+        };
+        let is_new = self.client.as_ref() != Some(&lockfile);
+        if !is_new && !self.matches.misses_result(now()) {
+            return;
+        }
+        match client::matches(&lockfile, is_new) {
+            Ok(list) => {
+                tracing::info!("The League client lists {} matches.", list.len());
+                self.client = Some(lockfile);
+                self.keep(|matches| matches.join(list));
+                self.push();
+            }
+            Err(error) => tracing::info!("The League client's list did not read: {error}"),
+        }
+    }
+
+    /// Whether the user switched the add-on off: `Shutdown` comes only from an app that is
+    /// connected.
+    fn is_off(&self) -> bool {
+        !settings_file::load(&self.paths).settings.addons.enabled(ID)
+    }
+
+    fn keep(&mut self, change: impl FnOnce(&mut Matches) -> io::Result<()>) {
+        if let Err(error) = change(&mut self.matches) {
+            tracing::warn!("A match was not written: {error}");
+        }
+    }
+
+    /// Hands the clips' lines, also those of clips saved since, to every app that shows its
+    /// library.
+    fn push(&mut self) {
+        if self.watching.is_empty() {
+            return;
+        }
+        self.clips = clips::scan(&self.paths);
+        let slots = FromAddon::Slots(clips::slots(&self.clips, &self.matches));
+        for client in &self.watching {
+            self.send(*client, &slots);
+        }
+    }
+
+    fn send(&self, client: ClientId, message: &FromAddon) {
+        if let Some(server) = &self.server
+            && let Err(error) = server.notices().send(client, message)
+        {
+            tracing::debug!("No answer to {client}: {error}");
+        }
+    }
+}
+
+/// Milliseconds since the Unix epoch.
+fn now() -> i64 {
+    QpcClock.wall_now().as_unix_millis()
+}
+
+/// The poll's tracker: this add-on reads the snapshots itself and derives no event.
+#[derive(Debug, Default)]
+struct NoTracker(Vec<Event>);
+
+impl PollTracker for NoTracker {
+    type Snapshot = Seen;
+
+    fn feed(&mut self, _: &Seen, _: Timestamp) -> std::vec::Drain<'_, Event> {
+        self.0.drain(..)
+    }
+
+    fn reset(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::settings::Settings;
+
+    use std::fs;
+
+    use super::*;
+
+    fn desk(name: &str) -> (PathBuf, Desk) {
+        let root = std::env::temp_dir().join(format!("bsp-desk-{}-{name}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+        let desk = Desk {
+            manifest: serde_json::from_str(include_str!("../addon.json")).unwrap(),
+            matches: Matches::open(root.join("matches")),
+            clips: Vec::new(),
+            paths,
+            server: None,
+            watching: HashSet::new(),
+            client: None,
+            in_match: false,
+        };
+        (root, desk)
+    }
+
+    #[test]
+    fn a_match_whose_last_round_failed_is_over_too() {
+        let (_root, mut desk) = desk("failed");
+        let game = GameId::new(game_league::GAME.id);
+        desk.on_game(&PollUpdate::Answering(game.clone()));
+        assert!(desk.in_match);
+        desk.on_game(&PollUpdate::Failed(game, "cut off".to_owned()));
+        assert!(!desk.in_match, "no Silent follows a failed round");
+    }
+
+    #[test]
+    fn the_switch_is_read_again_while_it_runs() {
+        let (root, desk) = desk("switch");
+        let mut settings = Settings::default();
+        settings.addons.set_enabled(AddonId::new(ID).unwrap(), true);
+        settings_file::save(&desk.paths, &settings).unwrap();
+        assert!(!desk.is_off());
+        settings.addons.set_enabled(AddonId::new(ID).unwrap(), false);
+        settings_file::save(&desk.paths, &settings).unwrap();
+        assert!(desk.is_off());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

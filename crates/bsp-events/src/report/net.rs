@@ -176,7 +176,7 @@ impl Resolver for Ipv4First {
 
 /// The body of a GET of `path` on `127.0.0.1:port` with `header`, when the API whose
 /// certificate chains to `root_pem` answers 200 (module doc, Loopback); else the client's error.
-pub(super) fn loopback_get(
+pub fn loopback_get(
     (port, root_pem): (u16, &[u8]),
     path: &str,
     header: (&str, &str),

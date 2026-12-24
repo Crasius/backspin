@@ -1,0 +1,14 @@
+{
+  "id": "matches",
+  "name": "Matches",
+  "description": "Shows the champion, score and result of the League of Legends match a clip is from.",
+  "version": "0.7.1",
+  "author": "Nolardz",
+  "contract": 2,
+  "exe": "Backspin Matches.exe",
+  "background": true,
+  "hosts": { "kind": "loopback" },
+  "own_window": false,
+  "views": [],
+  "capabilities": []
+}

@@ -169,6 +169,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "addon-matches"
+version = "0.7.1"
+dependencies = [
+ "base64 0.23.1",
+ "bsp-addon",
+ "bsp-addon-kit",
+ "bsp-events",
+ "bsp-integration",
+ "bsp-ipc",
+ "bsp-model",
+ "bsp-store",
+ "game-league",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "addon-share"
 version = "0.7.1"
 dependencies = [

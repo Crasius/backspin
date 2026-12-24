@@ -8,10 +8,13 @@
 //! - **Room.** A plate is as wide as its markers, 3 inside at either side and 3 between them, at
 //!   least [`PLATE`] (a round plate for one marker). A time whose plate would overlap the plate
 //!   before it keeps its line on the strip and joins that plate, so no two plates overlap.
+//! - **Words.** A tagged moment's plate carries its words after its markers and stays inside the
+//!   strip's width. Plain plates it would cover give way to it; one that would itself overlap a
+//!   tagged plate before it drops its words and stands as a plain plate where that has room.
 
-use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use ui_theme::theme;
-use ui_theme::theme::tokens;
+use ui_theme::theme::tokens::{self, TypeRole};
 
 use crate::markers::{self, Mark};
 
@@ -27,6 +30,8 @@ pub const MARK: f32 = 11.0;
 const INSIDE: f32 = 3.0;
 /// The most markers a plate shows: more kinds at one time than this are left out.
 const MARKS: usize = 5;
+/// A tag's mean letter width, in points (our own, for [`TypeRole::Chip`]).
+const LETTER: f32 = 6.4;
 /// The ink of the plate's edge: the dark palette's inverse (`#f1f1f3`) in both themes.
 const INK: Color32 = theme::DARK.inverse;
 
@@ -35,11 +40,19 @@ const INK: Color32 = theme::DARK.inverse;
 pub struct Tick {
     pub at: f32,
     pub marker: Mark,
+    /// Words the plate carries after its markers (module doc, Words).
+    pub tag: Option<&'static str>,
 }
 
 impl Tick {
     pub const fn of(at: f32, marker: Mark) -> Self {
-        Self { at, marker }
+        Self { at, marker, tag: None }
+    }
+
+    /// The same moment with `tag` on its plate.
+    #[must_use]
+    pub const fn tagged(self, tag: Option<&'static str>) -> Self {
+        Self { tag, ..self }
     }
 }
 
@@ -49,6 +62,7 @@ pub struct Plate {
     pub center: Pos2,
     pub width: f32,
     marks: [Option<Mark>; MARKS],
+    pub tag: Option<&'static str>,
 }
 
 impl Plate {
@@ -62,7 +76,21 @@ impl Plate {
                 len += 1;
             }
         }
-        Self { center, width: width_of(len), marks }
+        let tag = ticks.iter().find_map(|tick| tick.tag);
+        Self { center, width: width_of(len) + tag_width(tag), marks, tag }
+    }
+
+    /// The plate without its words.
+    fn untagged(self) -> Self {
+        Self { width: self.width - tag_width(self.tag), tag: None, ..self }
+    }
+
+    /// The plate moved inside `rect`'s width.
+    fn inside(self, rect: Rect) -> Self {
+        let half = self.width / 2.0;
+        let (left, right) = (rect.left() + half, rect.right() - half);
+        let x = if left <= right { self.center.x.clamp(left, right) } else { rect.center().x };
+        Self { center: pos2(x, self.center.y), ..self }
     }
 
     /// The same plate centred on `center` (a pill's lead).
@@ -101,6 +129,14 @@ fn width_of(marks: usize) -> f32 {
     (marks_width(marks) + 2.0 * INSIDE).max(PLATE)
 }
 
+/// How much wider `tag` makes its plate: its letters by a mean width (the plates are laid out
+/// without a painter) and the gap before them.
+fn tag_width(tag: Option<&str>) -> f32 {
+    tag.map_or(0.0, |tag| {
+        f32::from(u8::try_from(tag.chars().count()).unwrap_or(u8::MAX)) * LETTER + INSIDE * 2.0
+    })
+}
+
 /// The plates of `ticks` (in time order) on a strip in `rect` (module doc): centred on their
 /// time's x so they reach [`tokens::PLAYHEAD_OVERHANG`] above the strip.
 pub fn plates(rect: Rect, ticks: &[Tick]) -> Plates<'_> {
@@ -115,21 +151,45 @@ pub struct Plates<'a> {
     last_right: Option<f32>,
 }
 
+impl Plates<'_> {
+    /// The plate of the time that starts at tick `from`, and how many ticks that time has.
+    fn at(&self, from: usize) -> Option<(Plate, usize)> {
+        let first = self.ticks.get(from)?;
+        // One time is one fraction, bit for bit: both come from the same moment's time.
+        let at = first.at.to_bits();
+        let same = self.ticks[from..].iter().take_while(|tick| tick.at.to_bits() == at).count();
+        let y = self.rect.top() - tokens::PLAYHEAD_OVERHANG + PLATE / 2.0;
+        let center = pos2(super::x_at(self.rect, first.at), y);
+        let plate = Plate::of(center, &self.ticks[from..from + same]);
+        Some((if plate.tag.is_some() { plate.inside(self.rect) } else { plate }, same))
+    }
+
+    /// Whether a tagged plate from tick `from` on needs the room up to `right`.
+    fn tag_needs(&self, mut from: usize, right: f32) -> bool {
+        while let Some((plate, same)) = self.at(from) {
+            if plate.tag.is_some() {
+                return plate.left() < right;
+            }
+            from += same;
+        }
+        false
+    }
+}
+
 impl Iterator for Plates<'_> {
     type Item = Plate;
 
     fn next(&mut self) -> Option<Plate> {
-        let y = self.rect.top() - tokens::PLAYHEAD_OVERHANG + PLATE / 2.0;
-        while let Some(first) = self.ticks.get(self.next) {
-            // One time is one fraction, bit for bit: both come from the same moment's time.
-            let at = first.at.to_bits();
-            let same =
-                self.ticks[self.next..].iter().take_while(|tick| tick.at.to_bits() == at).count();
-            let group = &self.ticks[self.next..self.next + same];
+        while let Some((mut plate, same)) = self.at(self.next) {
+            let x = super::x_at(self.rect, self.ticks[self.next].at);
             self.next += same;
-            let x = super::x_at(self.rect, first.at);
-            let plate = Plate::of(pos2(x, y), group);
-            if self.last_right.is_some_and(|right| plate.left() < right) {
+            let overlaps =
+                |plate: &Plate| self.last_right.is_some_and(|right| plate.left() < right);
+            if plate.tag.is_some() && overlaps(&plate) {
+                plate = plate.untagged().moved_to(pos2(x, plate.center.y));
+            }
+            if overlaps(&plate) || (plate.tag.is_none() && self.tag_needs(self.next, plate.right()))
+            {
                 continue;
             }
             self.last_right = Some(plate.right());
@@ -148,11 +208,16 @@ pub fn paint(painter: &Painter, plate: &Plate) {
         let capsule = Rect::from_center_size(plate.center, vec2(plate.width, PLATE)).shrink(0.5);
         painter.rect(capsule, tokens::RADIUS_PILL, PLATE_FILL, edge, StrokeKind::Middle);
     }
-    let mut left = plate.center.x - marks_width(plate.marks().count()) / 2.0;
+    let words = tag_width(plate.tag);
+    let mut left = plate.center.x - (marks_width(plate.marks().count()) + words) / 2.0;
     for marker in plate.marks() {
         let center = pos2(left + MARK / 2.0, plate.center.y);
         markers::paint(painter, center, MARK, marker, markers::color(marker, &theme::DARK));
         left += MARK + INSIDE;
+    }
+    if let Some(tag) = plate.tag {
+        let middle = pos2(left - INSIDE + words / 2.0 + INSIDE / 2.0, plate.center.y);
+        painter.text(middle, Align2::CENTER_CENTER, tag, TypeRole::Chip.font(), INK);
     }
 }
 
@@ -187,6 +252,31 @@ mod tests {
         assert_eq!(got[1].width, 31.0);
         assert_eq!(got[1].center.x, x_at(strip(), 0.95), "centred on its time");
         assert_eq!(got[1].marker(), Some(Mark::Diamond));
+    }
+
+    #[test]
+    fn a_tag_makes_its_plate_wider() {
+        let plain = Tick::of(0.5, Mark::Diamond);
+        let got: Vec<Plate> = plates(strip(), &[plain.tagged(Some("Double kill"))]).collect();
+        assert_eq!(got[0].tag, Some("Double kill"));
+        assert!(got[0].width > PLATE + 40.0, "{}", got[0].width);
+    }
+
+    /// Three kills three seconds apart: the run's name wins the room over the marks before it.
+    #[test]
+    fn a_tagged_plate_goes_before_the_plain_ones_it_would_overlap() {
+        let at = |x: f32| Tick::of(x / 1378.0, Mark::Diamond);
+        let ticks = [at(100.0), at(400.0), at(430.0).tagged(Some("Triple kill"))];
+        let got: Vec<Option<&str>> = plates(strip(), &ticks).map(|plate| plate.tag).collect();
+        assert_eq!(got, [None, Some("Triple kill")]);
+    }
+
+    #[test]
+    fn a_tag_without_room_leaves_its_mark() {
+        let at = |x: f32| Tick::of(x / 1378.0, Mark::Diamond).tagged(Some("PENTAKILL!"));
+        let got: Vec<Option<&str>> =
+            plates(strip(), &[at(400.0), at(460.0)]).map(|plate| plate.tag).collect();
+        assert_eq!(got, [Some("PENTAKILL!"), None]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod frames;
 pub mod keys;
 pub mod moments;
 pub mod sheet;
+pub mod streaks;
 pub mod timecode;
 pub mod trim;
 pub mod words;

@@ -26,13 +26,15 @@
 //! - **Groups.** Moments at one time are one group ([`groups`]): one plate on the strip, one
 //!   place for the full-screen pill's "Moment 2 of 3", one preview label ("Kill, round won").
 
-use bsp_model::clip::ClipMarker;
 use bsp_model::clip::kinds::{self, MarkerKind};
+use bsp_model::clip::{ClipMarker, Sidecar};
 use bsp_model::time::TimeSpan;
 use ui_widgets::markers::Mark;
 
-use super::timecode;
+use super::{streaks, timecode};
 
+/// The game whose kills in a row have names ([`name_kills`]).
+const LEAGUE: &str = "league-of-legends";
 /// How far before a moment the Viewer lands (our own number).
 pub const LEAD_IN: TimeSpan = TimeSpan::from_secs(2);
 /// How far past the playhead L's next landing must lie (our own number: two frames at 60 fps).
@@ -52,6 +54,10 @@ pub struct Moment {
     pub time: String,
     /// What a click does, for screen readers: "Jump to the kill at 0:12".
     pub name: String,
+    /// The id of its kind.
+    pub kind: String,
+    /// The words its plate on the strip carries beside the mark ([`name_kills`]).
+    pub tag: Option<&'static str>,
 }
 
 impl Moment {
@@ -72,10 +78,41 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
             let label = kinds::label_of(kinds, marker);
             let time = timecode::clock(marker.at);
             let name = format!("Jump to the {} at {time}", label.to_lowercase());
-            Moment { at: marker.at, mark: kinds::mark_of(kinds, &marker.kind), label, time, name }
+            Moment {
+                at: marker.at,
+                mark: kinds::mark_of(kinds, &marker.kind),
+                label,
+                time,
+                name,
+                kind: marker.kind.clone(),
+                tag: None,
+            }
         })
         .collect();
     moments.sort_by_key(|moment| moment.at);
+    moments
+}
+
+/// Gives the kills of `moments` (in time order) the names of their runs (`super::streaks`): the
+/// run's last kill reads and is tagged as the whole run.
+pub fn name_kills(moments: &mut [Moment]) {
+    let mut kills: Vec<&mut Moment> =
+        moments.iter_mut().filter(|moment| moment.kind == "kill").collect();
+    let times: Vec<TimeSpan> = kills.iter().map(|kill| kill.at).collect();
+    for (kill, name) in kills.iter_mut().zip(streaks::names(&times)) {
+        let Some(name) = name else { continue };
+        name.clone_into(&mut kill.label);
+        kill.name = format!("Jump to the {} at {}", name.to_lowercase(), kill.time);
+        kill.tag = Some(name);
+    }
+}
+
+/// The moments of the clip `sidecar`: [`of`], with League of Legends' kills named by their runs.
+pub fn of_clip(sidecar: &Sidecar) -> Vec<Moment> {
+    let mut moments = of(&sidecar.markers, &sidecar.kinds);
+    if sidecar.game.as_str() == LEAGUE {
+        name_kills(&mut moments);
+    }
     moments
 }
 
@@ -275,6 +312,28 @@ mod tests {
         let rest = listed(&[valued("multi_kill", 5, 1_000), marker("one_tap", 2_000)]);
         let words: Vec<_> = rest.iter().map(|moment| moment.label.as_str()).collect();
         assert_eq!(words, ["One-tap"], "an ace counts its kill too");
+    }
+
+    #[test]
+    fn a_runs_last_kill_reads_and_is_tagged_as_the_run() {
+        let mut moments = listed(&[
+            marker("kill", 10_000),
+            marker("death", 12_000),
+            marker("kill", 14_000),
+            marker("kill", 40_000),
+        ]);
+        name_kills(&mut moments);
+        let shown: Vec<_> = moments.iter().map(|m| (m.label.as_str(), m.tag)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Kill", None),
+                ("Death", None),
+                ("Double kill", Some("Double kill")),
+                ("Kill", Some("Kill")),
+            ]
+        );
+        assert_eq!(moments[2].name, "Jump to the double kill at 0:14");
     }
 
     #[test]

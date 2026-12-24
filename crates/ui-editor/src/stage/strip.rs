@@ -141,7 +141,7 @@ fn event_ticks(stage: &Stage<'_>) -> Vec<Tick> {
         .session
         .moments
         .iter()
-        .map(|moment| Tick::of(stage.session.fraction(moment.at), moment.mark))
+        .map(|moment| Tick::of(stage.session.fraction(moment.at), moment.mark).tagged(moment.tag))
         .collect()
 }
 

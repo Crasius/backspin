@@ -18,7 +18,7 @@ use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
 use bsp_testkit::Watchdog;
 
-use super::rig::{OWN, Rig, SOON};
+use super::rig::{OWN, Rig};
 use super::upload_tests::blocks;
 use crate::ui::{Ask, Stand};
 
@@ -47,7 +47,7 @@ fn net_a_whole_trip_on_the_real_service() {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
     running.ask(Ask::Start);
-    browse(&running.browser.recv_timeout(SOON).expect("the browser opens"));
+    browse(&running.browser.recv().expect("the browser opens"));
     running.until(|page| matches!(page.stand, Stand::NoPlan | Stand::Running { .. }));
     running.ask(Ask::Back);
     let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));

@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bsp_cloud::KeyStore;
-use bsp_cloud::http::{Line, Timeouts, transport_error};
+use bsp_cloud::http::{Line, transport_error};
 use bsp_cloud::secret::Secret;
 use bsp_cloud::target::{Problem, TargetError};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -99,7 +99,7 @@ impl Tokens {
             None
         });
         Self {
-            line: Line::new(hosts.https_only(), Timeouts::PRODUCT),
+            line: Line::new(hosts.https_only(), hosts.timeouts()),
             hosts,
             keys,
             clock,
@@ -252,7 +252,7 @@ impl Tokens {
                 .agent()
                 .post(self.hosts.service("/connect/revoke"))
                 .config()
-                .timeout_global(Some(TRY))
+                .timeout_global(self.hosts.within(TRY))
                 .build()
                 .header("content-type", "application/x-www-form-urlencoded")
                 .send(form);
@@ -275,7 +275,8 @@ impl Tokens {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, TargetError> {
         let what = "Signing in";
         let agent = self.line.agent();
-        let request = agent.configure_request(request).timeout_global(Some(TRY)).build();
+        let request =
+            agent.configure_request(request).timeout_global(self.hosts.within(TRY)).build();
         let answer = agent.run(request).map_err(|error| transport_error(what, &error))?;
         let (head, mut body) = answer.into_parts();
         let bytes = body.read_to_vec().map_err(|error| transport_error(what, &error))?;

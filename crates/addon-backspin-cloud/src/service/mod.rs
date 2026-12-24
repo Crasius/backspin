@@ -18,7 +18,7 @@ pub(crate) mod tokens;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bsp_cloud::http::{Line, Timeouts, read_text, retry_after, transport_error};
+use bsp_cloud::http::{Line, read_text, retry_after, transport_error};
 use bsp_cloud::target::{Problem, TargetError};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -136,13 +136,13 @@ pub(crate) struct Api {
 
 impl Api {
     pub(crate) fn new(tokens: Arc<Tokens>) -> Self {
-        let line = Line::new(tokens.hosts().https_only(), Timeouts::PRODUCT);
+        let line = Line::new(tokens.hosts().https_only(), tokens.hosts().timeouts());
         Self { tokens, line, within: None }
     }
 
     /// An [`Api`] whose calls end within `within`, for a browser that waits.
     pub(crate) fn within(tokens: Arc<Tokens>, within: Duration) -> Self {
-        Self { within: Some(within), ..Self::new(tokens) }
+        Self { within: tokens.hosts().within(within), ..Self::new(tokens) }
     }
 
     pub(crate) fn tokens(&self) -> &Arc<Tokens> {

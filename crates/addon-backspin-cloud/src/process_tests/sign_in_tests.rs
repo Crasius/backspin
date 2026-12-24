@@ -8,7 +8,7 @@ use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
 use bsp_testkit::Watchdog;
 
-use super::rig::{OWN, Rig, Running, SOON, in_game};
+use super::rig::{OWN, Rig, Running, in_game};
 use super::service::problem;
 use crate::purge;
 use crate::settings::account_id;
@@ -25,7 +25,6 @@ fn guard(name: &'static str) -> Watchdog {
 fn visit(address: &str) -> Option<String> {
     let (host, path) = address.strip_prefix("http://")?.split_once('/')?;
     let mut stream = TcpStream::connect(host).ok()?;
-    stream.set_read_timeout(Some(SOON)).ok()?;
     let request = format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
     let mut answer = String::new();
@@ -36,7 +35,7 @@ fn visit(address: &str) -> Option<String> {
 /// Presses "Get started"; the address the browser is sent back to.
 fn start(running: &Running<'_>, rig: &Rig) -> String {
     running.ask(Ask::Start);
-    let address = running.browser.recv_timeout(SOON).expect("the browser opens");
+    let address = running.browser.recv().expect("the browser opens");
     rig.service.connect(&address)
 }
 
@@ -53,7 +52,7 @@ fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
     let back = start(&running, &rig);
     running.until(|page| page.stand == Stand::Browser);
     running.ask(Ask::OpenAgain);
-    assert!(running.browser.recv_timeout(SOON).is_ok(), "the same sign-in opens again");
+    assert!(running.browser.recv().is_ok(), "the same sign-in opens again");
 
     let (other, _) = back.split_once("&state=").expect(OWN);
     for stray in [format!("{other}&state=forged"), back.replace("/callback", "/favicon.ico")] {
@@ -70,7 +69,7 @@ fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
     assert_eq!(rig.stored_token().as_deref(), Some("hush-refresh-1"));
 
     running.ask(Ask::AccountPage);
-    assert!(running.browser.recv_timeout(SOON).expect("the page opens").ends_with("/account"));
+    assert!(running.browser.recv().expect("the page opens").ends_with("/account"));
     rig.service.set(|state| state.plan = Some("Active"));
     running.ask(Ask::Back);
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
@@ -181,6 +180,21 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     running.stop();
 }
 
+/// Regression: the answer to a refresh that got lost ended the sign-in in the stand-in, and every
+/// test that a suspension met there hung. The spent token is asked with once more.
+#[test]
+fn net_a_lost_answer_to_a_refresh_keeps_the_sign_in() {
+    let _watchdog = guard("lost answer");
+    let rig = Rig::signed_in(250 * GB);
+    rig.service.set(|state| state.loses_refreshes = 1);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    running.open_the_gate();
+    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    assert_eq!(rig.service.calls("/connect/token"), 2, "the lost one and the one after it");
+    assert_eq!(rig.stored_token().as_deref(), Some("hush-refresh-3"), "the last one is kept");
+    running.stop();
+}
+
 /// A sign-in asked for while the sign-out still speaks to the service starts after it, so the end
 /// of the one takes neither the line nor the tokens of the other.
 #[test]
@@ -201,7 +215,7 @@ fn net_a_sign_in_starts_after_the_sign_out_before_it() {
         state.holds_sign_outs = false;
         state.email = "bob@example.org";
     });
-    let address = running.browser.recv_timeout(SOON).expect("the browser opens by itself");
+    let address = running.browser.recv().expect("the browser opens by itself");
     let back = rig.service.connect(&address);
     assert!(visit(&back).expect("the redirect is taken").contains("You are signed in"));
     let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));

@@ -2,7 +2,7 @@
   "id": "cloud-s3",
   "name": "Cloud storage (S3)",
   "description": "Uploads older clips to your own S3 storage and plays them from there.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "author": "Backspin",
   "contract": 2,
   "exe": "Backspin S3 Storage.exe",

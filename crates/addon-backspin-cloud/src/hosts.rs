@@ -1,5 +1,5 @@
-//! The hosts this add-on speaks to, in one place: the service and the store its signed addresses
-//! point at. The manifest names the same ones (`crate::addon`).
+//! The hosts this add-on speaks to, in one place: the service and the stores its signed
+//! addresses may point at. The manifest names the same ones (`crate::addon`).
 //!
 //! An address the service hands out (a part, a read, the account page) is used only when it is
 //! `https` on one of them (`Hosts::may_fetch`, `Hosts::may_open`): a wrong or a forged answer
@@ -17,9 +17,18 @@ use ureq::http::Uri;
 
 /// The service.
 pub const SERVICE: &str = "cloud.backspin.northbyte.sh";
-/// The store: Backblaze B2 in the EU, in the region the service's account is in. Its address stands alone or behind a
-/// bucket's name.
-pub const STORE: &str = "s3.eu-central-003.backblazeb2.com";
+/// The stores in the EU that may hold a clip: one at Backblaze, three at Hetzner, ours at
+/// Cloudflare and a name of our own. The service says with each address which one it is. An
+/// installed copy looks for no update, so it knows them all before a clip lies there. Each address
+/// stands alone or behind a bucket's name.
+pub const STORES: [&str; 6] = [
+    "s3.eu-central-003.backblazeb2.com",
+    "fsn1.your-objectstorage.com",
+    "nbg1.your-objectstorage.com",
+    "hel1.your-objectstorage.com",
+    "3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
+    "clips.backspin.northbyte.sh",
+];
 
 /// No bound a test meets: a day.
 const NONE: Duration = Duration::from_hours(24);
@@ -33,7 +42,7 @@ pub struct Hosts {
 }
 
 impl Hosts {
-    /// The product's: [`SERVICE`] and [`STORE`].
+    /// The product's: [`SERVICE`] and [`STORES`].
     pub fn product() -> Self {
         Self { base: format!("https://{SERVICE}"), is_loopback: false }
     }
@@ -75,7 +84,10 @@ impl Hosts {
     /// Whether bytes may go to or come from `address`.
     pub(crate) fn may_fetch(&self, address: &str) -> bool {
         let bucket = |host: &str| {
-            host.strip_suffix(STORE).is_some_and(|front| front.is_empty() || front.ends_with('.'))
+            STORES.iter().any(|store| {
+                host.strip_suffix(store)
+                    .is_some_and(|front| front.is_empty() || front.ends_with('.'))
+            })
         };
         self.allows(address, |host| host == SERVICE || bucket(host))
     }
@@ -114,6 +126,9 @@ mod tests {
             "https://cloud.backspin.northbyte.sh/account",
             "https://s3.eu-central-003.backblazeb2.com/bucket/a?X-Amz-Signature=1",
             "https://bucket.S3.eu-central-003.backblazeb2.com:443/a",
+            "https://fsn1.your-objectstorage.com/bucket/a",
+            "https://3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com/bucket/a",
+            "https://clips.backspin.northbyte.sh/a",
         ] {
             assert!(hosts.may_fetch(good), "{good}");
         }
@@ -126,6 +141,9 @@ mod tests {
             "http://127.0.0.1:9000/a",
             "file:///C:/Windows/notepad.exe",
             "https://s3.us-west-004.backblazeb2.com/a",
+            "https://your-objectstorage.com/a",
+            "https://other.eu.r2.cloudflarestorage.com/a",
+            "https://backspin.northbyte.sh/a",
             "/account",
             "",
         ] {

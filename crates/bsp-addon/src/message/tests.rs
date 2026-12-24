@@ -60,7 +60,7 @@ fn every_from_addon() -> Vec<FromAddon> {
     let clip = a_clip;
     let manifest: Manifest = serde_json::from_str(
         r#"{"id":"cloud-s3","name":"Cloud","version":"1","contract":2,
-            "exe":"Backspin Cloud.exe","hosts":{"kind":"list","hosts":["h"]},
+            "exe":"Backspin S3 Storage.exe","hosts":{"kind":"list","hosts":["h"]},
             "views":[{"id":"settings","kind":"page","title":"Cloud","icon":"cloud"}],
             "capabilities":[{"kind":"target","targets":[{"id":"s3","label":"S3"}]}]}"#,
     )

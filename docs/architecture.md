@@ -20,7 +20,7 @@ How Backspin is built. The crate table and its dependency direction are in rule 
  │ editor (trim, remux, smart cut) · settings · add-on host (app::addons) ─────────────────────┐
  └──────────────────────────────────────────────────────────────────────────────────────┘      │
                          │ named pipe (bsp-ipc): status, commands, streams, views                ▼
- ┌──────── addons\cloud-s3\Backspin Cloud.exe (no window, only while switched on) ─┐   the user's
+ ┌──────── addons\cloud-s3\Backspin S3 Storage.exe (no window, only while on) ───┐   the user's
  │ plan (which clips are due) ─► gates (no game, quiet line, hours) ─► upload in parts ─────► bucket
  │ journal on disk ─► verify ─► copy recorded in the sidecar ─► keep or remove the video │   (S3 API)
  │ stream server: a clip in the bucket read in ranges for the app's player               │
@@ -113,7 +113,7 @@ The layer table is rule `crates`, Workspace; the boundary is rule `desktop`, Net
  ┌─ add-ons: one folder each in addons\, every one optional ───────────────────────────┐
  │ backspin-cloud, cloud-s3, share                                                      │
  │ Backspin Cloud Storage.exe                                                           │
- │ Backspin Cloud.exe                                                                   │
+ │ Backspin S3 Storage.exe                                                              │
  │ Backspin Share.exe                                                                   │
  │ may link: the SDK, bsp-cloud, a network client, a web view, a script engine           │
  └──────────▲─────────────────────────────────────▲────────────────────────────────────┘
@@ -142,7 +142,7 @@ The layer table is rule `crates`, Workspace; the boundary is rule `desktop`, Net
 - **What the host draws around an add-on's page:** the page head with the manifest's title and, for an add-on with the `target` capability, what the clips' copies use on each of its targets (clips, size, and what lives only there), counted from the sidecars when the library changes (`bsp_store::library::view::storage_by_target`, `app::addons::ui::storage`); nothing asks the add-on.
 
 ## Cloud (`bsp-cloud`, the add-on `cloud-s3`)
-The boundary is rule `desktop`, Network. `bsp-cloud` holds the upload engine, the gates, the streaming source and the line's measurement; the add-on `cloud-s3` (`crates/addon-cloud-s3`, `Backspin Cloud.exe`) runs them and draws its settings page in the app through its view (Add-ons, above). Every number here is our own.
+The boundary is rule `desktop`, Network. `bsp-cloud` holds the upload engine, the gates, the streaming source and the line's measurement; the add-on `cloud-s3` (`crates/addon-cloud-s3`, `Backspin S3 Storage.exe`) runs them and draws its settings page in the app through its view (Add-ons, above). Every number here is our own.
 
 ### Who does what
 - **The add-on `cloud-s3`** sends and reads. It has no window and no tray icon; it runs at below-normal priority with its disk reads in background processing mode, and its state shows in the app. Three places to send from were weighed:

@@ -1,4 +1,4 @@
-//! `Backspin Cloud.exe`: the S3 add-on's program ([`addon_cloud_s3::run`]). It has no
+//! `Backspin S3 Storage.exe`: the S3 add-on's program ([`addon_cloud_s3::run`]). It has no
 //! window and no tray icon; what it does shows in the app, and its log lies under the local
 //! folder. It starts on the user's launch; a debug build with the feature `test-launch` also
 //! takes a test's, and every other build refuses to start while a test's is asked for

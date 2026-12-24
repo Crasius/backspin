@@ -124,7 +124,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     if own_process {
         program.open_log(&paths, ADDON_LOG, Arc::clone(&clock));
     }
-    info!("Backspin Cloud {} starting", env!("CARGO_PKG_VERSION"));
+    info!("Backspin S3 Storage {} starting", env!("CARGO_PKG_VERSION"));
     if own_process && let Err(e) = threads::lower_thread_priority() {
         warn!("the control thread keeps normal priority: {e}");
     }
@@ -160,7 +160,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     .run();
     front.close_all();
     drop(server);
-    info!("Backspin Cloud stopped");
+    info!("Backspin S3 Storage stopped");
     drop(program);
     Ok(Ended::Stopped)
 }

@@ -19,7 +19,7 @@ pub const BACKSPIN_CLOUD: &str = "backspin-cloud";
 /// The manifest as the package ships it (module doc).
 pub const MANIFEST_JSON: &str = include_str!("../addon.json");
 /// The program's file name in the package; the ship renames cargo's
-/// `backspin-addon-backspin-cloud.exe` to it. `Backspin Cloud.exe` is the S3 add-on's.
+/// `backspin-addon-backspin-cloud.exe` to it. `Backspin S3 Storage.exe` is the S3 add-on's.
 pub const EXE: &str = "Backspin Cloud Storage.exe";
 /// The settings page's view id.
 pub const SETTINGS_VIEW: &str = bsp_addon_kit::copies::front::SETTINGS_VIEW;

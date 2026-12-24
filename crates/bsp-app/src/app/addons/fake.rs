@@ -49,7 +49,7 @@ pub fn offers(
 pub fn manifest(id: &str) -> Manifest {
     serde_json::from_str(&format!(
         r#"{{"id":"{id}","name":"Cloud S3","version":"1.0.0","contract":2,
-            "exe":"Backspin Cloud.exe","background":true,
+            "exe":"Backspin S3 Storage.exe","background":true,
             "views":[{{"id":"settings","kind":"page","title":"Cloud S3"}}]}}"#
     ))
     .unwrap()

@@ -209,7 +209,7 @@ pub fn paint(painter: &Painter, plate: &Plate) {
         painter.rect(capsule, tokens::RADIUS_PILL, PLATE_FILL, edge, StrokeKind::Middle);
     }
     let words = tag_width(plate.tag);
-    let mut left = plate.center.x - (marks_width(plate.marks().count()) + words) / 2.0;
+    let mut left = plate.center.x - f32::midpoint(marks_width(plate.marks().count()), words);
     for marker in plate.marks() {
         let center = pos2(left + MARK / 2.0, plate.center.y);
         markers::paint(painter, center, MARK, marker, markers::color(marker, &theme::DARK));
@@ -273,10 +273,10 @@ mod tests {
 
     #[test]
     fn a_tag_without_room_leaves_its_mark() {
-        let at = |x: f32| Tick::of(x / 1378.0, Mark::Diamond).tagged(Some("PENTAKILL!"));
+        let at = |x: f32| Tick::of(x / 1378.0, Mark::Diamond).tagged(Some("Pentakill!"));
         let got: Vec<Option<&str>> =
             plates(strip(), &[at(400.0), at(460.0)]).map(|plate| plate.tag).collect();
-        assert_eq!(got, [Some("PENTAKILL!"), None]);
+        assert_eq!(got, [Some("Pentakill!"), None]);
     }
 
     #[test]

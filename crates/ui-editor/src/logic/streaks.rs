@@ -14,7 +14,7 @@ const NEXT: TimeSpan = TimeSpan::from_secs(10);
 /// The same between the fourth kill and the fifth.
 const FIFTH: TimeSpan = TimeSpan::from_secs(30);
 /// The name of a run of one to five kills.
-const NAMES: [&str; 5] = ["Kill", "Double kill", "Triple kill", "Quadra kill", "PENTAKILL!"];
+const NAMES: [&str; 5] = ["Kill", "Double kill", "Triple kill", "Quadra kill", "Pentakill!"];
 
 /// The name each kill of `kills` (in time order) carries (module doc).
 pub fn names(kills: &[TimeSpan]) -> Vec<Option<&'static str>> {
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn only_the_fifth_kill_has_the_longer_time() {
-        let penta = [None, None, None, None, Some("PENTAKILL!")];
+        let penta = [None, None, None, None, Some("Pentakill!")];
         assert_eq!(named(&[0, 5, 10, 15, 45]), penta);
         assert_eq!(
             named(&[0, 5, 10, 15, 46]),
@@ -62,6 +62,6 @@ mod tests {
 
     #[test]
     fn a_kill_after_a_pentakill_starts_a_new_run() {
-        assert_eq!(named(&[0, 1, 2, 3, 4, 5])[4..], [Some("PENTAKILL!"), Some("Kill")]);
+        assert_eq!(named(&[0, 1, 2, 3, 4, 5])[4..], [Some("Pentakill!"), Some("Kill")]);
     }
 }

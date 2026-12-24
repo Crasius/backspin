@@ -10,6 +10,7 @@
 //! It opens no window, reaches nothing outside this PC and changes no clip.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod client;
 mod clips;
 mod history;
@@ -96,6 +97,7 @@ fn run() -> io::Result<()> {
     let mut desk = Desk {
         manifest,
         matches: Matches::open(paths.addon_dir(&id)),
+        folder: paths.addon_dir(&id),
         clips: Vec::new(),
         paths,
         server,
@@ -150,8 +152,10 @@ struct Desk {
     server: Option<AddonServer>,
     /// The apps whose library shows.
     watching: HashSet<ClientId>,
-    /// The lockfile of the League client whose list was read.
-    client: Option<String>,
+    /// The lockfile of the League client whose lists were read, and the account signed in there.
+    client: Option<(String, String)>,
+    /// The add-on's own folder.
+    folder: PathBuf,
     in_match: bool,
 }
 
@@ -223,19 +227,31 @@ impl Desk {
         let Some(lockfile) = client::lockfile().and_then(|file| client::read_short(&file)) else {
             return;
         };
-        let is_new = self.client.as_ref() != Some(&lockfile);
+        if let Err(error) = self.read_client(&lockfile) {
+            tracing::info!("The League client's list did not read: {error}");
+        }
+    }
+
+    /// Reads every account's list when the client or its account is new, and the signed-in one's
+    /// after a match.
+    fn read_client(&mut self, lockfile: &str) -> Result<(), String> {
+        let get = client::reach(lockfile)?;
+        let me = client::signed_in(&get)?;
+        let run = Some((lockfile.to_owned(), me.riot_id()));
+        let is_new = self.client != run;
         if !is_new && !self.matches.misses_result(now()) {
-            return;
+            return Ok(());
         }
-        match client::matches(&lockfile, is_new) {
-            Ok(list) => {
-                tracing::info!("The League client lists {} matches.", list.len());
-                self.client = Some(lockfile);
-                self.keep(|matches| matches.join(list));
-                self.push();
-            }
-            Err(error) => tracing::info!("The League client's list did not read: {error}"),
+        let others = if is_new { accounts::read(&self.folder) } else { Vec::new() };
+        let list = client::matches(&get, &me, &others)?;
+        tracing::info!("The League client lists {} matches.", list.len());
+        if let Err(error) = accounts::add(&self.folder, &me.riot_id()) {
+            tracing::warn!("The account was not kept: {error}");
         }
+        self.client = run;
+        self.keep(|matches| matches.join(list));
+        self.push();
+        Ok(())
     }
 
     /// Whether the user switched the add-on off: `Shutdown` comes only from an app that is
@@ -306,6 +322,7 @@ mod tests {
         let desk = Desk {
             manifest: serde_json::from_str(include_str!("../addon.json")).unwrap(),
             matches: Matches::open(root.join("matches")),
+            folder: root.join("matches"),
             clips: Vec::new(),
             paths,
             server: None,

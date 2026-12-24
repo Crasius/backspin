@@ -131,7 +131,12 @@ impl Parts {
             collections: Arc::clone(&refused) as Arc<dyn CollectionWrites>,
             editor_files: refused,
             delete: crate::shot::no_delete,
-            addons: AddonParts::none(),
+            // A prototype's hook, not for a pull request: the add-ons in a shot start.
+            addons: if std::env::var_os("BSP_SHOT_ADDONS").is_some() {
+                AddonParts::beside_app()
+            } else {
+                AddonParts::none()
+            },
             ..self
         }
     }

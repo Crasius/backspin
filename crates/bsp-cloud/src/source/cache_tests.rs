@@ -1,13 +1,13 @@
 //! The block cache: a clip held while it is read, the budget, what a start deletes.
 
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, OnceLock};
 
 use bsp_model::ids::ClipId;
-use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 
-use super::cache::{Cache, ClipCache, ObjectTag};
+use super::cache::{Cache, ClipCache, HeldLingers, ObjectTag};
 use super::test_target::TestDir;
 
 /// The block size of these tests.
@@ -158,4 +158,70 @@ fn a_start_deletes_what_a_crash_left_and_a_replaced_object_takes_its_blocks() {
     let again = ObjectTag { etag: "\"a2\"".to_owned(), ..tag("a", 8) };
     let (_new, present) = cache.view(clip(1), &again).unwrap();
     assert_eq!(present, [false; 8]);
+}
+
+/// The app went during a fetch and asked for it again when it was back: the add-on runs both
+/// fetches, which bring the same blocks. Neither may fail for the other, and no view opened
+/// meanwhile may take a part away.
+#[test]
+fn two_sources_that_store_the_same_block_at_once_both_succeed() {
+    const BLOCKS: u64 = 400;
+    let dir = TestDir::new("cache-two-stores");
+    let big = ByteSize::from_bytes(10 * BLOCKS * BLOCK);
+    let cache = Cache::open(dir.join("cache"), big, Arc::new(clock()));
+    let open = || cache.view(clip(1), &tag("a", BLOCKS)).unwrap().0;
+    let (first, second) = (open(), open());
+    let together = Barrier::new(2);
+    // Told at the end: a thread that ended early would leave the other at the barrier.
+    let stores = |source: &ClipCache| {
+        let brought = |index| {
+            together.wait();
+            source.store(index, &block(9))?;
+            let mut read = block(0);
+            source.read(index, 0, &mut read)?;
+            Ok(read == block(9))
+        };
+        (0..BLOCKS).map(brought).collect::<Vec<std::io::Result<bool>>>()
+    };
+    std::thread::scope(|scope| {
+        let storing = [scope.spawn(|| stores(&first)), scope.spawn(|| stores(&second))];
+        for _ in 0..100 {
+            drop(open());
+        }
+        for thread in storing {
+            for (index, brought) in thread.join().unwrap().into_iter().enumerate() {
+                assert!(brought.unwrap(), "block {index} is whole");
+            }
+        }
+    });
+}
+
+/// A clock whose reading, in the middle of a view, ends every linger held so far.
+struct EndsLingers(ManualClock, OnceLock<HeldLingers>);
+
+impl Clock for EndsLingers {
+    fn now(&self) -> Timestamp {
+        self.0.now()
+    }
+
+    fn wall_now(&self) -> WallTime {
+        self.1.get().map(HeldLingers::fire);
+        self.0.wall_now()
+    }
+}
+
+/// A clip closed and opened again just as its linger ends keeps the folder of the new view.
+#[test]
+fn a_linger_that_ends_while_the_clip_is_opened_again_leaves_the_folder() {
+    let dir = TestDir::new("cache-linger-race");
+    let ends = Arc::new(EndsLingers(clock(), OnceLock::new()));
+    let time = Arc::clone(&ends) as Arc<dyn Clock>;
+    let big = ByteSize::from_bytes(100 * BLOCK);
+    let (cache, lingers) = Cache::open_held(dir.join("cache"), big, time);
+    drop(view_and_store(&cache, 1, "a", 3, u64::MAX));
+    assert!(ends.1.set(lingers).is_ok());
+    let (again, present) = cache.view(clip(1), &tag("a", 8)).unwrap();
+    assert_eq!(present.iter().filter(|held| **held).count(), 3, "the blocks are still there");
+    again.store(3, &block(3)).unwrap();
+    assert_eq!(held_clips(&cache), [(1, 4)]);
 }

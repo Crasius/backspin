@@ -1,6 +1,6 @@
 # Release builds and CI
 
-The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, checks a push to `main` only when no merge request pipeline passed its tree, and builds the release programs for a tag. A pipeline runs only what verifies something not yet verified. A release tag also publishes that build to Creative Downloads, in one release with two downloads: the setup and the portable folder.
+The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, checks a push to `main` only when no merge request pipeline passed its tree, and builds the release programs for a tag. A pipeline runs only what verifies something not yet verified. A release tag also publishes that build to Creative Downloads, in one release with four downloads: the setup and the portable folder, each without and with the paid Backspin Cloud.
 
 ## Cut a release
 
@@ -18,6 +18,7 @@ Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the 
 |---|---|---|
 | `BackspinSetup` (`windows:x64`) | `x86_64-pc-windows-msvc` | Windows 10 or newer, x64 |
 | `BackspinPortable` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
+| `BackspinSetupWithCloud`, `BackspinPortableWithCloud` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
 
 There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL and decodes only through NVDEC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `nvcuvid.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
 
@@ -30,23 +31,26 @@ There is no Windows arm64 build. The recorder encodes only through NVENC, AMF an
 
 ## Packages
 
-The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as one folder. Then it builds `bsp-setup` and appends that folder to it as its payload (`ci/pack-setup.sh`). The downloads come out in `dist/windows-x64/`:
+The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as two folders, one of them without `addons/backspin-cloud/`. Then it builds `bsp-setup` and appends each folder to a copy of it as its payload (`ci/pack-setup.sh`). The downloads come out in `dist/windows-x64/`:
 
 ```text
 dist/windows-x64/
   BackspinSetup/       Backspin Setup.exe (the payload appended), THIRD-PARTY-NOTICES.txt
   BackspinPortable/    Backspin.exe, Backspin Recorder.exe, THIRD-PARTY-NOTICES.txt
                          addons/<id>/  addon.json, Backspin <Name>.exe, THIRD-PARTY-NOTICES.txt
+  BackspinSetupWithCloud/, BackspinPortableWithCloud/
+                       the same two with the add-on backspin-cloud
   BackspinStore/       the same as BackspinPortable, with the store build of Backspin.exe
 ```
 
 - **The setup** installs per user into `%LOCALAPPDATA%\Programs\Backspin` with the add-ons you switch on. Run again (the download, or Modify in Apps & Features), it adds and removes add-ons, updates the base to its version, or uninstalls. Headless: `"Backspin Setup.exe" [--install-dir <dir>] [--addons <id,...>] --quiet` and `--uninstall --quiet` (`bsp_setup::cli`). The copy in the install folder hands over to a copy in the temp folder and exits at once, so a headless uninstall through it returns before the folder is gone (`bsp_setup::handover`).
-- **The portable folder** is the base with every add-on, unpacked and run where it lies. It writes no registry entry and no shortcut.
+- **Without and with Backspin Cloud.** The two downloads with the plain names hold nothing of the add-on `backspin-cloud`: no program, no page and no entry in the setup. The other files are the same. A setup without it leaves an installed Backspin Cloud at its old version (`bsp_setup::plan`), so its users update with the setup that carries it.
+- **The portable folder** is the base with its add-ons, unpacked and run where it lies. It writes no registry entry and no shortcut.
 - **The payload** is the portable folder as a ustar archive under `gzip -9`, behind a trailer `BSPSETUP` and its length in 16 hex digits (`bsp_setup::payload`). `ci/pack-setup.sh` writes it with `tar` and `gzip` alone, so it runs on the Linux runner and in Git Bash on a local `dist\`: `sh ci/pack-setup.sh <backspin-setup.exe> <folder> <output exe>`. Deflate was chosen over zstd: zstd packs about a fifth smaller but takes about four times as long, flate2 is already in the dependency tree, and `gzip` is in every image.
 
 **The store folder** `BackspinStore/` is the portable folder with `Backspin.exe` built a second time with `BSP_CHANNEL=store`. That build shows no tip link; the rest is byte for byte the portable folder's. It carries no setup. It is not published to Creative Downloads.
 
-`ci/publish-creative-downloads.sh` publishes the setup and the portable folder as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so the setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins both downloads with no change here. The publish stops when one of its files is missing from the portable folder or the setup has no payload.
+`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins every download with no change here. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
 
 ## Checks
 

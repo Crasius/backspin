@@ -3,7 +3,7 @@
 # <folder>, laid out as dist\ is (the base at its top, each add-on in addons/<id>/), as a ustar
 # archive compressed with gzip -9, then the trailer "BSPSETUP" and the payload's length in bytes
 # as 16 lower-case hex digits. Files whose name starts with a dot (.shipped, .staging) stay out.
-# Runs on the Linux runner (ci/build-release.sh) and locally in Git Bash on a dist folder.
+# Runs on the Linux runner (ci/publish-creative-downloads.sh) and locally in Git Bash on a dist folder.
 # Usage: pack-setup.sh <setup exe without payload> <folder> <output exe>
 set -eu
 setup="${1:?Name the setup program.}"

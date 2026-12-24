@@ -1,8 +1,7 @@
 #!/bin/sh
 # Unpacks the tools the CI image carries on top of the cargo-xwin image into $BUILD_DEPS
-# (ci/image.sh; docs/release.md, CI image): cargo-about for the license notices, pinned by its
-# checksum. Nothing goes into the image's own folders: the runner drops every capability
-# (docs/release.md, Runner).
+# (ci/image.sh): cargo-about for the license notices, pinned by its
+# checksum. Nothing goes into the image's own folders: the runner drops every capability.
 # Usage: install-build-deps.sh
 set -eu
 root="${BUILD_DEPS:?Name the folder to unpack into.}"

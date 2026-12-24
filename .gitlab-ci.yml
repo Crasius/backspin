@@ -1,6 +1,5 @@
 # Backspin CI/CD on the project's GitLab (docs/release.md).
-# The one runner is shared and busy, so a pipeline runs only what verifies something not yet
-# verified.
+# A pipeline runs only what verifies something not yet verified.
 # Merge requests: the gate before a merge into main. Format, repository rules and notices, the two
 # clippy passes and the doc build against the Windows target on the crates the change touched and
 # their dependents, and a secret scan of the request's commits, as parallel jobs in the CI image
@@ -9,7 +8,7 @@
 # pipeline passed (ci/main-scope.sh, a child pipeline). No release build: the tag builds its own.
 # A protected tag vX.Y.Z runs the checks and the release build and publishes the build to
 # Creative Downloads (cdl).
-# Backspin runs on Windows x64 only and the instance's only runner is Linux amd64, so every
+# Backspin runs on Windows x64 only and the pipeline on Linux amd64, so every
 # Windows step is a cross-build with cargo-xwin.
 
 workflow:
@@ -18,7 +17,7 @@ workflow:
   auto_cancel:
     on_new_commit: interruptible
   rules:
-    # Merge requests from this project only; fork merge requests never run on the shared runner.
+    # Merge requests from this project only; fork merge requests never run here.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
@@ -33,7 +32,7 @@ stages: [image, check, build, release]
 
 include:
   # The publish template of the Creative Downloads CLI; its project path is the CI variable
-  # CDL_CI_PROJECT (docs/release.md, CI variables).
+  # CDL_CI_PROJECT.
   - project: $CDL_CI_PROJECT
     ref: v0.9.0
     file: templates/cdl.gitlab-ci.yml
@@ -50,7 +49,7 @@ include:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $CI_COMMIT_REF_PROTECTED == "true"
 
 # ---------------- image ----------------
-# The CI image (ci/image.sh, docs/release.md, CI image). From the base image when what it is made
+# The CI image (ci/image.sh). From the base image when what it is made
 # from changed (.image-inputs); on main after any other push from the last image, so only the
 # changed crates build and the next merge request finds them fresh. A dependency, a manifest or a
 # profile is such an other push: the update runs in `latest`, whose tools are the same, and cargo
@@ -75,7 +74,7 @@ ci-image:
       changes:
         paths: !reference [.image-inputs]
     # By hand on main: a fresh image without a change (Build > Pipelines > Run pipeline, or
-    # `glab ci run -b main`), for example after a project move emptied the registry.
+    # `glab ci run -b main`).
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
 
 ci-image-update:
@@ -106,7 +105,7 @@ prune-images:
 # the merge commit's tree with its second parent's, the merge request head whose pipeline passed,
 # and writes the child pipeline main-checks starts: the checks when the trees differ, else one
 # short job that names the merge request (ci/main-scope.sh). A rule cannot compare trees, and the
-# checks exiting at once would still start six pods on the busy runner.
+# checks exiting at once would still start six jobs.
 main-scope:
   stage: image
   image: $XWIN_IMAGE

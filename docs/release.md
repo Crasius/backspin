@@ -12,7 +12,7 @@ The tag must equal the version in `Cargo.toml`: the build job stops otherwise (`
 
 ## Platforms
 
-Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the encoders' native SDKs). The CI runner is Linux amd64, so every Windows step is a cross-build: `cargo xwin` in the `cargo-xwin` image, pinned by digest in `ci/image.yml`, with the MSVC CRT and the Windows SDK that `xwin` downloads into `.xwin-cache`.
+Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the encoders' native SDKs). The pipeline runs on Linux, so every Windows step is a cross-build: `cargo xwin` in the `cargo-xwin` image, pinned by digest in `ci/image.yml`, with the MSVC CRT and the Windows SDK that `xwin` downloads into `.xwin-cache`.
 
 | Download | Target | Runs on |
 |---|---|---|
@@ -55,59 +55,18 @@ dist/windows-x64/
 
 ## Checks
 
-The merge request pipeline is the full check before a merge into `main` (`only_allow_merge_if_pipeline_succeeds`). The local check (`scripts/rust-check.sh`) checks the crates a change touches and their dependents; the pipeline also runs the plain clippy pass and the doc build of the whole workspace. Its jobs, in `ci/checks.yml`, run in parallel, each in a pod of its own, in the CI image (below):
+The merge request pipeline checks every change before it reaches `main`; the local check is `scripts/rust-check.sh`. The jobs are in `ci/checks.yml`:
 
-- `lint`: `cargo fmt --all --check`, `sh .agents/hooks/repo-check.sh` (repo-lint included), `ci/repo-lint-base.sh`, which runs repo-lint against the merge request's base or the commit before the push (`ci/base.sh`), so that a raised length allowlist fails (RL002), and repo-lint's own tests on the host.
-- `notices`: `sh scripts/notices.sh --check` (Third-party notices). In a merge request only when one of its inputs changed: `ci/notices-inputs.yml`, the one list, included by `.gitlab-ci.yml`. cargo-about processes the three manifests in parallel.
-- `clippy-tests`, `clippy`, `doc` (`ci/rust-check.sh`): the two clippy passes and the doc build against the Windows target, for the whole workspace. `--all-targets` lints the libraries with `test-support` on and type-checks every test; the plain pass lints the shipped variant (rule `rust`, Check). `cargo xwin` has no doc command, so `ci/doc.sh` takes over the environment of `cargo xwin env` for a plain `cargo doc`.
+- `lint`: the format, `sh .agents/hooks/repo-check.sh` with repo-lint, and repo-lint's own tests.
+- `notices`: `sh scripts/notices.sh --check` (Third-party notices), when one of its inputs changed.
+- `clippy-tests`, `clippy`, `doc` (`ci/rust-check.sh`): the two clippy passes and the doc build against the Windows target, for the whole workspace. `--all-targets` type-checks every test; the plain pass lints the shipped variant (rule `rust`, Check).
 - `secret-scan` (Secret scan).
 
-A merge request that changes no file a cargo pass can read (the list `.rust-inputs` in `ci/checks.yml`; a docs-only change) runs only `lint` and `secret-scan`. A new push to a merge request cancels its running pipeline, started jobs included (`workflow:auto_cancel:on_new_commit: interruptible`; every job is interruptible but the publish). `build-windows-x64` runs on the tags and in a pipeline started by hand on `main`, after the checks.
-
-**main.** `main` merges with merge commits. When the branch includes `origin/main` at the last pipeline, the merge commit's tree is its second parent's, the request's head, whose pipeline GitLab required to pass. Checking that tree again verifies nothing. A rule cannot compare trees, so a push to `main` runs no check job of its own: job `main-scope` (`ci/main-scope.sh`, a pod in the base image with a clone of depth 2) compares the trees and writes the configuration of a child pipeline, which `main-checks` starts after the image job (`strategy: depend`, so the child's result is the pipeline's):
-
-| Push to `main` | Child pipeline |
-|---|---|
-| merge commit with its second parent's tree, and that parent is the head of a merge request (`refs/merge-requests/<iid>/head`) | `merge-request-checked`: one pod without a clone that names the request |
-| anything else: `main` moved between the request's pipeline and the merge, a push that is not a merge, a parent that is no request's head, a git error | every check of `ci/checks.yml`, as on a tag; `lint` compares with the commit before the push (`PUSH_BEFORE_SHA`, `ci/base.sh`) |
-
-Checks that exit at once after a tree compare were not taken: they would still start six pods, five of them pulling the new `latest`. The rest of a `main` pipeline is the image update (CI image) and `prune-images`.
-
-**What the passes build.** The CI image holds the three passes and repo-lint's host build done for the commit it was made from, and the list of that commit's files. `ci/restore-mtimes.sh` dates every file of the job's clone that is the same as there back to 2000-01-01. Cargo judges a workspace crate's freshness by its files' modification times, and a fresh clone dates every file now. So cargo, by its own fingerprints, builds exactly the crates whose files changed since the image's commit and the crates that depend on them, and finds every other crate and every dependency fresh. The passes take the whole workspace (`--workspace`) because a subset (`-p`) unifies other features: `windows`, `eframe`, `wgpu-hal` and a dozen more crates would be built again in every job.
+A change without a file that a cargo pass reads runs only `lint` and `secret-scan`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
 
 ### Tests
 
 The workspace is built for Windows only: `bsp-model`, which nearly every crate depends on, calls Win32 for its clock, and the pipeline crates need D3D11, WGC or WASAPI. So their tests do not run on the Linux runner; they run locally through `scripts/rust-check.sh`, under cargo-nextest (rule `rust-build`, The check). The pipeline type-checks every test in `clippy-tests` and runs repo-lint's own tests on the host. It does not link the tests (`cargo xwin test --no-run`): the local check builds and runs them, and the release build links every program. Wine is not used: most tests need a real D3D11 device, WGC or WASAPI, which it does not offer, and a test that passes under Wine says nothing of Windows.
-
-## CI image
-
-`ci/image.sh` builds `$CI_REGISTRY_IMAGE/ci`: the `cargo-xwin` image (`XWIN_IMAGE`, by digest) plus one layer with cargo-about (`ci/install-build-deps.sh`), the toolchain of `rust-toolchain.toml` with the Windows target, the MSVC CRT and Windows SDK of xwin, the unpacked crates of `Cargo.lock` and `/opt/target` with the builds above. The job runs in the image it extends, so the layer is what the job wrote; `crane` puts it onto the base and pushes, with no Docker daemon. The jobs and the image share their paths, variables and commands (`.rust-env`, `ci/rust-check.sh`), which keeps cargo's fingerprints equal.
-
-| Pipeline | Image job | Tag the Rust jobs use |
-|---|---|---|
-| merge request that changes what the image is made from (`.image-inputs`) | `ci-image` from the base | `mr-<iid>-<pipeline id>`, its own |
-| other merge request | none | `latest` |
-| `main` after a change to those | `ci-image` from the base, `latest` | `latest`, after the job |
-| `main` after any other push, a dependency, a manifest or a profile included | `ci-image-update` from `latest`: cargo builds what the change touched | `latest`, after the job |
-| tag | none | `latest` |
-
-**What the image is made from** is the list `.image-inputs` in `ci/image.yml`: that file (the base image `XWIN_IMAGE` by digest, `WINDOWS_TARGET` and `.rust-env`, the paths and variables of the image's builds), `ci/image.sh`, `ci/install-build-deps.sh` (cargo-about), `ci/restore-mtimes.sh` and `rust-toolchain.toml`. Only these build an image from the base, about 9 to 12 minutes: the update job runs in `latest`, so a new base, tool or toolchain needs the cold build to reach the image. Everything else (a dependency or a profile in a manifest, the lock, the flags of a pass in `ci/rust-check.sh` or `ci/doc.sh`, or any other line of `.gitlab-ci.yml`) is the incremental update's work: cargo's fingerprints build again what changed. An update after a dependency change keeps the old dependency's builds in `/opt/target` until the next cold build; every image job prints the folder's size (Runner).
-
-The jobs pull `latest` on every start, so a new image counts from the next job. An image older than `main` stays correct: cargo builds what changed since its commit, so a merge request only takes longer.
-
-**When `latest` is gone.** Every Rust job of a merge request that does not build its own image pulls `latest`, so without it they fail at the pull (`ErrImagePull ... ci:latest: not found`). GitLab moves no project that still holds registry tags, so a project move empties the registry. Rebuild it from the base with one pipeline on `main`: `glab ci run -b main` (or Build > Pipelines > Run pipeline); `ci-image` runs for a `web` or `api` pipeline on `main`.
-
-**Who may push `latest`.** The registry protects the tag `latest` (tag protection rule `^latest$`: push and delete only by an administrator). A pipeline's job token acts with the role of the user who started it and is refused (`PROTECTED_TAG: insufficient permissions to push or delete protected tag`). A deploy token passes the rule. The deploy token (`write_registry`, `read_registry`) lies in the protected variables `CI_IMAGE_PUSH_USER` and `CI_IMAGE_PUSH_TOKEN` (masked), which only protected refs see, and `ci/image.sh` pushes `latest` with it and nothing else. So only `main`'s pipeline, or a protected tag's, can set `latest`; a merge request pipeline sees neither variable. The release build also checks that its image was built from a commit on `main` (`ci/check-image-origin.sh`: the image names its commit in `/opt/target/ci-image-commit` and in the label `org.opencontainers.image.revision`) and stops otherwise.
-
-**Merge request images.** A merge request has one image at most: after its image job pushed `mr-<iid>-<pipeline id>`, `ci/prune-images.py` deletes the request's older ones. Job `prune-images` runs in every merge request and `main` pipeline and deletes every image of a request that is no longer open, so a merged request's image goes with the merge's `main` pipeline and a closed request's with the next pipeline of any request or of `main`; GitLab starts no pipeline when a request is closed. The registry's cleanup policy is the backstop: daily, tags matching `^mr-.*` older than 7 days, the shortest age it offers. `latest` is kept by `name_regex_keep` and, being protected, cannot be removed by a cleanup policy anyway.
-
-## Runner
-
-The jobs run as pods of a Kubernetes executor. Its limits shape the jobs:
-
-- Every capability is dropped: a job's root cannot switch users, change owners or write to another user's files. So `ci/install-build-deps.sh` unpacks `cargo-about` into `/opt/build-deps` instead of installing it, and the image is built without a Docker daemon.
-- A job's CPU, memory and disk are limited. So jobs build without incremental data and without debug info, and each prints what `/opt/target` takes at its end.
-- The Rust jobs use no GitLab cache: the image holds what a cache would.
 
 ## Secret scan
 
@@ -124,38 +83,6 @@ Every package holds `THIRD-PARTY-NOTICES.txt` beside its program, and the setup'
 - The script appends what no crate brings: the Inter font's OFL text (`ui-theme`, in every program), the licenses of the NVENC, NVDEC, AMF and VPL headers the bindings were written from (each in the programs that link it; every add-on gets the decoder ones through `bsp-decode`) and the AnalogSense SDK's MIT notice (`bsp-input`, in the app and the recorder).
 - The Rust standard library and the statically linked Microsoft C runtime are named by hand in the file's preamble. egui's fonts come through `epaint_default_fonts`.
 - Backspin itself is licensed under FSL-1.1-ALv2: `LICENSE` at the root, `license-file` in the workspace's manifest.
-
-## CI variables
-
-Set them in the project's CI/CD settings or with `glab variable set`. The three `CDL_*` publish variables are protected, so only `main` and protected tags can read them.
-
-| Variable | Holds |
-|---|---|
-| `CDL_CI_PROJECT` | The project path of the Creative Downloads CLI, whose publish template `.gitlab-ci.yml` includes. Not protected: every pipeline reads the include. |
-| `CDL_TOKEN` | Creative Downloads token with the scopes `creations:read` and `packages:publish`. Also masked. |
-| `CDL_CREATION` | The creation "Backspin" |
-| `CDL_VARIANT` | Its variant |
-
-Creative Downloads' CI template installs `cdl` in the job with the job token. If that project's inbound job token scope is turned on, its allowlist must name this project.
-
-## Renew the token
-
-The token expires 180 days after it was made; job `creative-downloads` cannot publish after that. After the maintainer has logged in with `cdl auth login`, pipe the new secret straight into the variable, so that it reaches neither a file nor a log:
-
-```sh
-cdl token create --name "backspin release job" --expires-in 180 \
-    --scope creations:read --scope packages:publish \
-  | GITLAB_HOST=<gitlab host> glab variable set CDL_TOKEN --masked --protected -R <group>/<project>
-```
-
-## GitHub mirror
-
-The public repository is <https://github.com/Crasius/backspin>. Only the GitLab project's push mirror writes to it; nobody pushes or merges there (rule `git-flow`).
-
-- **GitLab side:** Settings, Repository, Mirroring repositories holds one push mirror to `ssh://git@github.com/Crasius/backspin.git` with SSH public key authentication and "Mirror only protected branches". It carries `main` and every tag, so a tag pushed to `origin` is public.
-- **GitHub side:** the mirror's public key is a deploy key with write access (Settings, Deploy keys). Two rulesets let only deploy keys write: one covers updating, deleting and force-pushing `main`, the other creating, changing and deleting `v*` tags. No account bypasses them, the owner's included. Merging is limited to merge commits, GitHub Actions need approval for every pull request of an outside contributor, and private vulnerability reporting and secret scanning with push protection are on. The rulesets, the approval, vulnerability reporting and secret scanning need a public repository; while it is private they are off, so check them after making it public.
-- **A mirror run that fails:** the GitLab page shows the error. A rejected key means the deploy key was removed or lost its write access: read the key again (`GET /projects/:id/remote_mirrors/:mirror_id/public_key`) and add it as a deploy key.
-- **Pull requests** land through GitLab (`scripts/land-pr.sh`, rule `git-flow`); `.github/workflows/pull-request.yml` checks them on a Windows runner.
 
 ## Limits
 

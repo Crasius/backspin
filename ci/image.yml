@@ -1,4 +1,4 @@
-# What the CI image is made from beyond the sources (ci/image.sh; docs/release.md, CI image): its
+# What the CI image is made from beyond the sources (ci/image.sh): its
 # base image, the target its toolchain adds, the paths and variables its builds run with. The
 # image jobs and every job that runs in the image include this file, so cargo finds the image's
 # builds fresh. Only an edit of what the image is made from belongs here: a change to this file
@@ -30,7 +30,7 @@ variables:
     CARGO_TARGET_DIR: /opt/target
     XWIN_CACHE_DIR: /opt/xwin
     BUILD_DEPS: /opt/build-deps
-    # Keeps the build folder inside the runner's disk limit (docs/release.md, Runner).
+    # Keeps the build folder inside the runner's disk limit.
     CARGO_INCREMENTAL: "0"
     CARGO_PROFILE_DEV_DEBUG: "0"
     CARGO_PROFILE_TEST_DEBUG: "0"

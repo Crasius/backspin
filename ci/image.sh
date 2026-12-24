@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the CI image: the cargo-xwin image ($XWIN_IMAGE) plus one layer that holds everything a
-# job would otherwise install, download or compile first (docs/release.md, CI image): cargo-about
+# job would otherwise install, download or compile first: cargo-about
 # (ci/install-build-deps.sh), the toolchain rust-toolchain.toml pins with the Windows target, the
 # MSVC CRT and Windows SDK, the crates of Cargo.lock, and the three cargo passes of
 # ci/rust-check.sh and repo-lint's host build, done for this commit, whose file list it records
@@ -13,8 +13,8 @@
 # and in the label org.opencontainers.image.revision (ci/check-image-origin.sh).
 # `latest` is a protected tag that only an administrator may push or delete; the job token of any
 # pipeline is refused, so only main's jobs push it, with the deploy token in the protected
-# variables CI_IMAGE_PUSH_USER and CI_IMAGE_PUSH_TOKEN, which no merge request pipeline sees
-# (docs/release.md, CI image). A merge request's image `mr-<iid>-<pipeline>` is pushed with the
+# variables CI_IMAGE_PUSH_USER and CI_IMAGE_PUSH_TOKEN, which no merge request pipeline sees.
+# A merge request's image `mr-<iid>-<pipeline>` is pushed with the
 # job token, and the request's older images go at once (ci/prune-images.py).
 # Usage: image.sh <tag>   (pushes $CI_REGISTRY_IMAGE/ci:<tag>)
 set -eu

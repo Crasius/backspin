@@ -1,5 +1,5 @@
-"""Deletes the merge request images of the CI image that are no longer needed (docs/release.md,
-CI image): every `mr-<iid>-<pipeline>` tag of a merge request that is no longer open (merged or
+"""Deletes the merge request images of the CI image that are no longer needed:
+every `mr-<iid>-<pipeline>` tag of a merge request that is no longer open (merged or
 closed), and of an open one every tag but its newest pipeline's. It never touches another tag;
 `latest` is protected in the registry besides.
 

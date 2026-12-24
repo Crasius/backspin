@@ -271,6 +271,8 @@ pub enum Problem {
     /// The target's place is not one this module connects to (an endpoint that is neither
     /// `https` nor loopback, a name that is no bucket's).
     BadSetup,
+    /// The space the target gives the user is used up.
+    Full,
     /// The target will not take this object.
     Rejected,
     /// The object or the upload is not there.
@@ -287,7 +289,7 @@ impl Problem {
     pub const fn class(self) -> ErrorClass {
         match self {
             Self::Unreachable | Self::Busy | Self::Damaged | Self::Stopped => ErrorClass::Later,
-            Self::KeysRefused | Self::NoBucket | Self::BadSetup => ErrorClass::Refused,
+            Self::KeysRefused | Self::NoBucket | Self::BadSetup | Self::Full => ErrorClass::Refused,
             Self::Rejected | Self::Missing | Self::Replaced | Self::PastEnd => ErrorClass::Clip,
             Self::Unsupported => ErrorClass::Unsupported,
         }

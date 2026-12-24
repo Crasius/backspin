@@ -330,6 +330,12 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
         waits_for,
         failed: failed_clips(control.due.failed()),
         last_problem: control.board.last_problem(),
+        space: None,
+        can_delete: control
+            .live
+            .as_ref()
+            .and_then(|live| live.config.last_check)
+            .map(|check| check.can_delete),
     });
     asks::show_page(control, flights.into_iter().map(|(_, flight, _)| flight).collect());
 }

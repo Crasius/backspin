@@ -14,6 +14,8 @@ pub mod quick;
 mod saved;
 mod wire;
 
+pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
+pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 
@@ -128,6 +130,8 @@ pub struct SettingsPage {
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
     pub(crate) keyboards: input::Keyboards,
+    /// The places off this PC that keep copies of the clips (`addons`).
+    pub(crate) places: addons::Places,
 }
 
 impl SettingsPage {
@@ -210,6 +214,7 @@ impl SettingsPage {
             about,
             utc_offset_minutes,
             keyboards: input::Keyboards::default(),
+            places: addons::Places::default(),
         }
     }
 
@@ -493,9 +498,19 @@ impl SettingsPage {
         library::set_tile_size(self, size, now);
     }
 
-    /// The app's Add-ons page switched add-on `id` on or off; saved at once.
+    /// Switches add-on `id` on or off; saved at once.
     pub fn set_addon(&mut self, id: bsp_model::addon::AddonId, enabled: bool, now: f64) {
         addons::set(self, id, enabled, now);
+    }
+
+    /// The places off this PC as they are now, in the list's order.
+    pub fn set_places(&mut self, places: Vec<Place>) {
+        self.places.all = places;
+    }
+
+    /// The move of clips as it is now; `None` takes its card away.
+    pub fn set_moving(&mut self, moving: Option<Moving>) {
+        self.places.set_moving(moving);
     }
 
     /// The microphone's last level the recorder's meter sent, if any came.

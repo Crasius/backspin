@@ -26,6 +26,8 @@
 //! those as copies of this add-on with these same fields in `detail`
 //! (`bsp_model::clip::copy`, Copies of version 3 and 4).
 
+use std::collections::BTreeMap;
+
 use bsp_model::addon::{AddonId, CLOUD_S3};
 use bsp_model::clip::{ClipCopy, Sidecar};
 use bsp_model::time::WallTime;
@@ -39,8 +41,12 @@ use crate::settings::TargetId;
 pub struct CloudCopy {
     pub target: TargetId,
     /// The video's object name on the target, `<prefix>/<game folder>/<file name>`. The
-    /// picture and the sidecar lie beside it with the same stem ([`CloudCopy::sibling`]).
+    /// picture and the sidecar lie beside it with the same stem ([`CloudCopy::sibling`]). A
+    /// target that names objects by itself has its own name here.
     pub object: String,
+    /// The objects of the picture, the sidecar and the layout by their extension, on a target that
+    /// names objects by itself; empty where the names follow from [`Self::object`].
+    pub beside: BTreeMap<String, String>,
     /// The length of the file that was read.
     pub size: ByteSize,
     /// The file's modified time when the upload began to read it, to the millisecond.
@@ -62,6 +68,8 @@ pub struct CloudCopy {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3Detail {
     pub object: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub beside: BTreeMap<String, String>,
     pub etag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
@@ -74,9 +82,13 @@ impl CloudCopy {
         self.size == size && self.file_modified == modified
     }
 
-    /// The object name beside the video with `extension` (`jpg` for the picture, `json` for the
-    /// sidecar), or `None` when the video's name has no extension to replace.
+    /// The object beside the video with `extension` (`jpg` for the picture, `json` for the
+    /// sidecar): the recorded one, or the video's name with that extension; `None` when neither
+    /// names one.
     pub fn sibling(&self, extension: &str) -> Option<String> {
+        if !self.beside.is_empty() {
+            return self.beside.get(extension).cloned();
+        }
         let (folder, name) = match self.object.rsplit_once('/') {
             Some((folder, name)) => (Some(folder), name),
             None => (None, self.object.as_str()),
@@ -104,6 +116,7 @@ impl CloudCopy {
         Some(Self {
             target,
             object: detail.object,
+            beside: detail.beside,
             size: copy.size,
             file_modified: copy.file_modified,
             etag: detail.etag,
@@ -143,6 +156,7 @@ impl CloudCopy {
     pub fn into_copy_of(self, addon: AddonId, label: &str) -> ClipCopy {
         let detail = S3Detail {
             object: self.object,
+            beside: self.beside,
             etag: self.etag,
             crc64nvme: self.crc64nvme,
             verified: self.verified,
@@ -169,6 +183,7 @@ mod tests {
     fn copy(verified: bool) -> CloudCopy {
         CloudCopy {
             target: TargetId::new("r2").unwrap(),
+            beside: BTreeMap::new(),
             object: "clips/cs2/Counter-Strike 2 2026-11-06 21-30-15 Ace.mp4".to_owned(),
             size: ByteSize::from_mib(300),
             file_modified: WallTime::from_unix_millis(1_794_000_615_250),
@@ -198,6 +213,18 @@ mod tests {
         assert_eq!(named("clips/v1.2/noext").sibling("json"), None, "a dot in a folder only");
         assert_eq!(named("clips/v1.2/.mp4").sibling("json"), None, "no stem");
         assert_eq!(named("a.mp4").sibling("json").as_deref(), Some("a.json"), "no prefix");
+    }
+
+    /// A target that names objects by itself: the picture is found by the name it was recorded
+    /// under, and the names survive the sidecar.
+    #[test]
+    fn objects_a_target_names_itself_are_found_by_their_recorded_names() {
+        let beside = BTreeMap::from([("jpg".to_owned(), "id-2".to_owned())]);
+        let by_id = CloudCopy { object: "id-1".to_owned(), beside, ..copy(true) };
+        assert_eq!(by_id.sibling("jpg").as_deref(), Some("id-2"));
+        assert_eq!(by_id.sibling("json"), None, "none was recorded");
+        let entry = by_id.clone().into_copy("By id");
+        assert_eq!(CloudCopy::of(&entry), Some(by_id));
     }
 
     /// A copy goes into the sidecar's generic shape and comes back the same; only a verified

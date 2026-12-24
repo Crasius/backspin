@@ -10,10 +10,11 @@
 //!   says what it does, with the add-on's confirmation and "Keep" under it; only the
 //!   confirmation sets it.
 //!
-//! The cards work on plain values ([`Rules`]); each add-on maps its own settings to them and
-//! back, and says its words ([`RulesWords`]). [`show`] says whether the user changed anything,
+//! The cards work on plain values ([`Rules`]), made from an add-on's settings ([`Rules::of`]) and
+//! read back into them; the add-on says its words ([`RulesWords`]). [`show`] says whether the user changed anything,
 //! so the add-on posts the whole rules at once, as the app's settings save on a change.
 
+use bsp_cloud::settings::{AfterUpload, AgeUnit, UploadAge, UploadKinds};
 use egui::Ui;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
@@ -43,6 +44,37 @@ pub struct Rules {
     /// Keep (`false`) or remove the video after a proven copy; `None` hides the group, before a
     /// place is set up.
     pub remove: Option<bool>,
+}
+
+impl Rules {
+    /// The cards' values for these rules; `after` is `None` before a place is set up.
+    pub fn of(age: UploadAge, kinds: UploadKinds, after: Option<AfterUpload>) -> Self {
+        Self {
+            age: age.count,
+            unit: AgeUnit::ALL.iter().position(|unit| *unit == age.unit).unwrap_or(0),
+            auto_clips: kinds.auto_clips,
+            manual_clips: kinds.manual_clips,
+            recordings: kinds.recordings,
+            remove: after.map(|after| after == AfterUpload::Remove),
+        }
+    }
+
+    pub fn upload_after(&self) -> UploadAge {
+        let unit = AgeUnit::ALL.get(self.unit).copied().unwrap_or(AgeUnit::Months);
+        UploadAge { count: self.age, unit }
+    }
+
+    pub const fn kinds(&self) -> UploadKinds {
+        UploadKinds {
+            auto_clips: self.auto_clips,
+            manual_clips: self.manual_clips,
+            recordings: self.recordings,
+        }
+    }
+
+    pub fn after_upload(&self) -> Option<AfterUpload> {
+        self.remove.map(|remove| if remove { AfterUpload::Remove } else { AfterUpload::Keep })
+    }
 }
 
 /// What an add-on's cards say (module doc).

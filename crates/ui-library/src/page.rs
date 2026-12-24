@@ -38,7 +38,7 @@ use bsp_store::library::{self, ClipEntry, KeptReason, LibraryScan, ScanNote, Tri
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
-use ui_theme::toasts::{MAX_VISIBLE, ToastAction, WaysOut, take_retry};
+use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
@@ -425,10 +425,8 @@ impl Library {
             self.state.selection.clear();
         }
         self.shown_in = Some(pass);
-        self.poll_scan(view, now);
-        self.poll_reads(view.background);
+        self.take_news((view.background, view.toasts), now);
         self.poll_write(view, now);
-        self.shelf.poll(view.toasts, now);
         let mut changes = self.take_retries(&ctx, view.background);
         changes.append(&mut self.head_changes);
         self.count_tags();
@@ -471,7 +469,10 @@ impl Library {
         self.start_write(view, now);
     }
 
-    fn poll_scan(&mut self, view: &mut View<'_>, now: f64) {
+    /// Takes what the workers read: the page as it shows, the app for a page that counts clips.
+    pub fn take_news(&mut self, (background, toasts): (&Background, &mut Toasts), now: f64) {
+        self.poll_reads(background);
+        self.shelf.poll(toasts, now);
         let Some(scan) = self.scan.as_mut() else {
             return;
         };
@@ -486,11 +487,11 @@ impl Library {
                 self.scan = None;
                 let folder = open_folder_action(self.sources.paths.clips_dir());
                 let ways = WaysOut::new(ToastAction::retry(Id::unique(SCAN_RETRY))).and(folder);
-                view.toasts.error(now, format!("Could not read the clips folder. {LOST}"), ways);
+                toasts.error(now, format!("Could not read the clips folder. {LOST}"), ways);
             }
         }
         if std::mem::take(&mut self.scan_again) {
-            self.refresh(view.background);
+            self.refresh(background);
         }
     }
 

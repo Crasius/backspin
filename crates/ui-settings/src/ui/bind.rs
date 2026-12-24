@@ -27,6 +27,9 @@
 //!   GPU whose encoder takes no regions, "Off" and the reason, no board.
 //! - **Input**: what the recorder stores of the mouse and the keys, the board of the keys to
 //!   record, and the input overlay's default ([`input`]).
+//! - **Copies off this PC**: the place that gets copies of the clips, with its state under it
+//!   ([`places`]).
+//! - **Move clips**: the clips of one of these places go to another ([`moving`]).
 //! - **What a change does to the running games** takes the hint's place while a game runs and its
 //!   effective value changed (`logic::live`): on a game's page only for a running game, on the
 //!   pages of all games whenever a running game follows the changed default. A hint that reads
@@ -35,7 +38,9 @@
 
 pub(crate) mod backdrop;
 pub(crate) mod input;
+pub(crate) mod moving;
 pub(crate) mod overlay;
+pub(crate) mod places;
 pub(crate) mod regions;
 mod video;
 
@@ -96,6 +101,14 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     if def.id == RowId::Folder && page.view.folder.is_some() {
         folder_field(ui, page, card, now);
         return;
+    }
+    if def.id == RowId::Places {
+        places::row(ui, page, card, def);
+        message(ui, page, card, Field::Addons, now);
+        return;
+    }
+    if def.id == RowId::Move {
+        return moving::row(ui, page, card);
     }
     let label = def.label.text(page).into_owned();
     let second = note::second_line(page, def);
@@ -213,9 +226,11 @@ pub(crate) fn control(
             super::about::row(ui, page, id);
             None
         }
-        // A game page and Export draw their own rows (`super::game`, `super::export`), and the
-        // search shows them with Open (`super::search`).
-        RowId::Targets
+        // The places' and the move's rows draw themselves (`places`, `moving`); a game page and Export draw their own rows
+        // (`super::game`, `super::export`), and the search shows them with Open (`super::search`).
+        RowId::Places
+        | RowId::Move
+        | RowId::Targets
         | RowId::Modes
         | RowId::JoinWithin
         | RowId::WaitAfter

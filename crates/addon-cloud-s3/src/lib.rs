@@ -1,4 +1,4 @@
-//! `Backspin Cloud.exe`, the add-on `cloud-s3` (`docs/architecture.md`, Cloud): the program that
+//! `Backspin S3 Storage.exe`, the add-on `cloud-s3` (`docs/architecture.md`, Cloud): the program that
 //! sends the user's clips to the S3-compatible bucket they set up, plays clips only in the bucket
 //! for the app's player and owns the target's settings page. It has no window and no tray icon; the
 //! recorder starts it while the add-on is switched on, and so does the app. A debug build with the

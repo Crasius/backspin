@@ -89,6 +89,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
     let (to_send, up, away) = (ClipId::from_u128(1), ClipId::from_u128(2), ClipId::from_u128(3));
     let mut uploaded = clip(2, 2);
     let copy = CloudCopy {
+        beside: std::collections::BTreeMap::new(),
         target: target.clone(),
         object: "backspin/cs2/2.mp4".to_owned(),
         size: uploaded.size,
@@ -252,5 +253,34 @@ fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
     );
     assert!(!marked(&asked), "the user's upload cleared the mark on the disk");
     assert!(marked(&left), "the clip nobody asked for keeps it");
+    let _cleaned = std::fs::remove_dir_all(&dir);
+}
+
+/// A clip the app moves between two places is the move's: its age does not send it, an ask does.
+#[test]
+fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
+    let dir = std::env::temp_dir().join(format!("bsp-s3-due-move-{}", std::process::id()));
+    let _absent = std::fs::remove_dir_all(&dir);
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    for folder in [paths.clips_dir(), paths.local_dir()] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    for id in [1, 2] {
+        let video = paths.clips_dir().join(format!("{id}.mp4"));
+        std::fs::write(&video, b"video").unwrap();
+        library::write_new(&clip(id, 90).sidecar, &video).unwrap();
+    }
+    let (moved, other) = (ClipId::from_u128(1), ClipId::from_u128(2));
+    let text = format!(r#"{{"from":"share","current":"{moved}","fetched":["{moved}"]}}"#);
+    std::fs::write(paths.clip_move_file(), text).unwrap();
+    let mut due = Due::new(paths);
+    let target = TargetId::new("r2").unwrap();
+    let planned = |due: &mut Due| {
+        due.read(&CloudSettings::default(), &target, NOW);
+        due.queue().map(|(entry, by_hand)| (entry.id, by_hand)).collect::<Vec<_>>()
+    };
+    assert_eq!(planned(&mut due), [(other, false)]);
+    due.ask(moved);
+    assert_eq!(planned(&mut due), [(moved, true), (other, false)]);
     let _cleaned = std::fs::remove_dir_all(&dir);
 }

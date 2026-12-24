@@ -224,6 +224,7 @@ pub fn write_long_clip(path: &Path, seconds: usize) {
 /// A verified copy of `bytes` as the object `object`, as an upload records it.
 pub fn copy_of(object: &str, bytes: &[u8]) -> CloudCopy {
     CloudCopy {
+        beside: std::collections::BTreeMap::new(),
         target: TargetId::new("fake").unwrap(),
         object: object.to_owned(),
         size: ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap()),

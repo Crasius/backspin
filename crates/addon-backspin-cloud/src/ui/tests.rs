@@ -1,0 +1,236 @@
+//! Walkthroughs of the settings page with kittest, on the app's theme, at the size the app gives
+//! a settings page (the S3 page's). With `BSP_SHOTS` set each state is also shot in both palettes
+//! (`ui_theme::test_support::shots`) as `cloud-<state>-<palette>`.
+
+use bsp_addon::message::Status;
+use bsp_addon::message::status::{Activity, InFlight};
+use bsp_cloud::settings::AfterUpload;
+use bsp_model::settings::Theme;
+use egui::accesskit::Role;
+use egui::vec2;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use ui_theme::theme;
+
+use super::page::Page;
+use super::{Ask, Model, Room, Stand};
+
+type State = (Page, Model, Vec<Ask>);
+
+const GB: u64 = 1_000_000_000;
+
+fn harness(model: Model, theme: Theme) -> Harness<'static, State> {
+    let egui_theme = if theme == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
+    Harness::builder()
+        .with_size(vec2(1212.0, 868.0))
+        .with_theme(egui_theme)
+        .with_context_setup(move |ctx| {
+            ui_theme::test_support::install_with(ctx, theme);
+            ui_widgets::install(ctx);
+        })
+        .build_ui_state(
+            |ui, (page, model, asks): &mut State| {
+                let frame = theme::palette(ui.ctx()).frame;
+                ui.painter().rect_filled(ui.max_rect(), 0, frame);
+                asks.extend(page.show(ui, model));
+            },
+            (Page::default(), model, Vec::new()),
+        )
+}
+
+/// The page of `model` in the dark palette, its ask of coming to it taken.
+fn shown(model: &Model) -> Harness<'static, State> {
+    let mut harness = harness(model.clone(), Theme::Dark);
+    harness.run();
+    assert_eq!(std::mem::take(&mut harness.state_mut().2), [Ask::Opened]);
+    harness
+}
+
+/// What a click on the button `label` asks for, past the pointer's coming to the page.
+fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
+    harness.get_by_role_and_label(Role::Button, label).click();
+    harness.run();
+    let mut asks = std::mem::take(&mut harness.state_mut().2);
+    asks.retain(|ask| *ask != Ask::Back);
+    asks
+}
+
+fn signed_in(stand: Stand) -> Model {
+    Model { stand, email: Some("ada@example.com".to_owned()), ..Model::default() }
+}
+
+/// A plan of 250 GB with `used` of it.
+fn running(used: u64, room: Room) -> Model {
+    let mut model =
+        signed_in(Stand::Running { payment_failed: false, used, limit: 250 * GB, room });
+    model.status.activity = Activity::Waiting;
+    model
+}
+
+/// Every state the page knows, by its name.
+fn states() -> Vec<(&'static str, Model)> {
+    let mut working = running(120 * GB, Room::Fits);
+    working.status = Status {
+        activity: Activity::Working,
+        waiting: 3,
+        in_flight: Some(InFlight { clip: "1".to_owned(), done: 250, total: 1000 }),
+        ..Status::default()
+    };
+    let mut full = running(249 * GB, Room::Full);
+    (full.status.activity, full.status.waiting) = (Activity::Stopped, 4);
+    let mut held = running(249 * GB, Room::Held);
+    (held.status.activity, held.status.waiting) = (Activity::Stopped, 1);
+    let mut unpaid = running(40 * GB, Room::Fits);
+    if let Stand::Running { payment_failed, .. } = &mut unpaid.stand {
+        *payment_failed = true;
+    }
+    let until = Some("Jan 18, 2027".to_owned());
+    let ended = Some("Your sign-in ended. Sign in again to go on.".to_owned());
+    let trouble = Some("no connection".to_owned());
+    vec![
+        ("signed-out", Model::default()),
+        ("browser", Model { stand: Stand::Browser, ..Model::default() }),
+        ("sign-in-ended", Model { note: ended, ..Model::default() }),
+        ("unread", signed_in(Stand::Unread)),
+        ("no-answer", Model { stand: Stand::Unread, trouble, ..Model::default() }),
+        ("no-plan", signed_in(Stand::NoPlan)),
+        ("running", working),
+        ("almost-full", running(231 * GB, Room::Fits)),
+        ("full", full),
+        ("held", held),
+        ("payment-failed", unpaid),
+        ("plan-ended", signed_in(Stand::Ended { until, is_due: false })),
+        ("sign-out", Model { leaving: Some(12), ..running(120 * GB, Room::Fits) }),
+    ]
+}
+
+/// The state `name` of [`states`].
+fn state(name: &str) -> Model {
+    let found = states().into_iter().find(|(state, _)| *state == name);
+    found.expect("a state of the list").1
+}
+
+/// Every state draws in both palettes, and is shot there when shots are asked for (module doc).
+#[test]
+fn every_state_draws_in_both_palettes() {
+    for (theme, tone) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+        let mut harness = harness(Model::default(), theme);
+        for (name, model) in states() {
+            harness.state_mut().1 = model;
+            harness.run();
+            let shot = format!("cloud-{name}-{tone}");
+            ui_theme::test_support::shots::save(&mut harness, &shot).unwrap();
+        }
+    }
+}
+
+/// Signed out there is one button and nothing else; while the browser is open one line says
+/// that the page follows, and an ended sign-in says so above the same button.
+#[test]
+fn signed_out_one_button_starts_and_the_browser_finishes() {
+    let mut page = shown(&Model::default());
+    assert!(page.query_by_label("What uploads").is_none(), "nothing else yet");
+    assert!(page.query_by_label("Sign out").is_none());
+    assert_eq!(asked(&mut page, "Get started"), [Ask::Start]);
+
+    let mut page = shown(&state("browser"));
+    page.get_by_label("Finish in your browser. This page follows by itself.");
+    assert_eq!(asked(&mut page, "Open again"), [Ask::OpenAgain]);
+
+    let mut page = shown(&state("sign-in-ended"));
+    page.get_by_label("Your sign-in ended. Sign in again to go on.");
+    assert_eq!(asked(&mut page, "Get started"), [Ask::Start]);
+}
+
+/// Signed in without a plan the one thing to do is to choose one; a service that does not answer
+/// is named, and the page says that it tries again.
+#[test]
+fn without_a_plan_the_page_leads_to_one() {
+    let mut page = shown(&state("no-plan"));
+    assert_eq!(asked(&mut page, "Open account page"), [Ask::AccountPage]);
+    assert!(page.query_by_label("What uploads").is_none());
+
+    let page = shown(&state("no-answer"));
+    page.get_by_label(
+        "Backspin Cloud did not answer: no connection. Backspin tries again by itself.",
+    );
+}
+
+/// With a plan: the switch pauses, the space reads as text, the account's buttons lead to its
+/// page, the rules set the age and, after the question, Remove.
+#[test]
+fn running_it_shows_the_space_and_takes_the_rules() {
+    let mut page = shown(&state("running"));
+    page.get_by_label("Uploading a clip, 25 % done. 3 clips wait.");
+    page.get_by_role_and_label(Role::ProgressIndicator, "120 GB of 250 GB used");
+    assert_eq!(asked(&mut page, "Change plan"), [Ask::AccountPage]);
+    assert_eq!(asked(&mut page, "Open account"), [Ask::AccountPage]);
+    assert_eq!(asked(&mut page, "Sign out"), [Ask::SignOut]);
+    page.get_by_role_and_label(Role::Switch, "Upload clips").click();
+    page.run();
+    assert_eq!(std::mem::take(&mut page.state_mut().2), [Ask::Pause(true)]);
+
+    page.get_by_role_and_label(Role::ComboBox, "The video on this PC").click();
+    page.run();
+    page.get_by_label("Remove from this PC").click();
+    page.run();
+    page.get_by_label("Remove videos after a checked upload?");
+    let asks = asked(&mut page, "Remove after upload");
+    let [Ask::Rules(rules)] = asks.as_slice() else { panic!("{asks:?}") };
+    assert_eq!(rules.after_upload, AfterUpload::Remove);
+}
+
+/// The one thing that is wrong with the space or the plan stands under the bar with the button
+/// that helps; space held by unfinished uploads offers nothing to buy.
+#[test]
+fn what_is_wrong_is_said_once_with_what_helps() {
+    let mut page = shown(&state("almost-full"));
+    page.get_by_label("Almost full: 231 GB of 250 GB used.");
+    assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
+
+    let mut page = shown(&state("full"));
+    page.get_by_label("Your storage is full. New clips stay on this PC.");
+    page.get_by_label("Uploads wait for space. 4 clips wait.");
+    assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
+
+    let page = shown(&state("held"));
+    page.get_by_label(crate::target::HELD);
+    assert!(page.query_by_label("Get more space").is_none(), "nothing to buy");
+
+    let mut page = shown(&state("payment-failed"));
+    page.get_by_label("Your last payment failed. Check it on your account page.");
+    assert_eq!(asked(&mut page, "Check payment"), [Ask::AccountPage]);
+}
+
+/// An ended plan names the day until which the clips play, and signing out asks first when clips
+/// are only in the cloud.
+#[test]
+fn an_ended_plan_names_the_day_and_signing_out_asks() {
+    let mut page = shown(&state("plan-ended"));
+    page.get_by_label(
+        "Your plan ended. Your clips play until Jan 18, 2027, then they are deleted from Backspin \
+         Cloud.",
+    );
+    assert_eq!(asked(&mut page, "Open account page"), [Ask::AccountPage]);
+    assert!(page.query_by_label("What uploads").is_none());
+
+    let mut page = shown(&state("sign-out"));
+    page.get_by_label("12 clips are only in Backspin Cloud. They play again after you sign in.");
+    assert_eq!(asked(&mut page, "Stay signed in"), [Ask::Stay]);
+    assert_eq!(asked(&mut page, "Sign out"), [Ask::SignOutNow]);
+}
+
+/// The page tells when the pointer comes back to it, once for each time.
+#[test]
+fn the_pointer_that_comes_back_is_told_once() {
+    let mut page = shown(&state("unread"));
+    page.event(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
+    page.run();
+    page.event(egui::Event::PointerMoved(egui::pos2(310.0, 300.0)));
+    page.run();
+    page.event(egui::Event::PointerGone);
+    page.run();
+    page.event(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
+    page.run();
+    assert_eq!(page.state().2, [Ask::Back, Ask::Back]);
+}

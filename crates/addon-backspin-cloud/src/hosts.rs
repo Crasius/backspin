@@ -1,0 +1,113 @@
+//! The hosts this add-on speaks to, in one place: the service and the store its signed addresses
+//! point at. The manifest names the same ones (`crate::addon`).
+//!
+//! An address the service hands out (a part, a read, the account page) is used only when it is
+//! `https` on one of them (`Hosts::may_fetch`, `Hosts::may_open`): a wrong or a forged answer
+//! never sends a clip or the browser anywhere else. A test's service lies on loopback
+//! ([`Hosts::loopback`]) and may name loopback addresses only.
+
+use ureq::http::Uri;
+
+/// The service.
+pub const SERVICE: &str = "cloud.backspin.northbyte.sh";
+/// The store: Backblaze B2 in the EU, in the region the service's account is in. Its address stands alone or behind a
+/// bucket's name.
+pub const STORE: &str = "s3.eu-central-003.backblazeb2.com";
+
+/// Where the service is and what its answers may point at (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hosts {
+    /// `<scheme>://<host>[:<port>]`, without a slash at the end.
+    base: String,
+    is_loopback: bool,
+}
+
+impl Hosts {
+    /// The product's: [`SERVICE`] and [`STORE`].
+    pub fn product() -> Self {
+        Self { base: format!("https://{SERVICE}"), is_loopback: false }
+    }
+
+    /// A test's service on `port` of this PC.
+    pub fn loopback(port: u16) -> Self {
+        Self { base: format!("http://127.0.0.1:{port}"), is_loopback: true }
+    }
+
+    /// The service's address with `path`, which starts with a slash.
+    pub(crate) fn service(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// Every call goes over `https`.
+    pub(crate) const fn https_only(&self) -> bool {
+        !self.is_loopback
+    }
+
+    /// Whether bytes may go to or come from `address`.
+    pub(crate) fn may_fetch(&self, address: &str) -> bool {
+        let bucket = |host: &str| {
+            host.strip_suffix(STORE).is_some_and(|front| front.is_empty() || front.ends_with('.'))
+        };
+        self.allows(address, |host| host == SERVICE || bucket(host))
+    }
+
+    /// Whether the browser may be sent to `address`: a page of the service.
+    pub(crate) fn may_open(&self, address: &str) -> bool {
+        self.allows(address, |host| host == SERVICE)
+    }
+
+    fn allows(&self, address: &str, named: impl Fn(&str) -> bool) -> bool {
+        let Ok(uri) = address.parse::<Uri>() else { return false };
+        let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+            return false;
+        };
+        if authority.as_str().contains('@') {
+            return false;
+        }
+        let host = authority.host();
+        if self.is_loopback {
+            return scheme == "http" && matches!(host, "127.0.0.1" | "localhost");
+        }
+        scheme == "https"
+            && authority.port_u16().is_none_or(|port| port == 443)
+            && named(&host.to_ascii_lowercase())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_on_the_hosts_of_the_manifest_is_dialled() {
+        let hosts = Hosts::product();
+        for good in [
+            "https://cloud.backspin.northbyte.sh/account",
+            "https://s3.eu-central-003.backblazeb2.com/bucket/a?X-Amz-Signature=1",
+            "https://bucket.S3.eu-central-003.backblazeb2.com:443/a",
+        ] {
+            assert!(hosts.may_fetch(good), "{good}");
+        }
+        for bad in [
+            "http://cloud.backspin.northbyte.sh/account",
+            "https://evils3.eu-central-003.backblazeb2.com/a",
+            "https://s3.eu-central-003.backblazeb2.com.evil.example/a",
+            "https://cloud.backspin.northbyte.sh@evil.example/a",
+            "https://cloud.backspin.northbyte.sh:8443/a",
+            "http://127.0.0.1:9000/a",
+            "file:///C:/Windows/notepad.exe",
+            "https://s3.us-west-004.backblazeb2.com/a",
+            "/account",
+            "",
+        ] {
+            assert!(!hosts.may_fetch(bad) && !hosts.may_open(bad), "{bad}");
+        }
+        assert!(
+            !hosts.may_open("https://s3.eu-central-003.backblazeb2.com/"),
+            "the browser: pages only"
+        );
+        let test = Hosts::loopback(9000);
+        assert!(test.may_fetch("http://127.0.0.1:9001/part"));
+        assert!(!test.may_fetch("https://cloud.backspin.northbyte.sh/part"));
+    }
+}

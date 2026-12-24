@@ -31,6 +31,9 @@
 //!   stream over the block cache (`bsp_cloud::source::whole`): what the editor's stream holds
 //!   is read from the disk, the rest is fetched, and the file is checked as Bring back checks
 //!   it. The job says how far it is.
+//! - **Check the copy** ([`OnCopy::Check`]): the app's own ask before it deletes another copy of the
+//!   clip: the bucket the uploads go to now is asked whether it holds the copy
+//!   (`bsp_addon_kit::check`).
 //!
 //! **While a game runs** ([`OnCopy::waits_for_game`], the one place that says which): the
 //! contract's game clause lets an add-on connect only to serve a clip the user opened and for an
@@ -43,8 +46,8 @@
 //!   then (`bsp_addon_kit`, `NetworkThreads`).
 //! - **The fetch runs**: it is a stream of the clip the user has open in the editor and reads
 //!   at the read-ahead's pace beside a game (`bsp_cloud::source`, While a game runs).
-//! - **Remove from this PC and Delete in the bucket are refused** ([`NOT_IN_GAME`]) and their
-//!   entries say so: nothing of theirs is lost by waiting for the match to end.
+//! - **Remove from this PC, Delete in the bucket and the check are refused** ([`NOT_IN_GAME`]) and
+//!   the entries say so: nothing of theirs is lost by waiting for the match to end.
 //!
 //! Nothing here runs unasked: every call is the user's action on one clip.
 //!
@@ -73,6 +76,7 @@ use bsp_addon::message::action::{
 use std::sync::Arc;
 
 use bsp_addon::message::{ClipOffer, FromAddon, Outcome};
+use bsp_addon_kit::check::check;
 use bsp_addon_kit::library::{mark_brought_back, patch_own_copy};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
@@ -105,7 +109,7 @@ impl OnCopy {
     pub(crate) const fn waits_for_game(self) -> bool {
         match self {
             Self::BringBack | Self::Fetch => false,
-            Self::RemoveFromPc | Self::DeleteRemote => true,
+            Self::RemoveFromPc | Self::DeleteRemote | Self::Check => true,
         }
     }
 }
@@ -330,6 +334,18 @@ fn fetch(
     })
 }
 
+/// Whether the bucket the uploads go to now holds its copy of `entry` (module doc, Check the copy).
+fn check_copy(site: &Site, settings: &CloudSettings, entry: &ClipEntry) -> Ran {
+    let target = settings.targets.first();
+    let target = target.ok_or_else(|| "No cloud storage is set up.".to_owned())?;
+    let Some(copy) = CloudCopy::on(&entry.sidecar, &target.id) else {
+        return Ok((Outcome::NotThere, None, None));
+    };
+    let line = site.target(settings, &target.id)?;
+    let (outcome, changed) = check(line.as_ref(), &AddonId::cloud_s3(), (entry, &copy))?;
+    Ok((outcome, None, changed))
+}
+
 /// Runs `on_copy` on `clip` (module doc); `told` hears how far a fetch or a Bring back is.
 pub(crate) fn run(
     site: &Site,
@@ -345,6 +361,9 @@ pub(crate) fn run(
     // A clip of a selection that needs no Bring back (module doc, A selection).
     if on_copy == OnCopy::BringBack && entry.video_path.exists() {
         return Ok((Outcome::Nothing, None, None));
+    }
+    if on_copy == OnCopy::Check {
+        return check_copy(site, &settings, &entry);
     }
     let copy = Site::copy_of(&settings, &entry)
         .ok_or_else(|| "This clip has no copy in the cloud storage of the settings.".to_owned())?;
@@ -365,6 +384,8 @@ pub(crate) fn run(
             Ok((Outcome::Changed, Some(here), changed()))
         }
         OnCopy::RemoveFromPc => remove_from_pc(site, (&entry, &copy), line.as_ref()),
+        // Answered above: it asks for the copy on the target the uploads go to now.
+        OnCopy::Check => check_copy(site, &settings, &entry),
         OnCopy::DeleteRemote => {
             if !may_delete(&settings, &copy) {
                 return Err(
@@ -509,6 +530,7 @@ mod tests {
     /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
     fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
         let copy = CloudCopy {
+            beside: std::collections::BTreeMap::new(),
             target: TargetId::new("main").unwrap(),
             object: OBJECT.to_owned(),
             size: entry.size,
@@ -600,6 +622,45 @@ mod tests {
         assert_eq!((heard.first(), heard.last()), (Some(&(0, 5)), Some(&(5, 5))), "{heard:?}");
         assert_eq!(std::fs::read(&away.entry.video_path).unwrap(), b"video");
         assert_eq!(away.state(), (true, 0, 0, true), "here, no copy named, none there, marked");
+    }
+
+    /// The check before another copy goes: the bucket the target names now is asked. The settings of
+    /// a target may name another bucket than the one the copy went to, under the same id: the clip
+    /// is not there, and the entry stands for nothing any more, so the plan sends the clip again.
+    /// Without an answer, and without a target in the settings, nothing is known or changed.
+    #[test]
+    fn a_check_asks_the_bucket_of_the_settings_now() {
+        let away = Away::new("check", true);
+        let clip = away.entry.id.to_string();
+        let ask = |bucket: &FakeTarget| {
+            check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy)).map(|ran| ran.0)
+        };
+        let stands = || {
+            let read = std::fs::read(&away.entry.sidecar_path).unwrap();
+            let sidecar: bsp_model::clip::Sidecar = serde_json::from_slice(&read).unwrap();
+            sidecar.copies[0].stands_for_video
+        };
+        assert_eq!(ask(&away.bucket), Ok(Outcome::Nothing), "it is there");
+        let offline = TargetError::new(Problem::Unreachable, "no answer");
+        away.bucket.fail_next(Call::Stat, 1, &offline);
+        assert_eq!((ask(&away.bucket), stands()), (Err("no answer.".to_owned()), true));
+
+        away.site.facts.set_no_game(true);
+        let stop = StopSignal::new();
+        let run = || run(&away.site, OnCopy::Check, &clip, (&stop, &|_, _| {})).map(|ran| ran.0);
+        assert!(run().expect_err("the test's store holds no keys").contains("keys"));
+        let mut settings = away.site.settings();
+        let held = settings.targets.clone();
+        settings.targets[0].id = TargetId::new("another").unwrap();
+        files::save_settings(&away.site.paths, &settings).unwrap();
+        assert_eq!((run(), stands()), (Ok(Outcome::NotThere), true), "no copy on this target");
+        settings.targets.clear();
+        files::save_settings(&away.site.paths, &settings).unwrap();
+        assert!(run().is_err(), "nothing is set up: no answer");
+        files::save_settings(&away.site.paths, &CloudSettings { targets: held, ..settings })
+            .unwrap();
+
+        assert_eq!((ask(&FakeTarget::new()), stands()), (Ok(Outcome::NotThere), false));
     }
 
     /// Nothing in the bucket is deleted unless the download was proven: a download that fails

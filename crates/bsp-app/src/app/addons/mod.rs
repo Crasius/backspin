@@ -18,6 +18,7 @@
 //!   player's byte source over the add-on's data pipes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over an add-on's fetch, the
 //!   editor's save on this PC, the add-on's upload and its removal.
+//! - **Moving clips from one place to another** (`moving`): the app's own job over two add-ons.
 //! - **Views** (`view`): an add-on's page or sheet drawn in the app's frame. A declared sheet
 //!   opens in the foreground and takes the keyboard (`ui::sheet` hosts it over the app).
 //!
@@ -41,6 +42,7 @@
 
 pub mod dial;
 pub mod link;
+pub mod moving;
 mod platform;
 pub mod stream;
 pub mod trim;
@@ -229,6 +231,17 @@ impl Addons {
             // A gone add-on ends the job by itself (`link`, a link that ends).
             let _gone = link.send(&ToAddon::Cancel { job });
         }
+    }
+
+    /// Whether the end of job `job` of add-on `id` is still to come or to be read: a job whose
+    /// add-on was switched off since ends without a word, its link gone with it.
+    pub fn knows_job(&self, id: &str, job: u64) -> bool {
+        self.link(id).is_some_and(|link| {
+            let board = link.board();
+            let is_it =
+                |note: &Note| matches!(note, Note::Finished { job: ended, .. } if *ended == job);
+            board.jobs.iter().any(|running| running.number == job) || board.notes.iter().any(is_it)
+        })
     }
 
     /// The app's job that runs on `clip` now: its add-on's id, its number and its action.

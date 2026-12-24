@@ -1,9 +1,11 @@
 #!/bin/sh
 # Cross-builds the release programs on the Linux runner into dist/windows-x64/, one folder per
 # Creative Downloads download, the folders ci/publish-creative-downloads.sh publishes:
-# `BackspinPortable` holds the base with every add-on in `addons\<id>\`, as
-# scripts/ship.ps1 places them, and `BackspinSetup` holds `Backspin Setup.exe` with that same
-# folder appended as its payload (ci/pack-setup.sh). docs/release.md says why it is built this way.
+# `BackspinPortable` holds the base with the add-ons in `addons\<id>\`, as scripts/ship.ps1
+# places them, but without the paid Backspin Cloud, and `BackspinSetup` holds `Backspin Setup.exe`
+# with that same folder appended as its payload (ci/pack-setup.sh). `BackspinPortableWithCloud` and
+# `BackspinSetupWithCloud` are the same with every add-on. docs/release.md says why it is built
+# this way.
 # `BackspinStore` is the portable folder with the store build of the app, which shows no tip link.
 # Needs the CI image (ci/image.sh).
 # Usage: build-release.sh [<tag>]
@@ -56,6 +58,8 @@ cp "$release/backspin-recorder.exe" "$base/Backspin Recorder.exe"
 # check job holds current. They cover the setup too, whose copy stays beside the base for Apps &
 # Features.
 cp assets/notices/THIRD-PARTY-NOTICES.txt "$base/THIRD-PARTY-NOTICES.txt"
+with_cloud="$output/BackspinPortableWithCloud"
+cp -R "$base" "$with_cloud"
 
 # Each add-on in a build of its own, so that its features never unify into the base, into
 # its package beside the base: crates/addon-<id>/addon.json names the program (scripts/ship.ps1,
@@ -88,20 +92,28 @@ for dir in crates/addon-*/; do
             ;;
     esac
     cargo xwin build --locked --release -p "$crate" --target "$target"
-    package="$base/addons/$id"
+    package="$with_cloud/addons/$id"
     mkdir -p "$package"
     cp "$manifest" "$package/addon.json"
     cp "$release/backspin-$crate.exe" "$package/$exe"
     sh scripts/notices.sh --addon "$crate" "$exe" "$package/THIRD-PARTY-NOTICES.txt"
+    [ "$id" = backspin-cloud ] || {
+        mkdir -p "$base/addons"
+        cp -R "$package" "$base/addons/$id"
+    }
 done
 
-# The setup: built once, then the portable folder appended as its payload. Its notices
-# are those of everything it carries.
+# The setups: the program built once, then each portable folder appended as its payload. A setup's
+# notices are those of everything it carries.
 cargo xwin build --locked --release -p bsp-setup --target "$target"
-setup="$output/BackspinSetup"
-mkdir -p "$setup"
-sh ci/pack-setup.sh "$release/backspin-setup.exe" "$base" "$setup/Backspin Setup.exe"
-cat "$base/THIRD-PARTY-NOTICES.txt" "$base"/addons/*/THIRD-PARTY-NOTICES.txt > "$setup/THIRD-PARTY-NOTICES.txt"
+for variant in "" WithCloud; do
+    portable="$output/BackspinPortable$variant"
+    setup="$output/BackspinSetup$variant"
+    mkdir -p "$setup"
+    sh ci/pack-setup.sh "$release/backspin-setup.exe" "$portable" "$setup/Backspin Setup.exe"
+    cat "$portable/THIRD-PARTY-NOTICES.txt" "$portable"/addons/*/THIRD-PARTY-NOTICES.txt \
+        > "$setup/THIRD-PARTY-NOTICES.txt"
+done
 
 # The store build: the portable folder with the app built again for the store channel, which
 # shows no tip link. Only Backspin.exe differs (docs/release.md). Not published to Creative

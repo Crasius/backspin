@@ -69,7 +69,7 @@ enum Run {
 
 /// What the recorder link tells of games now (module doc, While a game runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Recorder {
+pub enum Recorder {
     /// The link looks for the recorder or waits for its first status.
     Unknown,
     Game,
@@ -77,7 +77,7 @@ enum Recorder {
 }
 
 impl Recorder {
-    fn of(link: &Link) -> Self {
+    pub fn of(link: &Link) -> Self {
         match (link.state(), link.status()) {
             (LinkState::Connected, Some(status)) if status.state.game().is_some() => Self::Game,
             (LinkState::Connected, None) | (LinkState::Connecting | LinkState::Starting, _) => {
@@ -94,9 +94,9 @@ pub fn game_may_run(link: &Link) -> bool {
     Recorder::of(link) != Recorder::NoGame
 }
 
-/// What the held pass has seen of games since the first scan.
+/// What the held pass, or a move of clips (`super::addons::moving`), has seen of games.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Seen {
+pub enum Seen {
     NoGame,
     Game,
     /// The game was first seen gone at this input time.
@@ -105,7 +105,7 @@ enum Seen {
 
 /// What the held pass does in this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Gate {
+pub enum Gate {
     Hold,
     /// Hold, and look again in this many seconds.
     HoldFor(f64),
@@ -114,7 +114,7 @@ enum Gate {
 
 /// One frame of the held pass (module doc, While a game runs): what it has seen next, and whether
 /// it runs.
-fn gate(seen: Seen, recorder: Recorder, now: f64) -> (Seen, Gate) {
+pub fn gate(seen: Seen, recorder: Recorder, now: f64) -> (Seen, Gate) {
     match (seen, recorder) {
         (_, Recorder::Unknown) => (seen, Gate::Hold),
         (_, Recorder::Game) => (Seen::Game, Gate::Hold),

@@ -90,6 +90,7 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
         facets: draft.facets.clone(),
         copies: Vec::new(),
         brought_back: false,
+        moved_from: Vec::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),

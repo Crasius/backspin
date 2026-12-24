@@ -83,14 +83,6 @@ fn an_error_text_has_our_words_the_status_the_code_and_what_the_storage_says() {
 }
 
 #[test]
-fn retry_after_counts_seconds_or_is_nothing() {
-    assert_eq!(retry_after(Some(" 120 ")), Some(TimeSpan::from_secs(120)));
-    assert_eq!(retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
-    assert_eq!(retry_after(Some("-1")), None);
-    assert_eq!(retry_after(None), None);
-}
-
-#[test]
 fn fields_are_read_by_tag_with_their_entities_resolved() {
     let xml = "<R><Key>a &amp; b/&lt;c&gt;.mp4</Key><ETag>&quot;abc&quot;</ETag>\
         <ETag>&#34;d&#x22;</ETag></R>";

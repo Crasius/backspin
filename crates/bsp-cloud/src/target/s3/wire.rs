@@ -3,11 +3,6 @@
 //! redirect, no proxy, `https` unless the target is the loopback test server). A redirect is
 //! sorted as "the bucket is somewhere else" (`super::answer`).
 //!
-//! # Hanging up
-//! [`Wire::hang_up`] shuts the agent down, which closes its connections and fails a call
-//! blocked on one in another thread at once \[docs: `ureq::Agent::shutdown`\], and puts a new
-//! agent in its place for the calls after.
-//!
 //! # No secret in an error
 //! `ureq`'s own error texts can hold the request's URL, which carries the signature. So the
 //! text of a failure before an answer is `crate::http::transport_error`'s, built from the
@@ -15,15 +10,14 @@
 //! service have echoed one.
 
 use std::io::{Cursor, Read};
-use std::sync::{Mutex, PoisonError};
 
 use rusty_s3::Credentials;
 use ureq::http::request::Builder;
 use ureq::http::{HeaderMap, Request};
-use ureq::{Agent, Body, SendBody};
+use ureq::{Body, SendBody};
 
-use super::answer::{describe, error_in, problem_of, retry_after};
-use crate::http::{self, Timeouts, io_error, read_text, transport_error};
+use super::answer::{describe, error_in, problem_of};
+use crate::http::{Line, Timeouts, read_into, read_text, retry_after, transport_error};
 use crate::secret::S3Keys;
 use crate::target::{Problem, TargetError};
 
@@ -66,34 +60,21 @@ impl Answer {
 
     /// Fills `into` from the body; how many bytes came.
     pub fn read_into(self, what: &str, into: &mut [u8]) -> Result<usize, TargetError> {
-        let mut reader = self.body.into_reader();
-        let mut filled = 0;
-        while let Some(rest) = into.get_mut(filled..).filter(|rest| !rest.is_empty()) {
-            match reader.read(rest) {
-                Ok(0) => break,
-                Ok(read) => filled += read,
-                Err(error) => return Err(io_error(what, &error)),
-            }
-        }
-        Ok(filled)
+        read_into(what, self.body, into)
     }
 }
 
 /// The agent of one S3 target and the keys it signs with (module doc).
 pub(super) struct Wire {
-    agent: Mutex<Agent>,
+    line: Line,
     credentials: Credentials,
-    https_only: bool,
-    timeouts: Timeouts,
 }
 
 impl Wire {
     pub fn new(keys: &S3Keys, https_only: bool, timeouts: Timeouts) -> Self {
         Self {
-            agent: Mutex::new(http::agent_bounded(https_only, timeouts)),
+            line: Line::new(https_only, timeouts),
             credentials: Credentials::new(keys.access_key_id(), keys.secret_key()),
-            https_only,
-            timeouts,
         }
     }
 
@@ -111,18 +92,9 @@ impl Wire {
         }
     }
 
-    fn agent(&self) -> Agent {
-        self.agent.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// Closes every connection and fails the calls in flight (module doc, Hanging up).
+    /// Closes every connection and fails the calls in flight (`crate::http`, Hanging up).
     pub fn hang_up(&self) {
-        let fresh = http::agent_bounded(self.https_only, self.timeouts);
-        let old = {
-            let mut agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::replace(&mut *agent, fresh)
-        };
-        old.shutdown();
+        self.line.hang_up();
     }
 
     /// Sends `call`; an answer with a status of 300 or above is the failure it names.
@@ -142,7 +114,7 @@ impl Wire {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let agent = self.agent();
+        let agent = self.line.agent();
         let run = |request: Builder, body: SendBody<'_>| {
             let request = request.body(body).map_err(|_| {
                 let why = format!("{what}: the request could not be built");

@@ -17,12 +17,14 @@
 //!   toast's sentence and the clip the library reads again.
 //! - `list`: the settings' Add-ons page.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
+//! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
 //! - `storage`: what the clips use on a storage add-on's targets, at the top of its page.
 //! - `sheet`: an add-on's sheet in a modal of the app's over the library or the Viewer.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
 pub mod list;
 pub mod page;
+pub mod places;
 pub mod sheet;
 pub mod storage;
 

@@ -2,9 +2,10 @@
 //! px edge, 10 px corners): [`WIDTH`] wide, anchored under the state button with their right edges
 //! aligned and kept inside the window, sized from this frame's tiles and rows (UL-03).
 //!
-//! - **Parts**: the head stands at the top and the foot (the Apply bar while a change waits, and
-//!   All settings) at the bottom; the body between them (the tiles and the rows) scrolls inside
-//!   the popover when the window is too low for all of it, so nothing ever leaves the window.
+//! - **Parts**: the head stands at the top and the foot (the storage rows, the Apply bar while a
+//!   change waits, and All settings) at the bottom; the body between them (the tiles and the rows)
+//!   scrolls inside the popover when the window is too low for all of it, so nothing ever leaves
+//!   the window.
 //! - **The head** is two equal cards side by side, Replay buffer and Recording: each [`CARD`] high
 //!   on the field fill with the strong line as its edge, its name at the top left, its control at
 //!   the top right and its state in one line under the name, the pair [`TILE_GAP`] apart inside
@@ -51,6 +52,7 @@ use ui_widgets::time_text;
 
 use super::{Asked, Facts, Recording, Switch};
 
+mod space;
 mod tiles;
 
 /// The popover's width (our own number: a label column and the widest control the rows share,
@@ -246,9 +248,9 @@ fn body_height(facts: &Facts) -> f32 {
     RING + tiles_height(facts) + tokens::MENU_PAD + RULE + rows
 }
 
-/// The foot: its line, the Apply bar while a change waits, and All settings.
+/// The foot: the storage rows, its line, the Apply bar while a change waits, and All settings.
 fn foot_height(facts: &Facts) -> f32 {
-    RULE + if facts.held.is_some() { 2.0 * ROW } else { ROW }
+    space::height(&facts.spaces) + RULE + if facts.held.is_some() { 2.0 * ROW } else { ROW }
 }
 
 /// The popover's whole size from this frame's tiles and rows (UL-03); [`place`] cuts its height
@@ -551,14 +553,16 @@ fn microphone_row(
     picked.then_some(selected)
 }
 
-/// The foot in `rect` (module doc): its line, the Apply bar while a change waits, All settings.
+/// The foot in `rect` (module doc): the storage rows, its line, the Apply bar while a change
+/// waits, All settings.
 fn foot_ui(ui: &mut Ui, rect: Rect, facts: &Facts, palette: &Palette) -> Option<Asked> {
+    let mut asked = space::show(ui, rect, &facts.spaces, palette).map(Asked::Storage);
+    let rect = rect.with_min_y(rect.top() + space::height(&facts.spaces));
     ui.painter().hline(rect.x_range(), rect.top() + RULE / 2.0, Stroke::new(1.0, palette.line));
     let mut top = rect.top() + RULE;
-    let mut asked = None;
     if let Some(words) = &facts.held {
         let bar = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ROW));
-        asked = held_bar(ui, bar, words, palette);
+        asked = held_bar(ui, bar, words, palette).or(asked);
         top += ROW;
     }
     let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ROW));

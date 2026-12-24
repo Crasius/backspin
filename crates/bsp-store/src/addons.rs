@@ -119,7 +119,7 @@ mod tests {
     fn manifest(id: &str, contract: u32) -> String {
         format!(
             r#"{{"id":"{id}","name":"Cloud S3","version":"1.0.0","contract":{contract},
-                "exe":"Backspin Cloud.exe","background":true}}"#
+                "exe":"Backspin S3 Storage.exe","background":true}}"#
         )
     }
 

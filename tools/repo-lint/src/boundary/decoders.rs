@@ -120,10 +120,18 @@ mod tests {
     }
 
     fn members() -> Vec<Crate> {
-        ["bsp-app", "bsp-recorder", "bsp-media", "bsp-decode", "addon-cloud-s3", "addon-share"]
-            .into_iter()
-            .map(member)
-            .collect()
+        [
+            "bsp-app",
+            "bsp-recorder",
+            "bsp-media",
+            "bsp-decode",
+            "addon-backspin-cloud",
+            "addon-cloud-s3",
+            "addon-share",
+        ]
+        .into_iter()
+        .map(member)
+        .collect()
     }
 
     /// Today's shape: the base and the add-ons decode through bsp-decode, AAC through symphonia.
@@ -135,6 +143,7 @@ mod tests {
         ("symphonia", &[]),
     ];
     const ADDONS: &[(&str, &[&str])] = &[
+        ("addon-backspin-cloud", &["bsp-decode"]),
         ("addon-cloud-s3", &["bsp-decode"]),
         ("addon-share", &["bsp-decode"]),
         ("bsp-decode", &["bsp-media"]),
@@ -237,7 +246,8 @@ mod tests {
 
     #[test]
     fn the_add_ons_are_the_addon_members() {
-        assert_eq!(addon_roots(&members()), ["addon-cloud-s3", "addon-share"]);
+        let addons = ["addon-backspin-cloud", "addon-cloud-s3", "addon-share"];
+        assert_eq!(addon_roots(&members()), addons);
     }
 
     fn lines_of(path: &str, text: &str) -> Vec<usize> {

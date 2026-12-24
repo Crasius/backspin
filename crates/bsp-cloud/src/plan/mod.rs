@@ -12,6 +12,8 @@
 //!   still being saved over the clip;
 //! - the target holds no copy of the video as it is now. A copy of a video replaced since (a
 //!   trim saved over the clip) differs in size or time, and the clip is due again;
+//! - the user did not move it from this add-on's place to another one
+//!   (`Sidecar::moved_from`): it would come back where the user took it from;
 //! - the target did not refuse it in the last 24 hours (`skipped`, from the uploader's
 //!   failed list).
 //!
@@ -175,6 +177,9 @@ fn asked_ready_at(entry: &ClipEntry, input: &PlanInput<'_>, addon: &str) -> Opti
 /// When a clip is due).
 fn aged_ready_at(entry: &ClipEntry, input: &PlanInput<'_>, addon: &str) -> Option<WallTime> {
     if !input.settings.kinds.includes(entry.sidecar.kind) {
+        return None;
+    }
+    if entry.sidecar.moved_from.iter().any(|left| left.as_str() == addon) {
         return None;
     }
     let copy = CloudCopy::on_addon(&entry.sidecar, addon, input.target);

@@ -2,12 +2,12 @@ use serde_json::Value;
 
 use super::action::{Choice, Does, Icon};
 use super::slot::{SlotLine, Tone};
-use super::status::{Activity, FailedClip, InFlight, Problem};
+use super::status::{Activity, FailedClip, InFlight, Problem, Space};
 use super::*;
 use crate::{CONTRACT, SPOKEN};
 
 fn every_to_addon() -> Vec<ToAddon> {
-    let clip = || "0190f3c2a1b04c5e9d7a6b5c4d3e2f10".to_owned();
+    let clip = a_clip;
     vec![
         ToAddon::Hello { contracts: SPOKEN.to_vec(), base_version: "0.1.0".to_owned() },
         ToAddon::QueryStatus,
@@ -38,24 +38,34 @@ fn every_to_addon() -> Vec<ToAddon> {
     ]
 }
 
+fn a_clip() -> String {
+    "0190f3c2a1b04c5e9d7a6b5c4d3e2f10".to_owned()
+}
+
+/// A status with every optional field filled.
+fn a_full_status() -> Status {
+    Status {
+        activity: Activity::Working,
+        in_flight: Some(InFlight { clip: a_clip(), done: 48, total: 310 }),
+        waiting: 12,
+        waits_for: Some("A game is running.".to_owned()),
+        failed: vec![FailedClip { clip: a_clip(), reason: "Refused.".to_owned(), retry_after: 9 }],
+        last_problem: Some(Problem { at: 5, message: "The connection broke.".to_owned() }),
+        space: Some(Space { used: 120, limit: 250, full: false }),
+        can_delete: Some(true),
+    }
+}
+
 /// Every message of the add-on, every optional field filled, so a walk sees every field name.
 fn every_from_addon() -> Vec<FromAddon> {
-    let clip = || "0190f3c2a1b04c5e9d7a6b5c4d3e2f10".to_owned();
+    let clip = a_clip;
     let manifest: Manifest = serde_json::from_str(
         r#"{"id":"cloud-s3","name":"Cloud","version":"1","contract":2,
-            "exe":"Backspin Cloud.exe","hosts":{"kind":"list","hosts":["h"]},
+            "exe":"Backspin S3 Storage.exe","hosts":{"kind":"list","hosts":["h"]},
             "views":[{"id":"settings","kind":"page","title":"Cloud","icon":"cloud"}],
             "capabilities":[{"kind":"target","targets":[{"id":"s3","label":"S3"}]}]}"#,
     )
     .unwrap();
-    let status = Status {
-        activity: Activity::Working,
-        in_flight: Some(InFlight { clip: clip(), done: 48, total: 310 }),
-        waiting: 12,
-        waits_for: Some("A game is running.".to_owned()),
-        failed: vec![FailedClip { clip: clip(), reason: "Refused.".to_owned(), retry_after: 9 }],
-        last_problem: Some(Problem { at: 5, message: "The connection broke.".to_owned() }),
-    };
     let slot = ClipSlot {
         clip: clip(),
         badge: Some("Uploading".to_owned()),
@@ -94,7 +104,7 @@ fn every_from_addon() -> Vec<FromAddon> {
     vec![
         FromAddon::Welcome { contract: CONTRACT, manifest: Box::new(manifest) },
         FromAddon::Refused { reason: "This add-on needs contract 2.".to_owned() },
-        FromAddon::Status(status),
+        FromAddon::Status(a_full_status()),
         FromAddon::Slots(vec![slot]),
         FromAddon::Actions {
             ask: 4,

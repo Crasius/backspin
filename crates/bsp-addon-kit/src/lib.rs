@@ -13,8 +13,11 @@
 //!   in through the shared section, paint list out.
 //! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
 //!   clip's lock, and how it finds the clips the app names.
+//! - [`check`]: whether the place holds its copy of a clip now, asked before another copy goes.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
 //!   pipe.
+//! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
+//!   the parts above; the add-on brings the place and its page.
 //! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
 //!   the test steps in the process tests, with the round barrier their negative checks wait on.
 //!
@@ -28,6 +31,8 @@
 
 mod platform;
 
+pub mod check;
+pub mod copies;
 pub mod library;
 pub mod menu;
 pub mod pacing;

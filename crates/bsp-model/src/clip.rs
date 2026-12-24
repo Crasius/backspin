@@ -84,6 +84,7 @@ pub use marker::ClipMarker;
 pub use overlay::InputOverlay;
 pub use title::event_title;
 
+use crate::addon::AddonId;
 use crate::collection::CollectionId;
 use crate::event::{Event, EventDef};
 use crate::game::GameId;
@@ -281,6 +282,13 @@ pub struct Sidecar {
     /// (`bsp_store::library::patch_brought_back`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brought_back: bool,
+    /// The add-ons whose copy of the clip the user moved to another place: their automatic
+    /// uploads leave the clip alone, or the copy would come back where the user took it from
+    /// (`bsp_cloud::plan`). The app sets an add-on here before it asks for the delete of its
+    /// copy; a copy the add-on records again, which only the user's own upload makes, takes it
+    /// out (`bsp_store::library::patch_copy`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved_from: Vec<AddonId>,
     /// The collections the user put the clip in by hand (`crate::collection::member`); only the
     /// app writes them. An id no collection has is ignored on read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

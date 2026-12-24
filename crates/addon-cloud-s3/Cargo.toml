@@ -10,7 +10,7 @@ publish = false
 [lints]
 workspace = true
 
-# Shipped as `addons\cloud-s3\Backspin Cloud.exe` beside `addon.json`: a target name cannot
+# Shipped as `addons\cloud-s3\Backspin S3 Storage.exe` beside `addon.json`: a target name cannot
 # hold a space (bsp_model::exe), so the ship renames it.
 [[bin]]
 name = "backspin-addon-cloud-s3"

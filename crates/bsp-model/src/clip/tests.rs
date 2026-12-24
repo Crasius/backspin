@@ -133,6 +133,7 @@ fn sidecar_round_trips_and_old_files_without_new_fields_load() {
         copies: vec![copy("r2", true)],
         overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
         brought_back: true,
+        moved_from: vec![crate::addon::AddonId::cloud_s3()],
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
         rounds: vec![RoundMark { at: TimeSpan::from_secs(4), state: RoundState::Over }],
         matches: vec![MatchMark {
@@ -160,16 +161,16 @@ fn sidecar_round_trips_and_old_files_without_new_fields_load() {
         markers: Vec::new(),
         kinds: Vec::new(),
         brought_back: false,
+        moved_from: Vec::new(),
         collections: Vec::new(),
         ..sidecar
     };
     let json = serde_json::to_string(&untagged).unwrap();
-    assert!(!json.contains("kinds"), "a clip without markers describes no kind: {json}");
-    assert!(!json.contains("tags"), "an untagged clip keeps the version-1 shape: {json}");
-    assert!(!json.contains("copies"), "a clip never copied keeps the version-2 shape");
-    assert!(!json.contains("overlay"), "a clip without its own overlay writes none: {json}");
-    assert!(!json.contains("brought_back"), "a clip never brought back writes none: {json}");
-    assert!(!json.contains("collections"), "a clip in no collection keeps the version-6 shape");
+    // What a clip does not have it does not name, so its file keeps the older versions' shape.
+    for field in ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "collections"]
+    {
+        assert!(!json.contains(field), "{field}: {json}");
+    }
     let minimal = r#"{"version":1,"id":"00000000000000000000000000000007",
         "game":"cs2","game_name":"CS2",
         "kind":"manual","created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
@@ -178,7 +179,7 @@ fn sidecar_round_trips_and_old_files_without_new_fields_load() {
     assert!(old.markers.is_empty() && !old.favourite && !old.video.hdr && old.tags.is_empty());
     assert_eq!(old.overlay, None);
     assert!(old.copies.is_empty() && old.standing_copy().is_none(), "never copied");
-    assert!(!old.brought_back, "never brought back");
+    assert!(!old.brought_back && old.moved_from.is_empty(), "never brought back or moved");
     assert!(old.collections.is_empty(), "an older file is in no collection");
 }
 

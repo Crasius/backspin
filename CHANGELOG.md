@@ -2,6 +2,15 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.7.0
+
+- **Move clips from one storage place to another**, in any direction: your own S3 storage, your NAS or Backspin Cloud. You find it in Settings, Storage once two places are on. The first copies stay unless you choose to delete them, and then each one goes only after the new place confirmed its own copy. The move runs while Backspin is open and no game runs.
+- **Backspin Cloud is in a closed test.** It is an optional add-on that keeps old clips online for players without storage of their own. You need an invitation or a gift for it. You cannot buy a plan yet.
+- **Two variants to download.** The setup and the portable version come without Backspin Cloud and, as "WithCloud", with it. Everything else is the same in both. If you use Backspin Cloud, update with the "WithCloud" download.
+- Fixed: a clip that you sent to your NAS by hand while a game ran was copied again and again.
+- Settings, Storage now shows every place your clips go to and lets you switch each one on or off.
+- The program of the S3 add-on is now called "Backspin S3 Storage.exe". Your settings and uploaded clips stay as they are.
+
 ## v0.6.3
 
 - On AMD Radeon RX 9000 cards, recordings and the replay buffer keep their video when you record at a bitrate.

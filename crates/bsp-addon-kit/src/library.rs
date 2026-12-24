@@ -18,8 +18,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_addon::message::FromAddon;
+use bsp_cloud::settings::AfterUpload;
 use bsp_model::ids::ClipId;
-use bsp_store::library::{self, ClipEntry, CopyPatch, patch_brought_back, patch_copy, read_listed};
+use bsp_store::library::{
+    self, ClipEntry, CopyPatch, clip_move, patch_brought_back, patch_copy, read_listed,
+};
 use bsp_store::{AppPaths, settings_file};
 
 /// Why a clip the app names is not found.
@@ -42,6 +45,13 @@ pub fn patch_own_copy(
 /// clip or removes it from this PC by hand.
 pub fn mark_brought_back(sidecar: &Path, clip: ClipId, brought_back: bool) -> io::Result<bool> {
     patch_brought_back(sidecar, clip, brought_back)
+}
+
+/// Whether an add-on set to do `after` an upload takes the video of `clip` off this PC. The video of
+/// a clip the app moves between two places now (`bsp_store::library::clip_move`) stays: the move takes the
+/// one it fetched away itself, and one that was here before stays here.
+pub fn leaves_after_upload(paths: &AppPaths, after: AfterUpload, clip: ClipId) -> bool {
+    after == AfterUpload::Remove && !clip_move::on_the_way(&paths.clip_move_file()).contains(&clip)
 }
 
 /// The clips `clips` as their sidecars say now, in the order named, each or why not in the

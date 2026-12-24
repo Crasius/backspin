@@ -1,0 +1,38 @@
+{
+  "id": "backspin-cloud",
+  "name": "Backspin Cloud",
+  "description": "Keeps your clips in Backspin Cloud and plays them from there.",
+  "version": "0.7.0",
+  "author": "Backspin",
+  "contract": 2,
+  "exe": "Backspin Cloud Storage.exe",
+  "background": true,
+  "hosts": {
+    "kind": "list",
+    "hosts": ["cloud.backspin.northbyte.sh", "s3.eu-central-003.backblazeb2.com", "*.s3.eu-central-003.backblazeb2.com"]
+  },
+  "own_window": false,
+  "views": [
+    { "id": "settings", "kind": "page", "title": "Backspin Cloud", "icon": "cloud", "place": "settings" }
+  ],
+  "capabilities": [
+    {
+      "kind": "target",
+      "targets": [
+        {
+          "id": "backspin-cloud",
+          "label": "Backspin Cloud",
+          "abilities": {
+            "reads_ranges": true,
+            "proves_copy": true,
+            "keeps_bytes": true,
+            "resumes": true,
+            "needs_sign_in": true,
+            "daily_count": false
+          },
+          "playback": "one_track"
+        }
+      ]
+    }
+  ]
+}

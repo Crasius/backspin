@@ -368,18 +368,20 @@ for ($round = 1; $todo; $round++) {
 Mark 'build'
 
 # Stop: the affected programs; a changed add-on or recorder takes the recorder and every add-on;
-# a gone package takes the recorder and whatever runs from that package's folder.
+# a gone package takes the recorder. Whatever runs from the folder of a gone or replaced package
+# goes too, because the package in place may have named its program differently.
 $running = Get-Running $distFull
 $exes = @($todo | ForEach-Object { $_.Exe })
 if (($todo | Where-Object { $_.Addon -or $_.Crate -eq 'bsp-recorder' }) -or $gone) { $exes += 'Backspin Recorder.exe' }
 if ($todo | Where-Object { $_.Addon -or $_.Crate -eq 'bsp-recorder' }) {
     $exes += @($programs | Where-Object { $_.Addon } | ForEach-Object { $_.Exe })
 }
-$goneDirs = @($gone | ForEach-Object { $_.FullName.TrimEnd('\') + '\' })
-function Test-InGone([string]$path) {
-    [bool]($goneDirs | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+$replacedDirs = @($gone | ForEach-Object { $_.FullName.TrimEnd('\') + '\' }) +
+    @($todo | Where-Object { $_.Addon } | ForEach-Object { $distFull + "addons\$($_.Addon)\" })
+function Test-InReplaced([string]$path) {
+    [bool]($replacedDirs | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
 }
-$hit = @($running | Where-Object { $exes -contains $_.Name -or (Test-InGone $_.Path) }) + @(Get-Foreign $distFull)
+$hit = @($running | Where-Object { $exes -contains $_.Name -or (Test-InReplaced $_.Path) }) + @(Get-Foreign $distFull)
 if ($hit -and -not $Stop) { Fail "programs to replace or remove are running ($(($hit.Name | Sort-Object -Unique) -join ', ')); pass -Stop" }
 $order = @('Backspin.exe', 'Backspin Recorder.exe')
 

@@ -1,0 +1,448 @@
+//! What the process tests share: the test's own folders, pipes, marker and key root, a recorder
+//! the test speaks for, the app's end of the pipe, the page's two ends and the browser.
+//!
+//! No helper waits a time. The clock is the test's (`bsp_addon_kit::pacing`); what a thread of the
+//! add-on answers in real time is waited for as the answer it is ([`Running::until`]), and every
+//! bound only fails the test.
+
+use std::cell::RefCell;
+use std::fs;
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, UNIX_EPOCH};
+
+use bsp_addon::message::{FromAddon, Outcome, ToAddon};
+use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::pacing::{Pacing, Steps};
+use bsp_cloud::gate::Connection;
+use bsp_cloud::secret::Secret;
+use bsp_cloud::settings::{AgeUnit, UploadAge};
+use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
+use bsp_model::clip::Sidecar;
+use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
+use bsp_model::settings::Settings;
+use bsp_model::stats::{PipelineStats, RecorderState};
+use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime};
+use bsp_store::{AppPaths, library, settings_file};
+
+use super::service::StandIn;
+use crate::addon::{BACKSPIN_CLOUD, addon_id};
+use crate::desk::Mail;
+use crate::hosts::Hosts;
+use crate::run::{World, serve_with};
+use crate::service::Tell;
+use crate::service::tokens::{NAME, Tokens};
+use crate::settings::{self, CloudStorageSettings};
+use crate::target::Ways;
+use crate::target::addresses::Reads;
+use crate::ui::{Ask, Model};
+use crate::{Ended, Setup};
+
+/// Why a helper's `expect` cannot fail in a sound test.
+pub const OWN: &str = "the test's own files, pipes and names are sound";
+/// The hang guard of a wait for one event.
+pub const SOON: Duration = Duration::from_secs(20);
+const DAY_MS: i64 = 86_400_000;
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+pub fn in_game() -> RecorderState {
+    RecorderState::Buffering { game: GameId::new("test") }
+}
+
+fn status_of(state: &Mutex<RecorderState>) -> Notice {
+    Notice::Status {
+        state: state.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+        stats: PipelineStats::default(),
+        health: Vec::new(),
+        version: "test".to_owned(),
+        running: Vec::new(),
+        switched_off: None,
+    }
+}
+
+/// The recorder's pipe, served by the test.
+pub struct FakeRecorder {
+    server: IpcServer,
+    state: Arc<Mutex<RecorderState>>,
+    delivered: Arc<AtomicU64>,
+    asked: Receiver<()>,
+}
+
+impl FakeRecorder {
+    /// Starts on `pipe` and says `state`; `before` reports reached the add-on from the ones before.
+    fn start(pipe: &str, state: RecorderState, before: u64) -> Self {
+        let state = Arc::new(Mutex::new(state));
+        let delivered = Arc::new(AtomicU64::new(before));
+        let sender: Arc<OnceLock<NoticeSender>> = Arc::default();
+        let (held, answers, sent) =
+            (Arc::clone(&state), Arc::clone(&sender), Arc::clone(&delivered));
+        let (ask, asked) = mpsc::channel();
+        let server = IpcServer::start(pipe, move |client, command| {
+            if matches!(command, Command::QueryStatus) {
+                let _test_gone = ask.send(());
+                if answers.wait().send(client, &status_of(&held)).is_ok() {
+                    sent.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        })
+        .expect(OWN);
+        assert!(sender.set(server.notices().clone()).is_ok());
+        Self { server, state, delivered, asked }
+    }
+
+    fn report(&self) {
+        let clients = u64::try_from(self.server.notices().clients().len()).expect(OWN);
+        self.server.broadcast(&status_of(&self.state)).expect(OWN);
+        self.delivered.fetch_add(clients, Ordering::SeqCst);
+    }
+
+    fn reports(&self) -> u64 {
+        self.delivered.load(Ordering::SeqCst)
+    }
+}
+
+/// One test's folders, names, keys and service (module doc).
+pub struct Rig {
+    unique: String,
+    dir: PathBuf,
+    pub paths: AppPaths,
+    clock: RefCell<Arc<Steps>>,
+    pub service: StandIn,
+    /// Where the service its runs speak to listens: [`Self::service`]'s, or the real one's.
+    pub port: u16,
+}
+
+impl Rig {
+    /// The add-on switched on and set to upload what is older than a day, nobody signed in, and a
+    /// service whose plan has `limit` bytes.
+    pub fn new(limit: u64) -> Self {
+        let unique = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let dir = std::env::temp_dir().join(format!("bsp-addon-backspin-cloud-{unique}"));
+        let _absent = fs::remove_dir_all(&dir);
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        for folder in [paths.config_dir(), paths.local_dir()] {
+            fs::create_dir_all(folder).expect(OWN);
+        }
+        let mut base = Settings::default();
+        base.addons.set_enabled(addon_id(), true);
+        settings_file::save(&paths, &base).expect(OWN);
+        let own = CloudStorageSettings {
+            upload_after: UploadAge { count: 1, unit: AgeUnit::Days },
+            ..CloudStorageSettings::default()
+        };
+        settings::save(&paths, &own).expect(OWN);
+        let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
+        let service = StandIn::start(limit);
+        let port = service.port();
+        Self { unique, dir, paths, clock: RefCell::new(clock), service, port }
+    }
+
+    /// The clock of the run that goes, or of the last one.
+    pub fn clock(&self) -> Arc<Steps> {
+        Arc::clone(&self.clock.borrow())
+    }
+
+    /// A rig whose user signed in before.
+    pub fn signed_in(limit: u64) -> Self {
+        let rig = Self::new(limit);
+        let token = Secret::new(rig.service.refresh_token());
+        rig.keys().store_secret(NAME, &token).expect(OWN);
+        rig
+    }
+
+    pub fn keys(&self) -> KeyStore {
+        KeyStore::for_tests(&format!("BackspinTest/backspin-cloud/{}", self.unique))
+    }
+
+    /// What a target of its own works with, for a test without the add-on's program.
+    pub fn ways(&self) -> Ways {
+        let clock = self.clock() as Arc<dyn Clock>;
+        let tell: Tell = Arc::new(|_news| ());
+        let hosts = Hosts::loopback(self.service.port());
+        let tokens = Tokens::new(hosts, self.keys(), Arc::clone(&clock), Arc::clone(&tell));
+        Ways {
+            tokens: Arc::new(tokens),
+            reads: Arc::new(Reads::new(Arc::clone(&clock))),
+            clock,
+            journals: self.paths.local_dir().to_path_buf(),
+            tell,
+        }
+    }
+
+    /// The refresh token the key store holds.
+    pub fn stored_token(&self) -> Option<String> {
+        self.keys().load_secret(NAME).expect(OWN).map(|token| token.expose().to_owned())
+    }
+
+    /// A clip of `len` bytes, a week old by its sidecar and by its file.
+    pub fn clip(&self, id: u128, len: usize) -> PathBuf {
+        let folder = self.paths.clips_dir().join("Test Game");
+        fs::create_dir_all(&folder).expect(OWN);
+        let video = folder.join(format!("clip {id}.mp4"));
+        let bytes: Vec<u8> = (0..len as u64)
+            .map(|at| (at.wrapping_mul(2_654_435_761) >> 13).to_le_bytes()[0])
+            .collect();
+        fs::write(&video, bytes).expect(OWN);
+        fs::write(video.with_extension("jpg"), b"a picture").expect(OWN);
+        let created = self.clock().wall_now().as_unix_millis() - 7 * DAY_MS;
+        let file = fs::File::options().write(true).open(&video).expect(OWN);
+        let age = Duration::from_millis(u64::try_from(created).expect(OWN));
+        file.set_modified(UNIX_EPOCH + age).expect(OWN);
+        let mut sidecar: Sidecar = serde_json::from_str(
+            r#"{"version":5,"id":"1","game":"test","game_name":"Test Game","kind":"auto",
+            "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
+            "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
+        )
+        .expect(OWN);
+        sidecar.id = ClipId::from_u128(id);
+        sidecar.created = WallTime::from_unix_millis(created);
+        library::write_new(&sidecar, &video).expect(OWN);
+        video
+    }
+
+    /// The copy the sidecar of `video` names, read from the file itself: the video may be gone.
+    pub fn copy(video: &Path) -> Option<CloudCopy> {
+        let json = fs::read(video.with_extension("json")).expect(OWN);
+        let sidecar: Sidecar = serde_json::from_slice(&json).expect(OWN);
+        CloudCopy::all_of(&sidecar, BACKSPIN_CLOUD).next()
+    }
+
+    /// Runs the add-on while the recorder says `state`, or says nothing at all.
+    pub fn run(&self, state: Option<RecorderState>) -> Running<'_> {
+        // The rests of a run are counted from its start, so each gets a clock of its own, which
+        // goes on where the last one stood.
+        let last = self.clock();
+        let clock = Steps::new(last.now(), last.wall_now());
+        self.clock.replace(Arc::clone(&clock));
+        let run = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(r"\\.\pipe\Backspin.test.backspin-cloud.{}.{run}", self.unique);
+        let recorder_pipe = format!("{name}.recorder");
+        let recorder = state.map(|state| FakeRecorder::start(&recorder_pipe, state, 0));
+        let setup = Setup {
+            paths: self.paths.clone(),
+            clock: Arc::clone(&clock) as Arc<dyn Clock>,
+            recorder_pipe: recorder_pipe.clone(),
+            addon_pipe: name.clone(),
+            data_pipes: format!("cloud-test-{}-{run}", self.unique),
+            instance: format!("test.backspin-cloud.{}", self.unique),
+            keys: self.keys(),
+            pacing: Pacing::Stepped(Arc::clone(&clock)),
+            own_process: false,
+        };
+        let (opened, browser) = mpsc::channel();
+        let world = World {
+            hosts: Hosts::loopback(self.port),
+            browser: Arc::new(move |address| {
+                opened.send(address.to_owned()).map_err(std::io::Error::other)
+            }),
+            connection: || Ok(Connection { internet: true, metered: false }),
+        };
+        let ((end, ended), (give, ends)) = (mpsc::channel(), mpsc::channel());
+        std::thread::spawn(move || {
+            let served = serve_with(setup, world, |post, model| {
+                let _test_gone = give.send((post.clone(), Arc::clone(model)));
+            });
+            let _test_gone = end.send(served);
+        });
+        let (post, model) = ends.recv_timeout(SOON).expect("the add-on is built");
+        // Its pipe stands before its control thread first rests.
+        clock.wait_rest(0);
+        let (sender, events) = mpsc::channel();
+        let app = AddonClient::connect(&name, move |event| {
+            let _test_gone = sender.send(event);
+        })
+        .expect("the add-on serves its pipe");
+        let jobs = AtomicU64::new(1);
+        Running {
+            rig: PhantomData,
+            clock,
+            recorder_pipe,
+            recorder,
+            ended_reports: 0,
+            post,
+            model,
+            browser,
+            app,
+            events,
+            ended,
+            jobs,
+        }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _missing = self.keys().forget_secret(NAME);
+        let _in_use = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The add-on as it runs, and what a test reaches it by.
+pub struct Running<'a> {
+    rig: PhantomData<&'a Rig>,
+    clock: Arc<Steps>,
+    recorder_pipe: String,
+    recorder: Option<FakeRecorder>,
+    /// The reports of the recorder that ended.
+    ended_reports: u64,
+    post: Post<Mail>,
+    model: Arc<Mutex<Model>>,
+    /// The addresses it opened in the browser.
+    pub browser: Receiver<String>,
+    app: AddonClient,
+    events: Receiver<AddonEvent>,
+    ended: Receiver<std::io::Result<Ended>>,
+    jobs: AtomicU64,
+}
+
+impl Running<'_> {
+    pub fn page(&self) -> Model {
+        self.model.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// What the user does on the page.
+    pub fn ask(&self, ask: Ask) {
+        self.post.own(Mail::View(ask));
+    }
+
+    /// Blocks until the page shows what `wanted` holds for, looking each time the add-on rests
+    /// after an answer of one of its threads. The clock stands still.
+    pub fn until(&self, wanted: impl Fn(&Model) -> bool) -> Model {
+        for answers in 0.. {
+            self.clock.wait_answers(answers);
+            let page = self.page();
+            if wanted(&page) {
+                return page;
+            }
+        }
+        unreachable!("the wait above ends with the test's watchdog")
+    }
+
+    /// Lets `seconds` of the clock pass, the recorder reporting each.
+    pub fn pass(&self, seconds: u32) {
+        for _ in 0..seconds {
+            self.clock.advance(TimeSpan::from_secs(1));
+            if let Some(recorder) = &self.recorder {
+                recorder.report();
+            }
+            self.clock.wait_rest(self.reports());
+        }
+    }
+
+    fn reports(&self) -> u64 {
+        self.recorder.as_ref().map_or(self.ended_reports, FakeRecorder::reports)
+    }
+
+    /// The recorder says `state` from now on, and the add-on has heard it.
+    pub fn recorder_says(&self, state: RecorderState) {
+        let recorder = self.recorder.as_ref().expect(OWN);
+        *recorder.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
+        recorder.report();
+        self.clock.wait_rest(recorder.reports());
+    }
+
+    /// Lets the add-on hear that no game runs, for longer than the gate asks.
+    pub fn open_the_gate(&self) {
+        let recorder = self.recorder.as_ref().expect(OWN);
+        recorder.asked.recv_timeout(SOON).expect("the add-on asks the recorder");
+        self.recorder_says(RecorderState::WaitingForGame);
+        self.pass(62);
+    }
+
+    /// Runs the add-on's action `action` on `clip`; its job's number.
+    pub fn invoke(&self, action: &str, clip: u128) -> u64 {
+        let job = self.jobs.fetch_add(1, Ordering::Relaxed);
+        let clip = Some(ClipId::from_u128(clip).to_string());
+        self.send(&ToAddon::Invoke { job, action: action.to_owned(), clip, choice: None });
+        job
+    }
+
+    pub fn send(&self, command: &ToAddon) {
+        self.app.send(command).expect(OWN);
+    }
+
+    /// The first message `pick` takes, past every other.
+    pub fn message<T>(&self, what: &str, pick: impl Fn(&FromAddon) -> Option<T>) -> T {
+        let mut last = None;
+        loop {
+            match self.events.recv_timeout(SOON) {
+                Ok(AddonEvent::Notice(message)) => {
+                    if let Some(picked) = pick(&message) {
+                        return picked;
+                    }
+                    last = Some(message);
+                }
+                other => panic!("{what}: {other:?} after {last:?}; the page: {:?}", self.page()),
+            }
+        }
+    }
+
+    /// Blocks until the add-on said that the sidecar of `clip` changed.
+    pub fn changed(&self, clip: u128) {
+        let clip = ClipId::from_u128(clip).to_string();
+        self.message("the clip changes", |message| {
+            matches!(message, FromAddon::ClipChanged { clip: changed } if *changed == clip)
+                .then_some(())
+        });
+    }
+
+    /// The sentence `job` ended with; `Err` when it failed.
+    pub fn done(&self, job: u64) -> Result<Option<String>, String> {
+        self.message("the job ends", |message| match message {
+            FromAddon::Done { job: done, sentence, .. } if *done == job => {
+                Some(Ok(sentence.clone()))
+            }
+            FromAddon::Failed { job: done, sentence } if *done == job => {
+                Some(Err(sentence.clone()))
+            }
+            _ => None,
+        })
+    }
+
+    /// What `job` did to the clip; `Err` when it failed.
+    pub fn outcome(&self, job: u64) -> Result<Outcome, String> {
+        self.message("the job ends", |message| match message {
+            FromAddon::Done { job: done, outcome, .. } if *done == job => Some(Ok(*outcome)),
+            FromAddon::Failed { job: done, sentence } if *done == job => {
+                Some(Err(sentence.clone()))
+            }
+            _ => None,
+        })
+    }
+
+    /// How long the add-on at rest would sleep in the product.
+    pub fn sleeps(&self) -> Option<TimeSpan> {
+        self.clock.wait_rest(self.reports());
+        self.clock.sleeps()
+    }
+
+    /// The recorder ends.
+    pub fn end_recorder(&mut self) {
+        self.ended_reports = self.reports();
+        drop(self.recorder.take());
+    }
+
+    /// Another recorder starts on the pipe of the one that ended, and the add-on finds it in the
+    /// `seconds` that pass and hears that no game runs.
+    pub fn start_recorder(&mut self, seconds: u32) {
+        let state = RecorderState::WaitingForGame;
+        self.recorder =
+            Some(FakeRecorder::start(&self.recorder_pipe, state.clone(), self.ended_reports));
+        self.pass(seconds);
+        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv_timeout(SOON));
+        assert_eq!(asked, Some(Ok(())), "the add-on finds the recorder");
+        self.recorder_says(state);
+    }
+
+    /// Ends the program and waits for its end.
+    pub fn stop(self) {
+        self.send(&ToAddon::Shutdown);
+        let ended = self.ended.recv_timeout(SOON).expect("the program ends");
+        assert_eq!(ended.expect(OWN), Ended::Stopped);
+    }
+}

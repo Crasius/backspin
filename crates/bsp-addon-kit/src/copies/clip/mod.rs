@@ -1,41 +1,37 @@
-//! What the add-on does with one clip the app names: play it from the share (`stream`) and the
-//! user's actions on its copy (`actions`), as the S3 add-on's (`addon_cloud_s3`'s `clip`).
-//! Both run on threads of their own, started by the front (`crate::front`), never on the
-//! control thread or the pipe's dispatch thread.
+//! What the add-on does with one clip the app names: play it from the place (`stream`) and the
+//! user's actions on its copy (`actions`). Both run on threads of their own, started by the front
+//! (`super::front`), never on the control thread or the pipe's dispatch thread.
 //!
-//! [`Site`] is what they share: the folders, the key store, the block cache and the facts the
-//! control thread keeps (`crate::front::Facts`). Each call reads the add-on's settings file
-//! again, so a folder the user just saved is the one used, and finds the clip by its id
-//! (`bsp_addon_kit::library::entries`): from the video paths of the control thread's last
+//! [`Site`] is what they share: the folders, the place, the block cache and the facts the control
+//! thread keeps (`super::front::Facts`). Each call asks the place anew, so a setting the user just
+//! saved is the one used, and finds the clip by its id (`crate::library::entries`): from the video paths of the control thread's last
 //! library read, read fresh from the disk without a scan, also a clip whose video went and that
 //! lives on as its sidecar and its copy; else, for a clip that read did not list, by a scan of
-//! the library. A menu's ask names every selected clip at once (`crate::front`): a known clip
+//! the library. A menu's ask names every selected clip at once (`super::front`): a known clip
 //! never costs a scan, and the unknown ones of an ask cost one together.
 
-pub(crate) mod actions;
-pub(crate) mod stream;
+pub(super) mod actions;
+pub(super) mod stream;
 
 use std::sync::{Arc, OnceLock};
 
-use bsp_addon_kit::library;
 use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::source::Cache;
-use bsp_cloud::target::Target;
-use bsp_cloud::{CloudCopy, KeyStore};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 
-use crate::control::place;
-use crate::front::Facts;
-use crate::settings::{self, SHARE, SharePlace, ShareSettings};
+use super::front::Facts;
+use super::{Files, Place};
+use crate::library;
 
 /// What the clip's threads share (module doc).
 pub(crate) struct Site {
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) keys: KeyStore,
+    pub(crate) place: Arc<dyn Place>,
     pub(crate) facts: Arc<Facts>,
+    files: Files,
     cache: OnceLock<Arc<Cache>>,
 }
 
@@ -43,22 +39,18 @@ impl Site {
     pub(crate) fn new(
         paths: AppPaths,
         clock: Arc<dyn Clock>,
-        keys: KeyStore,
+        place: Arc<dyn Place>,
         facts: Arc<Facts>,
     ) -> Self {
-        Self { paths, clock, keys, facts, cache: OnceLock::new() }
+        let files = Files::new(&paths, &place.addon());
+        Self { paths, clock, place, facts, files, cache: OnceLock::new() }
     }
 
-    /// The add-on's settings as the file holds them now.
-    pub(crate) fn settings(&self) -> ShareSettings {
-        settings::load(&self.paths).settings
-    }
-
-    /// The block cache, under the S3 add-on's default budget (our own: the share is on the
-    /// local network, so few blocks are worth keeping); the first call reads its folder.
+    /// The block cache, under the S3 add-on's default budget (our own);
+    /// the first call reads its folder.
     pub(crate) fn cache(&self) -> &Arc<Cache> {
         self.cache.get_or_init(|| {
-            let (dir, clock) = (settings::cache_dir(&self.paths), Arc::clone(&self.clock));
+            let (dir, clock) = (self.files.cache_dir(), Arc::clone(&self.clock));
             let budget = CloudPlayback::default().cache_budget;
             Cache::open_lingering(dir, budget, clock, bsp_cloud::source::cache::LINGER)
         })
@@ -77,21 +69,6 @@ impl Site {
     ) -> Vec<Result<ClipEntry, String>> {
         library::entries(&self.paths, |id| self.facts.video_path(id), clips)
     }
-
-    /// The share's copy of `entry`, when it has one.
-    pub(crate) fn copy_of(entry: &ClipEntry) -> Option<CloudCopy> {
-        CloudCopy::on_addon(&entry.sidecar, SHARE, &settings::place_id())
-    }
-
-    /// The share as `settings` name it, with its login from the Credential Manager; building
-    /// it touches nothing. The failure is the sentence for the user.
-    pub(crate) fn target(&self, settings: &ShareSettings) -> Result<Arc<dyn Target>, String> {
-        let place: &SharePlace = settings
-            .place
-            .as_ref()
-            .ok_or_else(|| "The network share is not in the settings any more.".to_owned())?;
-        Ok(Arc::new(place::target(place, &self.keys)?))
-    }
 }
 
 #[cfg(test)]
@@ -105,8 +82,8 @@ mod tests {
     use bsp_store::library;
 
     use super::Site;
-    use crate::front::Facts;
-    use crate::settings::{PLACE_ID, SHARE};
+    use crate::copies::front::Facts;
+    use crate::copies::test_support::{SHELF, Shelf};
 
     /// Regression (Bring back came late or never on a selection of clips on a copy): a clip only on
     /// its copy that the control thread's last read listed is read from its sidecar alone, without
@@ -114,7 +91,7 @@ mod tests {
     /// path finds it.
     #[test]
     fn a_known_clip_only_on_its_copy_is_read_without_a_scan() {
-        let dir = std::env::temp_dir().join(format!("bsp-share-known-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bsp-copies-known-{}", std::process::id()));
         let _absent = std::fs::remove_dir_all(&dir);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let elsewhere = dir.join("not-scanned");
@@ -129,9 +106,9 @@ mod tests {
         .unwrap();
         let entry = library::write_new(&sidecar, &video).unwrap();
         let copy = ClipCopy {
-            addon: AddonId::new(SHARE).unwrap(),
-            label: "Share".to_owned(),
-            target: PLACE_ID.to_owned(),
+            addon: AddonId::new(SHELF).unwrap(),
+            label: "Shelf".to_owned(),
+            target: SHELF.to_owned(),
             size: entry.size,
             file_modified: entry.modified,
             recorded: QpcClock.wall_now(),
@@ -143,8 +120,7 @@ mod tests {
         std::fs::remove_file(&video).unwrap();
         let facts = Arc::new(Facts::default());
         facts.set_clips([(entry.id, video.clone())].into());
-        let keys = bsp_cloud::KeyStore::for_tests("BackspinTest/share-site-known");
-        let site = Site::new(paths, Arc::new(QpcClock), keys, facts);
+        let site = Site::new(paths, Arc::new(QpcClock), Arc::new(Shelf), facts);
         let found = site.entry(&entry.id.to_string()).expect("read by its known path");
         assert_eq!((found.id, found.video_path), (entry.id, video), "where its video was");
         assert_eq!((found.size, found.modified), (entry.size, entry.modified), "the copy's");

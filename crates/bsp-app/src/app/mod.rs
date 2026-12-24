@@ -142,6 +142,8 @@ pub struct App {
     addons_kept: addons::ui::Kept,
     /// The trims of clips that are only on a copy (`addons::trim`).
     trims: addons::trim::Trims,
+    /// The move of clips from one storage place to another (`addons::moving`).
+    moves: addons::moving::Moves,
     /// The export queue, its worker and its card (`exports`).
     exports: exports::Exports,
     /// The recordings being split into clips (`split`).
@@ -160,18 +162,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn start(cc: &eframe::CreationContext<'_>, parts: Parts) -> Self {
+    pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
         let ctx = &cc.egui_ctx;
+        let moves = addons::moving::Moves::new(&mut parts);
         let Parts {
-            paths,
-            settings,
-            ui_state,
-            clock,
-            utc_offset_minutes,
-            pictures,
-            writes,
-            recorder,
-            ..
+            paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
         } = parts;
         let look = (settings.settings.general.theme, parts.reduced_motion);
         let (is_caption, placed) = dress_window(cc, look, ui_state.value.window);
@@ -181,7 +176,7 @@ impl App {
             clock: Arc::clone(&clock),
             utc_offset_minutes,
             pictures,
-            writes,
+            writes: parts.writes,
             collections: parts.collections,
         };
         let labels = settings.settings.auto_clips.verdict_labels;
@@ -190,7 +185,6 @@ impl App {
         let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
         // Every clip decodes on the adapter that records: the settings' GPU.
         bsp_decode::select(settings.settings.general.gpu_luid);
-        let stage = Stage::new(ctx, editor, parts.editor_sound, &ui_state.value);
         let setup = Setup {
             paths: paths.clone(),
             load: settings,
@@ -213,10 +207,11 @@ impl App {
             addons: addons_host(ctx, parts.addons, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
+            moves,
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
             exports: exports::Exports::new(ctx, &clock, paths.local_dir()),
-            stage,
+            stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
             clock,
             background,
             library: ui_state.value.library(sources.clone()),
@@ -303,9 +298,20 @@ impl App {
         quick::follow(self, ctx, refused.as_deref());
     }
 
-    /// The add-ons follow their switches when the settings changed, and what their links noted
-    /// changes the library (`addons`).
+    /// What the add-ons' links noted changes the library, and the settings get the places that
+    /// keep clips (`addons`).
     fn take_addons(&mut self, ctx: &egui::Context) {
+        self.follow_addons();
+        for note in self.addons.poll(ctx) {
+            actions::on_addon(self, ctx, note);
+        }
+        addons::trim::follow(self, ctx);
+        addons::moving::follow(self, ctx);
+        addons::ui::places::follow(self, ctx);
+    }
+
+    /// The add-ons follow their switches when the settings changed (`addons`).
+    fn follow_addons(&mut self) {
         let revision = self.settings.revision();
         if self.addons_kept.follow != Some(revision) {
             self.addons_kept.follow = Some(revision);
@@ -314,10 +320,6 @@ impl App {
             self.preview.set_remote(preview::streamed(streamer.clone()));
             self.stage.set_streamer(streamer);
         }
-        for note in self.addons.poll(ctx) {
-            actions::on_addon(self, ctx, note);
-        }
-        addons::trim::follow(self, ctx);
     }
 
     /// A new clips folder gets a library of its own; the editor follows the opt-in to verdict

@@ -7,7 +7,7 @@ const CLOUD_S3: &str = r#"{
     "version": "0.1.0",
     "author": "Backspin",
     "contract": 2,
-    "exe": "Backspin Cloud.exe",
+    "exe": "Backspin S3 Storage.exe",
     "background": true,
     "hosts": { "kind": "configured" },
     "views": [
@@ -91,7 +91,7 @@ fn a_manifest_is_held_to_its_folder_and_its_program_to_the_prefix() {
         manifest.exe = Some(exe.to_owned());
         assert_eq!(manifest.problem("cloud-s3"), Some(ManifestProblem::BadExe), "{exe}");
     }
-    assert!(is_addon_exe("backspin cloud.EXE"), "the file system ignores case");
+    assert!(is_addon_exe("backspin s3 storage.EXE"), "the file system ignores case");
     assert_eq!(with(|m| m.exe = None), Some(ManifestProblem::NeedsExe));
     assert_eq!(
         with(|m| m.views[1].id = "settings".to_owned()),

@@ -6,9 +6,12 @@
 //! # On the disk
 //! `<root>\<clip id>\` holds one file per block, `<index>.blk`, and `object.json`: which object
 //! the blocks are of (its name, `ETag`, length and the block size). The folder's listing is
-//! the map of what is there. A block is written to `<index>.part` and renamed, so a block file
-//! is whole or absent. A folder whose `object.json` names another object than the copy being
-//! viewed (a clip uploaded again) is emptied first.
+//! the map of what is there. A block is written to `<index>-<view>.part` and renamed, so a block
+//! file is whole or absent. The part is its view's own: two sources of one clip may bring the
+//! same block at once (the app was closed during a fetch and asks for it again when it is back,
+//! while the add-on still runs the first), and neither takes the other's part away. A folder
+//! whose `object.json` names another object than the copy being viewed (a clip uploaded again)
+//! is emptied first.
 //!
 //! # A clip's blocks go when it closes
 //! The folder is temporary: when the last source that reads a clip closes, its folder is
@@ -260,9 +263,25 @@ impl Cache {
         tag: &ObjectTag,
     ) -> io::Result<(ClipCache, Vec<bool>)> {
         let dir = self.dir(clip);
+        let mut state = self.state();
         if read_tag(&dir).is_some_and(|held| !held.same_object(tag)) {
-            self.remove_clip(&mut self.state(), clip);
+            self.remove_clip(&mut state, clip);
         }
+        // Counted before the folder is touched: an earlier view's linger that ends now leaves
+        // the folder alone. On an error below the drop takes the view back.
+        let held = state.clips.entry(clip).or_insert(Held { bytes: 0, open: 0, views: 0 });
+        held.open += 1;
+        held.views += 1;
+        let view = held.views;
+        drop(state);
+        let inner = Inner { blocks: BTreeMap::new(), handles: Vec::with_capacity(HANDLES) };
+        let viewing = ClipCache {
+            cache: Arc::clone(self),
+            clip,
+            view,
+            dir: dir.clone(),
+            inner: Mutex::new(inner),
+        };
         fs::create_dir_all(&dir)?;
         let now = self.clock.wall_now();
         let viewed = ObjectTag { viewed: now.as_unix_millis(), ..tag.clone() };
@@ -283,15 +302,13 @@ impl Cache {
             }
         }
         let bytes: u64 = blocks.values().sum();
+        viewing.inner().blocks = blocks;
         let mut state = self.state();
-        let held = state.clips.entry(clip).or_insert(Held { bytes: 0, open: 0, views: 0 });
-        let before = std::mem::replace(&mut held.bytes, bytes);
-        held.open += 1;
-        held.views += 1;
-        state.total = state.total.saturating_sub(before).saturating_add(bytes);
+        let before =
+            state.clips.get_mut(&clip).map(|held| std::mem::replace(&mut held.bytes, bytes));
+        state.total = state.total.saturating_sub(before.unwrap_or(0)).saturating_add(bytes);
         drop(state);
-        let inner = Inner { blocks, handles: Vec::with_capacity(HANDLES) };
-        Ok((ClipCache { cache: Arc::clone(self), clip, dir, inner: Mutex::new(inner) }, present))
+        Ok((viewing, present))
     }
 
     fn remove_clip(&self, state: &mut State, clip: ClipId) {
@@ -324,6 +341,8 @@ struct Inner {
 pub struct ClipCache {
     cache: Arc<Cache>,
     clip: ClipId,
+    /// Which view of the clip this is: its parts are named by it (module doc, On the disk).
+    view: u64,
     dir: PathBuf,
     inner: Mutex<Inner>,
 }
@@ -333,8 +352,8 @@ impl ClipCache {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn block_path(&self, index: u64, extension: &str) -> PathBuf {
-        self.dir.join(format!("{index}.{extension}"))
+    fn block_path(&self, index: u64) -> PathBuf {
+        self.dir.join(format!("{index}.{BLOCK_EXTENSION}"))
     }
 
     /// Reads from block `index` at `within` into `buf`. `NotFound` when the block is not on
@@ -345,7 +364,7 @@ impl ClipCache {
             let last = inner.handles.len() - 1;
             inner.handles.swap(at, last);
         } else {
-            let file = File::open(self.block_path(index, BLOCK_EXTENSION))?;
+            let file = File::open(self.block_path(index))?;
             if inner.handles.len() >= HANDLES {
                 inner.handles.remove(0);
             }
@@ -358,9 +377,9 @@ impl ClipCache {
     /// Stores block `index` and holds the budget (module doc); the blocks of this clip that
     /// went for it.
     pub fn store(&self, index: u64, bytes: &[u8]) -> io::Result<Vec<u64>> {
-        let part = self.block_path(index, PART_EXTENSION);
+        let part = self.dir.join(format!("{index}-{}.{PART_EXTENSION}", self.view));
         fs::write(&part, bytes)?;
-        fs::rename(&part, self.block_path(index, BLOCK_EXTENSION))?;
+        fs::rename(&part, self.block_path(index))?;
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let mut inner = self.inner();
         let replaced = inner.blocks.insert(index, len).unwrap_or(0);
@@ -406,7 +425,7 @@ impl ClipCache {
     /// Closes and deletes block `index`; the bytes it freed.
     fn drop_block(&self, inner: &mut Inner, index: u64) -> u64 {
         inner.handles.retain(|(held, _)| *held != index);
-        remove_file(&self.block_path(index, BLOCK_EXTENSION));
+        remove_file(&self.block_path(index));
         inner.blocks.remove(&index).unwrap_or(0)
     }
 }
@@ -446,17 +465,13 @@ fn read_tag(dir: &Path) -> Option<ObjectTag> {
     serde_json::from_slice(&fs::read(dir.join(TAG_FILE)).ok()?).ok()
 }
 
-/// The block files of `dir`: index (`None` for a name that is no index), length, path. Parts a
-/// crash left are removed on the way.
+/// The block files of `dir`: index (`None` for a name that is no index), length, path. A part
+/// is left alone: another source of the clip may be writing it.
 fn block_files(dir: &Path) -> impl Iterator<Item = (Option<u64>, u64, PathBuf)> {
     let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     entries.filter_map(|entry| {
         let path = entry.path();
-        let extension = path.extension()?.to_str()?;
-        if extension == PART_EXTENSION {
-            remove_file(&path);
-        }
-        if extension != BLOCK_EXTENSION {
+        if path.extension()? != BLOCK_EXTENSION {
             return None;
         }
         let index = path.file_stem().and_then(|stem| stem.to_str()?.parse().ok());

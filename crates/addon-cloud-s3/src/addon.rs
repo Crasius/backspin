@@ -23,7 +23,8 @@ use bsp_addon::manifest::{
     ViewKind,
 };
 use bsp_addon::message::action::{
-    BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED, UPLOAD_NOW,
+    BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED,
+    UPLOAD_NOW,
 };
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
@@ -32,7 +33,7 @@ use bsp_model::ids::ClipId;
 pub const MANIFEST_JSON: &str = include_str!("../addon.json");
 /// The program's file name in the package; the ship renames cargo's `backspin-addon-cloud-s3.exe`
 /// to it.
-pub const EXE: &str = "Backspin Cloud.exe";
+pub const EXE: &str = "Backspin S3 Storage.exe";
 /// The settings page's view id.
 pub const SETTINGS_VIEW: &str = "settings";
 /// The action that reads the settings again.
@@ -64,6 +65,8 @@ pub(crate) enum OnCopy {
     Fetch,
     RemoveFromPc,
     DeleteRemote,
+    /// [`CHECK_COPY`]: whether the place holds the copy now, before the app deletes another one.
+    Check,
 }
 
 /// The action `action` on `clip`, or why it cannot run.
@@ -73,6 +76,7 @@ pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, String> {
         FETCH_VIDEO => Some(OnCopy::Fetch),
         REMOVE_FROM_PC => Some(OnCopy::RemoveFromPc),
         DELETE_REMOTE => Some(OnCopy::DeleteRemote),
+        CHECK_COPY => Some(OnCopy::Check),
         _ => None,
     };
     let clip_id = |clip: &str| {

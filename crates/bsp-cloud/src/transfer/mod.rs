@@ -6,9 +6,10 @@
 //! all is the [`Lanes`] they share ([`lanes`]).
 //!
 //! - [`upload`]: [`Transfer::upload_file`] sends one file through the journal, resumes it and
-//!   verifies it; [`Transfer::upload_clip`] sends a clip's video, then its picture, then its
-//!   sidecar, and returns the copy the caller records in the sidecar. The sidecar goes last,
-//!   so a sidecar in the bucket means the clip beside it is whole.
+//!   verifies it.
+//! - [`clip`]: [`Transfer::upload_clip`] sends a clip's video, then its picture, then its sidecar,
+//!   and returns the copy the caller records in the sidecar. The sidecar goes last, so a sidecar
+//!   in the bucket means the clip beside it is whole.
 //! - [`download`]: [`Transfer::download`] brings a clip's video back: ranged reads into a temp
 //!   file beside the target path, checked against the copy's size and `ETag`, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
@@ -27,6 +28,7 @@
 //! wait and [`crate::Target::hang_up`].
 
 mod book;
+pub mod clip;
 pub mod download;
 pub mod lanes;
 pub mod leftovers;
@@ -43,13 +45,14 @@ use std::sync::Arc;
 use crate::CloudCopy;
 use bsp_model::units::ByteSize;
 
+pub use clip::ClipUpload;
 pub use download::Downloaded;
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use leftovers::{abort_leftovers, sweep_leftovers};
 pub use parts::{PART_SIZE, PartPlan};
-pub use release::{Kept, release_copy, release_video};
+pub use release::{Kept, release_copy, release_video, still_holds};
 pub use retry::{Backoff, Next, TRIES};
-pub use upload::{ClipUpload, FileUpload, Uploaded};
+pub use upload::{FileUpload, Uploaded};
 
 use crate::pace::{Pace, Progress};
 use crate::target::{Problem, Target, TargetError};
@@ -125,10 +128,10 @@ impl<'a> Transfer<'a> {
         upload::Uploading(self).upload_file(upload)
     }
 
-    /// Uploads a clip: its video, then its picture, then its sidecar ([`upload`], One clip).
+    /// Uploads a clip: its video, then its picture, then its sidecar ([`clip`]).
     /// The copy is the caller's to record in the sidecar; the journal goes after that.
     pub fn upload_clip(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
-        upload::Uploading(self).upload_clip(clip)
+        clip::UploadingClip(upload::Uploading(self)).upload_clip(clip)
     }
 
     /// Downloads the video of `copy` to `dest` ([`download`]). On any failure `dest` is as it

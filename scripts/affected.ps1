@@ -382,7 +382,7 @@ if ($SelfTest) {
         @{ Path = 'assets/ui-icons/coffee.svg'; Crates = 'ui-theme' }
         @{ Path = 'assets/ui-icons/x.svg'; Crates = 'bsp-recorder ui-theme' }
         @{ Path = 'assets/ui-icons/build.py'; Crates = '' }
-        @{ Path = 'assets/icon/backspin.ico'; Crates = 'addon-cloud-s3 addon-share bsp-app bsp-recorder bsp-setup' }
+        @{ Path = 'assets/icon/backspin.ico'; Crates = 'addon-backspin-cloud addon-cloud-s3 addon-share bsp-app bsp-recorder bsp-setup' }
         @{ Path = 'assets/notices/THIRD-PARTY-NOTICES.txt'; Crates = 'bsp-app ui-settings' }
     )
     foreach ($case in $cases) {

@@ -104,6 +104,7 @@ fn marked(id: u128, kinds: &[AudioTrackKind], markers: Vec<ClipMarker>) -> Sidec
         facets: Vec::new(),
         copies: Vec::new(),
         brought_back: false,
+        moved_from: Vec::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),

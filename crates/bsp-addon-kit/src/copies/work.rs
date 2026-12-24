@@ -1,19 +1,19 @@
-//! A job on its worker thread (`bsp-share`): one clip's copy to the share, or the sweep of the
-//! temp files of copies no journal names any more.
+//! A job on its worker thread (`bsp-copy`): one clip's copy to the place, or the sweep of what
+//! earlier runs left there (`super::Desk::SWEEP`).
 //!
 //! **A clip** goes as the S3 add-on's does (`addon_cloud_s3`'s `upload::work`), through
-//! `bsp_cloud::transfer` and its journal: the video in parts into a temp file on the share, the
-//! proof by reading it back, the rename, then the picture, the sidecar and a
-//! recording's layout. The copy goes into the sidecar under this add-on's id, the journal goes,
-//! and with "Remove" set the video leaves this PC only once the share holds a checked copy that
-//! still matches it (`bsp_cloud::transfer::release_copy`). A failure keeps the local file in
-//! every case.
+//! `bsp_cloud::transfer` and its journal: the video in parts, the proof of what the place holds,
+//! then the picture, the sidecar and a recording's layout. The copy goes into the sidecar under this add-on's id, the journal goes,
+//! and with "Remove" set the video leaves this PC only once the place holds a checked copy that
+//! still matches it (`bsp_cloud::transfer::release_copy`). A clip the app
+//! moves between two places (`bsp_store::library::clip_move`) keeps its video: the move takes the one it
+//! fetched away itself. A failure keeps the local file in every case.
 //!
-//! **Failures** sort by what the user can do ([`Failure`]): one that only a new test can end
-//! (the share refuses the sign-in, the folder is set up wrong) stops the moves; one that passes
-//! by itself (unreachable, busy, the share full) and one of the clip alone (its file changed or
-//! is gone, the copy did not match) skip the clip for a while; a stop leaves the journal for the
-//! resume.
+//! **Failures** sort by what the user can do ([`Failure`]): one that only the user
+//! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
+//! passes by itself (unreachable, busy) and one of the clip alone (its file changed or is gone, the
+//! copy did not match) skip the clip for a while; a stop leaves the journal for the resume. An
+//! upload the place no longer knows (`Problem::Missing`) starts over soon: its journal is gone.
 //!
 //! **The last word.** The worker always tells the control thread how its job ended, even when it
 //! panics ([`LastWord`]), so the control thread never waits for a job that is gone.
@@ -27,45 +27,54 @@ use bsp_cloud::journal;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::AfterUpload;
-use bsp_cloud::target::share::ShareTarget;
-use bsp_cloud::target::{ErrorClass, TargetError};
+use bsp_cloud::target::{ErrorClass, Problem, Target, TargetError};
 use bsp_cloud::transfer::retry::CLIP_SKIP;
-use bsp_cloud::transfer::{ClipUpload, Transfer, TransferError, release_copy, sweep_leftovers};
+use bsp_cloud::transfer::{ClipUpload, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_decode::stills::{RgbaImage, StillError};
-use bsp_model::clip::ClipKind;
+use bsp_model::addon::AddonId;
+use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
 use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
-use crate::mailbox::{Mail, Post};
-use crate::settings::{self, SharePlace, place_id, share_id};
+use super::clip::actions::delete_copy;
+use super::mailbox::{Mail, Post};
+use super::{Files, Sweep};
+use crate::library::leaves_after_upload;
 
 /// How long a clip whose file could not be read waits (the S3 add-on's number).
-pub(crate) const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
+const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 
 /// What a worker works with.
-pub(crate) struct Bench {
-    pub(crate) job: u64,
-    pub(crate) paths: AppPaths,
-    pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) target: Arc<ShareTarget>,
-    pub(crate) place: SharePlace,
-    pub(crate) stop: Arc<StopSignal>,
-    pub(crate) progress: Arc<Progress>,
+pub(super) struct Bench {
+    pub(super) job: u64,
+    pub(super) paths: AppPaths,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) target: Arc<dyn Target>,
+    pub(super) files: Files,
+    /// Whose copies these are, and the id and the label they are recorded under.
+    pub(super) addon: AddonId,
+    pub(super) target_id: TargetId,
+    pub(super) label: String,
+    pub(super) after_upload: AfterUpload,
+    /// The place stores the whole object's CRC64NVME.
+    pub(super) checksum: bool,
+    pub(super) stop: Arc<StopSignal>,
+    pub(super) progress: Arc<Progress>,
 }
 
 /// A worker's job.
-pub(crate) enum Job {
-    Sweep,
+pub(super) enum Job {
+    Sweep(Sweep),
     Clip(Box<ClipEntry>),
 }
 
 /// How a job ended.
-pub(crate) enum Outcome {
-    /// The sweep removed this many temp files, or why not.
+pub(super) enum Outcome {
+    /// The sweep removed this many unfinished copies, or why not.
     Swept(Result<u32, TargetError>),
     Clip {
         clip: ClipId,
@@ -76,20 +85,20 @@ pub(crate) enum Outcome {
 }
 
 /// Tells the control thread how the job ended, once, also when the worker panics.
-struct LastWord {
+struct LastWord<M: Send + 'static> {
     job: u64,
-    post: Post,
+    post: Post<M>,
     said: bool,
 }
 
-impl LastWord {
+impl<M: Send + 'static> LastWord<M> {
     fn say(&mut self, outcome: Outcome) {
         self.said = true;
         self.post.send(Mail::Done { job: self.job, outcome });
     }
 }
 
-impl Drop for LastWord {
+impl<M: Send + 'static> Drop for LastWord<M> {
     fn drop(&mut self) {
         if !self.said {
             self.post.send(Mail::Done { job: self.job, outcome: Outcome::Lost });
@@ -97,20 +106,20 @@ impl Drop for LastWord {
     }
 }
 
-/// A clip on the share.
+/// A clip at the place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stored {
-    /// The copy was proven by reading it back.
-    pub(crate) verified: bool,
+pub(super) struct Stored {
+    /// The copy was proven.
+    pub(super) verified: bool,
     /// The video left this PC.
-    pub(crate) removed: bool,
+    pub(super) removed: bool,
 }
 
 /// Why a clip did not go (module doc, Failures).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
+pub(super) enum Failure {
     Stopped,
-    /// Only a new test ends it; the sentence for the user.
+    /// Only the user or the place ends it; the sentence for the user.
     Refused(String),
     Skipped {
         reason: String,
@@ -119,75 +128,86 @@ pub(crate) enum Failure {
 }
 
 /// Starts `job` on a worker thread of its own, in background processing mode.
-pub(crate) fn start(job: Job, bench: Bench, post: Post) -> io::Result<JoinHandle<()>> {
-    std::thread::Builder::new().name("bsp-share".to_owned()).spawn(move || {
+pub(super) fn start<M: Send + 'static>(
+    job: Job,
+    bench: Bench,
+    post: Post<M>,
+) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new().name("bsp-copy".to_owned()).spawn(move || {
         let mut last = LastWord { job: bench.job, post, said: false };
-        if let Err(error) = bsp_addon_kit::threads::begin_background_mode() {
+        if let Err(error) = crate::threads::begin_background_mode() {
             tracing::warn!("The copy thread reads at normal I/O priority: {error}");
         }
         let outcome = match job {
-            Job::Sweep => Outcome::Swept(sweep(&bench)),
+            Job::Sweep(sweep) => {
+                let journals = bench.files.journals_dir();
+                Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
+            }
             Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(&bench, &entry) },
         };
         last.say(outcome);
     })
 }
 
-/// Removes the temp files of copies no young journal names (`bsp_cloud::transfer::leftovers`).
-fn sweep(bench: &Bench) -> Result<u32, TargetError> {
-    let journals = settings::journals_dir(&bench.paths);
-    sweep_leftovers(bench.target.as_ref(), &journals, bench.clock.wall_now())
-}
-
-/// Copies `entry` to the share (module doc).
+/// Copies `entry` to the place (module doc).
 fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     let pace = Pace::free(bench.clock.as_ref(), bench.stop.as_ref());
     let transfer = Transfer::new(bench.target.as_ref(), &pace, &bench.progress);
-    let journal = settings::journal_file(&bench.paths, entry.id);
+    let journal = bench.files.journal_file(entry.id);
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
     {
         return Err(file_failure("The copy's journal folder could not be made", &error));
     }
     let picture = picture::picture_path(&entry.video_path);
-    let target: TargetId = place_id();
     let copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
-            target: &target,
+            target: &bench.target_id,
             video: &entry.video_path,
             picture: picture.is_file().then_some(picture.as_path()),
             sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
-            checksum: true,
+            checksum: bench.checksum,
         })
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
-    let label = bench.place.label();
-    let recorded = record(entry, copy.clone(), &label)
+    let before = CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id);
+    let recorded = record(entry, copy.clone().into_copy_of(bench.addon.clone(), &bench.label))
         .map_err(|error| file_failure("The copy could not be written into the sidecar", &error))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
+    }
+    if let Some(before) = before.filter(|before| is_left_over(before, &copy))
+        && let Err(error) = delete_copy(bench.target.as_ref(), &before)
+    {
+        tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id);
     }
     let removed = verified && release(bench, &recorded, &copy);
     Ok(Stored { verified, removed })
 }
 
-/// Writes `copy` into the sidecar of `entry` under this add-on's id; the entry as it is now.
-fn record(entry: &ClipEntry, copy: CloudCopy, label: &str) -> io::Result<ClipEntry> {
-    let patch = CopyPatch::Record(copy.into_copy_of(share_id(), label));
+/// Whether the new copy `now` left the objects of `before` behind: a target that names objects by
+/// itself stores a clip that changed beside the old one, where another writes over it.
+fn is_left_over(before: &CloudCopy, now: &CloudCopy) -> bool {
+    !before.beside.is_empty() && before.object != now.object
+}
+
+/// Writes `copy` into the sidecar of `entry`; the entry as it is now.
+fn record(entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
+    let patch = CopyPatch::Record(copy);
     library::patch_copy(&entry.sidecar_path, entry.id, &patch)?;
     library::read_entry(&entry.video_path)
 }
 
 /// Removes the video when the place is set to remove (module doc); whether it went.
 fn release(bench: &Bench, entry: &ClipEntry, copy: &CloudCopy) -> bool {
-    if bench.place.after_upload != AfterUpload::Remove {
+    if !leaves_after_upload(&bench.paths, bench.after_upload, entry.id) {
         return false;
     }
     keep_strip(&bench.paths, entry);
-    let why = "the copy is checked and the share is set to remove";
+    let why = "the copy is checked and the add-on is set to remove";
     match release_copy(bench.target.as_ref(), copy, AfterUpload::Remove, entry, why) {
         Ok(()) => true,
         Err(kept) => {
@@ -197,11 +217,11 @@ fn release(bench: &Bench, entry: &ClipEntry, copy: &CloudCopy) -> bool {
     }
 }
 
-/// Keeps the timeline strip of `entry` on this PC before its video leaves, as the S3 add-on
-/// does: the app's player shows it for a clip that plays from its copy. The pictures are the
+/// Keeps the timeline strip of `entry` on this PC before its video leaves: the
+/// app's player shows it for a clip that plays from its copy. The pictures are the
 /// GPU's decoder's (`bsp_decode::stills`); a clip it refuses keeps no strip, and the move
 /// goes on.
-pub(crate) fn keep_strip(paths: &AppPaths, entry: &ClipEntry) {
+pub(super) fn keep_strip(paths: &AppPaths, entry: &ClipEntry) {
     keep_strip_with(paths, entry, |video| {
         bsp_decode::stills::filmstrip(video, strip::KEPT_CELLS, strip::KEPT_HEIGHT)
     });
@@ -229,7 +249,7 @@ fn keep_strip_with(
 }
 
 /// The failure of a transfer error (module doc, Failures).
-pub(crate) fn failure_of(error: &TransferError) -> Failure {
+pub(super) fn failure_of(error: &TransferError) -> Failure {
     let class = match error {
         TransferError::Stopped => return Failure::Stopped,
         TransferError::Target(error) => Some(error.class()),
@@ -241,7 +261,11 @@ pub(crate) fn failure_of(error: &TransferError) -> Failure {
     let retry_in = match error {
         TransferError::FileChanged => SETTLE,
         TransferError::File { .. } => FILE_SKIP,
-        TransferError::Target(error) if error.class() == ErrorClass::Later => SETTLE,
+        TransferError::Target(error)
+            if error.class() == ErrorClass::Later || error.is(Problem::Missing) =>
+        {
+            SETTLE
+        }
         TransferError::Target(_) | TransferError::WrongCopy(_) | TransferError::Stopped => {
             CLIP_SKIP
         }
@@ -268,7 +292,6 @@ fn sentence(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bsp_cloud::target::Problem;
     use bsp_decode::{DecodeError, Refusal};
     use bsp_media::test_support::{TempDir, write_clip};
     use bsp_model::clip::{Sidecar, VideoCodec};
@@ -276,7 +299,7 @@ mod tests {
     use super::*;
 
     fn target(problem: Problem) -> TransferError {
-        TransferError::Target(TargetError::new(problem, "the share said no"))
+        TransferError::Target(TargetError::new(problem, "the place said no"))
     }
 
     /// A clip of the fixture on a temp disk: its entry and the folders around it.
@@ -300,7 +323,7 @@ mod tests {
     /// The strip of a clip is made by the GPU's decoder; the pattern backend stands in for it.
     #[test]
     fn the_kept_strip_is_made_by_the_gpu_decoder() {
-        let (_dir, paths, entry) = clip_on_disk("share-strip-kept");
+        let (_dir, paths, entry) = clip_on_disk("copies-strip-kept");
         keep_strip(&paths, &entry);
         let dir = paths.kept_strips_dir().unwrap();
         assert!(strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
@@ -309,7 +332,7 @@ mod tests {
     /// A clip the GPU refuses keeps no strip, and nothing fails: the move goes on.
     #[test]
     fn a_clip_the_gpu_refuses_keeps_no_strip() {
-        let (_dir, paths, entry) = clip_on_disk("share-strip-refused");
+        let (_dir, paths, entry) = clip_on_disk("copies-strip-refused");
         let refusal = DecodeError::Refused {
             codec: VideoCodec::Hevc,
             full_chroma: true,
@@ -321,24 +344,23 @@ mod tests {
         assert!(!strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
     }
 
-    /// The user's actionable failures: a refused sign-in stops the moves
-    /// until a new test; an unreachable or full share and a missing folder wait and go again; a
-    /// stop leaves the journal.
+    /// A refused sign-in stops the copies; a place that is away or busy and an upload it no
+    /// longer knows wait and go again; a stop leaves the journal.
     #[test]
     fn a_failure_stops_the_moves_skips_the_clip_or_leaves_it_for_the_resume() {
         assert_eq!(failure_of(&TransferError::Stopped), Failure::Stopped);
         assert_eq!(
             failure_of(&target(Problem::KeysRefused)),
-            Failure::Refused("The share said no.".to_owned())
+            Failure::Refused("The place said no.".to_owned())
         );
-        for later in [Problem::Unreachable, Problem::Busy] {
+        for later in [Problem::Unreachable, Problem::Busy, Problem::Missing] {
             let Failure::Skipped { retry_in, .. } = failure_of(&target(later)) else {
                 panic!("{later:?} skips the clip")
             };
             assert_eq!(retry_in, SETTLE, "{later:?}");
         }
         let Failure::Skipped { retry_in, .. } = failure_of(&target(Problem::Rejected)) else {
-            panic!("a clip the share will not take is skipped")
+            panic!("a clip the place will not take is skipped")
         };
         assert_eq!(retry_in, CLIP_SKIP);
     }

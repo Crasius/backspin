@@ -238,6 +238,7 @@ impl Clip {
             facets: self.facets.clone(),
             copies: Vec::new(),
             brought_back: false,
+            moved_from: Vec::new(),
             collections: self.collections.clone(),
             rounds: Vec::new(),
             matches: Vec::new(),

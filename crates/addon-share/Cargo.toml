@@ -25,11 +25,6 @@ bsp-ipc.workspace = true
 # The share target, the transfer, the proof, the plan, the game gate's watch and the streaming
 # source; the Credential Manager for the share's optional sign-in.
 bsp-cloud.workspace = true
-# The byte source trait the remote source reads through (src/clip/stream.rs).
-bsp-media.workspace = true
-# The timeline strip kept before a video leaves this PC, on the GPU's decoder
-# (src/control/work.rs).
-bsp-decode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -42,9 +37,6 @@ ui-widgets.workspace = true
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
-# The strip tests: a fixture clip, decoded on the pattern backend.
-bsp-media = { workspace = true, features = ["test-support"] }
-bsp-decode = { workspace = true, features = ["test-support"] }
 # The settings page's walkthrough and shots (src/ui/tests.rs).
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

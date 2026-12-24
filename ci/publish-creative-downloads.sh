@@ -1,8 +1,9 @@
 #!/bin/sh
-# Publishes dist/windows-x64/ as one Creative Downloads release with two Windows x64 downloads
-# (docs/release.md, Packages): `BackspinSetup`, the setup that carries the base and every
-# add-on, and `BackspinPortable`, the base with every add-on in `addons/<id>/`, unpack and run.
-# Every add-on of crates/addon-* must be in the portable folder.
+# Publishes dist/windows-x64/ as one Creative Downloads release with four Windows x64 downloads
+# (docs/release.md, Packages): `BackspinSetup`, the setup that carries the base and the add-ons,
+# and `BackspinPortable`, the base with the add-ons in `addons/<id>/`, unpack and run, both without
+# Backspin Cloud; `BackspinSetupWithCloud` and `BackspinPortableWithCloud` with it.
+# Every add-on of crates/addon-* must be in both portable folders, Backspin Cloud only in its own.
 # CI variables: CDL_TOKEN (masked, protected; scopes creations:read and packages:publish),
 # CDL_CREATION and CDL_VARIANT (protected).
 # Usage: publish-creative-downloads.sh <notes file>
@@ -12,32 +13,44 @@ notes="${1:?Name the release notes file.}"
 : "${CDL_CREATION:?Set the CI variable CDL_CREATION.}"
 : "${CDL_VARIANT:?Set the CI variable CDL_VARIANT.}"
 dist=dist/windows-x64
-portable="$dist/BackspinPortable"
-setup="$dist/BackspinSetup"
 
 missing() {
     echo "$1 is missing." >&2
     exit 1
 }
 
-for file in "$portable/Backspin.exe" "$portable/Backspin Recorder.exe" "$portable/THIRD-PARTY-NOTICES.txt" \
-    "$setup/Backspin Setup.exe" "$setup/THIRD-PARTY-NOTICES.txt"; do
-    [ -f "$file" ] || missing "$file"
-done
-for dir in crates/addon-*/; do
-    id="$(basename "$dir")"
-    id="${id#addon-}"
-    exe="$(sed -n 's/^ *"exe": *"\([^"]*\)".*/\1/p' "$dir/addon.json" | head -n 1)"
-    for file in addon.json "$exe" THIRD-PARTY-NOTICES.txt; do
-        [ -f "$portable/addons/$id/$file" ] || missing "$portable/addons/$id/$file"
+for variant in "" WithCloud; do
+    portable="$dist/BackspinPortable$variant"
+    setup="$dist/BackspinSetup$variant"
+    for file in "$portable/Backspin.exe" "$portable/Backspin Recorder.exe" \
+        "$portable/THIRD-PARTY-NOTICES.txt" "$setup/Backspin Setup.exe" \
+        "$setup/THIRD-PARTY-NOTICES.txt"; do
+        [ -f "$file" ] || missing "$file"
     done
+    for dir in crates/addon-*/; do
+        id="$(basename "$dir")"
+        id="${id#addon-}"
+        if [ "$id" = backspin-cloud ] && [ -z "$variant" ]; then
+            [ ! -e "$portable/addons/$id" ] || {
+                echo "$portable holds Backspin Cloud." >&2
+                exit 1
+            }
+            continue
+        fi
+        exe="$(sed -n 's/^ *"exe": *"\([^"]*\)".*/\1/p' "$dir/addon.json" | head -n 1)"
+        for file in addon.json "$exe" THIRD-PARTY-NOTICES.txt; do
+            [ -f "$portable/addons/$id/$file" ] || missing "$portable/addons/$id/$file"
+        done
+    done
+    # The setup carries a payload: its trailer is the last 24 bytes (ci/pack-setup.sh).
+    [ "$(tail -c 24 "$setup/Backspin Setup.exe" | head -c 8)" = BSPSETUP ] ||
+        missing "the payload of $setup/Backspin Setup.exe"
 done
-# The setup carries a payload: its trailer is the last 24 bytes (ci/pack-setup.sh).
-[ "$(tail -c 24 "$setup/Backspin Setup.exe" | head -c 8)" = BSPSETUP ] ||
-    missing "the payload of $setup/Backspin Setup.exe"
 
 cdl -o json publish "$CDL_CREATION" --variant "$CDL_VARIANT" \
-    --depot "BackspinSetup:windows:x64=$setup" \
-    --depot "BackspinPortable:windows:x64=$portable" \
+    --depot "BackspinSetup:windows:x64=$dist/BackspinSetup" \
+    --depot "BackspinPortable:windows:x64=$dist/BackspinPortable" \
+    --depot "BackspinSetupWithCloud:windows:x64=$dist/BackspinSetupWithCloud" \
+    --depot "BackspinPortableWithCloud:windows:x64=$dist/BackspinPortableWithCloud" \
     --notes-file "$notes" --cancel-running > publish.json
 cat publish.json

@@ -24,8 +24,6 @@
 //! and `ETag`s need no others.
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
-use bsp_model::time::TimeSpan;
-
 use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
@@ -115,7 +113,9 @@ pub(super) fn describe(
         Problem::Unsupported => "the target lacks the call",
         Problem::Rejected => "the target does not take the request",
         Problem::PastEnd => "the read starts past the object's end",
-        Problem::Unreachable | Problem::Stopped | Problem::BadSetup => "the call failed",
+        Problem::Unreachable | Problem::Stopped | Problem::BadSetup | Problem::Full => {
+            "the call failed"
+        }
     };
     let code: String =
         code.unwrap_or_default().chars().filter(char::is_ascii_alphanumeric).take(48).collect();
@@ -128,12 +128,6 @@ pub(super) fn describe(
         Some(said) => format!("{named}. The storage says: {said}"),
         None => named,
     }
-}
-
-/// The wait a `Retry-After` header asks for, when it counts seconds.
-pub(super) fn retry_after(header: Option<&str>) -> Option<TimeSpan> {
-    let seconds = header?.trim().parse::<u32>().ok()?;
-    Some(TimeSpan::from_secs(i64::from(seconds)))
 }
 
 /// The text between the first `<tag>` and its end tag in `xml`, entities resolved.

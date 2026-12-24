@@ -1,11 +1,12 @@
 #!/bin/sh
 # Cross-builds the release programs on the Linux runner into dist/windows-x64/, one folder per
-# Creative Downloads download, the folders ci/publish-creative-downloads.sh publishes:
-# `BackspinPortable` holds the base with the add-ons in `addons\<id>\`, as scripts/ship.ps1
-# places them, but without the paid Backspin Cloud, and `BackspinSetup` holds `Backspin Setup.exe`
-# with that same folder appended as its payload (ci/pack-setup.sh). `BackspinPortableWithCloud` and
-# `BackspinSetupWithCloud` are the same with every add-on. docs/release.md says why it is built
-# this way.
+# portable download that ci/publish-creative-downloads.sh publishes: `BackspinPortable` holds the
+# base with the add-ons in `addons\<id>\`, as scripts/ship.ps1 places them, but without the paid
+# Backspin Cloud, and `BackspinPortableWithCloud` is the same with every add-on. docs/release.md
+# says why it is built this way.
+# `SetupProgram` holds the setup without a payload. The publish appends the portable folders to
+# it: packed here, each setup would carry its folder a second time, and the job's artifact would
+# be too large for GitLab.
 # `BackspinStore` is the portable folder with the store build of the app, which shows no tip link.
 # Needs the CI image (ci/image.sh).
 # Usage: build-release.sh [<tag>]
@@ -103,17 +104,10 @@ for dir in crates/addon-*/; do
     }
 done
 
-# The setups: the program built once, then each portable folder appended as its payload. A setup's
-# notices are those of everything it carries.
+# The setup's program, still without a payload (header).
 cargo xwin build --locked --release -p bsp-setup --target "$target"
-for variant in "" WithCloud; do
-    portable="$output/BackspinPortable$variant"
-    setup="$output/BackspinSetup$variant"
-    mkdir -p "$setup"
-    sh ci/pack-setup.sh "$release/backspin-setup.exe" "$portable" "$setup/Backspin Setup.exe"
-    cat "$portable/THIRD-PARTY-NOTICES.txt" "$portable"/addons/*/THIRD-PARTY-NOTICES.txt \
-        > "$setup/THIRD-PARTY-NOTICES.txt"
-done
+mkdir -p "$output/SetupProgram"
+cp "$release/backspin-setup.exe" "$output/SetupProgram/backspin-setup.exe"
 
 # The store build: the portable folder with the app built again for the store channel, which
 # shows no tip link. Only Backspin.exe differs (docs/release.md). Not published to Creative

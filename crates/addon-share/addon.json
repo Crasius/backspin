@@ -2,7 +2,7 @@
   "id": "share",
   "name": "Network share (NAS)",
   "description": "Keeps copies of your clips on a network share or NAS.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "author": "Backspin",
   "contract": 2,
   "exe": "Backspin Share.exe",

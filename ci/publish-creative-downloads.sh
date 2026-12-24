@@ -4,6 +4,8 @@
 # and `BackspinPortable`, the base with the add-ons in `addons/<id>/`, unpack and run, both without
 # Backspin Cloud; `BackspinSetupWithCloud` and `BackspinPortableWithCloud` with it.
 # Every add-on of crates/addon-* must be in both portable folders, Backspin Cloud only in its own.
+# The setups are packed here, from the checked portable folders and `SetupProgram`
+# (ci/build-release.sh says why).
 # CI variables: CDL_TOKEN (masked, protected; scopes creations:read and packages:publish),
 # CDL_CREATION and CDL_VARIANT (protected).
 # Usage: publish-creative-downloads.sh <notes file>
@@ -23,8 +25,7 @@ for variant in "" WithCloud; do
     portable="$dist/BackspinPortable$variant"
     setup="$dist/BackspinSetup$variant"
     for file in "$portable/Backspin.exe" "$portable/Backspin Recorder.exe" \
-        "$portable/THIRD-PARTY-NOTICES.txt" "$setup/Backspin Setup.exe" \
-        "$setup/THIRD-PARTY-NOTICES.txt"; do
+        "$portable/THIRD-PARTY-NOTICES.txt" "$dist/SetupProgram/backspin-setup.exe"; do
         [ -f "$file" ] || missing "$file"
     done
     for dir in crates/addon-*/; do
@@ -42,6 +43,11 @@ for variant in "" WithCloud; do
             [ -f "$portable/addons/$id/$file" ] || missing "$portable/addons/$id/$file"
         done
     done
+    # A setup's notices are those of everything it carries.
+    mkdir -p "$setup"
+    sh ci/pack-setup.sh "$dist/SetupProgram/backspin-setup.exe" "$portable" "$setup/Backspin Setup.exe"
+    cat "$portable/THIRD-PARTY-NOTICES.txt" "$portable"/addons/*/THIRD-PARTY-NOTICES.txt \
+        > "$setup/THIRD-PARTY-NOTICES.txt"
     # The setup carries a payload: its trailer is the last 24 bytes (ci/pack-setup.sh).
     [ "$(tail -c 24 "$setup/Backspin Setup.exe" | head -c 8)" = BSPSETUP ] ||
         missing "the payload of $setup/Backspin Setup.exe"

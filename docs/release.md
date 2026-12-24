@@ -31,10 +31,11 @@ There is no Windows arm64 build. The recorder encodes only through NVENC, AMF an
 
 ## Packages
 
-The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as two folders, one of them without `addons/backspin-cloud/`. Then it builds `bsp-setup` and appends each folder to a copy of it as its payload (`ci/pack-setup.sh`). The downloads come out in `dist/windows-x64/`:
+The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as two folders, one of them without `addons/backspin-cloud/`. Then it builds `bsp-setup`. The publish appends each folder to a copy of it as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
 
 ```text
 dist/windows-x64/
+  SetupProgram/        backspin-setup.exe, the setup without a payload; not a download
   BackspinSetup/       Backspin Setup.exe (the payload appended), THIRD-PARTY-NOTICES.txt
   BackspinPortable/    Backspin.exe, Backspin Recorder.exe, THIRD-PARTY-NOTICES.txt
                          addons/<id>/  addon.json, Backspin <Name>.exe, THIRD-PARTY-NOTICES.txt

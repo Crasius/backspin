@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ac-proof"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-capture",
  "bsp-model",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "addon-backspin-cloud"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "addon-cloud-s3"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "addon-share"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-addon"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-addon-kit"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-cloud",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-app"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-decode",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-audio"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-capture"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-games",
  "bsp-model",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-cloud"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "bsp-media",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-decode"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-decode",
  "bsp-gpu",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-detect"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-games",
  "bsp-integration",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-encode"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-decode",
  "bsp-encode",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-engine"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-audio",
  "bsp-capture",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-events"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-games",
  "bsp-integration",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-games"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-detect",
  "bsp-integration",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-gpu"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-input"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-integration"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "serde",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-ipc"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-model",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-media"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-media",
  "bsp-model",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-model"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "serde",
@@ -934,14 +934,14 @@ dependencies = [
 
 [[package]]
 name = "bsp-policy"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
 ]
 
 [[package]]
 name = "bsp-recorder"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-engine",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-ring"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-sdk"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "thiserror 2.0.21",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-setup"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-model",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-store"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-addon",
  "bsp-model",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-testkit"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "windows",
@@ -1440,7 +1440,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "detect-eval"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-detect",
  "bsp-games",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "game-aimlab"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "game-apex-legends"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "game-battlefield-6"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "game-cs2"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "game-deadlock"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "game-dota2"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "game-kovaaks"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "game-league"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "game-overwatch"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "game-the-finals"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-integration",
  "bsp-model",
@@ -2061,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "game-valorant"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "bsp-integration",
@@ -3922,7 +3922,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "render-icon"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "image",
  "resvg",
@@ -3936,7 +3936,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repo-lint"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "serde_json",
 ]
@@ -4903,7 +4903,7 @@ dependencies = [
 
 [[package]]
 name = "ui-base"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "eframe",
@@ -4917,7 +4917,7 @@ dependencies = [
 
 [[package]]
 name = "ui-editor"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-input",
  "bsp-media",
@@ -4939,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "ui-library"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-decode",
  "bsp-media",
@@ -4958,7 +4958,7 @@ dependencies = [
 
 [[package]]
 name = "ui-overlay"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-input",
  "bsp-model",
@@ -4969,7 +4969,7 @@ dependencies = [
 
 [[package]]
 name = "ui-player"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-decode",
  "bsp-media",
@@ -4989,7 +4989,7 @@ dependencies = [
 
 [[package]]
 name = "ui-settings"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-games",
  "bsp-input",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "ui-theme"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "egui",
@@ -5019,7 +5019,7 @@ dependencies = [
 
 [[package]]
 name = "ui-widgets"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "bsp-model",
  "egui",

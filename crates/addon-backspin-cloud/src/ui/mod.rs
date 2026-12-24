@@ -3,7 +3,7 @@
 //!
 //! - **Signed out**: one row with "Get started". While the browser is open, one line and "Open
 //!   again".
-//! - **Signed in without a plan**: "Choose a plan" and the account.
+//! - **Signed in without a plan**: "Open account page" and the account.
 //! - **Running**: the switch of the uploads with their state in words; the used space as a line
 //!   and a bar, with the one thing that is wrong under it, if one is; the account. At the right the
 //!   kit's rules' cards (`bsp_addon_kit::view::rules`).

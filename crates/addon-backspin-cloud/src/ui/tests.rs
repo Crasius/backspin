@@ -147,7 +147,7 @@ fn signed_out_one_button_starts_and_the_browser_finishes() {
 #[test]
 fn without_a_plan_the_page_leads_to_one() {
     let mut page = shown(&state("no-plan"));
-    assert_eq!(asked(&mut page, "Choose a plan"), [Ask::AccountPage]);
+    assert_eq!(asked(&mut page, "Open account page"), [Ask::AccountPage]);
     assert!(page.query_by_label("What uploads").is_none());
 
     let page = shown(&state("no-answer"));
@@ -211,7 +211,7 @@ fn an_ended_plan_names_the_day_and_signing_out_asks() {
         "Your plan ended. Your clips play until Jan 18, 2027, then they are deleted from Backspin \
          Cloud.",
     );
-    assert_eq!(asked(&mut page, "Choose a plan"), [Ask::AccountPage]);
+    assert_eq!(asked(&mut page, "Open account page"), [Ask::AccountPage]);
     assert!(page.query_by_label("What uploads").is_none());
 
     let mut page = shown(&state("sign-out"));

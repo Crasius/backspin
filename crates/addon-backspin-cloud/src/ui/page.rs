@@ -101,7 +101,7 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
     card(ui, None, |ui, rows| {
         match &model.stand {
             Stand::Out => {
-                let hint = "Sign in and choose a plan in your browser.";
+                let hint = "In a closed test for now. You need an invitation or a gift.";
                 rows.setting(ui, ("Backspin Cloud", Some(hint)), |ui| {
                     if Button::primary("Get started").show(ui).clicked() {
                         asks.push(Ask::Start);
@@ -126,12 +126,12 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
             }
             Stand::NoPlan => {
                 rows.setting(ui, ("Plan", Some("Signed in. No plan yet.")), |ui| {
-                    account_page(ui, Button::primary("Choose a plan"), asks);
+                    account_page(ui, Button::primary("Open account page"), asks);
                 });
             }
             Stand::Ended { until, is_due } => {
                 let words = words::ended(until.as_deref(), *is_due);
-                if message(ui, &words, Tone::Warning, Some("Choose a plan")) {
+                if message(ui, &words, Tone::Warning, Some("Open account page")) {
                     asks.push(Ask::AccountPage);
                 }
             }

@@ -78,7 +78,13 @@ pub enum LinkState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     /// Job `job` on `clip` ended: what it did and the toast's sentence, or why it failed.
-    Finished { job: u64, clip: Option<String>, result: Result<(Outcome, Option<String>), String> },
+    /// `slots` is [`Board::slots_seen`] at that moment.
+    Finished {
+        job: u64,
+        clip: Option<String>,
+        result: Result<(Outcome, Option<String>), String>,
+        slots: u64,
+    },
     /// The add-on changed `clip` on the disk.
     Changed(String),
     /// Open view `open` failed or the add-on ended under it.
@@ -127,6 +133,9 @@ pub struct Board {
     pub uploaded: Vec<String>,
     /// Slots came on this connection.
     slots_came: bool,
+    /// How often slots came since the app started: what came after a job's end is told apart from
+    /// what was there before (`super::moving`).
+    pub slots_seen: u64,
 }
 
 impl Board {
@@ -162,6 +171,7 @@ impl Board {
                     self.uploaded.extend(fresh);
                 }
                 self.slots_came = true;
+                self.slots_seen += 1;
                 self.slots = slots;
                 self.queued.clear();
             }
@@ -232,7 +242,7 @@ impl Board {
             if result.is_err() && ended.action == UPLOAD_NOW {
                 self.queued.retain(|queued| Some(queued) != clip.as_ref());
             }
-            self.notes.push(Note::Finished { job, clip, result });
+            self.notes.push(Note::Finished { job, clip, result, slots: self.slots_seen });
         }
     }
 
@@ -247,7 +257,8 @@ impl Board {
     fn end(&mut self, sentence: String) {
         for job in std::mem::take(&mut self.jobs) {
             let result = Err(sentence.clone());
-            self.notes.push(Note::Finished { job: job.number, clip: job.clip, result });
+            let slots = self.slots_seen;
+            self.notes.push(Note::Finished { job: job.number, clip: job.clip, result, slots });
         }
         for (_, waiting) in self.opening.drain(..) {
             let _gave_up = waiting.send(Err((sentence.clone(), true)));

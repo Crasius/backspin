@@ -249,12 +249,18 @@ fn head(ui: &mut Ui, page: &mut SettingsPage, (which, query): (Page, &str), now:
 pub(crate) fn lines(ui: &mut Ui, page: &mut SettingsPage, which: Page, now: f64) {
     let lines = table::groups_of(which).map(|group| group.line + 1).max().unwrap_or(0);
     for line in 0..lines {
+        let side = |right: bool| {
+            let mut groups =
+                table::groups_of(which).filter(|group| group.line == line && group.right == right);
+            groups.find(|group| table::has_rows(page, group))
+        };
+        let (left, right) = (side(false), side(true));
+        if left.is_none() && right.is_none() {
+            continue;
+        }
         if line > 0 {
             ui.add_space(LINE_GAP);
         }
-        let left = table::groups_of(which).find(|group| group.line == line && !group.right);
-        let right = table::groups_of(which).find(|group| group.line == line && group.right);
-        let right = right.filter(|group| table::has_rows(page, group));
         columns(
             ui,
             page,

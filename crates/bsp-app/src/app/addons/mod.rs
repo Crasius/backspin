@@ -18,6 +18,7 @@
 //!   player's byte source over the add-on's data pipes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over an add-on's fetch, the
 //!   editor's save on this PC, the add-on's upload and its removal.
+//! - **Moving clips from one place to another** (`moving`): the app's own job over two add-ons.
 //! - **Views** (`view`): an add-on's page or sheet drawn in the app's frame. A declared sheet
 //!   opens in the foreground and takes the keyboard (`ui::sheet` hosts it over the app).
 //!
@@ -41,6 +42,7 @@
 
 pub mod dial;
 pub mod link;
+pub mod moving;
 mod platform;
 pub mod stream;
 pub mod trim;
@@ -62,11 +64,12 @@ use std::sync::mpsc;
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
-use bsp_model::addon::AddonSettings;
+use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipCopy;
 use bsp_model::time::Clock;
 use bsp_store::addons::{Discovered, UsableAddons};
 use bsp_store::library::ClipEntry;
+use ui_player::ClipSource;
 
 use self::link::{Addon, Dial, Link, LinkState, Note};
 use self::stream::open::{self, Prepared};
@@ -524,6 +527,31 @@ impl Streamer {
     /// near what the preview reads, never the clip whole.
     pub fn open_near(&self, entry: &ClipEntry) -> Result<Prepared, String> {
         self.open_as(entry, true)
+    }
+
+    /// Whether `addon` serves its copy of `entry` now: a stream of that copy alone gives its first
+    /// byte. It blocks as [`Self::open`] does.
+    pub fn shows(&self, entry: &ClipEntry, addon: &AddonId) -> Result<(), String> {
+        let mut only = entry.clone();
+        only.sidecar.copies.retain(|copy| copy.addon == *addon);
+        let Prepared { clip, stream, again } = self.open_near(&only)?;
+        drop(again);
+        let mut byte = [0_u8];
+        let read = match &clip {
+            ClipSource::Bytes { source, .. } => source.read_at(0, &mut byte),
+            ClipSource::TwoFiles(files) => files[0].source.read_at(0, &mut byte),
+            ClipSource::File(_) => Ok(0),
+        };
+        let why = stream.why_lost();
+        drop(clip);
+        stream.close();
+        match read {
+            Ok(1..) => Ok(()),
+            Ok(0) => Err("The copy is empty.".to_owned()),
+            Err(error) => {
+                Err(why.unwrap_or_else(|| format!("The copy could not be read: {error}.")))
+            }
+        }
     }
 
     fn open_as(&self, entry: &ClipEntry, near: bool) -> Result<Prepared, String> {

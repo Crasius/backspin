@@ -411,6 +411,19 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         per_game: false,
     },
     GroupDef {
+        page: Page::Storage,
+        line: 2,
+        right: false,
+        title: "Move clips",
+        head: None,
+        rows: &[found(
+            row(RowId::Move, "Move clips", None),
+            "migrate transfer copy storage place cloud network share nas s3",
+        )],
+        section: None,
+        per_game: false,
+    },
+    GroupDef {
         page: Page::General,
         line: 0,
         right: false,

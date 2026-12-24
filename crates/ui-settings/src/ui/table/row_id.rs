@@ -60,6 +60,8 @@ pub(crate) enum RowId {
     CleanUp,
     /// The place off this PC that gets copies; shown only while one can be picked.
     Places,
+    /// The move of clips from one place to another; shown only while there is something to show.
+    Move,
     StartWithWindows,
     Theme,
     ClipSound,
@@ -195,6 +197,7 @@ impl RowId {
             | Self::FixedKey(_)
             | Self::OpenFolder
             | Self::KeptClips
+            | Self::Move
             | Self::OwnLicence
             | Self::ThirdParty
             | Self::LogFiles

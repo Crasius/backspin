@@ -142,6 +142,19 @@ impl Recodes {
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
     }
 
+    /// Whether the batch works on `clip` now, its upload included.
+    pub fn works_on(&self, clip: ClipId) -> bool {
+        let Some(batch) = self.batch.as_ref().filter(|batch| batch.ended.is_none()) else {
+            return false;
+        };
+        let at = match &batch.step {
+            Step::Idle => None,
+            Step::Fetching { at, .. } | Step::Encoding { at, .. } => Some(*at),
+        };
+        at.and_then(|at| batch.clips.get(at)).is_some_and(|item| item.clip == clip)
+            || batch.uploads.iter().any(|upload| upload.clip == clip)
+    }
+
     /// Whether a batch runs or waits.
     pub fn is_running(&self) -> bool {
         self.batch.as_ref().is_some_and(|batch| batch.ended.is_none())
@@ -316,6 +329,11 @@ fn next(app: &mut App, ctx: &Context) {
             set(app, at, Outcome::Failed("The clip is no longer in the library.".to_owned()));
             continue;
         };
+        if super::addons::moving::holds(app, clip) {
+            let why = "It is being moved to another place. Re-encode it after that.".to_owned();
+            set(app, at, Outcome::Failed(why));
+            continue;
+        }
         let recode = recode_of(template, app.settings.settings(), &entry);
         if recode.gains_nothing(entry.sidecar.video.codec, &facts(&entry)) {
             set(app, at, Outcome::Kept);

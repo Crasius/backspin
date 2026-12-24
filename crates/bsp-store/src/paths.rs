@@ -136,6 +136,12 @@ impl AppPaths {
         self.local.join("ui-state.json")
     }
 
+    /// The move of clips from one storage place to another while one runs: what is left and which
+    /// videos it fetched. The app is its only writer.
+    pub fn clip_move_file(&self) -> PathBuf {
+        self.local.join("clip-move.json")
+    }
+
     pub fn library_index_file(&self) -> PathBuf {
         self.local.join("library-index.json")
     }

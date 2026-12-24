@@ -269,11 +269,12 @@ fn a_place_that_alone_holds_a_clip_stays_on_and_says_why() {
     let mut stage = installed.start(world, &[SHARE]);
     stage.open(Page::Settings(Section::Storage));
     pick(&mut stage, CLOUD_NAME);
-    until_ready(&mut stage, CLOUD);
-    assert_eq!(saved(&mut stage), [CLOUD, SHARE], "both are on");
     let why = "Network share (NAS) stays on and still gets clips: 1 clip is only there and would \
                not play without it.";
+    // Before the waits: their frames move the clock, and the toast goes with time.
     assert_eq!(toasts(&stage), [why]);
+    until_ready(&mut stage, CLOUD);
+    assert_eq!(saved(&mut stage), [CLOUD, SHARE], "both are on");
 
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     push(&mut stage, &installed, SHARE, &resting(None));

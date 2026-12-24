@@ -14,6 +14,7 @@ pub mod quick;
 mod saved;
 mod wire;
 
+pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
@@ -130,7 +131,7 @@ pub struct SettingsPage {
     pub(crate) utc_offset_minutes: i32,
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
-    pub(crate) places: Vec<Place>,
+    pub(crate) places: addons::Places,
 }
 
 impl SettingsPage {
@@ -213,7 +214,7 @@ impl SettingsPage {
             about,
             utc_offset_minutes,
             keyboards: input::Keyboards::default(),
-            places: Vec::new(),
+            places: addons::Places::default(),
         }
     }
 
@@ -504,7 +505,12 @@ impl SettingsPage {
 
     /// The places off this PC as they are now, in the list's order.
     pub fn set_places(&mut self, places: Vec<Place>) {
-        self.places = places;
+        self.places.all = places;
+    }
+
+    /// The move of clips as it is now; `None` takes its card away.
+    pub fn set_moving(&mut self, moving: Option<Moving>) {
+        self.places.set_moving(moving);
     }
 
     /// The microphone's last level the recorder's meter sent, if any came.

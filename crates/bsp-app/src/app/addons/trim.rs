@@ -123,6 +123,17 @@ impl Trims {
         self.jobs.iter().find(|job| job.clip == clip)
     }
 
+    /// Whether a trim works on `clip`.
+    pub fn works_on(&self, clip: ClipId) -> bool {
+        self.job(clip).is_some_and(|job| !matches!(job.step, Step::Done { .. }))
+    }
+
+    /// The stage opens `clip` again once the library has its video here, or no longer (module
+    /// doc, The stage): for a move that took the clip off it (`super::moving`).
+    pub fn open_again(&mut self, clip: ClipId, is_here: bool) {
+        self.reopen = Some((clip, is_here));
+    }
+
     /// The editor's line for the job on `clip` at frame time `now` (module doc, What shows).
     pub fn line(&self, addons: &Addons, clip: ClipId, now: f64) -> Option<CopyJob> {
         let job = self.job(clip)?;
@@ -285,6 +296,11 @@ fn cut(app: &mut App, at: usize, video: Option<PathBuf>) {
 /// Trim's save on `clip`, only on a copy: the job starts with the fetch (module doc).
 pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId, save: CopySave) {
     if app.trims.job(clip).is_some() {
+        return;
+    }
+    if super::moving::holds(app, clip) {
+        let now = ctx.input(|input| input.time);
+        app.toasts.info(now, "This clip is being moved to another place. Trim it after that.");
         return;
     }
     let standing = app.library.entry(clip).and_then(|entry| {

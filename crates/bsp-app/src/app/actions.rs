@@ -39,8 +39,8 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::App;
 use super::addons::link::Note;
-use super::addons::trim;
 use super::addons::ui::places;
+use super::addons::{moving, trim};
 use super::drag_out;
 use super::exports;
 use super::frame::sidebar::{Asked, SUPPORT_URL};
@@ -106,6 +106,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
+        ui_settings::Action::Move(asked) => moving::view::run(app, ctx, asked),
     }
 }
 
@@ -261,8 +262,12 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         stopped = app.addons_kept.stopped.contains(job);
         app.addons_kept.stopped.retain(|kept| kept != job);
     }
-    // A step of a trim of a clip on its copy, or of a re-encode: they say what came of it.
-    if trim::on_note(app, ctx, &note, stopped) || super::recodes::on_note(app, ctx, &note) {
+    // A step of a trim of a clip on its copy, of a re-encode or of a move: they say what came of
+    // it.
+    if trim::on_note(app, ctx, &note, stopped)
+        || super::recodes::on_note(app, ctx, &note)
+        || moving::on_note(app, ctx, &note)
+    {
         return;
     }
     match note {

@@ -46,10 +46,23 @@ fn secs(span: TimeSpan) -> i64 {
 fn every_page_shows_its_groups_in_the_boards_lines_and_columns() {
     let scratch = Scratch::new("pages-layout");
     let mut harness = harness(&scratch, Settings::default(), AREA);
-    // Storage shows "Where clips go" only while a place can be picked.
+    // Storage shows "Where clips go" only while a place can be picked, and "Move clips" only while
+    // the shell hands one over.
     let id = bsp_model::addon::AddonId::new("a-place").unwrap();
-    let place = crate::Place { id, name: "A place".to_owned(), standing: crate::Standing::Off };
+    let name = "A place".to_owned();
+    let place = crate::Place { id: id.clone(), name, standing: crate::Standing::Off };
     harness.state_mut().page_mut().set_places(vec![place]);
+    let plan = crate::MovePlan {
+        places: vec![(id.clone(), "Here".to_owned()), (id, "There".to_owned())],
+        from: 0,
+        to: 1,
+        is_delete: false,
+        amount: "2 clips".to_owned(),
+        can_start: true,
+        warning: None,
+        question: Vec::new(),
+    };
+    harness.state_mut().page_mut().set_moving(Some(crate::Moving::Plan(plan)));
     for which in [Page::Recording, Page::Audio, Page::Keys, Page::Storage, Page::General] {
         show_page(&mut harness, which);
         // The title in the page head: at the head's 20 px padding, on the centre of the 55 px above

@@ -142,6 +142,8 @@ pub struct App {
     addons_kept: addons::ui::Kept,
     /// The trims of clips that are only on a copy (`addons::trim`).
     trims: addons::trim::Trims,
+    /// The move of clips from one storage place to another (`addons::moving`).
+    moves: addons::moving::Moves,
     /// The export queue, its worker and its card (`exports`).
     exports: exports::Exports,
     /// The recordings being split into clips (`split`).
@@ -190,7 +192,6 @@ impl App {
         let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
         // Every clip decodes on the adapter that records: the settings' GPU.
         bsp_decode::select(settings.settings.general.gpu_luid);
-        let stage = Stage::new(ctx, editor, parts.editor_sound, &ui_state.value);
         let setup = Setup {
             paths: paths.clone(),
             load: settings,
@@ -213,10 +214,11 @@ impl App {
             addons: addons_host(ctx, parts.addons, &clock),
             addons_kept: addons::ui::Kept::default(),
             trims: addons::trim::Trims::new(Arc::clone(&files)),
+            moves: addons::moving::Moves::new(paths.clip_move_file(), parts.free_space),
             splits: split::Splits::new(files),
             recodes: recodes::Recodes::new(paths.local_dir()),
             exports: exports::Exports::new(ctx, &clock, paths.local_dir()),
-            stage,
+            stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
             clock,
             background,
             library: ui_state.value.library(sources.clone()),
@@ -311,7 +313,8 @@ impl App {
             actions::on_addon(self, ctx, note);
         }
         addons::trim::follow(self, ctx);
-        addons::ui::places::follow(self);
+        addons::moving::follow(self, ctx);
+        addons::ui::places::follow(self, ctx);
     }
 
     /// The add-ons follow their switches when the settings changed (`addons`).

@@ -32,14 +32,19 @@ use crate::app::nav::{Move, Page};
 const NEW_STAY: &str = "New clips stay on this PC.";
 
 /// Hands the settings their places while one of their pages shows (module doc).
-pub fn follow(app: &mut App) {
+pub fn follow(app: &mut App, ctx: &Context) {
     if app.history.current() != Page::Library {
+        // The library takes its scans as it shows; here its clips are counted without it.
+        let now = ctx.input(|input| input.time);
+        app.library.take_news((&app.background, &mut app.toasts), now);
         let places = places(app);
         app.settings.set_places(places);
+        let moving = super::super::moving::view::of(app);
+        app.settings.set_moving(moving);
     }
 }
 
-fn places(app: &App) -> Vec<Place> {
+pub fn places(app: &App) -> Vec<Place> {
     let switches = &app.settings.settings().addons;
     let mut places: Vec<Place> = Vec::new();
     for found in app.addons.listed() {
@@ -151,7 +156,7 @@ pub fn used_of(space: &Space) -> String {
 
 /// A size as the app says it, without a decimal that is zero, and from 1,000 GB in TB as the
 /// plans of a storage are named: "120 GB", "120.4 GB", "1 TB".
-fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     const TB: u64 = 1_000_000_000_000;
     let (shown, is_tb) = if bytes >= TB { (bytes / 1000, true) } else { (bytes, false) };
     let words = ByteSize::from_bytes(shown).to_string().replacen(".0\u{a0}", "\u{a0}", 1);

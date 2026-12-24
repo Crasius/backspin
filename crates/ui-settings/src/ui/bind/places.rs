@@ -34,14 +34,15 @@ fn entries(places: &[Place]) -> impl Iterator<Item = &Place> {
 
 /// Whether a place can be picked: without one the row and its card are not there.
 pub(crate) fn any_to_pick(page: &SettingsPage) -> bool {
-    entries(&page.places).next().is_some()
+    entries(&page.places.all).next().is_some()
 }
 
 /// The row and its lines (module doc).
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &RowDef) {
     let is_on = |place: &&Place| matches!(place.standing, Standing::On(_));
-    let on: Vec<&str> = page.places.iter().filter(is_on).map(|place| place.name.as_str()).collect();
-    let choices = choices(&page.places, &on);
+    let on: Vec<&str> =
+        page.places.all.iter().filter(is_on).map(|place| place.name.as_str()).collect();
+    let choices = choices(&page.places.all, &on);
     let names = (on.len() > 1).then(|| on.join(" and "));
     let label = def.label.text(page);
     let words = Words::new(&label, names.as_deref());
@@ -50,10 +51,10 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     });
     let mut asked = picked.map(|at| {
         // The first entry is this PC alone.
-        let place = at.checked_sub(1).and_then(|at| entries(&page.places).nth(at));
+        let place = at.checked_sub(1).and_then(|at| entries(&page.places.all).nth(at));
         PlaceAsked::Pick(place.map(|place| place.id.clone()))
     });
-    for place in &page.places {
+    for place in &page.places.all {
         match &place.standing {
             Standing::Off => {}
             Standing::On(state) => {

@@ -9,7 +9,7 @@
   "background": true,
   "hosts": {
     "kind": "list",
-    "hosts": ["cloud.backspin.northbyte.sh", "your-objectstorage.com", "*.your-objectstorage.com"]
+    "hosts": ["cloud.backspin.northbyte.sh", "s3.eu-central-003.backblazeb2.com", "*.s3.eu-central-003.backblazeb2.com"]
   },
   "own_window": false,
   "views": [

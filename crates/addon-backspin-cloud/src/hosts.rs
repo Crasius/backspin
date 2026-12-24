@@ -10,8 +10,9 @@ use ureq::http::Uri;
 
 /// The service.
 pub const SERVICE: &str = "cloud.backspin.northbyte.sh";
-/// The store; its buckets are its subdomains.
-pub const STORE: &str = "your-objectstorage.com";
+/// The store: Backblaze B2 in the EU, in the region the service's account is in. Its address stands alone or behind a
+/// bucket's name.
+pub const STORE: &str = "s3.eu-central-003.backblazeb2.com";
 
 /// Where the service is and what its answers may point at (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,25 +83,29 @@ mod tests {
         let hosts = Hosts::product();
         for good in [
             "https://cloud.backspin.northbyte.sh/account",
-            "https://backspin-clips.fsn1.your-objectstorage.com/a?X-Amz-Signature=1",
-            "https://YOUR-objectstorage.com:443/a",
+            "https://s3.eu-central-003.backblazeb2.com/bucket/a?X-Amz-Signature=1",
+            "https://bucket.S3.eu-central-003.backblazeb2.com:443/a",
         ] {
             assert!(hosts.may_fetch(good), "{good}");
         }
         for bad in [
             "http://cloud.backspin.northbyte.sh/account",
-            "https://evilyour-objectstorage.com/a",
-            "https://your-objectstorage.com.evil.example/a",
+            "https://evils3.eu-central-003.backblazeb2.com/a",
+            "https://s3.eu-central-003.backblazeb2.com.evil.example/a",
             "https://cloud.backspin.northbyte.sh@evil.example/a",
             "https://cloud.backspin.northbyte.sh:8443/a",
             "http://127.0.0.1:9000/a",
             "file:///C:/Windows/notepad.exe",
+            "https://s3.us-west-004.backblazeb2.com/a",
             "/account",
             "",
         ] {
             assert!(!hosts.may_fetch(bad) && !hosts.may_open(bad), "{bad}");
         }
-        assert!(!hosts.may_open("https://a.your-objectstorage.com/"), "the browser: pages only");
+        assert!(
+            !hosts.may_open("https://s3.eu-central-003.backblazeb2.com/"),
+            "the browser: pages only"
+        );
         let test = Hosts::loopback(9000);
         assert!(test.may_fetch("http://127.0.0.1:9001/part"));
         assert!(!test.may_fetch("https://cloud.backspin.northbyte.sh/part"));

@@ -146,30 +146,37 @@ main-checks:
 # ---------------- build ----------------
 # The tags only, and by hand on main: a merge request does not need the release programs, and a
 # push to main does not either, since the release tag's pipeline builds and publishes its own.
-# After the checks, so that a red commit spends no build time. It runs only in an image built
-# from a commit on main (ci/check-image-origin.sh).
-build-windows-x64:
+# Each program is a job of its own that starts beside the checks, so a release takes as long as its
+# longest build (ci/build-release.sh). A red check still stops it: build-windows-x64, whose files
+# the publish takes, waits for all of them. The parts run only in an image built from a commit on
+# main (ci/check-image-origin.sh).
+.release-build:
   stage: build
-  extends: .rust
-  variables:
-    GIT_DEPTH: "0"
   rules:
     - if: $CI_COMMIT_TAG
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
-  needs:
-    - job: ci-image
-      optional: true
-    - job: ci-image-update
-      optional: true
-    - lint
-    - notices
-    - clippy-tests
-    - clippy
-    - doc
-    - secret-scan
+
+release-part:
+  extends: [.rust, .release-build]
+  variables:
+    GIT_DEPTH: "0"
+  parallel:
+    matrix:
+      # Every crates/addon-* is a part; build-windows-x64 stops when one is missing here.
+      - PART: [base, addon-backspin-cloud, addon-cloud-s3, addon-share, setup, store]
   script:
     - sh ci/check-image-origin.sh
-    - sh ci/build-release.sh "${CI_COMMIT_TAG:-}"
+    - sh ci/build-release.sh "$PART" "${CI_COMMIT_TAG:-}"
+  artifacts:
+    expire_in: 1 day
+    paths: [dist-parts/]
+
+build-windows-x64:
+  extends: .release-build
+  image: $XWIN_IMAGE
+  needs: [release-part, lint, notices, clippy-tests, clippy, doc, secret-scan]
+  script:
+    - sh ci/build-release.sh assemble
   artifacts:
     expire_in: 14 days
     paths: [dist/]

@@ -31,7 +31,7 @@ There is no Windows arm64 build. The recorder encodes only through NVENC, AMF an
 
 ## Packages
 
-The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as two folders, one of them without `addons/backspin-cloud/`. Then it builds `bsp-setup`. The publish appends each folder to a copy of it as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
+The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base. The base, each add-on, `bsp-setup` and the store build are parallel jobs (`release-part`); `build-windows-x64` places their files as two folders, one of them without `addons/backspin-cloud/`. The publish appends each folder to a copy of it as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
 
 ```text
 dist/windows-x64/
@@ -51,7 +51,7 @@ dist/windows-x64/
 
 **The store folder** `BackspinStore/` is the portable folder with `Backspin.exe` built a second time with `BSP_CHANNEL=store`. That build shows no tip link; the rest is byte for byte the portable folder's. It carries no setup. It is not published to Creative Downloads.
 
-`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins every download with no change here. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
+`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins every download once it is in the list of `release-part` in `.gitlab-ci.yml`; `build-windows-x64` stops while it is not. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
 
 ## Checks
 

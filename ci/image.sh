@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the CI image: the cargo-xwin image ($XWIN_IMAGE) plus one layer that holds everything a
+# Builds the CI image: the cargo-xwin image ($XWIN_IMAGE) plus three layers that hold everything a
 # job would otherwise install, download or compile first: cargo-about
 # (ci/install-build-deps.sh), the toolchain rust-toolchain.toml pins with the Windows target, the
 # MSVC CRT and Windows SDK, the crates of Cargo.lock, and the three cargo passes of
@@ -7,8 +7,8 @@
 # for ci/restore-mtimes.sh. The jobs run with the same paths, variables and commands
 # (ci/image.yml, .rust-env), so cargo builds only what changed since this commit.
 # The job runs in the base image (a cold build) or in the last CI image (on main after a change
-# that leaves the dependencies alone, so only the changed crates build). Either way the layer
-# goes onto the base image, with crane and without a Docker daemon: it is exactly what the job
+# that leaves the dependencies alone, so only the changed crates build). Either way the layers
+# go onto the base image, with crane and without a Docker daemon: they are exactly what the job
 # holds in the folders it packs. The image names its commit in $CARGO_TARGET_DIR/ci-image-commit
 # and in the label org.opencontainers.image.revision (ci/check-image-origin.sh).
 # `latest` is a protected tag that only an administrator may push or delete; the job token of any
@@ -55,7 +55,7 @@ rm -rf "$XWIN_CACHE_DIR/dl"
 du -sh "$CARGO_TARGET_DIR" "$CARGO_HOME/registry" "$XWIN_CACHE_DIR" "$BUILD_DEPS" \
     "$RUSTUP_HOME/toolchains/$toolchain" 2> /dev/null || true
 
-section layer
+section layers
 work="$(mktemp -d)"
 crane_version=0.22.1
 curl --fail --silent --show-error --location --proto '=https' --output "$work/crane.tar.gz" \
@@ -63,12 +63,32 @@ curl --fail --silent --show-error --location --proto '=https' --output "$work/cr
 echo "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  $work/crane.tar.gz" | sha256sum -c -
 tar --no-same-owner -xzf "$work/crane.tar.gz" -C "$work" crane
 rm "$work/crane.tar.gz"
-# Paths relative to /, as the layer lays them over the base. The POSIX format keeps the
-# modification times to the nanosecond, which cargo's freshness checks compare.
-tar --format=posix -C / -cf - "${CARGO_TARGET_DIR#/}" "${XWIN_CACHE_DIR#/}" "${BUILD_DEPS#/}" \
-    "${CARGO_HOME#/}/registry" "${RUSTUP_HOME#/}/toolchains/$toolchain" "${RUSTUP_HOME#/}/update-hashes/$toolchain" |
-    gzip -1 > "$work/layer.tar.gz"
-ls -l "$work/layer.tar.gz"
+# Three layers, the ones that change least first: the tools (toolchain, CRT and SDK, cargo-about),
+# the crates of Cargo.lock, and the builds. The first two are packed so that the same files give the
+# same bytes: sorted, without owners, access or change times, every file dated 2000-01-01. After a
+# change that touches neither, the registry has them already, and so has every machine that ran a
+# job before, which then pulls only the builds. Cargo compares no time of theirs for equality.
+# The builds keep their modification times to the nanosecond, which cargo's freshness checks
+# compare, hence the POSIX format. Paths are relative to /, as the layers lay them over the base.
+pack() {
+    name="$1"
+    shift
+    {
+        tar --format=posix --sort=name --owner=0 --group=0 --numeric-owner \
+            --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime -C / -cf - "$@" ||
+            touch "$work/failed"
+    } | gzip -1n > "$work/$name.tar.gz"
+}
+pack tools --mtime=@946684800 "${XWIN_CACHE_DIR#/}" "${BUILD_DEPS#/}" \
+    "${RUSTUP_HOME#/}/toolchains/$toolchain" "${RUSTUP_HOME#/}/update-hashes/$toolchain" &
+tools=$!
+pack crates --mtime=@946684800 "${CARGO_HOME#/}/registry" &
+crates=$!
+pack builds "${CARGO_TARGET_DIR#/}"
+wait "$tools"
+wait "$crates"
+[ ! -e "$work/failed" ] || { echo "image: packing a layer failed" >&2; exit 1; }
+ls -l "$work"/*.tar.gz
 
 section push
 if [ "$tag" = latest ]; then
@@ -78,7 +98,8 @@ else
     user="${CI_REGISTRY_USER:?}" password="${CI_REGISTRY_PASSWORD:?}"
 fi
 printf '%s' "$password" | "$work/crane" auth login "${CI_REGISTRY:?}" --username "$user" --password-stdin
-"$work/crane" append --platform linux/amd64 --base "$base" --new_layer "$work/layer.tar.gz" --new_tag "$image"
+"$work/crane" append --platform linux/amd64 --base "$base" --new_layer "$work/tools.tar.gz" \
+    --new_layer "$work/crates.tar.gz" --new_layer "$work/builds.tar.gz" --new_tag "$image"
 "$work/crane" mutate --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" "$image" > /dev/null
 "$work/crane" digest "$image"
 rm -rf "$work"

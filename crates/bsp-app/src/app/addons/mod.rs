@@ -362,7 +362,8 @@ impl Addons {
 
     /// What runs on `clip` now (module doc), in this order: the user's upload until its add-on's
     /// next slots, an add-on's slot, a job of the app's, an add-on's upload in flight by its
-    /// status; `None` while nothing does.
+    /// status, and last a slot with only a line, which describes the clip; `None` while nothing
+    /// does.
     pub fn live(&self, clip: &str) -> Option<OnClip> {
         let done_at = self.moments.iter().find(|(held, _)| held == clip).map(|(_, at)| *at);
         let on =
@@ -381,9 +382,15 @@ impl Addons {
                 return Some(on(link, bare(Some(Phase::Queued), None)));
             }
         }
+        let describes = |slot: &ClipSlot| {
+            slot.badge.is_none() && slot.progress.is_none() && slot.phase.is_none()
+        };
+        let slot_of = |link: &Link, quiet: bool| {
+            let board = link.board();
+            board.slots.iter().find(|s| s.clip == clip && describes(s) == quiet).cloned()
+        };
         for link in &self.links {
-            let slot = link.board().slots.iter().find(|slot| slot.clip == clip).cloned();
-            if let Some(slot) = slot {
+            if let Some(slot) = slot_of(link, false) {
                 return Some(on(link, slot));
             }
         }
@@ -394,11 +401,12 @@ impl Addons {
                 return Some(on(link, bare(None, Some(progress))));
             }
         }
-        self.links.iter().find_map(|link| {
+        let flying = self.links.iter().find_map(|link| {
             let flight = link.board().status.as_ref()?.in_flight.clone()?;
             let progress = Some(Progress { done: flight.done, total: flight.total });
             (flight.clip == clip).then(|| on(link, bare(Some(Phase::Going), progress)))
-        })
+        });
+        flying.or_else(|| self.links.iter().find_map(|link| Some(on(link, slot_of(link, true)?))))
     }
 
     /// Whether an add-on that runs here serves a copy that stands for `entry`'s video; else the

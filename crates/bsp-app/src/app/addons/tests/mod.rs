@@ -534,3 +534,36 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     assert!(clips.iter().all(|clip| addons.answered(ID, clip)), "every clip's offer is kept");
     assert!(!addons.answered(ID, &stranger), "a clip the ask did not name");
 }
+
+/// A slot with only a line says what a clip is, not what runs on it: a job on the clip shows.
+#[test]
+fn a_line_that_only_describes_a_clip_hides_no_upload() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let line = bsp_addon::message::slot::SlotLine {
+        text: "Ahri 5/1/7, Victory".to_owned(),
+        tone: bsp_addon::message::slot::Tone::Neutral,
+    };
+    let slot = bsp_addon::message::ClipSlot {
+        clip: "09".to_owned(),
+        badge: None,
+        line: Some(line),
+        progress: None,
+        phase: None,
+        rate: None,
+    };
+    dial.push(FromAddon::Slots(vec![slot.clone()]));
+    assert_eq!(addons.live("09").map(|on| on.slot), Some(slot));
+    let progress = bsp_addon::message::Progress { done: 3, total: 9 };
+    dial.push(FromAddon::Status(bsp_addon::message::Status {
+        in_flight: Some(bsp_addon::message::status::InFlight {
+            clip: "09".to_owned(),
+            done: progress.done,
+            total: progress.total,
+        }),
+        ..Default::default()
+    }));
+    assert_eq!(addons.live("09").and_then(|on| on.slot.progress), Some(progress));
+}

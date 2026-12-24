@@ -16,8 +16,8 @@ thiserror.workspace = true
 tracing.workspace = true
 # DXGI for the adapter by LUID or monitor, D3D11 for the device and the compute passes, Fxc for
 # D3DCompile from d3dcompiler_47.dll (ships with Windows), Gdi only for HMONITOR in the output desc.
-# Wdk_Graphics_Direct3D and Threading for the process's GPU class (D3DKMT thunks on the pseudo
-# handle of this process, src/platform/priority.rs).
+# Wdk_Graphics_Direct3D for an adapter's type (src/platform/adapter_type.rs) and, with Threading, the
+# process's GPU class (D3DKMT thunks on the pseudo handle of this process, src/platform/priority.rs).
 windows = { workspace = true, features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",

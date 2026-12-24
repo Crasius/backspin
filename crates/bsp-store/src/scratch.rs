@@ -55,6 +55,7 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         facets: Vec::new(),
         copies: Vec::new(),
         brought_back: false,
+        moved_from: Vec::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),

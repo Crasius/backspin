@@ -324,6 +324,24 @@ fn the_brought_back_mark_is_set_and_cleared_and_keeps_the_rest_of_the_file() {
     assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
 }
 
+/// A place that records a copy again is no place the clip was moved away from any more; the other
+/// places stay.
+#[test]
+fn a_recorded_copy_takes_its_add_on_out_of_the_places_the_clip_left() {
+    let scratch = Scratch::new("lock-moved-from");
+    let entry = one_clip(&scratch, 0xb4d);
+    let path = &entry.sidecar_path;
+    let copy = copy_of(&entry, true);
+    let other = bsp_model::addon::AddonId::new("elsewhere").unwrap();
+    let away = vec![copy.addon.clone(), other.clone()];
+    update_sidecar(&entry, |sidecar| sidecar.moved_from.clone_from(&away)).unwrap();
+    let gone = CopyPatch::Remove { addon: copy.addon.clone(), target: copy.target.clone() };
+    patch_copy(path, entry.id, &gone).unwrap();
+    assert_eq!(read_now(path, entry.id).unwrap().moved_from, away, "a delete leaves it");
+    patch_copy(path, entry.id, &CopyPatch::Record(copy)).unwrap();
+    assert_eq!(read_now(path, entry.id).unwrap().moved_from, [other]);
+}
+
 /// OS-bound (rule `testing`, OS-bound tests): the race is two real processes on one file,
 /// through the system's named lock and its rename, and its time is the 500 changes each side
 /// writes to disk (5.6 s with the lock, 2.3 s without, measured). The rounds are

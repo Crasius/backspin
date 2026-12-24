@@ -274,3 +274,30 @@ fn a_video_the_app_finished_writing_does_not_wait_to_settle() {
     assert_eq!(plan.due, [Due { clip: asked[0], entry: 0, asked: true }]);
     assert_eq!(plan.held, vec![]);
 }
+
+/// A clip the user moved from this place to another one never goes back by its age, for every
+/// storage add-on; another add-on's place still gets it, and so does the user's own upload.
+#[test]
+fn a_clip_moved_to_another_place_does_not_come_back_by_itself() {
+    let mut moved = clip(1, ClipKind::Auto, 40);
+    for addon in ["cloud-s3", "share", "backspin-cloud"] {
+        moved.sidecar.moved_from = vec![bsp_model::addon::AddonId::new(addon).unwrap()];
+        let entries = [moved.clone()];
+        let settings = settings(1, AgeUnit::Days);
+        let due = |asked: &[ClipId], of: &str| {
+            let input = PlanInput {
+                entries: &entries,
+                settings: &settings,
+                target: &target(),
+                now: NOW,
+                asked,
+                complete: &[],
+                skipped: &[],
+            };
+            plan_of(&input, of).due.len()
+        };
+        assert_eq!(due(&[], addon), 0, "{addon}");
+        assert_eq!(due(&[], "another"), 1, "{addon} alone is left out");
+        assert_eq!(due(&[moved.id], addon), 1, "the user's own upload to {addon}");
+    }
+}

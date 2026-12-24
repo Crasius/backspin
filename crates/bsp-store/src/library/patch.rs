@@ -7,6 +7,9 @@
 //! know. So a newer sidecar version passes an older add-on untouched, and an add-on cannot drop
 //! the user's edits.
 //!
+//! **A clip moved away.** A recorded copy also takes its add-on out of `moved_from`
+//! (`bsp_model::clip::Sidecar::moved_from`): the user sent the clip to that place again.
+//!
 //! **The version.** The file keeps its version, except that a file older than version 5 that
 //! now holds `copies` takes version 5, the version that has them ([`COPIES_VERSION`]), and no
 //! later one: the patch rewrites nothing else, so the file's markers keep the shape they have,
@@ -83,6 +86,7 @@ pub(super) fn patch_file(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -
     if let CopyPatch::Record(copy) = patch {
         list.push(serde_json::to_value(copy).map_err(|e| bad(e.to_string()))?);
         changed = true;
+        came_back(&mut file, addon);
     }
     if !changed {
         return Ok(false);
@@ -136,6 +140,19 @@ fn read_object(sidecar_path: &Path, clip: ClipId) -> io::Result<Map<String, Valu
         return Err(bad("the file holds another clip".to_owned()));
     }
     Ok(file)
+}
+
+/// The sidecar field [`came_back`] changes.
+const MOVED_FROM: &str = "moved_from";
+
+/// Takes `addon` out of the add-ons the clip was moved away from (module doc, A clip moved away).
+fn came_back(file: &mut Map<String, Value>, addon: &str) {
+    if let Some(Value::Array(away)) = file.get_mut(MOVED_FROM) {
+        away.retain(|held| held.as_str() != Some(addon));
+        if away.is_empty() {
+            file.remove(MOVED_FROM);
+        }
+    }
 }
 
 /// Whether the JSON entry is the one of `addon` on `target`.

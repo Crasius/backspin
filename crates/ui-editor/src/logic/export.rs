@@ -127,6 +127,7 @@ impl ExportPlan {
             // A new file: the source's copies in the cloud are of another video.
             copies: Vec::new(),
             brought_back: false,
+            moved_from: Vec::new(),
             ..source.clone()
         };
         sidecar.keep_markers(markers);
@@ -173,6 +174,7 @@ impl ExportPlan {
             // A new file: the recording's copies in the cloud are of another video.
             copies: Vec::new(),
             brought_back: false,
+            moved_from: Vec::new(),
             ..source.clone()
         };
         sidecar.keep_markers(markers);
@@ -245,6 +247,7 @@ impl OverlayExportPlan {
             // A new file: the source's copies in the cloud are of another video.
             copies: Vec::new(),
             brought_back: false,
+            moved_from: Vec::new(),
             // Burnt in: the new clip has no layer to switch.
             overlay: None,
             ..source.clone()
@@ -403,6 +406,7 @@ pub(crate) mod tests {
             facets: Vec::new(),
             copies: Vec::new(),
             brought_back: false,
+            moved_from: Vec::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
             matches: Vec::new(),

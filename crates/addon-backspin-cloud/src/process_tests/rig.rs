@@ -74,9 +74,10 @@ pub struct FakeRecorder {
 }
 
 impl FakeRecorder {
-    fn start(pipe: &str, state: RecorderState) -> Self {
+    /// Starts on `pipe` and says `state`; `before` reports reached the add-on from the ones before.
+    fn start(pipe: &str, state: RecorderState, before: u64) -> Self {
         let state = Arc::new(Mutex::new(state));
-        let delivered = Arc::new(AtomicU64::new(0));
+        let delivered = Arc::new(AtomicU64::new(before));
         let sender: Arc<OnceLock<NoticeSender>> = Arc::default();
         let (held, answers, sent) =
             (Arc::clone(&state), Arc::clone(&sender), Arc::clone(&delivered));
@@ -221,7 +222,7 @@ impl Rig {
         let run = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!(r"\\.\pipe\Backspin.test.backspin-cloud.{}.{run}", self.unique);
         let recorder_pipe = format!("{name}.recorder");
-        let recorder = state.map(|state| FakeRecorder::start(&recorder_pipe, state));
+        let recorder = state.map(|state| FakeRecorder::start(&recorder_pipe, state, 0));
         let setup = Setup {
             paths: self.paths.clone(),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
@@ -262,6 +263,7 @@ impl Rig {
             clock,
             recorder_pipe,
             recorder,
+            ended_reports: 0,
             post,
             model,
             browser,
@@ -286,6 +288,8 @@ pub struct Running<'a> {
     clock: Arc<Steps>,
     recorder_pipe: String,
     recorder: Option<FakeRecorder>,
+    /// The reports of the recorder that ended.
+    ended_reports: u64,
     post: Post<Mail>,
     model: Arc<Mutex<Model>>,
     /// The addresses it opened in the browser.
@@ -331,7 +335,7 @@ impl Running<'_> {
     }
 
     fn reports(&self) -> u64 {
-        self.recorder.as_ref().map_or(0, FakeRecorder::reports)
+        self.recorder.as_ref().map_or(self.ended_reports, FakeRecorder::reports)
     }
 
     /// The recorder says `state` from now on, and the add-on has heard it.
@@ -419,12 +423,20 @@ impl Running<'_> {
 
     /// The recorder ends.
     pub fn end_recorder(&mut self) {
+        self.ended_reports = self.reports();
         drop(self.recorder.take());
     }
 
-    /// Another recorder starts on the pipe of the one that ended, and says `state`.
-    pub fn start_recorder(&mut self, state: RecorderState) {
-        self.recorder = Some(FakeRecorder::start(&self.recorder_pipe, state));
+    /// Another recorder starts on the pipe of the one that ended, and the add-on finds it in the
+    /// `seconds` that pass and hears that no game runs.
+    pub fn start_recorder(&mut self, seconds: u32) {
+        let state = RecorderState::WaitingForGame;
+        self.recorder =
+            Some(FakeRecorder::start(&self.recorder_pipe, state.clone(), self.ended_reports));
+        self.pass(seconds);
+        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv_timeout(SOON));
+        assert_eq!(asked, Some(Ok(())), "the add-on finds the recorder");
+        self.recorder_says(state);
     }
 
     /// Ends the program and waits for its end.

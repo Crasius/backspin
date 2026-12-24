@@ -141,8 +141,7 @@ fn net_the_recorder_is_found_again_soon_after_it_came_back() {
         running.until(|page| {
             page.is_paused == paused && running.sleeps().is_some_and(|span| span <= RECONNECT)
         });
-        running.start_recorder(RecorderState::WaitingForGame);
-        running.pass(12);
+        running.start_recorder(12);
         assert_eq!(check(&running), Ok(Outcome::Nothing), "paused: {paused}");
     }
     running.stop();

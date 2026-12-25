@@ -42,7 +42,7 @@ fn net_a_whole_trip_on_the_real_service() {
     let _watchdog = Watchdog::new("the real service", Duration::from_mins(3));
     let port = std::env::var("BSP_CLOUD_E2E_PORT").expect("the service's port");
     let mut rig = Rig::new(0);
-    rig.port = port.parse().expect("a port");
+    rig.real = Some(port.parse().expect("a port"));
     let video = rig.clip(1, 20_000_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();

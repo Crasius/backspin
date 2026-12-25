@@ -211,7 +211,7 @@ fn net_a_clip_in_full_chroma_is_encoded_again_for_its_link() {
     let sentence = ends_with_links(&running, job, |links| {
         links.can_share && links.clips.iter().any(|link| link.clip == clip && !link.blocked)
     });
-    assert!(sentence.contains("4:4:4"), "{sentence}");
+    assert_eq!(sentence, "Link copied. Anyone with it can watch the clip.");
     let jobs = rig.worker.jobs.lock().expect(OWN).clone();
     let bitrate = library::read_entry(&video).expect(OWN).sidecar.video.bitrate;
     let wanted = VideoAsk::Preset {

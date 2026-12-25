@@ -351,14 +351,10 @@ impl Shares {
         };
         let api = self.api();
         let mut extras = Vec::new();
-        let mut copied = text!("link.shared");
         let overlay = shown_overlay(&self.paths, entry);
         let wanted = Wanted { quality, overlay: overlay.as_ref() };
         let made = maker.make(entry, wanted, &mut extras).and_then(|ready| {
-            let Ready { played, entry, is_converted } = ready;
-            if is_converted {
-                copied = text!("link.converted");
-            }
+            let Ready { played, entry } = ready;
             if hands.stop.stopped() {
                 return Err(make::STOPPED.into());
             }
@@ -383,7 +379,7 @@ impl Shares {
         };
         // The extra files take space.
         (self.ways.tell)(News::Changed);
-        let sentence = Some(copied.into());
+        let sentence = Some(kept!("link.shared"));
         Ok(Finished { outcome: Outcome::Nothing, sentence, copies: Some(url) })
     }
 

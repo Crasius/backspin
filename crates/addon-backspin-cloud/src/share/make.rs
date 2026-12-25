@@ -148,8 +148,6 @@ pub(super) struct Ready {
     pub(super) played: Played,
     /// The clip after the job's own upload of it.
     pub(super) entry: ClipEntry,
-    /// Original was encoded again for its chroma (module doc, 4:4:4).
-    pub(super) is_converted: bool,
 }
 
 /// What a link is asked to play.
@@ -235,7 +233,7 @@ impl Maker<'_> {
             quality: Plays::of(quality),
             shape,
         };
-        Ok(Ready { played, entry, is_converted: false })
+        Ok(Ready { played, entry })
     }
 
     /// The checked copy of the clip as its video is now.
@@ -312,7 +310,7 @@ impl Maker<'_> {
             quality: if is_encoded { Plays::Everywhere } else { Plays::of(quality) },
             shape,
         };
-        Ok(Ready { played, entry: entry.clone(), is_converted })
+        Ok(Ready { played, entry: entry.clone() })
     }
 
     /// The preview strip of `file`; none while a game is in front, whose graphics card it would

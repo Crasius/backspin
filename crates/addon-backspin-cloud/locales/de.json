@@ -142,7 +142,6 @@
   "link": {
     "copied": "Link kopiert.",
     "shared": "Link kopiert. Jeder mit dem Link kann den Clip ansehen.",
-    "converted": "Link kopiert. Das Bild wurde umgewandelt, weil Browser kein 4:4:4 abspielen.",
     "out_of_reach": "Das Video dieses Clips ist weder auf diesem PC noch in Backspin Cloud.",
     "copied_stale": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}.",
     "not_allowed": "Dein Plan enthält das Teilen von Links nicht.",

@@ -6,7 +6,8 @@
 //! - **Storage**: an add-on with the `target` capability gets what the clips use on its targets
 //!   between the head and its view (`super::storage`).
 //! - **Opening** waits for the add-on's link to be ready; until then, and while the view
-//!   opens, the place says so in the app's words (`super::super::view::page`).
+//!   opens, the place says so in the app's words (`super::super::view::page`). The link wakes the
+//!   app at each change of its state (`super::super::link`), so the page asks for no frame.
 //! - **Trouble.** A view that stopped answering, failed, or whose add-on ended shows its
 //!   sentence and "Start again": the view closes, the add-on's link dials anew, and the page
 //!   opens the view again once the add-on answers.
@@ -72,7 +73,6 @@ pub fn show(
     if held.is_none() {
         if !ready {
             words(ui, rect, "Starting the add-on…");
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
         match addons.open_view(&id, &view, None) {

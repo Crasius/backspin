@@ -231,6 +231,14 @@ impl PlacedWindow {
         ctx.request_repaint();
     }
 
+    /// Whether eframe has shown the window and [`Self::finish_restore`] will not move it now: it
+    /// is done, or the window started minimized, where no pass draws until the user restores it.
+    pub fn is_up(&self) -> bool {
+        // SAFETY: a state query on this app's live window; no pointers.
+        let is_iconic = unsafe { IsIconic(self.window) } != 0;
+        self.is_visible() && (is_iconic || self.after_show.get() == AfterShow::Done)
+    }
+
     /// Where the window is now: its restored rect (the snapped one while snapped) and whether
     /// it is maximized. A minimized window reports what it would restore to.
     pub fn read(&self) -> Option<WindowPlacement> {
@@ -618,10 +626,13 @@ mod activation_tests {
         let ctx = egui::Context::default();
         frames(&ctx, &placed, 1);
         assert!(!is_zoomed(app) && is_cloaked(app), "waits for eframe's first show");
+        assert!(!placed.is_up(), "not shown yet");
         // eframe's first show of a window built `with_active(false)` (winit 0.30).
         // SAFETY: shows the test's own window without activating it.
         unsafe { ShowWindow(app, SW_SHOWNOACTIVATE) };
+        assert!(is_visible(app) && !placed.is_up(), "the maximize is still due");
         frames(&ctx, &placed, 3);
+        assert!(placed.is_up());
         assert!(is_zoomed(app) && is_visible(app) && !is_cloaked(app));
         assert_eq!(placed.read(), Some(WindowPlacement { is_maximized: true, ..restored }));
         assert_eq!(ACTIVATIONS.load(Ordering::Relaxed), 0, "the app's window was never activated");

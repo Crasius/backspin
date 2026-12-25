@@ -115,8 +115,8 @@ enum Below {
         fraction: Option<f32>,
         is_cancelling: bool,
     },
-    /// The open clip's export ended a moment ago.
-    Told(Told),
+    /// The open clip's export ended a moment ago: how, and the seconds its line still stands.
+    Told(Told, f64),
 }
 
 impl Row {
@@ -125,14 +125,14 @@ impl Row {
         match self.below {
             Below::Nothing => 0.0,
             Below::Running { .. } => ROW + NOTE,
-            Below::Told(_) => NOTE,
+            Below::Told(..) => NOTE,
         }
     }
 
     /// The line under the bar, or the result's.
     const fn note(self) -> &'static str {
         match self.below {
-            Below::Told(told) => told.line(),
+            Below::Told(told, _) => told.line(),
             Below::Running { is_cancelling: true, .. } => "Cancelling the save\u{2026}",
             Below::Running { .. } | Below::Nothing => REENCODES,
         }
@@ -194,7 +194,7 @@ impl Exports {
             }
         };
         let told = self.told.filter(|(told, _, until)| *told == id && now < *until);
-        let below = told.map_or(Below::Nothing, |(_, told, _)| Below::Told(told));
+        let below = told.map_or(Below::Nothing, |(_, told, until)| Below::Told(told, until - now));
         Some(Row { blocker, below })
     }
 }
@@ -299,9 +299,9 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
             });
         });
         at = top.left_bottom();
-    } else {
+    } else if let Below::Told(_, left) = row.below {
         // The line leaves by itself: the page is drawn again when it is due.
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
     }
     let palette = theme::palette(ui.ctx());
     let ink = palette.text_secondary;

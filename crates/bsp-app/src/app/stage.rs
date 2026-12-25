@@ -32,13 +32,20 @@
 //!
 //! The hold runs in every pass's logic, because a minimized window gets only logic passes, a
 //! close from the taskbar included. Only a drawn pass lets the editor take its finished work, so
-//! while the close waits the window asks to be drawn also when minimized
-//! (`ViewportCommand::RequestPaintWhileHidden`) and looks again every [`HOLD_CHECK`] seconds.
-//! The bound runs on the app's clock: a minimized window's input time stands still.
+//! while the close waits a hidden window's logic pass asks for a drawn one
+//! (`ViewportCommand::RequestPaintWhileHidden`), once until that pass came: egui repaints at once
+//! after every command to the window, so one in each pass would repaint without end.
+//!
+//! Nothing looks again on a timer: the job's end wakes the window (`ui_base::runtime`, after the
+//! job sent its result), that pass draws and the editor takes the result, and since the pass's
+//! logic ran before, the stage asks for one more pass, whose logic closes the window. Beside
+//! that the hold asks for one frame at its bound. The bound runs on the app's clock: a minimized
+//! window's input time stands still.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::addons::stream::strip::Viewed;
 
@@ -64,10 +71,6 @@ use ui_theme::toasts::Toasts;
 
 /// How long a close waits for the editor's work (module doc).
 pub const EXIT_HOLD: TimeSpan = TimeSpan::from_secs(60);
-
-/// Seconds between two looks at the editor's work while a close waits; our own, short against
-/// a save and long against a frame.
-const HOLD_CHECK: f32 = 0.1;
 
 /// The open stage.
 struct Open {
@@ -115,6 +118,8 @@ pub struct Stage {
     editor: Editor,
     open: Option<Open>,
     exit: Exit,
+    /// The held close asked for a drawn pass of the hidden window that has not come yet.
+    asked_paint: bool,
     clock: Arc<dyn Clock>,
     /// Opens a clip only on a copy through the add-on that serves it (`set_streamer`).
     streamer: Option<Streamer>,
@@ -132,7 +137,15 @@ impl Stage {
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
         let game = Arc::new(AtomicBool::new(true));
-        Self { editor, open: None, exit: Exit::Open, clock, streamer: None, game }
+        Self {
+            editor,
+            open: None,
+            exit: Exit::Open,
+            asked_paint: false,
+            clock,
+            streamer: None,
+            game,
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -369,13 +382,25 @@ impl Stage {
         (toasts, exports): (&mut Toasts, &mut Exports),
     ) -> Vec<EditorAction> {
         let shown = self.editor.show(ui, toasts);
+        self.wake_held_close(ui.ctx());
         exports.show_with(ui.ctx(), toasts, shown.toasts);
         shown.actions
     }
 
     /// A frame without the stage: the editor's finished jobs and their actions.
     pub fn poll(&mut self, ui: &mut egui::Ui, toasts: &mut Toasts) -> Vec<EditorAction> {
-        self.editor.poll(ui, toasts)
+        let actions = self.editor.poll(ui, toasts);
+        self.wake_held_close(ui.ctx());
+        actions
+    }
+
+    /// A drawn pass: when the editor took the last result a close waits for, the next pass's
+    /// logic closes (module doc).
+    fn wake_held_close(&mut self, ctx: &egui::Context) {
+        self.asked_paint = false;
+        if matches!(self.exit, Exit::Holding { .. }) && !self.editor.is_busy() {
+            ctx.request_repaint();
+        }
     }
 
     /// Once per pass, in its logic, also minimized: holds a close of the window while the
@@ -386,7 +411,8 @@ impl Stage {
             // The clip's unsaved points are written now; the close waits for that write too.
             self.close();
         }
-        let (exit, order) = next_exit(self.exit, asked, self.editor.is_busy(), self.clock.now());
+        let now = self.clock.now();
+        let (exit, order) = next_exit(self.exit, asked, self.editor.is_busy(), now);
         self.exit = exit;
         match order {
             Order::None => {}
@@ -396,9 +422,16 @@ impl Stage {
             }
             Order::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
         }
-        if matches!(self.exit, Exit::Holding { .. }) {
-            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
-            ctx.request_repaint_after_secs(HOLD_CHECK);
+        if let Exit::Holding { since } = self.exit {
+            let is_hidden = ctx.input(|input| input.viewport().visible() == Some(false));
+            if is_hidden && !self.asked_paint {
+                self.asked_paint = true;
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            }
+            // Its bound; the end of the work wakes the window itself (module doc).
+            let left = EXIT_HOLD - now.since(since);
+            let hns = u64::try_from(left.as_hns()).unwrap_or(0);
+            ctx.request_repaint_after(Duration::from_nanos(hns.saturating_mul(100)));
         }
     }
 }

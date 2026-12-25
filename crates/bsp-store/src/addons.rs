@@ -18,6 +18,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, Standing};
+use bsp_i18n::t;
 use bsp_model::addon::AddonSettings;
 
 /// The folder beside the base's executables that holds the add-on packages.
@@ -66,20 +67,20 @@ pub fn discover(base_dir: &Path) -> Vec<Discovered> {
 /// The manifest in `folder`, checked against the folder's name (`Manifest::problem`).
 fn read_manifest(folder: &Path) -> Result<Manifest, String> {
     let path = folder.join(MANIFEST_FILE);
-    let file = fs::File::open(&path).map_err(|e| format!("its manifest does not open: {e}"))?;
+    let file = fs::File::open(&path).map_err(|e| t!("addon.closed", error = e.to_string()))?;
     let mut bytes = Vec::new();
     // One byte past the bound tells a file that is too large from one that fits exactly.
     file.take(MAX_MANIFEST_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("its manifest does not read: {e}"))?;
+        .map_err(|e| t!("addon.unread", error = e.to_string()))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
-        return Err("its manifest is too large".to_owned());
+        return Err(t!("addon.too_large").to_owned());
     }
     let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|e| format!("its manifest does not read: {e}"))?;
+        serde_json::from_slice(&bytes).map_err(|e| t!("addon.unread", error = e.to_string()))?;
     let name = folder.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     match manifest.problem(&name) {
-        Some(problem) => Err(format!("its manifest is refused: {problem}")),
+        Some(problem) => Err(t!("addon.refused", problem = problem.to_string())),
         None => Ok(manifest),
     }
 }

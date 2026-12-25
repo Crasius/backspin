@@ -4,6 +4,7 @@
 //! on Clips only. "Hide" puts it away until the set of issues changes, and a cleared issue removes
 //! it, room and all.
 
+use bsp_model::settings::HotkeyAction;
 use bsp_model::stats::HealthIssue;
 use bsp_model::units::ByteSize;
 use egui::accesskit::Role;
@@ -19,7 +20,7 @@ use crate::app::nav::{Page, Section};
 const HOTKEY: &str = "Another program holds the hotkey for Save clip. Choose another key.";
 
 fn hotkey_taken() -> HealthIssue {
-    HealthIssue::HotkeyTaken { action: "Save clip".to_owned() }
+    HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }
 }
 
 fn shows(stage: &Stage, sentence: &str) -> bool {

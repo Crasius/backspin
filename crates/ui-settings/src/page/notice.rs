@@ -35,12 +35,12 @@ pub(super) fn take(page: &mut SettingsPage, notice: &Notice) {
             page.refresh();
         }
         Notice::CommandFailed { what, reason } => {
-            if what == Command::ReloadSettings.label()
+            if Command::ReloadSettings.is_named(what)
                 && let Some(field) = page.last_field
             {
                 page.messages.apply_failed(field, reason);
             }
-            if what == crate::ui::games::add::command() {
+            if crate::ui::games::add::command().is_named(what) {
                 page.view.add.failed(reason);
             }
             page.activity.push(Level::Error, format!("{what} failed: {reason}"));

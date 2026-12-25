@@ -20,6 +20,7 @@
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+use bsp_i18n::t;
 use bsp_ipc::{ClientId, Notice, RunningProgram};
 use tracing::{info, warn};
 
@@ -66,7 +67,7 @@ pub(super) fn ask(control: &mut ControlLoop, client: ClientId, what: &str) {
     match spawned {
         Ok(thread) => control.listing.thread = Some(thread),
         Err(error) => {
-            let reason = format!("the listing could not start ({error})");
+            let reason = t!("programs.not_started", error = error.to_string());
             for client in std::mem::take(&mut control.listing.asking) {
                 control.fail(Some(client), what, &reason);
             }

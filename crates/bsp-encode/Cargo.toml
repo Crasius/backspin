@@ -16,6 +16,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-sdk.workspace = true
 thiserror.workspace = true
@@ -31,6 +32,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # Its own GPU tests (tests/regions/) write region maps of their own deltas.
 bsp-encode = { workspace = true, features = ["test-support"] }
 # The GPU tests read their streams back on the adapter that encoded them, never on the CPU

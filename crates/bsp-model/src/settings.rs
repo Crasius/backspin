@@ -21,6 +21,7 @@
 //!   the all-games ones, and the settings a game runs on ([`Settings::for_game`]). The section is
 //!   new in a file of version 2 and moves no version: nothing reads the number to tell shapes
 //!   apart, and a file without the section is today's file with no game in the list.
+//! - [`HotkeySettings`] (module `hotkeys`): the actions and the keys they are bound to.
 //! - [`SharpRegions`] (module `regions`): the parts of the picture a game encodes sharper.
 //!   A file without the field has none.
 //! - [`ChangeClass`] (module `change`): what a change of a game's recording and audio settings
@@ -38,6 +39,7 @@ mod auto_clips;
 mod change;
 mod export;
 mod gpu;
+mod hotkeys;
 mod library;
 mod overlay;
 mod per_game;
@@ -70,6 +72,9 @@ pub use export::{
 };
 pub use export::{Columns, Lowered, Recode, TRACK_BITRATE, Taken, Template, clip_facts, columns};
 pub use gpu::GpuChoice;
+pub use hotkeys::{
+    Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers, MouseButton, vk_name,
+};
 pub use library::{HoverPreview, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
@@ -326,214 +331,6 @@ impl Default for AudioSettings {
             microphone_device: None,
             bitrate: Bitrate::from_kbps(192),
         }
-    }
-}
-
-/// Modifier keys as bits: `CTRL | SHIFT`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Modifiers(u8);
-
-impl Modifiers {
-    pub const NONE: Self = Self(0);
-    pub const CTRL: Self = Self(1);
-    pub const ALT: Self = Self(2);
-    pub const SHIFT: Self = Self(4);
-    pub const WIN: Self = Self(8);
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    pub const fn from_bits(bits: u8) -> Self {
-        Self(bits & 0x0f)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MouseButton {
-    Middle,
-    /// Mouse button 4 (back).
-    X1,
-    /// Mouse button 5 (forward).
-    X2,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HotkeyInput {
-    /// A Windows virtual-key code (`VK_F8` = 0x77).
-    Key(u16),
-    Mouse(MouseButton),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Hotkey {
-    pub modifiers: Modifiers,
-    pub input: HotkeyInput,
-}
-
-impl Hotkey {
-    pub const fn key(modifiers: Modifiers, vk: u16) -> Self {
-        Self { modifiers, input: HotkeyInput::Key(vk) }
-    }
-
-    /// "Ctrl+Shift+F8", "Mouse 4": the key in running text and tooltips.
-    pub fn label(self) -> String {
-        self.joined("+")
-    }
-
-    /// "Ctrl + Shift + F8", "Mouse 4": the words of a key cap.
-    pub fn cap_label(self) -> String {
-        self.joined(" + ")
-    }
-
-    /// The modifiers and the input, `plus` between them.
-    fn joined(self, plus: &str) -> String {
-        let mut out = String::new();
-        for (bit, name) in [
-            (Modifiers::CTRL, "Ctrl"),
-            (Modifiers::ALT, "Alt"),
-            (Modifiers::SHIFT, "Shift"),
-            (Modifiers::WIN, "Win"),
-        ] {
-            if self.modifiers.contains(bit) && bit != Modifiers::NONE {
-                out.push_str(name);
-                out.push_str(plus);
-            }
-        }
-        match self.input {
-            HotkeyInput::Key(vk) => out.push_str(&vk_name(vk)),
-            HotkeyInput::Mouse(MouseButton::Middle) => out.push_str("Middle\u{a0}mouse"),
-            HotkeyInput::Mouse(MouseButton::X1) => out.push_str("Mouse\u{a0}4"),
-            HotkeyInput::Mouse(MouseButton::X2) => out.push_str("Mouse\u{a0}5"),
-        }
-        out
-    }
-}
-
-/// The key-cap name of a Windows virtual-key code. A name of two words holds them together with
-/// a non-breaking space: a key cap is one thing to its reader, so a wrapped line never splits it.
-pub fn vk_name(vk: u16) -> String {
-    let named = match vk {
-        0x08 => "Backspace",
-        0x09 => "Tab",
-        0x0D => "Enter",
-        0x13 => "Pause",
-        0x14 => "Caps\u{a0}Lock",
-        0x1B => "Esc",
-        0x20 => "Space",
-        0x21 => "Page\u{a0}Up",
-        0x22 => "Page\u{a0}Down",
-        0x23 => "End",
-        0x24 => "Home",
-        0x25 => "Left",
-        0x26 => "Up",
-        0x27 => "Right",
-        0x28 => "Down",
-        0x2C => "Print\u{a0}Screen",
-        0x2D => "Insert",
-        0x2E => "Delete",
-        0x6A => "Num\u{a0}*",
-        0x6B => "Num\u{a0}+",
-        0x6D => "Num\u{a0}-",
-        0x6E => "Num\u{a0}.",
-        0x6F => "Num\u{a0}/",
-        0x90 => "Num\u{a0}Lock",
-        0x91 => "Scroll\u{a0}Lock",
-        0xC0 => "`",
-        0xBD => "-",
-        0xBB => "=",
-        0xDB => "[",
-        0xDD => "]",
-        0xDC => "\\",
-        0xBA => ";",
-        0xDE => "'",
-        0xBC => ",",
-        0xBE => ".",
-        0xBF => "/",
-        _ => "",
-    };
-    if !named.is_empty() {
-        return named.to_owned();
-    }
-    match vk {
-        0x30..=0x39 | 0x41..=0x5A => {
-            char::from_u32(u32::from(vk)).map_or_else(String::new, String::from)
-        }
-        0x60..=0x69 => format!("Num\u{a0}{}", vk - 0x60),
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        _ => format!("Key\u{a0}0x{vk:02X}"),
-    }
-}
-
-/// The actions a hotkey can trigger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HotkeyAction {
-    SaveClip,
-    SaveShortClip,
-    ToggleReplayBuffer,
-    ToggleRecording,
-    Bookmark,
-}
-
-impl HotkeyAction {
-    pub const ALL: [Self; 5] = [
-        Self::SaveClip,
-        Self::SaveShortClip,
-        Self::Bookmark,
-        Self::ToggleRecording,
-        Self::ToggleReplayBuffer,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::SaveClip => "Save clip",
-            Self::SaveShortClip => "Save short clip",
-            Self::ToggleReplayBuffer => "Replay buffer on/off",
-            Self::ToggleRecording => "Start/stop recording",
-            Self::Bookmark => "Bookmark",
-        }
-    }
-}
-
-/// One binding per action; `None` leaves the action without a hotkey.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HotkeySettings {
-    pub bindings: BTreeMap<HotkeyAction, Option<Hotkey>>,
-}
-
-impl HotkeySettings {
-    pub fn binding(&self, action: HotkeyAction) -> Option<Hotkey> {
-        self.bindings.get(&action).copied().flatten()
-    }
-}
-
-impl Default for HotkeySettings {
-    fn default() -> Self {
-        const VK_F7: u16 = 0x76;
-        const VK_F8: u16 = 0x77;
-        const VK_F9: u16 = 0x78;
-        let bindings = BTreeMap::from([
-            (HotkeyAction::SaveClip, Some(Hotkey::key(Modifiers::NONE, VK_F8))),
-            (HotkeyAction::SaveShortClip, Some(Hotkey::key(Modifiers::SHIFT, VK_F8))),
-            (HotkeyAction::Bookmark, Some(Hotkey::key(Modifiers::NONE, VK_F7))),
-            (HotkeyAction::ToggleRecording, Some(Hotkey::key(Modifiers::NONE, VK_F9))),
-            (HotkeyAction::ToggleReplayBuffer, Some(Hotkey::key(Modifiers::CTRL, VK_F9))),
-        ]);
-        Self { bindings }
     }
 }
 

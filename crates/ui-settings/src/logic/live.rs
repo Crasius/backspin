@@ -77,7 +77,7 @@ pub fn live_games(holder: Option<&GameId>, running: &[RunningGame]) -> Vec<GameI
 }
 
 impl Note {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Class(class) => class.label(),
             Self::MayRestart => "May restart the replay buffer",

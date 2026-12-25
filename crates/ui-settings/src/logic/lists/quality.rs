@@ -48,7 +48,7 @@ impl Quality {
         }
     }
 
-    pub const fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         match self {
             Self::Preset(preset) => preset.label(),
             Self::Bitrate => "Custom bitrate",

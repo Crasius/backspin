@@ -382,6 +382,7 @@ fn pause(tries: u32) -> Duration {
 mod tests {
     use bsp_ipc::Notice;
     use bsp_model::game::GameId;
+    use bsp_model::settings::HotkeyAction;
     use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
     use bsp_model::time::TimeSpan;
 
@@ -413,7 +414,7 @@ mod tests {
         assert!(shows_new(&mut seen, &status(1_000, Vec::new())), "the first status shows");
         assert!(!shows_new(&mut seen, &status(1_400, Vec::new())), "the same whole second");
         assert!(shows_new(&mut seen, &status(2_000, Vec::new())), "the buffer grew a second");
-        let taken = vec![HealthIssue::HotkeyTaken { action: "Save clip".to_owned() }];
+        let taken = vec![HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }];
         assert!(shows_new(&mut seen, &status(2_000, taken.clone())), "a new health issue");
         assert!(!shows_new(&mut seen, &status(2_500, taken)), "counters alone show nothing");
         assert!(shows_new(&mut seen, &Notice::Gpus(Vec::new())), "other notices always wake");

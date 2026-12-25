@@ -124,12 +124,14 @@ mod facts;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use bsp_events::poll::{PollThread, PollUpdate};
+use bsp_i18n::{Text, t, text};
 use bsp_integration::GsiPayload;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
 use bsp_model::ids::ClipId;
+use bsp_model::settings::HotkeyAction;
 use bsp_model::stats::HealthIssue;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_policy::{ClipRequest, PolicyStats, TriggerPolicy};
@@ -151,11 +153,11 @@ pub(super) use self::facts::round_stated;
 use self::facts::{admitted, advance_rounds};
 use super::live::Live;
 use super::run::Run;
-use super::session::NO_GAME;
+use super::session::no_game;
 use super::{Control, ControlMessage, integrations, report};
 
-const SAVE_CLIP: &str = "Save clip";
-const BUFFER_OFF: &str = "The replay buffer is off";
+const SAVE_CLIP: Text = HotkeyAction::SaveClip.text();
+const BUFFER_OFF: Text = text!("clip.buffer_off");
 /// The shortest previous holder's part a manual clip saves (module doc, A manual clip after a
 /// switch); our own.
 const SECOND_PART_LEAST: TimeSpan = TimeSpan::from_secs(5);
@@ -173,7 +175,7 @@ pub(super) fn save_manual(
     length: Option<TimeSpan>,
     at: Timestamp,
 ) -> Result<(), String> {
-    let holder = control.holder().ok_or(NO_GAME)?;
+    let holder = control.holder().ok_or_else(no_game)?;
     let source = ClipSource::Manual { length, at };
     let window = plan_clip(source, &control.runs[holder].settings.recording, &EventLog::default());
     let began = control.runs[holder].live.as_ref().map(Live::began);
@@ -212,7 +214,7 @@ fn previous_holder(control: &Control, holder: usize) -> Option<(Timestamp, usize
 
 /// The holder's bookmark at `at`: a marker, never its policy's event (module doc, Events).
 pub(super) fn bookmark(control: &mut Control, at: Timestamp) -> Result<(), String> {
-    let holder = control.holder().ok_or(NO_GAME)?;
+    let holder = control.holder().ok_or_else(no_game)?;
     let event = Event::new(&BOOKMARK, at, EventSource::Hotkey);
     control.runs[holder].events.push(event);
     control.recording.iter().for_each(|(_, recording)| recording.mark(event));
@@ -434,7 +436,7 @@ pub(super) fn flush_policy(control: &mut Control, run: usize) {
 
 fn save_auto(control: &mut Control, run: usize, request: &ClipRequest) {
     if let Err(reason) = cut_auto(control, run, request) {
-        control.fail(SAVE_CLIP, reason);
+        control.fail(SAVE_CLIP.get(), reason);
     }
 }
 
@@ -528,10 +530,10 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
     let held = &control.runs[run];
     let (settings, game) = (&held.settings, held.game());
     let Some(live) = held.live.as_ref() else {
-        return Err(BUFFER_OFF.to_owned());
+        return Err(BUFFER_OFF.get().to_owned());
     };
     if !held.session.buffering() {
-        return Err(BUFFER_OFF.to_owned());
+        return Err(BUFFER_OFF.get().to_owned());
     }
     let (holds, limit) = match source {
         ClipSource::Auto(request) => {
@@ -551,9 +553,9 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
         Err(ClipGap::Nothing | ClipGap::NoVideo) if kind == ClipKind::Auto => {
             return Ok(Saved::NotOnScreen);
         }
-        Err(ClipGap::NoVideo) => return Err("The replay buffer is still empty".to_owned()),
+        Err(ClipGap::NoVideo) => return Err(t!("clip.buffer_empty").to_owned()),
         Err(ClipGap::Nothing) => {
-            return Err("The replay buffer holds nothing of that moment".to_owned());
+            return Err(t!("clip.not_held").to_owned());
         }
     };
     if let Some(run) = holds.filter(|run| snapshot.start() > *run) {
@@ -597,11 +599,7 @@ fn save(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
         Some(limit) => DiskJob::Limited(Box::new(job), limit),
         None => DiskJob::Clip(Box::new(job)),
     };
-    if control.disk.submit(job) {
-        Ok(Saved::Clip(id))
-    } else {
-        Err("Earlier clips are still being written; try again".to_owned())
-    }
+    if control.disk.submit(job) { Ok(Saved::Clip(id)) } else { Err(t!("clip.waiting").to_owned()) }
 }
 
 pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
@@ -614,7 +612,7 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
         DiskReport::Clip { id, result: Err(reason), .. } => {
             report::cut_reported(control, id);
             tracing::warn!("clip {id} was not written");
-            control.fail(SAVE_CLIP, reason);
+            control.fail(SAVE_CLIP.get(), reason);
         }
         DiskReport::Recovered(Ok(entry)) => {
             tracing::info!(

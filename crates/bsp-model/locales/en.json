@@ -63,5 +63,219 @@
       "many": "Bookmarks",
       "title": "bookmark"
     }
+  },
+  "clip": {
+    "manual": "Clip",
+    "auto": "Auto clip",
+    "recording": "Recording",
+    "export": "Edit"
+  },
+  "track": {
+    "game": "Game",
+    "system": "Other apps",
+    "microphone": "Microphone"
+  },
+  "place": {
+    "here": "On this PC",
+    "also": "On this PC and on {label}",
+    "only": "Only on {label}",
+    "unnamed": "Cloud storage"
+  },
+  "facet": {
+    "mode": {
+      "one": "Mode",
+      "many": "Modes"
+    },
+    "map": {
+      "one": "Map",
+      "many": "Maps"
+    },
+    "scenario": {
+      "one": "Scenario",
+      "many": "Scenarios"
+    }
+  },
+  "overlay": {
+    "mouse": {
+      "left": "Left mouse button",
+      "right": "Right mouse button",
+      "middle": "Middle mouse button",
+      "x1": "Mouse button 4",
+      "x2": "Mouse button 5",
+      "up": "Wheel up",
+      "down": "Wheel down"
+    },
+    "keys": {
+      "minimal": "Minimal",
+      "movement": "Movement",
+      "shooter": "Shooter",
+      "racing": "Racing",
+      "left_hand": "Left hand"
+    },
+    "trail": {
+      "wrap": "Wrap",
+      "pan": "Pan",
+      "spring": "Spring"
+    },
+    "speed": {
+      "off": "Off",
+      "width": "Width",
+      "colour": "Colour"
+    },
+    "behind": {
+      "none": "None",
+      "plate": "Plate",
+      "grid": "Grid",
+      "solid": "Solid",
+      "blurred": "Blurred"
+    },
+    "pad": {
+      "plate": "Plate",
+      "ink": "Ink",
+      "heat": "Heat"
+    },
+    "depth": {
+      "fill": "Fill",
+      "edge": "Edge",
+      "bar": "Bar",
+      "rail": "Rail"
+    }
+  },
+  "collection": {
+    "unknown": "This collection no longer exists.",
+    "empty": "A collection needs a name.",
+    "long": "A collection's name has at most {most} characters.",
+    "taken": "\"{name}\" is already here.",
+    "cycle": "A collection cannot go inside itself or one of its own sub-collections.",
+    "nameless": "Collection"
+  },
+  "level": {
+    "silent": "Speak to see the level.",
+    "quiet": "Too quiet",
+    "good": "Good level",
+    "loud": "Too loud"
+  },
+  "command": {
+    "save_clip": "Save clip",
+    "replay_buffer": "Replay buffer on/off",
+    "recording": "Start/stop recording",
+    "bookmark": "Bookmark",
+    "save_short_clip": "Save short clip",
+    "detected_game": "Record a detected game",
+    "microphone": "Test your microphone"
+  },
+  "keyboard": {
+    "none": "No keyboard with analog keys found",
+    "ready": "{name} found",
+    "live": "{name}: recording press depth",
+    "silent_without_synapse": "{name} found. It sends its depth only while Razer Synapse runs",
+    "silent": "{name} found, but it sent no depth in the last session",
+    "held": "{name} found, but another program holds it",
+    "asked_only": "{name} found. It reports depth only when a program keeps asking it, and Backspin never sends anything to a keyboard",
+    "not_read": "{name} found. Backspin reads one keyboard with analog keys"
+  },
+  "found": {
+    "steam": "Steam library",
+    "epic": "Epic library",
+    "gog": "GOG library",
+    "xbox": "Xbox library",
+    "riot": "Riot Games library",
+    "ubisoft": "Ubisoft library",
+    "ea": "EA library",
+    "detected": "Detected",
+    "added": "Added by you"
+  },
+  "source": {
+    "integration": "{game} integration",
+    "report": "{game} match data",
+    "detection": "{game} detection"
+  },
+  "key": {
+    "ctrl": "Ctrl",
+    "alt": "Alt",
+    "shift": "Shift",
+    "win": "Win",
+    "mouse": {
+      "middle": "Middle mouse",
+      "x1": "Mouse 4",
+      "x2": "Mouse 5"
+    },
+    "backspace": "Backspace",
+    "tab": "Tab",
+    "enter": "Enter",
+    "pause": "Pause",
+    "caps_lock": "Caps Lock",
+    "esc": "Esc",
+    "space": "Space",
+    "page_up": "Page Up",
+    "page_down": "Page Down",
+    "end": "End",
+    "home": "Home",
+    "left": "Left",
+    "up": "Up",
+    "right": "Right",
+    "down": "Down",
+    "print_screen": "Print Screen",
+    "insert": "Insert",
+    "delete": "Delete",
+    "num_lock": "Num Lock",
+    "scroll_lock": "Scroll Lock",
+    "other": "Key {code}"
+  },
+  "change": {
+    "next_use": "Applies from the next use",
+    "live": "Applies now",
+    "restart": "Restarts the replay buffer"
+  },
+  "export": {
+    "fits": "As it fits",
+    "source": "Source",
+    "sound": {
+      "mixed": "One mixed track",
+      "separate": "Separate tracks"
+    },
+    "preset": {
+      "new": "New preset",
+      "copy": "{name} copy",
+      "compact": "Compact"
+    },
+    "too_long": "Too long for {limit}. Shorten it in Trim or use a larger preset.",
+    "fallback": "Export"
+  },
+  "recode": {
+    "quality": "Quality {score}",
+    "recording": "Recording settings",
+    "high": "High",
+    "balanced": "Balanced",
+    "small": "Small"
+  },
+  "library": {
+    "preview": {
+      "off": "Off",
+      "moments": "Moments",
+      "whole": "Whole clip"
+    },
+    "sort": {
+      "newest": "Newest first",
+      "oldest": "Oldest first"
+    },
+    "tiles": {
+      "smallest": "Smallest",
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large",
+      "largest": "Largest"
+    }
+  },
+  "rate": {
+    "balanced": "Balanced",
+    "near_lossless": "Near lossless"
+  },
+  "region": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "off": "Off",
+    "count": "{count, plural, one {# region} other {# regions}}"
   }
 }

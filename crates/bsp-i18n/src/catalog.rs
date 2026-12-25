@@ -118,6 +118,13 @@ impl Text {
         self.catalog.say(self.key)
     }
 
+    /// Whether `words` are its words in any language: for words another process sent, which may
+    /// have switched a moment earlier or later.
+    pub fn is(self, words: &str) -> bool {
+        let said = |language| self.catalog.messages(language)?.get(self.key).map(Message::words);
+        LANGUAGES.iter().any(|language| said(language) == Some(words))
+    }
+
     /// Its words in English whatever the language in use: for what a file keeps.
     pub fn source(self) -> &'static str {
         let [source, ..] = &LANGUAGES;

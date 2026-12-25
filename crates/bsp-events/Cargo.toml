@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 # The games' integrations: payload types, trackers, folders, ports and roots.
+bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
 # The clip trigger policy the match report replays its events through (module `report::replay`).

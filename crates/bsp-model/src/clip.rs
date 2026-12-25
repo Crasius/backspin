@@ -76,6 +76,7 @@ pub mod words;
 
 use std::path::Path;
 
+use bsp_i18n::{Text, text};
 use serde::{Deserialize, Serialize};
 
 pub use copy::{ClipCopy, ClipPlace, PlaceKind};
@@ -112,12 +113,17 @@ pub enum ClipKind {
 
 impl ClipKind {
     /// The word in file names and on cards.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        self.text().get()
+    }
+
+    /// That word by its name; a log line has it in English.
+    pub const fn text(self) -> Text {
         match self {
-            Self::Manual => "Clip",
-            Self::Auto => "Auto clip",
-            Self::Recording => "Recording",
-            Self::Export => "Edit",
+            Self::Manual => text!("clip.manual"),
+            Self::Auto => text!("clip.auto"),
+            Self::Recording => text!("clip.recording"),
+            Self::Export => text!("clip.export"),
         }
     }
 }
@@ -153,25 +159,34 @@ pub struct VideoInfo {
     pub hdr: bool,
 }
 
-/// Which sound a track holds (product: Audio).
+/// Which sound a track holds (product: Audio). The aliases are the words a recorder up to 0.7.3
+/// names one in ([`crate::stats::HealthIssue::AudioDeviceLost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioTrackKind {
     /// The game's process tree (WASAPI process loopback).
+    #[serde(alias = "Game")]
     Game,
     /// Everything else the PC plays: voice chat, music, system sounds.
+    #[serde(alias = "Other apps")]
     System,
+    #[serde(alias = "Microphone")]
     Microphone,
 }
 
 impl AudioTrackKind {
     pub const ALL: [Self; 3] = [Self::Game, Self::System, Self::Microphone];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        self.text().get()
+    }
+
+    /// The label by its name; a log line has it in English.
+    pub const fn text(self) -> Text {
         match self {
-            Self::Game => "Game",
-            Self::System => "Other apps",
-            Self::Microphone => "Microphone",
+            Self::Game => text!("track.game"),
+            Self::System => text!("track.system"),
+            Self::Microphone => text!("track.microphone"),
         }
     }
 }

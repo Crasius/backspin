@@ -1,0 +1,17 @@
+{
+  "cap": {
+    "backspace": "Bksp",
+    "shift": "Shift",
+    "ctrl": "Ctrl",
+    "caps_lock": "Caps",
+    "page_up": "PgUp",
+    "page_down": "PgDn",
+    "insert": "Ins",
+    "delete": "Del",
+    "menu": "Menu"
+  },
+  "side": {
+    "left": "Left",
+    "right": "Right"
+  }
+}

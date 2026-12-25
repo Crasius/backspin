@@ -283,7 +283,7 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         .zip(&choices)
         .zip(1_u8..)
         .map(|((preset, choice), digit)| {
-            let entry = Entry::item(&preset.name).columns(&choice.picture, &choice.size);
+            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
             match &choice.why {
                 Some(why) => entry.digit(digit).disabled_because(why),
                 None => entry.digit(digit),

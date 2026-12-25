@@ -16,6 +16,7 @@
 use std::fmt;
 use std::path::Path;
 
+use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 
 /// How far the duration read back may lie from the written one (module doc, our own).
@@ -37,12 +38,14 @@ pub(crate) enum Flaw {
 impl fmt::Display for Flaw {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreadable(error) => write!(f, "it cannot be read back ({error})"),
-            Self::NoVideo => f.write_str("it holds no video"),
-            Self::TornTail => f.write_str("it ends early, its last frames are missing"),
-            Self::Duration { found, written } => {
-                write!(f, "it plays {found} instead of {written}")
-            }
+            Self::Unreadable(error) => f.write_str(&t!("clip.flaw.unreadable", error)),
+            Self::NoVideo => f.write_str(t!("clip.flaw.no_video")),
+            Self::TornTail => f.write_str(t!("clip.flaw.torn")),
+            Self::Duration { found, written } => f.write_str(&t!(
+                "clip.flaw.duration",
+                found = found.to_string(),
+                written = written.to_string()
+            )),
         }
     }
 }

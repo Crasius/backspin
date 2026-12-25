@@ -26,9 +26,13 @@ pub mod export;
 use std::fmt;
 use std::path::PathBuf;
 
-use bsp_model::control::{AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, RunningGame};
+use bsp_i18n::{Text, t, text};
+use bsp_model::control::{
+    AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, PipelineCommand, RunningGame,
+};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::ids::ClipId;
+use bsp_model::settings::HotkeyAction;
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
 use serde::de::DeserializeOwned;
@@ -54,7 +58,7 @@ impl Protocol for RecorderPipe {
     type Notice = Notice;
 
     fn undecodable(reason: String) -> Notice {
-        Notice::CommandFailed { what: "Unknown command".to_owned(), reason }
+        Notice::CommandFailed { what: t!("command.unknown").to_owned(), reason }
     }
 }
 
@@ -122,25 +126,38 @@ pub enum Command {
 }
 
 impl Command {
-    /// The English name of the command for a failure message ("Save clip failed: ...").
-    pub const fn label(&self) -> &'static str {
+    /// The name of [`Self::ReloadSettings`], also for settings that did not read by themselves.
+    pub const APPLY_SETTINGS: Text = text!("command.apply_settings");
+
+    /// The name of the command for a failure message ("Save clip failed: ...").
+    pub fn label(&self) -> &'static str {
+        self.text().get()
+    }
+
+    /// Whether `what` of a [`Notice::CommandFailed`] names this command, in whatever language the
+    /// recorder said it.
+    pub fn is_named(&self, what: &str) -> bool {
+        self.text().is(what)
+    }
+
+    const fn text(&self) -> Text {
         match self {
-            Self::SaveClip { .. } => "Save clip",
-            Self::ToggleReplayBuffer => "Replay buffer on/off",
-            Self::ToggleRecording => "Start/stop recording",
-            Self::Bookmark => "Bookmark",
-            Self::ReloadSettings => "Apply settings",
-            Self::QueryStatus => "Status",
-            Self::ListAudioDevices => "List audio devices",
-            Self::ListGpus => "List GPUs",
-            Self::Shutdown => "Stop recorder",
-            Self::ListDetectedGames => "List detected games",
-            Self::ListIntegrations => "List game integrations",
-            Self::MeterMicrophone { .. } => "Test your microphone",
-            Self::AddGame { .. } => "Add a game",
-            Self::ListAnalogKeyboards => "List keyboards with analog keys",
-            Self::ListRunningPrograms => "List running programs",
-            Self::SetGameRecording { .. } => "Record a game",
+            Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
+            Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
+            Self::ToggleRecording => HotkeyAction::ToggleRecording.text(),
+            Self::Bookmark => HotkeyAction::Bookmark.text(),
+            Self::ReloadSettings => Self::APPLY_SETTINGS,
+            Self::QueryStatus => text!("command.status"),
+            Self::ListAudioDevices => text!("command.audio_devices"),
+            Self::ListGpus => text!("command.gpus"),
+            Self::Shutdown => text!("command.stop"),
+            Self::ListDetectedGames => text!("command.detected_games"),
+            Self::ListIntegrations => text!("command.integrations"),
+            Self::MeterMicrophone { .. } => PipelineCommand::TEST_MICROPHONE,
+            Self::AddGame { .. } => text!("command.add_game"),
+            Self::ListAnalogKeyboards => text!("command.keyboards"),
+            Self::ListRunningPrograms => text!("command.programs"),
+            Self::SetGameRecording { .. } => text!("command.record_game"),
         }
     }
 }
@@ -216,7 +233,25 @@ pub struct RunningProgram {
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::clip::AudioTrackKind;
+    use bsp_model::settings::HotkeyAction;
+
     use super::*;
+
+    /// Regression: a recorder up to 0.7.3 names the hotkey and the track in words, and it still
+    /// runs when the app of an update starts; its status must read.
+    #[test]
+    fn the_issues_of_an_older_recorder_read_from_their_words() {
+        let read = |json: &str| serde_json::from_str::<HealthIssue>(json).unwrap();
+        assert_eq!(
+            read(r#"{"issue":"hotkey_taken","action":"Save clip"}"#),
+            HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }
+        );
+        assert_eq!(
+            read(r#"{"issue":"audio_device_lost","track":"Other apps"}"#),
+            HealthIssue::AudioDeviceLost { track: AudioTrackKind::System }
+        );
+    }
 
     /// An older recorder's status names no running games and no switched-off game: it
     /// still reads, with none.

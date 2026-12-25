@@ -18,6 +18,7 @@ mod recode;
 
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::clip::VideoCodec;
@@ -191,10 +192,10 @@ impl Picture {
     pub const ALL: [Self; 6] =
         [Self::AsItFits, Self::Source, Self::P1440, Self::P1080, Self::P720, Self::P480];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::AsItFits => "As it fits",
-            Self::Source => "Source",
+            Self::AsItFits => t!("export.fits"),
+            Self::Source => t!("export.source"),
             Self::P1440 => "1440p",
             Self::P1080 => "1080p",
             Self::P720 => "720p",
@@ -217,10 +218,10 @@ impl Picture {
 impl RateCap {
     pub const ALL: [Self; 4] = [Self::AsItFits, Self::Source, Self::Fps60, Self::Fps30];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::AsItFits => "As it fits",
-            Self::Source => "Source",
+            Self::AsItFits => t!("export.fits"),
+            Self::Source => t!("export.source"),
             Self::Fps60 => "60",
             Self::Fps30 => "30",
         }
@@ -239,10 +240,10 @@ impl RateCap {
 impl Sound {
     pub const ALL: [Self; 2] = [Self::Mixed, Self::Separate];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Mixed => "One mixed track",
-            Self::Separate => "Separate tracks",
+            Self::Mixed => t!("export.sound.mixed"),
+            Self::Separate => t!("export.sound.separate"),
         }
     }
 }
@@ -294,6 +295,15 @@ impl ExportPreset {
     /// The shipped preset of this id, as it shipped.
     pub fn shipped_by_id(id: &PresetId) -> Option<Self> {
         Self::shipped().into_iter().find(|preset| preset.id == *id)
+    }
+
+    /// The name in the language in use: the file keeps the name a preset shipped with, so it
+    /// reads the same in every language, and a name the user gave stays theirs.
+    pub fn label(&self) -> &str {
+        match (self.id.as_str(), self.name.as_str()) {
+            ("compact", "Compact") => t!("export.preset.compact"),
+            (_, name) => name,
+        }
     }
 
     /// Whether this is a shipped preset the user changed: what Reset offers.
@@ -352,7 +362,11 @@ impl ExportSettings {
     /// `None` at the cap.
     pub fn add_new(&mut self) -> Option<usize> {
         let [.., compact] = ExportPreset::shipped();
-        let preset = ExportPreset { id: self.fresh_id(), name: "New preset".to_owned(), ..compact };
+        let preset = ExportPreset {
+            id: self.fresh_id(),
+            name: t!("export.preset.new").to_owned(),
+            ..compact
+        };
         self.insert(self.presets.len(), preset)
     }
 
@@ -361,7 +375,7 @@ impl ExportSettings {
     pub fn duplicate(&mut self, at: usize) -> Option<usize> {
         let source = self.presets.get(at)?;
         let mut copy = ExportPreset { id: self.fresh_id(), ..source.clone() };
-        copy.name.push_str(" copy");
+        copy.name = t!("export.preset.copy", name = source.label());
         self.insert(at + 1, copy.normalized())
     }
 

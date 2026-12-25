@@ -10,6 +10,8 @@
 //!   columns show the preset's own limit instead, its size or its largest picture; nothing rests
 //!   (a clip too long for the size fails in the queue with its own sentence).
 
+use bsp_i18n::t;
+
 use super::{ClipFacts, ExportPreset, Limit, Picture, Plan, RateCap, plan};
 use crate::clip::Sidecar;
 use crate::time::TimeSpan;
@@ -57,10 +59,7 @@ pub fn columns(preset: &ExportPreset, taken: &Taken) -> Columns {
             Columns { picture: shape(&made), size: size.to_string(), why: None }
         }
         Err(refused) => Columns {
-            why: Some(format!(
-                "Too long for {}. Shorten it in Trim or use a larger preset.",
-                refused.limit
-            )),
+            why: Some(t!("export.too_long", limit = refused.limit.to_string())),
             ..Columns::default()
         },
     }
@@ -98,7 +97,7 @@ fn largest(preset: &ExportPreset) -> String {
         (Some(lines), Some(fps)) => format!("{lines}p{fps}"),
         (Some(lines), None) => format!("{lines}p"),
         (None, Some(fps)) => format!("{fps} fps"),
-        (None, None) => "Source".to_owned(),
+        (None, None) => t!("export.source").to_owned(),
     }
 }
 

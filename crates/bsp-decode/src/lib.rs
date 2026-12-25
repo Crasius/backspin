@@ -21,6 +21,8 @@
 //! A [`Decoder`] lives on one thread (the player's decode thread, a still's job); [`Gpu`] is
 //! `Send + Sync`; [`GlInterop`] lives in the player's renderer on the UI thread.
 
+bsp_i18n::catalog!("en", "de");
+
 mod decoder;
 mod error;
 mod gpu;

@@ -15,10 +15,12 @@ workspace = true
 test-support = []
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 thiserror.workspace = true
 # Glyph outlines of the look's face for the export's cap labels (`raster::glyph`).
 skrifa.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true

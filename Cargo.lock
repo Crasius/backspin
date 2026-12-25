@@ -757,6 +757,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-decode",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-sdk",
@@ -790,6 +791,7 @@ dependencies = [
  "bsp-decode",
  "bsp-encode",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-sdk",
@@ -896,6 +898,7 @@ dependencies = [
 name = "bsp-input"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "bsp-testkit",
  "skrifa",
@@ -917,6 +920,7 @@ name = "bsp-ipc"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
  "serde",
  "serde_json",
@@ -961,6 +965,7 @@ dependencies = [
  "bsp-addon",
  "bsp-engine",
  "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-ipc",
  "bsp-model",

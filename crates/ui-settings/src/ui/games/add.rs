@@ -92,9 +92,9 @@ enum Chosen {
     Open(GameId),
 }
 
-/// `Command::AddGame`'s label, which names the command in a `Notice::CommandFailed`.
-pub(crate) fn command() -> &'static str {
-    Command::AddGame { path: PathBuf::new() }.label()
+/// `Command::AddGame`, whose words name it in a `Notice::CommandFailed`.
+pub(crate) fn command() -> Command {
+    Command::AddGame { path: PathBuf::new() }
 }
 
 /// The dialog's state (module doc).

@@ -172,7 +172,10 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     let failed = |words: &str| Err(ReportError::Failed(words.to_owned()));
     let broken = "The Riot Client's lockfile did not read";
     let lockfiles = [
-        (Err(ReportError::Failed("A file of Riot did not read".to_owned())), failed(NOT_RUNNING)),
+        (
+            Err(ReportError::Failed("A file of Riot did not read".to_owned())),
+            failed(NOT_RUNNING.get()),
+        ),
         (Ok("garbage".to_owned()), failed(broken)),
         (Ok(format!("Riot Client:1:0:{PASSWORD}:https")), failed(broken)),
         (Ok(format!("Riot Client:1:99999:{PASSWORD}:https")), failed(broken)),
@@ -190,9 +193,12 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     }
     let token_answers = [
         (Err(ReportError::Denied), Err(ReportError::Denied)),
-        (Ok(b"not json".to_vec()), failed(CLIENT_UNREAD)),
-        (Ok(br#"{"accessToken":"","token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD)),
-        (Ok(br#"{"token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD)),
+        (Ok(b"not json".to_vec()), failed(CLIENT_UNREAD.get())),
+        (
+            Ok(br#"{"accessToken":"","token":"t","subject":"s"}"#.to_vec()),
+            failed(CLIENT_UNREAD.get()),
+        ),
+        (Ok(br#"{"token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD.get())),
     ];
     for (tokens, expected) in token_answers {
         let mut io = Scripted::new(Vec::new());

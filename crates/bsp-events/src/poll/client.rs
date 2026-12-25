@@ -27,6 +27,7 @@ use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_integration::{LoopbackGet, RoundError};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
@@ -57,13 +58,13 @@ const MAX_RESPONSE: usize = response::MAX_HEAD + 2 * response::MAX_BODY;
 /// Why a GET returned no body (module doc, Errors).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum GetError {
-    #[error("the API does not answer")]
+    #[error("{}", t!("poll.silent"))]
     Unreachable,
-    #[error("the API answered with status {0}")]
+    #[error("{}", t!("poll.status", status = .0.to_string()))]
     Status(u16),
-    #[error("the TLS connection failed: {0}")]
+    #[error("{}", t!("poll.tls", error = .0.to_string()))]
     Tls(rustls::Error),
-    #[error("the API's response was not HTTP/1.1 within our limits")]
+    #[error("{}", t!("poll.malformed"))]
     Malformed,
 }
 

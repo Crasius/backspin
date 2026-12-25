@@ -20,6 +20,7 @@ use std::io;
 use std::marker::PhantomData;
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_model::time::{Clock, HNS_PER_MILLI, QpcClock, TimeSpan};
 
 use windows::Win32::Foundation::{
@@ -66,7 +67,7 @@ impl HeldMutex {
             return Ok(Self { handle, _thread: PhantomData });
         }
         let error = if waited == WAIT_TIMEOUT {
-            io::Error::new(io::ErrorKind::TimedOut, "another program is changing this clip")
+            io::Error::new(io::ErrorKind::TimedOut, t!("clip.locked"))
         } else {
             io::Error::last_os_error()
         };

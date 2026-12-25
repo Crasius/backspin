@@ -111,7 +111,7 @@ fn the_program_that_draws_the_most_stands_in_the_spotlight_and_the_others_below(
     }
     // The recorder refuses it: the reason under the card, and a compact row's Add sends its file.
     let refused = Notice::CommandFailed {
-        what: add::command().to_owned(),
+        what: add::command().label().to_owned(),
         reason: "Celeste.exe is not a game.".to_owned(),
     };
     harness.state_mut().page_mut().on_notice(&refused);
@@ -183,7 +183,8 @@ fn a_recognized_game_stays_in_the_list_with_record_or_open() {
     harness.run_settled();
     assert_eq!(sent_programs(&harness), [programs[0].path.clone()], "its file, as Add sends it");
     assert!(shows(&harness, WAITING), "its line says it waits");
-    let refused = Notice::CommandFailed { what: add::command().to_owned(), reason: "x".to_owned() };
+    let refused =
+        Notice::CommandFailed { what: add::command().label().to_owned(), reason: "x".to_owned() };
     harness.state_mut().page_mut().on_notice(&refused);
     harness.run_settled();
     press(&mut harness, Role::Button, "Open CS2");

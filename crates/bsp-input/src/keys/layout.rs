@@ -19,6 +19,7 @@
 //! - A key the board has no place for (the numpad, the navigation block) is not drawn: the
 //!   capture set offers only the board's keys (`ui_widgets::controls::keyboard::board_keys`).
 
+use bsp_i18n::t;
 pub use bsp_model::clip::overlay::CapCell;
 use bsp_model::clip::overlay::{Cap, CapKey, CapPlace, KeyPos, MouseCap};
 
@@ -125,11 +126,11 @@ pub fn home(key: CapKey) -> Option<CapCell> {
 }
 
 /// The side of a key the board has twice (Shift, Ctrl, Alt, Win), for a name that tells the two
-/// apart: "Left" or "Right"; `None` for every other key.
+/// apart ("Left", "Right"); `None` for every other key.
 pub fn side(key: KeyPos) -> Option<&'static str> {
     match (key.make_code(), key.is_extended()) {
-        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some("Left"),
-        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some("Right"),
+        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some(t!("side.left")),
+        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some(t!("side.right")),
         _ => None,
     }
 }

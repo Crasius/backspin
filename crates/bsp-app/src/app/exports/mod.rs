@@ -237,7 +237,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
         folder: folder.to_path_buf(),
         length: ask.range.map(|range| range.end - range.start).or(whole),
         range: ask.range,
-        preset_name: preset.map(|preset| preset.name.clone()).unwrap_or_default(),
+        preset_name: preset.map(|preset| preset.label().to_owned()).unwrap_or_default(),
         preset: ask.preset,
         make,
     }

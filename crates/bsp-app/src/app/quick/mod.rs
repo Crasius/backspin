@@ -118,10 +118,10 @@ pub enum Switch {
 }
 
 impl Switch {
-    /// The labels of the commands the switches send, which name a refusal of one of them.
-    fn labels() -> [&'static str; 3] {
+    /// The commands the switches send, which name a refusal of one of them.
+    fn commands() -> [Command; 3] {
         let game = Command::SetGameRecording { game: GameId::new(""), record: true };
-        [Command::ToggleReplayBuffer.label(), Command::ToggleRecording.label(), game.label()]
+        [Command::ToggleReplayBuffer, Command::ToggleRecording, game]
     }
 
     /// The toast's sentence when it did not follow the user's `wanted` state for `why`.
@@ -440,11 +440,8 @@ pub fn follow(app: &mut App, ctx: &Context, refused: Option<&str>) {
 /// The refusal of a toggle (the replay buffer's or the recording's) among the recorder's
 /// notices, if `notice` is one. One toggle waits at a time, so it is that one's.
 pub fn refusal(notice: &Notice) -> Option<&str> {
-    let toggles = Switch::labels();
-    match notice {
-        Notice::CommandFailed { what, reason } if toggles.contains(&what.as_str()) => Some(reason),
-        _ => None,
-    }
+    let Notice::CommandFailed { what, reason } = notice else { return None };
+    Switch::commands().iter().any(|command| command.is_named(what)).then_some(reason)
 }
 
 /// Sends `command`, the toggle of `switch` towards `wanted`; it waits for the recorder (module

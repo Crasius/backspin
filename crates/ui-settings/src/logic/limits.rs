@@ -197,10 +197,10 @@ pub enum FolderRefusal {
 }
 
 impl FolderRefusal {
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
             Self::Relative => r"Enter a full path with its drive, like D:\Clips.",
-            Self::OneDrive => bsp_store::InsideOneDrive::MESSAGE,
+            Self::OneDrive => bsp_store::InsideOneDrive::MESSAGE.get(),
         }
     }
 }

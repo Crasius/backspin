@@ -637,8 +637,10 @@ fn add_a_game_shows_the_recorders_reason_for_a_refused_program() {
     seen(&mut harness, &[]);
     open_dialog(&mut harness);
     choose_program(&mut harness, r"C:\Program Files\Launcher\launcher.exe");
-    let refused =
-        Notice::CommandFailed { what: add::command().to_owned(), reason: REFUSAL.to_owned() };
+    let refused = Notice::CommandFailed {
+        what: add::command().label().to_owned(),
+        reason: REFUSAL.to_owned(),
+    };
     harness.state_mut().page_mut().on_notice(&refused);
     harness.run_settled();
     assert!(is_dialog_open(&harness), "the dialog stays");
@@ -728,8 +730,10 @@ fn the_shots_of_a_games_own_settings() {
     open_dialog(&mut harness);
     shot(&mut harness, "game-settings-add");
     choose_program(&mut harness, r"C:\Program Files\Launcher\launcher.exe");
-    let refused =
-        Notice::CommandFailed { what: add::command().to_owned(), reason: REFUSAL.to_owned() };
+    let refused = Notice::CommandFailed {
+        what: add::command().label().to_owned(),
+        reason: REFUSAL.to_owned(),
+    };
     harness.state_mut().page_mut().on_notice(&refused);
     shot(&mut harness, "game-settings-add-refused");
     harness.state_mut().page_mut().recorder_gone();

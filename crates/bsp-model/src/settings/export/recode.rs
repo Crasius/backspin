@@ -15,6 +15,8 @@
 //! - **Nothing to gain** ([`Recode::gains_nothing`]): a clip already in the template's codec
 //!   at or below its picture, frame rate and bitrate is left alone.
 
+use bsp_i18n::t;
+
 use super::plan::{finish, picture_of, pixel_rate, rate_of, shape_at, to_bitrate};
 use super::{ClipFacts, Plan};
 use crate::clip::VideoCodec;
@@ -132,12 +134,12 @@ impl Recode {
             (Some(lines), Some(fps)) => format!("{lines}p{fps}"),
             (Some(lines), None) => format!("{lines}p"),
             (None, Some(fps)) => format!("{fps} fps"),
-            (None, None) => "Source".to_owned(),
+            (None, None) => t!("export.source").to_owned(),
         };
         let rate = match self.rate {
             RateControl::Preset(preset) => preset.label().to_owned(),
             RateControl::Bitrate(rate) => rate.to_string(),
-            RateControl::Quality(level) => format!("Quality {}", RateControl::score(level)),
+            RateControl::Quality(level) => t!("recode.quality", score = RateControl::score(level)),
         };
         format!("{picture} · {rate}")
     }
@@ -146,12 +148,12 @@ impl Recode {
 impl Template {
     pub const ALL: [Self; 4] = [Self::Recording, Self::High, Self::Balanced, Self::Small];
 
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Recording => "Recording settings",
-            Self::High => "High",
-            Self::Balanced => "Balanced",
-            Self::Small => "Small",
+            Self::Recording => t!("recode.recording"),
+            Self::High => t!("recode.high"),
+            Self::Balanced => t!("recode.balanced"),
+            Self::Small => t!("recode.small"),
         }
     }
 

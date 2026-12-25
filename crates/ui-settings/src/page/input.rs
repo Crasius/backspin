@@ -40,7 +40,7 @@ impl Keyboards {
             return NOT_TOLD.to_owned();
         };
         if found.is_empty() {
-            return format!("{}.", AnalogKeyboard::NONE_FOUND);
+            return format!("{}.", AnalogKeyboard::NONE_FOUND.get());
         }
         let is_read = |keyboard: &&AnalogKeyboard| keyboard.state != AnalogState::NotRead;
         let read = found.iter().filter(is_read);

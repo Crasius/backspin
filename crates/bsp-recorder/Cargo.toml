@@ -21,6 +21,8 @@ bsp-store.workspace = true
 bsp-ipc.workspace = true
 # The catalog of every game, for the tray's game names.
 bsp-games.workspace = true
+# The tray's and the answers' words in the language in use.
+bsp-i18n.workspace = true
 # Only `main.rs` starts the engine; the library drives it through `bsp_model::control::Pipeline`.
 bsp-engine.workspace = true
 # The input log the window thread writes and the engine reads (src/input.rs).
@@ -66,6 +68,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic Wooting report of the bsp-analog tests.
 bsp-input = { workspace = true, features = ["test-support"] }

@@ -81,7 +81,7 @@ pub enum Quality {
 impl Quality {
     pub(crate) const ALL: [Self; 4] = [Self::Original, Self::High, Self::Balanced, Self::Small];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self.template() {
             None => "Original quality",
             Some(template) => template.name(),

@@ -28,7 +28,7 @@
 //! - **Encoder.** [`RestartBudget`]: after a runtime error the encoder thread reopens the encoder
 //!   with the same configuration, at most [`MAX_RESTARTS`] times within [`RESTART_WINDOW`]. An
 //!   open that fails, or a spent budget, raises `EncoderFailed` until an open succeeds.
-//! - **Audio.** A track whose device is lost raises `AudioDeviceLost` with the track's label
+//! - **Audio.** A track whose device is lost raises `AudioDeviceLost` with the track
 //!   while bsp-audio retries; lost chunks are glitches in the statistics, not an issue. A game
 //!   track that fell back to the whole PC sound raises the note `GameAudioWholeSystem` for as
 //!   long as it runs (`crate::audio`, Whole-system fallback).
@@ -160,7 +160,7 @@ impl HealthMonitor {
             issues.push(HealthIssue::FullChromaOff { why });
         }
         for track in inputs.lost_audio {
-            issues.push(HealthIssue::AudioDeviceLost { track: track.label().to_owned() });
+            issues.push(HealthIssue::AudioDeviceLost { track: *track });
         }
         if inputs.game_audio_whole_system {
             issues.push(HealthIssue::GameAudioWholeSystem);

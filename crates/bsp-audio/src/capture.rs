@@ -115,7 +115,7 @@ impl AudioCapture {
         };
         let (ready, started) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
-            .name(format!("bsp-audio {}", track.label()))
+            .name(format!("bsp-audio {}", track.text().source()))
             .spawn(move || worker.run(&ready))
             .map_err(|error| AudioError::Thread(error.to_string()))?;
         match started.recv() {
@@ -161,7 +161,7 @@ impl Drop for AudioCapture {
 
 fn join(track: AudioTrackKind, thread: JoinHandle<()>) {
     if thread.join().is_err() {
-        tracing::error!("the {} capture thread panicked", track.label());
+        tracing::error!("the {} capture thread panicked", track.text().source());
     }
 }
 
@@ -242,7 +242,10 @@ impl<S: AudioSink, C: Clock> Worker<S, C> {
                 match active.wait(&self.stop, WAKE_MS) {
                     Wake::First => break,
                     Wake::Failed => {
-                        tracing::error!("waiting on the {} stream failed", self.track.label());
+                        tracing::error!(
+                            "waiting on the {} stream failed",
+                            self.track.text().source()
+                        );
                         break;
                     }
                     Wake::Second | Wake::Timeout => {}
@@ -294,24 +297,27 @@ impl<S: AudioSink, C: Clock> Worker<S, C> {
     fn lose(&mut self, error: &AudioError) {
         self.stats.device_lost = true;
         self.stats.device_losses += 1;
-        tracing::warn!("the {} stream is lost: {error}", self.track.label());
+        tracing::warn!("the {} stream is lost: {error}", self.track.text().source());
     }
 
     fn reopen(&mut self, assembler: &mut TrackAssembler) -> Option<CaptureStream> {
         let stream = match self.source.open() {
             Ok(stream) => stream,
             Err(error) => {
-                tracing::debug!("reopening the {} stream failed: {error}", self.track.label());
+                tracing::debug!(
+                    "reopening the {} stream failed: {error}",
+                    self.track.text().source()
+                );
                 return None;
             }
         };
         if let Err(error) = assembler.restart(stream.format()) {
-            tracing::warn!("the new {} device is not usable: {error}", self.track.label());
+            tracing::warn!("the new {} device is not usable: {error}", self.track.text().source());
             return None;
         }
         self.stats.device_lost = false;
         self.stats.restarts += 1;
-        tracing::info!("the {} stream is back", self.track.label());
+        tracing::info!("the {} stream is back", self.track.text().source());
         Some(stream)
     }
 

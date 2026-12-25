@@ -32,7 +32,7 @@ use crate::control::{
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::scratch::Scratch;
-use crate::tray::{TrayIcon, TrayView};
+use crate::tray::{MenuEntry, TrayIcon, TrayView};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -258,6 +258,7 @@ impl Harness {
             paths: scratch.paths(),
             clock: shared_clock,
             settings: Settings::default(),
+            system: bsp_i18n::language(),
             detected,
             queue: queue.clone(),
             notices: Some(server.notices().clone()),
@@ -333,6 +334,15 @@ impl Harness {
         self.send(&Command::ReloadSettings);
     }
 
+    /// The next view of the tray.
+    fn tray(&self) -> TrayView {
+        loop {
+            if let DesktopCall::Tray(view) = self.desktop.recv().unwrap() {
+                return view;
+            }
+        }
+    }
+
     /// A pipeline start: the remembered games first, then the settings.
     fn started(&self) -> (Vec<DetectedGame>, Box<Settings>) {
         let Call::Command(PipelineCommand::RememberedGames(games)) = self.calls.recv().unwrap()
@@ -364,6 +374,36 @@ impl Harness {
         let in_order = matches!(last, Some(DesktopCall::Gone { pipeline_down: true }));
         assert!(in_order, "the desktop goes after the pipeline shut down: {last:?}");
     }
+}
+
+/// A reload with another language says the tray and the answers in it at once, and back.
+#[test]
+fn a_change_of_the_language_is_said_at_once_in_the_tray_and_the_answers() {
+    let harness = Harness::start("language", 1);
+    let english = harness.tray();
+    assert!(english.tooltip.starts_with("Backspin\nNot recording: "), "{}", english.tooltip);
+    harness.reload(r#"{"general":{"language":"de"}}"#);
+    let german = harness.tray();
+    assert!(german.tooltip.ends_with("\nCounter-Strike 2 · Replay-Puffer an"), "{german:?}");
+    let label = |view: &TrayView| match view.menu.last() {
+        Some(MenuEntry::Item(item)) => item.label.clone(),
+        other => panic!("no last line: {other:?}"),
+    };
+    assert_eq!(label(&german), "Beenden");
+    let _started = harness.started();
+    harness.send(&Command::AddGame { path: PathBuf::from(r"C:\no\game.txt") });
+    let Notice::CommandFailed { reason, .. } =
+        harness.notice(|n| matches!(n, Notice::CommandFailed { .. }))
+    else {
+        unreachable!("the notice asked for")
+    };
+    assert!(reason.contains("ist keine Programmdatei"), "{reason}");
+    harness.reload(r#"{"general":{"language":"en"}}"#);
+    let back = harness.tray();
+    assert!(back.tooltip.ends_with("\nCounter-Strike 2 · Replay buffer on"), "{back:?}");
+    assert_eq!(label(&back), "Quit");
+    let Call::Apply(_) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    harness.stop(|harness| harness.send(&Command::Shutdown));
 }
 
 #[test]
@@ -511,7 +551,7 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
     let taken =
         harness.notice(|n| matches!(n, Notice::Status { health, .. } if !health.is_empty()));
     let Notice::Status { health, .. } = taken else { unreachable!() };
-    assert_eq!(health, [HealthIssue::HotkeyTaken { action: "Bookmark".to_owned() }]);
+    assert_eq!(health, [HealthIssue::HotkeyTaken { action: HotkeyAction::Bookmark }]);
 
     // A second later the status goes out on its own while a game runs.
     harness.clock.advance(TimeSpan::from_secs(1));

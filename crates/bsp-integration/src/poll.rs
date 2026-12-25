@@ -18,6 +18,7 @@ use std::any::Any;
 use std::fmt;
 use std::vec::Drain;
 
+use bsp_i18n::t;
 use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
 use bsp_model::time::Timestamp;
@@ -44,7 +45,7 @@ pub enum RoundError {
 impl fmt::Display for RoundError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotAnswering => f.write_str("the API does not answer"),
+            Self::NotAnswering => f.write_str(t!("poll.silent")),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -52,7 +53,7 @@ impl fmt::Display for RoundError {
 
 impl From<serde_json::Error> for RoundError {
     fn from(error: serde_json::Error) -> Self {
-        Self::Failed(format!("the API's JSON did not read: {error}"))
+        Self::Failed(t!("poll.unread", error = error.to_string()))
     }
 }
 

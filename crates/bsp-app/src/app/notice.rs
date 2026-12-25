@@ -207,7 +207,7 @@ fn health_alert(issue: &HealthIssue, pushed: &[String]) -> Option<Alert> {
             Tone::Error,
         ),
         HealthIssue::AudioDeviceLost { track } => (
-            format!("The audio device of the {track} track is gone. Choose another one."),
+            format!("The audio device of the {} track is gone. Choose another one.", track.label()),
             Section::Audio,
             Tone::Warning,
         ),
@@ -229,7 +229,7 @@ fn health_alert(issue: &HealthIssue, pushed: &[String]) -> Option<Alert> {
             (ui_settings::logic::fields::issue_sentence(issue), Section::Games, Tone::Warning)
         }
         HealthIssue::HotkeyTaken { action } => (
-            format!("Another program holds the hotkey for {action}. Choose another key."),
+            format!("Another program holds the hotkey for {}. Choose another key.", action.label()),
             Section::Hotkeys,
             Tone::Warning,
         ),
@@ -361,7 +361,9 @@ pub fn id() -> Id {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use bsp_model::clip::AudioTrackKind;
     use bsp_model::game::{GameId, GameIntegration, GameSource, SourceState, SourceStatus};
+    use bsp_model::settings::HotkeyAction;
     use bsp_model::stats::{HealthIssue, RecorderState};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::ByteSize;
@@ -412,11 +414,11 @@ mod tests {
             (HealthIssue::GameElevated, Section::Games),
             (HealthIssue::ExclusiveFullscreen, Section::Recording),
             (HealthIssue::EncoderFailed { detail: "0x887A0005".to_owned() }, Section::General),
-            (HealthIssue::AudioDeviceLost { track: "Microphone".to_owned() }, Section::Audio),
+            (HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone }, Section::Audio),
             (HealthIssue::DiskLow { free: ByteSize::from_gib(2) }, Section::Storage),
             (HealthIssue::GsiPortInUse { port: 3001 }, Section::Games),
             (HealthIssue::IntegrationSilent { game: GameId::new("cs2") }, Section::Games),
-            (HealthIssue::HotkeyTaken { action: "Save clip".to_owned() }, Section::Hotkeys),
+            (HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }, Section::Hotkeys),
             (
                 HealthIssue::ClipsFolderUnavailable {
                     folder: PathBuf::from(r"E:\Clips"),

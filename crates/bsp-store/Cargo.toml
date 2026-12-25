@@ -18,6 +18,7 @@ test-support = ["bsp-model/test-support"]
 [dependencies]
 # The add-on manifest the discovery reads (src/addons.rs).
 bsp-addon.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true

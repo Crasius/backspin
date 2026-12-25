@@ -1,0 +1,74 @@
+{
+  "tray": {
+    "open": "Backspin öffnen",
+    "save": "Clip speichern",
+    "buffer": "Replay-Puffer",
+    "recording": "Aufnahme",
+    "quit": "Beenden",
+    "record_game": "{game} aufnehmen",
+    "leave_game": "{game} nicht aufnehmen",
+    "not_recording": "Keine Aufnahme: {reason}",
+    "also_running": "Läuft auch: {games}"
+  },
+  "state": {
+    "waiting": "Wartet auf ein Spiel",
+    "buffer_off": "{game} · Replay-Puffer aus",
+    "buffer_on": "{game} · Replay-Puffer an",
+    "recording": "{game} · Aufnahme läuft"
+  },
+  "issue": {
+    "stuck": "Seit {span} kein neues Bild",
+    "black": "Das aufgenommene Bild ist schwarz",
+    "elevated": "Das Spiel läuft als Administrator",
+    "exclusive": "Exklusiver Vollbildmodus lässt sich nicht aufnehmen",
+    "encoder": "Encoder ausgefallen: {detail}",
+    "audio_device": "Audiogerät weg: {track}",
+    "whole_system": "Die Tonspur „Spiel“ enthält den ganzen Ton deines PCs",
+    "disk": "Laufwerk fast voll ({free} frei)",
+    "port": "Port {port} der Spiel-Integration ist belegt",
+    "silent": "{game} sendet keine Ereignisse; starte es neu",
+    "hotkey": "Ein anderes Programm nutzt das Tastenkürzel für „{action}“",
+    "codec": "Diese Grafikkarte hat keinen {wanted}-Encoder; Aufnahme in {used}",
+    "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; Aufnahme gleichmäßig",
+    "chroma": {
+      "codec": "Aufnahme in 4:2:0 statt 4:4:4: {codec} hat kein 4:4:4, das diese Grafikkarte auch abspielt",
+      "playback": "Aufnahme in 4:2:0 statt 4:4:4: öffne Backspin einmal, um die Wiedergabe zu prüfen",
+      "conversion": "Aufnahme in 4:2:0 statt 4:4:4: diese Grafikkarte kann nicht umwandeln"
+    },
+    "clips_folder": "Clip-Ordner nicht erreichbar; Clips landen in {folder}"
+  },
+  "app": {
+    "title": "Backspin wurde nicht geöffnet",
+    "missing": "{app} liegt nicht neben dem Recorder. Installiere Backspin noch einmal, dann ist die App wieder da.",
+    "denied": "Windows hat dem Recorder den Start von {app} verweigert. Starte die Datei aus ihrem Ordner.",
+    "failed": "{app} ist nicht gestartet: {error}"
+  },
+  "settings": {
+    "unreadable": "settings.json ließ sich nicht lesen ({error}); nichts wurde geändert",
+    "damaged": "settings.json war beschädigt ({error}); es gelten die Standardwerte.",
+    "damaged_moved": "settings.json war beschädigt ({error}); es gelten die Standardwerte. Die alte Datei liegt jetzt unter {path}."
+  },
+  "game": {
+    "unknown": "{game} ist kein erkanntes Spiel",
+    "no_program": "{path} ist keine Programmdatei. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
+    "missing": "{path} wurde nicht gefunden. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
+    "own": "{name} ist Backspin selbst. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
+    "unnamed": "Spiel",
+    "not_written": "games.json wurde nicht geschrieben ({error}); die Änderung gilt, bis der Recorder beendet wird"
+  },
+  "programs": {
+    "not_started": "die Suche konnte nicht starten ({error})"
+  },
+  "paused": {
+    "asleep": "Die Aufnahme pausiert, solange der Computer schläft",
+    "locked": "Die Aufnahme pausiert, solange Windows gesperrt ist",
+    "off_screen": "Die Aufnahme pausiert, solange die Sitzung auf keinem Bildschirm ist"
+  },
+  "pipeline": {
+    "unknown": "unbekannter Grund",
+    "not_started": "Die Aufnahme-Pipeline ist nicht gestartet: {reason}"
+  },
+  "keyboard": {
+    "unnamed": "Tastatur {id}"
+  }
+}

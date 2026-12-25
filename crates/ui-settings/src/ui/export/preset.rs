@@ -30,7 +30,7 @@ const SOUNDS: [&str; 2] = ["One mixed track", "Separate tracks"];
 /// The card of the preset at `at`.
 pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, at: usize, now: f64) {
     let preset = page.draft.export.presets[at].clone();
-    title(ui, &preset.name);
+    title(ui, preset.label());
     let edited = card::card(ui, None, |ui, card| {
         let mut edited = None;
         name_row(ui, page, card, &preset, now);
@@ -76,7 +76,7 @@ fn name_row(
 ) {
     let mut text = match &page.view.export.name {
         Some((id, text)) if *id == preset.id => text.clone(),
-        _ => preset.name.clone(),
+        _ => preset.label().to_owned(),
     };
     let focus = std::mem::take(&mut page.view.export.focus_name);
     let response = card.row(ui, Words::new("Name", None), tokens::SETTINGS_ROW, |ui, label| {

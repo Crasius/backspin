@@ -133,6 +133,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
     if let Some(note) = &parts.ui_state.note {
         warn!("ui-state.json: {note:?}");
     }
+    bsp_games::name_words();
     let options = eframe::NativeOptions { viewport: app::viewport(title), ..Default::default() };
     let run =
         eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::App::start(cc, parts)))));

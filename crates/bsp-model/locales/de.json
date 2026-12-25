@@ -63,5 +63,219 @@
       "many": "Lesezeichen",
       "title": "Lesezeichen"
     }
+  },
+  "clip": {
+    "manual": "Clip",
+    "auto": "Auto-Clip",
+    "recording": "Aufnahme",
+    "export": "Schnitt"
+  },
+  "track": {
+    "game": "Spiel",
+    "system": "Andere Apps",
+    "microphone": "Mikrofon"
+  },
+  "place": {
+    "here": "Auf diesem PC",
+    "also": "Auf diesem PC und auf {label}",
+    "only": "Nur auf {label}",
+    "unnamed": "Cloud-Speicher"
+  },
+  "facet": {
+    "mode": {
+      "one": "Modus",
+      "many": "Modi"
+    },
+    "map": {
+      "one": "Karte",
+      "many": "Karten"
+    },
+    "scenario": {
+      "one": "Szenario",
+      "many": "Szenarien"
+    }
+  },
+  "overlay": {
+    "mouse": {
+      "left": "Linke Maustaste",
+      "right": "Rechte Maustaste",
+      "middle": "Mittlere Maustaste",
+      "x1": "Maustaste 4",
+      "x2": "Maustaste 5",
+      "up": "Mausrad hoch",
+      "down": "Mausrad runter"
+    },
+    "keys": {
+      "minimal": "Minimal",
+      "movement": "Bewegung",
+      "shooter": "Shooter",
+      "racing": "Rennspiel",
+      "left_hand": "Linke Hand"
+    },
+    "trail": {
+      "wrap": "Umlaufend",
+      "pan": "Mitlaufend",
+      "spring": "Feder"
+    },
+    "speed": {
+      "off": "Aus",
+      "width": "Breite",
+      "colour": "Farbe"
+    },
+    "behind": {
+      "none": "Keiner",
+      "plate": "Platte",
+      "grid": "Raster",
+      "solid": "Einfarbig",
+      "blurred": "Unscharf"
+    },
+    "pad": {
+      "plate": "Platte",
+      "ink": "Tinte",
+      "heat": "Hitze"
+    },
+    "depth": {
+      "fill": "Füllung",
+      "edge": "Rand",
+      "bar": "Balken",
+      "rail": "Leiste"
+    }
+  },
+  "collection": {
+    "unknown": "Diese Sammlung gibt es nicht mehr.",
+    "empty": "Eine Sammlung braucht einen Namen.",
+    "long": "Der Name einer Sammlung hat höchstens {most} Zeichen.",
+    "taken": "„{name}“ gibt es hier schon.",
+    "cycle": "Eine Sammlung kann nicht in sich selbst oder in eine ihrer Untersammlungen.",
+    "nameless": "Sammlung"
+  },
+  "level": {
+    "silent": "Sprich, um den Pegel zu sehen.",
+    "quiet": "Zu leise",
+    "good": "Guter Pegel",
+    "loud": "Zu laut"
+  },
+  "command": {
+    "save_clip": "Clip speichern",
+    "replay_buffer": "Replay-Puffer an/aus",
+    "recording": "Aufnahme starten/stoppen",
+    "bookmark": "Lesezeichen",
+    "save_short_clip": "Kurzen Clip speichern",
+    "detected_game": "Erkanntes Spiel aufnehmen",
+    "microphone": "Mikrofon testen"
+  },
+  "keyboard": {
+    "none": "Keine Tastatur mit analogen Tasten gefunden",
+    "ready": "{name} gefunden",
+    "live": "{name}: Tastentiefe wird aufgenommen",
+    "silent_without_synapse": "{name} gefunden. Sie sendet ihre Tastentiefe nur, solange Razer Synapse läuft",
+    "silent": "{name} gefunden, aber sie hat in der letzten Sitzung keine Tastentiefe gesendet",
+    "held": "{name} gefunden, aber ein anderes Programm belegt sie",
+    "asked_only": "{name} gefunden. Sie meldet die Tastentiefe nur auf ständige Nachfrage, und Backspin sendet nie etwas an eine Tastatur",
+    "not_read": "{name} gefunden. Backspin liest nur eine Tastatur mit analogen Tasten"
+  },
+  "found": {
+    "steam": "Steam-Bibliothek",
+    "epic": "Epic-Bibliothek",
+    "gog": "GOG-Bibliothek",
+    "xbox": "Xbox-Bibliothek",
+    "riot": "Riot-Games-Bibliothek",
+    "ubisoft": "Ubisoft-Bibliothek",
+    "ea": "EA-Bibliothek",
+    "detected": "Erkannt",
+    "added": "Von dir hinzugefügt"
+  },
+  "source": {
+    "integration": "{game}-Integration",
+    "report": "{game}-Matchdaten",
+    "detection": "{game}-Erkennung"
+  },
+  "key": {
+    "ctrl": "Strg",
+    "alt": "Alt",
+    "shift": "Umschalt",
+    "win": "Win",
+    "mouse": {
+      "middle": "Mittlere Maustaste",
+      "x1": "Maus 4",
+      "x2": "Maus 5"
+    },
+    "backspace": "Rücktaste",
+    "tab": "Tab",
+    "enter": "Eingabe",
+    "pause": "Pause",
+    "caps_lock": "Feststelltaste",
+    "esc": "Esc",
+    "space": "Leertaste",
+    "page_up": "Bild auf",
+    "page_down": "Bild ab",
+    "end": "Ende",
+    "home": "Pos1",
+    "left": "Links",
+    "up": "Oben",
+    "right": "Rechts",
+    "down": "Unten",
+    "print_screen": "Druck",
+    "insert": "Einfg",
+    "delete": "Entf",
+    "num_lock": "Num",
+    "scroll_lock": "Rollen",
+    "other": "Taste {code}"
+  },
+  "change": {
+    "next_use": "Gilt ab der nächsten Nutzung",
+    "live": "Gilt sofort",
+    "restart": "Startet den Replay-Puffer neu"
+  },
+  "export": {
+    "fits": "Wie es passt",
+    "source": "Original",
+    "sound": {
+      "mixed": "Eine gemischte Spur",
+      "separate": "Einzelne Spuren"
+    },
+    "preset": {
+      "new": "Neue Vorlage",
+      "copy": "{name} Kopie",
+      "compact": "Kompakt"
+    },
+    "too_long": "Zu lang für {limit}. Schneide den Clip kürzer oder nimm eine größere Vorlage.",
+    "fallback": "Export"
+  },
+  "recode": {
+    "quality": "Qualität {score}",
+    "recording": "Wie die Aufnahme",
+    "high": "Hoch",
+    "balanced": "Ausgewogen",
+    "small": "Klein"
+  },
+  "library": {
+    "preview": {
+      "off": "Aus",
+      "moments": "Momente",
+      "whole": "Ganzer Clip"
+    },
+    "sort": {
+      "newest": "Neueste zuerst",
+      "oldest": "Älteste zuerst"
+    },
+    "tiles": {
+      "smallest": "Sehr klein",
+      "small": "Klein",
+      "medium": "Mittel",
+      "large": "Groß",
+      "largest": "Sehr groß"
+    }
+  },
+  "rate": {
+    "balanced": "Ausgewogen",
+    "near_lossless": "Fast verlustfrei"
+  },
+  "region": {
+    "low": "Niedrig",
+    "medium": "Mittel",
+    "high": "Hoch",
+    "off": "Aus",
+    "count": "{count, plural, one {# Bereich} other {# Bereiche}}"
   }
 }

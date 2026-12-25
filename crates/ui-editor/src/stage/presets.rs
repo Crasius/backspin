@@ -102,7 +102,7 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
         .zip(&choices)
         .zip(1_u8..)
         .map(|((preset, choice), digit)| {
-            let entry = Entry::item(&preset.name).columns(&choice.picture, &choice.size);
+            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
             match &choice.why {
                 Some(why) => entry.digit(digit).disabled_because(why),
                 None => entry.digit(digit),

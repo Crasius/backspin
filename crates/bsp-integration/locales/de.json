@@ -31,5 +31,17 @@
     "vietnamese": "Vietnamesisch",
     "simplified_chinese": "Vereinfachtes Chinesisch",
     "traditional_chinese": "Traditionelles Chinesisch"
+  },
+  "poll": {
+    "silent": "die API antwortet nicht",
+    "unread": "das JSON der API ließ sich nicht lesen: {error}"
+  },
+  "report": {
+    "not_described": "Das beendete Match war nicht beschrieben"
+  },
+  "stats": {
+    "incomplete": "die Statistikdatei ist nicht vollständig",
+    "unfinished": "die Statistikdatei enthält einen Durchlauf, der nicht beendet wurde",
+    "malformed": "die Statistikdatei ließ sich nicht lesen: {reason}"
   }
 }

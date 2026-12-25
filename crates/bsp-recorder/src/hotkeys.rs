@@ -201,7 +201,7 @@ pub fn taken_issues(taken: &[HotkeyAction]) -> Vec<HealthIssue> {
     HotkeyAction::ALL
         .iter()
         .filter(|action| taken.contains(action))
-        .map(|action| HealthIssue::HotkeyTaken { action: action.label().to_owned() })
+        .map(|action| HealthIssue::HotkeyTaken { action: *action })
         .collect()
 }
 

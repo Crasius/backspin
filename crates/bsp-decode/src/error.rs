@@ -1,6 +1,7 @@
 //! Why a clip does not decode: every case once, with the sentence the user reads in the player
 //! and on the card. Nothing falls back, retries or spins.
 
+use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
 
 use crate::gpu::Backend;
@@ -57,13 +58,11 @@ impl DecodeError {
     /// The sentence the user reads: what is wrong and what helps, without codes.
     pub fn sentence(&self) -> &'static str {
         match *self {
-            Self::NoAdapter => "Backspin found no graphics card to decode the video on.",
-            Self::NoBackend { .. } => {
-                "This computer's graphics card has no video decoder Backspin can use."
-            }
-            Self::Runtime(_) => "Update the graphics driver to play clips.",
+            Self::NoAdapter => t!("decode.no_adapter"),
+            Self::NoBackend { .. } => t!("decode.no_backend"),
+            Self::Runtime(_) => t!("decode.runtime"),
             Self::Refused { codec, why, .. } => refusal_sentence(codec, why),
-            Self::Failed { .. } => "The graphics card's decoder failed.",
+            Self::Failed { .. } => t!("decode.failed"),
         }
     }
 
@@ -74,24 +73,20 @@ impl DecodeError {
     }
 }
 
-/// The sentence of a refusal; each one is a fixed text, so the player's and the card's reasons
-/// stay `&'static str`.
-const fn refusal_sentence(codec: VideoCodec, why: Refusal) -> &'static str {
+/// The sentence of a refusal; each one is a text of its own, so the player's and the card's
+/// reasons stay `&'static str`.
+fn refusal_sentence(codec: VideoCodec, why: Refusal) -> &'static str {
     match (why, codec) {
-        (Refusal::Size, _) => "This graphics card cannot decode a picture this large.",
-        (Refusal::Codec, VideoCodec::Av1) => "This graphics card cannot decode AV1.",
-        (Refusal::Codec, VideoCodec::Hevc) => "This graphics card cannot decode HEVC.",
-        (Refusal::Codec, VideoCodec::H264) => "This graphics card cannot decode H.264.",
-        (Refusal::FullChroma, VideoCodec::Av1) => "This graphics card cannot decode AV1 in 4:4:4.",
-        (Refusal::FullChroma, VideoCodec::Hevc) => {
-            "This graphics card cannot decode HEVC in 4:4:4."
-        }
-        (Refusal::FullChroma, VideoCodec::H264) => {
-            "This graphics card cannot decode H.264 in 4:4:4."
-        }
-        (Refusal::BitDepth, VideoCodec::Av1) => "This graphics card cannot decode 10-bit AV1.",
-        (Refusal::BitDepth, VideoCodec::Hevc) => "This graphics card cannot decode 10-bit HEVC.",
-        (Refusal::BitDepth, VideoCodec::H264) => "This graphics card cannot decode 10-bit H.264.",
+        (Refusal::Size, _) => t!("refused.size"),
+        (Refusal::Codec, VideoCodec::Av1) => t!("refused.av1.codec"),
+        (Refusal::Codec, VideoCodec::Hevc) => t!("refused.hevc.codec"),
+        (Refusal::Codec, VideoCodec::H264) => t!("refused.h264.codec"),
+        (Refusal::FullChroma, VideoCodec::Av1) => t!("refused.av1.chroma"),
+        (Refusal::FullChroma, VideoCodec::Hevc) => t!("refused.hevc.chroma"),
+        (Refusal::FullChroma, VideoCodec::H264) => t!("refused.h264.chroma"),
+        (Refusal::BitDepth, VideoCodec::Av1) => t!("refused.av1.depth"),
+        (Refusal::BitDepth, VideoCodec::Hevc) => t!("refused.hevc.depth"),
+        (Refusal::BitDepth, VideoCodec::H264) => t!("refused.h264.depth"),
     }
 }
 

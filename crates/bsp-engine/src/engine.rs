@@ -15,6 +15,7 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 
+use bsp_i18n::t;
 use bsp_input::LogReader;
 use bsp_model::control::{
     DeviceInfo, GpuInfo, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
@@ -33,7 +34,7 @@ use crate::control::{
 /// Why the engine did not start.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    #[error("the engine's threads did not start: {0}")]
+    #[error("{}", t!("session.threads", error = .0.to_string()))]
     Thread(#[from] std::io::Error),
 }
 
@@ -151,11 +152,11 @@ impl Pipeline for Engine {
         match self.sender.try_send(ControlMessage::Command(command)) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
-                let reason = "The recorder is busy; try again".to_owned();
+                let reason = t!("session.busy").to_owned();
                 (self.sink)(PipelineEvent::CommandFailed { what, reason });
             }
             Err(TrySendError::Disconnected(_)) => {
-                let reason = "The recording pipeline has stopped".to_owned();
+                let reason = t!("session.stopped").to_owned();
                 (self.sink)(PipelineEvent::CommandFailed { what, reason });
             }
         }

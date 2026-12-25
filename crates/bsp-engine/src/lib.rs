@@ -160,6 +160,8 @@
 //! match's facts stay for the match report (design in `control::log_tail` and
 //! `control::run::facts`).
 
+bsp_i18n::catalog!("en", "de");
+
 mod audio;
 mod clips;
 mod clock;

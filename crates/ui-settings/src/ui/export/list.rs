@@ -128,7 +128,7 @@ fn preset_row(ui: &mut Ui, preset: &ExportPreset, is_chosen: bool) -> egui::Resp
     let id = ui.make_persistent_id(("export preset", preset.id.as_str()));
     let (rect, _) = plain_row(ui, tokens::SETTINGS_ROW, Sense::hover());
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    let name = preset.name.as_str();
+    let name = preset.label();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(is_chosen));
     let fill = if is_chosen {
@@ -221,7 +221,7 @@ fn foot(ui: &mut Ui, page: &mut SettingsPage, offers: Offers, now: f64) {
 /// The line after a Delete, with Undo (module doc).
 fn undo(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     let Some((at, preset)) = page.view.export.deleted.clone() else { return };
-    if panel::message(ui, &logic::deleted_words(&preset.name), Tone::Neutral, Some("Undo")) {
+    if panel::message(ui, &logic::deleted_words(preset.label()), Tone::Neutral, Some("Undo")) {
         page.view.export.deleted = None;
         let back = page.draft.export.undo_delete(at, preset);
         choose(page, back);

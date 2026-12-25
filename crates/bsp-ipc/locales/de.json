@@ -1,0 +1,16 @@
+{
+  "command": {
+    "apply_settings": "Einstellungen anwenden",
+    "status": "Status",
+    "audio_devices": "Audiogeräte auflisten",
+    "gpus": "Grafikkarten auflisten",
+    "stop": "Recorder beenden",
+    "detected_games": "Erkannte Spiele auflisten",
+    "integrations": "Spielintegrationen auflisten",
+    "add_game": "Spiel hinzufügen",
+    "keyboards": "Tastaturen mit analogen Tasten auflisten",
+    "programs": "Laufende Programme auflisten",
+    "record_game": "Spiel aufnehmen",
+    "unknown": "Unbekannter Befehl"
+  }
+}

@@ -39,6 +39,7 @@ use std::sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender, TryRe
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_integration::{LogDef, LogFact, LogQuery, LogRoot};
 use bsp_model::game::GameId;
 
@@ -77,7 +78,7 @@ pub fn log_path(def: &LogDef) -> Result<PathBuf, String> {
         LogRoot::LocalAppData => std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|root| root.is_absolute())
-            .ok_or("the user's AppData\\Local folder is not known")?,
+            .ok_or_else(|| t!("log.no_folder"))?,
     };
     Ok(def.folder.iter().fold(root, |path, folder| path.join(folder)).join(def.file))
 }
@@ -227,7 +228,7 @@ impl<S: FnMut(LogUpdate)> Follow<S> {
                 Err(error) => {
                     counts.failures += 1;
                     reading = false;
-                    let reason = format!("the game's log did not read: {error}");
+                    let reason = t!("log.unread", error = error.to_string());
                     if failure.as_ref() != Some(&reason) {
                         failure = Some(reason.clone());
                         (self.sink)(LogUpdate::Failed(self.game.clone(), reason));

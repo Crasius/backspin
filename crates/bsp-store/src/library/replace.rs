@@ -42,6 +42,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use bsp_i18n::t;
 use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -127,7 +128,7 @@ pub struct VideoChanged;
 
 impl std::fmt::Display for VideoChanged {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the clip's video changed while the replacement was made")
+        f.write_str(t!("clip.changed"))
     }
 }
 

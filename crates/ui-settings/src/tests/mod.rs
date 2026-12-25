@@ -35,7 +35,7 @@ use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
     SourceStatus,
 };
-use bsp_model::settings::Settings;
+use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
@@ -536,7 +536,7 @@ pub(crate) fn feed_long_data(page: &mut SettingsPage) {
         stats: PipelineStats::default(),
         health: vec![
             HealthIssue::GsiPortInUse { port: 52_317 },
-            HealthIssue::HotkeyTaken { action: "save_clip".to_owned() },
+            HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip },
             HealthIssue::DiskLow { free: ByteSize::from_gib(3) },
         ],
         version: "0.1.0".to_owned(),

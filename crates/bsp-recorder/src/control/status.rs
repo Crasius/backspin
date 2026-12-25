@@ -12,6 +12,7 @@
 
 use std::time::Duration;
 
+use bsp_i18n::{Text, t};
 use bsp_input::Capture;
 use bsp_ipc::Notice;
 use bsp_model::control::PipelineStatus;
@@ -52,7 +53,7 @@ pub(super) struct Report {
     /// Why the last pipeline start failed.
     pub(super) failure: Option<String>,
     /// Why the pipeline does not run while the user is away (submodule `presence`).
-    pub(super) paused: Option<&'static str>,
+    pub(super) paused: Option<Text>,
     /// The bindings the window thread could not bind.
     pub(super) taken: Vec<HotkeyAction>,
     shown: Option<TrayView>,
@@ -156,10 +157,10 @@ impl Report {
     /// The reason every recording command answers with while the pipeline does not run.
     pub(super) fn not_running(&self) -> String {
         if let Some(paused) = self.paused {
-            return format!("Recording is paused while {paused}");
+            return paused.get().to_owned();
         }
-        let reason = self.failure.as_deref().unwrap_or("unknown reason");
-        format!("The recording pipeline did not start: {reason}")
+        let reason = self.failure.as_deref().unwrap_or_else(|| t!("pipeline.unknown"));
+        t!("pipeline.not_started", reason)
     }
 
     /// The pipeline's issues plus the recorder's own.

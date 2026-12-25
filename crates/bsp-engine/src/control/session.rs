@@ -26,6 +26,7 @@
 //!   thread cuts them before the step, while the session is still the one they were made in
 //!   (`effects`, Pending auto clips first).
 
+use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::Timestamp;
@@ -76,7 +77,9 @@ pub(crate) struct Session {
 }
 
 /// Why an input was refused.
-pub(crate) const NO_GAME: &str = "No game is running";
+pub(crate) fn no_game() -> &'static str {
+    t!("session.no_game")
+}
 
 impl Session {
     pub(crate) fn game(&self) -> Option<&GameId> {
@@ -135,7 +138,7 @@ impl Session {
             input => match self.game.as_mut() {
                 Some((_, phase)) => Ok(step(phase, input)),
                 None if matches!(input, Input::ToggleBuffer | Input::ToggleRecording { .. }) => {
-                    Err(NO_GAME)
+                    Err(no_game())
                 }
                 None => Ok(Vec::new()),
             },

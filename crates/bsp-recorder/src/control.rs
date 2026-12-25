@@ -64,6 +64,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use bsp_i18n::{Language, t};
 use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
 use bsp_model::addon::AddonSettings;
@@ -94,8 +95,6 @@ pub use status::{STATUS_INTERVAL, next_wait, status_interval};
 
 /// The recorder's version in every status notice; the app restarts a recorder of another one.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-const APPLY_SETTINGS: &str = "Apply settings";
 
 /// What the pipeline gets when it starts.
 pub struct PipelineStart<'a> {
@@ -146,6 +145,8 @@ pub struct ControlSetup {
     pub clock: Arc<dyn Clock>,
     /// The settings loaded at start.
     pub settings: Settings,
+    /// Windows' own language, for settings that follow it (`bsp_i18n::system_language`).
+    pub system: &'static Language,
     /// The detected games loaded from `games.json` at start (submodule `games`).
     pub detected: Vec<DetectedGame>,
     pub queue: ControlQueue,
@@ -199,6 +200,7 @@ pub struct ControlLoop {
     paths: AppPaths,
     clock: Arc<dyn Clock>,
     settings: Settings,
+    system: &'static Language,
     /// The remembered detected games with the user's switches; `games.json` mirrors it.
     detected: Vec<DetectedGame>,
     queue: ControlQueue,
@@ -225,6 +227,7 @@ impl ControlLoop {
             paths: setup.paths,
             clock: setup.clock,
             settings: setup.settings,
+            system: setup.system,
             detected: setup.detected,
             queue: setup.queue,
             notices: setup.notices,
@@ -300,7 +303,7 @@ impl ControlLoop {
                 return self.on_command(client, &command, at);
             }
             ControlMsg::Action { action, at, source } => {
-                info!("{} ({source:?})", action.label());
+                info!("{} ({source:?})", action.text().source());
                 let command = action_command(action, &self.recording_in_force(), at);
                 self.run_command(command, None);
             }
@@ -455,7 +458,7 @@ impl ControlLoop {
     fn on_pipeline_event(&mut self, event: PipelineEvent) {
         match event {
             PipelineEvent::ClipSaved { id, video_path, kind } => {
-                info!("{} saved: {}", kind.label(), video_path.display());
+                info!("{} saved: {}", kind.text().source(), video_path.display());
                 // Exports come from the editor, where the user sees them finish.
                 if self.settings.general.clip_sound && kind != ClipKind::Export {
                     self.desktop.play_clip_sound();
@@ -480,17 +483,18 @@ impl ControlLoop {
         match &loaded.note {
             None => {}
             Some(LoadNote::Unreadable { error, .. }) => {
-                let reason = format!("settings.json could not be read ({error}); nothing changed");
+                let reason = t!("settings.unreadable", error);
                 self.fail(Some(client), what, &reason);
                 return None;
             }
             Some(LoadNote::Corrupt { backup, error }) => {
-                let moved = backup.as_ref().map_or_else(String::new, |path| {
-                    format!(" It was moved to {}.", path.display())
-                });
-                let reason =
-                    format!("settings.json was damaged ({error}); the defaults apply.{moved}");
-                self.fail(None, APPLY_SETTINGS, &reason);
+                let reason = match backup {
+                    None => t!("settings.damaged", error),
+                    Some(path) => {
+                        t!("settings.damaged_moved", error, path = path.display().to_string())
+                    }
+                };
+                self.fail(None, Command::APPLY_SETTINGS.get(), &reason);
             }
             Some(LoadNote::Repaired { backup, sections }) => {
                 warn!(
@@ -504,6 +508,8 @@ impl ControlLoop {
     fn apply(&mut self, settings: Settings) {
         let hotkeys_changed = settings.hotkeys != self.settings.hotkeys;
         self.settings = settings;
+        // Before anything is said: the refresh below then rebuilds the tray in this language.
+        bsp_i18n::set_language(self.settings.general.language.over(self.system));
         self.check_input_log();
         if hotkeys_changed {
             self.desktop.bind_hotkeys(&self.settings.hotkeys);

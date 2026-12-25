@@ -315,7 +315,7 @@ fn cancel_keeps_the_folder_and_a_folder_inside_onedrive_is_refused() {
     let scratch = Scratch::new("pages-picker-onedrive");
     let inside = PathBuf::from(r"C:\Users\me\OneDrive - Contoso\Videos\Clips");
     let harness = pick(PickedFolder::Chosen(inside), &scratch);
-    assert!(shows(&harness, InsideOneDrive::MESSAGE), "the refusal shows under the row");
+    assert!(shows(&harness, InsideOneDrive::MESSAGE.get()), "the refusal shows under the row");
     assert_eq!(harness.state().page().settings().storage.clips_folder, None);
 }
 

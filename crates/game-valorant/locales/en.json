@@ -107,5 +107,15 @@
       "label": "Other modes",
       "in_a_match": "this mode"
     }
+  },
+  "riot": {
+    "not_running": "The Riot Client is not running",
+    "client_unread": "The Riot Client's answer did not read",
+    "lockfile_unread": "The Riot Client's lockfile did not read",
+    "refused": "Riot did not hand out the match data",
+    "region": "Riot's match data comes from a region Backspin does not know",
+    "not_described": "The finished match was not described",
+    "unread": "Riot's match data did not read",
+    "not_you": "Riot's match data does not name you"
   }
 }

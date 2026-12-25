@@ -23,6 +23,8 @@ bsp-policy.workspace = true
 # Every game the engine records and integrates.
 bsp-games.workspace = true
 bsp-gpu.workspace = true
+# The words of its reasons and notices in the language in use.
+bsp-i18n.workspace = true
 # The input log's reader and the companion file of a clip's input track.
 bsp-input.workspace = true
 bsp-integration.workspace = true

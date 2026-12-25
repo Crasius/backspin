@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use bsp_model::clip::VideoCodec;
+use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::control::{
     DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
 };
@@ -317,14 +317,14 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
             ))
         }
         HealthIssue::HotkeyTaken { action } => {
-            let action = hotkeys::named(action)?;
+            let action = *action;
             let key = settings.hotkeys.binding(action).map(Hotkey::label)?;
             let text = format!("Another program already holds {key}, so it does nothing here.");
             let message =
                 FieldMessage::error(text).with("Choose another key", Fix::ChooseKey(action));
             Some((Field::Hotkey(action), message))
         }
-        HealthIssue::AudioDeviceLost { track } if is_microphone(track) => {
+        HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone } => {
             let message = FieldMessage::error("The microphone stopped working (unplugged?).")
                 .with("Use the default microphone", Fix::DefaultMicrophone);
             Some((Field::MicrophoneDevice, message))
@@ -404,10 +404,6 @@ fn silent_words(id: &GameId) -> String {
         "{game} sends no game events, so it makes no auto clips. It reads the integration only \
          when it starts: restart {game}.{launch}"
     )
-}
-
-fn is_microphone(track: &str) -> bool {
-    track.to_ascii_lowercase().contains("mic")
 }
 
 /// What the GPU's encoder offers, as far as the app knows it: the chosen GPU's, else that of the
@@ -559,7 +555,9 @@ pub fn issue_sentence(issue: &HealthIssue) -> String {
                 .to_owned()
         }
         HealthIssue::EncoderFailed { detail } => format!("The encoder failed: {detail}"),
-        HealthIssue::AudioDeviceLost { track } => format!("The {track} track lost its device."),
+        HealthIssue::AudioDeviceLost { track } => {
+            format!("The {} track lost its device.", track.label())
+        }
         HealthIssue::GameAudioWholeSystem => "This Windows can't record the game on its own, so the Game track has all of your PC's sound.".to_owned(),
         HealthIssue::DiskLow { free } => format!("Only {free} is free on the clips drive."),
         HealthIssue::GsiPortInUse { port } => {
@@ -570,7 +568,7 @@ pub fn issue_sentence(issue: &HealthIssue) -> String {
         HealthIssue::SharpRegionsOff { codec } => regions_off_words(*codec),
         HealthIssue::FullChromaOff { why } => full_chroma_off_words(*why),
         HealthIssue::HotkeyTaken { action } => {
-            format!("Another program holds the hotkey of {action}.")
+            format!("Another program holds the hotkey of {}.", action.label())
         }
         HealthIssue::ClipsFolderUnavailable { folder, fallback } => format!(
             "The clips folder {} cannot be written, so new clips go to {}.",
@@ -627,13 +625,11 @@ mod tests {
     #[test]
     fn a_hotkey_another_program_holds_goes_on_its_action() {
         let settings = Settings::default();
-        let issue = HealthIssue::HotkeyTaken { action: "save_clip".to_owned() };
+        let issue = HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip };
         let (field, message) = health_message(&issue, &settings).unwrap();
         assert_eq!(field, Field::Hotkey(HotkeyAction::SaveClip));
         assert!(message.text.contains("F8"), "{}", message.text);
         assert_eq!(message.remedy.unwrap().fix, Fix::ChooseKey(HotkeyAction::SaveClip));
-        let unknown = HealthIssue::HotkeyTaken { action: "Push to talk".to_owned() };
-        assert!(health_message(&unknown, &settings).is_none());
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! 2. Logging ([`logging::init`] with [`RECORDER_LOG`]); without a log folder the recorder runs
 //!    on without a log.
 //! 3. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
-//!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged).
+//!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged). The
+//!    language of the settings is in use from here on, before the first word is said.
 //! 4. Process tuning ([`process::tune`]): below-normal priority, the CPU sets of the CCD without
 //!    V-Cache (PL-07).
 //! 5. The IPC server on [`default_pipe_name`]; without it the hotkeys and the tray still work.
@@ -44,6 +45,7 @@ use std::path::Path;
 use std::process::{Child, ExitCode};
 use std::sync::Arc;
 
+use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name};
 use bsp_model::addon::AddonSettings;
@@ -76,6 +78,8 @@ pub struct Launch {
     pub clock: Arc<dyn Clock>,
     /// Started by Windows at sign-in.
     pub autostart: bool,
+    /// Windows' own language, taken once: what the settings' "system" means.
+    pub system: &'static Language,
 }
 
 impl Launch {
@@ -85,6 +89,7 @@ impl Launch {
             paths: AppPaths::for_user()?,
             clock: Arc::new(QpcClock),
             autostart: std::env::args_os().skip(1).any(|arg| arg == AUTOSTART_ARG),
+            system: bsp_i18n::system_language(),
         })
     }
 }
@@ -103,7 +108,7 @@ pub fn run(
         Ok(None) => return ExitCode::SUCCESS,
         Err(_unchecked) => return ExitCode::FAILURE,
     };
-    let Launch { paths, clock, autostart } = launch;
+    let Launch { paths, clock, autostart, system } = launch;
     // Without a log there is nowhere to report why; the recorder runs on (module doc).
     let log = logging::init(&paths, RECORDER_LOG, Arc::clone(&clock)).ok();
     info!("Backspin Recorder {VERSION} starting{}", if autostart { " at sign-in" } else { "" });
@@ -111,6 +116,8 @@ pub fn run(
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
     }
+    bsp_i18n::set_language(loaded.settings.general.language.over(system));
+    bsp_games::name_words();
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
@@ -151,6 +158,7 @@ pub fn run(
         paths,
         clock,
         settings: loaded.settings,
+        system,
         detected: detected.games,
         queue,
         notices: server.as_ref().map(|server| server.notices().clone()),

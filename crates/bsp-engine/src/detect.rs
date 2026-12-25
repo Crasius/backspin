@@ -63,6 +63,7 @@ use std::sync::{Arc, OnceLock};
 use bsp_detect::Detector;
 use bsp_detect::profile::{Profile, ProfileError};
 use bsp_gpu::{CaptureTexture, GpuDevice, GpuError, RegionStats, ToneState};
+use bsp_i18n::t;
 use bsp_integration::Game;
 use bsp_model::detect::ClassMasks;
 use bsp_model::event::Event;
@@ -451,7 +452,7 @@ impl<P: RegionPass> LiveDetector<P> {
         self.stopped = true;
         let game = self.profile.game().as_str();
         tracing::warn!("the detector of {game} stopped for this session: {error}");
-        self.report.stop(format!("the detector stopped until the game starts again: {error}"));
+        self.report.stop(t!("detector.stopped", error = error.to_string()));
     }
 }
 

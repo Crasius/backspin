@@ -22,6 +22,7 @@
 //!   Shooter, MOBA, MMO, Racing, Left hand, the default). A preset is apart from the look: a
 //!   look's preset never changes which caps show.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A key by its position: the scan code's low seven bits and the E0 prefix as bit 15, the form
@@ -237,15 +238,15 @@ impl MouseCap {
     }
 
     /// The name in a list or a tooltip.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Left => "Left mouse button",
-            Self::Right => "Right mouse button",
-            Self::Middle => "Middle mouse button",
-            Self::X1 => "Mouse button 4",
-            Self::X2 => "Mouse button 5",
-            Self::WheelUp => "Wheel up",
-            Self::WheelDown => "Wheel down",
+            Self::Left => t!("overlay.mouse.left"),
+            Self::Right => t!("overlay.mouse.right"),
+            Self::Middle => t!("overlay.mouse.middle"),
+            Self::X1 => t!("overlay.mouse.x1"),
+            Self::X2 => t!("overlay.mouse.x2"),
+            Self::WheelUp => t!("overlay.mouse.up"),
+            Self::WheelDown => t!("overlay.mouse.down"),
         }
     }
 }
@@ -468,15 +469,15 @@ impl CapPreset {
         Self::LeftHand,
     ];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Minimal => "Minimal",
-            Self::Movement => "Movement",
-            Self::Shooter => "Shooter",
+            Self::Minimal => t!("overlay.keys.minimal"),
+            Self::Movement => t!("overlay.keys.movement"),
+            Self::Shooter => t!("overlay.keys.shooter"),
             Self::Moba => "MOBA",
             Self::Mmo => "MMO",
-            Self::Racing => "Racing",
-            Self::LeftHand => "Left hand",
+            Self::Racing => t!("overlay.keys.racing"),
+            Self::LeftHand => t!("overlay.keys.left_hand"),
         }
     }
 

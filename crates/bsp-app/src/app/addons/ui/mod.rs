@@ -285,6 +285,7 @@ fn offer_of(addon: String, action: Action) -> Offer {
                     label: choice.label,
                     destructive: choice.destructive,
                     suggested: choice.suggested,
+                    detail: choice.detail,
                 })
                 .collect();
             (action.disabled, Some(Confirm { title, text, answers }))
@@ -347,6 +348,7 @@ mod tests {
                 label: "Delete".to_owned(),
                 destructive: true,
                 suggested: false,
+                detail: None,
             }],
         });
         let asks = offer_of("cloud-s3".to_owned(), asks);

@@ -88,6 +88,7 @@ fn every_from_addon() -> Vec<FromAddon> {
                 label: "A".to_owned(),
                 destructive: true,
                 suggested: true,
+                detail: Some("1080p60".to_owned()),
             }],
         },
     };

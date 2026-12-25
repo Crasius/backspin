@@ -37,7 +37,9 @@ use bsp_addon_kit::copies::own::{FilmStrip, Finished, Hands, Own};
 use bsp_addon_kit::export::Exporter;
 use bsp_cloud::wait::Wait as _;
 use bsp_cloud::{CloudCopy, TargetId};
+use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
+use bsp_model::settings::{ClipFacts, Recode, RecordingSettings, Template, clip_facts};
 use bsp_store::library::ClipEntry;
 use serde::{Deserialize, Serialize};
 
@@ -59,33 +61,76 @@ const NOT_SIGNED_IN: &str = "Sign in to Backspin Cloud in the settings to share 
 /// Why the copy of a clip stays in the cloud (`Own::keeps`).
 const WATCHED: &str = "people with its link still watch it there";
 
-/// What a link plays.
+/// What a link plays: the clip as recorded, or a smaller copy by one of the Re-encode menu's own
+/// templates ([`Template`]). A copy is H.264 whatever the user records in, the one codec every
+/// browser plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
-    /// The picture as it was recorded.
+    /// The picture as it was recorded (`raw` in a settings file of 0.7.3).
     #[default]
-    Raw,
-    /// A copy every browser plays.
-    Everywhere,
+    #[serde(alias = "raw")]
+    Original,
+    High,
+    Balanced,
+    /// The copy a settings file of 0.7.3 calls `everywhere`.
+    #[serde(alias = "everywhere")]
+    Small,
 }
 
 impl Quality {
-    pub(crate) const ALL: [Self; 2] = [Self::Raw, Self::Everywhere];
+    pub(crate) const ALL: [Self; 4] = [Self::Original, Self::High, Self::Balanced, Self::Small];
 
     pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Raw => "Raw",
-            Self::Everywhere => "Plays everywhere",
+        match self.template() {
+            None => "Original quality",
+            Some(template) => template.name(),
         }
     }
 
     const fn id(self) -> &'static str {
         match self {
-            Self::Raw => "raw",
-            Self::Everywhere => "everywhere",
+            Self::Original => "original",
+            Self::High => "high",
+            Self::Balanced => "balanced",
+            Self::Small => "small",
         }
     }
+
+    /// The template of a copy; `None` for the clip as recorded.
+    const fn template(self) -> Option<Template> {
+        match self {
+            Self::Original => None,
+            Self::High => Some(Template::High),
+            Self::Balanced => Some(Template::Balanced),
+            Self::Small => Some(Template::Small),
+        }
+    }
+
+    /// What a copy makes of a clip; `None` for the clip as recorded.
+    fn recode(self) -> Option<Recode> {
+        let browsers =
+            RecordingSettings { codec: VideoCodec::H264, ..RecordingSettings::default() };
+        self.template().map(|template| template.recode(&browsers))
+    }
+
+    /// What a link of this quality to the clip of `entry` plays: "1080p60 · 12 MB".
+    fn detail(self, entry: &ClipEntry) -> String {
+        let facts = facts_of(entry);
+        let (size, frame_rate, bytes) = match self.recode() {
+            None => (facts.size, facts.frame_rate, entry.size),
+            Some(recode) => {
+                let made = recode.plan(&facts);
+                (made.size, made.frame_rate, made.bytes)
+            }
+        };
+        format!("{}p{} · {bytes}", size.height, frame_rate.rounded())
+    }
+}
+
+/// The clip of `entry` as a copy is planned from it, with the one sound track a link has.
+fn facts_of(entry: &ClipEntry) -> ClipFacts {
+    clip_facts(&entry.sidecar, entry.sidecar.duration, 1)
 }
 
 /// The links to the user's clips (module doc).
@@ -387,7 +432,7 @@ fn copy_entry(link: &Link, entry: &ClipEntry, copies_text: bool) -> Action {
     Action { disabled, ..entry_of(COPY_LINK, "Copy link", does) }
 }
 
-/// "Share link" with its question; `suggested` is the settings' quality, and `is_edited` says that
+/// "Share link" with its question, a list of the qualities; `suggested` is the settings' quality, and `is_edited` says that
 /// a link to the clip before its edit ends with it.
 fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action {
     let mut text =
@@ -397,24 +442,23 @@ fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action
     }
     let is_hdr = entry.sidecar.video.hdr;
     text.push_str(if is_hdr {
-        "This clip is in HDR, so it can only be shared as Raw, which older devices may not play."
+        "This clip is in HDR, so it can only be shared in original quality, which older devices \
+         may not play."
     } else {
-        "Raw looks exactly like your recording but may not play on older devices; Plays \
-         everywhere is a smaller 1080p copy for every phone and PC."
+        "Original quality may not play on older devices. Balanced and Small play on every phone \
+         and PC."
     });
-    let choice = |quality: Quality, is_suggested| Choice {
-        id: quality.id().to_owned(),
-        label: quality.label().to_owned(),
-        destructive: false,
-        suggested: is_suggested,
-    };
-    // The suggested answer stands last, where the app's own dialogs have theirs.
-    let mut choices: Vec<Choice> = Quality::ALL
-        .into_iter()
-        .filter(|quality| !is_hdr && *quality != suggested)
-        .map(|quality| choice(quality, false))
+    let suggested = if is_hdr { Quality::Original } else { suggested };
+    let offered = Quality::ALL.into_iter().filter(|quality| !is_hdr || *quality == suggested);
+    let choices = offered
+        .map(|quality| Choice {
+            id: quality.id().to_owned(),
+            label: quality.label().to_owned(),
+            destructive: false,
+            suggested: quality == suggested,
+            detail: Some(quality.detail(entry)),
+        })
         .collect();
-    choices.push(choice(if is_hdr { Quality::Raw } else { suggested }, true));
     let title = "Share this clip?".to_owned();
     entry_of(SHARE_LINK, "Share link", Does::Confirms { title, text, choices })
 }

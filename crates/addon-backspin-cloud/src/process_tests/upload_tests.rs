@@ -134,7 +134,7 @@ fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
     assert!(!played.is_empty() && bytes.starts_with(&played), "it plays from there");
     running.send(&ToAddon::CloseStream { stream: 1 });
     // A link's address opens the clip to whoever reads it: the clipboard gets it, no log does.
-    let job = running.pick((SHARE_LINK, Some("raw")), 2);
+    let job = running.pick((SHARE_LINK, Some("original")), 2);
     let (_, link) = running.copied(job).expect("the link is made");
     assert!(link.expect("it is copied").contains("veiled-"));
     let job = running.invoke("stop_sharing", 2);

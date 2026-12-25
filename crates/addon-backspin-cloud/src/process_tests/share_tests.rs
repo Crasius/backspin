@@ -7,7 +7,10 @@ use std::path::Path;
 use bsp_addon::message::ToAddon;
 use bsp_addon::message::action::{Action, Does, REMOVE_FROM_PC, SHARE_LINK};
 use bsp_ipc::{ExportFailure, VideoAsk};
+use bsp_model::clip::VideoCodec;
+use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::stats::RecorderState;
+use bsp_model::units::Bitrate;
 use bsp_store::library;
 use serde_json::{Value, json};
 
@@ -81,7 +84,7 @@ fn rename(video: &Path, title: &str) {
     fs::write(video.with_extension("json"), json).expect(OWN);
 }
 
-/// Raw of a clip with one sound track needs no new file: the clip goes up as it is and its own
+/// Original of a clip with one sound track needs no new file: the clip goes up as it is and its own
 /// object plays, beside its picture. The menu then copies the link at once, tells the service of a
 /// rename first, and Stop sharing takes the link and the strip, not the clip.
 #[test]
@@ -93,9 +96,10 @@ fn net_a_clip_with_one_sound_track_is_shared_as_it_lies() {
     assert_eq!(ids(&menu), [SHARE_LINK]);
     let Does::Confirms { choices, .. } = &menu[0].does else { panic!("{menu:?}") };
     let answers: Vec<_> = choices.iter().map(|c| (c.id.as_str(), c.suggested)).collect();
-    assert_eq!(answers, [("everywhere", false), ("raw", true)], "the default is Raw");
+    let wanted = [("original", true), ("high", false), ("balanced", false), ("small", false)];
+    assert_eq!(answers, wanted, "the default is the original");
 
-    let link = share(&running, "raw");
+    let link = share(&running, "original");
     let (address, told) = held(&rig);
     let copy = Rig::copy(&video).expect("the clip went up");
     assert_eq!(link, address);
@@ -137,14 +141,14 @@ fn net_a_clip_with_one_sound_track_is_shared_as_it_lies() {
     running.stop();
 }
 
-/// A browser plays the first sound track alone, so Raw of a clip with two gets a file of its own
+/// A browser plays the first sound track alone, so Original of a clip with two gets a file of its own
 /// with the same picture; the clip itself stays off the cloud. All of it goes with the link.
 #[test]
 fn net_a_clip_with_two_sound_tracks_gets_a_mixed_file() {
     let rig = sharing();
     let video = rig.mp4(1, 2);
     let running = started(&rig);
-    let _link = share(&running, "raw");
+    let _link = share(&running, "original");
     let jobs = rig.worker.jobs.lock().expect(OWN).clone();
     assert_eq!((jobs.len(), &jobs[0].video, &jobs[0].source), (1, &VideoAsk::Keep, &video));
     let (_, told) = held(&rig);
@@ -167,16 +171,22 @@ fn net_a_clip_with_two_sound_tracks_gets_a_mixed_file() {
 
 /// A clip that is only in the cloud is brought to a file of the job's own first.
 #[test]
-fn net_a_clip_only_in_the_cloud_is_fetched_for_a_copy_that_plays_everywhere() {
+fn net_a_clip_only_in_the_cloud_is_fetched_for_a_smaller_copy() {
     let rig = sharing();
     let video = rig.mp4(1, 1);
     let running = started(&rig);
     upload(&running);
     assert!(running.done(running.invoke(REMOVE_FROM_PC, 1)).is_ok());
     assert!(!video.exists());
-    let _link = share(&running, "everywhere");
+    let _link = share(&running, "small");
     let jobs = rig.worker.jobs.lock().expect(OWN).clone();
-    assert!(matches!(jobs[0].video, VideoAsk::Preset { .. }), "{:?}", jobs[0].video);
+    let small = VideoAsk::Preset {
+        codec: VideoCodec::H264,
+        limit: Limit::Bitrate(Bitrate::from_mbps(8)),
+        picture: Picture::P1080,
+        frame_rate: RateCap::Fps60,
+    };
+    assert_eq!(jobs[0].video, small, "the Re-encode menu's Small, in H.264");
     assert_ne!(jobs[0].source, video);
     let (_, told) = held(&rig);
     let codecs = told["codecs"].as_str().expect("named").to_owned();
@@ -194,11 +204,11 @@ fn net_a_link_that_is_not_made_leaves_nothing_behind() {
     let _video = rig.mp4(1, 2);
     let running = started(&rig);
     *rig.worker.work.lock().expect(OWN) = Work::Fails(ExportFailure::TenBit);
-    let why = running.done(running.pick((SHARE_LINK, Some("everywhere")), 1)).expect_err("HDR");
-    assert!(why.contains("HDR") && why.contains("Raw"), "{why}");
+    let why = running.done(running.pick((SHARE_LINK, Some("small")), 1)).expect_err("HDR");
+    assert!(why.contains("HDR") && why.contains("original quality"), "{why}");
 
     *rig.worker.work.lock().expect(OWN) = Work::Waits;
-    let job = running.pick((SHARE_LINK, Some("raw")), 1);
+    let job = running.pick((SHARE_LINK, Some("original")), 1);
     running.send(&ToAddon::Cancel { job });
     assert_eq!(running.done(job), Err("No link was made.".to_owned()));
 
@@ -206,7 +216,7 @@ fn net_a_link_that_is_not_made_leaves_nothing_behind() {
     rig.service.set(|state| {
         state.once.push(("POST", "/shares", 403, super::service::problem("sharing-not-allowed")));
     });
-    let why = running.done(running.pick((SHARE_LINK, Some("raw")), 1)).expect_err("refused");
+    let why = running.done(running.pick((SHARE_LINK, Some("original")), 1)).expect_err("refused");
     assert!(why.contains("Your plan"), "{why}");
     let state = rig.service.now();
     assert!(state.objects.is_empty() && state.uploads.is_empty() && state.shares.is_empty());
@@ -224,7 +234,7 @@ fn net_a_link_cancelled_during_its_upload_holds_no_space() {
         let video = rig.mp4(1, sounds);
         let running = started(&rig);
         rig.service.set(|state| state.stalls_from = Some(1));
-        let job = running.pick((SHARE_LINK, Some("raw")), 1);
+        let job = running.pick((SHARE_LINK, Some("original")), 1);
         rig.service.until("the part is on its way", |state| state.stalled > 0);
         running.send(&ToAddon::Cancel { job });
         assert_eq!(running.done(job), Err("No link was made.".to_owned()), "{sounds}");
@@ -258,7 +268,7 @@ fn net_the_entry_comes_and_goes_with_the_plan() {
     changes(true);
     assert_eq!(ids(&links(&running)), [SHARE_LINK]);
     assert!(running.menu(1, false).iter().all(|entry| entry.id != SHARE_LINK), "an older app");
-    let _link = share(&running, "raw");
+    let _link = share(&running, "original");
     changes(false);
     assert_eq!(ids(&links(&running)), [STOP_SHARING]);
     changes(true);
@@ -272,10 +282,10 @@ fn net_an_edited_clip_is_shared_anew() {
     let rig = sharing();
     let video = rig.mp4(1, 2);
     let running = started(&rig);
-    let old = share(&running, "raw");
-    bsp_media::test_support::write_nal_clip(&video, bsp_model::clip::VideoCodec::Hevc);
+    let old = share(&running, "original");
+    bsp_media::test_support::write_nal_clip(&video, VideoCodec::Hevc);
     assert_eq!(ids(&links(&running)), [SHARE_LINK, STOP_SHARING]);
-    let new = share(&running, "everywhere");
+    let new = share(&running, "small");
     assert!(new != old && held(&rig).0 == new, "one link, the new one");
     assert_eq!(rig.service.now().objects.len(), 3, "the old link's files went");
     running.stop();
@@ -298,7 +308,7 @@ fn net_in_a_game_a_link_is_made_by_hand_alone() {
     running.ask(Ask::Opened);
     running.pass(1000);
     assert_eq!(rig.service.now().calls, asked, "nothing connects by itself");
-    let _link = share(&running, "raw");
+    let _link = share(&running, "original");
     let listed = rig.service.calls("GET /api/v1/shares");
     running.pass(1000);
     assert_eq!(rig.service.calls("GET /api/v1/shares"), listed);

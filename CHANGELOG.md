@@ -4,7 +4,7 @@ What changed for players in each release of Backspin. The newest release is on t
 
 ## v0.7.3
 
-- **Share a clip by a link.** With a Backspin Cloud plan that includes it, right-click a clip and choose "Share link". Backspin uploads the clip and copies the link, and anyone who has it can watch the clip in a browser. Pick **Raw** for the picture exactly as you recorded it, or **Plays everywhere** for a smaller 1080p copy that works on every phone and PC. "Copy link" and "Stop sharing" are in the same menu.
+- **Share a clip by a link.** With a Backspin Cloud plan that includes it, right-click a clip and choose "Share link". Backspin uploads the clip and copies the link, and anyone who has it can watch the clip in a browser. Pick **Original quality** for the picture exactly as you recorded it, or a smaller copy with the quality levels you know from Re-encode: **High**, **Balanced** or **Small**. The list shows the size of each. Balanced and Small play on every phone and PC. "Copy link" and "Stop sharing" are in the same menu.
 
 ## v0.7.2
 

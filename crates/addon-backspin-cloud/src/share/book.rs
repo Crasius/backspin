@@ -221,7 +221,7 @@ fn end(pages: &mut Pages, gone: impl Fn(&Link) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Quality;
+    use super::super::details::Plays;
     use super::super::details::Shape;
     use super::*;
 
@@ -237,7 +237,7 @@ mod tests {
             poster_id: None,
             preview_id: None,
             preview_count: 0,
-            quality: Quality::Raw,
+            quality: Plays::Raw,
             shape,
         };
         let video = Video { size: 1, modified: 1 };

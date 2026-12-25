@@ -115,12 +115,19 @@ fn size(bytes: u64) -> String {
 /// What a link of `quality` plays.
 pub(super) const fn plays(quality: Quality) -> &'static str {
     match quality {
-        Quality::Raw => {
+        Quality::Original => {
             "Links play your clip exactly as recorded. Some older devices may not play it."
         }
-        Quality::Everywhere => {
-            "Links play a smaller 1080p copy that works on every phone and PC. It takes a little \
-             of your storage."
+        Quality::High => {
+            "Links play a copy at up to 1440p and 40 Mbps. It takes a little of your storage."
+        }
+        Quality::Balanced => {
+            "Links play a 1080p60 copy at 16 Mbps, which works on every phone and PC. It takes a \
+             little of your storage."
+        }
+        Quality::Small => {
+            "Links play a 1080p60 copy at 8 Mbps, which works on every phone and PC and starts \
+             fastest. It takes a little of your storage."
         }
     }
 }

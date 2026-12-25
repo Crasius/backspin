@@ -20,6 +20,22 @@ const TITLE: usize = 120;
 const WORD: usize = 80;
 const MOMENTS: usize = 500;
 
+/// The service's own two words for what a link plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Plays {
+    /// The picture as recorded.
+    Raw,
+    /// A copy in H.264.
+    Everywhere,
+}
+
+impl Plays {
+    pub(super) fn of(quality: Quality) -> Self {
+        if quality == Quality::Original { Self::Raw } else { Self::Everywhere }
+    }
+}
+
 /// The file a link plays and the pictures beside it, by the service's ids.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,7 +44,7 @@ pub(crate) struct Played {
     pub(super) poster_id: Option<String>,
     pub(super) preview_id: Option<String>,
     pub(super) preview_count: u32,
-    pub(super) quality: Quality,
+    pub(super) quality: Plays,
     #[serde(flatten)]
     pub(super) shape: Shape,
 }
@@ -171,7 +187,7 @@ mod tests {
             poster_id: None,
             preview_id: Some("p".to_owned()),
             preview_count: 20,
-            quality: Quality::Raw,
+            quality: Plays::Raw,
             shape: Shape {
                 length_ms: 9000,
                 width: 2560,
@@ -193,6 +209,20 @@ mod tests {
             "moments": [{ "atMs": 1200, "name": "Kill", "mark": "diamond" },
                         { "atMs": 5000, "name": "Kill", "mark": "diamond" }] });
         assert_eq!(body, wanted);
+    }
+
+    /// The list of "Share link" names what each quality makes of this clip: 9 s at 1440p120.
+    #[test]
+    fn each_quality_says_the_picture_and_the_size_of_its_file() {
+        let mut clip = a_clip();
+        clip["video"] = json!({ "codec": "av1", "width": 2560, "height": 1440,
+            "frame_rate": { "num": 120, "den": 1 }, "bitrate": 60_000_000 });
+        let entry = entry(clip);
+        let said = Quality::ALL.map(|quality| quality.detail(&entry).replace('\u{a0}', " "));
+        assert_eq!(
+            said,
+            ["1440p120 · 9 B", "1440p120 · 45 MB", "1080p60 · 18 MB", "1080p60 · 9 MB"]
+        );
     }
 
     #[test]

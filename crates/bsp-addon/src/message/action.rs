@@ -169,6 +169,11 @@ pub struct Choice {
     /// The answer the add-on suggests: the app draws it as its main button. A question needs none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suggested: bool,
+    /// What the answer comes to, in a few characters ("1080p60 · 12 MB"). A question with one such
+    /// answer is a list: the app shows its answers one below the other in the add-on's order, each
+    /// with its detail at the right end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// What a finished job did to the clip, so the app knows what to read again.

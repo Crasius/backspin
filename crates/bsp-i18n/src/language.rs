@@ -16,7 +16,7 @@ pub struct Language {
     /// What parts a number's thousands.
     pub group: char,
     /// Whether a noun keeps its capital inside a sentence ([`inside`]).
-    pub(crate) capital_nouns: bool,
+    pub capital_nouns: bool,
 }
 
 /// Every language of the app; the first is the source the others are translated from.

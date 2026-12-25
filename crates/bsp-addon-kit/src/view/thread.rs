@@ -23,7 +23,7 @@ use std::thread::JoinHandle;
 
 use bsp_addon::frame::Anchor;
 use bsp_addon::paint::{self, MAX_LIST};
-use bsp_addon::section;
+use bsp_addon::section::{self, Shared};
 
 use super::Runner;
 use crate::platform::section::{Section, Waker};
@@ -94,26 +94,62 @@ impl OpenView {
     }
 }
 
+/// The frames-in a view's thread read.
+#[derive(Default)]
+struct Frames {
+    /// The sequence of the last one.
+    read: u64,
+    last: Vec<u8>,
+    /// Where the next one is copied to, so a failed copy leaves `last` whole.
+    newer: Vec<u8>,
+}
+
+impl Frames {
+    /// The frame-in to run after a wake: a newer one, or the last once more when the add-on asked
+    /// for it (`again`).
+    fn next(&mut self, shared: &impl Shared, again: bool) -> Option<&[u8]> {
+        if let Some(sequence) = section::read_frame(shared, self.read, &mut self.newer) {
+            self.read = sequence;
+            std::mem::swap(&mut self.last, &mut self.newer);
+            return Some(&self.last);
+        }
+        (again && !self.last.is_empty()).then_some(self.last.as_slice())
+    }
+}
+
 /// The thread's loop (module doc).
 fn run(shared: &Section, asks: &Asks, draw: &mut dyn FnMut(&mut egui::Ui, &Anchor)) {
     let mut runner = Runner::new(super::dressed());
-    let (mut frame_in, mut newer) = (Vec::new(), Vec::new());
-    let (mut list, mut read) = (vec![0_u8; MAX_LIST], 0);
+    let (mut frames, mut list) = (Frames::default(), vec![0_u8; MAX_LIST]);
     while shared.wait_frame() && !asks.stop.load(Ordering::Acquire) {
         let again = asks.draw_again.swap(false, Ordering::AcqRel);
-        if let Some(sequence) = section::read_frame(shared, read, &mut newer) {
-            read = sequence;
-            std::mem::swap(&mut frame_in, &mut newer);
-        } else if !again || frame_in.is_empty() {
-            continue;
-        }
+        let Some(frame_in) = frames.next(shared, again) else { continue };
         // A frame-in that is none, or a list above the cap: the view shows nothing new.
-        let Ok(len) = runner.run(&frame_in, &mut list, draw) else { continue };
+        let Ok(len) = runner.run(frame_in, &mut list, draw) else { continue };
         let written = list.get(..len).unwrap_or_default();
         if let Ok(head) = paint::head(written)
             && section::write_paint(shared, head.serial, written)
         {
             shared.signal_paint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_addon::section::{Local, write_frame};
+
+    use super::Frames;
+
+    #[test]
+    fn the_last_frame_runs_again_only_when_the_add_on_asks() {
+        let (shared, mut frames) = (Local::new(), Frames::default());
+        assert_eq!(frames.next(&shared, true), None, "the app sent none yet");
+        assert!(write_frame(&shared, b"one"));
+        assert_eq!(frames.next(&shared, false), Some(&b"one"[..]));
+        assert_eq!(frames.next(&shared, false), None, "a wake with nothing new");
+        assert_eq!(frames.next(&shared, true), Some(&b"one"[..]), "another language");
+        assert!(write_frame(&shared, b"two"));
+        assert_eq!(frames.next(&shared, true), Some(&b"two"[..]), "the newer one stands for both");
     }
 }

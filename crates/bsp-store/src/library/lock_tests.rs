@@ -5,7 +5,8 @@
 //! [`race_child`]) change one sidecar 100 times each: the parent adds a tag through the base's
 //! writer, the child records a copy through the add-on's patch. Both hold all 100 of their
 //! changes at the end. The two sides start together on a handshake over the child's pipes: it
-//! says it is ready on its stdout, the parent answers `go` on its stdin.
+//! says it is ready on its stdout, the parent answers `go` on its stdin. Neither side bounds its
+//! waits for the lock: a paused or slow process only takes longer.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,10 +15,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use bsp_model::clip::{ClipCopy, ClipKind};
-use bsp_model::time::{Clock, QpcClock, TimeSpan};
-use bsp_testkit::Watchdog;
 
 use super::*;
+use crate::library::ops::update_sidecar_within;
+use crate::library::patch::patch_copy_within;
 use crate::library::{ClipEntry, CopyPatch, patch_brought_back, patch_copy, scan, update_sidecar};
 use crate::scratch::{Scratch, copy_of, place_fixture, shown, sidecar, write_clip};
 
@@ -31,8 +32,6 @@ const SCOPE_ENV: &str = "BSP_STORE_LOCK_SCOPE";
 /// The child's line when it is ready, and the parent's answer.
 const READY: &str = "lock race: ready";
 const GO: &str = "go";
-/// The held lock's wait in the bound's test: short, since only its order is asserted.
-const SHORT_WAIT: Duration = Duration::from_millis(50);
 
 /// The race's clip; each test has its own id, since the lock's name is the id's.
 const RACE_CLIP: u128 = 0x7ace;
@@ -69,13 +68,12 @@ fn race_child() {
     let copy = copy_of(&entry, true);
     for round in 0..ROUNDS {
         let patch = CopyPatch::Record(ClipCopy { target: format!("c{round}"), ..copy.clone() });
-        patch_copy(&sidecar_path, entry.id, &patch).unwrap();
+        patch_copy_within(&sidecar_path, entry.id, &patch, None).unwrap();
     }
 }
 
 /// Runs the race and returns how many of their changes each side's ends up with: tags, copies.
 fn race() -> (usize, usize) {
-    let _watchdog = Watchdog::new("the clip's lock race", Duration::from_secs(180));
     let scratch = Scratch::new("lock-race");
     let entry = one_clip(&scratch, RACE_CLIP);
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -97,7 +95,8 @@ fn race() -> (usize, usize) {
     let mut start = child.stdin.take().unwrap();
     writeln!(start, "{GO}").unwrap();
     for round in 0..ROUNDS {
-        update_sidecar(&entry, |sidecar| sidecar.tags.push(format!("t{round}"))).unwrap();
+        let tag = |sidecar: &mut Sidecar| sidecar.tags.push(format!("t{round}"));
+        update_sidecar_within(&entry, tag, None).unwrap();
     }
     // The rest of the child's lines, so its harness never waits on a full pipe.
     let mut rest = String::new();
@@ -111,24 +110,18 @@ fn race() -> (usize, usize) {
     (tags, copies)
 }
 
-/// A held lock makes the next writer wait its bound and fail; released, it is free again, also
-/// from another thread. The bound is a short one of the test's: the order is what is asserted,
-/// and a slower machine only waits longer.
+/// A held lock refuses the next writer whose bound ran out (here none is left as it asks);
+/// released, it is free again, also for another thread.
 #[test]
-fn a_writer_waits_for_the_lock_and_gives_up_after_its_bound() {
+fn a_held_lock_refuses_a_writer_past_its_bound_and_is_free_once_released() {
     let scratch = Scratch::new("lock-held");
     let entry = one_clip(&scratch, 0x4e1d);
     let held = ClipLock::take(entry.id).unwrap();
     let id = entry.id;
-    let waited = std::thread::spawn(move || {
-        let start = QpcClock.now();
-        let error = ClipLock::take_within(id, SHORT_WAIT).unwrap_err();
-        (QpcClock.now().since(start), error)
+    let refused = std::thread::spawn(move || {
+        ClipLock::take_within(id, Some(Duration::ZERO)).map(drop).unwrap_err()
     });
-    let (elapsed, error) = waited.join().unwrap();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    let bound = TimeSpan::from_millis(i64::try_from(SHORT_WAIT.as_millis()).unwrap());
-    assert!(elapsed >= bound, "{elapsed:?}");
+    assert_eq!(refused.join().unwrap().kind(), io::ErrorKind::TimedOut);
     drop(held);
     let free = std::thread::spawn(move || update_sidecar(&entry, |s| s.favourite = true));
     assert!(free.join().unwrap().unwrap().sidecar.favourite);

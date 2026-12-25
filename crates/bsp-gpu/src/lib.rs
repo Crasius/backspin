@@ -78,6 +78,8 @@ mod tone;
 
 #[cfg(test)]
 mod gpu_tests;
+#[cfg(test)]
+mod measure_tests;
 
 pub use convert::Converter;
 pub use error::GpuError;

@@ -15,18 +15,19 @@
 //!
 //! The focus and the input are not scripted: a remembered game's start check needs neither. No
 //! window takes the focus, and none is placed outside the test.
+//!
+//! No clock and no cap on scans: the child answers each command once it happened, the watcher's
+//! clock is stepped a scan interval per scan, and a scan that should see the game follows frames
+//! the child has presented.
 
 use std::ffi::c_void;
-use std::io::{BufRead, Write};
-use std::process::{Child, Command, Stdio};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, TryRecvError};
-use std::time::Duration;
 
 use bsp_model::game::{DetectedGame, Discovery, GameCatalog, GameId};
 use bsp_model::time::{Timestamp, WallTime};
-use bsp_testkit::Watchdog;
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
@@ -41,10 +42,11 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassExW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
+    PostThreadMessageW, RegisterClassExW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, ShowWindow,
+    WM_APP, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{Interface, w};
 
@@ -77,8 +79,8 @@ impl GpuCounters for Spy {
     }
 }
 
-/// A window of the child: a class of its own, `DefWindowProcW`.
-fn window(shown: bool) -> isize {
+/// A window of this process, shown or minimised: a class of its own, `DefWindowProcW`.
+pub(super) fn window(shown: bool) -> isize {
     // SAFETY: a plain call; `None` names the running executable.
     let instance = unsafe { GetModuleHandleW(None) }.unwrap();
     let class = WNDCLASSEXW {
@@ -121,7 +123,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 /// A window that draws: a hardware device, a flip swap chain, one clear per frame.
-struct Drawing {
+pub(super) struct Drawing {
     context: ID3D11DeviceContext,
     chain: IDXGISwapChain1,
     target: ID3D11RenderTargetView,
@@ -130,7 +132,7 @@ struct Drawing {
 }
 
 impl Drawing {
-    fn on(hwnd: isize) -> Self {
+    pub(super) fn on(hwnd: isize) -> Self {
         let mut device = None;
         // SAFETY: the out pointer is a valid local.
         unsafe {
@@ -179,7 +181,7 @@ impl Drawing {
     }
 
     /// One frame: a clear of a changing colour, presented on the next vertical blank.
-    fn frame(&mut self) {
+    pub(super) fn frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
         let shade = f32::from(u8::try_from(self.frame % 256).unwrap()) / 255.0;
         // SAFETY: a plain call on the live view of the current back buffer.
@@ -191,81 +193,124 @@ impl Drawing {
     }
 }
 
-fn pump() {
-    let mut msg = MSG::default();
-    // SAFETY: `msg` is a valid local the call fills.
-    while unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-        // SAFETY: `msg` came from PeekMessageW above.
-        let _result = unsafe { DispatchMessageW(&raw const msg) };
-    }
-}
+/// The commands of the parent, posted to the window's thread.
+const RESTORE: u32 = WM_APP;
+const SECOND: u32 = WM_APP + 1;
+const DRAW: u32 = WM_APP + 2;
+const END: u32 = WM_APP + 3;
+/// The child's line once it did what it was asked, and once its first window stands.
+const DONE: &str = "walkthrough: done";
+/// Frames each window that draws presents per `draw`.
+const FRAMES: u32 = 18;
 
-/// The child half: the window of the case in `CHILD`, until stdin closes; `restore` restores and
-/// starts drawing, `second` opens a second window that draws.
+/// The child half: the window of the case in `CHILD`, until stdin closes. `restore` restores it
+/// and lets it draw, `second` opens a second window that draws, `draw` presents [`FRAMES`] frames;
+/// each is answered with [`DONE`] once it happened. Between them the thread sleeps in its message
+/// queue, which brings the commands too.
 #[test]
 #[ignore = "platform: GPU, display (the window process of the walkthrough)"]
-#[expect(clippy::disallowed_methods, reason = "the child's window loop paces itself")]
 fn walkthrough_window_process() {
     let Some(case) = std::env::var_os(CHILD) else { return };
-    let _watchdog = Watchdog::new("walkthrough window process", Duration::from_secs(180));
-    let (lines, commands) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            lines.send(line.unwrap()).unwrap();
-        }
-    });
     let first = window(case != "minimised");
     let mut drawing = Vec::new();
     if case == "behind" {
         drawing.push(Drawing::on(first));
     }
-    loop {
-        pump();
-        match commands.try_recv().as_deref() {
-            Ok("restore") => {
+    // The thread has its message queue since it made the window, so no post is lost.
+    // SAFETY: a plain call.
+    let thread = unsafe { GetCurrentThreadId() };
+    std::thread::spawn(move || {
+        let post = |command| {
+            // SAFETY: a plain value posted to a thread of this process.
+            unsafe { PostThreadMessageW(thread, command, WPARAM(0), LPARAM(0)) }.unwrap();
+        };
+        for line in std::io::stdin().lock().lines() {
+            post(match line.unwrap().as_str() {
+                "restore" => RESTORE,
+                "second" => SECOND,
+                "draw" => DRAW,
+                other => panic!("an unknown command: {other}"),
+            });
+        }
+        post(END);
+    });
+    println!("{DONE}");
+    let mut msg = MSG::default();
+    // SAFETY: `msg` is a valid local the call fills; it blocks until a message comes.
+    while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
+        match msg.message {
+            RESTORE => {
                 // SAFETY: a window of this thread; restores it without taking the focus.
                 let _was_visible =
                     unsafe { ShowWindow(HWND(first as *mut c_void), SW_SHOWNOACTIVATE) };
                 drawing.push(Drawing::on(first));
             }
-            Ok("second") => drawing.push(Drawing::on(window(true))),
-            Err(TryRecvError::Disconnected) => return,
-            Ok(_) | Err(TryRecvError::Empty) => {}
+            SECOND => drawing.push(Drawing::on(window(true))),
+            DRAW => (0..FRAMES).for_each(|_| drawing.iter_mut().for_each(Drawing::frame)),
+            END => return,
+            _ => {
+                // SAFETY: `msg` came from GetMessageW above.
+                let _result = unsafe { DispatchMessageW(&raw const msg) };
+                continue;
+            }
         }
-        if drawing.is_empty() {
-            std::thread::sleep(Duration::from_millis(16));
-        }
-        drawing.iter_mut().for_each(Drawing::frame);
+        println!("{DONE}");
     }
 }
 
-/// The child running `case`, and the shown-or-minimised state of its first window once the
-/// desktop lists it.
-#[expect(clippy::disallowed_methods, reason = "the test waits for its child's window")]
-#[expect(
-    clippy::zombie_processes,
-    reason = "a panic fails the test; the child ends when its stdin closes"
-)]
-fn start(case: &str) -> (Child, bool) {
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["platform::walkthrough_tests::walkthrough_window_process", "--exact", "--ignored"])
-        .env(CHILD, case)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut desktop = Desktop::new();
-    for _ in 0..100 {
-        if let Some(w) = desktop.scan().windows.iter().find(|w| w.pid == child.id()) {
-            return (child, w.minimized);
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    panic!("the walkthrough window did not appear");
+/// The child process and its two pipes.
+struct Game {
+    child: Child,
+    answers: BufReader<ChildStdout>,
 }
 
-fn send(child: &mut Child, line: &str) {
-    writeln!(child.stdin.as_mut().unwrap(), "{line}").unwrap();
+impl Game {
+    /// The child running `case`, its first window up.
+    fn start(case: &str) -> Self {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["platform::walkthrough_tests::walkthrough_window_process", "--exact"])
+            .args(["--ignored", "--nocapture"])
+            .env(CHILD, case)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let answers = BufReader::new(child.stdout.take().unwrap());
+        let mut game = Self { child, answers };
+        game.done();
+        game
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Whether its first window is minimised, as the desktop lists it.
+    fn minimised(&self) -> bool {
+        let mut desktop = Desktop::new();
+        let listed = desktop.scan().windows.iter().find(|w| w.pid == self.pid());
+        listed.expect("the desktop lists the window").minimized
+    }
+
+    /// Sends `command` and waits until the child did it.
+    fn ask(&mut self, command: &str) {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
+        self.done();
+    }
+
+    /// Reads up to the child's next [`DONE`], over the test harness's own lines.
+    fn done(&mut self) {
+        let mut line = String::new();
+        while !line.trim_end().ends_with(DONE) {
+            line.clear();
+            assert!(self.answers.read_line(&mut line).unwrap() > 0, "the child ended early");
+        }
+    }
+
+    fn end(mut self) {
+        drop(self.child.stdin.take());
+        self.child.wait().unwrap();
+    }
 }
 
 /// The watcher limited to `pid`, its executable remembered as a judged found game, and the
@@ -295,79 +340,70 @@ fn watcher(pid: u32) -> (GameWatcher, Arc<AtomicU32>) {
     (watcher, reads)
 }
 
-/// Runs `scans` scans 300 ms apart on a clock that moves a scan interval each; the scan number
-/// of the first `GameSeen` of the game, if any.
-#[expect(clippy::disallowed_methods, reason = "the test paces its scans")]
-fn scan(watcher: &mut GameWatcher, now: &mut Timestamp, scans: u32) -> Option<u32> {
-    for n in 1..=scans {
-        *now = *now + SCAN_INTERVAL;
-        let events = watcher.scan_all(*now);
-        let seen = events
-            .iter()
-            .any(|e| matches!(e, WatchEvent::GameSeen(s) if s.game == GameId::new(GAME)));
-        if seen {
-            return Some(n);
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    None
+/// One scan, a scan interval on the clock after the one before; whether it sees the game.
+fn scan(watcher: &mut GameWatcher, now: &mut Timestamp) -> bool {
+    *now = *now + SCAN_INTERVAL;
+    let events = watcher.scan_all(*now);
+    events.iter().any(|e| matches!(e, WatchEvent::GameSeen(s) if s.game == GameId::new(GAME)))
 }
 
-fn end(mut child: Child) {
-    drop(child.stdin.take());
-    child.wait().unwrap();
+/// Scans after each batch of frames the game drew until one sees it: the number of scans.
+fn scans_until_seen(watcher: &mut GameWatcher, now: &mut Timestamp, game: &mut Game) -> u32 {
+    let mut scans = 1;
+    loop {
+        game.ask("draw");
+        if scan(watcher, now) {
+            return scans;
+        }
+        scans += 1;
+    }
 }
 
 #[test]
 #[ignore = "platform: GPU, display (a window process of the test's own)"]
 fn a_game_started_minimised_is_read_only_after_its_restore_and_then_found() {
-    let _watchdog = Watchdog::new("walkthrough minimised", Duration::from_secs(120));
-    let (mut child, minimised) = start("minimised");
-    assert!(minimised, "the window starts minimised");
-    let (mut watcher, reads) = watcher(child.id());
+    let mut game = Game::start("minimised");
+    assert!(game.minimised(), "the window starts minimised");
+    let (mut watcher, reads) = watcher(game.pid());
     let mut now = Timestamp::from_hns(0);
-    assert_eq!(scan(&mut watcher, &mut now, 12), None, "nothing is found while minimised");
+    assert!(!(0..12).any(|_| scan(&mut watcher, &mut now)), "nothing is found while minimised");
     assert_eq!(reads.load(Ordering::Relaxed), 0, "no counter read while minimised");
-    send(&mut child, "restore");
-    let found = scan(&mut watcher, &mut now, 20);
+    game.ask("restore");
+    let scans = scans_until_seen(&mut watcher, &mut now, &mut game);
     println!(
-        "minimised: found {found:?} scans after the restore, {} counter reads",
+        "minimised: found {scans} scans after the restore, {} counter reads",
         reads.load(Ordering::Relaxed)
     );
-    end(child);
-    assert!(found.is_some(), "found after the restore");
+    game.end();
 }
 
 #[test]
 #[ignore = "platform: GPU, display (a window process of the test's own)"]
 fn a_game_behind_another_window_is_found_without_the_focus() {
-    let _watchdog = Watchdog::new("walkthrough behind", Duration::from_secs(120));
-    let (child, minimised) = start("behind");
-    assert!(!minimised, "the window is shown");
-    let (mut watcher, reads) = watcher(child.id());
+    let mut game = Game::start("behind");
+    assert!(!game.minimised(), "the window is shown");
+    let (mut watcher, reads) = watcher(game.pid());
     let mut now = Timestamp::from_hns(0);
-    let found = scan(&mut watcher, &mut now, 20);
-    println!("behind: found {found:?} scans in, {} counter reads", reads.load(Ordering::Relaxed));
-    end(child);
-    assert!(found.is_some(), "found behind another window");
+    let scans = scans_until_seen(&mut watcher, &mut now, &mut game);
+    println!("behind: found {scans} scans in, {} counter reads", reads.load(Ordering::Relaxed));
+    game.end();
 }
 
 #[test]
 #[ignore = "platform: GPU, display (a window process of the test's own)"]
 fn a_second_window_that_draws_arms_the_check_again() {
-    let _watchdog = Watchdog::new("walkthrough second window", Duration::from_secs(120));
-    let (mut child, minimised) = start("second");
-    assert!(!minimised, "the first window is shown");
-    let (mut watcher, reads) = watcher(child.id());
+    let mut game = Game::start("second");
+    assert!(!game.minimised(), "the first window is shown");
+    let (mut watcher, reads) = watcher(game.pid());
     let mut now = Timestamp::from_hns(0);
-    assert_eq!(scan(&mut watcher, &mut now, 8), None, "a window that draws nothing is no game");
+    let found = (0..8).any(|_| scan(&mut watcher, &mut now));
+    assert!(!found, "a window that draws nothing is no game");
     let before = reads.load(Ordering::Relaxed);
-    send(&mut child, "second");
-    let found = scan(&mut watcher, &mut now, 20);
+    game.ask("second");
+    let scans = scans_until_seen(&mut watcher, &mut now, &mut game);
     let after = reads.load(Ordering::Relaxed);
     println!(
-        "second: {before} reads before the second window, found {found:?} scans after it, {after} reads"
+        "second: {before} reads before the second window, found {scans} scans after it, {after} reads"
     );
-    end(child);
-    assert!(found.is_some(), "found once its second window draws");
+    game.end();
 }

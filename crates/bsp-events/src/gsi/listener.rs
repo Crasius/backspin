@@ -171,7 +171,7 @@ impl GsiListener {
         let Some(thread) = self.thread.take() else { return };
         self.shared.stop.store(true, Ordering::SeqCst);
         // Refused when the thread has already ended; either way it ends now.
-        let _wake = loopback::connect(self.port, Duration::from_secs(1));
+        let _wake = loopback::connect(self.port, Some(Duration::from_secs(1)));
         // An error is a panic of the sink on the listener thread, already reported there.
         let _sink_panicked = thread.join();
     }

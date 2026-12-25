@@ -194,5 +194,8 @@ impl Thumbnails {
 }
 
 #[cfg(test)]
+#[path = "thumbnail_measure_tests.rs"]
+mod measure_tests;
+#[cfg(test)]
 #[path = "thumbnail_tests.rs"]
 mod tests;

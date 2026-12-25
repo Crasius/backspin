@@ -36,8 +36,8 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::io::Write;
 use std::process::ExitCode;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 use bsp_capture::proof::{self, CounterRead, Counters, Polls, Scanner};
@@ -222,7 +222,8 @@ struct Owners {
 
 /// The owner of every window a message call names and of every thread opened, read while it
 /// lives (a window or a thread the phase's own code makes is gone when the phase ends), until
-/// `stop`.
+/// `stop`. It reads again every millisecond: a trampoline that woke it would make system calls of
+/// its own (`syscalls`, How), the ones it counts.
 #[expect(clippy::disallowed_methods, reason = "the resolver thread paces its reads")]
 fn resolve_until(stop: &AtomicBool) -> Owners {
     let mut owners = Owners::default();
@@ -270,13 +271,15 @@ fn traced(work: &mut dyn FnMut(), types: &mut Types) -> Traced {
 }
 
 /// The sampled pass of `work`: table snapshots taken while it runs, and the handles to another
-/// process among the handles that were not in the table before.
-#[expect(clippy::disallowed_methods, reason = "the tool's main thread lets the sampler start")]
+/// process among the handles that were not in the table before. The work starts once the sampler
+/// has taken its first snapshot.
 fn sampled(work: &mut dyn FnMut()) -> (u32, Vec<String>) {
     let before = win::handles();
     let stop = AtomicBool::new(false);
+    let (first, ready) = mpsc::channel();
     std::thread::scope(|scope| {
-        let sampler = scope.spawn(|| {
+        let stop = &stop;
+        let sampler = scope.spawn(move || {
             let mut types = Types::default();
             let (mut rounds, mut found) = (0_u32, Vec::new());
             while !stop.load(Ordering::Relaxed) {
@@ -288,10 +291,15 @@ fn sampled(work: &mut dyn FnMut()) -> (u32, Vec<String>) {
                         found.push(line);
                     }
                 }
+                if rounds == 1 {
+                    // The main thread waits for exactly this message.
+                    let _main_gone = first.send(());
+                }
             }
             (rounds, found)
         });
-        std::thread::sleep(Duration::from_millis(20));
+        // It fails only when the sampler panicked, which its join reports.
+        let _snapshot = ready.recv();
         work();
         stop.store(true, Ordering::Relaxed);
         sampler.join().unwrap_or_default()

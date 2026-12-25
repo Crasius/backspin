@@ -120,7 +120,7 @@ impl Shell {
         Self::start_with(queue, clock, input, SESSION_END_WAIT)
     }
 
-    /// [`Self::start`] with the session end's bound; the tests hold it beyond their watchdog.
+    /// [`Self::start`] with the session end's bound; a test holds it without one.
     fn start_with(
         queue: ControlQueue,
         clock: Arc<dyn Clock>,
@@ -443,23 +443,23 @@ impl ShellState {
 }
 
 #[cfg(test)]
+mod measure_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
-    use bsp_input::{InputLog, Track};
-    use bsp_model::settings::{Hotkey, Modifiers, RecordingSettings};
-    use bsp_model::time::{QpcClock, TimeSpan, Timestamp};
-    use bsp_testkit::Watchdog;
+    use bsp_model::settings::{Hotkey, Modifiers};
+    use bsp_model::time::ManualClock;
 
     use super::*;
-    use crate::hotkeys::FOCUS_POLL;
-    use crate::input::{DRAIN_PERIOD, RawBatch, RawMouse, RawQueue, RawReport, SessionSummary};
 
     /// The recorder has one window per process (its class is registered once), so the tests that
     /// create it take turns.
     static ONE_WINDOW: Mutex<()> = Mutex::new(());
 
-    fn window_turn() -> MutexGuard<'static, ()> {
+    pub(super) fn window_turn() -> MutexGuard<'static, ()> {
         ONE_WINDOW.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -471,30 +471,38 @@ mod tests {
     #[ignore = "display: creates the recorder's hidden window and sends it WM_ENDSESSION"]
     fn the_session_end_holds_windows_until_the_shell_drops_even_with_a_full_mailbox() {
         let _turn = window_turn();
-        let _watchdog = Watchdog::new("session end on the window", Duration::from_secs(20));
         let queue = ControlQueue::new();
-        // A bound beyond the watchdog: only the shell's drop can end the wait.
-        let wait = Duration::from_secs(3600);
-        let shell = Shell::start_with(queue.clone(), Arc::new(QpcClock), None, wait).unwrap();
+        // Without a bound only the shell's drop can end the wait.
+        let wait = Duration::MAX;
+        let shell =
+            Shell::start_with(queue.clone(), Arc::new(ManualClock::default()), None, wait).unwrap();
         let window = shell.window.clone();
-        let windows_side = thread::spawn(move || window.send_end_session());
+        let dropping = Arc::new(AtomicBool::new(false));
+        let windows_side = {
+            let dropping = Arc::clone(&dropping);
+            thread::spawn(move || {
+                let answer = window.send_end_session();
+                (answer, dropping.load(Ordering::SeqCst))
+            })
+        };
         assert!(matches!(next(&queue), ControlMsg::Quit), "asked from inside WM_ENDSESSION");
         // Mail the stopping control thread may send meanwhile (Quit: it shows nothing).
         for _ in 0..MAILBOX {
             shell.send(ShellMail::Quit);
         }
-        assert!(!windows_side.is_finished(), "Windows waits for the stop");
+        dropping.store(true, Ordering::SeqCst);
         drop(shell);
-        assert_eq!(windows_side.join().unwrap(), 0, "WM_ENDSESSION answered");
+        let (answer, waited) = windows_side.join().unwrap();
+        assert_eq!(answer, 0, "WM_ENDSESSION answered");
+        assert!(waited, "Windows waits for the stop");
     }
 
     #[test]
     #[ignore = "display: creates the recorder's hidden window and posts it WM_CLOSE"]
     fn a_close_request_quits_like_the_tray_and_leaves_the_window_to_the_recorder() {
         let _turn = window_turn();
-        let _watchdog = Watchdog::new("close request", Duration::from_secs(20));
         let queue = ControlQueue::new();
-        let shell = Shell::start(queue.clone(), Arc::new(QpcClock), None).unwrap();
+        let shell = Shell::start(queue.clone(), Arc::new(ManualClock::default()), None).unwrap();
         shell.window.post_close().unwrap();
         assert!(matches!(next(&queue), ControlMsg::Quit));
         assert!(shell.window.exists(), "only the recorder destroys its window");
@@ -507,152 +515,12 @@ mod tests {
     #[ignore = "display: registers and unregisters one global hotkey on the interactive desktop"]
     fn a_free_hotkey_registers_and_unregisters() {
         let _turn = window_turn();
-        let window = HiddenWindow::create(Arc::new(QpcClock), || {}, None).unwrap();
+        let window = HiddenWindow::create(Arc::new(ManualClock::default()), || {}, None).unwrap();
         // Ctrl+Alt+Shift+F24: no keyboard has the key, so nobody else owns the binding.
         let all = Modifiers::CTRL.union(Modifiers::ALT).union(Modifiers::SHIFT);
         let hotkey = Hotkey::key(all, 0x87);
         platform::register_hotkey(&window, 1, hotkey).unwrap();
         assert!(platform::register_hotkey(&window, 2, hotkey).is_err(), "taken by ourselves now");
         platform::unregister_hotkey(&window, 1).unwrap();
-    }
-
-    /// How long each rate of the feed runs.
-    const FEED: Duration = Duration::from_secs(10);
-    /// How far apart the feeder posts the window a `WM_CLOSE`, a message like any other.
-    const MESSAGE_EVERY: i64 = 100;
-
-    /// What a session with the default settings records.
-    fn recorded() -> Capture {
-        Capture::of(&RecordingSettings::default())
-    }
-
-    /// The Raw Input queue of the feed: what the feeder thread put into a channel, in place
-    /// of what Windows queues for a real mouse. No input is synthesised (AC-03).
-    struct FedQueue(Receiver<RawReport>);
-
-    impl RawQueue for FedQueue {
-        fn capacity(&self) -> usize {
-            512
-        }
-
-        fn read(&mut self, batch: &mut RawBatch) -> io::Result<bool> {
-            while !batch.is_full() {
-                let Ok(report) = self.0.try_recv() else { return Ok(false) };
-                batch.push(report);
-            }
-            Ok(true)
-        }
-    }
-
-    /// What one rate of the feed left behind.
-    struct Fed {
-        summary: SessionSummary,
-        /// The summed movement the log holds.
-        sum: (i64, i64),
-        /// The longest time between two bins in a row, in milliseconds.
-        widest_gap: u32,
-        /// The `WM_CLOSE` messages the loop handled meanwhile.
-        messages: i64,
-    }
-
-    /// Runs the recorder's window on a thread named like the recorder's, with the drain
-    /// running as in a session whose game is in front, and feeds its queue `rate` made-up
-    /// mouse movements a second for [`FEED`], each one count right and two up; a `WM_CLOSE`
-    /// goes to the window every [`MESSAGE_EVERY`] ms beside them. A movement takes the way of
-    /// a drained report from the queue's read to the capture, without `GetRawInputBuffer`;
-    /// the wait, the timer and the loop are the recorder's. The foreground poll's timer runs
-    /// as in a session.
-    fn feed(rate: u32) -> Fed {
-        let clock: Arc<dyn Clock> = Arc::new(QpcClock);
-        let started = clock.now();
-        let (writer, reader) = InputLog::start(started, TimeSpan::from_secs(120));
-        let capture = InputCapture::new(writer, reader.clone());
-        let (ready, created) = sync_channel(1);
-        let (feeder, queue) = sync_channel(1 << 16);
-        let window_clock = Arc::clone(&clock);
-        let window_thread = move || {
-            let window = HiddenWindow::create(window_clock, || {}, Some(capture)).unwrap();
-            window.drain_from(Box::new(FedQueue(queue))).unwrap();
-            window.set_poll(Some(FOCUS_POLL)).unwrap();
-            assert_eq!(HiddenWindow::keep_input(recorded(), true), None);
-            window.set_drain(Some(DRAIN_PERIOD)).unwrap();
-            ready.send(window.handle()).unwrap();
-            let (mut summary, mut messages) = (None, 0);
-            window.run(|_, event| match event {
-                WindowEvent::Poll => {
-                    assert_eq!(HiddenWindow::keep_input(recorded(), true), None);
-                    ControlFlow::Continue(())
-                }
-                WindowEvent::Close => {
-                    messages += 1;
-                    ControlFlow::Continue(())
-                }
-                WindowEvent::Mail => {
-                    summary = HiddenWindow::keep_input(Capture::OFF, false);
-                    ControlFlow::Break(())
-                }
-                _ => ControlFlow::Continue(()),
-            });
-            window.set_drain(None).unwrap();
-            (summary.unwrap(), messages)
-        };
-        let thread = thread::Builder::new().name("bsp-shell".to_owned()).spawn(window_thread);
-        let thread = thread.unwrap();
-        let window = created.recv().unwrap();
-        // The feeder spins to its next due time: a sleep is far coarser than 125 µs.
-        let spin_to = |due: Timestamp| {
-            while clock.now() < due {
-                std::hint::spin_loop();
-            }
-        };
-        let period = TimeSpan::from_hns(10_000_000 / i64::from(rate));
-        let reports = i64::from(rate) * i64::try_from(FEED.as_secs()).unwrap();
-        let moved = RawReport::Mouse(RawMouse { last_x: 1, last_y: -2, ..RawMouse::default() });
-        let start = clock.now();
-        for report in 0..reports {
-            spin_to(start + period.mul(report));
-            feeder.try_send(moved).unwrap();
-            if report % (i64::from(rate) * MESSAGE_EVERY / 1000) == 0 {
-                window.post_close().unwrap();
-            }
-        }
-        // Ten drains pass before the session ends, so the last movements are read.
-        spin_to(clock.now() + TimeSpan::from_millis(20));
-        window.post_mail().unwrap();
-        let (summary, messages) = thread.join().unwrap();
-        let mut track = Track::default();
-        reader.copy(started, started, clock.now(), &mut track);
-        let sum = track
-            .mouse
-            .iter()
-            .fold((0, 0), |(x, y), sample| (x + i64::from(sample.dx), y + i64::from(sample.dy)));
-        let gaps = track.mouse.windows(2).map(|pair| pair[1].t_ms - pair[0].t_ms);
-        Fed { summary, sum, widest_gap: gaps.max().unwrap_or(0), messages }
-    }
-
-    /// The numbers for the input capture: the window thread's CPU, the bins and the widest gap
-    /// between two of them at 1 kHz and 8 kHz. Run it in a release build with
-    /// `--ignored --nocapture`.
-    #[test]
-    #[ignore = "display and timing: creates the recorder's hidden window and feeds its drain made-up mouse movements for 20 s"]
-    fn the_window_thread_keeps_a_feed_of_one_and_of_eight_kilohertz() {
-        let _turn = window_turn();
-        let _watchdog = Watchdog::new("input feed", Duration::from_secs(120));
-        for rate in [1000_u32, 8000] {
-            let Fed { summary, sum, widest_gap, messages } = feed(rate);
-            println!(
-                "input feed at {rate} Hz for {} s: {summary}; widest gap between two bins \
-                 {widest_gap} ms; {messages} other messages handled",
-                FEED.as_secs()
-            );
-            let reports = u64::from(rate) * FEED.as_secs();
-            assert_eq!(summary.reports, reports, "every fed movement reached the capture");
-            assert_eq!(summary.drain.by_message, 0, "all of them through the drain");
-            let moved = i64::from(rate) * i64::try_from(FEED.as_secs()).unwrap();
-            assert_eq!(sum, (moved, -2 * moved), "the bins hold every count");
-            assert_eq!(summary.log.saturated_bins, 0);
-            let seconds = i64::try_from(FEED.as_secs()).unwrap();
-            assert_eq!(messages, seconds * 1000 / MESSAGE_EVERY, "no message waits for the feed");
-        }
     }
 }

@@ -22,7 +22,7 @@ use bsp_sdk::vpl::vpl_sys::{
 
 use super::full_chroma_on;
 use super::runtime::Runtime;
-use super::session::{DRAIN_WAIT_MS, VplSession};
+use super::session::{DRAIN_WAIT_MS, STEPS, VplSession};
 use super::stream::Stream;
 use crate::decoder::{Decoded, Session as _};
 use crate::error::{DecodeError, Refusal, RuntimeState};
@@ -62,6 +62,8 @@ struct Fake {
     /// Frames held back until later sends or the end of the stream.
     hold: usize,
     busy: u32,
+    /// The pauses the session took for a busy device.
+    pauses: usize,
     more_surface: u32,
     in_execution: u32,
     // The record.
@@ -94,6 +96,7 @@ impl Fake {
             init_answer: MFX_ERR_NONE,
             hold: 0,
             busy: 0,
+            pauses: 0,
             more_surface: 0,
             in_execution: 0,
             started: None,
@@ -459,7 +462,9 @@ const DECODE: DecodeApi = DecodeApi {
 };
 
 fn open(stream: Stream, header: &[u8]) -> Result<VplSession, DecodeError> {
-    VplSession::open_on(VplLibrary::fake(API), DECODE, 3, stream, header)
+    VplSession::open_on(VplLibrary::fake(API), DECODE, 3, stream, header, || {
+        fake(|f| f.pauses += 1);
+    })
 }
 
 /// The fake's picture of `pts` for the 4 x 2 NV12 stream, as the seam hands it out.
@@ -677,6 +682,7 @@ fn more_surface_and_a_busy_device_call_again_and_in_execution_waits_for_the_next
     fake(|f| {
         assert_eq!(f.bitstreams.len(), 1, "the sample went in once");
         assert_eq!(f.syncs, [0, 0], "receive never waits");
+        assert_eq!(f.pauses, 1, "one for the busy answer");
     });
 }
 
@@ -693,6 +699,7 @@ fn a_device_that_stays_busy_fails_the_sample_instead_of_spinning() {
         code: busy,
     };
     assert_eq!(failed, expected);
+    assert_eq!(fake(|f| f.pauses), STEPS, "one per call");
 }
 
 #[test]

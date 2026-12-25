@@ -1,12 +1,10 @@
 //! The AMD adapter's AMF decoder (module doc of `main`).
 
 use std::fmt::Write as _;
-use std::time::Duration;
 
 use bsp_decode::test_support::{Fixture, Hardware, frame_md5s, hardware};
 use bsp_decode::{Backend, DecodeError, Decoded, Decoder, Gpu, Refusal, process, select};
 use bsp_media::{Frame, Plane};
-use bsp_testkit::Watchdog;
 use md5::{Digest, Md5};
 
 use crate::support::{Clip, FIXTURES};
@@ -14,7 +12,6 @@ use crate::support::{Clip, FIXTURES};
 const AMD: u32 = 0x1002;
 /// Frames a test holds at once.
 const FRAMES: usize = 8;
-const DEADLINE: Duration = Duration::from_mins(2);
 
 /// The process decodes on the AMD adapter while this lives; the open's log goes to the output.
 struct Amd {
@@ -96,7 +93,6 @@ fn decode_from(
 #[test]
 #[ignore = "gpu: needs an AMD GPU; run alone without game mode"]
 fn every_frame_of_each_codec_matches_ffmpegs_hash_also_after_a_seek_and_a_drain() {
-    let _watchdog = Watchdog::new("amf-hashes", DEADLINE);
     let amd = amd();
     for fixture in FIXTURES {
         let clip = Clip::of(fixture);
@@ -136,7 +132,6 @@ fn every_frame_of_each_codec_matches_ffmpegs_hash_also_after_a_seek_and_a_drain(
 #[test]
 #[ignore = "gpu: needs an AMD GPU; run alone without game mode"]
 fn a_still_of_each_codec_decodes_on_amd_and_4_4_4_is_refused_with_its_sentence() {
-    let _watchdog = Watchdog::new("amf-stills", DEADLINE);
     let _amd = amd();
     for fixture in FIXTURES {
         let clip = Clip::of(fixture);

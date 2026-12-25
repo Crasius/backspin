@@ -4,9 +4,10 @@
 //! - **Connection.** [`crate::loopback::connect`] with a 500 ms connect timeout, then rustls with
 //!   the API's [`PinnedRoot`] as its only verifier, TLS 1.2 or 1.3. Reads and writes time out
 //!   after 1 s (our own numbers: the API is on the same machine and answers in milliseconds
-//!   when it answers at all). A connection that fails, closes or answers `Connection: close` is
-//!   dropped and the next request connects again, so a game that restarted its server is found
-//!   on the next poll.
+//!   when it answers at all). Both are the caller's [`Timeouts`]; the tests have none, so a
+//!   request of theirs ends on the server's bytes or its close. A connection that fails, closes or
+//!   answers `Connection: close` is dropped and the next request connects again, so a game that
+//!   restarted its server is found on the next poll.
 //! - **A stale connection.** A kept connection the server closed while it idled fails before
 //!   the response's first byte; the request is sent once more on a new connection.
 //! - **Errors** ([`GetError`]): nothing listens, the connection ended or a timeout ran out is
@@ -34,8 +35,20 @@ use crate::loopback;
 use crate::poll::response::{self, ResponseError};
 use crate::poll::verify::PinnedRoot;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
-const IO_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a client waits for its API (module doc, Connection); `None` waits without a bound.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timeouts {
+    connect: Option<Duration>,
+    io: Option<Duration>,
+}
+
+impl Timeouts {
+    pub(crate) const LOOPBACK: Self =
+        Self { connect: Some(Duration::from_millis(500)), io: Some(Duration::from_secs(1)) };
+    #[cfg(test)]
+    pub(crate) const NONE: Self = Self { connect: None, io: None };
+}
+
 const READ_CHUNK: usize = 16 * 1024;
 /// The most one response may fill the buffer with: a full head, and a full body with the chunk
 /// framing around it.
@@ -66,6 +79,7 @@ type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 /// The client of one loopback API (module doc).
 pub(crate) struct ApiClient {
     port: u16,
+    timeouts: Timeouts,
     config: Arc<ClientConfig>,
     stream: Option<TlsStream>,
     request: String,
@@ -75,7 +89,11 @@ pub(crate) struct ApiClient {
 
 impl ApiClient {
     /// A client of `127.0.0.1:port` that trusts `root` only.
-    pub(crate) fn new(port: u16, root: PinnedRoot) -> Result<Self, rustls::Error> {
+    pub(crate) fn new(
+        port: u16,
+        root: PinnedRoot,
+        timeouts: Timeouts,
+    ) -> Result<Self, rustls::Error> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
@@ -84,6 +102,7 @@ impl ApiClient {
             .with_no_client_auth();
         Ok(Self {
             port,
+            timeouts,
             config: Arc::new(config),
             stream: None,
             request: String::new(),
@@ -153,10 +172,11 @@ impl ApiClient {
     }
 
     fn connect(&self) -> Result<TlsStream, Failure> {
-        let socket = loopback::connect(self.port, CONNECT_TIMEOUT).map_err(|_| Failure::Silent)?;
+        let socket =
+            loopback::connect(self.port, self.timeouts.connect).map_err(|_| Failure::Silent)?;
         let timeouts = socket
-            .set_read_timeout(Some(IO_TIMEOUT))
-            .and_then(|()| socket.set_write_timeout(Some(IO_TIMEOUT)))
+            .set_read_timeout(self.timeouts.io)
+            .and_then(|()| socket.set_write_timeout(self.timeouts.io))
             .and_then(|()| socket.set_nodelay(true));
         timeouts.map_err(|_| Failure::Silent)?;
         let name = ServerName::from(IpAddr::V4(Ipv4Addr::LOCALHOST));

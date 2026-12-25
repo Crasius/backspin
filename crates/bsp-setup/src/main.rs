@@ -36,9 +36,7 @@ fn main() -> ExitCode {
     } else if handover::runs_from_install(&exe) {
         let handed: Vec<OsString> = std::env::args_os().skip(1).collect();
         return report(
-            handover::hand_over(&exe, &handed, &host)
-                .map(|()| String::new())
-                .map_err(|e| e.to_string()),
+            handover::hand_over(&exe, &handed).map(|()| String::new()).map_err(|e| e.to_string()),
         );
     }
     handover::sweep();

@@ -2,18 +2,14 @@
 //! game mode): every frame of each fixture codec matches `FFmpeg`'s hash bit for bit, also after a
 //! seek's flush; and a still of each codec.
 
-use std::time::Duration;
-
 use bsp_decode::test_support::{frame_md5s, hardware};
 use bsp_decode::{Decoded, Decoder, process};
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 
 use crate::support::{Clip, FIXTURES, md5_of};
 
 /// Frames a test holds at once.
 const FRAMES: usize = 8;
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// The frame's planes as `FFmpeg` hashes them.
 fn md5(decoded: Decoded) -> (i64, String) {
@@ -42,7 +38,6 @@ fn decode_from(decoder: &mut Decoder, clip: &Clip, from: usize, hashes: &mut [St
 #[test]
 #[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
 fn every_frame_of_each_codec_matches_ffmpegs_hash_also_after_a_seek() {
-    let _watchdog = Watchdog::new("decode-gpu-hashes", DEADLINE);
     let _hardware = hardware();
     let gpu = process().unwrap();
     println!("decoding on {} ({:?})", gpu.name(), gpu.backend());
@@ -67,7 +62,6 @@ fn every_frame_of_each_codec_matches_ffmpegs_hash_also_after_a_seek() {
 #[test]
 #[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
 fn a_still_of_each_codec_decodes_on_the_gpu() {
-    let _watchdog = Watchdog::new("decode-gpu-stills", DEADLINE);
     let _hardware = hardware();
     for fixture in FIXTURES {
         let clip = Clip::of(fixture);

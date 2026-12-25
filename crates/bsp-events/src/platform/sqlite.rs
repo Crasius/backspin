@@ -237,7 +237,8 @@ mod tests {
 
     use super::*;
 
-    const BUSY: Duration = Duration::from_millis(200);
+    /// Nothing else holds the database, so no question waits for it.
+    const BUSY: Duration = Duration::ZERO;
 
     /// A statement reads its first value with its parameters bound, a `NULL` and no row are
     /// none, a missing database, a broken statement and a write are errors, and the database

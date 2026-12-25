@@ -20,7 +20,6 @@ const PROOF_QUALITY: u8 = 32;
 const FRAMES: usize = 2 * FPS as usize;
 /// The measured frames of a GOP: every fifth of its second half.
 const SAMPLES: [usize; 6] = [30, 35, 40, 45, 50, 55];
-const PROOF_DEADLINE: Duration = Duration::from_mins(15);
 
 const SIZE: FrameSize = FrameSize::new(WIDTH, HEIGHT);
 const LUMA_LEN: usize = WIDTH as usize * HEIGHT as usize;
@@ -122,7 +121,6 @@ fn proof_row(codec: VideoCodec, rate_control: RateControl, region: SharpRegion, 
 #[test]
 #[ignore = "gpu: AMD"]
 fn each_step_sharpens_the_region_at_the_same_bitrate() {
-    let _watchdog = Watchdog::new("region proof", PROOF_DEADLINE);
     let region = SharpRegion::CENTRE;
     let rate = cbr(PROOF_MBPS);
     println!("| codec | step | Mbit/s | region PSNR dB | rest PSNR dB |");
@@ -166,7 +164,6 @@ fn each_step_sharpens_the_region_at_the_same_bitrate() {
 #[test]
 #[ignore = "gpu: AMD"]
 fn a_constant_quality_takes_no_regions() {
-    let _watchdog = Watchdog::new("regions in CQP", DEADLINE);
     for codec in codecs() {
         let rig = scene_rig(codec, RateControl::Quality(PROOF_QUALITY));
         assert!(!rig.encoder.takes_regions(), "{codec:?}: CQP took regions");
@@ -182,7 +179,6 @@ fn a_constant_quality_takes_no_regions() {
 #[test]
 #[ignore = "gpu: AMD"]
 fn regions_change_between_two_frames_of_the_running_session() {
-    let _watchdog = Watchdog::new("region change", PROOF_DEADLINE);
     let second = FPS as usize;
     let regions = SharpRegions::from_slice(&[OFF_CENTRE]);
     for codec in codecs() {

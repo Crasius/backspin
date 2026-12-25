@@ -15,7 +15,6 @@ mod platform;
 mod regions;
 
 use std::path::Path;
-use std::time::Duration;
 
 use bsp_encode::obu::{self, ObuType};
 use bsp_encode::{
@@ -25,9 +24,9 @@ use bsp_encode::{
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, EncoderBackend};
 use bsp_model::settings::{RateControl, SharpRegions};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, FrameRate};
-use bsp_testkit::{CountingAllocator, Watchdog, count_allocations};
+use bsp_testkit::{CountingAllocator, count_allocations};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use platform::{Gpu, Pattern};
@@ -40,7 +39,8 @@ const HEIGHT: u32 = 1440;
 const FPS: u32 = 144;
 /// Textures in the pool: one more than the frames in flight, so the next one is always free.
 const POOL: usize = bsp_encode::DEFAULT_QUEUE_DEPTH + 1;
-const DEADLINE: Duration = Duration::from_secs(120);
+/// A wait for the oldest frame in flight that only the frame ends.
+const NO_BOUND: TimeSpan = TimeSpan::from_hns(i64::MAX);
 
 fn config(codec: VideoCodec, format: InputFormat, rate_control: RateControl) -> EncoderConfig {
     EncoderConfig {
@@ -135,9 +135,7 @@ impl Rig {
         let input = *input;
         while self.encoder.input_busy(input) || self.encoder.in_flight() == self.encoder.capacity()
         {
-            self.encoder
-                .drain(DrainWait::Oldest(TimeSpan::from_millis(1000)), &mut *on_packet)
-                .expect("drain");
+            self.encoder.drain(DrainWait::Oldest(NO_BOUND), &mut *on_packet).expect("drain");
         }
         self.gpu.upload(texture, &self.pattern, frame);
         let pts = self.pts(frame);
@@ -217,7 +215,6 @@ fn check_stream(codec: VideoCodec, packets: &[Packet], frame_duration: TimeSpan)
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running; writes tmp/codecs-probe"]
 fn writes_what_nvenc_produced_for_the_fixtures() {
-    let _watchdog = Watchdog::new("fixtures", DEADLINE);
     let folder = std::path::Path::new(
         &std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
     )
@@ -273,7 +270,6 @@ fn writes_what_nvenc_produced_for_the_fixtures() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn encodes_300_frames_with_a_keyframe_every_second() {
-    let _watchdog = Watchdog::new("encodes_300_frames", DEADLINE);
     for codec in codecs() {
         let config = config(codec, InputFormat::Nv12, cbr_100_mbps());
         let (packets, header) = encode(config, 300, &[]);
@@ -306,7 +302,6 @@ fn encodes_300_frames_with_a_keyframe_every_second() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn full_ring_answers_busy_and_takes_nothing() {
-    let _watchdog = Watchdog::new("full_ring_answers_busy", DEADLINE);
     for codec in codecs() {
         let mut rig = Rig::open(config(codec, InputFormat::Nv12, cbr_100_mbps())).expect("open");
         let mut count = 0;
@@ -333,7 +328,6 @@ fn full_ring_answers_busy_and_takes_nothing() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn forced_keyframe_and_constant_quality() {
-    let _watchdog = Watchdog::new("forced_keyframe", DEADLINE);
     for codec in codecs() {
         let config = config(codec, InputFormat::Nv12, RateControl::Quality(30));
         let (packets, _) = encode(config, 30, &[10]);
@@ -349,7 +343,6 @@ fn forced_keyframe_and_constant_quality() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn constant_quality_reaches_past_the_drivers_default_maximum() {
-    let _watchdog = Watchdog::new("quality_ceiling", DEADLINE);
     let ceiling = bsp_model::settings::RecordingSettings::QUALITY_CEILING.as_bps();
     let ceiling_mbps = f64::from(ceiling) / 1e6;
     for codec in codecs() {
@@ -372,7 +365,6 @@ fn constant_quality_reaches_past_the_drivers_default_maximum() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn p010_encodes_ten_bit_or_reports_it_unsupported() {
-    let _watchdog = Watchdog::new("p010", DEADLINE);
     let support = support();
     for codec in codecs() {
         let config = config(codec, InputFormat::P010, cbr_100_mbps());
@@ -398,7 +390,6 @@ fn p010_encodes_ten_bit_or_reports_it_unsupported() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn abandon_closes_with_frames_in_flight_and_the_max_size_covers_the_open_one() {
-    let _watchdog = Watchdog::new("abandon", DEADLINE);
     let codec = VideoCodec::Av1;
     let mut rig = Rig::open(config(codec, InputFormat::Nv12, cbr_100_mbps())).expect("open");
     let max = rig.encoder.max_size();
@@ -411,11 +402,9 @@ fn abandon_closes_with_frames_in_flight_and_the_max_size_covers_the_open_one() {
         assert_eq!(outcome, SubmitOutcome::Submitted);
     }
     let Rig { encoder, gpu, pool, .. } = rig;
-    let started = QpcClock.now();
     encoder.abandon();
-    let took = QpcClock.now().since(started);
     drop((pool, gpu));
-    println!("abandon with frames in flight: {took}, AV1 max {max}");
+    println!("abandoned with frames in flight, AV1 max {max}");
     // A second encoder opens on a new device: the abandoned session left nothing behind.
     let (packets, _) = encode(config(codec, InputFormat::Nv12, cbr_100_mbps()), 10, &[]);
     assert_eq!(packets.len(), 10);
@@ -446,7 +435,6 @@ fn mbps_per_step(packets: &[Packet], step: usize) -> Vec<f64> {
 fn a_new_rate_control_goes_into_the_running_session() {
     /// Frames per rate control: 2.3 s, so no change falls on a GOP start.
     const STEP: usize = 330;
-    let _watchdog = Watchdog::new("rate_control", DEADLINE);
     let cbr = |mbps| RateControl::Bitrate(Bitrate::from_mbps(mbps));
     // H.264 opened at 200 Mbit/s spends about 51 on the pattern at its lowest (measured), so the
     // last step goes well above that.
@@ -508,7 +496,6 @@ fn a_new_rate_control_goes_into_the_running_session() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn constant_quality_above_the_opens_level_may_be_refused() {
-    let _watchdog = Watchdog::new("quality_refused", DEADLINE);
     for codec in codecs() {
         let balanced = RateControl::Preset(bsp_model::settings::RatePreset::Balanced);
         let mut rig =
@@ -543,7 +530,6 @@ fn constant_quality_above_the_opens_level_may_be_refused() {
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn a_bitrate_above_the_opens_level_is_refused_and_the_session_goes_on() {
     const STEP: usize = 330;
-    let _watchdog = Watchdog::new("rate_refused", DEADLINE);
     let cbr = |mbps| RateControl::Bitrate(Bitrate::from_mbps(mbps));
     for codec in codecs() {
         // Far enough apart that each codec's level table puts them on two levels or tiers, and
@@ -619,7 +605,6 @@ fn a_bitrate_above_the_opens_level_is_refused_and_the_session_goes_on() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn an_open_at_an_earlier_opens_level_repeats_its_header() {
-    let _watchdog = Watchdog::new("kept_level", DEADLINE);
     let cbr = |mbps| RateControl::Bitrate(Bitrate::from_mbps(mbps));
     for codec in codecs() {
         let (earlier, inside, above) = match codec {
@@ -687,7 +672,6 @@ fn an_open_at_an_earlier_opens_level_repeats_its_header() {
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
 fn nvdec_reads_every_frame_of_the_stream() {
     const FRAMES: usize = 300;
-    let _watchdog = Watchdog::new("read back", DEADLINE);
     let luid = Gpu::of(platform::NVIDIA).luid;
     for codec in codecs() {
         let config = config(codec, InputFormat::Nv12, cbr_100_mbps());

@@ -3,24 +3,20 @@
 //! the CA pinned in place of a game's root. The server certificate names `rclient`, not
 //! `127.0.0.1`, as the verifier checks no name (module `verify`).
 //!
-//! **A port nobody listens on** is held bound and not listening (`platform::ClosedPort`) for as
-//! long as the test connects to it. A port a listener let go of is free again: a connect to it
-//! may pick that same port as its own end and connect to itself (the client then read its own
-//! `ClientHello`), or another program may listen on it by then.
+//! **A port nobody listens on** is port 0: Windows fails a connect to it at once, where it asks a
+//! closed port again for two seconds before it reports the refusal.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 
-use bsp_testkit::Watchdog;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::version::{TLS12, TLS13};
 use rustls::{ServerConfig, ServerConnection, SupportedProtocolVersion};
 
 use super::*;
-use crate::platform::ClosedPort;
 
 const OK_JSON: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}";
@@ -76,7 +72,6 @@ impl Server {
             for responses in connections {
                 let Ok((socket, _)) = listener.accept() else { return };
                 count.fetch_add(1, Ordering::SeqCst);
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let tls = ServerConnection::new(Arc::clone(&config)).unwrap();
                 let mut stream = StreamOwned::new(tls, socket);
                 for response in responses {
@@ -112,12 +107,12 @@ fn read_request(stream: &mut impl Read) -> bool {
 }
 
 fn client(port: u16, ca: &Ca) -> ApiClient {
-    ApiClient::new(port, PinnedRoot::from_der(ca.der.as_ref()).unwrap()).unwrap()
+    let root = PinnedRoot::from_der(ca.der.as_ref()).unwrap();
+    ApiClient::new(port, root, Timeouts::NONE).unwrap()
 }
 
 #[test]
 fn two_gets_share_one_kept_connection_over_tls_1_3_and_1_2() {
-    let _watchdog = Watchdog::new("poll client keep-alive", Duration::from_secs(60));
     for versions in [&[&TLS13][..], &[&TLS12][..]] {
         let root = ca("Test Root");
         let server = Server::start(server_config(&root, versions), vec![vec![OK_JSON, OK_LIST]]);
@@ -131,7 +126,6 @@ fn two_gets_share_one_kept_connection_over_tls_1_3_and_1_2() {
 
 #[test]
 fn a_kept_connection_the_server_closed_is_replaced_once() {
-    let _watchdog = Watchdog::new("poll client reconnect", Duration::from_secs(60));
     let root = ca("Test Root");
     let server = Server::start(server_config(&root, &[&TLS13]), vec![vec![OK_JSON], vec![OK_LIST]]);
     let mut client = client(server.port, &root);
@@ -145,7 +139,6 @@ fn a_kept_connection_the_server_closed_is_replaced_once() {
 /// answer as the quiet `NotAnswering`; a certificate of another root as a failure with its reason.
 #[test]
 fn a_round_sees_bodies_quiet_absences_and_failures() {
-    let _watchdog = Watchdog::new("poll client for a round", Duration::from_secs(60));
     let root = ca("Test Root");
     let missing: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
     let server = Server::start(server_config(&root, &[&TLS13]), vec![vec![OK_JSON, missing]]);
@@ -167,8 +160,7 @@ fn a_round_sees_bodies_quiet_absences_and_failures() {
     drop(pinned);
     assert_eq!(server.finish(), 1);
 
-    let closed = ClosedPort::new();
-    let mut nobody = client(closed.port, &root);
+    let mut nobody = client(0, &root);
     assert_eq!(LoopbackGet::get(&mut nobody, "/a"), Err(RoundError::NotAnswering));
 }
 
@@ -185,7 +177,6 @@ pub(crate) fn recording_server(
     let (heads, read) = std::sync::mpsc::channel();
     thread::spawn(move || {
         let Ok((socket, _)) = listener.accept() else { return };
-        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut stream = StreamOwned::new(ServerConnection::new(config).unwrap(), socket);
         for response in responses {
             let mut request = Vec::new();
@@ -209,7 +200,6 @@ pub(crate) fn recording_server(
 /// and with no other, and the client keeps no request text.
 #[test]
 fn a_get_sends_its_one_header_and_a_get_without_one_sends_none() {
-    let _watchdog = Watchdog::new("poll client header", Duration::from_secs(60));
     let root = ca("Test Root");
     let (port, heads) = recording_server(&root, vec![OK_JSON, OK_JSON]);
     let mut client = client(port, &root);

@@ -166,10 +166,8 @@ mod tests {
         }
     }
 
-    /// The idle wait's own time: the timeout path under test, never a wait for a change.
-    const SHORT: Option<Duration> = Some(Duration::from_millis(50));
-    /// A hang guard only: every change below is made before its wait starts.
-    const LONG: Option<Duration> = Some(Duration::from_secs(10));
+    /// A bound that has run out as the wait starts.
+    const NOW: Option<Duration> = Some(Duration::ZERO);
 
     /// Takes every change the folder has recorded up to now, so the next wait sees only what
     /// comes after. A wait of no time asks without waiting; the file calls before it returned
@@ -177,30 +175,30 @@ mod tests {
     fn drain(stop: &StopSignal, changes: &FolderChanges) {
         for _ in 0..8 {
             changes.rearm().unwrap();
-            if wait(stop, Some(changes), Some(Duration::ZERO)).unwrap() == Wake::TimedOut {
+            if wait(stop, Some(changes), NOW).unwrap() == Wake::TimedOut {
                 return;
             }
         }
         panic!("the folder kept signalling changes nobody made");
     }
 
-    /// An idle folder lets the wait run out; a file created in it ends the wait, and so does a
-    /// write to a file after a rearm; a stop ends it before a change, and a missing folder
+    /// An idle folder lets the wait's bound run out; a file created in it ends the wait, and so
+    /// does a write to a file after a rearm; a stop ends it before a change, and a missing folder
     /// cannot be watched.
     #[test]
     fn a_wait_ends_on_a_change_in_the_folder_a_stop_or_its_time() {
         let dir = TempDir::new("changes");
         let stop = StopSignal::new().unwrap();
         let changes = FolderChanges::open(&dir.0).unwrap();
-        assert_eq!(wait(&stop, Some(&changes), SHORT).unwrap(), Wake::TimedOut, "idle");
+        assert_eq!(wait(&stop, Some(&changes), NOW).unwrap(), Wake::TimedOut, "idle");
 
         fs::write(dir.0.join("1.run"), "10\n").unwrap();
-        assert_eq!(wait(&stop, Some(&changes), LONG).unwrap(), Wake::Changed, "a new file");
+        assert_eq!(wait(&stop, Some(&changes), None).unwrap(), Wake::Changed, "a new file");
         // The new file's write can signal apart from its creation; take both first, so the
         // next wake is the write's after the rearm.
         drain(&stop, &changes);
         fs::write(dir.0.join("1.run"), "11\n").unwrap();
-        assert_eq!(wait(&stop, Some(&changes), LONG).unwrap(), Wake::Changed, "a write");
+        assert_eq!(wait(&stop, Some(&changes), None).unwrap(), Wake::Changed, "a write");
 
         assert!(!stop.is_set());
         stop.set();

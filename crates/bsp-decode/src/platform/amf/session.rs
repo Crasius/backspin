@@ -19,15 +19,15 @@
 //!   to `AMF_EOF`; the decode goes on with the next send without a flush (`QueryOutput` in the
 //!   API reference: "after which input samples can continue to be submitted").
 //! - **Waiting** polls `QueryOutput`, since AMF's decoder has no blocking query: it yields for
-//!   the first 2 ms, then sleeps a millisecond per poll, and fails after 5 s (our bounds).
+//!   the first 2 ms, then sleeps a millisecond per poll, and fails after 5 s (our bounds). The
+//!   clock and the pause between two polls are the engine's, so a test steps them.
 
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use bsp_media::Frame;
 use bsp_media::codec::nal;
 use bsp_model::clip::VideoCodec;
-use bsp_model::time::{Clock, QpcClock, TimeSpan};
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_sdk::amf::amf_sys::{AMF_INPUT_FULL, AMF_NEED_MORE_INPUT, AMF_OK, AMF_REPEAT, AmfResult};
 
 use super::failed;
@@ -55,6 +55,18 @@ pub(crate) trait Engine {
     fn query(&mut self) -> Result<Polled, DecodeError>;
     fn drain(&mut self) -> AmfResult;
     fn flush(&mut self) -> AmfResult;
+    /// The time the waits are bounded by.
+    fn now(&self) -> Timestamp;
+    /// Lets the component work before the next `QueryOutput` (module doc, Waiting).
+    fn pause(&mut self, pause: Pause);
+}
+
+/// A pause between two polls (module doc, Waiting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pause {
+    Yield,
+    /// A millisecond.
+    Sleep,
 }
 
 /// The call a stream whose picture size changes is refused under (module doc, Input).
@@ -113,25 +125,17 @@ impl<E: Engine> AmfSession<E> {
 
     /// Waits until the component answers with a frame or the drain's end (module doc, Waiting).
     fn wait(&mut self) -> Result<(), DecodeError> {
-        let started = QpcClock.now();
+        let started = self.engine.now();
         loop {
             if self.take()? {
                 return Ok(());
             }
-            let waited = QpcClock.now().since(started);
+            let waited = self.engine.now().since(started);
             if waited > PATIENCE {
                 tracing::warn!(pending = self.pending, "decode: AMF gave no frame in time");
                 return Err(failed("AMFComponent::QueryOutput", AMF_REPEAT));
             }
-            if waited < SPIN {
-                std::thread::yield_now();
-            } else {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "AMF's decoder has no blocking query; the wait polls it (module doc)"
-                )]
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            self.engine.pause(if waited < SPIN { Pause::Yield } else { Pause::Sleep });
         }
     }
 
@@ -266,6 +270,10 @@ mod tests {
         draining: bool,
         drains: usize,
         flushes: usize,
+        /// Polls answered with nothing before the next frame or end is ready.
+        busy: usize,
+        /// The pauses taken, each a millisecond long.
+        pauses: Vec<Pause>,
     }
 
     impl Engine for Fake {
@@ -291,6 +299,10 @@ mod tests {
         }
 
         fn query(&mut self) -> Result<Polled, DecodeError> {
+            if self.busy > 0 {
+                self.busy -= 1;
+                return Ok(Polled::NotYet);
+            }
             if let Some(pts) = self.out.pop_front() {
                 return Ok(Polled::Frame(frame(pts)));
             }
@@ -315,6 +327,15 @@ mod tests {
             self.held.clear();
             self.out.clear();
             AMF_OK
+        }
+
+        fn now(&self) -> Timestamp {
+            let paused = i64::try_from(self.pauses.len()).unwrap();
+            Timestamp::from_hns(0) + TimeSpan::from_millis(paused)
+        }
+
+        fn pause(&mut self, pause: Pause) {
+            self.pauses.push(pause);
         }
     }
 
@@ -425,6 +446,24 @@ mod tests {
         session.prime(&[]).unwrap();
         let error = session.send(&mut [1], 0).unwrap_err();
         assert_eq!(error, failed(RESIZED, AMF_RESOLUTION_CHANGED));
+    }
+
+    #[test]
+    fn a_wait_yields_then_sleeps_and_fails_once_its_patience_ran_out() {
+        let mut session = on(Fake { delay: 1, ..Fake::default() });
+        session.prime(&[]).unwrap();
+        session.send(&mut [1], 0).unwrap();
+        session.engine.busy = 4;
+        assert_eq!(pts(session.drain().unwrap()), Some(0));
+        assert_eq!(session.engine.pauses, [Pause::Yield, Pause::Yield, Pause::Sleep, Pause::Sleep]);
+
+        let mut session = on(Fake { delay: 1, ..Fake::default() });
+        session.prime(&[]).unwrap();
+        session.send(&mut [1], 0).unwrap();
+        session.engine.busy = usize::MAX;
+        let error = session.drain().map(drop).unwrap_err();
+        assert_eq!(error, failed("AMFComponent::QueryOutput", AMF_REPEAT));
+        assert!(session.engine.now() > Timestamp::from_hns(0) + PATIENCE);
     }
 
     #[test]

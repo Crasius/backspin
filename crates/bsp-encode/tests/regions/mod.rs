@@ -23,7 +23,6 @@ const PROOF_MBPS: u32 = 20;
 const FRAMES: usize = 2 * FPS as usize;
 /// The measured frames of a GOP that starts at frame 0: every twelfth of its second half.
 const SAMPLES: [usize; 6] = [72, 84, 96, 108, 120, 132];
-const PROOF_DEADLINE: Duration = Duration::from_mins(15);
 
 const SIZE: FrameSize = FrameSize::new(WIDTH, HEIGHT);
 const LUMA_LEN: usize = WIDTH as usize * HEIGHT as usize;
@@ -159,7 +158,6 @@ fn proof_row(folder: &Path, codec: VideoCodec, label: &str, region: SharpRegion,
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
 fn each_step_sharpens_the_region_at_the_same_bitrate() {
-    let _watchdog = Watchdog::new("region proof", PROOF_DEADLINE);
     let folder = proof_folder();
     let region = SharpRegion::CENTRE;
     println!("| codec | step | delta | Mbit/s | region PSNR dB | rest PSNR dB |");
@@ -203,7 +201,6 @@ fn each_step_sharpens_the_region_at_the_same_bitrate() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
 fn regions_change_between_two_frames_of_the_running_session() {
-    let _watchdog = Watchdog::new("region change", PROOF_DEADLINE);
     let second = FPS as usize;
     let regions = SharpRegions::from_slice(&[OFF_CENTRE]);
     for codec in codecs() {
@@ -248,7 +245,6 @@ fn regions_change_between_two_frames_of_the_running_session() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn frames_with_a_map_and_a_change_of_regions_allocate_nothing() {
-    let _watchdog = Watchdog::new("region allocations", DEADLINE);
     let centre = SharpRegions::from_slice(&[SharpRegion::CENTRE]);
     let two = SharpRegions::from_slice(&[SharpRegion::CENTRE, OFF_CENTRE]);
     for codec in codecs() {

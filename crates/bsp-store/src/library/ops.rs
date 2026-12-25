@@ -13,6 +13,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
@@ -37,7 +38,16 @@ pub fn update_sidecar(
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let _lock = ClipLock::take(entry.id)?;
+    update_sidecar_within(entry, change, Some(lock::WAIT))
+}
+
+/// [`update_sidecar`] with the bound of its wait for the lock ([`ClipLock::take_within`]).
+pub(super) fn update_sidecar_within(
+    entry: &ClipEntry,
+    change: impl FnOnce(&mut Sidecar),
+    wait: Option<Duration>,
+) -> io::Result<ClipEntry> {
+    let _lock = ClipLock::take_within(entry.id, wait)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, change)?;
     Ok(with_sidecar(entry, sidecar))
 }

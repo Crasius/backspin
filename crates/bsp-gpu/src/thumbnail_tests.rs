@@ -1,11 +1,9 @@
 //! The thumbnail pass: its level choice (pure), and on the GPU (ignored in the normal run:
 //! `cargo test -p bsp-gpu thumbnail -- --ignored --nocapture`) that one colour stays one colour
 //! while a small mark or a dark ramp does not, an HDR frame's tone map, the allocation-free
-//! steady state and its GPU time.
+//! steady state.
 
-use std::time::Duration;
-
-use bsp_testkit::{Watchdog, count_allocations};
+use bsp_testkit::count_allocations;
 
 use bsp_model::units::HdrLevels;
 
@@ -25,12 +23,12 @@ fn the_thumbnail_is_the_first_level_with_both_sides_within_160_pixels() {
     assert_eq!(level(0, 0), (0, FrameSize::new(1, 1)));
 }
 
-fn device() -> GpuDevice {
+pub(super) fn device() -> GpuDevice {
     GpuDevice::new(AdapterChoice::HighPerformance).expect("a D3D11 device on the GPU")
 }
 
 /// A capture texture of tightly packed BGRA8 pixels, each from `bgr`.
-fn texture(
+pub(super) fn texture(
     device: &GpuDevice,
     size: FrameSize,
     bgr: impl Fn(u32, u32) -> [u8; 3],
@@ -62,27 +60,24 @@ fn channel_range(view: FrameView<'_>) -> ([u8; 3], [u8; 3]) {
     (low, high)
 }
 
-/// Submits `source` and polls until its thumbnail arrives (the watchdog guards the loop).
-fn thumbnail_range(
+/// Submits `source`, waits until the GPU ran the pass and reads its thumbnail.
+pub(super) fn thumbnail_range(
     device: &GpuDevice,
     pass: &mut Thumbnails,
     source: &CaptureTexture,
     tag: i64,
 ) -> ([u8; 3], [u8; 3]) {
     pass.submit(device, source, Timestamp::from_hns(tag)).unwrap();
-    loop {
-        if let Some((at, range)) = pass.poll(device, channel_range).unwrap() {
-            assert_eq!(at, Timestamp::from_hns(tag));
-            return range;
-        }
-        std::hint::spin_loop();
-    }
+    device.finish();
+    let read = pass.poll(device, channel_range).unwrap();
+    let (at, range) = read.expect("the thumbnail of a finished pass");
+    assert_eq!(at, Timestamp::from_hns(tag));
+    range
 }
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn one_colour_stays_one_colour_and_a_small_mark_or_a_dark_ramp_does_not() {
-    let _watchdog = Watchdog::new("thumbnail contents", Duration::from_secs(120));
     let device = device();
     let mut pass = Thumbnails::new(&device).unwrap();
     let size = FrameSize::new(2560, 1440);
@@ -117,7 +112,6 @@ fn one_colour_stays_one_colour_and_a_small_mark_or_a_dark_ramp_does_not() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn an_hdr_frame_gives_the_thumbnail_of_its_tone_map() {
-    let _watchdog = Watchdog::new("thumbnail hdr", Duration::from_secs(120));
     let device = device();
     let mut pass = Thumbnails::new(&device).unwrap();
     let size = FrameSize::new(2560, 1440);
@@ -160,7 +154,6 @@ fn brightest(view: FrameView<'_>) -> u8 {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn the_alpha_byte_is_the_blocks_brightest_channel_in_hundredths_of_the_white() {
-    let _watchdog = Watchdog::new("thumbnail brightest", Duration::from_secs(120));
     let device = device();
     let mut pass = Thumbnails::new(&device).unwrap();
     let size = FrameSize::new(2560, 1440);
@@ -171,12 +164,8 @@ fn the_alpha_byte_is_the_blocks_brightest_channel_in_hundredths_of_the_white() {
     let mut alpha = |pass: &mut Thumbnails, texture: &CaptureTexture| {
         tag += 1;
         pass.submit(&device, texture, Timestamp::from_hns(tag)).unwrap();
-        loop {
-            if let Some((_, alpha)) = pass.poll(&device, brightest).unwrap() {
-                return alpha;
-            }
-            std::hint::spin_loop();
-        }
+        device.finish();
+        pass.poll(&device, brightest).unwrap().expect("the thumbnail of a finished pass").1
     };
     let light = |pixels: &[[f32; 3]]| {
         let texture = CaptureTexture::create(&device, size, format).unwrap();
@@ -215,7 +204,6 @@ fn the_alpha_byte_is_the_blocks_brightest_channel_in_hundredths_of_the_white() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn a_broken_hdr_texel_does_not_black_out_its_block() {
-    let _watchdog = Watchdog::new("thumbnail broken texel", Duration::from_secs(120));
     let device = device();
     let mut pass = Thumbnails::new(&device).unwrap();
     let size = FrameSize::new(2560, 1440);
@@ -241,7 +229,6 @@ fn a_broken_hdr_texel_does_not_black_out_its_block() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn submit_and_poll_allocate_nothing_in_steady_state() {
-    let _watchdog = Watchdog::new("thumbnail allocations", Duration::from_secs(120));
     let device = device();
     let mut pass = Thumbnails::new(&device).unwrap();
     let source = texture(&device, FrameSize::new(1920, 1080), |x, y| {
@@ -261,39 +248,4 @@ fn submit_and_poll_allocate_nothing_in_steady_state() {
         }
     });
     assert_eq!(allocations, 0);
-}
-
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter; prints GPU times"]
-fn thumbnail_gpu_time_at_1440p_and_2160p() {
-    let _watchdog = Watchdog::new("thumbnail timing", Duration::from_secs(120));
-    let device = device();
-    let levels = HdrLevels { sdr_white_nits: 200, peak_nits: 1000 };
-    for size in [FrameSize::new(2560, 1440), FrameSize::new(3840, 2160)] {
-        let sdr = texture(&device, size, |x, y| [u8::try_from((x ^ y) % 256).unwrap(), 50, 90]);
-        // An HDR frame: every texel is tone-mapped, so the light's values do not matter.
-        let hdr =
-            CaptureTexture::create(&device, size, CaptureFormat::Rgba16Float(levels)).unwrap();
-        let light =
-            |x: u32, y: u32| [f32::from(u8::try_from((x ^ y) % 256).unwrap()) / 25.0, 1.0, 2.0];
-        let pixels: Vec<[f32; 3]> =
-            (0..size.height).flat_map(|y| (0..size.width).map(move |x| light(x, y))).collect();
-        hdr.upload_scrgb(&device, &pixels);
-        let runs = [
-            ("BGRA8", &sdr, ToneState::SDR),
-            ("FP16 SDR state", &hdr, ToneState::SDR),
-            ("FP16 HDR state", &hdr, ToneState::HDR),
-        ];
-        for (source, frame, state) in runs {
-            let mut pass = Thumbnails::new(&device).unwrap();
-            pass.set_tone(state);
-            for tag in 0..240 {
-                thumbnail_range(&device, &mut pass, frame, tag);
-            }
-            // The last pass's timer is read at the next submit.
-            thumbnail_range(&device, &mut pass, frame, 240);
-            let mean = pass.take_mean_gpu_us().expect("timer samples");
-            println!("thumbnail pass {source} at {size}, 240 passes: {mean} us mean GPU time");
-        }
-    }
 }

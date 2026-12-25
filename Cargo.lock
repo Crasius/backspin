@@ -723,6 +723,7 @@ dependencies = [
 name = "bsp-capture"
 version = "0.7.2"
 dependencies = [
+ "bsp-capture",
  "bsp-games",
  "bsp-model",
  "bsp-testkit",

@@ -46,6 +46,31 @@ use super::mailbox::{Mail, Post};
 use super::{Files, Sweep};
 use crate::library::leaves_after_upload;
 
+/// The job on its worker.
+pub(super) struct Running {
+    pub(super) job: u64,
+    /// The clip, and whether the user asked for it; `None` for the sweep.
+    pub(super) clip: Option<(ClipId, bool)>,
+    pub(super) size: u64,
+    pub(super) stop: Arc<StopSignal>,
+    pub(super) target: Arc<dyn Target>,
+    pub(super) progress: Arc<Progress>,
+    pub(super) handle: JoinHandle<()>,
+}
+
+impl Running {
+    /// Stops the job (`super::control`, A game that starts).
+    pub(super) fn stop(&self) {
+        self.stop.stop();
+        self.target.hang_up();
+    }
+
+    /// A copy the add-on started by itself, which a game stops.
+    pub(super) fn automatic(&self) -> bool {
+        self.clip.is_none_or(|(_, asked)| !asked)
+    }
+}
+
 /// How long a clip whose file could not be read waits (the S3 add-on's number).
 const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 

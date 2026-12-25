@@ -29,14 +29,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_cloud::gate::{WaitReason, game_gate};
 use bsp_cloud::pace::Progress;
 use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
-use bsp_cloud::target::Target;
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::{Kept, Text};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
@@ -52,7 +50,7 @@ use super::mailbox::{Mail, Mailbox, Post};
 use super::recorder::RecorderLink;
 use super::sends::Sends;
 use super::status::{self, Board};
-use super::work::{self, Bench, Failure, Job, Outcome};
+use super::work::{self, Bench, Failure, Job, Outcome, Running};
 use super::{Desk, Files, Words};
 use crate::language::Said;
 use crate::recorder::RECONNECT;
@@ -63,31 +61,6 @@ const TICK: TimeSpan = TimeSpan::from_secs(1);
 const RESCAN: TimeSpan = TimeSpan::from_secs(300);
 /// The longest sleep with nothing to do (the S3 add-on's).
 const LONGEST: TimeSpan = TimeSpan::from_secs(900);
-
-/// The job on its worker.
-pub(super) struct Running {
-    job: u64,
-    /// The clip, and whether the user asked for it; `None` for the sweep.
-    pub(super) clip: Option<(ClipId, bool)>,
-    pub(super) size: u64,
-    stop: Arc<StopSignal>,
-    target: Arc<dyn Target>,
-    pub(super) progress: Arc<Progress>,
-    handle: JoinHandle<()>,
-}
-
-impl Running {
-    /// Stops the job (module doc, A game that starts).
-    fn stop(&self) {
-        self.stop.stop();
-        self.target.hang_up();
-    }
-
-    /// A copy the add-on started by itself, which a game stops.
-    fn automatic(&self) -> bool {
-        self.clip.is_none_or(|(_, asked)| !asked)
-    }
-}
 
 /// The loop's state (module doc).
 pub struct Moves<M> {

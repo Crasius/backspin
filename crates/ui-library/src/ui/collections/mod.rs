@@ -23,6 +23,7 @@
 
 mod delete;
 mod drag_out;
+mod drop;
 mod head;
 mod quick;
 mod rail;

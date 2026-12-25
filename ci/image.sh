@@ -67,7 +67,8 @@ rm "$work/crane.tar.gz"
 # the crates of Cargo.lock, and the builds. The first two are packed so that the same files give the
 # same bytes: sorted, without owners, access or change times, every file dated 2000-01-01. After a
 # change that touches neither, the registry has them already, and so has every machine that ran a
-# job before, which then pulls only the builds. Cargo compares no time of theirs for equality.
+# job before, which then pulls only the builds. No crate's freshness hangs on their times; cargo only
+# asks rustc for its version once more after a cold build.
 # The builds keep their modification times to the nanosecond, which cargo's freshness checks
 # compare, hence the POSIX format. Paths are relative to /, as the layers lay them over the base.
 pack() {

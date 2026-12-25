@@ -9,7 +9,6 @@ use bsp_events::poll::PollUpdate;
 use bsp_integration::{LoopbackGet, RoundError};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
-use bsp_testkit::Watchdog;
 
 use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
@@ -61,7 +60,6 @@ fn post(harness: &mut Harness, update: PollUpdate, secs: i64) {
 
 #[test]
 fn the_owners_kills_save_an_auto_clip_with_their_markers_at_the_kills_times() {
-    let _watchdog = Watchdog::new("poll auto clips", Duration::from_secs(60));
     let mut harness = Harness::new("poll", LEAGUE, settings());
     post(&mut harness, PollUpdate::Answering(league()), 99);
     post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
@@ -84,7 +82,6 @@ fn the_owners_kills_save_an_auto_clip_with_their_markers_at_the_kills_times() {
 
 #[test]
 fn poll_events_and_failures_route_only_while_the_runs_game_runs_the_source() {
-    let _watchdog = Watchdog::new("poll routing", Duration::from_secs(60));
     let mut off = settings();
     off.auto_clips.disabled_games = vec![GameId::new(LEAGUE)];
     // League's API answers while CS2 runs; League runs but the user switched it off.
@@ -105,7 +102,6 @@ fn poll_events_and_failures_route_only_while_the_runs_game_runs_the_source() {
 
 #[test]
 fn a_failure_is_told_under_the_label_and_a_silent_api_starts_a_new_baseline() {
-    let _watchdog = Watchdog::new("poll states", Duration::from_secs(60));
     let mut harness = Harness::new("poll-states", LEAGUE, settings());
     post(&mut harness, PollUpdate::Failed(league(), "a malformed response".to_owned()), 98);
     let failure = ("League of Legends integration".to_owned(), "a malformed response".to_owned());

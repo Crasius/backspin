@@ -230,6 +230,11 @@ impl VideoRoute {
         self.feed.is_some()
     }
 
+    /// The installed feed has seen its first keyframe: the last packet routed went into it.
+    pub(crate) fn is_recording(&self) -> bool {
+        self.has_feed() && !self.awaiting_key
+    }
+
     /// Starts (`Some`) or ends (`None`) the recording's feed.
     pub(crate) fn set_feed(&mut self, feed: Option<FeedProducer>) {
         self.awaiting_key = feed.is_some();

@@ -20,7 +20,6 @@
 
 use std::fs;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::control::PipelineEvent;
@@ -33,7 +32,6 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library;
-use bsp_testkit::Watchdog;
 
 use super::super::detect_tests::{
     Harness, OBJECTIVE, OWN_GAME, at, edit_rules, moments, near, settings, shown,
@@ -65,7 +63,6 @@ fn every_pair_a_fight() -> Settings {
 
 #[test]
 fn an_auto_clip_file_is_named_after_its_events_and_the_sidecar_holds_the_same_markers() {
-    let _watchdog = Watchdog::new("clip name", Duration::from_secs(60));
     let mut harness = Harness::session("clip-name", "the-finals", settings());
     harness.stream();
     kill(&mut harness, 20);
@@ -81,7 +78,6 @@ fn an_auto_clip_file_is_named_after_its_events_and_the_sidecar_holds_the_same_ma
 
 #[test]
 fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_says_so() {
-    let _watchdog = Watchdog::new("clips folder fallback", Duration::from_secs(60));
     let mut harness = Harness::session("fallback", "the-finals", settings());
     harness.stream();
     // A file where the clips folder's drive would be: no folder can be made under it.
@@ -169,7 +165,6 @@ fn failures(events: &[PipelineEvent]) -> Vec<&PipelineEvent> {
 /// it otherwise. Engine stop is the step `None`.
 #[test]
 fn a_step_that_ends_the_session_saves_the_pending_auto_clip_only_when_it_was_buffering() {
-    let _watchdog = Watchdog::new("pending auto clips", Duration::from_secs(120));
     let cases = [
         ("gone", Phase::Buffering, Some(Input::GameGone), 1),
         ("toggle", Phase::Buffering, Some(Input::ToggleBuffer), 1),
@@ -202,11 +197,10 @@ fn a_step_that_ends_the_session_saves_the_pending_auto_clip_only_when_it_was_buf
     }
 }
 
-/// The disk thread sends its last report and then ends; engine stop saw it finished and left
-/// the report in the channel, so the clip was written but never announced.
+/// Regression: engine stop saw the disk thread finished and left its last clip's report in the
+/// channel, so the clip was written but never announced.
 #[test]
 fn engine_stop_announces_a_clip_whose_report_came_as_the_disk_thread_ended() {
-    let _watchdog = Watchdog::new("late disk report", Duration::from_secs(60));
     let mut harness = Harness::session("late-report", "the-finals", settings());
     harness.stream();
     kill(&mut harness, 20);
@@ -226,7 +220,6 @@ fn engine_stop_announces_a_clip_whose_report_came_as_the_disk_thread_ended() {
 /// fill the queue exactly.
 #[test]
 fn a_cut_of_every_pending_auto_clip_fits_the_disk_queue_beside_a_manual_clip() {
-    let _watchdog = Watchdog::new("flush burst", Duration::from_secs(120));
     let mut harness = Harness::session("flush-burst", "the-finals", every_pair_a_fight());
     harness.stream();
     harness.run_to(at(60));
@@ -242,7 +235,10 @@ fn a_cut_of_every_pending_auto_clip_fits_the_disk_queue_beside_a_manual_clip() {
         let _gone = to_control.send(ControlMessage::Disk(report));
     })
     .unwrap();
-    std::mem::replace(&mut harness.control.disk, gated).join();
+    // The first thread's end is taken before the gated one stands in its place.
+    harness.control.disk.await_end();
+    harness.settle();
+    harness.control.disk = gated;
     super::save_manual(&mut harness.control, None, at(60)).unwrap();
     writing.recv().expect("the first clip is written");
     super::save_manual(&mut harness.control, None, at(60)).unwrap();
@@ -280,7 +276,6 @@ fn fight(harness: &mut Harness, secs: i64) {
 /// between takes nothing from the limit.
 #[test]
 fn deleted_clips_free_a_games_auto_clips_per_day() {
-    let _watchdog = Watchdog::new("auto clips per day", Duration::from_secs(120));
     let mut settings = every_pair_a_fight();
     // One clip of any size uses up the day.
     edit_rules(&mut settings, "the-finals", |rules| rules.daily_budget = ByteSize::from_bytes(1));
@@ -328,7 +323,6 @@ fn deleted_clips_free_a_games_auto_clips_per_day() {
 /// game, and none once the user switched its choice off.
 #[test]
 fn a_games_own_kind_makes_a_clip_named_by_its_words_and_none_when_switched_off() {
-    let _watchdog = Watchdog::new("a game's own kind", Duration::from_secs(60));
     let mut off = settings();
     off.auto_clips.edit(&OWN_GAME.game_id(), OWN_GAME.events, |rules| {
         rules.target_mut(OBJECTIVE.id).expect("the game's own kind").enabled = false;
@@ -395,7 +389,6 @@ fn recorded(harness: &Harness) -> Vec<(&'static str, Timestamp)> {
 /// recording still saves, with the fight as its markers.
 #[test]
 fn an_event_during_a_long_recording_marks_it_and_saves_no_auto_clip() {
-    let _watchdog = Watchdog::new("recording markers", Duration::from_secs(60));
     let mut harness = Harness::session("recording-marks", "the-finals", every_pair_a_fight());
     harness.stream();
     fight(&mut harness, 20);
@@ -421,7 +414,6 @@ fn an_event_during_a_long_recording_marks_it_and_saves_no_auto_clip() {
 /// window not, and is the recording's marker.
 #[test]
 fn a_fight_pending_when_the_recording_starts_is_saved_with_its_events_before_the_start() {
-    let _watchdog = Watchdog::new("recording pending fight", Duration::from_secs(60));
     let mut harness = Harness::session("recording-pending", "the-finals", settings());
     harness.stream();
     kill(&mut harness, 20);
@@ -444,7 +436,6 @@ fn a_fight_pending_when_the_recording_starts_is_saved_with_its_events_before_the
 /// by round and files each clip under its match.
 #[test]
 fn a_long_recording_logs_its_round_changes_and_new_matches() {
-    let _watchdog = Watchdog::new("recording course", Duration::from_secs(60));
     let mut harness = Harness::session("recording-course", "the-finals", settings());
     harness.stream();
     let feeds = record(&mut harness, 30);
@@ -470,7 +461,6 @@ fn a_long_recording_logs_its_round_changes_and_new_matches() {
 /// after it whose window holds it shows it, and so do a running recording and a manual clip.
 #[test]
 fn a_bookmark_makes_no_clip_and_marks_a_recording_and_the_clips_saved_after_it() {
-    let _watchdog = Watchdog::new("bookmark marks", Duration::from_secs(60));
     let mut harness = Harness::session("bookmark-marks", "the-finals", every_pair_a_fight());
     harness.stream();
     harness.run_to(at(20));

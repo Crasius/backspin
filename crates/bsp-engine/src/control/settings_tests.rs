@@ -10,7 +10,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_integration::Game;
 use bsp_model::control::PipelineCommand;
@@ -20,7 +19,6 @@ use bsp_model::settings::{GameField, RateControl, RuleTable, Settings, version_2
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::{Bitrate, ByteSize};
 use bsp_store::{AppPaths, settings_file};
-use bsp_testkit::Watchdog;
 
 use super::super::detect_tests::{Harness, at, edit_rules, near, settings};
 use super::super::{ControlMessage, Scope};
@@ -46,7 +44,6 @@ fn with_own(mut sent: Settings, game: &GameId, fields: &[GameField], own: &Setti
 
 #[test]
 fn another_games_own_settings_change_nothing_for_the_session() {
-    let _watchdog = Watchdog::new("settings of another game", Duration::from_secs(60));
     let mut harness = Harness::new("settings-other", "the-finals", settings());
     let ring = Arc::clone(harness.control.holder_run().live.as_ref().unwrap().ring());
     let (budget, span) = (ring.budget(), ring.outer().buffer_span);
@@ -80,7 +77,6 @@ fn another_games_own_settings_change_nothing_for_the_session() {
 
 #[test]
 fn the_runs_game_takes_a_live_change_and_keeps_its_pipeline_and_its_ring() {
-    let _watchdog = Watchdog::new("live settings", Duration::from_secs(60));
     let mut harness = Harness::new("settings-live", "the-finals", settings());
     let ring = Arc::clone(harness.control.holder_run().live.as_ref().unwrap().ring());
     assert!(ring.outer().buffer_span > secs(140), "the harness's ring holds 150 s");
@@ -117,7 +113,6 @@ fn the_runs_game_takes_a_live_change_and_keeps_its_pipeline_and_its_ring() {
 /// the pipeline on the run's settings (`Run::settings`).
 #[test]
 fn a_rate_control_the_encoder_refused_restarts_the_pipeline_at_the_next_wake() {
-    let _watchdog = Watchdog::new("refused rate", Duration::from_secs(60));
     let mut harness = Harness::new("settings-refused", "the-finals", settings());
     let mut own = settings();
     own.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(300));
@@ -146,7 +141,6 @@ fn a_rate_control_the_encoder_refused_restarts_the_pipeline_at_the_next_wake() {
 
 #[test]
 fn what_the_session_was_built_on_restarts_its_pipeline() {
-    let _watchdog = Watchdog::new("restart settings", Duration::from_secs(60));
     let mut harness = Harness::new("settings-restart", "the-finals", settings());
     let mut own = settings();
     own.recording.frame_rate = 30;
@@ -168,7 +162,6 @@ fn what_the_session_was_built_on_restarts_its_pipeline() {
 /// FINALS takes the capture back and its parked buffer resumes on its own settings.
 #[test]
 fn each_run_is_built_on_its_own_games_settings() {
-    let _watchdog = Watchdog::new("settings of each run", Duration::from_secs(60));
     let cs2 = GameId::new("cs2");
     let mut all_games = settings();
     all_games.recording.buffer_with_game = true;
@@ -207,7 +200,6 @@ fn each_run_is_built_on_its_own_games_settings() {
 
 #[test]
 fn a_clip_takes_its_games_clip_length_and_names_the_bitrate_it_was_made_with() {
-    let _watchdog = Watchdog::new("clip settings of a game", Duration::from_secs(60));
     let mut own = settings();
     own.recording.clip_length = secs(10);
     own.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(30));
@@ -252,7 +244,6 @@ fn a_clip_takes_its_games_clip_length_and_names_the_bitrate_it_was_made_with() {
 /// from the next event on.
 #[test]
 fn new_rules_of_the_runs_game_reach_the_policy_and_another_games_do_not() {
-    let _watchdog = Watchdog::new("rules of the run's game", Duration::from_secs(60));
     let mut harness = Harness::session("settings-rules", "the-finals", settings());
     harness.stream();
     let without_multi_kill = |game: &str| {

@@ -99,35 +99,20 @@ impl Engine {
         status.running.iter().map(|run| run.game.clone()).collect()
     }
 
-    /// The first status the control thread publishes that meets `wanted`, or `None` when none
-    /// did within `within`; woken by each publish (a test seam: the e2e tests wait on the control
-    /// thread, not on a clock). `wanted` runs under the status lock and must not ask the engine.
-    #[cfg(test)]
-    pub(crate) fn status_within(
-        &self,
-        within: std::time::Duration,
-        mut wanted: impl FnMut(&PipelineStatus) -> bool,
-    ) -> Option<PipelineStatus> {
-        let status = self.shared.status.lock().unwrap_or_else(PoisonError::into_inner);
-        let (status, timeout) = self
-            .shared
-            .published
-            .wait_timeout_while(status, within, |status| !wanted(status))
-            .unwrap_or_else(PoisonError::into_inner);
-        (!timeout.timed_out()).then(|| status.clone())
-    }
-
-    /// [`Engine::status_within`] where `guard` is only the hang guard: a status that does not
-    /// come within it fails the test with `what` and the last status.
+    /// Blocks until the control thread publishes a status that meets `wanted`, woken by each
+    /// publish (a test seam: the e2e tests wait on the control thread, not on a clock). `wanted`
+    /// runs under the status lock and must not ask the engine.
     #[cfg(test)]
     pub(crate) fn await_status(
         &self,
-        what: &str,
-        guard: std::time::Duration,
-        wanted: impl FnMut(&PipelineStatus) -> bool,
+        mut wanted: impl FnMut(&PipelineStatus) -> bool,
     ) -> PipelineStatus {
-        self.status_within(guard, wanted)
-            .unwrap_or_else(|| panic!("{what} within {guard:?}: {:?}", self.status()))
+        let status = self.shared.status.lock().unwrap_or_else(PoisonError::into_inner);
+        self.shared
+            .published
+            .wait_while(status, |status| !wanted(status))
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn start_in(

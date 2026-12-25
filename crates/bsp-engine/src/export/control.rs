@@ -72,9 +72,6 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
-
-    use bsp_testkit::Watchdog;
 
     use super::*;
 
@@ -87,7 +84,6 @@ mod tests {
 
     #[test]
     fn a_paused_export_waits_between_frames_until_it_is_resumed_or_cancelled() {
-        let _watchdog = Watchdog::new("export control", Duration::from_secs(30));
         for cancels in [false, true] {
             let control = Control::new();
             assert!(control.checkpoint().is_ok(), "nothing asked: the export goes on");

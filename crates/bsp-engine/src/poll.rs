@@ -252,9 +252,6 @@ mod tests {
     use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
-
-    use bsp_testkit::Watchdog;
 
     use super::*;
 
@@ -341,8 +338,7 @@ mod tests {
 
     #[test]
     fn a_switch_off_returns_while_a_round_is_in_flight_and_the_game_restarts_once_it_ended() {
-        // A follow that waited for the round in a loop would never return; the watchdog ends it.
-        let _watchdog = Watchdog::new("poll follow", Duration::from_secs(30));
+        // A follow that waited for the round in a loop would never return.
         let mut polls = Polls::default();
         let no_failure = |what: &str, reason: String| panic!("{what} failed: {reason}");
         let first = Arc::new(AtomicBool::new(false));

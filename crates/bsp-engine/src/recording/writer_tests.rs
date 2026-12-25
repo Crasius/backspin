@@ -9,7 +9,6 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
-use bsp_testkit::Watchdog;
 
 use super::*;
 use crate::clips::platform::probes::thread_priorities;
@@ -65,7 +64,6 @@ fn scratch(name: &str) -> (std::path::PathBuf, AppPaths) {
 
 #[test]
 fn a_cut_video_ends_the_recording_with_its_reason_and_the_audio_up_to_the_last_frame() {
-    let _watchdog = Watchdog::new("cut recording", std::time::Duration::from_secs(30));
     let (root, paths) = scratch("cut");
     let (mut video, video_out) = feed(1 << 16);
     let (mut audio, audio_out) = feed(1 << 16);
@@ -99,7 +97,6 @@ fn a_cut_video_ends_the_recording_with_its_reason_and_the_audio_up_to_the_last_f
 
 #[test]
 fn a_finished_recording_leaves_its_writer_in_background_mode() {
-    let _watchdog = Watchdog::new("recording priority", std::time::Duration::from_secs(30));
     let (root, paths) = scratch("priority");
     let (mut video, video_out) = feed(1 << 16);
     let (audio, audio_out) = feed(1 << 16);
@@ -125,7 +122,6 @@ fn a_finished_recording_leaves_its_writer_in_background_mode() {
 /// file's own average, not the bitrate of its start.
 #[test]
 fn a_recording_whose_rate_control_changed_names_its_measured_bitrate() {
-    let _watchdog = Watchdog::new("recording rate change", std::time::Duration::from_secs(30));
     let configured = Bitrate::from_mbps(80);
     for changed in [false, true] {
         let (root, paths) = scratch(if changed { "rate-changed" } else { "rate-kept" });
@@ -154,7 +150,6 @@ fn a_recording_whose_rate_control_changed_names_its_measured_bitrate() {
 /// recording's facets): the ones at its start, or the stretch the control thread told it last.
 #[test]
 fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
-    let _watchdog = Watchdog::new("recording facets", std::time::Duration::from_secs(30));
     let facet = |kind, value: &str| Facet { kind, value: value.to_owned() };
     let at_start = vec![facet(FacetKind::Mode, "Casual"), facet(FacetKind::Map, "de_dust2")];
     let later = vec![facet(FacetKind::Mode, "Wingman"), facet(FacetKind::Map, "de_vertigo")];
@@ -182,9 +177,53 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
             recording.set_facets(told);
         }
         drop((video, audio));
-        let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        let outcome = outcome.recv().unwrap();
         recording.join();
         assert_eq!(&outcome.entry.unwrap().sidecar.facets, filed, "{name}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// The writer parks without a timeout, so whatever ends a recording wakes it: a cut and an
+/// overflow of the video feed while the audio's producer stays, and the last producer's end.
+#[test]
+fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
+    for (name, reason) in [
+        ("wake-cut", Some(Cut::CaptureLost.reason())),
+        ("wake-overflow", Some(DISK_BEHIND)),
+        ("wake-end", None),
+    ] {
+        let (root, paths) = scratch(name);
+        let (sender, outcome) = std::sync::mpsc::channel();
+        let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+        let report = move |outcome| {
+            // The test waits on the receiver; a send after it gave up has nobody to tell.
+            let _gone = sender.send(outcome);
+        };
+        let (recording, feeds) = RecordingRun::start(1 << 12, 1 << 12, build, report).unwrap();
+        let Feeds { mut video, audio } = feeds;
+        assert!(video.push(Stream::Video, Timestamp::from_hns(10_000_000), true, &[7; 64]));
+        let audio = match name {
+            "wake-cut" => {
+                video.cut(Cut::CaptureLost);
+                Some(audio)
+            }
+            "wake-overflow" => {
+                let at = Timestamp::from_hns(10_000_000 + FRAME);
+                assert!(!video.push(Stream::Video, at, false, &[7; 1 << 13]), "too large");
+                Some(audio)
+            }
+            _ => {
+                drop(audio);
+                drop(video);
+                None
+            }
+        };
+        let outcome = outcome.recv().unwrap();
+        recording.join();
+        drop(audio);
+        assert_eq!(outcome.cut_short.as_deref(), reason, "{name}");
+        assert!(outcome.entry.is_ok(), "{name}: {outcome:?}");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -194,7 +233,6 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
 /// first frame and of its kind; one after the file's end marks nothing.
 #[test]
 fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
-    let _watchdog = Watchdog::new("recording markers", std::time::Duration::from_secs(30));
     let (root, paths) = scratch("markers");
     let (sender, outcome) = std::sync::mpsc::channel();
     let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
@@ -216,7 +254,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     recording.mark(event(&bsp_model::event::BOOKMARK, 750));
     recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 5_000));
     drop((video, audio));
-    let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    let outcome = outcome.recv().unwrap();
     recording.join();
     let sidecar = outcome.entry.unwrap().sidecar;
     let marked: Vec<_> =
@@ -230,7 +268,6 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
 /// its start, and a change after the file's end is left out.
 #[test]
 fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
-    let _watchdog = Watchdog::new("recording course", std::time::Duration::from_secs(30));
     let (root, paths) = scratch("course");
     let (sender, outcome) = std::sync::mpsc::channel();
     let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
@@ -250,7 +287,7 @@ fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
     recording.mark_round(Over, first + TimeSpan::from_millis(600));
     recording.mark_round(Playing, first + TimeSpan::from_millis(5_000));
     drop((video, audio));
-    let outcome = outcome.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    let outcome = outcome.recv().unwrap();
     recording.join();
     let sidecar = outcome.entry.unwrap().sidecar;
     let round = |millis, state| RoundMark { at: TimeSpan::from_millis(millis), state };
@@ -264,8 +301,6 @@ fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
 /// use, nor a state file.
 #[test]
 fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_the_folder() {
-    let _watchdog =
-        Watchdog::new("recording without clips folder", std::time::Duration::from_secs(30));
     let (root, base) = scratch("no-folder");
     // A file where the clips folder's drive would be: no folder can be made under it.
     let unplugged = root.join("unplugged");
@@ -300,7 +335,6 @@ fn a_recordings_input_track_covers_its_lead_and_its_video_and_nothing_else() {
 
     use crate::clips::input::tests::{log, logged, read_beside};
 
-    let _watchdog = Watchdog::new("recording input", std::time::Duration::from_secs(30));
     let (root, paths) = scratch("input");
     let (mut writer, reader) = log();
     synthetic::feed(&mut writer, 0, 16_000, 5);
@@ -338,7 +372,6 @@ fn a_recording_without_input_has_no_input_track() {
 
     use crate::clips::input::tests::log;
 
-    let _watchdog = Watchdog::new("recording without input", std::time::Duration::from_secs(30));
     for late_log in [false, true] {
         let (root, paths) = scratch(if late_log { "input-late" } else { "input-none" });
         let (mut video, video_out) = feed(1 << 16);

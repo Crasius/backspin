@@ -4,7 +4,8 @@
 //! before an auto clip of a game whose count is used up, which it then writes or drops
 //! (`crate::clips::budget`). It writes no picture of a clip: the recorder decodes no video, and
 //! the app makes the picture on the GPU at the card's first view. One thread for the engine's life,
-//! fed by a bounded job channel. Each job's result goes back through the report callback.
+//! fed by a bounded job channel. Each job's result goes back through the report callback, and
+//! its last report is [`DiskReport::Ended`], also when a job panicked: engine stop waits for it.
 //!
 //! # Reading the ring
 //! A clip's samples are laid out from the snapshot's packet records (`clips::timeline`,
@@ -137,11 +138,24 @@ pub(crate) enum DiskReport {
         held: ByteSize,
         limit: ByteSize,
     },
+    /// The thread ends; no report follows.
+    Ended,
+}
+
+/// Reports [`DiskReport::Ended`] when dropped, so a job's panic reports it too.
+struct End<'a, F: Fn(DiskReport)>(&'a F);
+
+impl<F: Fn(DiskReport)> Drop for End<'_, F> {
+    fn drop(&mut self) {
+        (self.0)(DiskReport::Ended);
+    }
 }
 
 pub(crate) struct DiskThread {
     jobs: Option<SyncSender<DiskJob>>,
     thread: Option<JoinHandle<()>>,
+    /// Its [`DiskReport::Ended`] arrived ([`DiskThread::take_end`]).
+    ended: bool,
     /// The jobs queued and not yet reported, for the tests' wait ([`DiskThread::await_idle`]).
     #[cfg(test)]
     pending: std::sync::Arc<tests::Pending>,
@@ -156,6 +170,7 @@ impl DiskThread {
         let done = std::sync::Arc::clone(&pending);
         let thread =
             thread::Builder::new().name("bsp-engine disk".to_owned()).spawn(move || {
+                let _end = End(&report);
                 if let Err(error) = platform::begin_background_mode() {
                     tracing::warn!("the disk thread stays at normal priority: {error}");
                 }
@@ -168,6 +183,7 @@ impl DiskThread {
         Ok(Self {
             jobs: Some(jobs),
             thread: Some(thread),
+            ended: false,
             #[cfg(test)]
             pending,
         })
@@ -193,8 +209,8 @@ impl DiskThread {
         self.pending.await_none();
     }
 
-    /// Closes the queue and waits until the thread ended, keeping `self` (a test seam: engine
-    /// stop then sees a thread that is finished).
+    /// Closes the queue and waits until the thread ended, keeping `self` (a test seam: its last
+    /// reports then wait in the control channel).
     #[cfg(test)]
     pub(crate) fn await_end(&mut self) {
         self.close();
@@ -208,8 +224,13 @@ impl DiskThread {
         self.jobs = None;
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
-        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    /// The thread's [`DiskReport::Ended`] arrived.
+    pub(crate) fn take_end(&mut self) {
+        self.ended = true;
+    }
+
+    pub(crate) fn has_ended(&self) -> bool {
+        self.ended
     }
 
     pub(crate) fn join(mut self) {
@@ -350,7 +371,7 @@ mod tests {
     use bsp_model::time::WallTime;
     use bsp_store::AppPaths;
 
-    use super::{DiskJob, DiskThread};
+    use super::{DiskJob, DiskReport, DiskThread};
     use crate::clips::platform::probes::thread_priorities;
 
     /// The count of jobs queued and not yet reported, and its change.
@@ -377,6 +398,29 @@ mod tests {
                 .changed
                 .wait_while(count, |count| *count > 0)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Engine stop waits for the thread's last report without a bound, so a job that panics must
+    /// not end the thread without it.
+    #[test]
+    fn a_disk_thread_reports_its_end_after_its_jobs_and_after_a_panic() {
+        for panics in [false, true] {
+            let root = std::env::temp_dir()
+                .join(format!("bsp-engine-disk-end-{panics}-{}", std::process::id()));
+            let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+            let (sender, reports) = mpsc::channel();
+            let disk = DiskThread::spawn(move |report| {
+                let is_end = matches!(report, DiskReport::Ended);
+                sender.send(is_end).unwrap();
+                assert!(is_end || !panics, "the panic this test wants");
+            })
+            .unwrap();
+            let local_now = WallTime::from_unix_millis(1_700_000_000_000);
+            assert!(disk.submit(DiskJob::Startup { paths, local_now, utc_offset_minutes: 0 }));
+            disk.join();
+            assert_eq!(reports.iter().collect::<Vec<_>>(), [false, true], "panics: {panics}");
+            let _absent = std::fs::remove_dir_all(root);
         }
     }
 

@@ -43,6 +43,7 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{HRESULT, Interface};
 
+use super::adapter_type::is_indirect_display;
 use super::byte_size_of;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
@@ -275,7 +276,8 @@ impl std::fmt::Display for DeviceRemoval {
     }
 }
 
-/// The hardware adapters, for the GPU choice in the settings. Software adapters are left out.
+/// The graphics cards, for the GPU choice in the settings. Software adapters and virtual displays
+/// (`adapter_type`) are left out.
 pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     // SAFETY: no preconditions; the factory is released when it drops.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
@@ -289,8 +291,17 @@ fn hardware_adapters(
     for index in 0_u32.. {
         let Some(adapter) = enum_adapter(factory, index)? else { break };
         let (info, software) = adapter_info(&adapter)?;
-        if !software {
-            adapters.push((adapter, info));
+        if software {
+            continue;
+        }
+        match is_indirect_display(luid_from_u64(info.luid)) {
+            Ok(true) => {}
+            Ok(false) => adapters.push((adapter, info)),
+            // A card listed twice is better than one that is missing.
+            Err(error) => {
+                tracing::warn!(name = info.name, "an adapter's type is not known: {error}");
+                adapters.push((adapter, info));
+            }
         }
     }
     Ok(adapters)
@@ -451,6 +462,7 @@ fn luid_from_u64(value: u64) -> LUID {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::adapter_type::adapter_type;
 
     #[test]
     fn luids_round_trip_through_u64() {
@@ -476,6 +488,17 @@ mod tests {
             assert_eq!(found, Some(gpu.name));
         }
         assert!(Adapter::find(AdapterChoice::Luid(u64::MAX)).is_err(), "a LUID stays exact");
+    }
+
+    /// Regression: each virtual display driver put the card that renders for it into the list once
+    /// more. It asks this machine's DXGI and proves the most on one with such a driver.
+    #[test]
+    fn every_card_listed_can_render() {
+        // `RenderSupported`, the first bit, read apart from the one the list goes by.
+        for gpu in list_adapters().unwrap() {
+            let kind = adapter_type(luid_from_u64(gpu.luid)).unwrap();
+            assert_ne!(kind & 1, 0, "{} renders ({kind:#x})", gpu.name);
+        }
     }
 
     #[test]

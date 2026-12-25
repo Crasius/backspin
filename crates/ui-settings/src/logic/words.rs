@@ -1,7 +1,8 @@
 //! Parts of a sentence that a message takes as a value: a name as it reads inside a sentence, a
-//! list of names and a size.
+//! list of names, a span and a size.
 
 use bsp_i18n::{Kept, Value, inside, kept, t};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
 /// `words` as they read inside a sentence: a lower-case first letter where the language in use
@@ -53,4 +54,33 @@ pub(crate) fn size(size: ByteSize) -> Kept {
         return size.to_string().into();
     }
     kept!("size.gb", gb = Value::decimal(size.as_bytes() as f64 / 1e9, 1))
+}
+
+/// "45 s", "2 min", "2 min 30 s", "1 h 5 min": a span in words, to the second.
+pub(crate) fn span_words(span: TimeSpan) -> String {
+    let secs = super::limits::secs(span);
+    let (hours, minutes, seconds) = (secs / 3600, secs / 60 % 60, secs % 60);
+    match (hours, minutes, seconds) {
+        (0, 0, s) => format!("{s}\u{a0}s"),
+        (0, m, 0) => format!("{m}\u{a0}min"),
+        (0, m, s) => format!("{m}\u{a0}min {s}\u{a0}s"),
+        (h, 0, _) => format!("{h}\u{a0}h"),
+        (h, m, _) => format!("{h}\u{a0}h {m}\u{a0}min"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans_read_as_words() {
+        let words = |secs| span_words(TimeSpan::from_secs(secs));
+        assert_eq!(words(0), "0\u{a0}s");
+        assert_eq!(words(45), "45\u{a0}s");
+        assert_eq!(words(120), "2\u{a0}min");
+        assert_eq!(words(150), "2\u{a0}min 30\u{a0}s");
+        assert_eq!(words(3600), "1\u{a0}h");
+        assert_eq!(words(3900), "1\u{a0}h 5\u{a0}min");
+    }
 }

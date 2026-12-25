@@ -20,10 +20,10 @@
 //!   never meets the X, which only an own picture brings. It sat alone in the bottom right corner
 //!   before; one row for everything about the picture reads tidier.
 
-use bsp_i18n::{Text, kept, t, text};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use bsp_games::builtin_art;
+use bsp_i18n::{Text, kept, t, text};
 use bsp_model::game::GameId;
 use egui::accesskit::Role;
 use egui::{Context, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, vec2};

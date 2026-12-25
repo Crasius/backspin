@@ -8,10 +8,10 @@
 
 use bsp_i18n::language;
 
-use super::SettingsPage;
+use crate::page::SettingsPage;
 
 /// Says the kept words in the language in use, once after a switch (module doc).
-pub(super) fn follow(page: &mut SettingsPage) {
+pub(crate) fn follow(page: &mut SettingsPage) {
     if page.texts.language == language() {
         return;
     }

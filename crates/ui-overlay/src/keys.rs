@@ -22,9 +22,9 @@
 //! - **Cost.** The states, the mesh and the labels are built into
 //!   buffers the part keeps, and only when what they are made from changes (`Key`).
 
-use bsp_i18n::text;
 use std::sync::{Arc, OnceLock};
 
+use bsp_i18n::text;
 use bsp_input::keys::{self, CapState, KeyNames, Layout};
 use bsp_input::look::{self, KeysLook};
 use bsp_input::mesh::{self, CapsMesh};

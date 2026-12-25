@@ -8,11 +8,11 @@
 //! a switch of the language says the words again ([`ActivityLog::say_again`]), but for those that
 //! came finished.
 
-use bsp_i18n::{Kept, kept, t};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::time::{Clock, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::json_file::LoadNote;

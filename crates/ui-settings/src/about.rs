@@ -13,10 +13,10 @@
 
 pub(crate) mod notices;
 
-use bsp_i18n::t;
 use std::cell::OnceCell;
 use std::fmt::Write as _;
 
+use bsp_i18n::t;
 use bsp_model::time::CivilTime;
 
 use crate::logic::lists;

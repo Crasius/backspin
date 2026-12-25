@@ -19,11 +19,11 @@
 //! Every message names its fix, and most carry a button that applies it (rule `ui`, no dead
 //! ends).
 
-use bsp_i18n::{Kept, kept, t, text};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{
     DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
@@ -34,8 +34,7 @@ use bsp_model::stats::{FullChromaBlock, HealthIssue};
 
 use super::hotkeys::{self, Refusal};
 use super::limits::next_port;
-use super::summary::span_words;
-use super::words::{one_of, size};
+use super::words::{one_of, size, span_words};
 
 /// A control of the pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

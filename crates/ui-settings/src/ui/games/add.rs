@@ -34,10 +34,10 @@
 
 mod spotlight;
 
-use bsp_i18n::{Kept, Text, kept, t, text};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::{Command, RunningProgram};
 use bsp_model::game::GameId;
 use egui::{Context, Id, ScrollArea, Ui};

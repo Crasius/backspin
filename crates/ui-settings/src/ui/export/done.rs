@@ -11,9 +11,9 @@
 //!   (`crate::export_folder`, module doc), outside the app's Undo, as a clip's delete asks too
 //!   (rule `ui`). A file that stayed is named under the card with Open folder.
 
-use bsp_i18n::{Text, kept, t, text};
 use std::path::PathBuf;
 
+use bsp_i18n::{Text, kept, t, text};
 use egui::{Id, Ui};
 use ui_base::platform::PickedFolder;
 use ui_theme::theme::tokens;

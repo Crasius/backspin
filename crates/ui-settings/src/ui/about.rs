@@ -18,9 +18,9 @@
 pub(crate) mod activity;
 pub(crate) mod licences;
 
-use bsp_i18n::{Text, kept, t, text};
 use std::sync::Arc;
 
+use bsp_i18n::{Text, kept, t, text};
 use egui::accesskit::Role;
 use egui::epaint::{PathShape, PathStroke};
 use egui::{

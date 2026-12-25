@@ -7,7 +7,6 @@ mod fixes;
 mod held;
 mod input;
 mod kinds;
-mod language;
 mod library;
 mod nav;
 mod notice;
@@ -34,7 +33,7 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 
 use crate::activity::{ActivityLog, Level};
 use crate::drive::SsdCheck;
-use crate::free::FreeSpaceReader;
+use crate::free::{FreeSpaceReader, StorageUse};
 use crate::game_settings::GameSettings;
 use crate::link::RecorderLink;
 use crate::logic::backdrop::{Backdrops, LibraryClip};
@@ -43,7 +42,6 @@ use crate::logic::games::is_offered;
 use crate::logic::integrations::ModeOffNews;
 use crate::logic::lists::Choices;
 use crate::logic::live::Live;
-use crate::logic::summary::StorageUse;
 use crate::playback::PlaybackCheck;
 use crate::save::{Saver, When};
 use crate::texts::{Inputs, Sheet, Texts};
@@ -297,7 +295,7 @@ impl SettingsPage {
     /// Finishes a save and asks the recorder for its lists. The shell calls it every frame, also
     /// while another page shows, so a change reaches the recorder after the user left the page.
     pub fn poll(&mut self, ctx: &Context, link: &dyn RecorderLink) {
-        language::follow(self);
+        crate::language::follow(self);
         if self.wire.lists_wanted {
             let lists = [
                 Command::ListAudioDevices,
@@ -669,7 +667,7 @@ impl SettingsPage {
         self.usage.as_ref()
     }
 
-    fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         let inputs = Inputs {
             settings: &self.draft,
             devices: self.devices.as_deref(),

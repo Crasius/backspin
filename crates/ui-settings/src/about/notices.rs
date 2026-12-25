@@ -13,9 +13,9 @@
 //! The texts are slices of the embedded file, not copies; the parse runs once, when the page
 //! first asks (`super::About::notices`).
 
-use bsp_i18n::t;
 use std::collections::HashMap;
 
+use bsp_i18n::t;
 /// The line before a licence or a notice block, and the one around a program's heading.
 const BLOCK_RULE: &str =
     "================================================================================";

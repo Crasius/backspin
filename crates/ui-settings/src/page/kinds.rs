@@ -1,10 +1,10 @@
 //! The page's vocabulary for the app shell: what it starts from ([`Setup`]), its pages and the
 //! places inside them ([`Page`], [`Section`]) and what it asks the shell to do ([`Action`]).
 
-use bsp_i18n::{Text, text};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_i18n::{Text, text};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::settings_file::SettingsLoad;

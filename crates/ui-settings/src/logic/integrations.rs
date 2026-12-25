@@ -24,9 +24,9 @@ pub mod badges;
 pub mod report;
 pub mod sources;
 
-use bsp_i18n::{Kept, kept, t};
 use std::collections::BTreeMap;
 
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::game::{GameId, GameIntegration, GameProfile, GameSource, ModeDef, SourceState};
 
 /// How a status reads: quiet, live (the accent dot: events arrive now) or a problem.

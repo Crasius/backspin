@@ -10,9 +10,9 @@
 //!   pad's place and size, the loaded span. The mesh is tessellated in physical pixels, so its
 //!   one-pixel feather is one pixel of the screen, and handed to the painter as it is.
 
-use bsp_i18n::text;
 use std::sync::Arc;
 
+use bsp_i18n::text;
 use bsp_input::look::{self, Look as MouseLook};
 use bsp_input::mesh::{self, PadSize};
 use bsp_input::trail::{self, Trail};

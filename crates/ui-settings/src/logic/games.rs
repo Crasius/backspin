@@ -15,9 +15,9 @@
 //! rules (`AutoClipSettings::has_own_rules`; `crate::texts`). A game without auto clips that
 //! neither runs nor has an own value "Follows the defaults".
 
-use bsp_i18n::t;
 use std::borrow::Cow;
 
+use bsp_i18n::t;
 use bsp_ipc::RunningProgram;
 use bsp_model::game::{DetectedGame, GameId};
 use bsp_model::settings::{GameField, PerGameSettings};

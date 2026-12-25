@@ -18,9 +18,9 @@
 //!   sentence of at most [`MAX_HINT_WORDS`], each without a run of spaces. The tests hold every
 //!   shipped game's facts to it.
 
-use bsp_i18n::t;
 use std::borrow::Cow;
 
+use bsp_i18n::t;
 use bsp_integration::language::language_name;
 use bsp_integration::{ColourMode, ColourNeed, Fact, FactKind, HudDef, HudNeeds};
 

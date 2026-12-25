@@ -26,12 +26,12 @@
 //! kept per path while the app runs. Nothing waits for it ([`Art::is_loading`] leaves it out):
 //! the card draws a stand-in until it is there, and a dialog that closed takes it later.
 
-use bsp_i18n::{Kept, kept};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_games::{builtin_art, steam_app_id};
+use bsp_i18n::{Kept, kept};
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 use bsp_store::AppPaths;

@@ -20,9 +20,9 @@
 //!   steps by [`STEP`] ([`stepped`]). The last time asked is [`END_MARGIN`] before the clip's
 //!   end, so the exact frame is one the file holds.
 
-use bsp_i18n::{Text, text};
 use std::path::PathBuf;
 
+use bsp_i18n::{Text, text};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};

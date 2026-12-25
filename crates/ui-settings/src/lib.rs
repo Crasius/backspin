@@ -144,6 +144,7 @@ mod drive;
 mod export_folder;
 mod free;
 mod game_settings;
+mod language;
 mod link;
 pub mod logic;
 mod page;

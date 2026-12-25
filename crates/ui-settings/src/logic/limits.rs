@@ -9,10 +9,10 @@
 //! Text input (the CS2 port, the clips folder) is checked when the user commits it (Enter or
 //! leaving the field), never per keystroke, and a refusal says what to enter instead.
 
-use bsp_i18n::t;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use bsp_i18n::t;
 use bsp_model::settings::OutputResolution;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};

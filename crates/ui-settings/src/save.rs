@@ -9,12 +9,12 @@
 //! A full command queue is retried every [`RETRY_AFTER`] up to [`RETRIES`] times; a recorder
 //! that is not connected needs nothing, it reads the file when it starts.
 
-use bsp_i18n::{Kept, kept};
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
+use bsp_i18n::{Kept, kept};
 use bsp_ipc::{Command, IpcError};
 use bsp_model::settings::Settings;
 use bsp_store::AppPaths;

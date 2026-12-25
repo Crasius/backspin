@@ -19,10 +19,10 @@
 //! [`search_words`] gives the settings search the words of every game's rows, so a kind a game
 //! declares is found without a list of kinds here.
 
-use bsp_i18n::{LANGUAGES, inside, language, t};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+use bsp_i18n::{LANGUAGES, inside, language, t};
 use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 use bsp_model::settings::{AutoClipSettings, RuleTable, Streak, Target};

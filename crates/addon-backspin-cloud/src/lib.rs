@@ -34,6 +34,8 @@
 //! the account after a trip to its page, to play a clip, to upload or bring back one, to make,
 //! change or end a link.
 
+bsp_i18n::catalog!("en", "de");
+
 mod addon;
 mod desk;
 pub mod hosts;

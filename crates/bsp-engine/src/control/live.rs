@@ -85,6 +85,7 @@ use std::thread::JoinHandle;
 
 use bsp_capture::{CaptureSession, CapturedFrame, GameSighting, TargetVisibility};
 use bsp_gpu::{AdapterChoice, DeviceRemoval, GpuDevice, OutputFormat};
+use bsp_i18n::t;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::game::GameProfile;
 use bsp_model::settings::{RecordingSettings, Settings};
@@ -386,7 +387,7 @@ impl Live {
                 .map_err(|e| e.to_string())
         };
         capture::take(&mut self.capture, Arc::clone(device), &wanted, sink, begin)
-            .map_err(|e| format!("capture: {e}"))
+            .map_err(|e| t!("video.capture", error = e))
     }
 
     /// Stops the capture, conversion and encoder threads, in the order of the data flow; the
@@ -487,15 +488,16 @@ impl Live {
         }
         let rebuild = self.rebuild?;
         let Rebuild { removal, lost_at, tries, given_up } = rebuild;
+        let lost = removal.to_string();
         match health::device_rebuild(lost_at, tries, now) {
             RebuildStep::Wait => None,
             RebuildStep::GiveUp if given_up => None,
             RebuildStep::GiveUp => {
-                let issue = format!(
+                tracing::error!(
                     "{removal}; the capture and the encoder did not come back after \
-                     {REBUILD_TRIES} tries. Restart the game or the recorder."
+                     {REBUILD_TRIES} tries"
                 );
-                tracing::error!("{issue}");
+                let issue = t!("video.given_up", removal = lost, tries = REBUILD_TRIES);
                 self.encoder_health.set(Some(issue));
                 self.rebuild = Some(Rebuild { given_up: true, ..rebuild });
                 // A waiting recording ends here; its writer finishes the file it has.
@@ -507,10 +509,8 @@ impl Live {
             RebuildStep::Try => {
                 let tries = tries + 1;
                 self.rebuild = Some(Rebuild { tries, ..rebuild });
-                self.encoder_health.set(Some(format!(
-                    "{removal}; rebuilding the capture and the encoder (try {tries} of \
-                     {REBUILD_TRIES})"
-                )));
+                let issue = t!("video.rebuilding", removal = lost, tries, most = REBUILD_TRIES);
+                self.encoder_health.set(Some(issue));
                 self.rebuild_video(start)
             }
         }
@@ -577,9 +577,7 @@ impl Live {
         );
         self.detector_watch = match (&detector, not_opened) {
             (Some(detector), _) => Some(DetectorWatch::running(Arc::clone(detector.report()))),
-            (None, Some(error)) => {
-                Some(DetectorWatch::failed(format!("the detector's region pass: {error}")))
-            }
+            (None, Some(error)) => Some(DetectorWatch::failed(t!("detector.region_pass", error))),
             (None, None) => None,
         };
         detector
@@ -786,5 +784,6 @@ fn open_device(choice: AdapterChoice) -> Result<GpuDevice, String> {
             Err(error) => tracing::warn!("the chosen GPU did not open, using the default: {error}"),
         }
     }
-    GpuDevice::new(AdapterChoice::HighPerformance).map_err(|e| format!("GPU: {e}"))
+    GpuDevice::new(AdapterChoice::HighPerformance)
+        .map_err(|e| t!("video.gpu", error = e.to_string()))
 }

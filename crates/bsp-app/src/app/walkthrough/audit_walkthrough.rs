@@ -2,6 +2,7 @@
 //! row's state and on the cards, two health issues in the notice, on Clips, Games and Recording,
 //! at every window size and scale the audit knows.
 
+use bsp_model::clip::AudioTrackKind;
 use bsp_model::game::{DetectedGame, Discovery, GameId};
 use bsp_model::stats::{HealthIssue, RecorderState};
 use bsp_model::time::WallTime;
@@ -35,9 +36,7 @@ fn the_shell_holds_long_words_at_every_size() {
     let mut stage = world.start();
     stage.settle();
     let issues = vec![
-        HealthIssue::AudioDeviceLost {
-            track: "Microphone (Realtek High Definition Audio)".to_owned(),
-        },
+        HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone },
         HealthIssue::DiskLow { free: ByteSize::from_gib(2) },
     ];
     let buffering = RecorderState::Buffering { game: GameId::new(GAME) };

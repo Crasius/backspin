@@ -37,3 +37,5 @@ pub mod settings;
 pub mod stats;
 pub mod time;
 pub mod units;
+
+bsp_i18n::catalog!("en", "de");

@@ -63,6 +63,7 @@ pub(crate) enum RowId {
     /// The move of clips from one place to another; shown only while there is something to show.
     Move,
     StartWithWindows,
+    Language,
     Theme,
     ClipSound,
     BestClipBig,
@@ -179,6 +180,7 @@ impl RowId {
             Self::CleanUp => Field::MaxAge,
             Self::Places => Field::Addons,
             Self::StartWithWindows => Field::StartWithWindows,
+            Self::Language => Field::Language,
             Self::Theme => Field::Theme,
             Self::ClipSound => Field::ClipSound,
             Self::BestClipBig => Field::BestClipBig,

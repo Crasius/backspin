@@ -27,18 +27,6 @@ pub enum Activity {
     Stopped,
 }
 
-impl Activity {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Working => "Working",
-            Self::Waiting => "Waiting",
-            Self::Paused => "Paused",
-            Self::Stopped => "Stopped",
-        }
-    }
-}
-
 /// The clip in flight.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlight {

@@ -33,6 +33,7 @@ use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use bsp_i18n::Kept;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::Bitrate;
 
@@ -115,7 +116,7 @@ pub struct Progress {
     /// Every byte handed to the target, also those of a piece that failed and went again: what
     /// left this PC, which `done` forgets on a `take_back`.
     sent: AtomicU64,
-    problem: Mutex<Option<String>>,
+    problem: Mutex<Option<Kept>>,
     /// Hears the bytes done and the total after every change ([`Progress::telling`]).
     told: Option<Told>,
 }
@@ -155,7 +156,7 @@ impl Progress {
     }
 
     /// The failure the transfer is waiting out, in words; `None` while it runs.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Kept> {
         self.problem.lock().map_or(None, |problem| problem.clone())
     }
 
@@ -179,7 +180,7 @@ impl Progress {
         self.tell();
     }
 
-    pub fn set_problem(&self, problem: Option<String>) {
+    pub fn set_problem(&self, problem: Option<Kept>) {
         if let Ok(mut held) = self.problem.lock() {
             *held = problem;
         }

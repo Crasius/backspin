@@ -13,7 +13,12 @@ workspace = true
 [lib]
 doctest = false
 
+[features]
+# The app's walkthroughs choose the language on any page (`quick::set_language`).
+test-support = []
+
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 # The games' integrations: their modes, launch options and push definitions for the Games page
 #. Neither links capture, encode, detect nor the engine (RL005).
@@ -33,6 +38,7 @@ egui.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

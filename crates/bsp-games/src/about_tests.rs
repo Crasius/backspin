@@ -128,11 +128,11 @@ fn word_faults(game: &Game) -> Vec<String> {
         }
     };
     for SourceAbout { source, delivers, .. } in game.about {
-        check(&format!("{source:?} delivers"), delivers, DELIVERS_WORDS);
+        check(&format!("{source:?} delivers"), delivers.get(), DELIVERS_WORDS);
     }
     for element in game.hud_elements {
-        check("an element's name", element.name, NAME_WORDS);
-        check("an element's place", element.place, PLACE_WORDS);
+        check("an element's name", element.name.get(), NAME_WORDS);
+        check("an element's place", element.place.get(), PLACE_WORDS);
     }
     faults
 }

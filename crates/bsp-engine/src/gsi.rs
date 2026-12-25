@@ -53,6 +53,7 @@ use std::path::PathBuf;
 
 use bsp_events::gsi::{GsiError, GsiListener, GsiTrackers, MatchGate};
 use bsp_events::gsi_config;
+use bsp_i18n::{Text, t, text};
 use bsp_integration::{Game, GsiPayload};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
@@ -63,7 +64,7 @@ use bsp_store::{AppPaths, atomic};
 
 /// What a failure of the listener or the token is reported under; a game's own failures carry
 /// its integration's label ([`label`]).
-pub(crate) const INTEGRATIONS: &str = "Game integrations";
+pub(crate) const INTEGRATIONS: Text = text!("source.games");
 
 /// How long a game that runs with its push integration installed may stay silent (module doc,
 /// Silent): our own. A game whose integration works posts at its start and at least every 30 s
@@ -182,9 +183,9 @@ impl Gsi {
         let token = match read_or_create_token(paths) {
             Ok(token) => token,
             Err(error) => {
-                let reason = format!("the GSI token file: {error}");
+                let reason = t!("source.token", error = error.to_string());
                 self.failure = Some(reason.clone());
-                fail(INTEGRATIONS, reason);
+                fail(INTEGRATIONS.get(), reason);
                 return;
             }
         };
@@ -226,7 +227,7 @@ impl Gsi {
             Err(error) => {
                 let reason = error.to_string();
                 self.failure = Some(reason.clone());
-                fail(INTEGRATIONS, reason);
+                fail(INTEGRATIONS.get(), reason);
             }
         }
     }
@@ -284,7 +285,11 @@ impl Gsi {
             MatchGate::ModeOff(mode) => {
                 if let Some(seen) = self.matches.get_mut(game).filter(|m| !m.off_said) {
                     seen.off_said = true;
-                    tracing::info!("{}: auto clips are off in {}", label_of(game), mode.in_a_match);
+                    tracing::info!(
+                        "{}: auto clips are off in {}",
+                        label_of(game),
+                        mode.in_a_match.source()
+                    );
                 }
                 false
             }
@@ -362,9 +367,9 @@ impl Gsi {
 
 /// Writes `game`'s config file into its folder and returns the folder.
 fn install(game: &Game, port: u16, token: &str) -> Result<PathBuf, String> {
-    let dir = find_config_dir(game)
-        .ok_or_else(|| format!("{} was not found in a Steam library", game.name))?;
-    gsi_config::install(game, &dir, port, token).map_err(|e| format!("the config file: {e}"))?;
+    let dir = find_config_dir(game).ok_or_else(|| t!("source.no_folder", game = game.name))?;
+    gsi_config::install(game, &dir, port, token)
+        .map_err(|e| t!("source.config", error = e.to_string()))?;
     Ok(dir)
 }
 

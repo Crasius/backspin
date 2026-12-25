@@ -67,6 +67,8 @@
 
 mod raster;
 
+use bsp_i18n::t;
+
 pub use raster::paint;
 
 /// A dropdown's chevron.
@@ -343,71 +345,76 @@ impl Action {
         Self::Keys,
     ];
 
-    /// The action's icon, label and shortcut.
-    pub const fn parts(self) -> (Icon, &'static str, Option<&'static str>) {
+    /// The action's icon, label and shortcut; the shortcut names its keys in English, as
+    /// [`crate::keys::said`] takes them.
+    pub fn parts(self) -> (Icon, &'static str, Option<&'static str>) {
         match self {
-            Self::Play => (PLAY, "Play", Some("Space")),
-            Self::Pause => (PAUSE, "Pause", Some("Space")),
-            Self::PreviousFrame => (CARET_LINE_LEFT, "Previous frame", Some(",")),
-            Self::NextFrame => (CARET_LINE_RIGHT, "Next frame", Some(".")),
-            Self::BackFiveSeconds => (REWIND, "Back five seconds", Some("Shift+Left")),
-            Self::ForwardFiveSeconds => (FAST_FORWARD, "Forward five seconds", Some("Shift+Right")),
-            Self::PreviousClip => (CARET_LEFT, "Previous clip", Some("Left")),
-            Self::NextClip => (CARET_RIGHT, "Next clip", Some("Right")),
-            Self::PreviousMoment => (SKIP_BACK, "Previous moment", Some("J")),
-            Self::NextMoment => (SKIP_FORWARD, "Next moment", Some("L")),
-            Self::SetStart => (ARROW_LINE_LEFT, "Set start", Some("I")),
-            Self::SetEnd => (ARROW_LINE_RIGHT, "Set end", Some("O")),
-            Self::Trim => (SCISSORS, "Trim", None),
-            Self::Export => (EXPORT, "Export", Some("Enter")),
-            Self::Delete => (TRASH, "Delete clip", Some("Delete")),
-            Self::Rename => (PENCIL_SIMPLE, "Rename", Some("F2")),
-            Self::Bookmark => (BOOKMARK_SIMPLE, "Bookmark", None),
-            Self::SaveClip => (FLOPPY_DISK, "Save clip", None),
-            Self::StartRecording => (RECORD, "Start recording", None),
-            Self::StopRecording => (STOP, "Stop recording", None),
-            Self::ReplayBuffer => (CLOCK_COUNTER_CLOCKWISE, "Replay buffer", None),
-            Self::Mute => (SPEAKER_HIGH, "Mute", Some("M")),
-            Self::Unmute => (SPEAKER_X, "Unmute", Some("M")),
-            Self::FullScreen => (CORNERS_OUT, "Full screen", None),
-            Self::LeaveFullScreen => (CORNERS_IN, "Leave full screen", Some("Esc")),
-            Self::NavigateBack => (ARROW_LEFT, "Back", Some("Alt+Left")),
-            Self::NavigateForward => (ARROW_RIGHT, "Forward", Some("Alt+Right")),
-            Self::Retry => (ARROW_CLOCKWISE, "Retry", Some("F5")),
-            Self::Reset => (ARROW_COUNTER_CLOCKWISE, "Reset", None),
-            Self::CopyFile => (COPY, "Copy file", Some("Ctrl+C")),
-            Self::CopyPath => (LINK_SIMPLE, "Copy path", None),
-            Self::ShowInFolder => (FOLDER_SIMPLE, "Show in folder", None),
-            Self::FileDetails => (INFO, "File details", Some("I")),
-            Self::More => (DOTS_THREE, "More actions", Some("Shift+F10")),
-            Self::Settings => (GEAR, "Settings", Some("Ctrl+,")),
-            Self::Search => (MAGNIFYING_GLASS, "Search", Some("Ctrl+F")),
-            Self::Filter => (FUNNEL_SIMPLE, "Filter", None),
-            Self::Favourite => (STAR, "Favourite", Some("F")),
-            Self::Close => (X, "Close", Some("Esc")),
-            Self::Replay => (REPLAY, "Replay", Some("Space")),
-            Self::Loop => (REPEAT, "Loop", None),
-            Self::Moments => (MOMENTS, "Moments", None),
-            Self::Keys => (KEYBOARD, "Keys", Some("?")),
+            Self::Play => (PLAY, t!("action.play"), Some("Space")),
+            Self::Pause => (PAUSE, t!("action.pause"), Some("Space")),
+            Self::PreviousFrame => (CARET_LINE_LEFT, t!("action.previous_frame"), Some(",")),
+            Self::NextFrame => (CARET_LINE_RIGHT, t!("action.next_frame"), Some(".")),
+            Self::BackFiveSeconds => (REWIND, t!("action.back_five_seconds"), Some("Shift+Left")),
+            Self::ForwardFiveSeconds => {
+                (FAST_FORWARD, t!("action.forward_five_seconds"), Some("Shift+Right"))
+            }
+            Self::PreviousClip => (CARET_LEFT, t!("action.previous_clip"), Some("Left")),
+            Self::NextClip => (CARET_RIGHT, t!("action.next_clip"), Some("Right")),
+            Self::PreviousMoment => (SKIP_BACK, t!("action.previous_moment"), Some("J")),
+            Self::NextMoment => (SKIP_FORWARD, t!("action.next_moment"), Some("L")),
+            Self::SetStart => (ARROW_LINE_LEFT, t!("action.set_start"), Some("I")),
+            Self::SetEnd => (ARROW_LINE_RIGHT, t!("action.set_end"), Some("O")),
+            Self::Trim => (SCISSORS, t!("action.trim"), None),
+            Self::Export => (EXPORT, t!("action.export"), Some("Enter")),
+            Self::Delete => (TRASH, t!("action.delete"), Some("Delete")),
+            Self::Rename => (PENCIL_SIMPLE, t!("action.rename"), Some("F2")),
+            Self::Bookmark => (BOOKMARK_SIMPLE, t!("action.bookmark"), None),
+            Self::SaveClip => (FLOPPY_DISK, t!("action.save_clip"), None),
+            Self::StartRecording => (RECORD, t!("action.start_recording"), None),
+            Self::StopRecording => (STOP, t!("action.stop_recording"), None),
+            Self::ReplayBuffer => (CLOCK_COUNTER_CLOCKWISE, t!("action.replay_buffer"), None),
+            Self::Mute => (SPEAKER_HIGH, t!("action.mute"), Some("M")),
+            Self::Unmute => (SPEAKER_X, t!("action.unmute"), Some("M")),
+            Self::FullScreen => (CORNERS_OUT, t!("action.full_screen"), None),
+            Self::LeaveFullScreen => (CORNERS_IN, t!("action.leave_full_screen"), Some("Esc")),
+            Self::NavigateBack => (ARROW_LEFT, t!("action.navigate_back"), Some("Alt+Left")),
+            Self::NavigateForward => {
+                (ARROW_RIGHT, t!("action.navigate_forward"), Some("Alt+Right"))
+            }
+            Self::Retry => (ARROW_CLOCKWISE, t!("action.retry"), Some("F5")),
+            Self::Reset => (ARROW_COUNTER_CLOCKWISE, t!("action.reset"), None),
+            Self::CopyFile => (COPY, t!("action.copy_file"), Some("Ctrl+C")),
+            Self::CopyPath => (LINK_SIMPLE, t!("action.copy_path"), None),
+            Self::ShowInFolder => (FOLDER_SIMPLE, t!("action.show_in_folder"), None),
+            Self::FileDetails => (INFO, t!("action.file_details"), Some("I")),
+            Self::More => (DOTS_THREE, t!("action.more"), Some("Shift+F10")),
+            Self::Settings => (GEAR, t!("action.settings"), Some("Ctrl+,")),
+            Self::Search => (MAGNIFYING_GLASS, t!("action.search"), Some("Ctrl+F")),
+            Self::Filter => (FUNNEL_SIMPLE, t!("action.filter"), None),
+            Self::Favourite => (STAR, t!("action.favourite"), Some("F")),
+            Self::Close => (X, t!("action.close"), Some("Esc")),
+            Self::Replay => (REPLAY, t!("action.replay"), Some("Space")),
+            Self::Loop => (REPEAT, t!("action.loop"), None),
+            Self::Moments => (MOMENTS, t!("action.moments"), None),
+            Self::Keys => (KEYBOARD, t!("action.keys"), Some("?")),
         }
     }
 
-    pub const fn icon(self) -> Icon {
+    pub fn icon(self) -> Icon {
         self.parts().0
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         self.parts().1
     }
 
-    pub const fn shortcut(self) -> Option<&'static str> {
+    pub fn shortcut(self) -> Option<&'static str> {
         self.parts().2
     }
 
     /// "Label (Key)", or the label alone for an action without a key.
     pub fn tooltip(self) -> String {
         match self.shortcut() {
-            Some(key) => format!("{} ({key})", self.label()),
+            Some(key) => format!("{} ({})", self.label(), crate::keys::said(key)),
             None => self.label().to_owned(),
         }
     }

@@ -39,6 +39,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
+use bsp_i18n::{t, text};
 use bsp_ipc::{ClientId, Notice};
 use bsp_model::control::PipelineCommand;
 use bsp_model::exe;
@@ -48,12 +49,6 @@ use tracing::{info, warn};
 
 use super::ControlLoop;
 use crate::platform::{self, ProgramNames};
-
-/// The name of the tray's game switch in a failure message, which every app shows.
-pub(super) const SET_RECORDING: &str = "Record a detected game";
-
-/// The fix every refused program file names (module doc, Adding).
-const PICK_THE_GAME: &str = "Pick the game's own .exe file in its install folder.";
 
 /// The pipeline saw `game` (module doc, Sightings).
 pub(super) fn on_game_remembered(control: &mut ControlLoop, game: &DetectedGame) {
@@ -73,17 +68,18 @@ pub(super) fn on_game_remembered(control: &mut ControlLoop, game: &DetectedGame)
 }
 
 /// The user switched the recording of `game` (module doc, Switches): in the tray with `asked`
-/// `None`, a failure going to every app as [`SET_RECORDING`]; from an app with `asked` naming
-/// that app and the command, a failure going to it alone.
+/// `None`, a failure going to every app as [`PipelineCommand::RECORD_DETECTED`]; from an app with
+/// `asked` naming that app and the command, a failure going to it alone.
 pub(super) fn set_recording(
     control: &mut ControlLoop,
     asked: Option<(ClientId, &str)>,
     game: &GameId,
     record: bool,
 ) {
-    let (client, what) = asked.map_or((None, SET_RECORDING), |(client, what)| (Some(client), what));
+    let tray = (None, PipelineCommand::RECORD_DETECTED.get());
+    let (client, what) = asked.map_or(tray, |(client, what)| (Some(client), what));
     let Some(entry) = control.detected.iter_mut().find(|entry| &entry.id == game) else {
-        let reason = format!("{} is not a detected game", game.as_str());
+        let reason = t!("game.unknown", game = game.as_str());
         control.fail(client, what, &reason);
         return;
     };
@@ -133,17 +129,17 @@ fn program_file(path: &Path) -> Result<&str, String> {
     let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
     let is_exe = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
     if !is_exe || name.is_empty() {
-        return Err(format!("{} is not a program file. {PICK_THE_GAME}", path.display()));
+        return Err(t!("game.no_program", path = path.display().to_string()));
     }
     if !path.is_absolute() || !path.is_file() {
-        return Err(format!("{} was not found. {PICK_THE_GAME}", path.display()));
+        return Err(t!("game.missing", path = path.display().to_string()));
     }
     let addon = name
         .get(..exe::ADDON_PREFIX.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(exe::ADDON_PREFIX));
     let own = [exe::APP, exe::RECORDER].iter().any(|own| own.eq_ignore_ascii_case(name));
     if own || addon {
-        return Err(format!("{name} is Backspin itself. {PICK_THE_GAME}"));
+        return Err(t!("game.own", name));
     }
     Ok(name)
 }
@@ -155,16 +151,14 @@ fn game_name(path: &Path, names: &ProgramNames) -> String {
     let stem = path.file_stem().and_then(OsStr::to_str);
     let texts = [names.product.as_deref(), names.description.as_deref(), folder, stem];
     let name = texts.into_iter().flatten().find_map(DetectedGame::name_from);
-    name.unwrap_or_else(|| "Game".to_owned())
+    name.unwrap_or_else(|| text!("game.unnamed").source().to_owned())
 }
 
 /// The user changed the list (module doc, Every change the user makes); a failed write goes to
 /// `client`, or to every app for `None`, under `what`.
 fn owner_changed(control: &mut ControlLoop, client: Option<ClientId>, what: &str) {
     if let Err(error) = games_file::save(&control.paths, &control.detected) {
-        let reason = format!(
-            "games.json was not written ({error}); the change holds until the recorder exits"
-        );
+        let reason = t!("game.not_written", error = error.to_string());
         control.fail(client, what, &reason);
     }
     // A pipeline that did not start gets the list when it starts.
@@ -268,6 +262,7 @@ mod tests {
                 paths: scratch.paths(),
                 clock,
                 settings: Settings::default(),
+                system: bsp_i18n::language(),
                 detected,
                 queue: queue.clone(),
                 notices: Some(server.notices().clone()),
@@ -392,7 +387,8 @@ mod tests {
                 panic!("{path:?}: {notices:?}")
             };
             assert_eq!(what, "Add a game");
-            assert!(reason.contains(why) && reason.ends_with(PICK_THE_GAME), "{path:?}: {reason}");
+            let fix = "Pick the game's own .exe file in its install folder.";
+            assert!(reason.contains(why) && reason.ends_with(fix), "{path:?}: {reason}");
         }
         assert!(bench.lists.try_recv().is_err(), "nothing reached the pipeline");
         assert_eq!(bench.file(), []);

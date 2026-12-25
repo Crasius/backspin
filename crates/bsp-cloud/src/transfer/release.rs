@@ -22,7 +22,7 @@
 //!
 //! Nothing here deletes anything in a bucket.
 
-use std::io;
+use std::{fmt, io};
 
 use crate::settings::AfterUpload;
 use crate::{CloudCopy, TargetId};
@@ -36,14 +36,28 @@ use crate::verify::{Keep, is_same_object, removal};
 #[derive(Debug, thiserror::Error)]
 pub enum Kept {
     /// A condition of the removal does not hold.
-    #[error("{0}")]
     Rule(Keep),
     /// The target could not be asked what it holds.
-    #[error("{0}")]
     Target(#[from] TargetError),
     /// The local file could not be read or deleted.
-    #[error("{0}")]
     File(#[from] io::Error),
+}
+
+impl Kept {
+    /// Why, for the user.
+    pub fn words(&self) -> bsp_i18n::Kept {
+        match self {
+            Self::Rule(keep) => keep.words().into(),
+            Self::Target(error) => error.what.clone(),
+            Self::File(error) => error.to_string().into(),
+        }
+    }
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.words().source())
+    }
 }
 
 /// Deletes the video of `entry` for good when its copy on `target` allows it (module doc).

@@ -24,6 +24,7 @@ use bsp_cloud::gate::Connection;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::settings::{AgeUnit, UploadAge};
 use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_i18n::Language;
 use bsp_ipc::{
     AddonClient, AddonEvent, Command, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice,
     IpcServer, Notice, NoticeSender, VideoAsk,
@@ -354,6 +355,7 @@ impl Rig {
             // No window of this PC is a game's.
             in_front: Arc::new(InFront::new(Arc::new(|| None))),
             own_process: false,
+            system_language: Language::of_tag("en").expect("the app speaks English"),
         };
         let (opened, browser) = mpsc::channel();
         let world = World {

@@ -34,8 +34,8 @@ fn a_game_starts_buffering_with_the_setting_and_its_end_stops_everything() {
 fn toggles_without_a_game_fail_and_with_a_game_move_between_the_phases() {
     let game = GameId::new("the-finals");
     let mut session = Session::default();
-    assert_eq!(session.apply(Input::ToggleBuffer, true, t(0)), Err(NO_GAME));
-    assert_eq!(session.apply(Input::ToggleRecording { at: t(0) }, true, t(0)), Err(NO_GAME));
+    assert_eq!(session.apply(Input::ToggleBuffer, true, t(0)), Err(no_game()));
+    assert_eq!(session.apply(Input::ToggleRecording { at: t(0) }, true, t(0)), Err(no_game()));
     assert_eq!(session.apply(Input::RecordingEnded, true, t(0)), Ok(vec![]));
 
     session.apply(seen(&game), false, t(0)).unwrap();

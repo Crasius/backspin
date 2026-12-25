@@ -49,6 +49,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use bsp_i18n::t;
 use bsp_integration::{Game, StatsDef, StatsRoot};
 use bsp_model::clip::Facet;
 use bsp_model::game::GameId;
@@ -143,20 +144,21 @@ pub fn local_low() -> Option<PathBuf> {
 /// when the game reads no stats files or its folder is not there (module doc, The folder).
 pub fn find_stats(game: &Game, roots: &StatsRoots) -> Result<StatsPlace, String> {
     let name = game.name;
-    let def = game.stats.as_ref().ok_or_else(|| format!("{name} writes no stats files"))?;
+    let def = game.stats.as_ref().ok_or_else(|| t!("stats.none", game = name))?;
     let root = match def.root {
         StatsRoot::SteamInstall(install_dir) => {
-            let steam = roots.steam.as_deref().ok_or("Steam was not found")?;
-            let app_id = game.steam_app_id.ok_or_else(|| format!("{name} has no Steam app"))?;
+            let steam = roots.steam.as_deref().ok_or_else(|| t!("stats.no_steam"))?;
+            let app_id = game.steam_app_id.ok_or_else(|| t!("stats.no_app", game = name))?;
             let libraries = steam_library::read_libraries(steam);
             steam_root_in(def, app_id, install_dir, &libraries, steam, Path::is_dir)
-                .ok_or_else(|| format!("the stats folder of {name} is in no Steam library"))?
+                .ok_or_else(|| t!("stats.no_library", game = name))?
         }
         StatsRoot::LocalLowPlayers(path) => {
-            let local_low = roots.local_low.as_deref().ok_or("AppData\\LocalLow was not found")?;
+            let local_low = roots.local_low.as_deref().ok_or_else(|| t!("stats.no_local_low"))?;
             let players = path.iter().fold(local_low.to_path_buf(), |dir, part| dir.join(part));
-            last_written(players_in(&players, def))
-                .ok_or_else(|| format!("{name} has saved no run below {} yet", players.display()))?
+            last_written(players_in(&players, def)).ok_or_else(|| {
+                t!("stats.no_run", game = name, folder = players.display().to_string())
+            })?
         }
     };
     let history = def.history.map(|history| below(&root, history.database));

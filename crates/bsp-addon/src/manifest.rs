@@ -12,6 +12,8 @@
 //! - **Additions are optional fields.** Every field but `id`, `name`, `version` and `contract`
 //!   has a default, and a field this build does not know is ignored.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{is_id, speaks};
@@ -66,6 +68,26 @@ pub struct Manifest {
     /// What it brings.
     #[serde(default)]
     pub capabilities: Vec<Capability>,
+    /// The manifest's words in other languages than English, by language tag: the base shows
+    /// them before the add-on's program runs. The words the program itself says are its own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, ManifestWords>,
+}
+
+/// The words of a manifest in one language; what is missing reads as the manifest says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManifestWords {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The titles of its pages by the view's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
+    /// The labels of its targets by the target's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
 }
 
 /// Where an add-on's program connects. A promise the add-on's own tests hold; anything but
@@ -188,7 +210,7 @@ pub enum Playback {
     TwoTracks,
 }
 
-/// Why a manifest is not one the base accepts.
+/// Why a manifest is not one the base accepts. Who shows it brings the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManifestProblem {
     /// The id is not spelt as an id.
@@ -205,24 +227,7 @@ pub enum ManifestProblem {
     NeedsExe,
 }
 
-impl std::fmt::Display for ManifestProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadId => f.write_str("its id is not lower-case words joined by hyphens"),
-            Self::IdIsNotFolder { folder } => {
-                write!(f, "its id is not the name of its folder, {folder}")
-            }
-            Self::NoName => f.write_str("it has no name"),
-            Self::BadExe => {
-                write!(f, "its program is not a file name that starts with \"{EXE_PREFIX}\"")
-            }
-            Self::BadViewId(id) => write!(f, "its view id {id:?} is misspelt or used twice"),
-            Self::NeedsExe => f.write_str("it names no program but needs one"),
-        }
-    }
-}
-
-/// Whether the base can run an add-on.
+/// Whether the base can run an add-on. Who shows it brings the words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Usable,
@@ -230,17 +235,6 @@ pub enum Standing {
     NeedsUpdate,
     /// It brings a capability or a view of a kind this build does not know.
     NeedsNewerBase,
-}
-
-impl Standing {
-    /// The line on the add-ons page; `None` for a usable add-on.
-    pub const fn sentence(self) -> Option<&'static str> {
-        match self {
-            Self::Usable => None,
-            Self::NeedsUpdate => Some("Needs an update for this version of Backspin"),
-            Self::NeedsNewerBase => Some("Needs a newer Backspin"),
-        }
-    }
 }
 
 impl Manifest {
@@ -284,6 +278,29 @@ impl Manifest {
         } else {
             Standing::Usable
         }
+    }
+
+    /// The add-on's name in the language `tag`.
+    pub fn name_in(&self, tag: &str) -> &str {
+        self.words(tag).and_then(|words| words.name.as_deref()).unwrap_or(&self.name)
+    }
+
+    /// The title of the page `view` in the language `tag`; `None` for a view that is no page.
+    pub fn title_in(&self, view: &str, tag: &str) -> Option<&str> {
+        let ViewKind::Page { title, .. } = &self.view(view)?.kind else { return None };
+        let told = self.words(tag).and_then(|words| words.titles.get(view));
+        Some(told.unwrap_or(title))
+    }
+
+    /// The label of the kind of target `target` in the language `tag`.
+    pub fn label_in(&self, target: &str, tag: &str) -> Option<&str> {
+        let declared = self.targets().find(|declared| declared.id == target)?;
+        let told = self.words(tag).and_then(|words| words.labels.get(target));
+        Some(told.unwrap_or(&declared.label))
+    }
+
+    fn words(&self, tag: &str) -> Option<&ManifestWords> {
+        self.translations.get(tag)
     }
 
     /// The declared view with `id`.

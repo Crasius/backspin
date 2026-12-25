@@ -9,7 +9,11 @@ use crate::{CONTRACT, SPOKEN};
 fn every_to_addon() -> Vec<ToAddon> {
     let clip = a_clip;
     vec![
-        ToAddon::Hello { contracts: SPOKEN.to_vec(), base_version: "0.1.0".to_owned() },
+        ToAddon::Hello {
+            contracts: SPOKEN.to_vec(),
+            base_version: "0.1.0".to_owned(),
+            language: None,
+        },
         ToAddon::QueryStatus,
         ToAddon::Pause,
         ToAddon::Resume,

@@ -23,6 +23,7 @@
 
 mod delete;
 mod drag_out;
+mod drop;
 mod head;
 mod quick;
 mod rail;
@@ -31,6 +32,7 @@ mod rule;
 
 use std::collections::HashSet;
 
+use bsp_i18n::t;
 use bsp_model::collection::{CollectionId, Collections};
 use bsp_model::ids::ClipId;
 use egui::{Key, Modifiers, Rect, Ui};
@@ -50,8 +52,6 @@ pub const RAIL_WIDTH: f32 = 248.0;
 /// The least width the wall keeps beside the rail (our own number: two tiles of the smallest
 /// column rule); a window narrower than that leaves the rail out until there is room.
 const WALL_LEAST: f32 = 440.0;
-/// The name a new collection starts with; the inline rename takes it at once.
-const NEW_NAME: &str = "New collection";
 
 /// What the collections' view keeps between frames.
 #[derive(Default)]
@@ -220,6 +220,12 @@ pub(super) fn refuse(view: &mut View<'_>, now: f64, refused: &Refused) {
     view.toasts.warning(now, refused.to_string(), None);
 }
 
+/// The name a new collection starts with, in the language in use: a name the user keeps or
+/// changes, like any other; the inline rename takes it at once.
+fn new_name() -> &'static str {
+    t!("collections.new_name")
+}
+
 /// A new collection under `parent` named `name`, or "New collection 2" and on while a sibling
 /// holds the name; its id.
 pub(super) fn create(
@@ -253,14 +259,14 @@ pub(super) fn create_and_rename(
     now: f64,
     parent: Option<CollectionId>,
 ) {
-    if let Some(id) = create(page, view, now, (parent, NEW_NAME)) {
+    if let Some(id) = create(page, view, now, (parent, new_name())) {
         if let Some(parent) = parent {
             page.state.collections.folded.remove(&parent);
         }
         page.filter.collection = Some(id);
         page.state.selection.clear();
         page.state.collections.is_closed = false;
-        page.state.collections.rail.rename(id, NEW_NAME);
+        page.state.collections.rail.rename(id, new_name());
     }
 }
 
@@ -269,14 +275,14 @@ pub(super) fn create_and_rename(
 pub(super) fn save_filter(page: &mut Page<'_>, view: &mut View<'_>, now: f64) {
     let rules = saved::rules_of(page.filter, page.shelf.index.kinds());
     let parent = page.filter.collection;
-    let Some(id) = create(page, view, now, (parent, NEW_NAME)) else {
+    let Some(id) = create(page, view, now, (parent, new_name())) else {
         return;
     };
     change(page, view, now, |collections| collections.set_filter(id, Some(rules)));
     page.filter.clear();
     page.filter.collection = Some(id);
     page.state.collections.is_closed = false;
-    page.state.collections.rail.rename(id, NEW_NAME);
+    page.state.collections.rail.rename(id, new_name());
 }
 
 /// Adds `clips` to `id` by hand, notes the collection as used (its place among the recent),

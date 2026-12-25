@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
+use bsp_i18n::{Kept, kept};
 use bsp_ipc::{Command, IpcError};
 use bsp_model::settings::Settings;
 use bsp_store::AppPaths;
@@ -42,8 +43,8 @@ pub enum When {
 /// What a frame's poll brought for the page to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The write failed; the sentence says why.
-    Failed(String),
+    /// The write failed, and why.
+    Failed(Kept),
     /// Saved, but the recorder is not connected; it applies the file when it starts.
     Offline,
     /// The recorder took no command for [`RETRIES`] tries.
@@ -128,9 +129,8 @@ impl Saver {
         let result = match self.writing.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => {
-                Err(io::Error::other("the save stopped before it finished"))
-            }
+            // The job ended without an answer; no write reports this kind.
+            Err(TryRecvError::Disconnected) => Err(io::ErrorKind::Interrupted.into()),
         };
         self.writing = None;
         match result {
@@ -169,17 +169,18 @@ impl Saver {
     }
 }
 
-/// Why a write failed, as a sentence with the file's path (UW-03).
-fn plain(error: &io::Error, path: &Path) -> String {
-    let path = path.display();
+/// Why a write failed, with the file's path (UW-03): the end of a sentence.
+fn plain(error: &io::Error, path: &Path) -> Kept {
+    let path = path.display().to_string();
     match error.kind() {
-        io::ErrorKind::PermissionDenied => format!("Windows denied access to {path}"),
-        io::ErrorKind::StorageFull => format!("the drive of {path} is full"),
-        io::ErrorKind::ReadOnlyFilesystem => format!("the drive of {path} is read-only"),
+        io::ErrorKind::PermissionDenied => kept!("save.denied", path),
+        io::ErrorKind::StorageFull => kept!("save.full", path),
+        io::ErrorKind::ReadOnlyFilesystem => kept!("save.read_only", path),
+        io::ErrorKind::Interrupted => kept!("save.stopped", path),
         _ => {
             let reason = error.to_string();
             let reason = reason.split(" (os error").next().unwrap_or(&reason).trim_end_matches('.');
-            format!("{reason} ({path})")
+            format!("{reason} ({path})").into()
         }
     }
 }
@@ -208,10 +209,11 @@ mod tests {
         let path = PathBuf::from(r"C:\Users\me\AppData\Roaming\Backspin\settings.json");
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         assert_eq!(
-            plain(&denied, &path),
+            plain(&denied, &path).said(),
             r"Windows denied access to C:\Users\me\AppData\Roaming\Backspin\settings.json"
         );
         let raw = io::Error::from_raw_os_error(112);
-        assert!(!plain(&raw, &path).contains("os error"), "{}", plain(&raw, &path));
+        let words = plain(&raw, &path).said();
+        assert!(!words.contains("os error"), "{words}");
     }
 }

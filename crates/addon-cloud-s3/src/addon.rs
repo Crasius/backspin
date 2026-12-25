@@ -17,15 +17,18 @@
 //!: [`FETCH_VIDEO`] is such a job, and [`UPLOAD_EDITED`] is [`UPLOAD_NOW`] for a
 //! video the app finished writing, which does not wait to settle.
 
+use std::collections::BTreeMap;
+
 use bsp_addon::CONTRACT;
 use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, PagePlace, Playback, TargetAbilities, TargetDecl, ViewDecl,
-    ViewKind,
+    Capability, Hosts, Manifest, ManifestWords, PagePlace, Playback, TargetAbilities, TargetDecl,
+    ViewDecl, ViewKind,
 };
 use bsp_addon::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED,
     UPLOAD_NOW,
 };
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
 
@@ -41,7 +44,7 @@ pub(crate) const RELOAD_SETTINGS: &str = "reload_settings";
 /// The action that measures the line again.
 pub(crate) const MEASURE_LINE: &str = "measure_line";
 /// What a message the add-on does not offer fails with.
-pub(crate) const NOT_OFFERED: &str = "The S3 add-on does not offer this.";
+pub(crate) const NOT_OFFERED: Text = text!("asked.not_offered");
 
 /// An action `Invoke` asked for, checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +73,7 @@ pub(crate) enum OnCopy {
 }
 
 /// The action `action` on `clip`, or why it cannot run.
-pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, String> {
+pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, Kept> {
     let on_copy = match action {
         BRING_BACK => Some(OnCopy::BringBack),
         FETCH_VIDEO => Some(OnCopy::Fetch),
@@ -80,7 +83,8 @@ pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, String> {
         _ => None,
     };
     let clip_id = |clip: &str| {
-        clip.parse::<ClipId>().map_err(|_unparsable| format!("{clip:?} is not a clip's id."))
+        let no_id = |_unparsable| kept!("asked.no_id", clip = format!("{clip:?}"));
+        clip.parse::<ClipId>().map_err(no_id)
     };
     match (action, clip, on_copy) {
         (RELOAD_SETTINGS, None, _) => Ok(Asked::ReloadSettings),
@@ -90,9 +94,9 @@ pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, String> {
         (STOP_UPLOAD, Some(clip), _) => clip_id(clip).map(Asked::StopUpload),
         (_, Some(clip), Some(on_copy)) => clip_id(clip).map(|clip| Asked::OnCopy(on_copy, clip)),
         (UPLOAD_NOW | UPLOAD_EDITED | STOP_UPLOAD, None, _) | (_, None, Some(_)) => {
-            Err("This action needs a clip.".to_owned())
+            Err(kept!("asked.needs_clip"))
         }
-        _ => Err(format!("The S3 add-on has no action {action:?} for this.")),
+        _ => Err(kept!("asked.no_action", action = format!("{action:?}"))),
     }
 }
 
@@ -116,6 +120,15 @@ pub fn manifest() -> Manifest {
         icon: "cloud".to_owned(),
         place: PagePlace::Settings,
     };
+    let german = ManifestWords {
+        name: Some("Cloud-Speicher (S3)".to_owned()),
+        description: Some(
+            "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab."
+                .to_owned(),
+        ),
+        titles: BTreeMap::from([(SETTINGS_VIEW.to_owned(), "Cloud-Speicher".to_owned())]),
+        labels: BTreeMap::from([("s3".to_owned(), "S3-kompatibler Speicher".to_owned())]),
+    };
     Manifest {
         id: CLOUD_S3.to_owned(),
         name: "Cloud storage (S3)".to_owned(),
@@ -128,6 +141,7 @@ pub fn manifest() -> Manifest {
         own_window: false,
         views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
         capabilities: vec![Capability::Target { targets: vec![s3] }],
+        translations: BTreeMap::from([("de".to_owned(), german)]),
     }
 }
 

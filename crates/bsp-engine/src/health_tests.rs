@@ -145,7 +145,7 @@ fn encoder_audio_disk_gsi_and_elevation_issues_come_and_go_with_their_inputs() {
         [
             HealthIssue::GameElevated,
             HealthIssue::EncoderFailed { detail: "NVENC has no free session".to_owned() },
-            HealthIssue::AudioDeviceLost { track: "Microphone".to_owned() },
+            HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone },
             HealthIssue::DiskLow { free: ByteSize::from_gib(3) },
             HealthIssue::GsiPortInUse { port: 52_317 },
             HealthIssue::IntegrationSilent { game: GameId::new("cs2") },

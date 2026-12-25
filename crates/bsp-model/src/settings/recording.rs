@@ -19,6 +19,7 @@
 //!   level from the rates measured on both clips, at most its maximum. Constant quality's size
 //!   follows the picture's detail as well, so that number is an estimate.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use super::{AudioSettings, OutputResolution, RateControl, RecordingSettings};
@@ -60,10 +61,10 @@ pub enum RatePreset {
 impl RatePreset {
     pub const ALL: [Self; 2] = [Self::Balanced, Self::NearLossless];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Balanced => "Balanced",
-            Self::NearLossless => "Near lossless",
+            Self::Balanced => t!("rate.balanced"),
+            Self::NearLossless => t!("rate.near_lossless"),
         }
     }
 

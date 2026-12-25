@@ -55,7 +55,7 @@ pub fn slider(
     let id = ui.make_persistent_id(("slider", name));
     // The memo leaves egui's data for this frame: measuring locks the context.
     let mut memo = ui.data_mut(|data| std::mem::take(data.get_temp_mut_or_default::<Memo>(id)));
-    let range_key = (low.to_bits(), high.to_bits());
+    let range_key = (low.to_bits(), high.to_bits(), bsp_i18n::language().tag);
     if memo.range != Some(range_key) {
         let widths = [low, high].map(|end| crate::elide::width(ui, &format(end), font.clone()));
         memo = Memo { range: Some(range_key), slot: widths[0].max(widths[1]), ..Memo::default() };
@@ -230,10 +230,11 @@ fn track(
     response
 }
 
-/// A slider's text, formatted when its value or range changes, not every frame (UR-02).
+/// A slider's text, formatted when its value, its range or the language changes, not every frame
+/// (UR-02).
 #[derive(Clone, Default)]
 struct Memo {
-    range: Option<(u32, u32)>,
+    range: Option<(u32, u32, &'static str)>,
     /// The widest of the range's two ends.
     slot: f32,
     value: Option<u32>,

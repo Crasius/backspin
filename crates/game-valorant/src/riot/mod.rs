@@ -48,6 +48,7 @@ mod tests;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_i18n::{Text, t, text};
 use bsp_integration::{
     HeaderValue, MatchReport, ReportDef, ReportError, ReportFetch, ReportFetchDef, ReportIo,
     ReportRoot, Secret,
@@ -100,8 +101,8 @@ pub const REPORT: ReportDef = ReportDef {
     fetch: ReportFetchDef::of::<RiotFetch>(),
 };
 
-const NOT_RUNNING: &str = "The Riot Client is not running";
-const CLIENT_UNREAD: &str = "The Riot Client's answer did not read";
+const NOT_RUNNING: Text = text!("riot.not_running");
+const CLIENT_UNREAD: Text = text!("riot.client_unread");
 
 /// One attempt to read a finished match's details (module doc, The steps of one attempt).
 pub struct RiotFetch;
@@ -113,7 +114,7 @@ impl ReportFetch for RiotFetch {
         let (host, path) = request_of(of)?;
         let lockfile =
             io.read_file(ReportRoot::LocalAppData, LOCKFILE).map_err(|error| match error {
-                ReportError::Failed(_) => ReportError::Failed(NOT_RUNNING.to_owned()),
+                ReportError::Failed(_) => ReportError::Failed(NOT_RUNNING.get().to_owned()),
                 other => other,
             })?;
         let login = lockfile_login(&lockfile);
@@ -136,19 +137,21 @@ impl ReportFetch for RiotFetch {
             404 => Err(ReportError::NotYet),
             429 => Err(ReportError::Busy(answer.retry_after)),
             401 | 403 => Err(ReportError::Denied),
-            _ => Err(ReportError::Failed("Riot did not hand out the match data".to_owned())),
+            _ => Err(ReportError::Failed(t!("riot.refused").to_owned())),
         }
     }
 }
 
 /// The declared host and the path that serve the match `of` names (module doc, step 3).
 fn request_of(of: &RiotMatch) -> Result<(&'static str, String), ReportError> {
-    let host = HOSTS.iter().copied().find(|host| *host == of.pd_host).ok_or_else(|| {
-        ReportError::Failed("Riot's match data comes from a region Backspin does not know".into())
-    })?;
+    let host = HOSTS
+        .iter()
+        .copied()
+        .find(|host| *host == of.pd_host)
+        .ok_or_else(|| ReportError::Failed(t!("riot.region").into()))?;
     let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c) || c == '-';
     if of.id.len() != 36 || !of.id.chars().all(hex) {
-        return Err(ReportError::Failed("The finished match was not described".to_owned()));
+        return Err(ReportError::Failed(t!("riot.not_described").to_owned()));
     }
     Ok((host, format!("/match-details/v1/matches/{}", of.id)))
 }
@@ -156,7 +159,7 @@ fn request_of(of: &RiotMatch) -> Result<(&'static str, String), ReportError> {
 /// The local API's port and its Basic credentials from the lockfile's text `text` (module doc,
 /// step 1).
 fn lockfile_login(text: &str) -> Result<(u16, Secret), ReportError> {
-    let broken = || ReportError::Failed("The Riot Client's lockfile did not read".to_owned());
+    let broken = || ReportError::Failed(t!("riot.lockfile_unread").to_owned());
     let parts: Vec<&str> = text.trim().split(':').collect();
     let [_name, _pid, port, password, protocol] = parts.as_slice() else { return Err(broken()) };
     let port = port.parse::<u16>().ok().filter(|port| *port > 0).ok_or_else(broken)?;
@@ -186,7 +189,7 @@ impl Session {
             token: String,
             subject: String,
         }
-        let unread = || ReportError::Failed(CLIENT_UNREAD.to_owned());
+        let unread = || ReportError::Failed(CLIENT_UNREAD.get().to_owned());
         let tokens: Tokens = serde_json::from_slice(body).map_err(|_| unread())?;
         let filled = [&tokens.access_token, &tokens.token, &tokens.subject];
         if filled.iter().any(|text| text.is_empty()) {

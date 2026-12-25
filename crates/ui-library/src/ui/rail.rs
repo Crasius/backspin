@@ -10,6 +10,7 @@
 //! Once the view is more than a screen down, "Back to today" floats at the bottom and scrolls to
 //! the top.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::emath::GuiRounding;
 use egui::{
@@ -50,7 +51,6 @@ const BUBBLE_DATE: f32 = 13.0;
 const BUBBLE_GAP: f32 = 2.0;
 /// Back to today: 36 high, 14 at the ends, 24 above the wall's bottom, the chevron 14 and 8
 /// before the words.
-const BACK: &str = "Back to today";
 const BACK_HEIGHT: f32 = 36.0;
 const BACK_PAD: f32 = 14.0;
 const BACK_BOTTOM: f32 = 24.0;
@@ -117,14 +117,14 @@ pub fn marks(sections: &[Section], today: Day) -> Vec<Mark> {
         let day = section.day;
         if words::is_recent(day, today) {
             marks.push(Mark {
-                label: words::rail_label(day, today),
+                label: words::rail_label(day, today).to_owned(),
                 section: index,
                 is_month: false,
             });
         } else if month != Some((day.year, day.month)) {
             month = Some((day.year, day.month));
             marks.push(Mark {
-                label: words::rail_label(day, today),
+                label: words::rail_label(day, today).to_owned(),
                 section: index,
                 is_month: true,
             });
@@ -213,7 +213,7 @@ pub(super) fn show(
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let named = sections.get(current).map(|section| section.label.clone()).unwrap_or_default();
     response.widget_info(|| {
-        WidgetInfo::slider(true, f64::from(share(place.offset, place.range)), "Jump to a date")
+        WidgetInfo::slider(true, f64::from(share(place.offset, place.range)), t!("rail.name"))
     });
     ui.ctx().accesskit_node_builder(id, |node| {
         node.set_role(Role::ScrollBar);
@@ -316,7 +316,7 @@ fn bubble(ui: &Ui, (rail, thumb): (Rect, Rect), section: &Section) -> Rect {
 pub(super) fn back_to_today(ui: &mut Ui, centre_x: f32, bottom: f32) -> bool {
     let palette = theme::palette(ui.ctx());
     let font = TypeRole::Control.font();
-    let words = text::line(ui, BACK, font, palette.text_control, f32::INFINITY);
+    let words = text::line(ui, t!("rail.back"), font, palette.text_control, f32::INFINITY);
     let width = 2.0 * BACK_PAD + BACK_ICON + BACK_GAP + words.size().x;
     let rect = Rect::from_min_size(
         pos2(centre_x - width / 2.0, bottom - BACK_BOTTOM - BACK_HEIGHT),
@@ -327,7 +327,7 @@ pub(super) fn back_to_today(ui: &mut Ui, centre_x: f32, bottom: f32) -> bool {
         egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false);
     area.show(ui.ctx(), |ui| {
         let response = ui.allocate_rect(rect, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, BACK));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("rail.back")));
         let fill = ui_widgets::layout::row::state_fill(ui, &response, palette.field);
         let shadow = Shadow { offset: [0, 10], blur: 28, spread: 0, color: palette.shadow };
         ui.painter().add(shadow.as_shape(rect, BACK_HEIGHT / 2.0));
@@ -346,7 +346,7 @@ pub(super) fn back_to_today(ui: &mut Ui, centre_x: f32, bottom: f32) -> bool {
         );
         ui.painter().galley(words_at, words, palette.text_control);
         ui_widgets::focus::ring_control(ui, &response, rect);
-        response.on_hover_text("Scroll to the newest clips").clicked()
+        response.on_hover_text(t!("rail.back_tip")).clicked()
     })
     .inner
 }

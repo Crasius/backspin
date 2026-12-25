@@ -23,6 +23,7 @@
 //!   press shows over time and the fixed parts of the drawing (the dark edge under the line, the
 //!   click ring's 300 ms) are `bsp_input`'s (`look`, `trail`, `mesh`).
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// An opaque colour.
@@ -68,11 +69,11 @@ pub enum TrailMode {
 impl TrailMode {
     pub const ALL: [Self; 3] = [Self::Wrap, Self::Pan, Self::Spring];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Wrap => "Wrap",
-            Self::Pan => "Pan",
-            Self::Spring => "Spring",
+            Self::Wrap => t!("overlay.trail.wrap"),
+            Self::Pan => t!("overlay.trail.pan"),
+            Self::Spring => t!("overlay.trail.spring"),
         }
     }
 }
@@ -103,11 +104,11 @@ pub enum SpeedShows {
 impl SpeedShows {
     pub const ALL: [Self; 3] = [Self::Off, Self::Width, Self::Colour];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Width => "Width",
-            Self::Colour => "Colour",
+            Self::Off => t!("overlay.speed.off"),
+            Self::Width => t!("overlay.speed.width"),
+            Self::Colour => t!("overlay.speed.colour"),
         }
     }
 }
@@ -127,11 +128,11 @@ pub enum Backdrop {
 impl Backdrop {
     pub const ALL: [Self; 3] = [Self::None, Self::Plate, Self::Grid];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Plate => "Plate",
-            Self::Grid => "Grid",
+            Self::None => t!("overlay.behind.none"),
+            Self::Plate => t!("overlay.behind.plate"),
+            Self::Grid => t!("overlay.behind.grid"),
         }
     }
 }
@@ -230,11 +231,11 @@ pub enum MousePreset {
 impl MousePreset {
     pub const ALL: [Self; 3] = [Self::Plate, Self::Ink, Self::Heat];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Plate => "Plate",
-            Self::Ink => "Ink",
-            Self::Heat => "Heat",
+            Self::Plate => t!("overlay.pad.plate"),
+            Self::Ink => t!("overlay.pad.ink"),
+            Self::Heat => t!("overlay.pad.heat"),
         }
     }
 
@@ -291,11 +292,11 @@ pub enum DepthShows {
 impl DepthShows {
     pub const ALL: [Self; 3] = [Self::Fill, Self::Edge, Self::Bar];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Fill => "Fill",
-            Self::Edge => "Edge",
-            Self::Bar => "Bar",
+            Self::Fill => t!("overlay.depth.fill"),
+            Self::Edge => t!("overlay.depth.edge"),
+            Self::Bar => t!("overlay.depth.bar"),
         }
     }
 }
@@ -339,11 +340,11 @@ pub enum KeysBackdrop {
 impl KeysBackdrop {
     pub const ALL: [Self; 3] = [Self::None, Self::Solid, Self::Blurred];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Solid => "Solid",
-            Self::Blurred => "Blurred",
+            Self::None => t!("overlay.behind.none"),
+            Self::Solid => t!("overlay.behind.solid"),
+            Self::Blurred => t!("overlay.behind.blurred"),
         }
     }
 }
@@ -453,11 +454,11 @@ pub enum KeysPreset {
 impl KeysPreset {
     pub const ALL: [Self; 3] = [Self::Fill, Self::Edge, Self::Rail];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Fill => "Fill",
-            Self::Edge => "Edge",
-            Self::Rail => "Rail",
+            Self::Fill => t!("overlay.depth.fill"),
+            Self::Edge => t!("overlay.depth.edge"),
+            Self::Rail => t!("overlay.depth.rail"),
         }
     }
 

@@ -11,6 +11,7 @@
 //!
 //! A game without a report has no card and its page keeps its height.
 
+use bsp_i18n::{Text, text};
 use egui::accesskit::Role;
 use egui::{Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme;
@@ -24,7 +25,7 @@ use crate::texts::GameText;
 use crate::ui::card::{self, Words};
 use crate::ui::{bind, controls, wrap};
 
-const TITLE: &str = "Match data";
+const TITLE: Text = text!("report.title");
 
 /// The card of the match report of `text`'s game (module doc).
 pub(super) fn show(
@@ -34,7 +35,7 @@ pub(super) fn show(
     words: &ReportWords,
     now: f64,
 ) {
-    card::group(ui, TITLE, None, |ui, card| {
+    card::group(ui, TITLE.get(), None, |ui, card| {
         let game = &text.game.id;
         let by_default = report::def(game).is_some_and(|def| def.on_by_default);
         let mut on = page.draft.integrations.report_on(game, by_default);

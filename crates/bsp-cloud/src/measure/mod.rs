@@ -27,6 +27,9 @@ mod run;
 mod steps;
 
 use crate::settings::{LineMeasurement, NetworkLimits};
+use std::fmt;
+
+use bsp_i18n::{Kept, kept};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::Bitrate;
 
@@ -43,13 +46,27 @@ pub use steps::{At, Step, Steps};
 pub enum MeasureError {
     /// A gate closed (a game, a pause); whatever the upload left at the target is aborted
     /// before the next measurement and by the sweep ([`clear_leftovers`]).
-    #[error("the measurement was stopped")]
     Stopped,
     /// The interface's counters could not be read, or nothing moved.
-    #[error("{0}")]
-    Line(String),
-    #[error(transparent)]
+    Line(Kept),
     Target(#[from] TargetError),
+}
+
+impl MeasureError {
+    /// Why, for the user.
+    pub fn words(&self) -> Kept {
+        match self {
+            Self::Stopped => kept!("measure.stopped"),
+            Self::Line(why) => why.clone(),
+            Self::Target(error) => error.what.clone(),
+        }
+    }
+}
+
+impl fmt::Display for MeasureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.words().source())
+    }
 }
 
 /// `bytes` over `span` as a rate; `None` for no time at all. A rate past what a [`Bitrate`]

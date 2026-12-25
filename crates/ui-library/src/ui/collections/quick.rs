@@ -11,6 +11,7 @@
 //!   "Recent", the others under a line.
 //! - Escape or a press outside closes it and gives the focus back to the tile it came from.
 
+use bsp_i18n::t;
 use bsp_model::collection::{CollectionId, Edit};
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -110,7 +111,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let shown = Shown {
         create: logic::create_target(collections, &open.typed),
         recent: suggestions.iter().take_while(|row| row.is_recent).count(),
-        hint: format!("Add {} to\u{2026}", crate::logic::words::clips(entries.len())),
+        hint: t!("collections.quick.hint", count = entries.len()),
         suggestions,
     };
     let height = height(&shown.suggestions, shown.recent, shown.create.is_some());
@@ -166,7 +167,7 @@ fn draw(ui: &mut Ui, frame: Rect, shown: &Shown, open: &mut Open, drawn: &mut Dr
     let recent = shown.recent;
     for (place, row) in shown.suggestions.iter().enumerate() {
         if place == 0 && recent > 0 {
-            rows::heading(ui, at(top, HEADING), "Recent");
+            rows::heading(ui, at(top, HEADING), t!("collections.quick.recent"));
             top += HEADING;
         }
         if place == recent && recent > 0 {
@@ -185,10 +186,10 @@ fn draw(ui: &mut Ui, frame: Rect, shown: &Shown, open: &mut Open, drawn: &mut Dr
         rows::line(ui, at(top, LINE));
         top += LINE;
     }
-    let label = format!("Create \u{201c}{name}\u{201d}");
+    let label = t!("collections.quick.create", name);
     let look = Look { lead: Lead::Icon(icons::PLUS), ..Look::plain(&label) };
     let response = rows::row(ui, (id().with("create"), at(top, ROW)), &look);
-    let response = response.on_hover_text("Create it and add the clips (Enter in the field)");
+    let response = response.on_hover_text(t!("collections.quick.create_tip"));
     if open.focus == Some(Stop::Row(drawn.ids.len())) {
         response.request_focus();
         open.focus = None;
@@ -264,7 +265,7 @@ fn suggestion_row(
     (open, ids): (&mut Open, &mut Vec<Id>),
 ) -> Option<Act> {
     let tail = if row.tick == Tri::Mixed {
-        format!("{} of {}", row.held, open.clips.len())
+        t!("collections.quick.held", held = row.held, count = open.clips.len())
     } else {
         String::new()
     };
@@ -277,7 +278,7 @@ fn suggestion_row(
     };
     let mut response = rows::row(ui, (id().with(("row", row.id)), rect), &look);
     if row.by_rule {
-        response = response.on_hover_text("Some of these clips are in it by its rule already");
+        response = response.on_hover_text(t!("collections.quick.by_rule"));
     }
     if open.focus == Some(Stop::Row(ids.len())) {
         response.request_focus();

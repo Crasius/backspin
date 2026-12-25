@@ -8,7 +8,7 @@
 //!    priority for the control thread. The process keeps normal priority: a view's thread
 //!    runs at the app's UI priority, and the work threads lower themselves (PL-07).
 //! 3. The cloud module's old journals and cache go, once ([`remove_old_folders`]).
-//! 4. The base's `settings.json` (the add-on's switch, the library) and the add-on's own
+//! 4. The base's `settings.json` (the language, the add-on's switch, the library) and the add-on's own
 //!    settings (`bsp_cloud::files`). Switched off, the control thread ends in its first round.
 //! 5. The add-on's pipe for the app (`bsp_ipc::addon_pipe_name`), served by the front
 //!    (`crate::front`); without it the uploads still run and the app shows nothing of them.
@@ -23,11 +23,13 @@ use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use bsp_addon_kit::language;
 use bsp_addon_kit::pacing::Pacing;
 use bsp_addon_kit::program::{self, Program};
 use bsp_addon_kit::threads;
 use bsp_cloud::KeyStore;
 use bsp_cloud::files;
+use bsp_i18n::Language;
 use bsp_model::time::Clock;
 use bsp_store::{AppPaths, settings_file};
 use tracing::{info, warn};
@@ -62,6 +64,8 @@ pub struct Setup {
     /// How the program's waits follow `clock` (`bsp_addon_kit::pacing`): real time with
     /// the QPC clock; a test's child program on a faster clock, or a test's clock it steps.
     pub pacing: Pacing,
+    /// Windows' language, for a user who chose none in the app (`bsp_addon_kit::language`).
+    pub system_language: &'static Language,
     /// This is the add-on's program itself: it opens its log and lowers its control thread. A
     /// test serves inside the test process and does neither.
     pub own_process: bool,
@@ -118,6 +122,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
         data_pipes,
         keys,
         pacing,
+        system_language,
         own_process,
         ..
     } = setup;
@@ -133,6 +138,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
     }
+    language::start(&loaded.settings, system_language);
     let own = files::load_settings(&paths);
     if let Some(note) = &own.note {
         warn!("the add-on's settings: {note:?}");
@@ -146,6 +152,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
+    let shown = Arc::clone(&front);
     let recorder = RecorderLink::new(recorder_pipe, post.clone());
     Control::new(ControlSetup {
         paths,
@@ -159,6 +166,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
         gates: Gates::new(clock, post, recorder),
         board: Board::new(server.as_ref().map(|server| server.notices().clone())),
         facts: front.facts(),
+        draw_again: Box::new(move || shown.draw_again()),
     })
     .run();
     front.close_all();

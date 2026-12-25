@@ -27,6 +27,7 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::CloudCopy;
+use bsp_i18n::text;
 use bsp_model::units::ByteSize;
 
 use super::{PartPlan, Transfer, TransferError};
@@ -68,12 +69,12 @@ impl Downloading<'_, '_> {
         told: &dyn Fn(u64, u64),
     ) -> Result<Downloaded, TransferError> {
         let temp =
-            bsp_store::atomic::temp_path(dest).map_err(TransferError::file("name the file"))?;
+            bsp_store::atomic::temp_path(dest).map_err(TransferError::file(text!("file.name")))?;
         if let Some(folder) = dest.parent() {
-            fs::create_dir_all(folder).map_err(TransferError::file("make the clip's folder"))?;
+            fs::create_dir_all(folder).map_err(TransferError::file(text!("file.make_folder")))?;
         }
         let fetched = self.fetch(copy, &temp, told).and_then(|proven| {
-            fs::rename(&temp, dest).map_err(TransferError::file("put the file in its place"))?;
+            fs::rename(&temp, dest).map_err(TransferError::file(text!("file.place")))?;
             Ok(Downloaded { size: copy.size, proven })
         });
         if fetched.is_err() {
@@ -92,7 +93,7 @@ impl Downloading<'_, '_> {
     ) -> Result<bool, TransferError> {
         let remote = RemoteRef::of_copy(copy);
         let plan = PartPlan::cut(copy.size, self.part_size.as_bytes());
-        let mut file = File::create_new(temp).map_err(TransferError::file("create the file"))?;
+        let mut file = File::create_new(temp).map_err(TransferError::file(text!("file.create")))?;
         let block = self.pace.rate().map_or(BLOCK, |rate| rate.clamp(SMALLEST_BLOCK, BLOCK));
         let mut buffer = vec![0_u8; usize::try_from(block).unwrap_or(usize::MAX)];
         let mut backoff = self.backoff();
@@ -111,14 +112,14 @@ impl Downloading<'_, '_> {
                 self.take_tokens(want)?;
                 let into = buffer.get_mut(..usize::try_from(want).unwrap_or(0)).unwrap_or_default();
                 let range = ByteRange { start: at, len: want };
-                let read = self.attempt(&mut backoff, "Reading the object", || {
+                let read = self.attempt(&mut backoff, text!("call.read"), || {
                     self.target.read(&remote, range, &mut *into)
                 })?;
                 let bytes = into.get(..read).filter(|bytes| !bytes.is_empty());
                 let bytes = bytes.ok_or(TransferError::WrongCopy(Mismatch::Size))?;
                 hasher.update(bytes);
                 crc.update(bytes);
-                file.write_all(bytes).map_err(TransferError::file("write the file"))?;
+                file.write_all(bytes).map_err(TransferError::file(text!("file.write")))?;
                 self.progress.add(u64::try_from(read).unwrap_or(0));
                 at += u64::try_from(read).unwrap_or(0);
                 told(at.min(total), total);
@@ -132,7 +133,7 @@ impl Downloading<'_, '_> {
             );
         file.sync_all()
             .and_then(|()| file.set_modified(modified))
-            .map_err(TransferError::file("finish the file"))?;
+            .map_err(TransferError::file(text!("file.finish")))?;
         Ok(proven)
     }
 
@@ -144,7 +145,7 @@ impl Downloading<'_, '_> {
                 if is_stopped(&error) {
                     TransferError::Stopped
                 } else {
-                    TransferError::File { what: "pace the download", source: error }
+                    TransferError::file(text!("file.pace"))(error)
                 }
             })?;
             missing = missing.saturating_sub(granted.max(1));

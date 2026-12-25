@@ -49,6 +49,7 @@
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
 //! - [`tally`]: what a clip's markers count, for titles and the day's ranking.
 //! - [`title`]: the title a clip's events give it.
+//! - [`words`]: the kept English words of kinds and modes, said in the language in use.
 //! - `legacy`: the kinds and the marker shapes of the versions before 6.
 //! - [`copy`]: a clip's copies on the targets of add-ons, and where a clip is.
 //! - [`course`]: the round states and matches a long recording's game reported while it ran.
@@ -71,9 +72,11 @@ pub mod tally;
 #[cfg(test)]
 pub(crate) mod test_markers;
 pub mod title;
+pub mod words;
 
 use std::path::Path;
 
+use bsp_i18n::{Text, text};
 use serde::{Deserialize, Serialize};
 
 pub use copy::{ClipCopy, ClipPlace, PlaceKind};
@@ -109,13 +112,18 @@ pub enum ClipKind {
 }
 
 impl ClipKind {
-    /// The word in file names and on cards.
-    pub const fn label(self) -> &'static str {
+    /// The word on cards.
+    pub fn label(self) -> &'static str {
+        self.text().get()
+    }
+
+    /// That word by its name; a file name and a log line have it in English.
+    pub const fn text(self) -> Text {
         match self {
-            Self::Manual => "Clip",
-            Self::Auto => "Auto clip",
-            Self::Recording => "Recording",
-            Self::Export => "Edit",
+            Self::Manual => text!("clip.manual"),
+            Self::Auto => text!("clip.auto"),
+            Self::Recording => text!("clip.recording"),
+            Self::Export => text!("clip.export"),
         }
     }
 }
@@ -151,25 +159,34 @@ pub struct VideoInfo {
     pub hdr: bool,
 }
 
-/// Which sound a track holds (product: Audio).
+/// Which sound a track holds (product: Audio). The aliases are the words a recorder up to 0.7.3
+/// names one in ([`crate::stats::HealthIssue::AudioDeviceLost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioTrackKind {
     /// The game's process tree (WASAPI process loopback).
+    #[serde(alias = "Game")]
     Game,
     /// Everything else the PC plays: voice chat, music, system sounds.
+    #[serde(alias = "Other apps")]
     System,
+    #[serde(alias = "Microphone")]
     Microphone,
 }
 
 impl AudioTrackKind {
     pub const ALL: [Self; 3] = [Self::Game, Self::System, Self::Microphone];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        self.text().get()
+    }
+
+    /// The label by its name; a log line has it in English.
+    pub const fn text(self) -> Text {
         match self {
-            Self::Game => "Game",
-            Self::System => "Other apps",
-            Self::Microphone => "Microphone",
+            Self::Game => text!("track.game"),
+            Self::System => text!("track.system"),
+            Self::Microphone => text!("track.microphone"),
         }
     }
 }
@@ -434,7 +451,7 @@ const MAX_FILE_NAMED_CHARS: usize = 100;
 /// `title` when it has one (a source named its moment: a KovaaK's highscore's scenario and
 /// score), else the [`event_title`] of `markers` and the `kinds` that describe them, else the
 /// kind's label. A long recording is named when it starts, before its events, so it always keeps
-/// its label.
+/// its label. The words are English in every language, so a folder reads alike after a switch.
 pub fn clip_file_stem(
     game_name: &str,
     local: WallTime,
@@ -446,11 +463,11 @@ pub fn clip_file_stem(
     let game = file_game(game_name);
     let title = title.filter(|title| !title.trim().is_empty()).map(file_title);
     let what = match (kind, title) {
-        (ClipKind::Recording, _) => file_words(kind.label(), usize::MAX),
+        (ClipKind::Recording, _) => file_words(kind.text().source(), usize::MAX),
         (_, Some(title)) => title,
-        (_, None) => match event_title(markers, kinds, kind) {
+        (_, None) => match bsp_i18n::in_english(|| event_title(markers, kinds, kind)) {
             Some(title) => file_words(&title, MAX_FILE_TITLE_CHARS),
-            None => file_words(kind.label(), usize::MAX),
+            None => file_words(kind.text().source(), usize::MAX),
         },
     };
     format!(

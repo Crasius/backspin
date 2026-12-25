@@ -1,0 +1,12 @@
+{
+  "events": {
+    "highscore": {
+      "one": "Highscore",
+      "many": "Highscores",
+      "title": "highscore"
+    }
+  },
+  "sources": {
+    "runs": "Your new best scores"
+  }
+}

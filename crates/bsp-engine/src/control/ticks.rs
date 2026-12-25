@@ -62,7 +62,7 @@
 use bsp_capture::{GameSighting, GameWatcher, WatchEvent};
 use bsp_model::control::{PipelineEvent, PipelineStatus, RunningGame};
 use bsp_model::game::{GameId, STRIKES, Strike, strike};
-use bsp_model::settings::{CaptureSource, Settings};
+use bsp_model::settings::{CaptureSource, HotkeyAction, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
@@ -259,9 +259,9 @@ fn retarget(control: &mut Control, at: usize, sighting: GameSighting, now: Times
     if change.is_none() {
         return;
     }
-    if let Err(reason) = effects::apply_input(control, at, Input::NewTarget, "Replay buffer on/off")
-    {
-        control.fail("Replay buffer on/off", reason);
+    let what = HotkeyAction::ToggleReplayBuffer.label();
+    if let Err(reason) = effects::apply_input(control, at, Input::NewTarget, what) {
+        control.fail(what, reason);
     }
 }
 

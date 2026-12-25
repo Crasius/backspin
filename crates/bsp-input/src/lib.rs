@@ -29,6 +29,8 @@
 
 #![forbid(unsafe_code)]
 
+bsp_i18n::catalog!("en", "de");
+
 pub mod analog;
 pub mod file;
 pub mod guard;

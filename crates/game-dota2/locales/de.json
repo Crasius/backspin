@@ -1,0 +1,34 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "match_win": {
+      "one": "Match gewonnen",
+      "many": "Matchsiege",
+      "title": "Match gewonnen"
+    },
+    "death": {
+      "one": "Tod",
+      "many": "Tode",
+      "title": "Tod"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    }
+  },
+  "sources": {
+    "game": "Deine Kills, Assists, Tode und Siege"
+  }
+}

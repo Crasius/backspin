@@ -1,0 +1,44 @@
+{
+  "events": {
+    "knock": {
+      "one": "Knock",
+      "many": "Knocks",
+      "title": "Knock"
+    },
+    "kill": {
+      "one": "Eliminierung",
+      "many": "Eliminierungen",
+      "title": "Eliminierung"
+    },
+    "squad_wipe": {
+      "one": "Squad-Wipe",
+      "many": "Squad-Wipes",
+      "title": "Squad-Wipe"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    }
+  },
+  "sources": {
+    "hud": "Deine Knocks, Eliminierungen, Wipes und Assists"
+  },
+  "facts": {
+    "16_9_only": {
+      "label": "Nur 16:9",
+      "hint": "Ultrawide-Monitore werden noch nicht unterstützt."
+    }
+  },
+  "hud": {
+    "kill_notice": {
+      "name": "Kill-Meldung",
+      "place": "unter dem Fadenkreuz"
+    },
+    "spectating_bar": {
+      "name": "Zuschauerleiste",
+      "place": "am unteren Bildrand"
+    }
+  },
+  "credit": "Apex-Legends-Bilder © Electronic Arts Inc. EA und Respawn unterstützen oder sponsern dieses Projekt nicht."
+}

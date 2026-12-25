@@ -23,6 +23,8 @@ bsp-policy.workspace = true
 # Every game the engine records and integrates.
 bsp-games.workspace = true
 bsp-gpu.workspace = true
+# The words of its reasons and notices in the language in use.
+bsp-i18n.workspace = true
 # The input log's reader and the companion file of a clip's input track.
 bsp-input.workspace = true
 bsp-integration.workspace = true
@@ -45,6 +47,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # The session memory measurement waits on the audio queue's pushes (`e2e_memory_tests`).
 bsp-audio = { workspace = true, features = ["test-support"] }
 # The pattern backend and the refusing GPUs of the export's decode tests (`export::frames`).

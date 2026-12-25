@@ -26,6 +26,7 @@ pub mod sources;
 
 use std::collections::BTreeMap;
 
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::game::{GameId, GameIntegration, GameProfile, GameSource, ModeDef, SourceState};
 
 /// How a status reads: quiet, live (the accent dot: events arrive now) or a problem.
@@ -57,7 +58,7 @@ impl Status {
 /// needs (Dota 2's); `None` for a game that needs nothing.
 pub fn setup(game: &GameProfile) -> Option<String> {
     let option = bsp_games::by_id(&game.id)?.gsi.as_ref()?.launch_option?;
-    Some(format!("Add {option} to the Steam launch options, then restart {}.", game.name))
+    Some(t!("status.add_option", option, game = &game.name))
 }
 
 /// The state of a game whose auto clips are `on`, from its entry in the recorder's status;
@@ -65,11 +66,11 @@ pub fn setup(game: &GameProfile) -> Option<String> {
 /// it runs).
 pub fn status(entry: Option<&GameIntegration>, on: bool) -> Option<Status> {
     if !on {
-        return Some(Status::quiet("Off"));
+        return Some(Status::quiet(t!("status.off")));
     }
     let entry = entry?;
     let Some(headline) = entry.headline() else {
-        return Some(Status::quiet("On"));
+        return Some(Status::quiet(t!("status.on")));
     };
     Some(state(&entry.game, headline.source, &headline.state))
 }
@@ -78,33 +79,39 @@ pub fn status(entry: Option<&GameIntegration>, on: bool) -> Option<Status> {
 fn state(game: &GameId, source: GameSource, state: &SourceState) -> Status {
     match (state, source) {
         // The settings are on and the recorder has not applied them yet.
-        (SourceState::Off, _) => Status::quiet("Off"),
-        (SourceState::NotRunning, _) => Status::quiet("Waiting for the game"),
+        (SourceState::Off, _) => Status::quiet(t!("status.off")),
+        (SourceState::NotRunning, _) => Status::quiet(t!("status.waiting_game")),
         (SourceState::Waiting, GameSource::LocalApiPush) => {
-            Status::quiet("Waiting for the game's events")
+            Status::quiet(t!("status.waiting_events"))
         }
-        (SourceState::Waiting, GameSource::LocalApiPoll) => Status::quiet("Waiting for a match"),
-        (SourceState::Waiting, GameSource::ScreenRules) => Status::quiet("Waiting for the picture"),
-        (SourceState::Waiting, GameSource::StatsFiles) => Status::quiet("Looking for the stats"),
-        (SourceState::Waiting, GameSource::LogFile) => Status::quiet("Looking for the game's log"),
-        (SourceState::Waiting, GameSource::MatchReport) => {
-            Status::quiet("Waiting for a match to end")
+        (SourceState::Waiting, GameSource::LocalApiPoll) => {
+            Status::quiet(t!("status.waiting_match"))
         }
-        (SourceState::Receiving, GameSource::MatchReport) => Status::live("Last match read"),
-        (SourceState::Receiving, GameSource::LogFile) => Status::live("Reading the game's log"),
-        (SourceState::Receiving, GameSource::ScreenRules) => Status::live("Watching this match"),
-        (SourceState::Receiving, GameSource::StatsFiles) => Status::live("Watching your runs"),
-        (SourceState::Receiving, _) => Status::live("Connected"),
+        (SourceState::Waiting, GameSource::ScreenRules) => {
+            Status::quiet(t!("status.waiting_picture"))
+        }
+        (SourceState::Waiting, GameSource::StatsFiles) => Status::quiet(t!("status.looking_stats")),
+        (SourceState::Waiting, GameSource::LogFile) => Status::quiet(t!("status.looking_log")),
+        (SourceState::Waiting, GameSource::MatchReport) => Status::quiet(t!("status.waiting_end")),
+        (SourceState::Receiving, GameSource::MatchReport) => Status::live(t!("status.match_read")),
+        (SourceState::Receiving, GameSource::LogFile) => Status::live(t!("status.reading_log")),
+        (SourceState::Receiving, GameSource::ScreenRules) => {
+            Status::live(t!("status.watching_match"))
+        }
+        (SourceState::Receiving, GameSource::StatsFiles) => {
+            Status::live(t!("status.watching_runs"))
+        }
+        (SourceState::Receiving, _) => Status::live(t!("status.connected")),
         (SourceState::ModeOff { mode, .. }, _) => Status {
-            words: format!("Connected, no auto clips in {}", in_a_match(game, mode)),
+            words: t!("status.no_clips", mode = in_a_match(game, mode)),
             tone: Tone::Quiet,
         },
         (SourceState::PortInUse { .. }, _) => {
-            Status { words: "Blocked by another program".to_owned(), tone: Tone::Problem }
+            Status { words: t!("status.blocked").to_owned(), tone: Tone::Problem }
         }
         (SourceState::Problem { reason }, _) => {
-            let end = if reason.ends_with('.') { "" } else { "." };
-            Status { words: format!("Problem: {reason}{end}"), tone: Tone::Problem }
+            let reason = reason.strip_suffix('.').unwrap_or(reason);
+            Status { words: t!("status.problem", reason), tone: Tone::Problem }
         }
     }
 }
@@ -117,9 +124,9 @@ pub fn modes(game: &GameProfile) -> Vec<&'static ModeDef> {
 }
 
 /// How the mode `key` of `game` reads in a sentence (module doc, Match modes).
-fn in_a_match(game: &GameId, key: &str) -> &'static str {
+fn in_a_match(game: &GameId, key: &str) -> Kept {
     let mode = bsp_games::by_id(game).and_then(|game| game.mode(key));
-    mode.map_or("this mode", |mode| mode.in_a_match)
+    mode.map_or_else(|| kept!("status.this_mode"), |mode| mode.in_a_match.into())
 }
 
 /// The matches whose mode-off sentence the activity log holds (module doc, Match modes).
@@ -131,7 +138,7 @@ pub struct ModeOffNews {
 impl ModeOffNews {
     /// The sentences `list`, the recorder's new status, adds: one per game that entered a match
     /// in a mode kept off since the last list.
-    pub fn take(&mut self, list: &[GameIntegration]) -> Vec<String> {
+    pub fn take(&mut self, list: &[GameIntegration]) -> Vec<Kept> {
         let mut news = Vec::new();
         for entry in list {
             let state = entry.headline().map(|source| &source.state);
@@ -139,8 +146,8 @@ impl ModeOffNews {
                 Some(SourceState::ModeOff { mode, map }) => {
                     let current = (mode.clone(), map.clone());
                     if self.said.get(&entry.game) != Some(&current) {
-                        let words = in_a_match(&entry.game, mode);
-                        news.push(format!("Auto clips are off in {words}."));
+                        let mode = in_a_match(&entry.game, mode);
+                        news.push(kept!("status.mode_off", mode));
                         self.said.insert(entry.game.clone(), current);
                     }
                 }
@@ -195,8 +202,12 @@ mod tests {
             ["competitive", "wingman", "casual", "deathmatch", "arms_race", "retakes", "workshop"];
         assert_eq!(keys("cs2"), cs2, "every mode but the one without a switch");
         assert!(keys("dota-2").is_empty(), "no modes to choose");
-        assert_eq!(in_a_match(&GameId::new("cs2"), "workshop"), "a workshop or custom map");
-        assert_eq!(in_a_match(&GameId::new("cs2"), "danger_zone"), "this mode", "a later key");
+        assert_eq!(in_a_match(&GameId::new("cs2"), "workshop").said(), "a workshop or custom map");
+        assert_eq!(
+            in_a_match(&GameId::new("cs2"), "danger_zone").said(),
+            "this mode",
+            "a later key"
+        );
     }
 
     /// The activity sentence comes once per match: not again while the match runs or its
@@ -207,7 +218,9 @@ mod tests {
         let off =
             |map: &str| SourceState::ModeOff { mode: "deathmatch".to_owned(), map: map.to_owned() };
         let mut news = ModeOffNews::default();
-        let mut said = |state: SourceState| news.take(&[entry(push, state)]);
+        let mut said = |state: SourceState| -> Vec<String> {
+            news.take(&[entry(push, state)]).iter().map(Kept::said).collect()
+        };
         let sentence = vec!["Auto clips are off in Deathmatch.".to_owned()];
         assert_eq!(said(SourceState::Receiving), Vec::<String>::new());
         assert_eq!(said(off("de_mirage")), sentence, "the match starts");

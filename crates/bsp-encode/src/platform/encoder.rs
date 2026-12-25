@@ -178,7 +178,7 @@ fn answered(
         EncodeError::DriverTooOld { .. } => NativeRuntime::TooOld,
         _ => NativeRuntime::Used,
     };
-    tracing::warn!("adapter {luid:#x} records nothing through {}: {error}", backend.label());
+    tracing::warn!("adapter {luid:#x} records nothing through {}: {error:?}", backend.label());
     EncodeSupport { backend, native, regions: false, ..EncodeSupport::default() }
 }
 

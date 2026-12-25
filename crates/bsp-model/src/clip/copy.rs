@@ -36,6 +36,7 @@
 //! stay where they are; a clip only elsewhere is then a sidecar without a video, the problem
 //! the scan reports.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -115,9 +116,9 @@ impl ClipPlace {
     /// The place in words, as a card's place line prints it.
     pub fn sentence(&self) -> String {
         match self {
-            Self::ThisPc => "On this PC".to_owned(),
-            Self::ThisPcAnd { label } => format!("On this PC and on {label}"),
-            Self::Only { label } => format!("Only on {label}"),
+            Self::ThisPc => t!("place.here").to_owned(),
+            Self::ThisPcAnd { label } => t!("place.also", label = said(label)),
+            Self::Only { label } => t!("place.only", label = said(label)),
         }
     }
 
@@ -134,6 +135,12 @@ impl ClipPlace {
             Self::Only { .. } => PlaceKind::OnlyCopy,
         }
     }
+}
+
+/// A place's `label` in the language in use: a name of its own, or the words of an entry that
+/// stored none ([`LEGACY_LABEL`]).
+fn said(label: &str) -> &str {
+    if label == LEGACY_LABEL { t!("place.unnamed") } else { label }
 }
 
 /// Where a clip is, without the label of its copy's place ([`ClipPlace::kind`]).

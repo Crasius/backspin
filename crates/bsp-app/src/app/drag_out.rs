@@ -16,6 +16,7 @@
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
 use egui::{Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput};
 use ui_theme::toasts::Toasts;
 
@@ -52,7 +53,7 @@ pub(super) fn after(ctx: &Context, raw: &mut RawInput) {
 fn drag(toasts: &mut Toasts, (now, window): (f64, Option<NonZeroIsize>), videos: &[PathBuf]) {
     let paths: Vec<&Path> = videos.iter().map(PathBuf::as_path).collect();
     let dragged = window.map_or_else(
-        || Err(std::io::Error::other("the window has no handle")),
+        || Err(std::io::Error::other(t!("files.no_handle"))),
         |owner| bsp_store::library::drag_out(owner, &paths),
     );
     match dragged {
@@ -60,7 +61,10 @@ fn drag(toasts: &mut Toasts, (now, window): (f64, Option<NonZeroIsize>), videos:
             let end = if is_taken { "a program took them" } else { "nothing took them" };
             tracing::info!("{} file(s) dragged out of the window; {end}.", paths.len());
         }
-        Err(error) => file_failed(toasts, now, ("dragged", &error), videos),
+        Err(error) => {
+            let text = t!("files.not_dragged", error = error.to_string());
+            file_failed(toasts, now, text, videos);
+        }
     }
 }
 

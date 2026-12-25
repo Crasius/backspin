@@ -26,6 +26,7 @@ use bsp_cloud::target::{Problem, Session, Target as _};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError};
 use bsp_cloud::wait::Wait as _;
 use bsp_cloud::{CloudCopy, TargetId};
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
 use bsp_media::Mp4File;
 use bsp_media::codec::av1::Chroma;
@@ -46,7 +47,7 @@ const PREVIEW_WIDTH: u32 = 320;
 /// The one mixed sound track.
 const SOUND: Bitrate = Bitrate::from_kbps(192);
 /// What a job says that the user stopped.
-pub(super) const STOPPED: &str = "No link was made.";
+pub(super) const STOPPED: Text = text!("make.stopped");
 
 /// The folder of one job (module doc), removed when dropped.
 struct WorkFolder(PathBuf);
@@ -147,9 +148,9 @@ impl Maker<'_> {
         entry: &ClipEntry,
         quality: Quality,
         extras: &mut Vec<String>,
-    ) -> Result<Ready, String> {
+    ) -> Result<Ready, Kept> {
         let work = WorkFolder::make(self.folder)
-            .map_err(|error| format!("The link's file could not be begun: {error}."))?;
+            .map_err(|error| kept!("make.not_begun", error = error.to_string()))?;
         let file = self.hands.open(entry)?;
         let is_as_it_lies = is_for_browsers(&file)
             && quality.recode().is_none_or(|recode| is_already(entry, &file, &recode));
@@ -168,7 +169,7 @@ impl Maker<'_> {
         (quality, file): (Quality, Mp4File),
         work: &WorkFolder,
         extras: &mut Vec<String>,
-    ) -> Result<Ready, String> {
+    ) -> Result<Ready, Kept> {
         let shape = Shape::of(&file).ok_or(UNKNOWN)?;
         let strip = self.strip(&file);
         // Its upload may take the video off this PC, which an open file would hold here.
@@ -177,10 +178,10 @@ impl Maker<'_> {
         if self.copy(&entry).is_none() {
             self.hands
                 .send_clip(entry.id)
-                .map_err(|why| if self.hands.stop.stopped() { STOPPED.to_owned() } else { why })?;
+                .map_err(|why| if self.hands.stop.stopped() { STOPPED.into() } else { why })?;
             entry = self.hands.entry(entry.id)?;
         }
-        let copy = self.copy(&entry).ok_or("The clip was not uploaded, so no link was made.")?;
+        let copy = self.copy(&entry).ok_or(text!("make.not_uploaded"))?;
         let preview = self.preview(entry.id, strip, work, extras);
         let played = Played {
             object_id: copy.object.clone(),
@@ -207,7 +208,7 @@ impl Maker<'_> {
         quality: Quality,
         work: &WorkFolder,
         extras: &mut Vec<String>,
-    ) -> Result<Ready, String> {
+    ) -> Result<Ready, Kept> {
         let told = self.hands.told;
         let is_here = entry.video_path.exists();
         let source = if is_here {
@@ -232,7 +233,7 @@ impl Maker<'_> {
         export((self.exporter, self.hands.in_front()), &work.0, &job, (self.hands.stop, &heard))
             .map_err(|why| not_made(why, quality))?;
         let file = Mp4File::open(&made)
-            .map_err(|error| format!("The link's file could not be read: {error}."))?;
+            .map_err(|error| kept!("make.not_read", error = error.to_string()))?;
         let shape = Shape::of(&file).ok_or(UNKNOWN)?;
         let strip = self.strip(&file);
         drop(file);
@@ -293,7 +294,7 @@ impl Maker<'_> {
         extras: &mut Vec<String>,
     ) -> Option<String> {
         let sent = self.upload(clip, file, (Box::new(|_done, _total| {}), work), extras);
-        sent.map_err(|why| tracing::info!("The link's page lacks a picture: {why}")).ok()
+        sent.map_err(|why| tracing::info!("The link's page lacks a picture: {}", why.source())).ok()
     }
 
     /// Uploads the file `path` as an object of its own, named `name`; its id. The journal lies in
@@ -304,7 +305,7 @@ impl Maker<'_> {
         (path, name): (&Path, &str),
         (told, work): (bsp_cloud::pace::Told, &WorkFolder),
         extras: &mut Vec<String>,
-    ) -> Result<String, String> {
+    ) -> Result<String, Kept> {
         let target = Arc::new(CloudTarget::new(self.ways.clone()));
         let hung = Arc::downgrade(&target);
         self.hands.stop.on_stop(move || {
@@ -355,44 +356,36 @@ impl Maker<'_> {
 }
 
 /// What a clip says whose stream has no name a browser knows.
-const UNKNOWN: &str = "This clip's video cannot be played in a browser.";
+const UNKNOWN: Text = text!("make.unknown");
 
 fn stem(entry: &ClipEntry) -> String {
     let stem = entry.video_path.file_stem().unwrap_or_default();
     stem.to_string_lossy().into_owned()
 }
 
-fn not_sent(error: &TransferError) -> String {
+fn not_sent(error: &TransferError) -> Kept {
     match error {
-        TransferError::Stopped => STOPPED.to_owned(),
-        TransferError::Target(error) if error.is(Problem::Full) => {
-            "Your storage is full, so no link was made. Make room or get more space.".to_owned()
-        }
-        error => format!("The link's file was not uploaded: {error}."),
+        TransferError::Stopped => STOPPED.into(),
+        TransferError::Target(error) if error.is(Problem::Full) => kept!("make.full"),
+        error => kept!("make.not_sent", error = error.words()),
     }
 }
 
 /// Why the exporter made no file, and what helps.
-fn not_made(why: NotMade, quality: Quality) -> String {
+fn not_made(why: NotMade, quality: Quality) -> Kept {
     let what = match why {
-        NotMade::Stopped => return STOPPED.to_owned(),
-        NotMade::Failed(ExportFailure::DiskFull) => {
-            return "The disk is full, so the link's file could not be made.".to_owned();
-        }
-        NotMade::Failed(ExportFailure::TenBit) => {
-            "This clip is in HDR, which not every device plays."
-        }
+        NotMade::Stopped => return STOPPED.into(),
+        NotMade::Failed(ExportFailure::DiskFull) => return kept!("make.disk_full"),
+        NotMade::Failed(ExportFailure::TenBit) => text!("make.hdr"),
         NotMade::Failed(
             ExportFailure::Undecodable(_) | ExportFailure::NoEncoder | ExportFailure::NoCodec,
-        ) => "Your graphics card cannot make this copy now.",
-        NotMade::NoWorker | NotMade::Failed(_) | NotMade::Lost => {
-            "The link's file could not be made."
-        }
+        ) => text!("make.no_encoder"),
+        NotMade::NoWorker | NotMade::Failed(_) | NotMade::Lost => text!("make.failed"),
     };
     match quality {
-        Quality::Original => what.to_owned(),
+        Quality::Original => what.into(),
         Quality::High | Quality::Balanced | Quality::Small => {
-            format!("{what} Share the clip in original quality instead.")
+            kept!("make.original_instead", why = what)
         }
     }
 }

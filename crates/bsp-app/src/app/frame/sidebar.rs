@@ -24,6 +24,7 @@
 //!   foot.
 //! - **Section**: ui-settings' page (`nav`, Settings sections).
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
     CursorIcon, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -53,12 +54,12 @@ const SUPPORT_GAP: f32 = SEARCH_GAP;
 /// An item's words inset and the arrow's gap to them (`padding: 0 12px`, `gap: 8px`).
 const ITEM_PAD: f32 = tokens::SPACE_M;
 const ARROW_GAP: f32 = tokens::SPACE_S;
-const BACK: &str = "Back to clips";
-const NONE_FOUND: &str = "No section matches";
+const BACK: Text = text!("sidebar.back");
+const NONE_FOUND: Text = text!("sidebar.none_found");
 /// The Add-ons item's words.
-pub const ADDONS: &str = "Add-ons";
+pub const ADDONS: Text = text!("sidebar.addons");
 /// The support link's words and the page it opens (module doc, Support).
-pub const SUPPORT: &str = "Buy me a coffee";
+pub const SUPPORT: Text = text!("sidebar.support");
 pub const SUPPORT_URL: &str = "https://buymeacoffee.com/northbyte";
 
 /// What the user asked of the sidebar or the library head's gear (`actions::on_frame`).
@@ -118,11 +119,11 @@ pub fn show(
     let width = inner.width();
     ui_widgets::within(ui, inner, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        if item(ui, (BACK, Some(icons::CARET_LEFT)), false, width).clicked() {
+        if item(ui, (BACK.get(), Some(icons::CARET_LEFT)), false, width).clicked() {
             picked = Some(Page::Library);
         }
         ui.add_space(BACK_GAP);
-        field::search_field(ui, query, ("Search settings", SearchLook::Sidebar), width);
+        field::search_field(ui, query, (t!("sidebar.search"), SearchLook::Sidebar), width);
         ui.add_space(SEARCH_GAP);
         // On a window too short for the head, the room is empty rather than upside down.
         let top = ui.cursor().top();
@@ -195,8 +196,8 @@ fn addon_items(
     let query = query.to_lowercase();
     let holds = |words: &str| query.is_empty() || words.to_lowercase().contains(&query);
     let mut items: Vec<(&str, Page)> = Vec::with_capacity(addon_pages.len() + 1);
-    if holds(ADDONS) || addon_pages.iter().any(|(_, title)| holds(title)) {
-        items.push((ADDONS, Page::Addons));
+    if holds(ADDONS.get()) || addon_pages.iter().any(|(_, title)| holds(title)) {
+        items.push((ADDONS.get(), Page::Addons));
     }
     for (at, title) in addon_pages.iter().filter(|(_, title)| holds(title)) {
         items.push((title.as_str(), Page::Addon(*at)));
@@ -265,7 +266,7 @@ fn support_link(ui: &mut Ui, rect: Rect) -> Response {
     let palette = theme::palette(ui.ctx());
     let id = ui.make_persistent_id("settings sidebar support");
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, SUPPORT));
+    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, SUPPORT.get()));
     let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(SUPPORT_URL);
     if !ui.is_rect_visible(rect) {
         return response;
@@ -278,7 +279,7 @@ fn support_link(ui: &mut Ui, rect: Rect) -> Response {
     ui_widgets::glyph::paint(ui, icons::COFFEE, center, tokens::ICON, ink);
     let left = icon_left + tokens::ICON + ARROW_GAP;
     let room = (rect.right() - ITEM_PAD - left).max(0.0);
-    let words = text::line(ui, SUPPORT, TypeRole::Body.font(), ink, room);
+    let words = text::line(ui, SUPPORT.get(), TypeRole::Body.font(), ink, room);
     ui.painter().galley(pos2(left, rect.center().y - words.size().y / 2.0), words, ink);
     ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
     response
@@ -286,8 +287,9 @@ fn support_link(ui: &mut Ui, rect: Rect) -> Response {
 
 fn none_found(ui: &mut Ui, width: f32, palette: &Palette) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, tokens::NAV_ITEM), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, NONE_FOUND));
-    let words = text::line(ui, NONE_FOUND, TypeRole::Body.font(), palette.text_secondary, width);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, NONE_FOUND.get()));
+    let words =
+        text::line(ui, NONE_FOUND.get(), TypeRole::Body.font(), palette.text_secondary, width);
     let at = pos2(rect.left() + ITEM_PAD, rect.center().y - words.size().y / 2.0);
     ui.painter().galley(at, words, palette.text_secondary);
 }

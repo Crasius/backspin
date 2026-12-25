@@ -2,6 +2,7 @@
 //! game's with an empty ring, then the Add tile; the quiet line in the tiles' place without a
 //! game.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -57,11 +58,11 @@ pub(super) fn tiles_ui(ui: &Ui, rect: Rect, facts: &Facts, palette: &Palette) ->
 fn tile_ui(ui: &Ui, rect: Rect, tile: &Tile, palette: &Palette) -> Response {
     let response = ui.interact(rect, id().with(("tile", tile.game.as_str())), Sense::click());
     let state = match tile.state {
-        TileState::Off => RECOGNIZED_OFF,
-        TileState::Front { buffering: true } => "in front, replay buffer on",
-        TileState::Front { buffering: false } => "in front, replay buffer off",
-        TileState::Behind { buffering: true } => "in the background, replay buffer kept",
-        TileState::Behind { buffering: false } => "in the background, replay buffer off",
+        TileState::Off => RECOGNIZED_OFF.get(),
+        TileState::Front { buffering: true } => t!("quick.tile.front_on"),
+        TileState::Front { buffering: false } => t!("quick.tile.front_off"),
+        TileState::Behind { buffering: true } => t!("quick.tile.behind_on"),
+        TileState::Behind { buffering: false } => t!("quick.tile.behind_off"),
     };
     let name = format!("{}, {state}", tile.name);
     response.widget_info(|| {
@@ -118,7 +119,7 @@ fn tile_ui(ui: &Ui, rect: Rect, tile: &Tile, palette: &Palette) -> Response {
 /// The Add tile: the plus over the dialog's title.
 fn add_tile(ui: &Ui, rect: Rect, palette: &Palette) -> Response {
     let response = ui.interact(rect, id().with("add"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, ADD_GAME));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, ADD_GAME.get()));
     let corner = tokens::RADIUS_SMALL;
     let fill = ui_widgets::layout::row::state_fill(ui, &response, Color32::TRANSPARENT);
     ui.painter().rect_filled(rect, corner, fill);
@@ -130,7 +131,7 @@ fn add_tile(ui: &Ui, rect: Rect, palette: &Palette) -> Response {
     );
     let ink = palette.text_secondary;
     let words =
-        text::line(ui, ADD_GAME, TypeRole::Small.font(), ink, rect.width() - 2.0 * PART_GAP);
+        text::line(ui, ADD_GAME.get(), TypeRole::Small.font(), ink, rect.width() - 2.0 * PART_GAP);
     let height = tokens::ICON + tokens::SPACE_XS + words.size().y;
     let top = rect.center().y - height / 2.0;
     glyph::paint(

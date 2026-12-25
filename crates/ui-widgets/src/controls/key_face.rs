@@ -2,9 +2,11 @@
 //! [`super::keys`]): its words, with the arrow keys' names drawn as the app's arrow icons. A cap
 //! is named by words ("Up", "Left Right", "Ctrl + Left"), which is what screen readers read; the
 //! face replaces each word "Left", "Right", "Up" or "Down" with its arrow, so no cap draws an
-//! arrow character as an icon.
+//! arrow character as an icon. The other keys are written as the user's keyboard names them
+//! ([`ui_theme::keys::said`]).
 
 use egui::{Color32, FontId, Pos2, Ui, pos2};
+use ui_theme::keys::said;
 use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
 
@@ -21,14 +23,17 @@ enum Part<'a> {
     Arrow(Icon),
 }
 
+/// The arrow of the key `word` names, in English or as [`said`] writes it: a binding's cap label
+/// may come in the user's language already.
 fn arrow(word: &str) -> Option<Icon> {
-    match word {
-        "Left" => Some(icons::ARROW_LEFT),
-        "Right" => Some(icons::ARROW_RIGHT),
-        "Up" => Some(icons::ARROW_UP),
-        "Down" => Some(icons::ARROW_DOWN),
-        _ => None,
-    }
+    let arrows = [
+        ("Left", icons::ARROW_LEFT),
+        ("Right", icons::ARROW_RIGHT),
+        ("Up", icons::ARROW_UP),
+        ("Down", icons::ARROW_DOWN),
+    ];
+    let found = arrows.into_iter().find(|(name, _)| *name == word || said(name) == word);
+    found.map(|(_, icon)| icon)
 }
 
 /// The parts of `key`: runs of words between the arrow keys' names, in order.
@@ -64,7 +69,7 @@ pub fn width(ui: &Ui, key: &str, font: &FontId) -> f32 {
     let spaced: f32 = parts(key)
         .iter()
         .map(|part| match part {
-            Part::Words(words) => crate::elide::width(ui, words, font.clone()) + gap,
+            Part::Words(words) => crate::elide::width(ui, &said(words), font.clone()) + gap,
             Part::Arrow(_) => font.size * ARROW_EM + gap,
         })
         .sum();
@@ -78,7 +83,7 @@ pub fn paint(ui: &Ui, key: &str, font: &FontId, ink: Color32, center: Pos2) {
     for part in parts(key) {
         match part {
             Part::Words(words) => {
-                let galley = text::line(ui, words, font.clone(), ink, f32::INFINITY);
+                let galley = text::line(ui, &said(words), font.clone(), ink, f32::INFINITY);
                 let size = galley.size();
                 ui.painter().galley(pos2(x, center.y - size.y / 2.0), galley, ink);
                 x += size.x;

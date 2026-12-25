@@ -1,0 +1,224 @@
+{
+  "asked": {
+    "not_offered": "The S3 add-on does not offer this.",
+    "no_id": "{clip} is not a clip's id.",
+    "needs_clip": "This action needs a clip.",
+    "no_action": "The S3 add-on has no action {action} for this."
+  },
+  "view": {
+    "unknown": "The S3 add-on has no view {view}.",
+    "not_opened": "The settings page did not open: {error}."
+  },
+  "menu": {
+    "stop": "Stop upload",
+    "upload": "Upload to {place}",
+    "remove_from_pc": "Remove from this PC",
+    "delete": "Delete in the cloud storage",
+    "move_back": "Move back to this PC",
+    "bring_back": "Bring back to this PC"
+  },
+  "clip": {
+    "moved_back": "The clip is on this PC again and gone from the cloud storage.",
+    "moved_back_still_named": "The clip is on this PC again and gone from the cloud storage, but its sidecar still names the copy: {error}.",
+    "stopped": "The download was stopped; nothing changed on this PC.",
+    "not_in_game": "Not while a game runs: do this once the game has ended.",
+    "not_verified": "The copy in the cloud storage is not verified yet.",
+    "no_right": "The key of this cloud storage may not delete.",
+    "not_brought_back": "The clip was not brought back: {error}.",
+    "back_copy_stays": "The clip is on this PC again. Its copy stays in the cloud storage: {why}.",
+    "video_stays": "The video stays on this PC: {why}.",
+    "video_left": "The video left this PC; the clip plays from the cloud storage.",
+    "no_fetch": "The clip could not be fetched: {error}.",
+    "not_fetched": "The clip was not fetched: {error}.",
+    "no_storage": "No cloud storage is set up.",
+    "no_copy": "This clip has no copy in the cloud storage of the settings.",
+    "is_here": "The clip's video is on this PC.",
+    "nothing_deleted": "The key of this cloud storage may not delete. Nothing was deleted.",
+    "not_deleted": "The cloud storage did not do it: {error}.",
+    "deleted": "The clip was deleted in the cloud storage.",
+    "deleted_still_named": "The clip was deleted in the cloud storage, but its sidecar still names the copy: {error}."
+  },
+  "stays": {
+    "not_proven": "the download could not be checked against it",
+    "no_right": "the key of this cloud storage may not delete",
+    "not_marked": "the clip could not be marked as brought back ({error})",
+    "refused": "the cloud storage did not delete it ({error})"
+  },
+  "stream": {
+    "no_answer": "The cloud storage did not answer: {error}.",
+    "not_opened": "The clip could not be opened: {error}.",
+    "no_pipes": "The clip's pipes did not open: {error}."
+  },
+  "target": {
+    "gone": "The clip's cloud storage is not in the settings any more.",
+    "not_returned": "Windows did not return the keys of {name}: {error}.",
+    "no_keys_of": "The keys of {name} are missing. Enter them in the settings.",
+    "no_keys": "The target's keys are missing.",
+    "unusable": "{name} cannot be used as it is set up: {error}.",
+    "not_stored": "Windows did not store the keys: {error}.",
+    "not_saved": "The settings were not saved: {error}."
+  },
+  "reload": {
+    "base": "settings.json",
+    "own": "The add-on's settings",
+    "unreadable": "{name} could not be read ({error}); nothing changed"
+  },
+  "card": {
+    "no_name": "the cloud storage",
+    "going": "Uploading to {name}",
+    "queued": "Queued for {name}",
+    "went": "Uploaded to {name}"
+  },
+  "work": {
+    "no_journal": "The upload's journal folder could not be made: {error}.",
+    "no_sidecar": "The copy could not be written into the sidecar: {error}."
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "wait": {
+    "gate": "{why} {until}",
+    "busy": "This PC is using the connection: {other} besides the uploads, more than the quiet line's {quiet}. {until}",
+    "hours": "Outside the upload hours; they open next at {start} (until {end}). {until}",
+    "measuring_badge": "Waits: measuring line",
+    "measuring": "Measuring the connection for the upload's speed limit; the upload starts right after, within a minute.",
+    "sweep_badge": "Waits: tidying up",
+    "sweep": "Clearing unfinished uploads from the bucket; the upload starts right after.",
+    "behind_badge": "Waits: another upload",
+    "behind": "Another clip is uploading; this one starts when it is done.",
+    "settling_badge": "Waits: clip still changing",
+    "settling": "The clip was changed in the last minutes; the upload starts once it stays unchanged.",
+    "halted_badge": "Waits: target refused",
+    "halted": "{why} Uploads stop until the target's settings change and its connection test passes.",
+    "refused": "The target refused the keys."
+  },
+  "status": {
+    "title": "Status",
+    "upload": "Upload clips",
+    "last_problem": "Last problem: {problem}",
+    "measuring": "Measuring the connection.",
+    "held_back": "Waiting until the clip is no longer being changed.",
+    "working": "Uploading {clips, plural, one {a clip} other {{clips} clips}}, {percent} % done.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
+    "paused": "Uploads are paused.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
+    "stopped": "A problem stops the uploads.",
+    "waiting": "Waiting: {why}{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
+    "up_to_date": "Up to date. Nothing waits.",
+    "off": "Set up where clips go to start."
+  },
+  "test": {
+    "saved": "Saved. The test runs when no game is running.",
+    "testing": "Testing the connection…",
+    "failed": "The test failed: {why}",
+    "passed": "Connected. The key may delete, so a clip can be deleted there too.",
+    "passed_no_delete": "Connected. The key may not delete; clips are deleted on this PC only.",
+    "again": "Test again",
+    "save": "Save and test",
+    "first": "Nothing uploads until the connection test passed."
+  },
+  "place": {
+    "title": "Where clips go",
+    "provider": "Provider",
+    "choose_provider": "Choose a provider",
+    "other_provider": "Other S3-compatible",
+    "endpoint": "Endpoint",
+    "r2_endpoint": "<account id>.r2.cloudflarestorage.com",
+    "region_read": "The region is read from it.",
+    "region": "Region",
+    "region_note": "Optional. Empty is us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Folder in the bucket",
+    "folder_note": "Empty is the bucket's top.",
+    "optional": "Optional",
+    "access_key": "Access key id",
+    "secret_key": "Secret key",
+    "key_kept": "Kept in Windows' Credential Manager.",
+    "keys_stored": "Stored. Type both to replace them.",
+    "connection": "Connection"
+  },
+  "missing": {
+    "provider": "Pick a provider.",
+    "endpoint": "Fill in the endpoint.",
+    "no_region": "This endpoint names no region.",
+    "bucket": "Fill in the bucket.",
+    "keys": "Fill in both keys."
+  },
+  "rules": {
+    "what": "What uploads",
+    "age": "Upload clips older than",
+    "after": "After upload",
+    "kept": "The video stays on this PC; the bucket holds a copy.",
+    "remove_explained": "After a checked upload the video is deleted from this PC to free the disk; the bucket's copy is the backup. The clip stays in your library with its picture, title and tags, and plays from the bucket.",
+    "question": "Remove videos after a checked upload?",
+    "confirm": "Remove after upload"
+  },
+  "network": {
+    "title": "Network",
+    "limit": "Limit upload speed",
+    "at_most": "Upload at most",
+    "limit_name": "Upload speed limit",
+    "slower": "Slower",
+    "faster": "Faster",
+    "speed": "Your upload speed",
+    "line": "Line speed",
+    "lower": "Lower",
+    "higher": "Higher",
+    "typed": "Uploads run only while {free} % of it is free.",
+    "tested": "From the speed test, likely low: type yours. Uploads need {free} % of it free.",
+    "metered": "Upload on metered connections",
+    "paused": "Uploads are paused; switch them on under Status."
+  },
+  "hours": {
+    "title": "Upload hours",
+    "any": "Upload at any time",
+    "any_note": "Or only in the hours you set.",
+    "set": "Set hours",
+    "name": "Upload hours {number}",
+    "between": "Upload between",
+    "remove": "Remove these hours",
+    "earlier_end": "Earlier end",
+    "later_end": "Later end",
+    "earlier_start": "Earlier start",
+    "later_start": "Later start",
+    "add": "Add hours",
+    "every_day": "Every day",
+    "weekdays": "Weekdays",
+    "weekends": "Weekends"
+  },
+  "speed": {
+    "title": "Speed test",
+    "test": "Test speed",
+    "testing": "Testing…",
+    "again": "Try again",
+    "tested": "Tested",
+    "never": "Not tested yet. It runs before the first upload.",
+    "measured_today": "{rate} to your bucket; tested today {time}.",
+    "measured": "{rate} to your bucket; tested {day} {month} {time}.",
+    "starting": "Starting the speed test…",
+    "uploading_at": "Testing upload speed… {rate}, {left} s left",
+    "uploading": "Testing upload speed… {left} s left",
+    "reading": "Reading a clip back from your bucket… {left} s left",
+    "failed": "The speed test failed: {why}",
+    "problem": "Measuring the line: {error}",
+    "no_copy": "No copy in the cloud to read.",
+    "after_sweep": "Waiting: the cleanup at the bucket that runs now ends first.",
+    "after_clip": "Waiting: the clip upload that runs now ends first.",
+    "after_clips": "Waiting: the clip uploads that run now end first.",
+    "paused": "Uploads are paused.",
+    "waits": "Waiting: {why}"
+  },
+  "month": {
+    "jan": "Jan",
+    "feb": "Feb",
+    "mar": "Mar",
+    "apr": "Apr",
+    "may": "May",
+    "jun": "Jun",
+    "jul": "Jul",
+    "aug": "Aug",
+    "sep": "Sep",
+    "oct": "Oct",
+    "nov": "Nov",
+    "dec": "Dec"
+  }
+}

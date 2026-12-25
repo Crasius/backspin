@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bsp_i18n::Language;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::collections::CollectionWrites;
@@ -102,6 +103,9 @@ pub struct Parts {
     /// The free space of the clips folder's drive, for the settings' Storage: the disk's in the
     /// app, a fixed 612 GB in the walkthroughs.
     pub free_space: ui_settings::FreeSpace,
+    /// The language "Match system" takes: Windows' in the app, English in a shot start and the
+    /// walkthroughs.
+    pub language: &'static Language,
     /// Tells a second start that the window is up ([`crate::second_start`]); only the user's
     /// app has one.
     pub window_up: Option<WindowUp>,
@@ -121,7 +125,7 @@ impl Parts {
             start: Box::new(move || platform::start_recorder(&start)),
             pause: Pause::default(),
         };
-        Self::on_disk(paths, recorder)
+        Self { language: bsp_i18n::system_language(), ..Self::on_disk(paths, recorder) }
     }
 
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
@@ -182,6 +186,7 @@ impl Parts {
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
+            language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }
     }
@@ -200,7 +205,7 @@ pub(super) fn unplayable(error: StillError) -> Unplayable {
         StillError::Media(error) => Unplayable::of(&error),
         StillError::Decode(error) => {
             tracing::info!(%error, "library: the GPU's decoder gave no picture");
-            Unplayable::NoDecoder { sentence: error.sentence() }
+            Unplayable::NoDecoder(error)
         }
     }
 }
@@ -256,7 +261,7 @@ mod tests {
             let still =
                 bsp_decode::stills::thumbnail_on(&gpu, &path, TimeSpan::ZERO, TimeSpan::ZERO, 160);
             let card = still.map_err(unplayable).err().unwrap();
-            assert_eq!(card, Unplayable::NoDecoder { sentence: error.sentence() }, "{error:?}");
+            assert_eq!(card, Unplayable::NoDecoder(error), "{error:?}");
             assert_eq!((card.headline(), card.sentence()), ("Can't play", error.sentence()));
         }
         let moment = Moment { at: TimeSpan::ZERO, earliest: TimeSpan::ZERO };

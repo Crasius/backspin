@@ -67,7 +67,7 @@ impl Moment {
     /// kind, else `None`.
     pub fn label(&self, kinds: &[MarkerKind]) -> Option<String> {
         let kind = kinds::find(kinds, &self.kind)?;
-        Some(self.value.map_or_else(|| kind.many.clone(), |value| kind.label(value)))
+        Some(self.value.map_or_else(|| kind.many().to_owned(), |value| kind.label(value)))
     }
 
     /// The moment without a clip that describes its kind (a kept filter over a wall whose

@@ -41,6 +41,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bsp_i18n::{Kept, text};
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcError, Notice};
 use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
@@ -192,7 +193,7 @@ impl Connector {
     /// Tries the pipe until a recorder answers; `None` when the app closed.
     fn look(&mut self, controls: &Receiver<Control>, mut plan: Plan) -> Option<IpcClient> {
         let mut tries: u32 = 0;
-        let mut failure: Option<String> = None;
+        let mut failure: Option<Kept> = None;
         // The connection to the recorder asked to stop, while it stands.
         let mut leaving: Option<IpcClient> = None;
         loop {
@@ -244,7 +245,7 @@ impl Connector {
         &self,
         on_event: Box<dyn FnMut(ClientEvent) + Send>,
         leaving: &mut Option<IpcClient>,
-        failure: &mut Option<String>,
+        failure: &mut Option<Kept>,
     ) -> Try {
         if leaving.as_ref().is_some_and(IpcClient::is_connected) {
             return Try::Absent(Absent::Busy);
@@ -279,7 +280,7 @@ impl Connector {
                 false
             }
             Err(error) => {
-                self.send(Report::State(LinkState::Failed(error.to_string())));
+                self.send(Report::State(LinkState::Failed(error.to_string().into())));
                 false
             }
         }
@@ -364,12 +365,10 @@ fn shows_new(seen: &mut Option<Seen>, notice: &Notice) -> bool {
 }
 
 /// Why the pipe refused us, in words the notice can show.
-fn reason(error: &IpcError) -> String {
+fn reason(error: &IpcError) -> Kept {
     match error {
-        IpcError::ForeignServer { .. } => {
-            "another user's program holds the recorder's connection".to_owned()
-        }
-        other => other.to_string(),
+        IpcError::ForeignServer { .. } => text!("state.foreign").into(),
+        other => other.to_string().into(),
     }
 }
 
@@ -382,6 +381,7 @@ fn pause(tries: u32) -> Duration {
 mod tests {
     use bsp_ipc::Notice;
     use bsp_model::game::GameId;
+    use bsp_model::settings::HotkeyAction;
     use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
     use bsp_model::time::TimeSpan;
 
@@ -413,7 +413,7 @@ mod tests {
         assert!(shows_new(&mut seen, &status(1_000, Vec::new())), "the first status shows");
         assert!(!shows_new(&mut seen, &status(1_400, Vec::new())), "the same whole second");
         assert!(shows_new(&mut seen, &status(2_000, Vec::new())), "the buffer grew a second");
-        let taken = vec![HealthIssue::HotkeyTaken { action: "Save clip".to_owned() }];
+        let taken = vec![HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }];
         assert!(shows_new(&mut seen, &status(2_000, taken.clone())), "a new health issue");
         assert!(!shows_new(&mut seen, &status(2_500, taken)), "counters alone show nothing");
         assert!(shows_new(&mut seen, &Notice::Gpus(Vec::new())), "other notices always wake");

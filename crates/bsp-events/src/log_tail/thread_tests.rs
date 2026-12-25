@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::vec::Drain;
 
+use bsp_i18n::Text;
 use bsp_integration::{LogMatch, LogTracker, LogTrackerDef};
 use bsp_model::game::ModeDef;
 use bsp_model::time::WallTime;
@@ -16,8 +17,8 @@ use super::*;
 
 static MODE: ModeDef = ModeDef {
     key: "ranked",
-    label: "Ranked",
-    in_a_match: "Ranked",
+    label: Text::plain("Ranked"),
+    in_a_match: Text::plain("Ranked"),
     on_by_default: true,
     switch: true,
 };

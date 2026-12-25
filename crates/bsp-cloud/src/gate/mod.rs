@@ -41,6 +41,7 @@ pub mod game;
 pub mod line;
 
 use crate::settings::{CloudTarget, NetworkLimits, TargetKind};
+use bsp_i18n::{Text, t, text};
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 
 pub use game::{GameWatch, Recorder};
@@ -140,81 +141,67 @@ impl WaitReason {
     }
 
     /// The reason in the user's words, for `UploadStatus::waits_for`.
-    pub const fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
+        self.message().get()
+    }
+
+    /// [`Self::text`] for later.
+    pub const fn message(self) -> Text {
         match self {
-            Self::ModuleOff => "Cloud uploads are switched off.",
-            Self::NoTarget => "No cloud target is set up.",
-            Self::KeysMissing => "The target's keys are missing.",
-            Self::NotTested => "The connection test has not passed yet.",
-            Self::NoRecorder => "The recorder is not running.",
-            Self::Game => "A game is running.",
-            Self::AfterGame => "Waiting for a minute without a game.",
-            Self::Offline => "No internet connection.",
-            Self::Metered => "The connection is metered.",
-            Self::OutsideHours => "Outside the upload hours.",
-            Self::LineMeasuring => "Checking that the connection is quiet.",
-            Self::LineBusy => "This PC is using the connection.",
-            Self::LineUnreadable => "The network adapter's counters cannot be read.",
-            Self::Paused => "Uploads are paused.",
+            Self::ModuleOff => text!("wait.off.text"),
+            Self::NoTarget => text!("wait.no_target.text"),
+            Self::KeysMissing => text!("wait.no_keys.text"),
+            Self::NotTested => text!("wait.not_tested.text"),
+            Self::NoRecorder => text!("wait.no_recorder.text"),
+            Self::Game => text!("wait.game.text"),
+            Self::AfterGame => text!("wait.after_game.text"),
+            Self::Offline => text!("wait.offline.text"),
+            Self::Metered => text!("wait.metered.text"),
+            Self::OutsideHours => text!("wait.hours.text"),
+            Self::LineMeasuring => text!("wait.checking_line.text"),
+            Self::LineBusy => text!("wait.line_busy.text"),
+            Self::LineUnreadable => text!("wait.line_unreadable.text"),
+            Self::Paused => text!("wait.paused.text"),
         }
     }
 
     /// The reason on a waiting clip's card: "Waits: " and a few words. An add-on may add the
     /// detail it knows ("Waits: line busy (2.3 Mbit/s)").
-    pub const fn badge(self) -> &'static str {
+    pub fn badge(self) -> &'static str {
         match self {
-            Self::ModuleOff => "Waits: uploads off",
-            Self::NoTarget => "Waits: no target",
-            Self::KeysMissing => "Waits: keys missing",
-            Self::NotTested => "Waits: connection test",
-            Self::NoRecorder => "Waits: recorder",
-            Self::Game => "Waits: game running",
-            Self::AfterGame => "Waits: game just ended",
-            Self::Offline => "Waits: offline",
-            Self::Metered => "Waits: metered connection",
-            Self::OutsideHours => "Waits: upload hours",
-            Self::LineMeasuring => "Waits: checking line",
-            Self::LineBusy => "Waits: line busy",
-            Self::LineUnreadable => "Waits: line unreadable",
-            Self::Paused => "Waits: paused",
+            Self::ModuleOff => t!("wait.off.badge"),
+            Self::NoTarget => t!("wait.no_target.badge"),
+            Self::KeysMissing => t!("wait.no_keys.badge"),
+            Self::NotTested => t!("wait.not_tested.badge"),
+            Self::NoRecorder => t!("wait.no_recorder.badge"),
+            Self::Game => t!("wait.game.badge"),
+            Self::AfterGame => t!("wait.after_game.badge"),
+            Self::Offline => t!("wait.offline.badge"),
+            Self::Metered => t!("wait.metered.badge"),
+            Self::OutsideHours => t!("wait.hours.badge"),
+            Self::LineMeasuring => t!("wait.checking_line.badge"),
+            Self::LineBusy => t!("wait.line_busy.badge"),
+            Self::LineUnreadable => t!("wait.line_unreadable.badge"),
+            Self::Paused => t!("wait.paused.badge"),
         }
     }
 
     /// What ends the wait, the sentence after [`Self::text`].
-    pub const fn until(self) -> &'static str {
+    pub const fn until(self) -> Text {
         match self {
-            Self::ModuleOff => "Switch cloud uploads on to upload.",
-            Self::NoTarget => "Set up a cloud target to upload.",
-            Self::KeysMissing => "Enter the target's keys in its settings to upload.",
-            Self::NotTested => {
-                "The upload starts once the test passes; the test runs while no game runs."
-            }
-            Self::NoRecorder => {
-                "Automatic uploads need the recorder to tell that no game runs; start Backspin \
-                 Recorder. Upload now does not wait for it."
-            }
-            Self::Game => {
-                "Automatic uploads start a minute after the game ends; Upload now does not wait \
-                 for it."
-            }
-            Self::AfterGame => {
-                "Automatic uploads start once a minute has passed without a game; Upload now \
-                 does not wait for it."
-            }
-            Self::Offline => "The upload starts when the connection is back.",
-            Self::Metered => {
-                "The upload starts on an unmetered connection, or once metered ones are allowed."
-            }
-            Self::OutsideHours => {
-                "Automatic uploads start when the hours begin; Upload now does not wait for them."
-            }
-            Self::LineMeasuring | Self::LineBusy => {
-                "Automatic uploads start after 30 s of a quiet line; Upload now does not wait for it."
-            }
-            Self::LineUnreadable => {
-                "Automatic uploads start once the counters read again; Upload now does not wait."
-            }
-            Self::Paused => "Resume the uploads to start it.",
+            Self::ModuleOff => text!("wait.off.until"),
+            Self::NoTarget => text!("wait.no_target.until"),
+            Self::KeysMissing => text!("wait.no_keys.until"),
+            Self::NotTested => text!("wait.not_tested.until"),
+            Self::NoRecorder => text!("wait.no_recorder.until"),
+            Self::Game => text!("wait.game.until"),
+            Self::AfterGame => text!("wait.after_game.until"),
+            Self::Offline => text!("wait.offline.until"),
+            Self::Metered => text!("wait.metered.until"),
+            Self::OutsideHours => text!("wait.hours.until"),
+            Self::LineMeasuring | Self::LineBusy => text!("wait.line_busy.until"),
+            Self::LineUnreadable => text!("wait.line_unreadable.until"),
+            Self::Paused => text!("wait.paused.until"),
         }
     }
 }

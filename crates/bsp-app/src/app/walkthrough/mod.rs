@@ -6,11 +6,11 @@
 //! in the library head's state, what asks for frames, a shot start that changes no clip, the memory
 //! a left view gives back (`memory_walkthrough`), the hover preview that closes with its overlay
 //! (`preview_walkthrough`), the Settings sidebar's support link (`support_walkthrough`), the Games
-//! page's note that asks for a tip (`tip_walkthrough`), the storage add-ons on the Storage page and
-//! in the quick settings (`places_walkthrough`), the move of clips from one of them to another
-//! (`moving_walkthrough`), a clip's public link (`link_walkthrough`), and the library's six shots
-//! (`shots_walkthrough`: each shot's data and state, its rects at fixed values, its frame rendered
-//! when `BSP_SHOTS` is set).
+//! page's note that asks for a tip (`tip_walkthrough`), the language switched while the app runs
+//! (`language_walkthrough`), the storage add-ons on the Storage page and in the quick settings
+//! (`places_walkthrough`), the move of clips from one of them to another (`moving_walkthrough`), a
+//! clip's public link (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
+//! shot's data and state, its rects at fixed values, its frame rendered when `BSP_SHOTS` is set).
 //!
 //! Everything outside the process is a stand-in: temp data folders with synthetic clips (a few
 //! bytes of "video" and a real sidecar, `clips`; the editor's clips are a real 3 s MP4 from
@@ -43,6 +43,7 @@ mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
 mod idle_walkthrough;
+mod language_walkthrough;
 mod link_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
@@ -216,6 +217,7 @@ impl World {
             steam: None,
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
+            language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }
     }
@@ -500,7 +502,7 @@ impl Stage {
         match page {
             Page::Library => "Back to clips".to_owned(),
             Page::Settings(section) => section.label().to_owned(),
-            Page::Addons => crate::app::frame::sidebar::ADDONS.to_owned(),
+            Page::Addons => crate::app::frame::sidebar::ADDONS.get().to_owned(),
             Page::Addon(at) => crate::app::addons::ui::settings_pages(&self.harness.state().addons)
                 .into_iter()
                 .find(|(place, ..)| *place == at)
@@ -523,9 +525,23 @@ impl Stage {
         assert_eq!(findings, Vec::<String>::new());
     }
 
-    /// The clip audit of the screen shown (UT-02); the window returns to [`WINDOW`] after.
+    /// The next frames as on a machine in `language`, which the settings follow.
+    fn speak(&mut self, language: &'static bsp_i18n::Language) {
+        self.harness.state_mut().system_language = language;
+        self.harness.run_steps(2);
+    }
+
+    /// The clip audit of the screen shown (UT-02) in every language of the app; the window returns
+    /// to [`WINDOW`] and the app to its language after.
     pub fn audit(&mut self, screen: &str) {
-        let findings = clip_audit::audit(&mut self.harness, screen, &clip_audit::WINDOWS);
+        let before = self.harness.state().system_language;
+        let mut findings = Vec::new();
+        for language in &bsp_i18n::LANGUAGES {
+            self.speak(language);
+            let screen = format!("{screen} ({})", language.tag);
+            findings.extend(clip_audit::audit(&mut self.harness, &screen, &clip_audit::WINDOWS));
+        }
+        self.speak(before);
         clip_audit::resize(
             &mut self.harness,
             clip_audit::Window { size: WINDOW, pixels_per_point: 1.0 },

@@ -17,6 +17,7 @@ name = "backspin"
 path = "src/main.rs"
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 # The catalog of every game, for the status line and the notices.
 bsp-games.workspace = true
@@ -58,6 +59,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic thumbnails and the real fixture clip of the walkthroughs.
 bsp-media = { workspace = true, features = ["test-support"] }
@@ -65,6 +67,7 @@ bsp-media = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 ui-base = { workspace = true, features = ["test-support"] }
+ui-settings = { workspace = true, features = ["test-support"] }
 # The sample pictures of the library's shots (`ui_editor::test_support`).
 ui-editor = { workspace = true, features = ["test-support"] }
 # The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.

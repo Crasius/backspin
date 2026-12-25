@@ -12,13 +12,19 @@
 //!   held-out kill numbers (precision 85.5 %, recall 72.6 %) miss our DT-06 targets; the game's
 //!   page states them openly (`docs/games.md`, Overwatch, Reliability per kind).
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
 
 /// Several eliminations in one fight; no source sends its count, and it ships on (module doc).
 pub static MULTI_KILL: EventDef = EventDef {
     id: "multi_kill",
-    words: Words { one: "Multi-kill", many: "Multi-kills", title: "multi-kill", hint: None },
-    value: Some(ValueWords { pattern: "{n}K", named: &[] }),
+    words: Words {
+        one: text!("events.multi_kill.one"),
+        many: text!("events.multi_kill.many"),
+        title: text!("events.multi_kill.title"),
+        hint: None,
+    },
+    value: Some(ValueWords { pattern: text!("events.multi_kill.count"), named: &[] }),
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 12, 4),
     role: Role::Streak { of: "kill", tiers: &[] },
@@ -30,7 +36,12 @@ pub static MULTI_KILL: EventDef = EventDef {
 /// crosshair.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Elimination", many: "Eliminations", title: "elimination", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 10, 3),
@@ -43,7 +54,12 @@ pub static KILL: EventDef = EventDef {
 /// elimination the player helped with by healing, a buff or a debuff.
 pub static ASSIST: EventDef = EventDef {
     id: "assist",
-    words: Words { one: "Assist", many: "Assists", title: "assist", hint: None },
+    words: Words {
+        one: text!("events.assist.one"),
+        many: text!("events.assist.many"),
+        title: text!("events.assist.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::TriangleUp,
     clip: ClipDefault::new(false, 8, 3),

@@ -20,10 +20,12 @@
 
 use std::borrow::Cow;
 
+use bsp_i18n::t;
 use bsp_integration::language::language_name;
-use bsp_integration::{ColourMode, ColourNeed, Fact, FactKind, HudDef, HudNeeds};
+use bsp_integration::{ColourMode, ColourNeed, Fact, FactKind, HudDef, HudLanguage, HudNeeds};
 
 use crate::game_settings::Found;
+use crate::logic::words::one_of;
 
 /// The most words of a badge's label (our own budget: read at a glance).
 pub const MAX_WORDS: usize = 3;
@@ -76,8 +78,8 @@ pub fn facts(facts: &'static [Fact]) -> Vec<Badge> {
         .iter()
         .map(|fact| Badge {
             sign: Sign::Fact(fact.kind),
-            label: Cow::Borrowed(fact.label),
-            hint: Cow::Borrowed(fact.hint),
+            label: Cow::Borrowed(fact.label.get()),
+            hint: Cow::Borrowed(fact.hint.get()),
             mark: Mark::Plain,
         })
         .collect()
@@ -95,20 +97,20 @@ pub fn needs(game: &str, hud: &HudDef, needs: &HudNeeds, found: &Found) -> Vec<B
 /// The language badge for the game's language `code`, where it is known.
 fn language(game: &str, hud: &HudDef, code: Option<&str>) -> Badge {
     if hud.languages.iter().any(|language| language.code == ANY) {
-        let hint = "Auto clips work in every game language.".to_owned();
-        return Badge::plain(Sign::Language, "Any language", hint);
+        let hint = t!("badge.any_language_hint").to_owned();
+        return Badge::plain(Sign::Language, t!("badge.any_language"), hint);
     }
-    let names: Vec<&str> = hud.languages.iter().map(|language| language.name).collect();
-    let list = listed(&names);
+    let names: Vec<&str> = hud.languages.iter().map(HudLanguage::name).collect();
+    let list = one_of(&names);
     let label = match hud.languages {
-        [one] => one.name.to_owned(),
+        [one] => one.name().to_owned(),
         // Two or three by code; more by the first two and how many follow.
         [first, second, rest @ ..] if rest.len() > 1 => {
             format!("{} · {} +{}", upper(first.code), upper(second.code), rest.len())
         }
         all => all.iter().map(|language| upper(language.code)).collect::<Vec<_>>().join(" · "),
     };
-    let plain = Badge::plain(Sign::Language, label, format!("Auto clips need the game in {list}."));
+    let plain = Badge::plain(Sign::Language, label, t!("badge.languages_hint", languages = &list));
     let Some(code) = code else { return plain };
     if hud.for_game_language(code).is_some() {
         return Badge { mark: Mark::Set, ..plain };
@@ -119,8 +121,8 @@ fn language(game: &str, hud: &HudDef, code: Option<&str>) -> Badge {
     let set_to = name.unwrap_or(code);
     Badge {
         sign: Sign::Language,
-        label: format!("Game in {short}").into(),
-        hint: format!("{game} is set to {set_to}; auto clips need {list}.").into(),
+        label: t!("badge.wrong_language", language = short).into(),
+        hint: t!("badge.wrong_language_hint", game, language = set_to, languages = list).into(),
         mark: Mark::Warning,
     }
 }
@@ -128,13 +130,12 @@ fn language(game: &str, hud: &HudDef, code: Option<&str>) -> Badge {
 /// The colour badge for the game's colour mode `mode`, where it is known; `None` for a profile
 /// that reads no hue.
 fn colours(game: &str, need: ColourNeed, mode: Option<&ColourMode>) -> Option<Badge> {
-    const LABEL: &str = "Default colours";
     let hint = match need {
         ColourNeed::Any => return None,
-        ColourNeed::DefaultOnly(_) => "Colour-blind modes are not supported.".to_owned(),
-        ColourNeed::Listed(modes, _) => format!("{} works too.", listed(modes)),
+        ColourNeed::DefaultOnly(_) => t!("badge.no_colour_modes").to_owned(),
+        ColourNeed::Listed(modes, _) => t!("badge.colour_modes", modes = one_of(modes)),
     };
-    let plain = Badge::plain(Sign::Colours, LABEL, hint);
+    let plain = Badge::plain(Sign::Colours, t!("badge.default_colours"), hint);
     let Some(mode) = mode else { return Some(plain) };
     if need.allows(mode) {
         return Some(Badge { mark: Mark::Set, ..plain });
@@ -145,25 +146,16 @@ fn colours(game: &str, need: ColourNeed, mode: Option<&ColourMode>) -> Option<Ba
     };
     let hint = match need {
         ColourNeed::Listed(modes, _) => {
-            format!("Switch {game} from {name} to the default colours or {}.", listed(modes))
+            t!("badge.switch_colours", game, name, modes = one_of(modes))
         }
-        _ => format!("Turn off {name} in {game} for auto clips."),
+        _ => t!("badge.turn_off_colours", name, game),
     };
     Some(Badge {
         sign: Sign::Colours,
-        label: "Colour-blind on".into(),
+        label: t!("badge.colour_blind_on").into(),
         hint: hint.into(),
         mark: Mark::Warning,
     })
-}
-
-/// "English", "English or German", "English, German or French".
-fn listed(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
-    }
 }
 
 /// A language code as a badge shows it: "EN", "PT-BR".
@@ -191,14 +183,12 @@ pub fn fits(badge: &Badge) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use bsp_integration::HudLanguage;
-
     use super::*;
 
-    const EN: HudLanguage = HudLanguage { code: "en", name: "English", files: &[] };
-    const DE: HudLanguage = HudLanguage { code: "de", name: "German", files: &[] };
-    const FR: HudLanguage = HudLanguage { code: "fr", name: "French", files: &[] };
-    const ANY_LANGUAGE: HudLanguage = HudLanguage { code: ANY, name: "any language", files: &[] };
+    const EN: HudLanguage = HudLanguage { code: "en", files: &[] };
+    const DE: HudLanguage = HudLanguage { code: "de", files: &[] };
+    const FR: HudLanguage = HudLanguage { code: "fr", files: &[] };
+    const ANY_LANGUAGE: HudLanguage = HudLanguage { code: ANY, files: &[] };
     const NO_HUE: HudNeeds = HudNeeds { language: None, colours: ColourNeed::Any };
     const DEFAULT: HudNeeds = HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) };
 

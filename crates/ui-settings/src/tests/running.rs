@@ -56,7 +56,7 @@ fn dialog_with(
     show_page(&mut harness, Page::Games);
     harness.state_mut().page_mut().on_notice(&Notice::DetectedGames(detected));
     harness.run_settled();
-    press(&mut harness, Role::Button, add::TITLE);
+    press(&mut harness, Role::Button, add::TITLE.get());
     harness.run_settled();
     harness.state_mut().page_mut().on_notice(&Notice::RunningPrograms(programs.to_vec()));
     harness.run_settled();
@@ -111,7 +111,7 @@ fn the_program_that_draws_the_most_stands_in_the_spotlight_and_the_others_below(
     }
     // The recorder refuses it: the reason under the card, and a compact row's Add sends its file.
     let refused = Notice::CommandFailed {
-        what: add::command().to_owned(),
+        what: add::command().label().to_owned(),
         reason: "Celeste.exe is not a game.".to_owned(),
     };
     harness.state_mut().page_mut().on_notice(&refused);
@@ -168,7 +168,7 @@ fn a_recognized_game_stays_in_the_list_with_record_or_open() {
         program(r"D:\Games\Celeste\Celeste.exe", "Celeste"),
     ];
     let mut harness = dialog_with(&scratch, vec![larp_off()], &programs);
-    assert!(!shows(&harness, add::NONE_RUNNING), "a program draws");
+    assert!(!shows(&harness, add::NONE_RUNNING.get()), "a program draws");
     let also = rect_of(&harness, Role::Label, ALSO_RUNNING);
     let record = rect_of(&harness, Role::Button, "Record Americas | larp 52 fps");
     assert!(record.bottom() <= also.top(), "Record in the spotlight");
@@ -183,12 +183,13 @@ fn a_recognized_game_stays_in_the_list_with_record_or_open() {
     harness.run_settled();
     assert_eq!(sent_programs(&harness), [programs[0].path.clone()], "its file, as Add sends it");
     assert!(shows(&harness, WAITING), "its line says it waits");
-    let refused = Notice::CommandFailed { what: add::command().to_owned(), reason: "x".to_owned() };
+    let refused =
+        Notice::CommandFailed { what: add::command().label().to_owned(), reason: "x".to_owned() };
     harness.state_mut().page_mut().on_notice(&refused);
     harness.run_settled();
     press(&mut harness, Role::Button, "Open CS2");
     harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::Button, add::CLOSE).is_none(), "closed");
+    assert!(harness.query_by_role_and_label(Role::Button, add::CLOSE.get()).is_none(), "closed");
     assert!(harness.query_by_role_and_label(Role::Link, "Back to Games").is_some(), "its page");
     assert_eq!(sent_programs(&harness), [programs[0].path.clone()], "Open sends nothing");
 }

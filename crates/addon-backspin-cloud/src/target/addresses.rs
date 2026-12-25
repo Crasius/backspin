@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::target::{Problem, TargetError};
+use bsp_i18n::text;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use serde_json::json;
 
@@ -37,8 +38,7 @@ fn checked(api: &Api, url: &str) -> Result<(), TargetError> {
     if api.tokens().hosts().may_fetch(url) {
         return Ok(());
     }
-    let what = "the service named an address that is not Backspin Cloud's";
-    Err(TargetError::new(Problem::BadSetup, what))
+    Err(TargetError::new(Problem::BadSetup, text!("why.foreign_address")))
 }
 
 /// The upload whose parts go.
@@ -82,7 +82,7 @@ impl Parts {
         number: u32,
     ) -> Result<PartAddress, TargetError> {
         let mut held = lock(&self.open);
-        let gone = || TargetError::new(Problem::Missing, "the upload is not open any more");
+        let gone = || TargetError::new(Problem::Missing, text!("why.not_open"));
         let open = held.as_mut().filter(|open| open.upload == upload).ok_or_else(gone)?;
         let now = self.clock.now();
         if now >= open.until {
@@ -94,17 +94,18 @@ impl Parts {
         let last = number.saturating_add(BATCH - 1).min(open.count.max(number));
         let numbers: Vec<u32> = (number..=last).collect();
         let path = format!("/api/v1/storage/uploads/{upload}/part-urls");
-        let ask = Ask::new("Asking where the parts go", "POST", path)
-            .with(json!({ "partNumbers": numbers }));
+        let ask =
+            Ask::new(text!("call.where"), "POST", path).with(json!({ "partNumbers": numbers }));
         let answer: PartAddresses = api.ask(&ask)?;
         for part in &answer.parts {
             checked(api, &part.url)?;
         }
         open.until = now + PART_HOLDS;
         open.addresses = answer.parts.into_iter().map(|part| (part.part_number, part)).collect();
-        open.addresses.get(&number).cloned().ok_or_else(|| {
-            TargetError::new(Problem::Busy, "the service left out the address of a part")
-        })
+        open.addresses
+            .get(&number)
+            .cloned()
+            .ok_or_else(|| TargetError::new(Problem::Busy, text!("why.no_part_address")))
     }
 }
 
@@ -158,7 +159,7 @@ impl Reads {
     ) -> Result<ReadAddress, TargetError> {
         let until = self.clock.now() + READ_HOLDS;
         let path = format!("/api/v1/storage/objects/{object}/read-url");
-        let address: ReadAddress = api.ask(&Ask::new("Asking for the clip", "GET", path))?;
+        let address: ReadAddress = api.ask(&Ask::new(text!("call.ask"), "GET", path))?;
         checked(api, &address.url)?;
         *held = Some((address.clone(), until));
         Ok(address)

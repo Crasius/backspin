@@ -16,6 +16,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use bsp_i18n::{t, text};
 use bsp_model::collection::{Collections, Refusal};
 use bsp_store::AppPaths;
 use bsp_store::collections::{self as on_disk, CollectionWrites};
@@ -55,7 +56,7 @@ pub(crate) enum Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Locked => f.write_str("Your collections cannot change until they are read."),
+            Self::Locked => f.write_str(t!("shelf.locked")),
             Self::Tree(refusal) => refusal.fmt(f),
         }
     }
@@ -92,8 +93,7 @@ impl Shelf {
                 TaskPoll::Lost => {
                     self.load = None;
                     self.state = Loaded::Unreadable;
-                    let text = "Could not read your collections. Restart the app to try again.";
-                    toasts.warning(now, text, None);
+                    toasts.warning(now, text!("shelf.lost"), None);
                 }
             }
         }
@@ -103,11 +103,11 @@ impl Shelf {
         let result = match saving.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err(io::Error::other("the save stopped")),
+            Err(TryRecvError::Disconnected) => Err(io::Error::other(t!("shelf.save_stopped"))),
         };
         self.saving = None;
         if let Err(error) = result {
-            toasts.warning(now, format!("Could not save your collections: {error}"), None);
+            toasts.warning(now, t!("shelf.not_saved", error = error.to_string()), None);
         }
     }
 
@@ -115,15 +115,11 @@ impl Shelf {
         match loaded.note {
             Some(LoadNote::Unreadable { error, .. }) => {
                 self.state = Loaded::Unreadable;
-                let text =
-                    format!("Could not read your collections, so they cannot change now: {error}");
-                toasts.warning(now, text, None);
+                toasts.warning(now, t!("shelf.not_read", error), None);
                 return;
             }
             Some(LoadNote::Corrupt { .. }) => {
-                let text =
-                    "Your collections file was damaged and was set aside; you start with none.";
-                toasts.warning(now, text, None);
+                toasts.warning(now, text!("shelf.damaged"), None);
             }
             Some(LoadNote::Repaired { .. }) | None => {}
         }

@@ -34,6 +34,7 @@ mod watch;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use bsp_events::log_tail::{LogTailThread, LogUpdate, log_path};
+use bsp_i18n::t;
 use bsp_integration::{Game, LogDef, LogFact, LogMatch};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::RoundState;
@@ -80,12 +81,12 @@ pub(super) fn follow(control: &mut Control) {
     let start = |game: &'static Game, def: &'static LogDef| {
         let path = log_path(def).map_err(|why| {
             let every = RETRY_EVERY.as_millis() / 1000;
-            format!("{why}; looking again every {every} s")
+            t!("source.again", why, every = every.to_string())
         })?;
         let sink = sink(sender.clone(), clock.clone());
         LogTailThread::start(game.game_id(), def, path, sink)
             .map(|thread| Box::new(thread) as Box<dyn LogWorker>)
-            .map_err(|error| format!("cannot start the log thread: {error}"))
+            .map_err(|error| t!("source.log_thread", error = error.to_string()))
     };
     let mut failures = Vec::new();
     let fail = |what: &str, reason| failures.push((what.to_owned(), reason));

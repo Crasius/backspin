@@ -3,6 +3,7 @@
 //! is none ([`unanswered`]).
 
 use bsp_addon::message::Outcome;
+use bsp_i18n::{Kept, kept, t};
 use egui::Context;
 
 use super::fail;
@@ -15,11 +16,11 @@ use crate::app::App;
 pub const ASK_AGAIN: f64 = 30.0;
 
 /// The check of the copy ended with `result`.
-pub fn answered(app: &mut App, ctx: &Context, result: &Result<(Outcome, Option<String>), String>) {
+pub fn answered(app: &mut App, ctx: &Context, result: &Result<(Outcome, Option<String>), Kept>) {
     match result {
         Ok((Outcome::NotThere, _)) if app.moves.way.is_uploaded => {
             let name = place_name(app, Place::Y);
-            fail(app, ctx, format!("{name} has no checked copy of it after the upload."));
+            fail(app, ctx, kept!("moves.unproven", name = name));
         }
         Ok((outcome, _)) => {
             let way = &mut app.moves.way;
@@ -40,6 +41,6 @@ pub fn answered(app: &mut App, ctx: &Context, result: &Result<(Outcome, Option<S
 pub fn unanswered(app: &App) -> Option<Wait> {
     let why = app.moves.way.unanswered.as_ref()?;
     let name = place_name(app, Place::Y);
-    let words = format!("{name} did not say whether it has the clip, so the move waits. {why}");
+    let words = t!("moves.unanswered", name = name, why = why);
     Some(Wait { is_trouble: true, ..gate::wait(words) })
 }

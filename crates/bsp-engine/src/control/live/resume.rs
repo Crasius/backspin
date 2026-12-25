@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use bsp_gpu::{AdapterChoice, GpuDevice};
+use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::control::EncodeSupport;
 use bsp_model::settings::{RecordingSettings, Settings};
@@ -28,12 +29,8 @@ pub(super) fn follow(live: &mut Live, start: LiveStart<'_>) -> Option<u64> {
         RebuildStep::Wait => None,
         RebuildStep::GiveUp if given_up => None,
         RebuildStep::GiveUp => {
-            let issue = format!(
-                "the capture of {game} did not come back after {REBUILD_TRIES} tries. Switch \
-                 to another game and back, or turn the replay buffer off and on."
-            );
-            tracing::error!("{issue}");
-            live.encoder_health.set(Some(issue));
+            tracing::error!("the capture of {game} did not come back after {REBUILD_TRIES} tries");
+            live.encoder_health.set(Some(t!("video.resume_given_up", game, tries = REBUILD_TRIES)));
             live.resume = Some(Resume { given_up: true, ..resume });
             feeds::cut_waiting(live);
             None
@@ -45,7 +42,7 @@ pub(super) fn follow(live: &mut Live, start: LiveStart<'_>) -> Option<u64> {
                     for (track, reason) in failed {
                         tracing::warn!(
                             "the {} audio track did not resume: {reason}",
-                            track.label()
+                            track.text().source()
                         );
                     }
                     live.luid = luid;
@@ -59,9 +56,12 @@ pub(super) fn follow(live: &mut Live, start: LiveStart<'_>) -> Option<u64> {
                 Err(error) => {
                     tracing::warn!("the capture of {game} did not resume: {error}");
                     live.resume = Some(Resume { tries, ..resume });
-                    live.encoder_health.set(Some(format!(
-                        "the capture of {game} did not resume: {error} (try {tries} of \
-                         {REBUILD_TRIES})"
+                    live.encoder_health.set(Some(t!(
+                        "video.resuming",
+                        game,
+                        error,
+                        tries,
+                        most = REBUILD_TRIES
                     )));
                     None
                 }

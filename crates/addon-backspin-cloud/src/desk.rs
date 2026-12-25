@@ -33,6 +33,7 @@ use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::target::Target;
 use bsp_cloud::{CloudSettings, TargetId};
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
 use bsp_store::AppPaths;
@@ -129,11 +130,11 @@ pub(crate) struct CloudDesk {
     /// The read on its way, and whether the user asked for it.
     reading: Option<(Arc<Api>, bool)>,
     /// Why the last read failed.
-    trouble: Option<String>,
+    trouble: Option<Kept>,
     /// The sign-in in the browser, and when it is given up.
     attempt: Option<(Attempt, Timestamp)>,
     /// What the last sign-in or sign-out came to, when it is worth a word.
-    note: Option<String>,
+    note: Option<Kept>,
     /// The user went to the account page and may come back with another plan.
     is_away: bool,
     shortage: Option<Shortage>,
@@ -232,7 +233,7 @@ impl CloudDesk {
     fn save(&self, moves: &mut Moves<Mail>) {
         moves.look_again();
         if let Err(error) = settings::save(&self.office.paths, &self.settings) {
-            moves.problem(format!("The settings were not saved: {error}."));
+            moves.problem(kept!("note.not_saved", error = error.to_string()));
         }
     }
 
@@ -253,7 +254,7 @@ impl CloudDesk {
                 self.browse(attempt.address().to_owned());
                 self.attempt = Some((attempt, self.now() + TRIP));
             }
-            Err(error) => self.note = Some(format!("The sign-in did not start: {error}.")),
+            Err(error) => self.note = Some(kept!("note.not_started", error)),
         }
     }
 
@@ -285,13 +286,13 @@ impl CloudDesk {
                 // Still the user's sign-in: the page follows it, also while a game runs.
                 self.read(true);
             }
-            Outcome::Cancelled => self.note = Some("The sign-in was cancelled.".to_owned()),
+            Outcome::Cancelled => self.note = Some(kept!("note.cancelled")),
             Outcome::Failed(why) => self.note = Some(why),
         }
     }
 
     /// Everything of the account goes from this PC's view of it; the clips and their copies stay.
-    fn signed_out(&mut self, note: Option<&str>, moves: &mut Moves<Mail>) {
+    fn signed_out(&mut self, note: Option<Kept>, moves: &mut Moves<Mail>) {
         moves.stop_running();
         self.account = None;
         self.storage = Storage::default();
@@ -300,7 +301,7 @@ impl CloudDesk {
         self.shortage = None;
         self.leaving = None;
         self.is_purge_due = false;
-        self.note = note.map(str::to_owned);
+        self.note = note;
     }
 
     fn sign_out(&mut self, moves: &mut Moves<Mail>) {
@@ -414,7 +415,7 @@ impl CloudDesk {
     fn on_news(&mut self, news: News, moves: &mut Moves<Mail>) {
         match news {
             News::SignInEnded => {
-                self.signed_out(Some("Your sign-in ended. Sign in again to go on."), moves);
+                self.signed_out(Some(kept!("note.ended")), moves);
             }
             News::Gone => self.is_purge_due = true,
             News::Changed => self.next_read = self.now(),
@@ -463,8 +464,8 @@ impl CloudDesk {
         Model {
             stand,
             email: self.account.as_ref().map(|account| account.email.clone()),
-            note: self.note.clone(),
-            trouble: self.trouble.clone(),
+            note: self.note.as_ref().map(Kept::said),
+            trouble: self.trouble.as_ref().map(Kept::said),
             leaving: self.leaving,
             can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
@@ -527,29 +528,27 @@ impl Desk for CloudDesk {
         closed
     }
 
-    fn waits_text(&self, reason: WaitReason) -> &'static str {
+    fn waits_text(&self, reason: WaitReason) -> Text {
         match reason {
-            WaitReason::NoTarget => "Sign in to Backspin Cloud to upload.",
-            WaitReason::NotTested if self.trouble.is_some() => {
-                "Backspin Cloud does not answer. Backspin tries again by itself."
-            }
-            WaitReason::NotTested => "Backspin Cloud has not answered yet.",
-            WaitReason::KeysMissing => "Choose a plan to upload.",
-            WaitReason::NoRecorder => "Waiting for the recorder to say that no game runs.",
-            other => other.text(),
+            WaitReason::NoTarget => text!("waits.signed_out"),
+            WaitReason::NotTested if self.trouble.is_some() => text!("waits.no_answer"),
+            WaitReason::NotTested => text!("waits.unread"),
+            WaitReason::KeysMissing => text!("waits.no_plan"),
+            WaitReason::NoRecorder => text!("waits.no_recorder"),
+            other => other.message(),
         }
     }
 
     fn badge(&self, reason: WaitReason) -> &'static str {
         match reason {
-            WaitReason::NoTarget => "Waits: sign in",
-            WaitReason::NotTested => "Waits: no answer yet",
-            WaitReason::KeysMissing => "Waits: no plan",
+            WaitReason::NoTarget => t!("badge.signed_out"),
+            WaitReason::NotTested => t!("badge.unread"),
+            WaitReason::KeysMissing => t!("badge.no_plan"),
             other => other.badge(),
         }
     }
 
-    fn target(&self) -> Result<Arc<dyn Target>, String> {
+    fn target(&self) -> Result<Arc<dyn Target>, Kept> {
         Ok(Arc::new(CloudTarget::new(self.office.ways.clone())))
     }
 
@@ -570,7 +569,7 @@ impl Desk for CloudDesk {
                 }
             }
             Mail::NoBrowser(error) => {
-                let why = format!("Your browser did not open: {error}.");
+                let why = kept!("note.no_browser", error = error.to_string());
                 moves.problem(why.clone());
                 self.note = Some(why);
             }
@@ -581,7 +580,7 @@ impl Desk for CloudDesk {
         let now = self.now();
         if self.attempt.as_ref().is_some_and(|(_, until)| now >= *until) {
             self.attempt = None;
-            self.note = Some("Nobody came back from the browser. Start again.".to_owned());
+            self.note = Some(kept!("note.nobody_back"));
         }
         if in_game {
             if let Some((api, false)) = &self.reading {

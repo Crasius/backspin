@@ -53,6 +53,7 @@
 //! "Edit presets…" (`bsp_model::settings::columns` decides the columns and which entries rest). X
 //! on the tile opens the menu with it open ([`open_export_below`]); 1 to 9 then pick a preset.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -124,23 +125,18 @@ pub(super) const EXPORT_AT: usize = 11;
 /// Where Re-encode stands: right after Export (module doc, Re-encode).
 const RECODE_AT: usize = EXPORT_AT + 1;
 /// Why a template rests on one clip that is already at or below it.
-const SMALL_ALREADY: &str = "The clip is already this small.";
-
-/// A recording's entry after Export (module doc, Split into clips).
-const SPLIT: &str = "Split into clips";
-/// The last of Export's entries: Settings, Export.
-const EDIT_PRESETS: &str = "Edit presets\u{2026}";
+const SMALL_ALREADY: Text = text!("menu.why.small_already");
 
 /// Why the file entries rest for a clip only on a copy.
-const NOT_HERE: &str = "The video is not on this PC.";
+const NOT_HERE: Text = text!("menu.why.not_here");
 /// Why an entry of one clip rests on a selection (module doc).
-const ONE_AT_A_TIME: &str = "One clip at a time.";
+const ONE_AT_A_TIME: Text = text!("menu.why.one_at_a_time");
 /// Why the file entries rest on a selection that holds a clip only on a copy.
-const NOT_ALL_HERE: &str = "A selected clip's video is not on this PC.";
+const NOT_ALL_HERE: Text = text!("menu.why.not_all_here");
 /// Why Show in folder rests on a selection spread over folders.
-const APART: &str = "The selected clips are in different folders.";
+const APART: Text = text!("menu.why.apart");
 /// Why the writes rest on a selection while one of its clips is being written.
-const SAVING: &str = "A change to a selected clip is still being saved.";
+const SAVING: Text = text!("menu.why.saving");
 
 /// The words of the entries that name what they act on: the clip, or the selection's count
 /// ("Favourite 3 clips", "Delete 3 clips").
@@ -157,27 +153,30 @@ struct Words {
 impl Words {
     fn of(facts: &Facts<'_>) -> Self {
         let Some(many) = facts.many else {
-            let star = if facts.is_favourite { "Unfavourite" } else { "Favourite" };
+            let star = if facts.is_favourite { t!("menu.unstar") } else { t!("menu.star") };
             return Self {
                 star: star.to_owned(),
-                tag: "Add tag".to_owned(),
-                collect: "Add to collection\u{2026}".to_owned(),
-                copy: "Copy file".to_owned(),
-                export: "Export".to_owned(),
-                recode: "Re-encode".to_owned(),
-                delete: "Delete".to_owned(),
+                tag: t!("menu.tag").to_owned(),
+                collect: t!("menu.collect").to_owned(),
+                copy: t!("menu.copy").to_owned(),
+                export: t!("menu.export").to_owned(),
+                recode: t!("menu.recode").to_owned(),
+                delete: t!("menu.delete").to_owned(),
             };
         };
         let count = many.count;
-        let star = if many.is_all_starred { "Unfavourite" } else { "Favourite" };
         Self {
-            star: format!("{star} {count} clips"),
-            tag: format!("Add tag to {count} clips"),
-            collect: format!("Add {count} clips to collection\u{2026}"),
-            copy: format!("Copy {count} files"),
-            export: format!("Export {count} clips"),
-            recode: format!("Re-encode {count} clips"),
-            delete: format!("Delete {count} clips"),
+            star: if many.is_all_starred {
+                t!("menu.many.unstar", count)
+            } else {
+                t!("menu.many.star", count)
+            },
+            tag: t!("menu.many.tag", count),
+            collect: t!("menu.many.collect", count),
+            copy: t!("menu.many.copy", count),
+            export: t!("menu.many.export", count),
+            recode: t!("menu.many.recode", count),
+            delete: t!("menu.many.delete", count),
         }
     }
 }
@@ -189,7 +188,7 @@ enum Rest {
     /// Greyed without a reason: a clip whose write runs, a Play that needs the add-on (as the
     /// menu of one clip always did).
     Silent,
-    Because(&'static str),
+    Because(Text),
 }
 
 /// Whether the entry that asks `ask` rests on the menu `facts` describe (module doc): on one
@@ -239,18 +238,18 @@ pub(super) fn allows(facts: &Facts<'_>, ask: Ask) -> bool {
 /// on each asks; Export is a stand-in here, to which [`show`] gives its presets.
 fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>); 14] {
     let is_starred = facts.many.map_or(facts.is_favourite, |many| many.is_all_starred);
-    let select = if facts.is_selected { "Deselect" } else { "Select" };
+    let select = if facts.is_selected { t!("menu.deselect") } else { t!("menu.select") };
     let mut items = [
-        (Entry::item("Play").shortcut("Enter"), Some(Ask::Open)),
+        (Entry::item(t!("menu.play")).shortcut("Enter"), Some(Ask::Open)),
         (Entry::item(select).shortcut("Space"), Some(Ask::Toggle)),
-        (Entry::item("Edit details").shortcut("I"), Some(Ask::Details)),
-        (Entry::item("Rename").shortcut("F2"), Some(Ask::Rename)),
+        (Entry::item(t!("menu.details")).shortcut("I"), Some(Ask::Details)),
+        (Entry::item(t!("menu.rename")).shortcut("F2"), Some(Ask::Rename)),
         (Entry::item(&words.tag).shortcut("T"), Some(Ask::AddTag)),
         (Entry::item(&words.collect).shortcut("C"), Some(Ask::AddToCollection)),
         (Entry::Separator, None),
         (Entry::item(&words.star).shortcut("F"), Some(Ask::Favourite(!is_starred))),
-        (Entry::item("Trim"), Some(Ask::Trim)),
-        (Entry::item("Show in folder"), Some(Ask::Reveal)),
+        (Entry::item(t!("menu.trim")), Some(Ask::Trim)),
+        (Entry::item(t!("menu.reveal")), Some(Ask::Reveal)),
         (Entry::item(&words.copy).shortcut("Ctrl+C"), Some(Ask::CopyFile)),
         (Entry::item(&words.export).shortcut("X"), None),
         (Entry::Separator, None),
@@ -261,7 +260,7 @@ fn entries<'w>(words: &'w Words, facts: &Facts<'_>) -> [(Entry<'w>, Option<Ask>)
         *entry = match rest(asked, facts) {
             Rest::No => *entry,
             Rest::Silent => entry.enabled(false),
-            Rest::Because(why) => entry.disabled_because(why),
+            Rest::Because(why) => entry.disabled_because(why.get()),
         };
     }
     items
@@ -283,13 +282,13 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         .zip(&choices)
         .zip(1_u8..)
         .map(|((preset, choice), digit)| {
-            let entry = Entry::item(&preset.name).columns(&choice.picture, &choice.size);
+            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
             match &choice.why {
                 Some(why) => entry.digit(digit).disabled_because(why),
                 None => entry.digit(digit),
             }
         })
-        .chain([Entry::Separator, Entry::item(EDIT_PRESETS)])
+        .chain([Entry::Separator, Entry::item(t!("menu.edit_presets"))])
         .collect();
     let sub = Menu::new(&presets);
     let words = Words::of(facts);
@@ -300,11 +299,11 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
         *export = export.submenu(&sub);
     }
     if facts.is_recording {
-        let split = Entry::item(SPLIT);
+        let split = Entry::item(t!("menu.split"));
         let split = match rest(Some(Ask::Split), facts) {
             Rest::No => split,
             Rest::Silent => split.enabled(false),
-            Rest::Because(why) => split.disabled_because(why),
+            Rest::Because(why) => split.disabled_because(why.get()),
         };
         rows.insert(EXPORT_AT + 1, (split, Some(Ask::Split)));
     }
@@ -344,19 +343,19 @@ fn recode_row<'w>(words: &'w Words, facts: &Facts<'_>, sub: &'w Menu<'w>) -> Ent
     match rest(Some(Ask::Recode(0)), facts) {
         Rest::No => recode.submenu(sub),
         Rest::Silent => recode.enabled(false),
-        Rest::Because(why) => recode.disabled_because(why),
+        Rest::Because(why) => recode.disabled_because(why.get()),
     }
 }
 
 /// The entries of Re-encode's templates, from what [`templates`] says of each.
-fn recode_entries<'s>(shown: &'s [(String, Option<&'static str>)]) -> Vec<Entry<'s>> {
+fn recode_entries(shown: &[(String, Option<Text>)]) -> Vec<Entry<'_>> {
     shown
         .iter()
         .zip(Template::ALL)
         .map(|((detail, why), template)| {
             let entry = Entry::item(template.name()).columns(detail, "");
             match why {
-                Some(why) => entry.disabled_because(why),
+                Some(why) => entry.disabled_because(why.get()),
                 None => entry,
             }
         })
@@ -367,7 +366,7 @@ fn recode_entries<'s>(shown: &'s [(String, Option<&'static str>)]) -> Vec<Entry<
 /// and why it rests. On one clip each names what it makes of the clip's game, and a template the
 /// clip is already at or below rests; on a selection the top one says each clip keeps its game's
 /// settings, the others name their values in the codec the settings of all games record in.
-fn templates(facts: &Facts<'_>, recordings: Recordings<'_>) -> Vec<(String, Option<&'static str>)> {
+fn templates(facts: &Facts<'_>, recordings: Recordings<'_>) -> Vec<(String, Option<Text>)> {
     let one = match (facts.export.game, facts.export.taken) {
         (Some(game), Taken::One(clip)) => Some((game, clip)),
         _ => None,
@@ -377,7 +376,7 @@ fn templates(facts: &Facts<'_>, recordings: Recordings<'_>) -> Vec<(String, Opti
         .map(|template| {
             let Some(((game, codec), clip)) = one else {
                 return match template {
-                    Template::Recording => ("Each clip's game's own".to_owned(), None),
+                    Template::Recording => (t!("menu.own_settings").to_owned(), None),
                     _ => (template.recode(&RecordingSettings::default()).values(), None),
                 };
             };

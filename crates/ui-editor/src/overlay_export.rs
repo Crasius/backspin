@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_i18n::t;
 use bsp_model::clip::InputOverlay;
 use bsp_model::time::TimeSpan;
 
@@ -62,37 +63,34 @@ pub enum ExportFailure {
 
 impl ExportFailure {
     /// The user's sentence: what happened and, where there is one, the way out (UW-03).
-    pub const fn sentence(self) -> &'static str {
+    pub fn sentence(self) -> &'static str {
         match self {
-            Self::Cancelled => "The export was cancelled.",
-            Self::FullChroma => "A 4:4:4 clip cannot be exported with its overlay.",
-            Self::TenBit => "A 10-bit clip cannot be exported with its overlay.",
-            Self::NoDecoder => "This PC has no decoder for the clip's video.",
-            Self::NoInput => "The clip's input data could not be read.",
+            Self::Cancelled => t!("overlay_export.cancelled"),
+            Self::FullChroma => t!("overlay_export.full_chroma"),
+            Self::TenBit => t!("overlay_export.ten_bit"),
+            Self::NoDecoder => t!("overlay_export.no_decoder"),
+            Self::NoInput => t!("overlay_export.no_input"),
             Self::NothingToDraw => {
-                "The overlay shows nothing on this clip. Switch Mouse or Keys on and try again."
+                t!("overlay_export.nothing")
             }
             Self::NoEncoder => {
-                "The NVIDIA encoder is not available. Another program may be using it, or the \
-                 graphics driver is too old."
+                t!("overlay_export.no_encoder")
             }
-            Self::DiskFull => "The drive is full. Free some space and try again.",
+            Self::DiskFull => t!("overlay_export.disk_full"),
             Self::Source => {
-                "The clip could not be read. It may be damaged or gone from its folder."
+                t!("overlay_export.source")
             }
             Self::NoWorker => {
-                "Backspin Recorder.exe does the export and did not start. It belongs beside \
-                 Backspin.exe."
+                t!("overlay_export.no_worker")
             }
             Self::NoName => {
-                "Every name for the new clip is taken in its folder. Rename or move some clips \
-                 and try again."
+                t!("overlay_export.no_name")
             }
             Self::Details => {
-                "The new clip was written, but its details were not. Check the drive and try again."
+                t!("overlay_export.details")
             }
-            Self::Refused => "A shot start changes no clip.",
-            Self::Other => "The export stopped with an error. Try again.",
+            Self::Refused => t!("overlay_export.refused"),
+            Self::Other => t!("overlay_export.other"),
         }
     }
 }

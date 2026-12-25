@@ -1,11 +1,14 @@
 //! Keys: single-key shortcuts that never swallow a modified one, the typing gate, shortcut labels
-//! as Windows writes them, and the Windows virtual-key code of an egui key for the hotkey field.
+//! as Windows writes them ([`said`] in the language in use), and the Windows virtual-key code of an egui key for the hotkey field.
 //!
 //! [`consume_plain`] takes a key pressed with no modifier at all: egui's
 //! `consume_key(Modifiers::NONE, ..)` also matches it with Alt or Shift held, so a bare letter
 //! would swallow the Alt or Shift shortcut on the same key (UI-01). [`plain_key`] adds the typing
 //! gate: while a text field has the keyboard, a letter is text.
 
+use std::borrow::Cow;
+
+use bsp_i18n::t;
 use egui::{Context, Event, InputState, Key};
 
 /// Consumes the presses of `key` made with no modifier held; with Alt, Shift, Ctrl or Win they
@@ -37,7 +40,7 @@ pub fn plain_key(ctx: &Context, key: Key) -> bool {
 }
 
 /// A shortcut's label as Windows writes it: `shortcut!(ctrl "K")` is "Ctrl+K". A literal, so it
-/// fits `concat!` and constants.
+/// fits `concat!` and constants; what draws it says it with [`said`].
 #[macro_export]
 macro_rules! shortcut {
     (ctrl shift $key:literal) => {
@@ -55,6 +58,38 @@ macro_rules! shortcut {
     ($key:literal) => {
         $key
     };
+}
+
+/// The keys of a shortcut ("Ctrl+C", "Left Right", "Shift + F10") as the user's keyboard names
+/// them: the code names keys in English, and a German keyboard has "Strg". A letter, a function
+/// key or a word that names no key stays as it is.
+pub fn said(keys: &str) -> Cow<'_, str> {
+    const BETWEEN: [char; 2] = [' ', '+'];
+    if keys.split(BETWEEN).all(|key| name(key) == key) {
+        return Cow::Borrowed(keys);
+    }
+    let parts = keys.split_inclusive(BETWEEN).flat_map(|part| {
+        let key = part.trim_end_matches(BETWEEN);
+        [name(key), &part[key.len()..]]
+    });
+    Cow::Owned(parts.collect())
+}
+
+fn name(key: &str) -> &str {
+    match key {
+        "Ctrl" => t!("key.ctrl"),
+        "Shift" => t!("key.shift"),
+        "Space" => t!("key.space"),
+        "Del" => t!("key.del"),
+        "Delete" => t!("key.delete"),
+        "Left" => t!("key.left"),
+        "Right" => t!("key.right"),
+        "Up" => t!("key.up"),
+        "Down" => t!("key.down"),
+        "Home" => t!("key.home"),
+        "End" => t!("key.end"),
+        _ => key,
+    }
 }
 
 /// The Windows virtual-key code of `key`, for the hotkey field; `None` for keys a global hotkey

@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::Text;
 use bsp_integration::{
     Game, LogQuery, MatchMoment, ReportAnchor, ReportError, ReportEvent, ReportFetch,
     ReportFetchDef, ReportIo,
@@ -29,7 +30,7 @@ use super::*;
 use crate::recording::writer::WriterParts;
 use crate::recording::{Feeds, RecordingRun};
 
-const fn kind(id: &'static str, one: &'static str, clip: ClipDefault, role: Role) -> EventDef {
+const fn kind(id: &'static str, one: Text, clip: ClipDefault, role: Role) -> EventDef {
     EventDef {
         id,
         words: Words { one, many: one, title: one, hint: None },
@@ -44,11 +45,12 @@ const fn kind(id: &'static str, one: &'static str, clip: ClipDefault, role: Role
 
 static MULTI_KILL: EventDef = kind(
     "multi_kill",
-    "Multi kill",
+    Text::plain("Multi kill"),
     ClipDefault::new(true, 12, 4),
     Role::Streak { of: "kill", tiers: &[2, 3, 4, 5] },
 );
-static KILL: EventDef = kind("kill", "Kill", ClipDefault::new(false, 10, 3), Role::Moment);
+static KILL: EventDef =
+    kind("kill", Text::plain("Kill"), ClipDefault::new(false, 10, 3), Role::Moment);
 
 /// The test game's fetch: its query is what the attempt returns.
 struct Scripted;
@@ -67,8 +69,8 @@ static GAME: Game = Game {
     round_ends: &[],
     modes: &[ModeDef {
         key: "ranked",
-        label: "Ranked",
-        in_a_match: "a ranked match",
+        label: Text::plain("Ranked"),
+        in_a_match: Text::plain("a ranked match"),
         on_by_default: true,
         switch: true,
     }],

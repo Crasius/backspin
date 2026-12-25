@@ -59,6 +59,7 @@ pub(in crate::app) mod space;
 
 use std::borrow::Cow;
 
+use bsp_i18n::{Text, t, text};
 use bsp_ipc::{Command, Notice};
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
@@ -83,7 +84,7 @@ use super::nav::{Move, Page};
 pub const ANSWER_BOUND: f64 = 5.0;
 
 /// The state line's words while a change waits for Apply.
-pub const WAITS: &str = ", a change waits for Apply";
+pub const WAITS: Text = text!("quick.waits");
 
 /// What the popover asked of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,19 +119,19 @@ pub enum Switch {
 }
 
 impl Switch {
-    /// The labels of the commands the switches send, which name a refusal of one of them.
-    fn labels() -> [&'static str; 3] {
+    /// The commands the switches send, which name a refusal of one of them.
+    fn commands() -> [Command; 3] {
         let game = Command::SetGameRecording { game: GameId::new(""), record: true };
-        [Command::ToggleReplayBuffer.label(), Command::ToggleRecording.label(), game.label()]
+        [Command::ToggleReplayBuffer, Command::ToggleRecording, game]
     }
 
     /// The toast's sentence when it did not follow the user's `wanted` state for `why`.
     fn failed(self, wanted: bool, why: &str) -> String {
         match (self, wanted) {
-            (Self::Buffer, _) => format!("The replay buffer did not switch: {why}."),
-            (Self::Recording, true) => format!("The recording did not start: {why}."),
-            (Self::Recording, false) => format!("The recording did not stop: {why}."),
-            (Self::Game, _) => format!("The game's recording did not switch on: {why}."),
+            (Self::Buffer, _) => t!("quick.failed.buffer", why),
+            (Self::Recording, true) => t!("quick.failed.start", why),
+            (Self::Recording, false) => t!("quick.failed.stop", why),
+            (Self::Game, _) => t!("quick.failed.game", why),
         }
     }
 }
@@ -337,9 +338,9 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
         })
         .collect();
     let quiet = if *app.link.state() == LinkState::Connected {
-        "No game running"
+        t!("quick.no_game")
     } else {
-        "Recorder not running"
+        t!("state.offline")
     };
     let pending = app.quick.pending;
     let wanted = |switch| pending.filter(|p| p.switch == switch).map(|p| p.wanted);
@@ -424,7 +425,7 @@ pub fn follow(app: &mut App, ctx: &Context, refused: Option<&str>) {
     let failure = match refused {
         Some(reason) => Some(pending.switch.failed(pending.wanted, reason)),
         None if now - pending.since >= ANSWER_BOUND => {
-            Some(pending.switch.failed(pending.wanted, "the recorder did not answer"))
+            Some(pending.switch.failed(pending.wanted, t!("quick.no_answer")))
         }
         None => None,
     };
@@ -440,11 +441,8 @@ pub fn follow(app: &mut App, ctx: &Context, refused: Option<&str>) {
 /// The refusal of a toggle (the replay buffer's or the recording's) among the recorder's
 /// notices, if `notice` is one. One toggle waits at a time, so it is that one's.
 pub fn refusal(notice: &Notice) -> Option<&str> {
-    let toggles = Switch::labels();
-    match notice {
-        Notice::CommandFailed { what, reason } if toggles.contains(&what.as_str()) => Some(reason),
-        _ => None,
-    }
+    let Notice::CommandFailed { what, reason } = notice else { return None };
+    Switch::commands().iter().any(|command| command.is_named(what)).then_some(reason)
 }
 
 /// Sends `command`, the toggle of `switch` towards `wanted`; it waits for the recorder (module

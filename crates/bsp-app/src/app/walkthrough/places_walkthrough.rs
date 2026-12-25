@@ -109,7 +109,7 @@ impl Installed {
 }
 
 impl Dial for Installed {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
+    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
         self.of(&addon.id).dial(addon, deliver)
     }
 }
@@ -353,12 +353,12 @@ fn a_pick_switches_off_a_missing_place_that_no_clip_needs() {
 }
 
 fn open_quick(stage: &mut Stage) {
-    press(stage, QUICK_SETTINGS);
+    press(stage, QUICK_SETTINGS.get());
     assert!(quick_is_open(stage), "the quick settings are open");
 }
 
 fn quick_is_open(stage: &Stage) -> bool {
-    stage.harness.query_by_role_and_label(Role::Switch, REPLAY_BUFFER).is_some()
+    stage.harness.query_by_role_and_label(Role::Switch, REPLAY_BUFFER.get()).is_some()
 }
 
 /// What the storage row of the quick settings says, if it is there.
@@ -375,12 +375,12 @@ fn the_quick_settings_say_how_much_space_is_used_and_open_its_page() {
     open_quick(&mut stage);
     assert_eq!(quick_row(&stage), None, "no space, no row");
     let link = |stage: &Stage| -> Rect {
-        stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS).rect()
+        stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS.get()).rect()
     };
     let before = link(&stage);
     push(&mut stage, &installed, CLOUD, &resting(Some(space(120, false))));
     assert_eq!((link(&stage), quick_row(&stage)), (before, None), "a status moves no row");
-    press(&mut stage, QUICK_SETTINGS);
+    press(&mut stage, QUICK_SETTINGS.get());
 
     open_quick(&mut stage);
     assert_eq!(quick_row(&stage).as_deref(), Some(USED));
@@ -388,7 +388,7 @@ fn the_quick_settings_say_how_much_space_is_used_and_open_its_page() {
     assert!(share.is_none(), "a storage without a limit has no row");
     let before = link(&stage);
     push(&mut stage, &installed, CLOUD, &resting(Some(space(250, true))));
-    assert_eq!(quick_row(&stage).as_deref(), Some(FULL));
+    assert_eq!(quick_row(&stage).as_deref(), Some(FULL.get()));
     push(&mut stage, &installed, CLOUD, &resting(None));
     assert_eq!(quick_row(&stage).as_deref(), Some("Not known now"), "never the last figures");
     assert_eq!(link(&stage), before, "the rows stand still");
@@ -464,7 +464,7 @@ fn the_places_shots() {
                 open_quick(stage);
             }
         });
-        press(stage, QUICK_SETTINGS);
+        press(stage, QUICK_SETTINGS.get());
     };
     let mut stage = installed.start(world("places-shots-quick", &[CLOUD]), &[CLOUD]);
     quick("quick-without", &resting(None), &mut stage);

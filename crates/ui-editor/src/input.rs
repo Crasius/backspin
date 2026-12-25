@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
+use bsp_i18n::{Kept, t, text};
 use bsp_input::Track;
 use bsp_input::file::{self, ChunkIndex, Overview, ReadError};
 use bsp_input::look::HISTORY_MS;
@@ -64,10 +65,10 @@ impl Unreadable {
     }
 
     /// The reason in a plain sentence.
-    pub const fn sentence(self) -> &'static str {
+    pub fn sentence(self) -> &'static str {
         match self {
-            Self::Newer => "Made by a newer version of Backspin.",
-            Self::Damaged => "The input data could not be read.",
+            Self::Newer => t!("input.newer"),
+            Self::Damaged => t!("input.damaged"),
         }
     }
 }
@@ -337,15 +338,11 @@ fn remove(path: &Path) {
 }
 
 /// The user's sentence for a track that could not be carried into a save (UW-03).
-pub fn cut_sentence(error: &ReadError) -> String {
+pub fn cut_sentence(error: &ReadError) -> Kept {
     tracing::warn!(%error, "editor: the clip's input track was not cut");
     match Unreadable::of(error) {
-        Unreadable::Newer => "This clip's input data was made by a newer version of Backspin, \
-                              which this version cannot cut. Update Backspin and try again."
-            .to_owned(),
-        Unreadable::Damaged => "The clip's input data could not be cut along with the video. \
-                                Check the drive and try again."
-            .to_owned(),
+        Unreadable::Newer => text!("input.cut_newer").into(),
+        Unreadable::Damaged => text!("input.cut_damaged").into(),
     }
 }
 
@@ -383,6 +380,6 @@ mod tests {
         fs::write(input_path(&source), b"not a track").unwrap();
         let error = cut_beside(&source, &dst, from, length).unwrap_err();
         assert!(!has_track(&dst), "a failure leaves no file: {error}");
-        assert!(cut_sentence(&error).contains("could not be cut"));
+        assert!(cut_sentence(&error).said().contains("could not be cut"));
     }
 }

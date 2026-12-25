@@ -65,6 +65,8 @@ redundant_clone = "warn"
 # The workspace crates (the layer table in tools/repo-lint/src/manifest.rs).
 bsp-model = { path = "crates/bsp-model" }
 bsp-integration = { path = "crates/bsp-integration" }
+# Every crate with words to show brings them in through it.
+bsp-i18n = { path = "crates/bsp-i18n" }
 game-aimlab = { path = "crates/game-aimlab" }
 game-apex-legends = { path = "crates/game-apex-legends" }
 game-battlefield-6 = { path = "crates/game-battlefield-6" }
@@ -112,6 +114,11 @@ bsp-input = { path = "crates/bsp-input" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
+# Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
+# many; the other two read a language's tag and a number's digits for it.
+fixed_decimal = { version = "0.7", default-features = false }
+icu_plurals = "2.4"
+icu_locale_core = "2.4"
 # Logging to the file under the local data folder (rule desktop); no ANSI, no env filter.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

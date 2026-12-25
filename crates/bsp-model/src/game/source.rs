@@ -34,6 +34,7 @@
 //!   switch for every source.
 //!   The game's one "Auto clips" switch sets both (module `auto_clips`).
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// One event source of a game (module doc).
@@ -61,10 +62,10 @@ impl GameSource {
     pub fn label(self, game: &str) -> String {
         match self {
             Self::LocalApiPush | Self::LocalApiPoll | Self::StatsFiles | Self::LogFile => {
-                format!("{game} integration")
+                t!("source.integration", game)
             }
-            Self::MatchReport => format!("{game} match data"),
-            Self::ScreenRules => format!("{game} detection"),
+            Self::MatchReport => t!("source.report", game),
+            Self::ScreenRules => t!("source.detection", game),
         }
     }
 }

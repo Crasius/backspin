@@ -10,8 +10,10 @@
 //! and offers a reset; it is drawn with plain egui widgets because `ui-widgets` builds on this
 //! crate.
 
+use bsp_i18n::{Value, t};
 use egui::{Align2, Context, Event, Key, Modifiers, MouseWheelUnit, Rect, RichText};
 
+use crate::keys;
 use crate::narrow;
 use crate::surfaces;
 use crate::theme::{self, motion, style, tokens};
@@ -87,8 +89,8 @@ impl Zoom {
                         ui.add_space(tokens::SPACE_S);
                         let is_default = level.to_bits() == DEFAULT_UI_SCALE.to_bits();
                         let reset = ui
-                            .add_enabled(!is_default, egui::Button::new("Reset"))
-                            .on_hover_text(crate::shortcut!(ctrl "0"));
+                            .add_enabled(!is_default, egui::Button::new(t!("zoom.reset")))
+                            .on_hover_text(keys::said(crate::shortcut!(ctrl "0")));
                         is_reset = reset.clicked();
                     });
                 });
@@ -190,7 +192,7 @@ pub fn next_scale(scale: f32, steps: i32) -> f32 {
 
 /// "Zoom 110 %".
 pub fn label(ui_scale: f32) -> String {
-    format!("Zoom {:.0}\u{a0}%", ui_scale * 100.0)
+    t!("zoom.level", percent = Value::decimal(f64::from(ui_scale * 100.0), 0))
 }
 
 fn opacity(remaining: f64, fade: f64) -> f32 {

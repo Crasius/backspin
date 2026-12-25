@@ -11,13 +11,22 @@
 //! - **No clutch:** the player's own feed does not say how many teammates are alive (module
 //!   `tracker`, Clutch), so nothing emits one and nothing is declared.
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
 
 /// Two or more kills in one round; no source sends its count (module doc).
 pub static MULTI_KILL: EventDef = EventDef {
     id: "multi_kill",
-    words: Words { one: "Multi-kill", many: "Multi-kills", title: "multi-kill", hint: None },
-    value: Some(ValueWords { pattern: "{n}K", named: &[(5, "Ace")] }),
+    words: Words {
+        one: text!("events.multi_kill.one"),
+        many: text!("events.multi_kill.many"),
+        title: text!("events.multi_kill.title"),
+        hint: None,
+    },
+    value: Some(ValueWords {
+        pattern: text!("events.multi_kill.count"),
+        named: &[(5, text!("events.multi_kill.ace"))],
+    }),
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 12, 4),
     role: Role::Streak { of: "kill", tiers: &[2, 3, 4, 5] },
@@ -28,7 +37,12 @@ pub static MULTI_KILL: EventDef = EventDef {
 /// A kill by a headshot.
 pub static HEADSHOT: EventDef = EventDef {
     id: "headshot",
-    words: Words { one: "Headshot", many: "Headshots", title: "headshot", hint: None },
+    words: Words {
+        one: text!("events.headshot.one"),
+        many: text!("events.headshot.many"),
+        title: text!("events.headshot.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::RingWithDot,
     clip: ClipDefault::new(false, 10, 3),
@@ -41,7 +55,12 @@ pub static HEADSHOT: EventDef = EventDef {
 /// `one_tap`).
 pub static ONE_TAP: EventDef = EventDef {
     id: "one_tap",
-    words: Words { one: "One-tap", many: "One-taps", title: "one-tap", hint: None },
+    words: Words {
+        one: text!("events.one_tap.one"),
+        many: text!("events.one_tap.many"),
+        title: text!("events.one_tap.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Bullet,
     clip: ClipDefault::new(false, 10, 3),
@@ -53,7 +72,12 @@ pub static ONE_TAP: EventDef = EventDef {
 /// A kill without a headshot.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Kill", many: "Kills", title: "kill", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(false, 10, 3),
@@ -65,7 +89,12 @@ pub static KILL: EventDef = EventDef {
 /// The player's side won the round.
 pub static ROUND_WIN: EventDef = EventDef {
     id: "round_win",
-    words: Words { one: "Round won", many: "Round wins", title: "round won", hint: None },
+    words: Words {
+        one: text!("events.round_win.one"),
+        many: text!("events.round_win.many"),
+        title: text!("events.round_win.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Square,
     clip: ClipDefault::new(false, 15, 4),
@@ -77,7 +106,12 @@ pub static ROUND_WIN: EventDef = EventDef {
 /// The player's side won the match.
 pub static MATCH_WIN: EventDef = EventDef {
     id: "match_win",
-    words: Words { one: "Match won", many: "Match wins", title: "match won", hint: None },
+    words: Words {
+        one: text!("events.match_win.one"),
+        many: text!("events.match_win.many"),
+        title: text!("events.match_win.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Square,
     clip: ClipDefault::new(false, 20, 5),
@@ -89,7 +123,12 @@ pub static MATCH_WIN: EventDef = EventDef {
 /// The player died. It names no clip.
 pub static DEATH: EventDef = EventDef {
     id: "death",
-    words: Words { one: "Death", many: "Deaths", title: "death", hint: None },
+    words: Words {
+        one: text!("events.death.one"),
+        many: text!("events.death.many"),
+        title: text!("events.death.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Cross,
     clip: ClipDefault::new(false, 10, 3),

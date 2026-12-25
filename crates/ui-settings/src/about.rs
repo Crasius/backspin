@@ -16,6 +16,7 @@ pub(crate) mod notices;
 use std::cell::OnceCell;
 use std::fmt::Write as _;
 
+use bsp_i18n::t;
 use bsp_model::time::CivilTime;
 
 use crate::logic::lists;
@@ -122,8 +123,8 @@ impl Build {
     /// and goes to bug reports with [`Self::copy_line`].
     pub(crate) fn line(&self) -> String {
         match self.date {
-            Some(date) => format!("Built {}", lists::date_words(date)),
-            None => "Local build".to_owned(),
+            Some(date) => t!("about.built", date = lists::date_words(date)),
+            None => t!("about.local_build").to_owned(),
         }
     }
 

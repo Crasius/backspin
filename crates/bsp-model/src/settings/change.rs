@@ -26,6 +26,8 @@
 //!
 //! [`Settings::for_game`]: super::Settings::for_game
 
+use bsp_i18n::t;
+
 use super::{GameField, Settings};
 
 /// What the pipeline of a running game does with a change (module doc). Ordered by weight, so the
@@ -44,11 +46,11 @@ pub enum ChangeClass {
 
 impl ChangeClass {
     /// The words next to a changed row while its game runs.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::NextUse => "Applies from the next use",
-            Self::Live => "Applies now",
-            Self::Restart => "Restarts the replay buffer",
+            Self::NextUse => t!("change.next_use"),
+            Self::Live => t!("change.live"),
+            Self::Restart => t!("change.restart"),
         }
     }
 }

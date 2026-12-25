@@ -100,6 +100,7 @@ fn is(game: &Game, id: &GameId) -> bool {
 mod tests {
     use std::vec::Drain;
 
+    use bsp_i18n::Text;
     use bsp_integration::{GsiDef, GsiTracker, GsiTrackerDef};
     use bsp_model::event::{BOOKMARK, EventDef, EventSource};
     use serde::Deserialize;
@@ -112,16 +113,22 @@ mod tests {
     static MODES: [ModeDef; 3] = [
         ModeDef {
             key: "ranked",
-            label: "Ranked",
-            in_a_match: "Ranked",
+            label: Text::plain("Ranked"),
+            in_a_match: Text::plain("Ranked"),
             on_by_default: true,
             switch: true,
         },
-        ModeDef { key: "fun", label: "Fun", in_a_match: "Fun", on_by_default: false, switch: true },
+        ModeDef {
+            key: "fun",
+            label: Text::plain("Fun"),
+            in_a_match: Text::plain("Fun"),
+            on_by_default: false,
+            switch: true,
+        },
         ModeDef {
             key: "other",
-            label: "Other modes",
-            in_a_match: "this mode",
+            label: Text::plain("Other modes"),
+            in_a_match: Text::plain("this mode"),
             on_by_default: true,
             switch: false,
         },
@@ -154,7 +161,7 @@ mod tests {
         }
 
         fn facet(&self, kind: FacetKind) -> Option<&str> {
-            self.mode.map(|mode| mode.label).filter(|_| kind == FacetKind::Mode)
+            self.mode.map(|mode| mode.label.source()).filter(|_| kind == FacetKind::Mode)
         }
     }
 

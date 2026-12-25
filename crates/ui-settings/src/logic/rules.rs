@@ -20,8 +20,9 @@
 //! declares is found without a list of kinds here.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
+use bsp_i18n::{LANGUAGES, inside, language, t};
 use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 use bsp_model::settings::{AutoClipSettings, RuleTable, Streak, Target};
@@ -107,17 +108,17 @@ fn row(table: &RuleTable, target: &Target, rounds: bool) -> Row {
     let condition = target.streak.as_ref().map(|streak| condition(table, def, streak, rounds));
     let hint = match &condition {
         // The tiers' chips say which counts the user picks; the hint says only their scope.
-        Some(Condition::Tiers(_)) => Some(Cow::Borrowed("In one round")),
+        Some(Condition::Tiers(_)) => Some(Cow::Borrowed(t!("rules.one_round"))),
         Some(Condition::Least { .. }) => {
             let of = target.streak.as_ref().map_or(def, |streak| counted(table, def, streak));
-            let many = of.words.many.to_lowercase();
-            Some(Cow::Owned(format!("At least this many {many} in one fight")))
+            let many = inside(of.words.many.get());
+            Some(Cow::Owned(t!("rules.at_least", many)))
         }
-        None => def.words.hint.map(Cow::Borrowed),
+        None => def.words.hint.map(|hint| Cow::Borrowed(hint.get())),
     };
     Row {
         id: def.id,
-        label: def.words.one,
+        label: def.words.one.get(),
         hint,
         condition,
         before: target.pre_roll,
@@ -150,15 +151,20 @@ fn condition(
     let of = counted(table, def, streak).words;
     Condition::Least {
         count: streak.least,
-        name: format!("Least {} of a {}", of.many.to_lowercase(), def.words.title),
-        signs: (format!("One {} fewer", of.title), format!("One {} more", of.title)),
+        name: t!("rules.least", many = inside(of.many.get()), title = def.words.title.get()),
+        signs: (
+            t!("rules.fewer", title = of.title.get()),
+            t!("rules.more", title = of.title.get()),
+        ),
     }
 }
 
 /// The words the search finds the card "Clip targets" by: the labels of every registered game's
-/// rows and of their tiers, in lower case.
+/// rows and of their tiers, in lower case, in the language in use, and the kinds' English names.
 pub fn search_words() -> &'static str {
-    static WORDS: LazyLock<String> = LazyLock::new(|| {
+    static WORDS: [OnceLock<String>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
+    let words = || {
         let mut words: Vec<String> = Vec::new();
         let mut add = |word: String| {
             if !words.contains(&word) {
@@ -166,6 +172,9 @@ pub fn search_words() -> &'static str {
             }
         };
         for game in bsp_games::GAMES.iter().filter(|game| !game.events.is_empty()) {
+            for def in game.events {
+                add(def.words.many.source().to_lowercase());
+            }
             let table = RuleTable::shipped(game.events);
             for row in rows(&table, game.rounds) {
                 add(row.label.to_lowercase());
@@ -177,8 +186,9 @@ pub fn search_words() -> &'static str {
             }
         }
         words.join(" ")
-    });
-    &WORDS
+    };
+    let place = LANGUAGES.iter().position(|known| known == language()).unwrap_or(0);
+    WORDS.get(place).map_or("", |kept| kept.get_or_init(words))
 }
 
 #[cfg(test)]

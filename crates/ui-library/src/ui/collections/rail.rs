@@ -19,11 +19,12 @@
 //! The counts come from the page's collection index, counted once per change of the library or
 //! the collections, never per frame (`crate::logic::collections::Index`).
 
+use bsp_i18n::t;
 use bsp_model::collection::{Collection, CollectionId};
 use egui::accesskit::Role;
 use egui::{
-    Align2, Area, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, Response, ScrollArea, Sense,
-    Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    EventFilter, Id, Key, Modifiers, Rect, Response, ScrollArea, Sense, Stroke, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -32,6 +33,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{field, menu};
 use ui_widgets::{focus, glyph};
 
+use super::drop::drop_on;
 use super::{Dragged, ROW_PAD};
 use crate::ui::{Page, View};
 
@@ -51,11 +53,6 @@ const NAME_X: f32 = 47.0;
 const MARK: f32 = 14.0;
 /// A tool's square on a hovered row.
 const TOOL: f32 = 24.0;
-
-const NEW_TIP: &str = "New collection (Ctrl+N)";
-const HIDE_TIP: &str = "Hide collections (Ctrl+B)";
-const SUB_TIP: &str = "New sub-collection (Ctrl+Shift+N)";
-const MORE_TIP: &str = "More (Shift+F10)";
 
 /// A row of the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,7 +88,7 @@ impl RailState {
 }
 
 /// What the user did on the rail this frame.
-enum Act {
+pub(super) enum Act {
     Pick(Option<CollectionId>),
     Fold(CollectionId),
     New(Option<CollectionId>),
@@ -104,10 +101,10 @@ enum Act {
 }
 
 /// One visible row: its collection, its depth and whether it has children.
-struct Row {
-    id: CollectionId,
+pub(super) struct Row {
+    pub(super) id: CollectionId,
     name: String,
-    parent: Option<CollectionId>,
+    pub(super) parent: Option<CollectionId>,
     has_rules: bool,
     depth: usize,
     has_children: bool,
@@ -137,18 +134,23 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
 
 fn head(ui: &mut Ui, rect: Rect, palette: &Palette, acts: &mut Vec<Act>) {
     let middle = rect.top() + HEAD / 2.0 + 4.0;
-    let words =
-        text::line(ui, "Collections", TypeRole::Label.font(), palette.text_secondary, 140.0);
+    let words = text::line(
+        ui,
+        t!("collections.title"),
+        TypeRole::Label.font(),
+        palette.text_secondary,
+        140.0,
+    );
     let at = pos2(rect.left() + SIDE + 8.0, middle - words.size().y / 2.0);
     ui.painter().galley(at, words, palette.text_secondary);
     let size = vec2(tokens::ROW_CONTROL, tokens::ROW_CONTROL);
     let hide = Rect::from_center_size(pos2(rect.right() - SIDE - size.x / 2.0, middle), size);
     let new = hide.translate(vec2(-size.x, 0.0));
     let new_clicked = ui_widgets::within(ui, new, |ui| {
-        Button::icon_small(icons::PLUS, NEW_TIP).show(ui).clicked()
+        Button::icon_small(icons::PLUS, t!("collections.new_tip")).show(ui).clicked()
     });
     let hide_clicked = ui_widgets::within(ui, hide, |ui| {
-        Button::icon_small(icons::SIDEBAR_SIMPLE, HIDE_TIP).show(ui).clicked()
+        Button::icon_small(icons::SIDEBAR_SIMPLE, t!("collections.hide_tip")).show(ui).clicked()
     });
     if new_clicked {
         acts.push(Act::New(None));
@@ -191,10 +193,15 @@ fn rows(ui: &mut Ui, page: &mut Page<'_>, palette: &Palette, acts: &mut Vec<Act>
     let all = ui.allocate_space(vec2(width, ROW)).1.shrink2(vec2(SIDE, 0.0));
     let count = page.model.shown().len().to_string();
     let response = ui.interact(all, row_id(RowKey::All), Sense::click());
-    let look = Look { name: "All clips", count: &count, is_picked: picked.is_none() };
+    let look = Look { name: t!("collections.all"), count: &count, is_picked: picked.is_none() };
     paint_row(ui, &response, palette, &look, NAME_X - INDENT - 5.0);
     response.widget_info(|| {
-        WidgetInfo::selected(Role::TreeItem, true, picked.is_none(), format!("All clips, {count}"))
+        WidgetInfo::selected(
+            Role::TreeItem,
+            true,
+            picked.is_none(),
+            t!("collections.all_count", count = &count),
+        )
     });
     take_focus(page, &response, RowKey::All);
     if response.clicked() {
@@ -303,7 +310,11 @@ fn tree_row(
         let hit = Rect::from_center_size(at, vec2(INDENT, ROW));
         let toggle = ui.interact(hit, row_id(key).with("caret"), Sense::CLICK);
         toggle.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, true, if is_folded { "Unfold" } else { "Fold" })
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                if is_folded { t!("collections.unfold") } else { t!("collections.fold") },
+            )
         });
         glyph::paint(ui, caret, at, tokens::ICON_SMALL, palette.text_secondary);
         if toggle.clicked() {
@@ -351,9 +362,9 @@ fn tree_row(
 
 fn menu_entries() -> [menu::Entry<'static>; 3] {
     [
-        menu::Entry::item("Rename").shortcut("F2"),
-        menu::Entry::item("New sub-collection").shortcut("Ctrl+Shift+N"),
-        menu::Entry::item("Delete").shortcut("Del").danger(),
+        menu::Entry::item(t!("collections.rename")).shortcut("F2"),
+        menu::Entry::item(t!("collections.new_sub")).shortcut("Ctrl+Shift+N"),
+        menu::Entry::item(t!("collections.delete")).shortcut("Del").danger(),
     ]
 }
 
@@ -362,8 +373,9 @@ fn tools(ui: &mut Ui, rect: Rect, row: &Response, id: CollectionId, acts: &mut V
     let size = vec2(TOOL, TOOL);
     let more = Rect::from_center_size(pos2(rect.right() - 4.0 - TOOL / 2.0, rect.center().y), size);
     let sub = more.translate(vec2(-TOOL, 0.0));
-    let sub_clicked = tool(ui, sub, (row.id.with("sub"), icons::PLUS, SUB_TIP));
-    let more_clicked = tool(ui, more, (row.id.with("more"), icons::DOTS_THREE, MORE_TIP));
+    let sub_clicked = tool(ui, sub, (row.id.with("sub"), icons::PLUS, t!("collections.sub_tip")));
+    let more_clicked =
+        tool(ui, more, (row.id.with("more"), icons::DOTS_THREE, t!("collections.more_tip")));
     if sub_clicked {
         acts.push(Act::New(Some(id)));
     }
@@ -400,8 +412,9 @@ fn rename_field(
         pos2(left, rect.top() + 3.0),
         pos2(rect.right() - 2.0, rect.bottom() - 3.0),
     );
+    let words = (t!("collections.name_hint"), t!("collections.name"));
     let response = ui_widgets::within(ui, place, |ui| {
-        field::text_field(ui, &mut renaming.text, ("Name", "Collection name"), place.size())
+        field::text_field(ui, &mut renaming.text, words, place.size())
     });
     if std::mem::take(&mut renaming.is_new) {
         response.request_focus();
@@ -426,127 +439,6 @@ fn select_all(ui: &Ui, response: &Response, chars: usize) {
         egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(chars));
     state.cursor.set_char_range(Some(range));
     state.store(ui.ctx(), response.id);
-}
-
-/// What a drop on `row` does now, and its line under the pointer (module doc, Drops).
-fn drop_on(
-    ui: &Ui,
-    response: &Response,
-    page: &Page<'_>,
-    row: &Row,
-    palette: &Palette,
-    acts: &mut Vec<Act>,
-) {
-    let Some(dragged) = response.dnd_hover_payload::<Dragged>() else {
-        return;
-    };
-    let Some(pointer) = ui.ctx().pointer_hover_pos() else {
-        return;
-    };
-    let collections = page.shelf.collections();
-    let target = row.id;
-    let path = collections.path_name(target);
-    let rect = response.rect;
-    let line = Stroke::new(2.0, palette.accent);
-    let (said, act) = match dragged.as_ref() {
-        Dragged::Clips(clips) => {
-            ui.painter().rect_stroke(rect, tokens::RADIUS_SMALL, line, egui::StrokeKind::Inside);
-            let moving =
-                ui.input(|input| input.modifiers.shift) && page.filter.collection.is_some();
-            let verb = if moving { "Move" } else { "Add" };
-            let said = format!("{verb} {} to {path}", crate::logic::words::clips(clips.len()));
-            (Ok(said), Act::AddClips(target, clips.clone(), moving))
-        }
-        Dragged::Collection(moved) => {
-            let (parent, place, words) = where_to(page, (row, rect), *moved, pointer.y);
-            let edge = match words {
-                Zone::Into => None,
-                Zone::Before => Some(rect.top()),
-                Zone::After => Some(rect.bottom()),
-            };
-            match edge {
-                Some(y) => {
-                    ui.painter().hline(rect.x_range(), y, line);
-                }
-                None => {
-                    ui.painter().rect_stroke(
-                        rect,
-                        tokens::RADIUS_SMALL,
-                        line,
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            }
-            let mut tried = collections.clone();
-            let said = tried.move_to(*moved, parent, place).map(|()| match words {
-                Zone::Into => format!("Move into {path}"),
-                Zone::Before | Zone::After => "Move here".to_owned(),
-            });
-            (said.map_err(|refusal| refusal.to_string()), Act::Move(*moved, parent, place))
-        }
-    };
-    hint(ui, pointer, &said, palette);
-    if response.dnd_release_payload::<Dragged>().is_some() {
-        acts.push(act);
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Zone {
-    Before,
-    Into,
-    After,
-}
-
-/// Where a collection dropped at `y` on `row` goes: its parent, its place among the siblings
-/// without itself, and the zone.
-fn where_to(
-    page: &Page<'_>,
-    (row, rect): (&Row, Rect),
-    moved: CollectionId,
-    y: f32,
-) -> (Option<CollectionId>, usize, Zone) {
-    let collections = page.shelf.collections();
-    let quarter = rect.height() / 4.0;
-    let target = row.id;
-    let zone = if y < rect.top() + quarter {
-        Zone::Before
-    } else if y > rect.bottom() - quarter {
-        Zone::After
-    } else {
-        Zone::Into
-    };
-    if let Zone::Into = zone {
-        return (Some(target), usize::MAX, zone);
-    }
-    let parent = row.parent;
-    let place = collections
-        .children(parent)
-        .filter(|held| held.id() != moved)
-        .position(|held| held.id() == target)
-        .unwrap_or(0);
-    let place = if let Zone::After = zone { place + 1 } else { place };
-    (parent, place, zone)
-}
-
-/// The line under the pointer that says what a drop does, or why not.
-fn hint(ui: &Ui, pointer: Pos2, said: &Result<String, String>, palette: &Palette) {
-    let (words, ink) = match said {
-        Ok(words) => (words.as_str(), palette.text_primary),
-        Err(words) => (words.as_str(), palette.error),
-    };
-    Area::new(Id::unique("collections drop hint"))
-        .order(Order::Tooltip)
-        .fixed_pos(pointer + vec2(16.0, 12.0))
-        .pivot(Align2::LEFT_TOP)
-        .interactable(false)
-        .show(ui.ctx(), |ui| {
-            theme::style::popup_frame(palette).show(ui, |ui| {
-                let galley = text::line(ui, words, TypeRole::Body.font(), ink, 320.0);
-                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                ui.painter().galley(rect.min, galley, ink);
-            });
-        });
 }
 
 /// The keys of the focused row `key` among the visible `keys` (module doc, Keys on a row).

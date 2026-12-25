@@ -53,7 +53,7 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         click(&mut harness, "Test speed", None);
         assert!(matches!(asks(&mut harness).as_slice(), [Ask::Measure]), "{name}");
         // The model has not moved yet: the click alone shows the running state.
-        let button = harness.get_by_label(TESTING);
+        let button = harness.get_by_label(TESTING.get());
         assert!(button.accesskit_node().is_disabled(), "{name}: one test at a time");
         button.click();
         harness.run();
@@ -67,7 +67,7 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         speed.run = Some(Run::Waiting("Waiting: a game is running.".to_owned()));
         harness.run();
         harness.get_by_label("Waiting: a game is running.");
-        assert!(harness.get_by_label(TESTING).accesskit_node().is_disabled());
+        assert!(harness.get_by_label(TESTING.get()).accesskit_node().is_disabled());
         shot(&mut harness, &format!("speed-waiting-{name}"));
 
         let rate = Some(Bitrate::from_mbps(84));
@@ -88,7 +88,7 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         model.speed.done = 1;
         model.speed.local_now = AT;
         harness.run();
-        harness.get_by_label(TESTED);
+        harness.get_by_label(TESTED.get());
         assert!(
             !harness.get_by_label("Test speed").accesskit_node().is_disabled(),
             "{name}: ready again"
@@ -100,7 +100,7 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         let now = harness.ctx.input(|input| input.time);
         harness.input_mut().time = Some(now + 2.5);
         harness.step();
-        assert!(harness.query_by_label(TESTED).is_none(), "{name}: the moment is over");
+        assert!(harness.query_by_label(TESTED.get()).is_none(), "{name}: the moment is over");
 
         let speed = &mut harness.state_mut().1.speed;
         speed.failed = Some("Could not reach the bucket: the connection timed out.".to_owned());
@@ -108,11 +108,11 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         harness.get_by_label(
             "The speed test failed: Could not reach the bucket: the connection timed out.",
         );
-        assert!(harness.query_by_label(TESTED).is_none());
+        assert!(harness.query_by_label(TESTED.get()).is_none());
         shot(&mut harness, &format!("speed-failed-{name}"));
-        click(&mut harness, TRY_AGAIN, Some(Role::Button));
+        click(&mut harness, TRY_AGAIN.get(), Some(Role::Button));
         assert!(matches!(asks(&mut harness).as_slice(), [Ask::Measure]), "{name}");
-        assert!(harness.get_by_label(TESTING).accesskit_node().is_disabled());
+        assert!(harness.get_by_label(TESTING.get()).accesskit_node().is_disabled());
     }
 }
 

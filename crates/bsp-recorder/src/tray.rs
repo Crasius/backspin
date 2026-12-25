@@ -29,6 +29,7 @@
 use std::fmt::Write as _;
 use std::io;
 
+use bsp_i18n::t;
 use bsp_model::control::PipelineStatus;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
 use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
@@ -91,44 +92,31 @@ pub fn icon_for(state: &RecorderState, health: &[HealthIssue]) -> TrayIcon {
     }
 }
 
-/// One plain sentence per issue, for the tooltip and the log; `catalog` names the games.
+/// One plain sentence per issue, for the tooltip; `catalog` names the games.
 pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
     match issue {
-        HealthIssue::StuckCapture { for_span } => format!("No new frame for {for_span}"),
-        HealthIssue::BlackCapture => "The capture is black".to_owned(),
-        HealthIssue::GameElevated => "The game runs as administrator".to_owned(),
-        HealthIssue::ExclusiveFullscreen => "Exclusive fullscreen cannot be captured".to_owned(),
-        HealthIssue::EncoderFailed { detail } => format!("Encoder failed: {detail}"),
-        HealthIssue::AudioDeviceLost { track } => format!("Audio device lost: {track}"),
-        HealthIssue::GameAudioWholeSystem => "The Game track has all of your PC's sound".to_owned(),
-        HealthIssue::DiskLow { free } => format!("Disk almost full ({free} free)"),
-        HealthIssue::GsiPortInUse { port } => format!("Game integration port {port} is in use"),
-        HealthIssue::IntegrationSilent { game } => {
-            format!("{} sends no events; restart it", catalog.name_of(game))
-        }
-        HealthIssue::HotkeyTaken { action } => {
-            format!("The {action} hotkey is used by another program")
-        }
+        HealthIssue::StuckCapture { for_span } => t!("issue.stuck", span = for_span.to_string()),
+        HealthIssue::BlackCapture => t!("issue.black").to_owned(),
+        HealthIssue::GameElevated => t!("issue.elevated").to_owned(),
+        HealthIssue::ExclusiveFullscreen => t!("issue.exclusive").to_owned(),
+        HealthIssue::EncoderFailed { detail } => t!("issue.encoder", detail),
+        HealthIssue::AudioDeviceLost { track } => t!("issue.audio_device", track = track.label()),
+        HealthIssue::GameAudioWholeSystem => t!("issue.whole_system").to_owned(),
+        HealthIssue::DiskLow { free } => t!("issue.disk", free = free.to_string()),
+        HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
+        HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
+        HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),
         HealthIssue::CodecFallback { wanted, used } => {
-            format!("This GPU has no {} encoder; recording {}", wanted.label(), used.label())
+            t!("issue.codec", wanted = wanted.label(), used = used.label())
         }
-        HealthIssue::SharpRegionsOff { codec } => {
-            format!("This GPU sharpens no regions in {}; recording evenly", codec.label())
-        }
-        HealthIssue::FullChromaOff { why } => {
-            let why = match why {
-                FullChromaBlock::Codec(codec) => {
-                    format!("{} has no 4:4:4 this GPU also plays", codec.label())
-                }
-                FullChromaBlock::PlaybackUnknown => {
-                    "open Backspin once to check its playback".to_owned()
-                }
-                FullChromaBlock::Conversion => "this GPU cannot convert to it".to_owned(),
-            };
-            format!("Recording 4:2:0, not 4:4:4: {why}")
-        }
+        HealthIssue::SharpRegionsOff { codec } => t!("issue.regions", codec = codec.label()),
+        HealthIssue::FullChromaOff { why } => match why {
+            FullChromaBlock::Codec(codec) => t!("issue.chroma.codec", codec = codec.label()),
+            FullChromaBlock::PlaybackUnknown => t!("issue.chroma.playback").to_owned(),
+            FullChromaBlock::Conversion => t!("issue.chroma.conversion").to_owned(),
+        },
         HealthIssue::ClipsFolderUnavailable { fallback, .. } => {
-            format!("Clips folder unavailable; clips go to {}", fallback.display())
+            t!("issue.clips_folder", folder = fallback.display().to_string())
         }
     }
 }
@@ -233,7 +221,7 @@ impl TrayView {
             if failure.is_some() { TrayIcon::Error } else { icon_for(&status.state, health) };
         let mut tooltip = String::from("Backspin");
         if let Some(reason) = failure {
-            let _infallible = write!(tooltip, "\nNot recording: {reason}");
+            let _infallible = write!(tooltip, "\n{}", t!("tray.not_recording", reason));
         } else {
             let _infallible = write!(tooltip, "\n{}", state_text(&status.state, &catalog));
             let first = health
@@ -251,14 +239,15 @@ impl TrayView {
         let mut menu = menu(status, failure.is_none(), settings);
         let switch = failure.is_none().then(|| game_switch(status, detected)).flatten();
         if let Some((game, record)) = switch {
-            let (verb, icon) = if record {
-                ("Record", MenuIcon::Record)
+            let name = menu_name(&game.name);
+            let (label, icon) = if record {
+                (t!("tray.record_game", game = name), MenuIcon::Record)
             } else {
-                ("Don't record", MenuIcon::Prohibit)
+                (t!("tray.leave_game", game = name), MenuIcon::Prohibit)
             };
             let item = MenuEntry::Item(MenuItem {
                 command: MenuCommand::GameSwitch,
-                label: format!("{verb} {}", menu_name(&game.name)),
+                label,
                 icon,
                 key: None,
                 switch: None,
@@ -313,27 +302,22 @@ pub fn open_app_balloon(started: &io::Result<()>) -> Option<Balloon> {
     let error = started.as_ref().err()?;
     let app = bsp_model::exe::APP;
     let text = match error.kind() {
-        io::ErrorKind::NotFound => format!(
-            "{app} was not found next to the recorder. Install Backspin again to bring the \
-             app back."
-        ),
-        io::ErrorKind::PermissionDenied => {
-            format!("Windows did not let the recorder start {app}. Start it from its folder.")
-        }
-        _ => format!("{app} did not start: {error}"),
+        io::ErrorKind::NotFound => t!("app.missing", app),
+        io::ErrorKind::PermissionDenied => t!("app.denied", app),
+        _ => t!("app.failed", app, error = error.to_string()),
     };
-    let title = clip_utf16("Backspin did not open", MAX_BALLOON_TITLE_UNITS);
+    let title = clip_utf16(t!("app.title"), MAX_BALLOON_TITLE_UNITS);
     Some(Balloon { title, text: clip_utf16(&text, MAX_BALLOON_TEXT_UNITS) })
 }
 
 fn state_text(state: &RecorderState, catalog: &GameCatalog) -> String {
     match state {
-        RecorderState::WaitingForGame => "Waiting for a game".to_owned(),
-        RecorderState::Idle { game } => format!("{} · Replay buffer off", catalog.name_of(game)),
-        RecorderState::Buffering { game } => {
-            format!("{} · Replay buffer on", catalog.name_of(game))
+        RecorderState::WaitingForGame => t!("state.waiting").to_owned(),
+        RecorderState::Idle { game } => t!("state.buffer_off", game = catalog.name_of(game)),
+        RecorderState::Buffering { game } => t!("state.buffer_on", game = catalog.name_of(game)),
+        RecorderState::Recording { game, .. } => {
+            t!("state.recording", game = catalog.name_of(game))
         }
-        RecorderState::Recording { game, .. } => format!("{} · Recording", catalog.name_of(game)),
     }
 }
 
@@ -343,7 +327,7 @@ fn others_text(status: &PipelineStatus, catalog: &GameCatalog) -> Option<String>
     let recorded = status.state.game();
     let others = status.running.iter().filter(|run| Some(&run.game) != recorded);
     let names: Vec<_> = others.map(|run| catalog.name_of(&run.game)).collect();
-    (!names.is_empty()).then(|| format!("Also running: {}", names.join(", ")))
+    (!names.is_empty()).then(|| t!("tray.also_running", games = names.join(", ")))
 }
 
 /// The context menu: the app first, then the three recording commands with their hotkeys and the
@@ -363,26 +347,26 @@ fn menu(status: &PipelineStatus, running: bool, settings: &Settings) -> Vec<Menu
     };
     let save = MenuItem {
         enabled: game && buffering,
-        ..item(MenuCommand::SaveClip, "Save clip", MenuIcon::Save)
+        ..item(MenuCommand::SaveClip, t!("tray.save"), MenuIcon::Save)
     };
     let replay = MenuItem {
         switch: Some(buffering),
         enabled: game,
-        ..item(MenuCommand::ToggleReplayBuffer, "Replay buffer", MenuIcon::Replay)
+        ..item(MenuCommand::ToggleReplayBuffer, t!("tray.buffer"), MenuIcon::Replay)
     };
     let record = MenuItem {
         switch: Some(recording),
         enabled: game,
-        ..item(MenuCommand::ToggleRecording, "Recording", MenuIcon::Record)
+        ..item(MenuCommand::ToggleRecording, t!("tray.recording"), MenuIcon::Record)
     };
     vec![
-        MenuEntry::Item(item(MenuCommand::OpenApp, "Open Backspin", MenuIcon::Open)),
+        MenuEntry::Item(item(MenuCommand::OpenApp, t!("tray.open"), MenuIcon::Open)),
         MenuEntry::Separator,
         MenuEntry::Item(save),
         MenuEntry::Item(replay),
         MenuEntry::Item(record),
         MenuEntry::Separator,
-        MenuEntry::Item(item(MenuCommand::Quit, "Quit", MenuIcon::Quit)),
+        MenuEntry::Item(item(MenuCommand::Quit, t!("tray.quit"), MenuIcon::Quit)),
     ]
 }
 
@@ -558,6 +542,7 @@ impl Geometry {
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::clip::AudioTrackKind;
     use bsp_model::control::RunningGame;
     use bsp_model::game::{Discovery, GameStore};
     use bsp_model::time::{TimeSpan, WallTime};
@@ -604,7 +589,7 @@ mod tests {
     #[test]
     fn the_tooltip_names_the_game_the_state_and_the_worst_issue() {
         let health = [
-            HealthIssue::AudioDeviceLost { track: "Microphone".to_owned() },
+            HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone },
             HealthIssue::BlackCapture,
         ];
         let view = TrayView::new(

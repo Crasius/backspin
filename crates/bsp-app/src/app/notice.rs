@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
 use bsp_model::game::{GameCatalog, GameIntegration, GameSource};
 use bsp_model::stats::HealthIssue;
 use egui::accesskit::Role;
@@ -43,16 +44,16 @@ pub enum Fix {
 impl Fix {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Settings(Section::Recording) => "Recording settings",
-            Self::Settings(Section::Audio) => "Audio settings",
-            Self::Settings(Section::Hotkeys) => "Hotkey settings",
-            Self::Settings(Section::Games) => "Game settings",
-            Self::Settings(Section::Storage) => "Storage settings",
-            Self::Settings(Section::General) => "General settings",
-            Self::Settings(Section::Activity) => "Activity",
-            Self::OpenFolder(_) => "Open folder",
-            Self::StartRecorder => "Start recorder",
-            Self::RestartRecorder => "Restart recorder",
+            Self::Settings(Section::Recording) => t!("notice.fix.recording"),
+            Self::Settings(Section::Audio) => t!("notice.fix.audio"),
+            Self::Settings(Section::Hotkeys) => t!("notice.fix.hotkeys"),
+            Self::Settings(Section::Games) => t!("notice.fix.games"),
+            Self::Settings(Section::Storage) => t!("notice.fix.storage"),
+            Self::Settings(Section::General) => t!("notice.fix.general"),
+            Self::Settings(Section::Activity) => t!("notice.fix.activity"),
+            Self::OpenFolder(_) => t!("notice.fix.open_folder"),
+            Self::StartRecorder => t!("notice.fix.start"),
+            Self::RestartRecorder => t!("notice.fix.restart"),
         }
     }
 }
@@ -96,29 +97,21 @@ pub fn alerts(facts: &Facts<'_>) -> Vec<Alert> {
     let alert = |sentence: String, fix, tone| Alert { sentence, fix, tone };
     match facts.link {
         LinkState::Connecting | LinkState::Starting => Vec::new(),
-        LinkState::Offline => vec![alert(
-            "The recorder is not running, so nothing is recorded.".to_owned(),
-            Fix::StartRecorder,
-            Tone::Error,
-        )],
+        LinkState::Offline => {
+            vec![alert(t!("notice.offline").to_owned(), Fix::StartRecorder, Tone::Error)]
+        }
         LinkState::Missing => {
             let exe = facts.exe;
             let folder = exe.parent().unwrap_or(exe);
             vec![alert(
-                format!(
-                    "{} is missing from {}, so nothing is recorded. Install Backspin again to bring it back.",
-                    file_name(exe),
-                    folder.display()
-                ),
+                t!("notice.missing", file = file_name(exe), folder = folder.display().to_string()),
                 Fix::OpenFolder(folder.to_path_buf()),
                 Tone::Error,
             )]
         }
-        LinkState::Failed(reason) => vec![alert(
-            format!("The recorder could not be reached: {reason}."),
-            Fix::StartRecorder,
-            Tone::Error,
-        )],
+        LinkState::Failed(reason) => {
+            vec![alert(t!("notice.unreachable", reason), Fix::StartRecorder, Tone::Error)]
+        }
         LinkState::Connected => {
             let Some(status) = facts.status else { return Vec::new() };
             let pushed = push_games(facts.integrations, facts.games);
@@ -126,10 +119,7 @@ pub fn alerts(facts: &Facts<'_>) -> Vec<Alert> {
                 status.health.iter().filter_map(|issue| health_alert(issue, &pushed)).collect();
             if status.version != facts.version {
                 alerts.push(alert(
-                    format!(
-                        "The recorder that runs is version {}, this app is {}. Restart it so both match.",
-                        status.version, facts.version
-                    ),
+                    t!("notice.version", running = &status.version, own = facts.version),
                     Fix::RestartRecorder,
                     Tone::Warning,
                 ));
@@ -169,7 +159,7 @@ fn joined(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => t!("notice.joined", rest = rest.join(", "), last),
     }
 }
 
@@ -181,63 +171,42 @@ fn health_alert(issue: &HealthIssue, pushed: &[String]) -> Option<Alert> {
         | HealthIssue::SharpRegionsOff { .. }
         | HealthIssue::FullChromaOff { .. }
         | HealthIssue::GameAudioWholeSystem => return None,
-        HealthIssue::StuckCapture { for_span } => (
-            format!("No new picture has come from the game for {for_span}. A minimized or covered game window stops it."),
-            Section::Recording,
-            Tone::Warning,
-        ),
-        HealthIssue::BlackCapture => (
-            "The game's picture is black. Switch the game to borderless or windowed mode.".to_owned(),
-            Section::Recording,
-            Tone::Warning,
-        ),
-        HealthIssue::GameElevated => (
-            "The game runs as administrator, so the hotkeys and the capture cannot reach it. Start it without administrator rights.".to_owned(),
-            Section::Games,
-            Tone::Warning,
-        ),
-        HealthIssue::ExclusiveFullscreen => (
-            "The game runs in exclusive fullscreen, which Windows cannot capture. Switch it to borderless fullscreen.".to_owned(),
-            Section::Recording,
-            Tone::Warning,
-        ),
-        HealthIssue::EncoderFailed { .. } => (
-            "The video encoder stopped, so nothing is recorded. Choose another GPU or restart the recorder.".to_owned(),
-            Section::General,
-            Tone::Error,
-        ),
-        HealthIssue::AudioDeviceLost { track } => (
-            format!("The audio device of the {track} track is gone. Choose another one."),
-            Section::Audio,
-            Tone::Warning,
-        ),
-        HealthIssue::DiskLow { free } => (
-            format!("The clips drive has only {free} free, so new clips may not fit."),
-            Section::Storage,
-            Tone::Warning,
-        ),
-        HealthIssue::GsiPortInUse { port } => (
-            format!(
-                "Another program uses port {port}, so {} events do not arrive. Choose another port.",
-                joined(pushed)
-            ),
-            Section::Games,
-            Tone::Warning,
-        ),
+        HealthIssue::StuckCapture { for_span } => {
+            (t!("notice.stuck", span = for_span.to_string()), Section::Recording, Tone::Warning)
+        }
+        HealthIssue::BlackCapture => {
+            (t!("notice.black").to_owned(), Section::Recording, Tone::Warning)
+        }
+        HealthIssue::GameElevated => {
+            (t!("notice.elevated").to_owned(), Section::Games, Tone::Warning)
+        }
+        HealthIssue::ExclusiveFullscreen => {
+            (t!("notice.exclusive").to_owned(), Section::Recording, Tone::Warning)
+        }
+        HealthIssue::EncoderFailed { .. } => {
+            (t!("notice.encoder").to_owned(), Section::General, Tone::Error)
+        }
+        HealthIssue::AudioDeviceLost { track } => {
+            (t!("notice.audio_lost", track = track.label()), Section::Audio, Tone::Warning)
+        }
+        HealthIssue::DiskLow { free } => {
+            (t!("notice.disk_low", free = free.to_string()), Section::Storage, Tone::Warning)
+        }
+        HealthIssue::GsiPortInUse { port } => {
+            (t!("notice.port", port = *port, games = joined(pushed)), Section::Games, Tone::Warning)
+        }
         // The settings row and the activity log say the same words.
         HealthIssue::IntegrationSilent { .. } => {
             (ui_settings::logic::fields::issue_sentence(issue), Section::Games, Tone::Warning)
         }
-        HealthIssue::HotkeyTaken { action } => (
-            format!("Another program holds the hotkey for {action}. Choose another key."),
-            Section::Hotkeys,
-            Tone::Warning,
-        ),
+        HealthIssue::HotkeyTaken { action } => {
+            (t!("notice.hotkey", action = action.label()), Section::Hotkeys, Tone::Warning)
+        }
         HealthIssue::ClipsFolderUnavailable { folder, fallback } => (
-            format!(
-                "The clips folder {} cannot be reached, so new clips go to {}. Connect its drive or choose another folder, then move those clips over yourself.",
-                folder.display(),
-                fallback.display()
+            t!(
+                "notice.folder",
+                folder = folder.display().to_string(),
+                fallback = fallback.display().to_string()
             ),
             Section::Storage,
             Tone::Warning,
@@ -334,7 +303,7 @@ fn row(ui: &mut Ui, alert: &Alert, is_first: bool) -> Option<Choice> {
     if is_first {
         let hide = slot(hide_left, right, CLOSE);
         let hidden = ui_widgets::within(ui, hide, |ui| {
-            Button::icon(icons::X, "Hide until something changes").show(ui).clicked()
+            Button::icon(icons::X, t!("notice.hide")).show(ui).clicked()
         });
         if hidden {
             choice = Some(Choice::Hide);
@@ -361,7 +330,9 @@ pub fn id() -> Id {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use bsp_model::clip::AudioTrackKind;
     use bsp_model::game::{GameId, GameIntegration, GameSource, SourceState, SourceStatus};
+    use bsp_model::settings::HotkeyAction;
     use bsp_model::stats::{HealthIssue, RecorderState};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::ByteSize;
@@ -412,11 +383,11 @@ mod tests {
             (HealthIssue::GameElevated, Section::Games),
             (HealthIssue::ExclusiveFullscreen, Section::Recording),
             (HealthIssue::EncoderFailed { detail: "0x887A0005".to_owned() }, Section::General),
-            (HealthIssue::AudioDeviceLost { track: "Microphone".to_owned() }, Section::Audio),
+            (HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone }, Section::Audio),
             (HealthIssue::DiskLow { free: ByteSize::from_gib(2) }, Section::Storage),
             (HealthIssue::GsiPortInUse { port: 3001 }, Section::Games),
             (HealthIssue::IntegrationSilent { game: GameId::new("cs2") }, Section::Games),
-            (HealthIssue::HotkeyTaken { action: "Save clip".to_owned() }, Section::Hotkeys),
+            (HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }, Section::Hotkeys),
             (
                 HealthIssue::ClipsFolderUnavailable {
                     folder: PathBuf::from(r"E:\Clips"),
@@ -440,7 +411,7 @@ mod tests {
         assert_eq!(fixes(&LinkState::Starting, None), []);
         assert_eq!(fixes(&LinkState::Connected, None), [], "no status yet, nothing to say");
         assert_eq!(fixes(&LinkState::Offline, None), [(Fix::StartRecorder, Tone::Error)]);
-        let failed = LinkState::Failed("denied".to_owned());
+        let failed = LinkState::Failed("denied".into());
         assert_eq!(fixes(&failed, None), [(Fix::StartRecorder, Tone::Error)]);
         let folder = Path::new(EXE).parent().unwrap().to_path_buf();
         assert_eq!(fixes(&LinkState::Missing, None), [(Fix::OpenFolder(folder), Tone::Error)]);

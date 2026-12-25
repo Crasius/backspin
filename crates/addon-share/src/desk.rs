@@ -17,6 +17,7 @@ use bsp_cloud::target::Target;
 use bsp_cloud::target::share::ShareLogin;
 use bsp_cloud::transfer::sweep_leftovers;
 use bsp_cloud::{CloudSettings, KeyStore, TargetId};
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_store::AppPaths;
 
 use crate::place;
@@ -28,7 +29,7 @@ pub(crate) enum Mail {
     /// The user asked for something on the settings page.
     View(Ask),
     /// The test of `place` ended: what it found, or why it failed.
-    Checked { place: Box<SharePlace>, result: Result<Found, String> },
+    Checked { place: Box<SharePlace>, result: Result<Found, Kept> },
 }
 
 /// Where the test of the place stands.
@@ -85,7 +86,7 @@ impl ShareDesk {
                     kept = ShareLogin::forget(&self.keys, &place_id());
                 }
                 if let Err(error) = kept {
-                    let why = format!("Windows' Credential Manager did not take it: {error}.");
+                    let why = kept!("problem.not_stored", error = error.to_string());
                     self.test = Some(Test::Failed(why));
                     return;
                 }
@@ -117,7 +118,7 @@ impl ShareDesk {
     fn save(&mut self, moves: &mut Moves<Mail>) {
         moves.look_again();
         if let Err(error) = settings::save(&self.paths, &self.settings) {
-            let why = format!("The settings were not saved: {error}.");
+            let why = kept!("problem.not_saved", error = error.to_string());
             moves.problem(why.clone());
             self.test = Some(Test::Failed(why));
         }
@@ -127,7 +128,7 @@ impl ShareDesk {
     fn checked(
         &mut self,
         tested: &SharePlace,
-        result: Result<Found, String>,
+        result: Result<Found, Kept>,
         moves: &mut Moves<Mail>,
     ) {
         self.test_run = TestRun::Idle;
@@ -150,7 +151,7 @@ impl ShareDesk {
                 self.save(moves);
             }
             Err(why) => {
-                tracing::info!("The share failed its test: {why}");
+                tracing::info!("The share failed its test: {}", why.source());
                 self.test = Some(Test::Failed(why));
             }
         }
@@ -190,20 +191,20 @@ impl Desk for ShareDesk {
         place.last_check.is_none().then_some(WaitReason::NotTested)
     }
 
-    fn waits_text(&self, reason: WaitReason) -> &'static str {
+    fn waits_text(&self, reason: WaitReason) -> Text {
         match reason {
-            WaitReason::NoTarget => "Set up where clips go to start.",
-            WaitReason::KeysMissing => "The share's password is missing.",
-            WaitReason::NotTested => "The folder has not passed its test yet.",
-            WaitReason::NoRecorder => "Waiting for the recorder to say that no game runs.",
-            WaitReason::Paused => "Moves are paused.",
-            other => other.text(),
+            WaitReason::NoTarget => text!("waits.no_place"),
+            WaitReason::KeysMissing => text!("waits.no_password"),
+            WaitReason::NotTested => text!("waits.not_tested"),
+            WaitReason::NoRecorder => text!("waits.no_recorder"),
+            WaitReason::Paused => text!("waits.paused"),
+            other => other.message(),
         }
     }
 
-    fn target(&self) -> Result<Arc<dyn Target>, String> {
+    fn target(&self) -> Result<Arc<dyn Target>, Kept> {
         let place = self.settings.place.as_ref();
-        let place = place.ok_or_else(|| self.waits_text(WaitReason::NoTarget).to_owned())?;
+        let place = place.ok_or_else(|| self.waits_text(WaitReason::NoTarget))?;
         Ok(Arc::new(place::target(place, &self.keys)?))
     }
 

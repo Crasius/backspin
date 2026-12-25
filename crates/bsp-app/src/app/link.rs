@@ -30,6 +30,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
+use bsp_i18n::Kept;
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcError, Notice};
 use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
@@ -106,7 +107,7 @@ pub enum LinkState {
     /// The recorder's file is not in the app's folder.
     Missing,
     /// It could not be started, or the pipe refused us; the plain reason.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// The recorder's last status, as the window shows it.
@@ -170,7 +171,7 @@ impl Link {
             .spawn(move || connector.run(&controls));
         let (state, connector) = match connector {
             Ok(handle) => (LinkState::Connecting, Some(handle)),
-            Err(error) => (LinkState::Failed(error.to_string()), None),
+            Err(error) => (LinkState::Failed(error.to_string().into()), None),
         };
         Self {
             client: None,

@@ -159,8 +159,8 @@ fn a_binding_two_actions_share_goes_to_the_first_and_the_second_is_reported_take
     assert_eq!(
         taken_issues(&plan.duplicates),
         [
-            HealthIssue::HotkeyTaken { action: "Bookmark".to_owned() },
-            HealthIssue::HotkeyTaken { action: "Start/stop recording".to_owned() },
+            HealthIssue::HotkeyTaken { action: HotkeyAction::Bookmark },
+            HealthIssue::HotkeyTaken { action: HotkeyAction::ToggleRecording },
         ]
     );
     // Whatever the focus: the report does not change with every switch of the window.

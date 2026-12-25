@@ -1,0 +1,47 @@
+{
+  "languages": {
+    "arabic": "Arabic",
+    "bulgarian": "Bulgarian",
+    "czech": "Czech",
+    "danish": "Danish",
+    "german": "German",
+    "greek": "Greek",
+    "english": "English",
+    "spanish": "Spanish",
+    "latin_american_spanish": "Latin American Spanish",
+    "finnish": "Finnish",
+    "french": "French",
+    "hungarian": "Hungarian",
+    "indonesian": "Indonesian",
+    "italian": "Italian",
+    "japanese": "Japanese",
+    "korean": "Korean",
+    "malay": "Malay",
+    "dutch": "Dutch",
+    "norwegian": "Norwegian",
+    "polish": "Polish",
+    "portuguese": "Portuguese",
+    "brazilian_portuguese": "Brazilian Portuguese",
+    "romanian": "Romanian",
+    "russian": "Russian",
+    "swedish": "Swedish",
+    "thai": "Thai",
+    "turkish": "Turkish",
+    "ukrainian": "Ukrainian",
+    "vietnamese": "Vietnamese",
+    "simplified_chinese": "Simplified Chinese",
+    "traditional_chinese": "Traditional Chinese"
+  },
+  "poll": {
+    "silent": "the API does not answer",
+    "unread": "the API's JSON did not read: {error}"
+  },
+  "report": {
+    "not_described": "The finished match was not described"
+  },
+  "stats": {
+    "incomplete": "the stats file is not complete",
+    "unfinished": "the stats file holds a run that was not finished",
+    "malformed": "the stats file did not read: {reason}"
+  }
+}

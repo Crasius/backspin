@@ -39,20 +39,25 @@ pub struct HudLanguage {
     /// The game's language setting as a short code (`en`, `de`): the folder name and the
     /// settings value.
     pub code: &'static str,
-    /// The language's name in the settings ("English").
-    pub name: &'static str,
     /// Every file of `hud/<code>/` by file name.
     pub files: &'static [(&'static str, &'static [u8])],
 }
 
+impl HudLanguage {
+    /// The language's name in the settings ("English"); the code itself for the profile of every
+    /// language (`any`).
+    pub fn name(&self) -> &'static str {
+        crate::language::language_name(self.code).unwrap_or(self.code)
+    }
+}
+
 /// A [`HudLanguage`] of the calling crate's `hud/<code>/` folder: `hud_language!("en",
-/// "English", ["profile.json", "manifest.json", "eliminated.png"])`.
+/// ["profile.json", "manifest.json", "eliminated.png"])`.
 #[macro_export]
 macro_rules! hud_language {
-    ($code:literal, $name:literal, [$($file:literal),+ $(,)?]) => {
+    ($code:literal, [$($file:literal),+ $(,)?]) => {
         $crate::HudLanguage {
             code: $code,
-            name: $name,
             files: &[$((
                 $file,
                 include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/hud/", $code, "/", $file)),
@@ -65,8 +70,8 @@ macro_rules! hud_language {
 mod tests {
     use super::*;
 
-    const EN: HudLanguage = HudLanguage { code: "en", name: "English", files: &[] };
-    const DE: HudLanguage = HudLanguage { code: "de", name: "Deutsch", files: &[] };
+    const EN: HudLanguage = HudLanguage { code: "en", files: &[] };
+    const DE: HudLanguage = HudLanguage { code: "de", files: &[] };
 
     #[test]
     fn the_choice_picks_a_shipped_language_and_falls_back_to_the_first() {

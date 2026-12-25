@@ -29,6 +29,7 @@
 
 use std::fmt;
 
+use bsp_i18n::t;
 use bsp_model::clip::Facet;
 use bsp_model::event::EventDef;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -93,7 +94,7 @@ fn fetch<F: ReportFetch>(
 ) -> Result<MatchReport, ReportError> {
     let query = query
         .get::<F::Query>()
-        .ok_or_else(|| ReportError::Failed("The finished match was not described".to_owned()))?;
+        .ok_or_else(|| ReportError::Failed(t!("report.not_described").to_owned()))?;
     F::fetch(io, query)
 }
 

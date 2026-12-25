@@ -394,7 +394,7 @@ fn a_copy_that_is_refused_leaves_the_picture_under_one_quiet_line() {
     let opened = Arc::clone(&opens);
     stage.harness.state_mut().preview.set_remote(Arc::new(move |_| {
         opened.fetch_add(1, Ordering::SeqCst);
-        Err(REFUSED.to_owned())
+        Err(REFUSED.into())
     }));
     stage.move_to(card.center());
     stage.until("the copy's sentence", |app| app.preview.said() == Some(REFUSED));

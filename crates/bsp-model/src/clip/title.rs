@@ -22,7 +22,8 @@
 //!     kind, so five kills of two rounds, "multi-kill, 3" and "multi-kill, 2", stay "5 kills".
 //!   - **A kind whose markers carry a value** and that is no streak reads by its value's words:
 //!     "Clutch 1v3".
-//! - **The number.** A count above one reads "3 kills" (the kind's `many`, in lower case). One
+//! - **The number.** A count above one reads "3 kills" (the kind's `many`, in lower case where the
+//!   language in use writes nouns so). One
 //!   event reads by its kind's title word alone ("Assist", "Headshot"), except one event of a
 //!   kind a streak counts, which keeps its count: "1 kill". Kills are counted; a single assist
 //!   is named. Every kind counts alike: two rounds won in one clip read "2 round wins".
@@ -31,6 +32,8 @@
 //!   death) and a kind without an entry name nothing.
 //! - **The bookmark** names a clip only when the clip holds nothing else: bookmarks alone read
 //!   "Bookmark", a kill and a bookmark "1 kill".
+
+use bsp_i18n::inside;
 
 use super::ClipKind;
 use super::kinds::{self, MarkerKind};
@@ -71,7 +74,8 @@ fn event_parts(markers: &[ClipMarker], kinds: &[MarkerKind], one_streak: bool) -
     parts.truncate(TITLE_PARTS);
     let only_bookmarks = markers.iter().all(|marker| marker.kind == BOOKMARK.id);
     if parts.is_empty() && !markers.is_empty() && only_bookmarks {
-        let word = kinds::find(kinds, BOOKMARK.id).map_or(BOOKMARK.words.title, |kind| &kind.title);
+        let word =
+            kinds::find(kinds, BOOKMARK.id).map_or(BOOKMARK.words.title.get(), MarkerKind::title);
         parts.push(word.to_owned());
     }
     parts
@@ -110,12 +114,12 @@ fn parts_of(tally: &Tally<'_>, root: &MarkerKind, one_streak: bool) -> Vec<Strin
     let streak_name = tally
         .streaks_of(root)
         .filter(|streak| names_count(tally.largest(streak)))
-        .find_map(|streak| streak.value.as_ref().and_then(|words| words.name(count)));
+        .find_map(|streak| streak.value_name(count));
     if let Some(name) = streak_name {
-        return vec![name.to_lowercase()];
+        return vec![inside(name)];
     }
-    if let Some(words) = &root.value {
-        return vec![words.label(tally.largest(root)).to_lowercase()];
+    if root.value.is_some() {
+        return vec![inside(&root.label(tally.largest(root)))];
     }
     let family = || {
         let kinds = tally.kinds();
@@ -134,7 +138,7 @@ fn parts_of(tally: &Tally<'_>, root: &MarkerKind, one_streak: bool) -> Vec<Strin
         .unwrap_or(root);
     let is_counted = tally.streaks_of(root).next().is_some();
     let first = match count {
-        1 if !std::ptr::eq(shared, root) || !is_counted => shared.title.clone(),
+        1 if !std::ptr::eq(shared, root) || !is_counted => shared.title().to_owned(),
         _ => counted(count, shared),
     };
     let some = family()
@@ -149,9 +153,9 @@ fn parts_of(tally: &Tally<'_>, root: &MarkerKind, one_streak: bool) -> Vec<Strin
 /// "1 kill", "3 kills".
 fn counted(count: u32, kind: &MarkerKind) -> String {
     if count == 1 {
-        format!("1 {}", kind.title)
+        format!("1 {}", kind.title())
     } else {
-        format!("{count} {}", kind.many.to_lowercase())
+        format!("{count} {}", inside(kind.many()))
     }
 }
 

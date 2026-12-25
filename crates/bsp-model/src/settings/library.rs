@@ -2,6 +2,7 @@
 //! plays on hover, the sort order and the tiles' size. The app reads them; the recorder never
 //! does.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// What a library tile plays while the pointer rests on it.
@@ -20,11 +21,11 @@ pub enum HoverPreview {
 impl HoverPreview {
     pub const ALL: [Self; 3] = [Self::Off, Self::Moments, Self::WholeClip];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Moments => "Moments",
-            Self::WholeClip => "Whole clip",
+            Self::Off => t!("library.preview.off"),
+            Self::Moments => t!("library.preview.moments"),
+            Self::WholeClip => t!("library.preview.whole"),
         }
     }
 }
@@ -41,10 +42,10 @@ pub enum LibrarySort {
 impl LibrarySort {
     pub const ALL: [Self; 2] = [Self::NewestFirst, Self::OldestFirst];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::NewestFirst => "Newest first",
-            Self::OldestFirst => "Oldest first",
+            Self::NewestFirst => t!("library.sort.newest"),
+            Self::OldestFirst => t!("library.sort.oldest"),
         }
     }
 }
@@ -66,13 +67,13 @@ impl TileSize {
     pub const ALL: [Self; 5] =
         [Self::Smallest, Self::Small, Self::Medium, Self::Large, Self::Largest];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Smallest => "Smallest",
-            Self::Small => "Small",
-            Self::Medium => "Medium",
-            Self::Large => "Large",
-            Self::Largest => "Largest",
+            Self::Smallest => t!("library.tiles.smallest"),
+            Self::Small => t!("library.tiles.small"),
+            Self::Medium => t!("library.tiles.medium"),
+            Self::Large => t!("library.tiles.large"),
+            Self::Largest => t!("library.tiles.largest"),
         }
     }
 

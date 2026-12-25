@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use bsp_addon::message::status::{Activity, Status};
+use bsp_i18n::{Kept, kept, language, t};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 
@@ -42,7 +43,7 @@ pub fn wait(words: impl Into<String>) -> Wait {
 
 /// The wait for the library's first read.
 pub fn reading() -> Wait {
-    wait("Reading your clips\u{2026}")
+    wait(t!("moves.reading"))
 }
 
 /// Why no step may start now, `None` when one may.
@@ -59,13 +60,10 @@ fn recorder(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
     match app.link.state() {
         RecorderLink::Connected => {}
         RecorderLink::Connecting | RecorderLink::Starting => {
-            return Some(wait("Waiting for the recorder\u{2026}"));
+            return Some(wait(t!("moves.wait_recorder")));
         }
         RecorderLink::Offline | RecorderLink::Missing | RecorderLink::Failed(_) => {
-            return Some(Wait {
-                fix: Some(Fix::StartRecorder),
-                ..wait("Waits for the recorder, which tells Backspin when a game runs.")
-            });
+            return Some(Wait { fix: Some(Fix::StartRecorder), ..wait(t!("moves.no_recorder")) });
         }
     }
     let now = ctx.input(|input| input.time);
@@ -74,11 +72,11 @@ fn recorder(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
     app.moves.seen = seen;
     match gate {
         Gate::Go => None,
-        Gate::Hold if recorder == Recorder::Game => Some(wait("Waits while a game runs.")),
-        Gate::Hold => Some(wait("Waiting for the recorder\u{2026}")),
+        Gate::Hold if recorder == Recorder::Game => Some(wait(t!("moves.wait_game"))),
+        Gate::Hold => Some(wait(t!("moves.wait_recorder"))),
         Gate::HoldFor(secs) => {
             ctx.request_repaint_after(Duration::from_secs_f64(secs));
-            Some(wait("Goes on in a few seconds."))
+            Some(wait(t!("moves.soon")))
         }
     }
 }
@@ -101,10 +99,10 @@ fn place(addons: &Addons, id: &AddonId) -> Option<Wait> {
     let name = name_of(addons, id);
     let (words, again) = match addons.link(id.as_str()).map(|link| link.state()) {
         Some(LinkState::Ready) => return None,
-        Some(LinkState::Connecting) => return Some(wait(format!("{name} is starting\u{2026}"))),
-        Some(LinkState::Refused(_)) => (format!("{name} did not start."), true),
-        Some(LinkState::Gone(_)) => (format!("{name} stopped."), true),
-        None => (format!("{name} is switched off. Switch it on to go on."), false),
+        Some(LinkState::Connecting) => return Some(wait(t!("moves.place_starting", name = name))),
+        Some(LinkState::Refused(_)) => (t!("moves.place_no_start", name = name), true),
+        Some(LinkState::Gone(_)) => (t!("moves.place_stopped", name = name), true),
+        None => (t!("moves.place_off", name = name), false),
     };
     let fix = again.then(|| Fix::StartAgain(id.clone()));
     Some(Wait { words, fix, is_place: true, is_trouble: true })
@@ -116,16 +114,16 @@ fn trouble(name: &str, status: &Status) -> Option<String> {
         return None;
     }
     let why = status.last_problem.as_ref().map(|problem| problem.message.trim());
-    let why = why.filter(|why| !why.is_empty()).unwrap_or("It stopped working.");
-    Some(format!("{name} takes no clips now: {why}"))
+    let why = why.filter(|why| !why.is_empty()).unwrap_or(t!("places.broken"));
+    Some(t!("moves.takes_none", name = name, why = why))
 }
 
 /// Why a clip of `clip` bytes does not fit in the place `name`, when the place says its space.
-pub fn too_full(name: &str, status: Option<&Status>, clip: ByteSize) -> Option<String> {
+pub fn too_full(name: &str, status: Option<&Status>, clip: ByteSize) -> Option<Kept> {
     let free = free_in(status?)?;
     (free < clip.as_bytes()).then(|| {
         let (free, needs) = (size(free), size(clip.as_bytes()));
-        format!("{name} has {free} free, and the next clip needs {needs}. Make room there first.")
+        kept!("moves.too_full", name = name, free = free, needs = needs)
     })
 }
 
@@ -137,7 +135,8 @@ pub fn free_in(status: &Status) -> Option<u64> {
 /// The place `id` by its add-on's name.
 pub fn name_of(addons: &Addons, id: &AddonId) -> String {
     let found = addons.listed().iter().find(|found| found.id() == Some(id.as_str()));
-    let named = found.and_then(|found| Some(found.manifest.as_ref().ok()?.name.clone()));
+    let named = found
+        .and_then(|found| Some(found.manifest.as_ref().ok()?.name_in(language().tag).to_owned()));
     named.unwrap_or_else(|| id.as_str().to_owned())
 }
 

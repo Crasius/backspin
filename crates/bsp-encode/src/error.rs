@@ -6,7 +6,11 @@
 //! unsupported size) have their own variants, and so have the two refusals the engine answers
 //! without knowing a vendor's status: a level the open cannot keep ([`EncodeError::LevelRefused`])
 //! and a live change the session cannot take ([`EncodeError::RateChangeNeedsReopen`]).
+//!
+//! The user's cases read in the language in use, the others in English, because a runtime's own
+//! message has no other. The log writes an error's `Debug`, which is the same in every language.
 
+use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::EncoderBackend;
 pub use bsp_sdk::BackendStatus;
@@ -17,39 +21,44 @@ use crate::packet::InputId;
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
     /// The backend's runtime library could not be loaded (for NVENC: no NVIDIA driver).
-    #[error("the {} runtime is missing: {detail}", .backend.label())]
+    #[error("{}", t!("runtime.missing", backend = .backend.label(), detail))]
     RuntimeMissing { backend: EncoderBackend, detail: String },
-    #[error("the {} runtime has no entry point {name}", .backend.label())]
+    #[error("{}", t!("runtime.no_entry", backend = .backend.label(), name = *name))]
     EntryPointMissing { backend: EncoderBackend, name: &'static str },
-    #[error("the {} runtime is too old ({detail}); update the driver", .backend.label())]
+    #[error("{}", t!("runtime.too_old", backend = .backend.label(), detail))]
     DriverTooOld { backend: EncoderBackend, detail: String },
-    #[error("this GPU has no {} encoder ({status})", .backend.label())]
+    #[error("{}", t!("encoder.none", backend = .backend.label(), status = status.to_string()))]
     NoEncoder { backend: EncoderBackend, status: BackendStatus },
     /// The GPU's vendor has no native encoder SDK Backspin records through (NVIDIA, AMD and
     /// Intel only, no fallback).
-    #[error("Backspin has no encoder for GPUs of vendor {vendor:#06x}")]
+    #[error("{}", t!("encoder.vendor", vendor = format!("{vendor:#06x}")))]
     NoBackend { vendor: u32 },
     /// The driver refused a new session. An NVIDIA driver whose sessions are all taken reports it
     /// as out of memory [untested: what `FFmpeg` and OBS issue reports describe].
     #[error(
-        "{} has no free session ({status}); another recorder or stream may hold them",
-        .backend.label()
+        "{}",
+        t!("encoder.no_session", backend = .backend.label(), status = status.to_string())
     )]
     NoSessionAvailable { backend: EncoderBackend, status: BackendStatus },
-    #[error("this GPU's encoder cannot encode {}", .0.label())]
+    #[error("{}", t!("encoder.codec", codec = .0.label()))]
     CodecUnsupported(VideoCodec),
     /// The GPU's encoder has no 10-bit encode for the codec, or the codec is H.264, which Backspin
     /// records in 8-bit only (our own rule).
-    #[error("Backspin cannot record 10-bit {} on this GPU, which HDR needs", .0.label())]
+    #[error("{}", t!("encoder.ten_bit", codec = .0.label()))]
     TenBitUnsupported(VideoCodec),
     /// The GPU's encoder has no 4:4:4 encode for the codec, or the codec is not one Backspin
     /// records in 4:4:4 (HEVC only).
-    #[error("Backspin cannot record 4:4:4 {} on this GPU", .0.label())]
+    #[error("{}", t!("encoder.chroma", codec = .0.label()))]
     FullChromaUnsupported(VideoCodec),
     #[error(
-        "the encoder encodes {} from {min_width}x{min_height} to {max_width}x{max_height}, not \
-         {width}x{height}",
-        codec.label()
+        "{}",
+        t!(
+            "encoder.size",
+            codec = codec.label(),
+            least = format!("{min_width}x{min_height}"),
+            most = format!("{max_width}x{max_height}"),
+            size = format!("{width}x{height}")
+        )
     )]
     SizeUnsupported {
         codec: VideoCodec,

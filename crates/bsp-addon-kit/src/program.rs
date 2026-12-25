@@ -22,6 +22,7 @@ use std::sync::Arc;
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon::{CONTRACT, speaks};
+use bsp_i18n::{language, t};
 use bsp_ipc::{AddonServer, ClientId, FromClient, SingleInstance};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
@@ -73,9 +74,11 @@ pub fn welcome(manifest: &Manifest, contracts: &[u32]) -> FromAddon {
         FromAddon::Welcome { contract: CONTRACT, manifest: Box::new(manifest.clone()) }
     } else {
         FromAddon::Refused {
-            reason: format!(
-                "{} speaks contract {CONTRACT}; the app offered {contracts:?}.",
-                manifest.name
+            reason: t!(
+                "program.other_contract",
+                addon = manifest.name_in(language().tag),
+                contract = CONTRACT,
+                offered = format!("{contracts:?}"),
             ),
         }
     }
@@ -100,6 +103,7 @@ mod tests {
             own_window: false,
             views: Vec::new(),
             capabilities: Vec::new(),
+            translations: std::collections::BTreeMap::new(),
         }
     }
 

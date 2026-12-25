@@ -14,6 +14,7 @@
 //!   "strength":"medium"}]`; regions past the bound are dropped and every value is clamped
 //!   ([`SharpRegions::normalized`]). No region is the default: the picture is encoded as before.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::units::FrameSize;
@@ -40,11 +41,11 @@ pub enum Sharpness {
 impl Sharpness {
     pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::High => "High",
+            Self::Low => t!("region.low"),
+            Self::Medium => t!("region.medium"),
+            Self::High => t!("region.high"),
         }
     }
 }
@@ -181,9 +182,8 @@ impl SharpRegions {
     /// "Off", "1 region", "3 regions": the value in a settings row.
     pub fn summary(&self) -> String {
         match self.len() {
-            0 => "Off".to_owned(),
-            1 => "1 region".to_owned(),
-            n => format!("{n} regions"),
+            0 => t!("region.off").to_owned(),
+            count => t!("region.count", count),
         }
     }
 }

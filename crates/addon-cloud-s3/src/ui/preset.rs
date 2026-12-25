@@ -11,6 +11,7 @@
 
 use bsp_cloud::settings::{Addressing, S3Provider};
 use bsp_cloud::target::s3::endpoint::{EndpointRegion, region_of};
+use bsp_i18n::{Text, t, text};
 
 /// The options of the provider dropdown, in its order.
 pub(super) const PROVIDERS: [S3Provider; 5] = [
@@ -22,16 +23,16 @@ pub(super) const PROVIDERS: [S3Provider; 5] = [
 ];
 
 /// What the missing line says for an endpoint of a provider with a pattern that names no region.
-pub(super) const NO_REGION: &str = "This endpoint names no region.";
+pub(super) const NO_REGION: Text = text!("missing.no_region");
 
 /// The dropdown's words for `provider`.
-pub(super) const fn label(provider: S3Provider) -> &'static str {
+pub(super) fn label(provider: S3Provider) -> &'static str {
     match provider {
         S3Provider::AmazonS3 => "Amazon S3",
         S3Provider::BackblazeB2 => "Backblaze B2",
         S3Provider::CloudflareR2 => "Cloudflare R2",
         S3Provider::MinIo => "MinIO",
-        S3Provider::Other => "Other S3-compatible",
+        S3Provider::Other => t!("place.other_provider"),
     }
 }
 
@@ -45,21 +46,21 @@ pub(super) struct Preset {
     pub(super) addressing: Addressing,
 }
 
-pub(super) const fn preset(provider: S3Provider) -> Preset {
-    const READ: Option<&str> = Some("The region is read from it.");
+pub(super) fn preset(provider: S3Provider) -> Preset {
+    let read = Some(t!("place.region_read"));
     match provider {
         S3Provider::AmazonS3 => Preset {
             endpoint_hint: "s3.us-east-1.amazonaws.com",
-            endpoint_note: READ,
+            endpoint_note: read,
             addressing: Addressing::VirtualHost,
         },
         S3Provider::BackblazeB2 => Preset {
             endpoint_hint: "s3.eu-central-003.backblazeb2.com",
-            endpoint_note: READ,
+            endpoint_note: read,
             addressing: Addressing::Path,
         },
         S3Provider::CloudflareR2 => Preset {
-            endpoint_hint: "<account id>.r2.cloudflarestorage.com",
+            endpoint_hint: t!("place.r2_endpoint"),
             endpoint_note: None,
             addressing: Addressing::Path,
         },
@@ -97,7 +98,7 @@ impl Place {
 
     /// The region a save writes: the endpoint's, or the typed one for a provider without a
     /// pattern; [`NO_REGION`] for an endpoint off its provider's pattern.
-    pub(super) fn region(&self) -> Result<String, &'static str> {
+    pub(super) fn region(&self) -> Result<String, Text> {
         match region_of(self.provider(), &self.endpoint) {
             EndpointRegion::Named(region) => Ok(region),
             EndpointRegion::Typed => Ok(self.region.trim().to_owned()),

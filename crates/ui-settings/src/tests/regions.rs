@@ -42,13 +42,13 @@ fn cs2() -> GameId {
 }
 
 fn open_board(harness: &mut Harness<'_, State>) -> Rect {
-    press(harness, Role::Button, EDIT);
+    press(harness, Role::Button, EDIT.get());
     harness.run_settled();
-    rect_of(harness, Role::Image, PICTURE)
+    rect_of(harness, Role::Image, PICTURE.get())
 }
 
 fn is_board_open(harness: &Harness<'_, State>) -> bool {
-    harness.query_by_role_and_label(Role::Image, PICTURE).is_some()
+    harness.query_by_role_and_label(Role::Image, PICTURE.get()).is_some()
 }
 
 /// The place on the picture at `x` and `y` hundredths of its sides.
@@ -113,7 +113,9 @@ fn the_pointer_marks_picks_moves_sizes_and_removes_regions() {
     let picture = open_board(&mut harness);
     assert!(harness.ctx.content_rect().contains_rect(picture), "the picture fits: {picture:?}");
     assert!(shows(&harness, EMPTY));
-    assert!(harness.get_by_role_and_label(Role::Button, CLEAR).accesskit_node().is_disabled());
+    assert!(
+        harness.get_by_role_and_label(Role::Button, CLEAR.get()).accesskit_node().is_disabled()
+    );
     shot(&mut harness, "regions-board-empty");
 
     // A drag on the picture marks a region, from either end.
@@ -142,7 +144,10 @@ fn the_pointer_marks_picks_moves_sizes_and_removes_regions() {
 
     // A click beside the regions picks none; a second region, and a click picks the first again.
     click(&mut harness, at(picture, 90.0, 90.0));
-    assert!(harness.query_by_role_and_label(Role::Button, REMOVE).is_none(), "none is picked");
+    assert!(
+        harness.query_by_role_and_label(Role::Button, REMOVE.get()).is_none(),
+        "none is picked"
+    );
     drag(&mut harness, at(picture, 70.0, 60.0), at(picture, 95.0, 95.0));
     let second_region = region(7_000, 6_000, 2_500, 3_500, Medium);
     let first = region(3_000, 1_000, 3_000, 4_000, High);
@@ -153,25 +158,25 @@ fn the_pointer_marks_picks_moves_sizes_and_removes_regions() {
     shot(&mut harness, "regions-board-two");
 
     // Remove takes the picked one, Clear the rest.
-    press(&mut harness, Role::Button, REMOVE);
+    press(&mut harness, Role::Button, REMOVE.get());
     assert_eq!(file(&mut harness, &scratch), [second_region]);
     assert_eq!(shown(&harness), ["Region 1, Medium"]);
-    press(&mut harness, Role::Button, CLEAR);
+    press(&mut harness, Role::Button, CLEAR.get());
     assert_eq!(file(&mut harness, &scratch), []);
     assert!(shows(&harness, EMPTY));
     // Clear can be taken back until the user marks again.
-    press(&mut harness, Role::Button, UNDO);
+    press(&mut harness, Role::Button, UNDO.get());
     assert_eq!(file(&mut harness, &scratch), [second_region]);
-    press(&mut harness, Role::Button, CLEAR);
+    press(&mut harness, Role::Button, CLEAR.get());
     assert_eq!(file(&mut harness, &scratch), []);
 
     // Centre marks the middle once: a second press picks the region it made.
-    press(&mut harness, Role::Button, CENTRE);
-    press(&mut harness, Role::Button, CENTRE);
+    press(&mut harness, Role::Button, CENTRE.get());
+    press(&mut harness, Role::Button, CENTRE.get());
     assert_eq!(file(&mut harness, &scratch), [SharpRegion::CENTRE]);
-    assert!(harness.query_by_role_and_label(Role::Button, UNDO).is_none(), "Clear is back");
+    assert!(harness.query_by_role_and_label(Role::Button, UNDO.get()).is_none(), "Clear is back");
 
-    press(&mut harness, Role::Button, DONE);
+    press(&mut harness, Role::Button, DONE.get());
     harness.run_settled();
     assert!(!is_board_open(&harness));
     assert!(shows(&harness, "1 region"), "the row counts them");
@@ -184,14 +189,17 @@ fn the_keys_alone_make_move_size_and_remove_a_region() {
     let scratch = Scratch::new("regions-keys");
     let mut harness = display_harness(&scratch, Settings::default(), AREA);
     harness.run_settled();
-    harness.get_by_role_and_label(Role::Button, EDIT).focus();
+    harness.get_by_role_and_label(Role::Button, EDIT.get()).focus();
     harness.key_press(Key::Enter);
     harness.run_settled();
     assert!(is_board_open(&harness));
-    assert!(harness.get_by_role_and_label(Role::Button, DONE).is_focused(), "Enter would close");
+    assert!(
+        harness.get_by_role_and_label(Role::Button, DONE.get()).is_focused(),
+        "Enter would close"
+    );
 
     // Centre hands the focus to the region it marks.
-    harness.get_by_role_and_label(Role::Button, CENTRE).focus();
+    harness.get_by_role_and_label(Role::Button, CENTRE.get()).focus();
     harness.key_press(Key::Enter);
     harness.run_settled();
     assert!(harness.get_by_role_and_label(Role::Button, "Region 1, Medium").is_focused());
@@ -287,7 +295,7 @@ fn a_game_has_its_own_regions_on_the_still_of_its_newest_clip_and_at_most_four()
 
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     assert!(shows(&harness, "1 region"), "the game follows the regions of all games");
-    assert!(!shows(&harness, note::OWN), "a row that follows says nothing");
+    assert!(!shows(&harness, note::OWN.get()), "a row that follows says nothing");
     let picture = open_board(&mut harness);
     writes_end(&harness);
     harness.run_settled();
@@ -316,7 +324,7 @@ fn a_game_has_its_own_regions_on_the_still_of_its_newest_clip_and_at_most_four()
     drag(&mut harness, at(picture, 80.0, 80.0), at(picture, 95.0, 95.0));
     click(&mut harness, at(picture, 50.0, 5.0));
     assert!(shows(&harness, FULL));
-    let centre = harness.get_by_role_and_label(Role::Button, CENTRE);
+    let centre = harness.get_by_role_and_label(Role::Button, CENTRE.get());
     assert!(!centre.accesskit_node().is_disabled(), "the centre is marked: Centre picks it");
     drag(&mut harness, at(picture, 5.0, 5.0), at(picture, 20.0, 20.0));
     settle(&mut harness);
@@ -324,10 +332,10 @@ fn a_game_has_its_own_regions_on_the_still_of_its_newest_clip_and_at_most_four()
     assert_eq!(shown(&harness).len(), 4);
     shot(&mut harness, "regions-board-full");
 
-    press(&mut harness, Role::Button, DONE);
+    press(&mut harness, Role::Button, DONE.get());
     harness.run_settled();
     assert!(shows(&harness, "4 regions"));
-    assert_eq!(second(&harness, ROW).as_deref(), Some(note::OWN));
+    assert_eq!(second(&harness, ROW).as_deref(), Some(note::OWN.get()));
     shot(&mut harness, "regions-row-game");
 
     // Reset: the game follows the regions of all games again.
@@ -382,7 +390,7 @@ fn a_still_of_another_shape_is_letterboxed_and_the_regions_lie_on_the_picture() 
     // The picture is 720 wide and 720 * 350 / 816 high in the middle of the 405 high box.
     let height = 720.0 * 350.0 / 816.0;
     let frame = Rect::from_center_size(board.center(), vec2(720.0, height));
-    press(&mut harness, Role::Button, CENTRE);
+    press(&mut harness, Role::Button, CENTRE.get());
     harness.run_settled();
     let centre = rect_of(&harness, Role::Button, "Region 1, Medium");
     let expected = Rect::from_center_size(frame.center(), frame.size() * 0.3);

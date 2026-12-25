@@ -16,6 +16,8 @@
 //! The end card's countdown ([`Countdown`]) opens the next clip [`COUNTDOWN`] after the clip
 //! ended, unless something stopped it.
 
+use bsp_i18n::t;
+
 /// How long the chrome stays after the pointer's last move while the clip plays (s1 on the
 /// canvas: 2.5 s).
 pub const REST: f64 = 2.5;
@@ -125,14 +127,20 @@ impl Countdown {
     /// The words on the next clip's frame: "Next in 4", the whole seconds left rounded up and
     /// never below one.
     pub fn words(self, now: f64) -> &'static str {
-        const WORDS: [&str; 5] = ["Next in 1", "Next in 2", "Next in 3", "Next in 4", "Next in 5"];
+        let words = [
+            t!("full.next_in.one"),
+            t!("full.next_in.two"),
+            t!("full.next_in.three"),
+            t!("full.next_in.four"),
+            t!("full.next_in.five"),
+        ];
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "clamped to the countdown's five seconds"
         )]
         let whole = self.left(now).ceil().clamp(1.0, COUNTDOWN) as usize;
-        WORDS[whole - 1]
+        words[whole - 1]
     }
 }
 

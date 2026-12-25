@@ -11,17 +11,18 @@
 //! The page names an action as the Keys page's row does ([`name`]), so the row, a refusal and a
 //! conflict all say the same words.
 
+use bsp_i18n::t;
 use bsp_model::settings::{Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers};
 
 /// The action as the page names it: its row's label on the Keys page and the name in its
 /// messages.
-pub const fn name(action: HotkeyAction) -> &'static str {
+pub fn name(action: HotkeyAction) -> &'static str {
     match action {
-        HotkeyAction::SaveClip => "Save clip",
-        HotkeyAction::SaveShortClip => "Save short clip",
-        HotkeyAction::Bookmark => "Bookmark",
-        HotkeyAction::ToggleRecording => "Start or stop recording",
-        HotkeyAction::ToggleReplayBuffer => "Replay buffer on or off",
+        HotkeyAction::SaveClip => t!("action.save_clip"),
+        HotkeyAction::SaveShortClip => t!("action.save_short_clip"),
+        HotkeyAction::Bookmark => t!("action.bookmark"),
+        HotkeyAction::ToggleRecording => t!("action.toggle_recording"),
+        HotkeyAction::ToggleReplayBuffer => t!("action.toggle_replay_buffer"),
     }
 }
 
@@ -86,26 +87,6 @@ pub fn conflicts(bindings: &HotkeySettings) -> Vec<(HotkeyAction, HotkeyAction)>
         }
     }
     found
-}
-
-/// The action a recorder report names: its label ("Save clip") or its settings key
-/// (`save_clip`), compared without case. `None` for anything else.
-pub fn named(text: &str) -> Option<HotkeyAction> {
-    let text = text.trim();
-    HotkeyAction::ALL
-        .into_iter()
-        .find(|action| action.label().eq_ignore_ascii_case(text) || key_of(*action) == text)
-}
-
-/// The action's key in `settings.json`.
-const fn key_of(action: HotkeyAction) -> &'static str {
-    match action {
-        HotkeyAction::SaveClip => "save_clip",
-        HotkeyAction::SaveShortClip => "save_short_clip",
-        HotkeyAction::ToggleReplayBuffer => "toggle_replay_buffer",
-        HotkeyAction::ToggleRecording => "toggle_recording",
-        HotkeyAction::Bookmark => "bookmark",
-    }
 }
 
 /// A key that types text: letters, digits, space, Enter, Tab and the punctuation keys, without a
@@ -178,13 +159,5 @@ mod tests {
         bindings.bindings.insert(HotkeyAction::SaveClip, None);
         bindings.bindings.insert(HotkeyAction::SaveShortClip, None);
         assert!(conflicts(&bindings).is_empty(), "unbound actions never conflict");
-    }
-
-    #[test]
-    fn reports_name_an_action_by_label_or_key() {
-        assert_eq!(named("Save short clip"), Some(HotkeyAction::SaveShortClip));
-        assert_eq!(named(" toggle_recording "), Some(HotkeyAction::ToggleRecording));
-        assert_eq!(named("bookmark"), Some(HotkeyAction::Bookmark));
-        assert_eq!(named("Push to talk"), None);
     }
 }

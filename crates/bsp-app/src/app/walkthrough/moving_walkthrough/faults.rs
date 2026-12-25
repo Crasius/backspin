@@ -156,12 +156,12 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
     let writes = Arc::clone(&stage.harness.state().sources.writes);
     let (free, held) = (yard.entry(1), yard.entry(2));
     let refused = writes.rename(&held, "Another name", None).unwrap_err();
-    assert_eq!(refused.to_string(), MOVING);
+    assert_eq!(refused.to_string(), MOVING.get());
     writes.rename(&free, "Another name", None).unwrap();
     // The library's own way: its delete says why the clip stays.
     stage.harness.state_mut().library.delete_here(held.id);
     stage.open(Page::Library);
-    until_says(&mut stage, MOVING);
+    until_says(&mut stage, MOVING.get());
     assert!(held.video_path.exists() && held.sidecar_path.exists());
 }
 

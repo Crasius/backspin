@@ -25,6 +25,7 @@
 
 pub(super) mod answer;
 
+use bsp_i18n::{inside, t};
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
@@ -49,8 +50,6 @@ const BAR: f32 = 3.0;
 /// Between a pill's icon and its words, and between two pills.
 const ICON_GAP: f32 = tokens::SPACE_XS;
 const PILLS_GAP: f32 = tokens::SPACE_XS;
-/// The "Try again" plate's words.
-pub const TRY_AGAIN: &str = "Try again";
 
 /// One answer to an add-on's confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,18 +156,17 @@ pub(super) fn mark(
     let blocked = match copies {
         _ if is_here => None,
         Some(copies) => copies.unreachable(entry),
-        None => Some(format!(
-            "{}. No add-on runs here.",
-            model
-                .place(entry)
-                .map_or_else(|| "Not on this PC".to_owned(), |place| place.sentence())
-        )),
+        None => {
+            let place = model.place(entry).map(|place| place.sentence());
+            let place = place.unwrap_or_else(|| t!("card.not_here").to_owned());
+            Some(t!("card.no_addon_here", place))
+        }
     };
     let place = model.place(entry).as_ref().and_then(place::mark);
     let progress = live.as_ref().and_then(Live::fraction);
     let moment_left = live.as_ref().and_then(|live| live.moment_left(now));
     if let Some(why) = blocked {
-        let words = "Needs its add-on".to_owned();
+        let words = t!("card.needs_addon").to_owned();
         let look = Look::Pill { icon: icons::WARNING, words, is_warning: true, retry: false };
         let blocked = Some(why);
         let has_place = place.is_some();
@@ -305,14 +303,14 @@ fn pill(
 fn try_again(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2)) -> bool {
     let lead = icons::SIZE_SMALL + ICON_GAP;
     let font = TypeRole::Small.font();
-    let galley = ui_theme::text::line(ui, TRY_AGAIN, font, white(), f32::INFINITY);
+    let galley = ui_theme::text::line(ui, t!("card.try_again"), font, white(), f32::INFINITY);
     let size = vec2(galley.size().x + 2.0 * PILL_PAD + lead, PILL_HEIGHT);
     let rect = Rect::from_min_size(at, size);
     if !frame.contains_rect(rect) {
         return false;
     }
     let response = ui.interact(rect, id.with("try again"), Sense::CLICK);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, TRY_AGAIN));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("card.try_again")));
     let alpha = if response.hovered() { PILL_HOVER_ALPHA } else { PILL_ALPHA };
     let painter = ui.painter_at(frame);
     painter.rect_filled(
@@ -324,7 +322,7 @@ fn try_again(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2)) -> bool {
     icons::paint(&painter, icons::ARROW_CLOCKWISE, center, icons::SIZE_SMALL, white());
     let text_at = pos2(rect.left() + PILL_PAD + lead, rect.center().y - galley.size().y / 2.0);
     painter.galley(text_at, galley, white());
-    response.on_hover_text("Upload it again").clicked()
+    response.on_hover_text(t!("card.try_again_tip")).clicked()
 }
 
 /// What a screen reader hears of `mark` after the card's own words.
@@ -334,11 +332,11 @@ pub(super) fn spoken(mark: &Mark) -> String {
         && mark.said.is_none()
     {
         said.push_str(", ");
-        said.push_str(&words.to_lowercase());
+        said.push_str(&inside(words));
     }
     if let Some(sentence) = &mark.said {
         said.push_str(", ");
-        said.push_str(&sentence.to_lowercase());
+        said.push_str(&inside(sentence));
     }
     if let Some(why) = &mark.blocked {
         said.push_str(": ");

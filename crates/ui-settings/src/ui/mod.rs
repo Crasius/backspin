@@ -178,7 +178,7 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     game::picture::take_picked(page, ui.ctx());
     let salt = match table::normalized(query) {
         Some(_) => "ui-settings search".to_owned(),
-        None => format!("ui-settings {}", which.label()),
+        None => format!("ui-settings {which:?}"),
     };
     // The bar of a restart that waits takes the area's foot; the page above it keeps its place
     // and its scroll offset.
@@ -231,7 +231,7 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
 /// own head (its way back, tabs and actions), or the gallery's title with Detection.
 fn head(ui: &mut Ui, page: &mut SettingsPage, (which, query): (Page, &str), now: f64) {
     if table::normalized(query).is_some() {
-        panel::head_title(ui, search::TITLE);
+        panel::head_title(ui, search::TITLE.get());
     } else if which == Page::Games {
         if let Some(game) = page.view.game.clone() {
             game::head(ui, page, &game, now);

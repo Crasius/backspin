@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clip::VideoCodec;
+use crate::clip::{AudioTrackKind, VideoCodec};
 use crate::game::GameId;
+use crate::settings::HotkeyAction;
 use crate::time::TimeSpan;
 use crate::units::ByteSize;
 
@@ -72,7 +73,7 @@ pub enum HealthIssue {
         why: FullChromaBlock,
     },
     AudioDeviceLost {
-        track: String,
+        track: AudioTrackKind,
     },
     /// This Windows has no process loopback, so the game track records the whole PC sound and
     /// the other-apps track stays closed. A note, not a failure: the recording runs.
@@ -96,7 +97,7 @@ pub enum HealthIssue {
     },
     /// A hotkey could not be registered because another program owns it.
     HotkeyTaken {
-        action: String,
+        action: HotkeyAction,
     },
     /// The clips folder could not be written (its drive is gone, or the folder cannot be
     /// created), so the last clip went to the fallback folder in the local data folder

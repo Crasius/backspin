@@ -20,6 +20,7 @@ mod show;
 pub(crate) use row_id::RowId;
 pub(crate) use show::{groups_of, has_rows, matches, normalized, shows};
 
+use bsp_i18n::{Text, text};
 use bsp_model::settings::HotkeyAction;
 
 use crate::page::{Page, Section, SettingsPage, encoder};
@@ -27,15 +28,23 @@ use crate::page::{Page, Section, SettingsPage, encoder};
 /// A label or a hint: fixed, or read from the page.
 #[derive(Clone, Copy)]
 pub(crate) enum Words {
-    Fixed(&'static str),
+    Fixed(Text),
     Of(fn(&SettingsPage) -> String),
 }
 
 impl Words {
     pub(crate) fn text(self, page: &SettingsPage) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Fixed(text) => std::borrow::Cow::Borrowed(text),
+            Self::Fixed(text) => std::borrow::Cow::Borrowed(text.get()),
             Self::Of(read) => std::borrow::Cow::Owned(read(page)),
+        }
+    }
+
+    /// The English of fixed words, by which the search finds them in every language.
+    pub(crate) fn source(self) -> &'static str {
+        match self {
+            Self::Fixed(text) => text.source(),
+            Self::Of(_) => "",
         }
     }
 }
@@ -46,7 +55,7 @@ pub(crate) struct RowDef {
     pub id: RowId,
     pub label: Words,
     pub hint: Option<Words>,
-    pub also: &'static str,
+    pub also: Option<Text>,
 }
 
 /// One group: a title over a card, in a line of a page, left or right.
@@ -54,7 +63,7 @@ pub(crate) struct GroupDef {
     pub page: Page,
     pub line: usize,
     pub right: bool,
-    pub title: &'static str,
+    pub title: Text,
     pub head: Option<Words>,
     pub rows: &'static [RowDef],
     /// The section an `OpenSettings` from elsewhere opens at this group.
@@ -65,31 +74,48 @@ pub(crate) struct GroupDef {
     pub per_game: bool,
 }
 
-const fn row(id: RowId, label: &'static str, hint: Option<&'static str>) -> RowDef {
+const fn row(id: RowId, label: Text, hint: Option<Text>) -> RowDef {
     let hint = match hint {
         Some(hint) => Some(Words::Fixed(hint)),
         None => None,
     };
-    RowDef { id, label: Words::Fixed(label), hint, also: "" }
+    RowDef { id, label: Words::Fixed(label), hint, also: None }
 }
 
-const fn found(def: RowDef, also: &'static str) -> RowDef {
-    RowDef { also, ..def }
+const fn found(def: RowDef, also: Text) -> RowDef {
+    RowDef { also: Some(also), ..def }
 }
 
-const fn hinted(id: RowId, label: &'static str, hint: fn(&SettingsPage) -> String) -> RowDef {
-    RowDef { id, label: Words::Fixed(label), hint: Some(Words::Of(hint)), also: "" }
+const fn hinted(id: RowId, label: Text, hint: fn(&SettingsPage) -> String) -> RowDef {
+    RowDef { id, label: Words::Fixed(label), hint: Some(Words::Of(hint)), also: None }
+}
+
+/// What a fixed key's cap shows: a key that has a word, or arrows and letters, which every
+/// language shows alike.
+#[derive(Clone, Copy)]
+pub(crate) enum Cap {
+    Word(Text),
+    Keys(&'static str),
+}
+
+impl Cap {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Word(word) => word.get(),
+            Self::Keys(keys) => keys,
+        }
+    }
 }
 
 /// The keys the app fixes (Keys, "In the app" and "Trim"): label and cap.
-pub(crate) const FIXED_KEYS: [(&str, &str); 7] = [
-    ("Play or pause", "Space"),
-    ("Previous or next clip", "Left Right"),
-    ("Previous or next moment", "J L"),
-    ("Previous or next frame", ", ."),
-    ("Set start or end", "I O"),
-    ("Save", "Enter"),
-    ("Favourite", "F"),
+pub(crate) const FIXED_KEYS: [(Text, Cap); 7] = [
+    (text!("key.play"), Cap::Word(text!("key.play_cap"))),
+    (text!("key.clip"), Cap::Keys("Left Right")),
+    (text!("key.moment"), Cap::Keys("J L")),
+    (text!("key.frame"), Cap::Keys(", .")),
+    (text!("key.range"), Cap::Keys("I O")),
+    (text!("key.save"), Cap::Word(text!("key.save_cap"))),
+    (text!("key.favourite"), Cap::Keys("F")),
 ];
 
 const fn fixed(index: usize) -> RowDef {
@@ -97,7 +123,7 @@ const fn fixed(index: usize) -> RowDef {
         id: RowId::FixedKey(index),
         label: Words::Fixed(FIXED_KEYS[index].0),
         hint: None,
-        also: "",
+        also: None,
     }
 }
 
@@ -107,37 +133,33 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Recording,
         line: 0,
         right: false,
-        title: "Video",
+        title: text!("group.video"),
         head: None,
         rows: &[
             found(
-                row(
-                    RowId::Codec,
-                    "Codec",
-                    Some("AV1 makes the smallest files. H.264 plays everywhere."),
-                ),
-                "av1 hevc h.265 h.264 encoder",
+                row(RowId::Codec, text!("row.codec"), Some(text!("row.codec_hint"))),
+                text!("row.codec_also"),
             ),
-            found(row(RowId::FrameRate, "Frame rate", None), "fps"),
-            row(RowId::Resolution, "Resolution", Some("Or scale to 1080p, 1440p or 2160p.")),
             found(
-                row(RowId::QualityBy, "Quality", None),
-                "balanced near lossless preset bitrate constant quality level",
+                row(RowId::FrameRate, text!("row.frame_rate"), None),
+                text!("row.frame_rate_also"),
             ),
+            row(RowId::Resolution, text!("row.resolution"), Some(text!("row.resolution_hint"))),
+            found(row(RowId::QualityBy, text!("row.quality"), None), text!("row.quality_also")),
             RowDef {
                 id: RowId::Bitrate,
                 label: Words::Of(|page| page.rate_words().0.to_owned()),
                 hint: Some(Words::Of(|page| page.rate_words().1.to_owned())),
-                also: "mbps quality level size per hour gb",
+                also: Some(text!("row.bitrate_also")),
             },
-            row(RowId::Hdr, "HDR", Some("Off: HDR games are saved as SDR.")),
+            row(RowId::Hdr, text!("row.hdr"), Some(text!("row.hdr_hint"))),
             found(
                 row(
                     RowId::FullChroma,
-                    "4:4:4 colour",
-                    Some("Sharper coloured text. Plays in Backspin and in few other players."),
+                    text!("row.full_chroma"),
+                    Some(text!("row.full_chroma_hint")),
                 ),
-                "chroma 444 full colour subsampling text sharp",
+                text!("row.full_chroma_also"),
             ),
         ],
         section: Some(Section::Recording),
@@ -147,20 +169,18 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Recording,
         line: 0,
         right: true,
-        title: "Replay buffer",
-        head: Some(Words::Fixed(
-            "Always keeps the last minutes, so you can save after it happened.",
-        )),
+        title: text!("group.replay_buffer"),
+        head: Some(Words::Fixed(text!("group.replay_buffer_head"))),
         rows: &[
-            row(RowId::KeepLast, "Keep the last", Some("15 seconds to 20 minutes.")),
-            hinted(RowId::StartWithGame, "Start with the game", |page| {
+            row(RowId::KeepLast, text!("row.keep_last"), Some(text!("row.keep_last_hint"))),
+            hinted(RowId::StartWithGame, text!("row.start_with_game"), |page| {
                 page.texts.buffer_key.clone()
             }),
-            row(RowId::ClipLength, "Clip length", None),
-            row(RowId::ShortClipLength, "Short clip length", None),
+            row(RowId::ClipLength, text!("row.clip_length"), None),
+            row(RowId::ShortClipLength, text!("row.short_clip_length"), None),
             found(
-                row(RowId::KeepItIn, "Keep it in", Some("SSD leaves the RAM to the game.")),
-                "storage memory ssd nvme drive disk",
+                row(RowId::KeepItIn, text!("row.keep_it_in"), Some(text!("row.keep_it_in_hint"))),
+                text!("row.keep_it_in_also"),
             ),
         ],
         section: None,
@@ -170,22 +190,18 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Recording,
         line: 1,
         right: false,
-        title: "Capture",
+        title: text!("group.capture"),
         head: None,
         rows: &[
-            found(row(RowId::Record, "Record", None), "game window whole monitor screen"),
-            row(RowId::Cursor, "Mouse cursor", None),
+            found(row(RowId::Record, text!("row.record"), None), text!("row.record_also")),
+            row(RowId::Cursor, text!("row.cursor"), None),
             found(
-                hinted(RowId::Gpu, "Graphics card", encoder::backend_words),
-                "gpu encoder nvenc amf onevpl",
+                hinted(RowId::Gpu, text!("row.gpu"), encoder::backend_words),
+                text!("row.gpu_also"),
             ),
             found(
-                row(
-                    RowId::SharpRegions,
-                    "Sharper regions",
-                    Some("More of the bitrate for parts of the picture."),
-                ),
-                "crosshair hud region quality sharp",
+                row(RowId::SharpRegions, text!("row.regions"), Some(text!("row.regions_hint"))),
+                text!("row.regions_also"),
             ),
         ],
         section: None,
@@ -195,28 +211,20 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Recording,
         line: 1,
         right: true,
-        title: "Input",
+        title: text!("group.input"),
         head: None,
         rows: &[
             found(
-                row(
-                    RowId::Input,
-                    "Record input",
-                    Some("Your mouse movement and key presses, beside each clip."),
-                ),
-                "mouse keys keyboard keystrokes overlay",
+                row(RowId::Input, text!("row.input"), Some(text!("row.input_hint"))),
+                text!("row.input_also"),
             ),
             found(
-                row(
-                    RowId::InputKeys,
-                    "Keys to record",
-                    Some("Only while the game is in front, and never while you type."),
-                ),
-                "keyboard capture set",
+                row(RowId::InputKeys, text!("row.input_keys"), Some(text!("row.input_keys_hint"))),
+                text!("row.input_keys_also"),
             ),
             found(
-                hinted(RowId::InputDepth, "Record press depth", |page| page.keyboards.line()),
-                "analog keyboard hall effect wooting razer",
+                hinted(RowId::InputDepth, text!("row.input_depth"), |page| page.keyboards.line()),
+                text!("row.input_depth_also"),
             ),
         ],
         section: None,
@@ -226,21 +234,25 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Recording,
         line: 2,
         right: false,
-        title: "Input overlay",
-        head: Some(Words::Fixed(
-            "The default for all games. A game or a clip with a look of its own keeps it.",
-        )),
+        title: text!("group.overlay"),
+        head: Some(Words::Fixed(text!("group.overlay_head"))),
         rows: &[
-            row(RowId::OverlayOwn, "Own look for this game", None),
+            row(RowId::OverlayOwn, text!("row.overlay_own"), None),
             found(
-                row(RowId::OverlayOn, "Show on clips", Some("T switches it for one clip.")),
-                "mouse keys keyboard trail",
+                row(RowId::OverlayOn, text!("row.overlay_on"), Some(text!("row.overlay_on_hint"))),
+                text!("row.overlay_on_also"),
             ),
-            found(row(RowId::OverlayMouse, "Mouse", None), "look plate ink heat trail"),
-            found(row(RowId::OverlayKeys, "Keys", None), "look fill edge rail caps keyboard"),
             found(
-                row(RowId::OverlayEdit, "Overlay editor", None),
-                "edit overlay arrange move size layout caps position",
+                row(RowId::OverlayMouse, text!("row.overlay_mouse"), None),
+                text!("row.overlay_mouse_also"),
+            ),
+            found(
+                row(RowId::OverlayKeys, text!("page.keys"), None),
+                text!("row.overlay_keys_also"),
+            ),
+            found(
+                row(RowId::OverlayEdit, text!("row.overlay_edit"), None),
+                text!("row.overlay_edit_also"),
             ),
         ],
         section: None,
@@ -250,23 +262,25 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Audio,
         line: 0,
         right: false,
-        title: "Tracks",
-        head: Some(Words::Fixed("Each one is its own track, so you can mute it later.")),
+        title: text!("group.tracks"),
+        head: Some(Words::Fixed(text!("group.tracks_head"))),
         rows: &[
-            row(RowId::GameSound, "Game sound", Some("Always recorded.")),
+            row(RowId::GameSound, text!("row.game_sound"), Some(text!("row.game_sound_hint"))),
             found(
-                row(
-                    RowId::OtherApps,
-                    "Other apps",
-                    Some("Voice chat, music, everything else the PC plays."),
-                ),
-                "discord system",
+                row(RowId::OtherApps, text!("row.other_apps"), Some(text!("row.other_apps_hint"))),
+                text!("row.other_apps_also"),
             ),
-            found(row(RowId::Microphone, "Microphone", None), "mic voice"),
-            found(row(RowId::MicrophoneDevice, "Microphone device", None), "mic headset"),
             found(
-                row(RowId::MicTest, "Test your microphone", Some("Speak to see the level.")),
-                "mic meter",
+                row(RowId::Microphone, text!("row.microphone"), None),
+                text!("row.microphone_also"),
+            ),
+            found(
+                row(RowId::MicrophoneDevice, text!("row.microphone_device"), None),
+                text!("row.microphone_device_also"),
+            ),
+            found(
+                row(RowId::MicTest, text!("row.mic_test"), Some(text!("row.mic_test_hint"))),
+                text!("row.mic_test_also"),
             ),
         ],
         section: Some(Section::Audio),
@@ -276,9 +290,12 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Audio,
         line: 0,
         right: true,
-        title: "Quality",
-        head: Some(Words::Fixed("Applies to every track.")),
-        rows: &[found(row(RowId::AudioBitrate, "Audio bitrate", None), "kbps")],
+        title: text!("row.quality"),
+        head: Some(Words::Fixed(text!("group.audio_quality_head"))),
+        rows: &[found(
+            row(RowId::AudioBitrate, text!("row.audio_bitrate"), None),
+            text!("row.audio_bitrate_also"),
+        )],
         section: None,
         per_game: false,
     },
@@ -286,28 +303,30 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Keys,
         line: 0,
         right: false,
-        title: "Clips",
-        head: Some(Words::Fixed("Click a key, then press the new one. Esc removes it.")),
+        title: text!("group.clips"),
+        head: Some(Words::Fixed(text!("group.clips_head"))),
         rows: &[
             found(
-                hinted(RowId::Key(HotkeyAction::SaveClip), "Save clip", |page| {
+                hinted(RowId::Key(HotkeyAction::SaveClip), text!("action.save_clip"), |page| {
                     page.texts.save_hint.clone()
                 }),
-                "hotkey",
+                text!("action.also"),
             ),
             found(
-                hinted(RowId::Key(HotkeyAction::SaveShortClip), "Save short clip", |page| {
-                    page.texts.short_hint.clone()
-                }),
-                "hotkey",
+                hinted(
+                    RowId::Key(HotkeyAction::SaveShortClip),
+                    text!("action.save_short_clip"),
+                    |page| page.texts.short_hint.clone(),
+                ),
+                text!("action.also"),
             ),
             found(
                 row(
                     RowId::Key(HotkeyAction::Bookmark),
-                    "Bookmark",
-                    Some("Marks the moment in a long recording."),
+                    text!("action.bookmark"),
+                    Some(text!("row.bookmark_hint")),
                 ),
-                "hotkey",
+                text!("action.also"),
             ),
         ],
         section: Some(Section::Hotkeys),
@@ -317,16 +336,24 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Keys,
         line: 0,
         right: true,
-        title: "Recording",
-        head: Some(Words::Fixed("Work while the game runs.")),
+        title: text!("page.recording"),
+        head: Some(Words::Fixed(text!("group.recording_head"))),
         rows: &[
             found(
-                row(RowId::Key(HotkeyAction::ToggleRecording), "Start or stop recording", None),
-                "hotkey",
+                row(
+                    RowId::Key(HotkeyAction::ToggleRecording),
+                    text!("action.toggle_recording"),
+                    None,
+                ),
+                text!("action.also"),
             ),
             found(
-                row(RowId::Key(HotkeyAction::ToggleReplayBuffer), "Replay buffer on or off", None),
-                "hotkey",
+                row(
+                    RowId::Key(HotkeyAction::ToggleReplayBuffer),
+                    text!("action.toggle_replay_buffer"),
+                    None,
+                ),
+                text!("action.also"),
             ),
         ],
         section: None,
@@ -336,8 +363,8 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Keys,
         line: 1,
         right: false,
-        title: "In the app",
-        head: Some(Words::Fixed("Fixed keys for the clip viewer and trim.")),
+        title: text!("group.in_app"),
+        head: Some(Words::Fixed(text!("group.in_app_head"))),
         rows: &[fixed(0), fixed(1), fixed(2), fixed(3)],
         section: None,
         per_game: false,
@@ -346,7 +373,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Keys,
         line: 1,
         right: true,
-        title: "Trim",
+        title: text!("group.trim"),
         head: None,
         rows: &[fixed(4), fixed(5), fixed(6)],
         section: None,
@@ -356,16 +383,19 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Storage,
         line: 0,
         right: false,
-        title: "Clips folder",
+        title: text!("group.clips_folder"),
         head: Some(Words::Of(|page| page.free.words(page.paths.clips_dir()))),
         rows: &[
             RowDef {
                 id: RowId::Folder,
                 label: Words::Of(|page| page.texts.folder.clone()),
                 hint: None,
-                also: "clips folder change",
+                also: Some(text!("row.folder_also")),
             },
-            found(row(RowId::OpenFolder, "Open in Explorer", None), "clips folder"),
+            found(
+                row(RowId::OpenFolder, text!("row.open_folder"), None),
+                text!("row.open_folder_also"),
+            ),
         ],
         section: Some(Section::Storage),
         per_game: false,
@@ -374,12 +404,12 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Storage,
         line: 0,
         right: true,
-        title: "Space",
-        head: Some(Words::Fixed("When a limit is reached, the oldest ones go first.")),
+        title: text!("group.space"),
+        head: Some(Words::Fixed(text!("group.space_head"))),
         rows: &[
-            found(row(RowId::AutoBudget, "Auto clips up to", None), "budget disk"),
-            found(row(RowId::LongBudget, "Long recordings up to", None), "budget disk"),
-            row(RowId::KeptClips, "Saved and favourite clips", None),
+            found(row(RowId::AutoBudget, text!("row.auto_budget"), None), text!("row.budget_also")),
+            found(row(RowId::LongBudget, text!("row.long_budget"), None), text!("row.budget_also")),
+            row(RowId::KeptClips, text!("row.kept_clips"), None),
         ],
         section: None,
         per_game: false,
@@ -388,11 +418,11 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Storage,
         line: 1,
         right: false,
-        title: "Clean up",
+        title: text!("group.clean_up"),
         head: None,
         rows: &[found(
-            row(RowId::CleanUp, "Delete old auto clips permanently", Some("Also long recordings.")),
-            "delete age days",
+            row(RowId::CleanUp, text!("row.clean_up"), Some(text!("row.clean_up_hint"))),
+            text!("row.clean_up_also"),
         )],
         section: None,
         per_game: false,
@@ -401,12 +431,9 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Storage,
         line: 1,
         right: true,
-        title: "Where clips go",
+        title: text!("group.places"),
         head: None,
-        rows: &[found(
-            row(RowId::Places, "Copies off this PC", None),
-            "cloud upload backup online network share nas s3",
-        )],
+        rows: &[found(row(RowId::Places, text!("row.places"), None), text!("row.places_also"))],
         section: None,
         per_game: false,
     },
@@ -414,12 +441,9 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Storage,
         line: 2,
         right: false,
-        title: "Move clips",
+        title: text!("group.move"),
         head: None,
-        rows: &[found(
-            row(RowId::Move, "Move clips", None),
-            "migrate transfer copy storage place cloud network share nas s3",
-        )],
+        rows: &[found(row(RowId::Move, text!("group.move"), None), text!("row.move_also"))],
         section: None,
         per_game: false,
     },
@@ -427,23 +451,23 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::General,
         line: 0,
         right: false,
-        title: "App",
+        title: text!("group.app"),
         head: None,
         rows: &[
             found(
+                row(RowId::Language, text!("row.language"), Some(text!("row.language_hint"))),
+                text!("row.language_also"),
+            ),
+            found(
                 row(
                     RowId::StartWithWindows,
-                    "Start with Windows",
-                    Some("Starts in the tray, ready to record."),
+                    text!("row.start_with_windows"),
+                    Some(text!("row.start_with_windows_hint")),
                 ),
-                "startup",
+                text!("row.start_with_windows_also"),
             ),
-            found(row(RowId::Theme, "Theme", None), "dark light"),
-            row(
-                RowId::ClipSound,
-                "Sound when a clip is saved",
-                Some("The only feedback while you play."),
-            ),
+            found(row(RowId::Theme, text!("row.theme"), None), text!("row.theme_also")),
+            row(RowId::ClipSound, text!("row.clip_sound"), Some(text!("row.clip_sound_hint"))),
         ],
         section: Some(Section::General),
         per_game: false,
@@ -452,26 +476,18 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::General,
         line: 0,
         right: true,
-        title: "Library",
+        title: text!("group.library"),
         head: None,
         rows: &[
-            row(RowId::BestClipBig, "Show the best clip of each day big", None),
+            row(RowId::BestClipBig, text!("row.best_clip"), None),
             found(
-                row(
-                    RowId::HoverPreview,
-                    "Preview on hover",
-                    Some("Moments plays only the kills, cut together."),
-                ),
-                "hover",
+                row(RowId::HoverPreview, text!("row.hover"), Some(text!("row.hover_hint"))),
+                text!("row.hover_also"),
             ),
-            found(row(RowId::Sort, "Sort", None), "newest oldest order"),
+            found(row(RowId::Sort, text!("row.sort"), None), text!("row.sort_also")),
             found(
-                row(
-                    RowId::TileSize,
-                    "Tile size",
-                    Some("Ctrl+wheel over the clips changes it too."),
-                ),
-                "thumbnail thumbnails tiles zoom columns larger smaller",
+                row(RowId::TileSize, text!("row.tile_size"), Some(text!("row.tile_size_hint"))),
+                text!("row.tile_size_also"),
             ),
         ],
         section: None,
@@ -483,18 +499,18 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::About,
         line: 0,
         right: false,
-        title: "Licences",
+        title: text!("group.licences"),
         head: None,
         rows: &[
             found(
-                row(RowId::OwnLicence, "Backspin", Some(super::about::OWN_LICENCE)),
-                "licence license copyright fsl functional source version build commit publisher northbyte",
+                row(RowId::OwnLicence, text!("row.own_licence"), Some(super::about::OWN_LICENCE)),
+                text!("row.own_licence_also"),
             ),
             RowDef {
                 id: RowId::ThirdParty,
-                label: Words::Fixed("Third-party software"),
+                label: Words::Fixed(text!("row.third_party")),
                 hint: Some(Words::Of(super::about::third_party_hint)),
-                also: "licences licenses notices open source packages crates",
+                also: Some(text!("row.third_party_also")),
             },
         ],
         section: None,
@@ -504,14 +520,14 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::About,
         line: 0,
         right: true,
-        title: "For bug reports",
+        title: text!("group.bug_reports"),
         head: None,
         rows: &[
-            found(row(RowId::LogFiles, "Log files", None), "logs"),
-            row(RowId::SettingsFile, "Settings file", None),
+            found(row(RowId::LogFiles, text!("row.log_files"), None), text!("row.log_files_also")),
+            row(RowId::SettingsFile, text!("row.settings_file"), None),
             found(
-                row(RowId::Activity, "Activity", Some("What happened in the background.")),
-                "log events errors",
+                row(RowId::Activity, text!("row.activity"), Some(text!("row.activity_hint"))),
+                text!("row.activity_also"),
             ),
         ],
         // The Activity row's dialog opens over it (`super::about::activity`).
@@ -522,24 +538,16 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Games,
         line: 0,
         right: false,
-        title: "Each game",
+        title: text!("group.each_game"),
         head: None,
         rows: &[
             found(
-                row(
-                    RowId::OwnValues,
-                    "Recording and audio per game",
-                    Some("A game's own values over the defaults, on its page."),
-                ),
-                "own settings override",
+                row(RowId::OwnValues, text!("row.own_values"), Some(text!("row.own_values_hint"))),
+                text!("row.own_values_also"),
             ),
             found(
-                row(
-                    RowId::AddGame,
-                    "Add a game",
-                    Some("For its own recording and audio settings."),
-                ),
-                "program file exe list",
+                row(RowId::AddGame, text!("row.add_game"), Some(text!("row.add_game_hint"))),
+                text!("row.add_game_also"),
             ),
         ],
         section: None,
@@ -549,19 +557,18 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Games,
         line: 0,
         right: false,
-        title: "Clip targets",
-        head: Some(Words::Fixed("What makes a clip")),
+        title: text!("group.targets"),
+        head: Some(Words::Fixed(text!("group.targets_head"))),
         rows: &[
             found(
-                row(
-                    RowId::Targets,
-                    "Clip targets",
-                    Some("Each game's own, with the seconds before and after."),
-                ),
-                "auto clips before after seconds condition",
+                row(RowId::Targets, text!("group.targets"), Some(text!("row.targets_hint"))),
+                text!("row.targets_also"),
             ),
-            found(row(RowId::CopyRules, "Copy rules from", None), "another game"),
-            row(RowId::ResetRules, "Reset to defaults", None),
+            found(
+                row(RowId::CopyRules, text!("row.copy_rules"), None),
+                text!("row.copy_rules_also"),
+            ),
+            row(RowId::ResetRules, text!("row.reset_rules"), None),
         ],
         section: None,
         per_game: true,
@@ -570,15 +577,11 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Games,
         line: 0,
         right: true,
-        title: "Match modes",
-        head: Some(Words::Fixed("Auto clips only in these modes")),
+        title: text!("group.modes"),
+        head: Some(Words::Fixed(text!("group.modes_head"))),
         rows: &[found(
-            row(
-                RowId::Modes,
-                "Match modes",
-                Some("Counter-Strike 2's modes that make auto clips."),
-            ),
-            "competitive premier wingman casual deathmatch arms race retakes workshop",
+            row(RowId::Modes, text!("group.modes"), Some(text!("row.modes_hint"))),
+            text!("row.modes_also"),
         )],
         section: None,
         per_game: true,
@@ -587,13 +590,13 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Games,
         line: 0,
         right: true,
-        title: "One clip per fight",
+        title: text!("group.fight"),
         head: None,
         rows: &[
-            found(row(RowId::JoinWithin, "Join targets within", None), "fight length"),
-            found(row(RowId::WaitAfter, "Wait after the last", None), "wait for more"),
-            found(row(RowId::PauseBetween, "Pause between clips", None), "cooldown"),
-            found(row(RowId::PerDay, "Auto clips per day", None), "daily limit budget"),
+            found(row(RowId::JoinWithin, text!("row.join"), None), text!("row.join_also")),
+            found(row(RowId::WaitAfter, text!("row.wait"), None), text!("row.wait_also")),
+            found(row(RowId::PauseBetween, text!("row.pause"), None), text!("row.pause_also")),
+            found(row(RowId::PerDay, text!("row.per_day"), None), text!("row.per_day_also")),
         ],
         section: None,
         per_game: true,
@@ -602,11 +605,11 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Games,
         line: 0,
         right: true,
-        title: "Detection",
-        head: Some(Words::Fixed("For every game")),
+        title: text!("group.detection"),
+        head: Some(Words::Fixed(text!("group.detection_head"))),
         rows: &[found(
-            row(RowId::Port, "Integration port", Some("Where CS2 and Dota 2 send events.")),
-            "gsi",
+            row(RowId::Port, text!("row.port"), Some(text!("row.port_hint"))),
+            text!("row.port_also"),
         )],
         section: None,
         per_game: true,
@@ -615,15 +618,15 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Export,
         line: 0,
         right: false,
-        title: "Presets",
+        title: text!("group.presets"),
         head: None,
         rows: &[found(
             row(
                 RowId::ExportPresets,
-                "Export presets",
-                Some("What the Export menu offers, in its order."),
+                text!("row.export_presets"),
+                Some(text!("row.export_presets_hint")),
             ),
-            "discord youtube compact share size bitrate mb picture frame rate codec sound              overlay new duplicate reset restore order",
+            text!("row.export_presets_also"),
         )],
         section: None,
         per_game: true,
@@ -632,20 +635,20 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         page: Page::Export,
         line: 1,
         right: false,
-        title: "When an export is done",
+        title: text!("group.export_done"),
         head: None,
         rows: &[
             found(
-                row(RowId::ExportFolder, "Exports folder", None),
-                "export folder change open empty",
+                row(RowId::ExportFolder, text!("row.export_folder"), None),
+                text!("row.export_folder_also"),
             ),
             found(
                 row(
                     RowId::ExportReveal,
-                    "Open the folder",
-                    Some("With the new files selected. Never over a game."),
+                    text!("row.export_reveal"),
+                    Some(text!("row.export_reveal_hint")),
                 ),
-                "explorer export reveal show",
+                text!("row.export_reveal_also"),
             ),
         ],
         section: None,

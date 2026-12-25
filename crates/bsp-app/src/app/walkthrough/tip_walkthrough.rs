@@ -81,7 +81,10 @@ fn leave_a_tip_opens_the_support_page_by_pointer_and_keys() {
     assert_eq!(opened_links(), [SUPPORT_URL, SUPPORT_URL], "Tab from Add a game, then Enter");
     assert_eq!(stage.page(), Page::Settings(Section::Games), "still Games");
     assert!(stage.harness.query_by_role_and_label(Role::Heading, ADD).is_none(), "no dialog");
-    assert!(stage.harness.query_by_role_and_label(Role::Link, SUPPORT).is_some(), "the sidebar's");
+    assert!(
+        stage.harness.query_by_role_and_label(Role::Link, SUPPORT.get()).is_some(),
+        "the sidebar's"
+    );
     stage.audit("the Games page's note");
 }
 

@@ -1,0 +1,16 @@
+{
+  "command": {
+    "apply_settings": "Apply settings",
+    "status": "Status",
+    "audio_devices": "List audio devices",
+    "gpus": "List GPUs",
+    "stop": "Stop recorder",
+    "detected_games": "List detected games",
+    "integrations": "List game integrations",
+    "add_game": "Add a game",
+    "keyboards": "List keyboards with analog keys",
+    "programs": "List running programs",
+    "record_game": "Record a game",
+    "unknown": "Unknown command"
+  }
+}

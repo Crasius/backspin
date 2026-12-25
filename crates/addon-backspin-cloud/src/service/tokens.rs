@@ -30,6 +30,7 @@ use bsp_cloud::KeyStore;
 use bsp_cloud::http::{Line, transport_error};
 use bsp_cloud::secret::Secret;
 use bsp_cloud::target::{Problem, TargetError};
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType, BasicTokenResponse};
 use oauth2::url::form_urlencoded;
@@ -156,27 +157,27 @@ impl Tokens {
         client: &Client,
         code: AuthorizationCode,
         verifier: PkceCodeVerifier,
-    ) -> Result<(), String> {
+    ) -> Result<(), Kept> {
         let asked = client.exchange_code(code).set_pkce_verifier(verifier);
         let answered = asked.request(&|request| self.send(request));
         self.line.hang_up();
         let tokens = answered.map_err(|error| match sorted(&error) {
-            Asked::Ended => "The sign-in was not accepted. Start it again.".to_owned(),
-            Asked::Failed(error) => format!("The sign-in did not finish: {error}."),
+            Asked::Ended => kept!("sign_in.not_accepted"),
+            Asked::Failed(error) => kept!("sign_in.failed", error = error.what),
         })?;
         let mut held = self.held();
-        self.take(&mut held, &tokens).map_err(|refused| format!("{}.", refused.error))?;
+        self.take(&mut held, &tokens)
+            .map_err(|refused| kept!("sign_in.no_token", error = refused.error.what))?;
         if held.is_unsaved {
             self.forget(&mut held);
-            return Err("Windows' Credential Manager did not take the sign-in.".to_owned());
+            return Err(kept!("sign_in.not_stored"));
         }
         Ok(())
     }
 
     /// The client `oauth2` builds its requests with; `redirect` for the browser's part.
     pub(super) fn client(&self, redirect: Option<String>) -> Result<Client, TargetError> {
-        let broken =
-            |_error| TargetError::new(Problem::BadSetup, "the service's address cannot be called");
+        let broken = |_error| TargetError::new(Problem::BadSetup, text!("why.no_address"));
         let sign_in = AuthUrl::new(self.hosts.service("/connect/authorize")).map_err(broken)?;
         let tokens = TokenUrl::new(self.hosts.service("/connect/token")).map_err(broken)?;
         let client = BasicClient::new(ClientId::new(CLIENT.to_owned()))
@@ -203,8 +204,7 @@ impl Tokens {
     /// Keeps the tokens of an answer: the refresh token stored first (module doc).
     fn take(&self, held: &mut Held, tokens: &BasicTokenResponse) -> Result<Arc<Access>, Refused> {
         let Some(refresh) = tokens.refresh_token() else {
-            let what = "the service's answer holds no refresh token";
-            return Err(TargetError::new(Problem::Busy, what).into());
+            return Err(TargetError::new(Problem::Busy, text!("why.no_refresh_token")).into());
         };
         held.refresh = Some(Secret::new(refresh.secret().clone()));
         held.is_unsaved = true;
@@ -273,7 +273,7 @@ impl Tokens {
 
     /// Sends one request of `oauth2` on the workspace's client.
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, TargetError> {
-        let what = "Signing in";
+        let what = text!("call.sign_in");
         let agent = self.line.agent();
         let request =
             agent.configure_request(request).timeout_global(self.hosts.within(TRY)).build();
@@ -300,7 +300,7 @@ fn sorted(error: &RequestTokenError<TargetError, BasicErrorResponse>) -> Asked {
             Asked::Ended
         }
         RequestTokenError::Request(error) => Asked::Failed(error.clone()),
-        _ => Asked::Failed(TargetError::new(Problem::Busy, "the service cannot sign you in now")),
+        _ => Asked::Failed(TargetError::new(Problem::Busy, text!("why.no_sign_in"))),
     }
 }
 

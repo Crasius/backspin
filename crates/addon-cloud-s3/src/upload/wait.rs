@@ -13,6 +13,7 @@
 
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::TimeWindow;
+use bsp_i18n::{Kept, Value, kept, t};
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
@@ -60,7 +61,7 @@ pub(crate) struct Detail<'a> {
     /// The wall clock shifted to local time (`WallTime::with_offset_minutes`).
     pub(crate) local: WallTime,
     /// The target's refusal, while it halts the uploads.
-    pub(crate) problem: Option<&'a str>,
+    pub(crate) problem: Option<&'a Kept>,
 }
 
 /// A wait for the card and for the sentence.
@@ -69,7 +70,7 @@ pub(crate) struct Words {
     /// The card's pill: "Waits: game running".
     pub(crate) badge: String,
     /// The tooltip and the viewer: why, and what ends the wait.
-    pub(crate) sentence: String,
+    pub(crate) sentence: Kept,
 }
 
 /// The words of `wait` (module doc).
@@ -77,13 +78,12 @@ pub(crate) fn words(wait: Wait, detail: &Detail<'_>) -> Words {
     let (badge, sentence) = match wait {
         Wait::Gate(WaitReason::LineBusy) => match detail.other {
             Some(other) => (
-                format!("{} ({})", WaitReason::LineBusy.badge(), rate(other)),
-                format!(
-                    "This PC is using the connection: {} besides the uploads, more than the \
-                     quiet line's {}. {}",
-                    rate(other),
-                    rate(detail.threshold),
-                    WaitReason::LineBusy.until()
+                format!("{} ({})", WaitReason::LineBusy.badge(), rate(other).said()),
+                kept!(
+                    "wait.busy",
+                    other = rate(other),
+                    quiet = rate(detail.threshold),
+                    until = WaitReason::LineBusy.until(),
                 ),
             ),
             None => gate(WaitReason::LineBusy),
@@ -91,61 +91,42 @@ pub(crate) fn words(wait: Wait, detail: &Detail<'_>) -> Words {
         Wait::Gate(WaitReason::OutsideHours) => match next_window(detail.hours, detail.local) {
             Some(window) => (
                 format!("{} {}", WaitReason::OutsideHours.badge(), short_window(window)),
-                format!(
-                    "Outside the upload hours; they open next at {}. {}",
-                    long_window(window),
-                    WaitReason::OutsideHours.until()
+                kept!(
+                    "wait.hours",
+                    start = clock(window.start),
+                    end = clock(window.end),
+                    until = WaitReason::OutsideHours.until(),
                 ),
             ),
             None => gate(WaitReason::OutsideHours),
         },
         Wait::Gate(reason) => gate(reason),
-        Wait::Measuring => (
-            "Waits: measuring line".to_owned(),
-            "Measuring the connection for the upload's speed limit; the upload starts right \
-             after, within a minute."
-                .to_owned(),
-        ),
-        Wait::Sweep => (
-            "Waits: tidying up".to_owned(),
-            "Clearing unfinished uploads from the bucket; the upload starts right after."
-                .to_owned(),
-        ),
-        Wait::Behind => (
-            "Waits: another upload".to_owned(),
-            "Another clip is uploading; this one starts when it is done.".to_owned(),
-        ),
-        Wait::Settling => (
-            "Waits: clip still changing".to_owned(),
-            "The clip was changed in the last minutes; the upload starts once it stays \
-             unchanged."
-                .to_owned(),
-        ),
-        Wait::Halted => (
-            "Waits: target refused".to_owned(),
-            format!(
-                "{} Uploads stop until the target's settings change and its connection test \
-                 passes.",
-                detail.problem.unwrap_or("The target refused the keys.")
-            ),
-        ),
+        Wait::Measuring => (t!("wait.measuring_badge").to_owned(), kept!("wait.measuring")),
+        Wait::Sweep => (t!("wait.sweep_badge").to_owned(), kept!("wait.sweep")),
+        Wait::Behind => (t!("wait.behind_badge").to_owned(), kept!("wait.behind")),
+        Wait::Settling => (t!("wait.settling_badge").to_owned(), kept!("wait.settling")),
+        Wait::Halted => {
+            let why = detail.problem.cloned().unwrap_or_else(|| kept!("wait.refused"));
+            (t!("wait.halted_badge").to_owned(), kept!("wait.halted", why))
+        }
     };
     Words { badge, sentence }
 }
 
 /// A gate's own words, without a detail.
-fn gate(reason: WaitReason) -> (String, String) {
-    (reason.badge().to_owned(), format!("{} {}", reason.text(), reason.until()))
+fn gate(reason: WaitReason) -> (String, Kept) {
+    let sentence = kept!("wait.gate", why = reason.message(), until = reason.until());
+    (reason.badge().to_owned(), sentence)
 }
 
 /// "2.3 Mbit/s", "850 kbit/s": a line's rate as it is sold, one decimal so it changes seldom.
-pub(crate) fn rate(rate: Bitrate) -> String {
+pub(crate) fn rate(rate: Bitrate) -> Kept {
     let bps = rate.as_bps();
     if bps >= 1_000_000 {
         let tenths = (bps + 50_000) / 100_000;
-        format!("{}.{} Mbit/s", tenths / 10, tenths % 10)
+        kept!("rate.mbit", rate = Value::decimal(f64::from(tenths) / 10.0, 1))
     } else {
-        format!("{} kbit/s", (bps + 500) / 1000)
+        kept!("rate.kbit", rate = (bps + 500) / 1000)
     }
 }
 
@@ -173,19 +154,14 @@ pub(crate) fn next_window(hours: &[TimeWindow], local: WallTime) -> Option<TimeW
 /// "22–06", "22:30–06": whole hours alone.
 fn short_window(window: TimeWindow) -> String {
     let at = |minute: u16| {
-        if minute.is_multiple_of(60) {
-            format!("{:02}", minute / 60)
-        } else {
-            format!("{:02}:{:02}", minute / 60, minute % 60)
-        }
+        if minute.is_multiple_of(60) { format!("{:02}", minute / 60) } else { clock(minute) }
     };
     format!("{}\u{2013}{}", at(window.start), at(window.end))
 }
 
-/// "22:00 (until 06:00)".
-fn long_window(window: TimeWindow) -> String {
-    let at = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
-    format!("{} (until {})", at(window.start), at(window.end))
+/// "22:00": a minute of the day.
+fn clock(minute: u16) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
 /// The waits the log has told (module doc).
@@ -233,6 +209,7 @@ impl WaitLog {
 mod tests {
     use bsp_cloud::gate::WaitReason;
     use bsp_cloud::settings::{TimeWindow, Weekdays};
+    use bsp_i18n::Kept;
     use bsp_model::ids::ClipId;
     use bsp_model::time::WallTime;
     use bsp_model::units::Bitrate;
@@ -242,13 +219,13 @@ mod tests {
     /// Thursday 1970-01-01, 12:00 local.
     const NOON: WallTime = WallTime::from_unix_millis(12 * 3_600_000);
 
-    fn detail(hours: &[TimeWindow]) -> Detail<'_> {
+    fn detail<'a>(hours: &'a [TimeWindow], problem: &'a Kept) -> Detail<'a> {
         Detail {
             other: Some(Bitrate::from_bps(2_340_000)),
             threshold: Bitrate::from_mbps(1),
             hours,
             local: NOON,
-            problem: Some("The bucket does not exist."),
+            problem: Some(problem),
         }
     }
 
@@ -257,7 +234,8 @@ mod tests {
     #[test]
     fn every_wait_has_its_badge_and_its_sentence() {
         let night = [TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 6 * 60 }];
-        let detail = detail(&night);
+        let problem = Kept::from("The bucket does not exist.");
+        let detail = detail(&night, &problem);
         let waits = WaitReason::ALL.map(Wait::Gate).into_iter().chain([
             Wait::Measuring,
             Wait::Sweep,
@@ -269,7 +247,8 @@ mod tests {
         for wait in waits {
             let said = words(wait, &detail);
             assert!(said.badge.starts_with("Waits: ") && said.badge.len() > 9, "{wait:?}");
-            assert!(said.sentence.ends_with('.') && said.sentence.len() > 30, "{wait:?}");
+            let sentence = said.sentence.said();
+            assert!(sentence.ends_with('.') && sentence.len() > 30, "{wait:?}");
             assert!(!badges.contains(&said.badge), "{wait:?} reads as another wait");
             badges.push(said.badge);
         }
@@ -280,11 +259,11 @@ mod tests {
         for (wait, badge) in table {
             assert_eq!(words(wait, &detail).badge, badge);
         }
-        let busy = words(Wait::Gate(WaitReason::LineBusy), &detail).sentence;
+        let busy = words(Wait::Gate(WaitReason::LineBusy), &detail).sentence.said();
         assert!(busy.contains("2.3 Mbit/s besides the uploads") && busy.contains("1.0 Mbit/s"));
-        let hours = words(Wait::Gate(WaitReason::OutsideHours), &detail).sentence;
+        let hours = words(Wait::Gate(WaitReason::OutsideHours), &detail).sentence.said();
         assert!(hours.contains("22:00 (until 06:00)"), "{hours}");
-        let halted = words(Wait::Halted, &detail).sentence;
+        let halted = words(Wait::Halted, &detail).sentence.said();
         assert!(halted.starts_with("The bucket does not exist."), "{halted}");
         let unknown = Detail { other: None, hours: &[], ..detail };
         let busy = words(Wait::Gate(WaitReason::LineBusy), &unknown).badge;
@@ -293,9 +272,9 @@ mod tests {
 
     #[test]
     fn rates_read_as_a_line_is_sold_and_the_next_window_is_the_one_that_opens_first() {
-        assert_eq!(rate(Bitrate::from_bps(2_340_000)), "2.3 Mbit/s");
-        assert_eq!(rate(Bitrate::from_bps(999_400)), "999 kbit/s");
-        assert_eq!(rate(Bitrate::from_mbps(12)), "12.0 Mbit/s");
+        assert_eq!(rate(Bitrate::from_bps(2_340_000)).said(), "2.3 Mbit/s");
+        assert_eq!(rate(Bitrate::from_bps(999_400)).said(), "999 kbit/s");
+        assert_eq!(rate(Bitrate::from_mbps(12)).said(), "12.0 Mbit/s");
         let weekend = TimeWindow { days: Weekdays::of(&[5, 6]), start: 9 * 60, end: 18 * 60 };
         let night = TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60, end: 6 * 60 };
         assert_eq!(next_window(&[weekend, night], NOON), Some(night), "Thursday 22:00 first");

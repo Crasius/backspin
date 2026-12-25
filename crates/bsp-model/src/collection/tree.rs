@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use bsp_i18n::{t, text};
 use serde::{Deserialize, Serialize};
 
 use super::CollectionId;
@@ -29,8 +30,6 @@ use crate::time::{Clock, WallTime};
 pub const MAX_NAME_CHARS: usize = 64;
 /// The version of the definitions file; it rises only when an older reader would misread it.
 pub const DEFINITIONS_VERSION: u32 = 1;
-/// What a nameless entry of a damaged file is called.
-const FALLBACK_NAME: &str = "Collection";
 
 /// One collection's definition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,15 +86,11 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unknown(_) => f.write_str("This collection no longer exists."),
-            Self::EmptyName => f.write_str("A collection needs a name."),
-            Self::NameTooLong => {
-                write!(f, "A collection's name has at most {MAX_NAME_CHARS} characters.")
-            }
-            Self::NameTaken(name) => write!(f, "\"{name}\" is already here."),
-            Self::Cycle => f.write_str(
-                "A collection cannot go inside itself or one of its own sub-collections.",
-            ),
+            Self::Unknown(_) => f.write_str(t!("collection.unknown")),
+            Self::EmptyName => f.write_str(t!("collection.empty")),
+            Self::NameTooLong => f.write_str(&t!("collection.long", most = MAX_NAME_CHARS)),
+            Self::NameTaken(name) => f.write_str(&t!("collection.taken", name)),
+            Self::Cycle => f.write_str(t!("collection.cycle")),
         }
     }
 }
@@ -345,7 +340,8 @@ impl Collections {
         let mut list: Vec<Collection> =
             stored.into_iter().filter(|held| seen.insert(held.id)).collect();
         for held in &mut list {
-            held.name = collection_name(&held.name).unwrap_or_else(|_| FALLBACK_NAME.to_owned());
+            held.name = collection_name(&held.name)
+                .unwrap_or_else(|_| text!("collection.nameless").source().to_owned());
             held.filter = held.filter.take().map(ClipFilter::cleaned).filter(|f| !f.is_empty());
         }
         let mut repaired = Self { version: DEFINITIONS_VERSION, collections: Vec::new() };

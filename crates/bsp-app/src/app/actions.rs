@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 
 use bsp_addon::message::Outcome;
 use bsp_addon::message::action::{DELETE_REMOTE, Does, UPLOAD_NOW};
+use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
@@ -115,14 +116,14 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
 fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
     if let Err(error) = ui_base::platform::open_link(address) {
         let now = ctx.input(|input| input.time);
-        let ways_out = WaysOut::new(ToastAction::copy("Copy link", address.to_owned()));
-        toasts.error(now, format!("The browser did not open: {error}."), ways_out);
+        let ways_out = WaysOut::new(ToastAction::copy(t!("files.copy_link"), address.to_owned()));
+        toasts.error(now, t!("files.no_browser", error = error.to_string()), ways_out);
     }
 }
 
 pub fn on_notice(app: &mut App, ctx: &egui::Context, choice: Choice) {
     match choice {
-        Choice::Hide => app.words.hidden = Some(app.words.alerts.clone()),
+        Choice::Hide => app.words.hidden = Some(app.words.problems.clone()),
         Choice::Fix(Fix::Settings(section)) => open_settings(app, section),
         Choice::Fix(Fix::OpenFolder(folder)) => open_folder(&mut app.toasts, ctx, &folder),
         Choice::Fix(Fix::StartRecorder) => app.link.start_recorder(),
@@ -190,7 +191,7 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         return;
     }
     if ask.action == DELETE_REMOTE && moving::holds(app, ask.clip) {
-        return app.toasts.info(now, moving::writes::MOVING);
+        return app.toasts.info(now, moving::writes::MOVING.get());
     }
     let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);
@@ -207,7 +208,7 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         }
         Some(Does::CopiesText { text, sentence }) => {
             ctx.copy_text(text);
-            let said = sentence.unwrap_or_else(|| "Copied to the clipboard.".to_owned());
+            let said = sentence.unwrap_or_else(|| t!("files.copied_text").to_owned());
             app.toasts.success(now, said, None);
             Ok(())
         }
@@ -219,7 +220,8 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         }),
     };
     if let Err(sentence) = started {
-        let ways = WaysOut::new(ToastAction::copy("Copy message", sentence.clone()));
+        let sentence = sentence.said();
+        let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
         app.toasts.error(now, sentence, ways);
     }
 }
@@ -302,15 +304,16 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         }
         Note::Finished { result: Err(sentence), .. } if stopped => {
             app.library.refresh(&app.background);
-            app.toasts.info(now, sentence);
+            app.toasts.info(now, sentence.said());
         }
         Note::Finished { result: Err(sentence), .. } => {
             // Half done is possible (a remote copy went, the local video stayed): read again.
             app.library.refresh(&app.background);
+            let sentence = sentence.said();
             app.toasts.error(
                 now,
                 sentence.clone(),
-                WaysOut::new(ToastAction::copy("Copy message", sentence)),
+                WaysOut::new(ToastAction::copy(t!("copy_message"), sentence)),
             );
         }
         Note::Copies(text) => ctx.copy_text(text),
@@ -337,27 +340,24 @@ pub(super) fn copy_files(
 ) {
     let paths: Vec<&Path> = videos.iter().map(PathBuf::as_path).collect();
     let copied = window.map_or_else(
-        || Err(std::io::Error::other("the window has no handle")),
+        || Err(std::io::Error::other(t!("files.no_handle"))),
         |owner| bsp_store::library::copy_to_clipboard(owner, &paths),
     );
     match copied {
-        Ok(()) if paths.len() == 1 => toasts.success(now, "File copied", None),
-        Ok(()) => toasts.success(now, format!("{} files copied", paths.len()), None),
-        Err(error) => file_failed(toasts, now, ("copied", &error), videos),
+        Ok(()) if paths.len() == 1 => toasts.success(now, t!("files.copied"), None),
+        Ok(()) => toasts.success(now, t!("files.copied_all", count = paths.len()), None),
+        Err(error) => {
+            let text = t!("files.not_copied", error = error.to_string());
+            file_failed(toasts, now, text, videos);
+        }
     }
 }
 
-/// The toast of files Copy file or a drag could not hand over (`what` they were not): why, and
-/// the first one's path to copy.
-pub(super) fn file_failed(
-    toasts: &mut Toasts,
-    now: f64,
-    (what, error): (&str, &std::io::Error),
-    videos: &[PathBuf],
-) {
-    let text = format!("The file was not {what}: {error}.");
+/// The toast of files Copy file or a drag could not hand over: `text` says why; the first one's
+/// path to copy.
+pub(super) fn file_failed(toasts: &mut Toasts, now: f64, text: String, videos: &[PathBuf]) {
     let first = videos.first().map(|video| video.display().to_string()).unwrap_or_default();
-    toasts.error(now, text, WaysOut::new(ToastAction::copy("Copy path", first)));
+    toasts.error(now, text, WaysOut::new(ToastAction::copy(t!("files.copy_path"), first)));
 }
 
 /// Carries out the editor's actions; `window` is the window's `HWND`, the clipboard's owner for
@@ -443,7 +443,8 @@ pub fn open_folder(toasts: &mut Toasts, ctx: &egui::Context, folder: &Path) {
 }
 
 fn explorer_failed(toasts: &mut Toasts, now: f64, path: &Path, error: &std::io::Error) {
-    let text = format!("Explorer did not open: {error}.");
-    let ways_out = WaysOut::new(ToastAction::copy("Copy path", path.display().to_string()));
+    let text = t!("files.no_explorer", error = error.to_string());
+    let ways_out =
+        WaysOut::new(ToastAction::copy(t!("files.copy_path"), path.display().to_string()));
     toasts.error(now, text, ways_out);
 }

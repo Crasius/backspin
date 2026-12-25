@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 # The add-on contract's messages and block format the add-on pipes carry (src/addon.rs, data.rs).
 bsp-addon.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true

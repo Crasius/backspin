@@ -99,7 +99,7 @@ impl FakeDial {
     pub fn kill(&self) {
         let deliver = self.deliver.lock().unwrap().take();
         if let Some(deliver) = deliver {
-            (deliver.lock().unwrap())(Incoming::Gone("killed".to_owned()));
+            (deliver.lock().unwrap())(Incoming::Gone("killed".into()));
         }
     }
 
@@ -145,11 +145,11 @@ impl Wire for FakeWire {
 }
 
 impl Dial for FakeDial {
-    fn dial(&self, _addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
+    fn dial(&self, _addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
         self.dials.fetch_add(1, Ordering::SeqCst);
         self.woke();
         if self.down.load(Ordering::SeqCst) {
-            return Err("It could not be reached.".to_owned());
+            return Err("It could not be reached.".into());
         }
         let deliver = Arc::new(Mutex::new(deliver));
         *self.deliver.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&deliver));

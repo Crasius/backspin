@@ -20,6 +20,7 @@ path = "src/main.rs"
 bsp-addon.workspace = true
 # The whole loop around one place (`copies`): this crate brings the place and its page.
 bsp-addon-kit.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 # The target contract, the HTTP client setup, the gates and the Credential Manager.
@@ -49,6 +50,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-media = { workspace = true, features = ["test-support"] }

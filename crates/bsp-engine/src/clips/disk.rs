@@ -57,6 +57,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 
+use bsp_i18n::t;
 use bsp_media::{MediaError, SampleSource, SourcedClip, SourcedTrack, TrackSpec};
 use bsp_model::clip::ClipKind;
 use bsp_model::event::Event;
@@ -310,10 +311,11 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     let clip = SourcedClip { tracks: &tracks, window: None, created: Some(job.draft.created) };
     let summary = clip.write(&path, &mut source).map_err(|e| e.to_string())?;
     if let Err(flaw) = check::check(&path, summary.duration) {
-        tracing::warn!("{} failed its check: {flaw}; the file stays", path.display());
-        return Err(format!(
-            "The saved clip failed its check: {flaw}. Its file stays at {}.",
-            path.display()
+        tracing::warn!("{} failed its check: {flaw:?}; the file stays", path.display());
+        return Err(t!(
+            "clip.failed_check",
+            flaw = flaw.to_string(),
+            path = path.display().to_string()
         ));
     }
     let counts: Vec<u64> =

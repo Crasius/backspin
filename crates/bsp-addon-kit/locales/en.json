@@ -1,0 +1,83 @@
+{
+  "asked": {
+    "needs_clip": "This action needs a clip.",
+    "no_action": "{addon} has no action {action} for this.",
+    "no_id": "{clip} is not a clip's id.",
+    "not_offered": "{addon} does not offer this."
+  },
+  "card": {
+    "queued": "Queued for {name}"
+  },
+  "check": {
+    "no_answer": "{error}.",
+    "not_written": "The clip's file could not be written: {error}."
+  },
+  "clip": {
+    "no_copy": "This clip has no copy {at}.",
+    "is_here": "The clip's video is on this PC.",
+    "not_checked": "The copy {at} is not checked yet.",
+    "not_in_game": "Not while a game runs: do this once the game has ended.",
+    "remove_from_pc": "Remove from this PC",
+    "move_back": "Move back to this PC",
+    "bring_back": "Bring back to this PC",
+    "delete": "Delete {at}",
+    "stopped": "The download was stopped; nothing changed on this PC.",
+    "not_brought_back": "The clip was not brought back: {error}.",
+    "back_copy_stays": "The clip is on this PC again. Its copy stays {at}: {why}.",
+    "moved_back": "The clip is on this PC again and gone from {place}.",
+    "moved_back_still_named": "The clip is on this PC again and gone from {place}, but its sidecar still names the copy: {error}.",
+    "video_stays": "The video stays on this PC: {why}.",
+    "video_left": "The video left this PC; the clip plays from {place}.",
+    "no_fetch": "The clip could not be fetched: {error}.",
+    "not_fetched": "The clip was not fetched: {error}.",
+    "not_downloaded": "The clip was not downloaded: {error}.",
+    "not_read": "The clip could not be read: {error}.",
+    "nothing_deleted": "{why} Nothing was deleted.",
+    "not_deleted": "{place} did not do it: {error}.",
+    "deleted": "The clip was deleted {at}.",
+    "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}."
+  },
+  "library": {
+    "gone": "The clip is no longer in the library.",
+    "no_clip": "{clip} is not a clip."
+  },
+  "program": {
+    "other_contract": "{addon} speaks contract {contract}; the app offered {offered}."
+  },
+  "rules": {
+    "age": "Age",
+    "younger": "Younger",
+    "older": "Older",
+    "unit": "Age unit",
+    "auto_clips": "Auto clips",
+    "own_clips": "Your clips and edits",
+    "recordings": "Long recordings",
+    "video": "The video on this PC",
+    "keep": "Keep on this PC",
+    "remove": "Remove from this PC",
+    "keep_after_all": "Keep"
+  },
+  "sends": {
+    "stopped": "The upload was stopped."
+  },
+  "stays": {
+    "not_proven": "the download could not be checked against it",
+    "no_delete": "nothing there can be deleted",
+    "not_marked": "the clip could not be marked as brought back ({error})",
+    "refused": "{place} did not delete it ({error})"
+  },
+  "stream": {
+    "no_copy": "This clip has no checked copy {at}.",
+    "no_answer": "{place} did not answer: {error}.",
+    "not_opened": "The clip could not be opened: {error}.",
+    "no_pipes": "The clip's pipes did not open: {error}."
+  },
+  "view": {
+    "not_opened": "The settings page did not open: {error}.",
+    "unknown": "{addon} has no view {view}."
+  },
+  "work": {
+    "no_journal": "The copy's journal folder could not be made: {error}.",
+    "no_sidecar": "The copy could not be written into the sidecar: {error}."
+  }
+}

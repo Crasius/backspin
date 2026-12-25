@@ -506,7 +506,7 @@ fn no_key_reaches_an_error_a_debug_text_or_a_log_line() {
         assert_eq!(unreachable.problem, Problem::Unreachable);
         texts.push(format!("{unreachable} {unreachable:?}"));
         // The text a service's code would put into an error is scrubbed of both keys.
-        texts.push(target.wire.scrubbed(format!("code {KEY_ID} and {SECRET}")));
+        texts.push(target.wire.scrubbed(format!("code {KEY_ID} and {SECRET}").into()).source());
         assert_eq!(texts.last().unwrap(), "code [key] and [key]");
     });
     let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();

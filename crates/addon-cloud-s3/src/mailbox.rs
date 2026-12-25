@@ -47,7 +47,10 @@ pub(crate) enum Mail {
     /// The user asked for something on the settings page (`crate::ui`).
     View(Ask),
     /// The connection test of the target `target` ended: what it found, or why it failed.
-    Checked { target: bsp_cloud::TargetId, result: Result<bsp_cloud::target::Probe, String> },
+    Checked {
+        target: bsp_cloud::TargetId,
+        result: Result<bsp_cloud::target::Probe, bsp_i18n::Kept>,
+    },
 }
 
 /// The sending side, one clone per thread that reports to the control thread.

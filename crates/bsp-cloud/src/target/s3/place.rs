@@ -13,6 +13,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use bsp_i18n::{Text, text};
 use rusty_s3::{Bucket, UrlStyle};
 use ureq::http::Uri;
 
@@ -28,24 +29,20 @@ const DEFAULT_REGION: &str = "us-east-1";
 /// The bucket of `settings`, or why this module does not connect to it (module doc).
 pub(super) fn bucket_of(settings: &S3Settings) -> Result<Bucket, TargetError> {
     let endpoint = settings.endpoint.trim();
-    let uri: Uri = endpoint.parse().map_err(|_| bad("the endpoint is not a URL"))?;
-    let host = uri.host().ok_or_else(|| bad("the endpoint has no host"))?;
+    let uri: Uri = endpoint.parse().map_err(|_| bad(text!("place.no_url")))?;
+    let host = uri.host().ok_or_else(|| bad(text!("place.no_host")))?;
     let authority = uri.authority().map_or("", |authority| authority.as_str());
     if authority.contains('@') || uri.query().is_some() || endpoint.contains('#') {
-        return Err(bad("the endpoint holds more than a host and a port"));
+        return Err(bad(text!("place.too_much")));
     }
     match uri.scheme_str() {
         Some("https") => {}
         Some("http") if is_loopback(host) => {}
-        Some("http") => {
-            return Err(bad(
-                "the endpoint must be https; plain http is taken only for a loopback address",
-            ));
-        }
-        _ => return Err(bad("the endpoint must start with https://")),
+        Some("http") => return Err(bad(text!("place.plain_http"))),
+        _ => return Err(bad(text!("place.no_https"))),
     }
     if settings.bucket.trim().is_empty() {
-        return Err(bad("the bucket has no name"));
+        return Err(bad(text!("place.no_bucket")));
     }
     let region = match settings.region.trim() {
         "" => region_in_host(host).unwrap_or_else(|| DEFAULT_REGION.to_owned()),
@@ -55,18 +52,16 @@ pub(super) fn bucket_of(settings: &S3Settings) -> Result<Bucket, TargetError> {
         Addressing::Path => UrlStyle::Path,
         Addressing::VirtualHost => UrlStyle::VirtualHost,
     };
-    let url = endpoint.parse().map_err(|_| bad("the endpoint is not a URL"))?;
-    Bucket::new(url, style, settings.bucket.trim().to_owned(), region).map_err(|_| {
-        bad("the endpoint and the bucket's name do not make a URL with this addressing")
-    })
+    let url = endpoint.parse().map_err(|_| bad(text!("place.no_url")))?;
+    Bucket::new(url, style, settings.bucket.trim().to_owned(), region)
+        .map_err(|_| bad(text!("place.no_address")))
 }
 
 /// One address of the host `bucket` is reached at: the address itself when the endpoint names
 /// one, else what the system's resolver answers for the name, which may take until the
 /// resolver's own timeout.
 pub(super) fn address_of(bucket: &Bucket) -> Result<IpAddr, TargetError> {
-    let unresolved =
-        || TargetError::new(Problem::Unreachable, "the target's name could not be resolved");
+    let unresolved = || TargetError::new(Problem::Unreachable, text!("place.unresolved"));
     let addresses = bucket.base_url().socket_addrs(|| None).map_err(|_| unresolved())?;
     addresses.first().map(SocketAddr::ip).ok_or_else(unresolved)
 }
@@ -86,11 +81,11 @@ pub(super) fn full_name(prefix: &str, name: &str) -> Result<String, TargetError>
     if sound {
         Ok(full)
     } else {
-        Err(TargetError::new(Problem::Rejected, "the file's name cannot name an object"))
+        Err(TargetError::new(Problem::Rejected, text!("place.no_object_name")))
     }
 }
 
-fn bad(what: &str) -> TargetError {
+fn bad(what: Text) -> TargetError {
     TargetError::new(Problem::BadSetup, what)
 }
 
@@ -136,7 +131,7 @@ mod tests {
         ] {
             let error = bucket_of(&settings(refused, Addressing::Path)).unwrap_err();
             assert!(error.is(Problem::BadSetup), "{refused}: {error}");
-            assert!(!error.what.contains("secret"), "the endpoint is not echoed");
+            assert!(!error.what.said().contains("secret"), "the endpoint is not echoed");
         }
     }
 

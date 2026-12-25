@@ -3,12 +3,10 @@
 //! ` (2)` to ` (99)`, as library names do; an export never overwrites, since the older file may
 //! be the one an upload dialog holds open.
 
+use bsp_i18n::t;
+
 /// The highest collision suffix tried, ` (99)`.
 const MAX_SUFFIX: u32 = 99;
-
-/// What a preset's name leaves for a file name when it is empty or only holds characters a
-/// file name cannot.
-const FALLBACK: &str = "Export";
 
 /// The export's file name for the clip of file stem `stem` and the preset named `preset_name`:
 /// the first of `<stem> - <name>.mp4`, `<stem> - <name> (2).mp4` .. ` (99).mp4` that
@@ -32,5 +30,5 @@ pub fn file_safe(name: &str) -> String {
     let kept: String =
         name.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).collect();
     let trimmed = kept.trim_start().trim_end_matches([' ', '.']);
-    if trimmed.is_empty() { FALLBACK.to_owned() } else { trimmed.to_owned() }
+    if trimmed.is_empty() { t!("export.fallback").to_owned() } else { trimmed.to_owned() }
 }

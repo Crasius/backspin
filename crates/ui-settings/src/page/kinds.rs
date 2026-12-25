@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_i18n::{Text, text};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::settings_file::SettingsLoad;
@@ -79,16 +80,21 @@ impl Page {
     ];
 
     /// The page's title, its sidebar item and its accessible name.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        self.title().get()
+    }
+
+    /// [`Self::label`] as the message it is.
+    pub(crate) const fn title(self) -> Text {
         match self {
-            Self::Recording => "Recording",
-            Self::Audio => "Audio",
-            Self::Keys => "Keys",
-            Self::Games => "Games",
-            Self::Storage => "Storage",
-            Self::Export => "Export",
-            Self::General => "General",
-            Self::About => "About",
+            Self::Recording => text!("page.recording"),
+            Self::Audio => text!("page.audio"),
+            Self::Keys => text!("page.keys"),
+            Self::Games => text!("page.games"),
+            Self::Storage => text!("page.storage"),
+            Self::Export => text!("page.export"),
+            Self::General => text!("page.general"),
+            Self::About => text!("page.about"),
         }
     }
 }

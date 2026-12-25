@@ -31,5 +31,13 @@
         }
       ]
     }
-  ]
+  ],
+  "translations": {
+    "de": {
+      "name": "Netzwerkfreigabe (NAS)",
+      "description": "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.",
+      "titles": { "settings": "Netzwerkfreigabe" },
+      "labels": { "share": "Netzwerkfreigabe" }
+    }
+  }
 }

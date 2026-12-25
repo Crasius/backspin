@@ -23,6 +23,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use bsp_addon::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_addon::message::stream::MAX_TRACKS;
 use bsp_addon::message::{ToAddon, Track};
+use bsp_i18n::{Kept, kept, t};
 use bsp_ipc::data;
 use bsp_media::{ByteSource, Layout, SourceIdentity};
 use bsp_model::time::{Clock, TimeSpan};
@@ -170,12 +171,12 @@ fn bits_per_second(len: u64, duration: TimeSpan) -> u64 {
 }
 
 /// Waits until `link` is ready, dialling again when it is gone; the sentence why not.
-fn ready(link: &Link, clock: &dyn Clock) -> Result<(), String> {
+fn ready(link: &Link, clock: &dyn Clock) -> Result<(), Kept> {
     link.redial();
     match link.settled(clock, ANSWER_WAIT) {
         LinkState::Ready => Ok(()),
         LinkState::Refused(why) | LinkState::Gone(why) => Err(why),
-        LinkState::Connecting => Err(format!("{} did not answer.", link.addon.name)),
+        LinkState::Connecting => Err(kept!("stream.no_answer", name = link.addon.name())),
     }
 }
 
@@ -198,7 +199,7 @@ pub fn open(
     (stream, near): (u32, bool),
     entry: &ClipEntry,
     (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
-) -> Result<Prepared, String> {
+) -> Result<Prepared, Kept> {
     ready(link, &**clock)?;
     let (answer, answered) = mpsc::channel();
     link.board().opening.push((stream, answer));
@@ -209,7 +210,7 @@ pub fn open(
         Some(Err((sentence, _retry))) => return Err(sentence),
         None => {
             link.board().opening.retain(|(open, _)| *open != stream);
-            return Err(format!("{} did not open the clip in time.", link.addon.name));
+            return Err(kept!("stream.too_slow", name = link.addon.name()));
         }
     };
     let built = build(link, stream, entry, (clock, wake), &tracks);
@@ -225,8 +226,8 @@ fn build(
     entry: &ClipEntry,
     (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
     tracks: &[Track],
-) -> Result<Prepared, String> {
-    let malformed = || format!("{} described the clip wrongly.", link.addon.name);
+) -> Result<Prepared, Kept> {
+    let malformed = || kept!("stream.malformed", name = link.addon.name());
     if tracks.is_empty() || tracks.len() > MAX_TRACKS || !tracks.iter().all(Track::is_well_formed) {
         return Err(malformed());
     }
@@ -247,8 +248,9 @@ fn build(
             clock: Arc::clone(clock),
             wake: Arc::clone(wake),
         };
-        let (source, handle) = PipeSource::open(setup)
-            .map_err(|error| format!("{} could not be read: {error}.", link.addon.name))?;
+        let (source, handle) = PipeSource::open(setup).map_err(|error| {
+            kept!("stream.unread", name = link.addon.name(), error = error.to_string())
+        })?;
         handles.push(handle);
         let layout = match &track.layout_pipe {
             Some(pipe) => Some(read_layout(pipe, stream, index, track)?),
@@ -265,8 +267,8 @@ fn build(
 
 /// The stored layout of track `index` from its pipe, which names it by that index: its blocks in
 /// order until a short one or a refusal past the end.
-fn read_layout(pipe: &str, stream: u32, index: u32, track: &Track) -> Result<Layout, String> {
-    let failed = |what: &str| format!("The clip's layout could not be read: {what}.");
+fn read_layout(pipe: &str, stream: u32, index: u32, track: &Track) -> Result<Layout, Kept> {
+    let failed = |what: &str| kept!("stream.no_layout", what = what);
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -282,16 +284,17 @@ fn read_layout(pipe: &str, stream: u32, index: u32, track: &Track) -> Result<Lay
         if answer.status != BlockStatus::Ok {
             break;
         }
-        let len = usize::try_from(answer.len).map_err(|_| failed("a block too long"))?;
-        let got =
-            buffer.get(ANSWER_HEAD..ANSWER_HEAD + len).ok_or_else(|| failed("a block too long"))?;
+        let len = usize::try_from(answer.len).map_err(|_| failed(t!("stream.long_block")))?;
+        let got = buffer
+            .get(ANSWER_HEAD..ANSWER_HEAD + len)
+            .ok_or_else(|| failed(t!("stream.long_block")))?;
         bytes.extend_from_slice(got);
         if len < BLOCK_LEN {
             break;
         }
     }
-    let identity =
-        SourceIdentity::new(track.identity.as_bytes()).ok_or_else(|| failed("its id"))?;
+    let identity = SourceIdentity::new(track.identity.as_bytes())
+        .ok_or_else(|| failed(t!("stream.bad_id")))?;
     Layout::decode(&bytes)
         .map(|layout| layout.bound_to(identity))
         .map_err(|error| failed(&error.to_string()))

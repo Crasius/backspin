@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::text;
 use bsp_input::look::{self, Look as MouseLook};
 use bsp_input::mesh::{self, PadSize};
 use bsp_input::trail::{self, Trail};
@@ -133,8 +134,8 @@ const SPEC: Spec = Spec {
     part: Part::Mouse,
     id: PAD,
     handle: "overlay mouse pad handle",
-    name: "Mouse overlay. The arrows move it, Shift and the arrows size it.",
-    handle_name: "Size the mouse overlay",
+    name: text!("part.pad"),
+    handle_name: text!("part.size_pad"),
     extent: Extent::PAD,
 };
 

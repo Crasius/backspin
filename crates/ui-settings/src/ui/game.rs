@@ -47,6 +47,7 @@ mod report;
 mod sources;
 mod targets;
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::{GameId, disable_auto_clips, enable_auto_clips};
 use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
@@ -81,11 +82,11 @@ pub enum Tab {
 impl Tab {
     const ALL: [Self; 3] = [Self::AutoClips, Self::Recording, Self::Audio];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::AutoClips => "Auto clips",
-            Self::Recording => "Recording",
-            Self::Audio => "Audio",
+            Self::AutoClips => t!("tab.auto_clips"),
+            Self::Recording => t!("page.recording"),
+            Self::Audio => t!("page.audio"),
         }
     }
 
@@ -101,7 +102,7 @@ const BANNER_PAD: f32 = tokens::SPACE_XL;
 /// The banner's button (`height: 28px`) and the pill's padding (`10px 14px`).
 const BANNER_BUTTON: f32 = tokens::CONTROL_HEIGHT_SMALL;
 const PILL_PAD: egui::Vec2 = vec2(14.0, 10.0);
-const GAME_PILL: &str = "Auto clips in this game";
+const GAME_PILL: Text = text!("game.pill");
 /// The popover's width (our own number: the list's longest line).
 const POPOVER_WIDTH: f32 = 440.0;
 
@@ -177,7 +178,7 @@ fn banner(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), BANNER), Sense::hover());
     let game = &tile.game;
-    let picture = format!("{}'s banner", game.name);
+    let picture = t!("game.banner", game = &game.name);
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &picture));
     let corner = tokens::RADIUS_MEDIUM;
     let inside = rect.shrink(1.0);
@@ -274,7 +275,7 @@ fn state_words(
 fn integration_width(ui: &Ui, text: &GameText) -> f32 {
     let words = text
         .banner_button
-        .map_or(0.0, |label| button_width(ui, Face::Words(label)) + tokens::SPACE_S);
+        .map_or(0.0, |button| button_width(ui, Face::Words(button.label())) + tokens::SPACE_S);
     tokens::SPACE_S + words + BANNER_BUTTON
 }
 
@@ -284,9 +285,10 @@ fn integration(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, after: Pos
     let middle = after.y;
     // The button's own 8 (`margin-left: 8px`).
     let mut left = after.x + tokens::SPACE_S;
-    if let Some(label) = text.banner_button {
-        let name = format!("{label} the integration of {}", text.game.name);
-        let response = small_button(ui, Face::Words(label), &name, pos2(left, middle));
+    if let Some(button) = text.banner_button {
+        let name = button.name(&text.game.name);
+        let face = Face::Words(button.label());
+        let response = small_button(ui, face, ("integration", &name), pos2(left, middle));
         left = response.rect.right() + tokens::SPACE_S;
         if response.clicked() {
             let profile = text.game.clone();
@@ -308,8 +310,14 @@ pub(crate) enum Face<'a> {
     Icon(icons::Icon, Color32),
 }
 
-/// The banner's 28 px button at `left_middle` on its dimmed fill, named `name`.
-pub(crate) fn small_button(ui: &mut Ui, face: Face<'_>, name: &str, left_middle: Pos2) -> Response {
+/// The banner's 28 px button at `left_middle` on its dimmed fill, named `name`; `salt` keeps the
+/// banner's buttons apart.
+fn small_button(
+    ui: &mut Ui,
+    face: Face<'_>,
+    (salt, name): (&str, &str),
+    left_middle: Pos2,
+) -> Response {
     let palette = theme::palette(ui.ctx());
     let galley = match face {
         Face::Words(words) => Some(text::line(
@@ -323,7 +331,7 @@ pub(crate) fn small_button(ui: &mut Ui, face: Face<'_>, name: &str, left_middle:
     };
     let size = vec2(button_width(ui, face), BANNER_BUTTON);
     let rect = Rect::from_min_size(pos2(left_middle.x, left_middle.y - size.y / 2.0), size);
-    let id = ui.make_persistent_id(("ui-settings banner button", name));
+    let id = ui.make_persistent_id(("ui-settings banner button", salt));
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let resting = palette.control.gamma_multiply(0.8);
@@ -358,7 +366,7 @@ fn how_made(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, left_middle: 
         (icons::INFO, palette.text_control)
     };
     let title = text.sources.title.as_str();
-    let button = small_button(ui, Face::Icon(icon, ink), title, left_middle);
+    let button = small_button(ui, Face::Icon(icon, ink), ("how made", title), left_middle);
     let button = button.on_hover_text(title);
     Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -382,7 +390,7 @@ fn pill(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, content: Rect, no
     let palette = theme::palette(ui.ctx());
     // 14/600 (the pill).
     let font = egui::FontId::new(TypeRole::Label.size(), TypeRole::Heading.family());
-    let words = text::line(ui, GAME_PILL, font.clone(), palette.text_primary, f32::INFINITY);
+    let words = text::line(ui, GAME_PILL.get(), font.clone(), palette.text_primary, f32::INFINITY);
     let inner = vec2(
         words.size().x + tokens::SPACE_M + tokens::SWITCH.x,
         tokens::SWITCH.y.max(words.size().y),
@@ -402,7 +410,8 @@ fn pill(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, content: Rect, no
     );
     let left = rect.left() + 1.0 + PILL_PAD.x;
     let at = pos2(left, rect.center().y - words.size().y / 2.0);
-    let label = controls::words(ui, GAME_PILL, at, (font, palette.text_primary));
+    let label =
+        controls::words(ui, ("game pill", GAME_PILL.get()), at, (font, palette.text_primary));
     let switch = Rect::from_min_size(
         pos2(
             rect.right() - 1.0 - PILL_PAD.x - tokens::SWITCH.x,
@@ -412,7 +421,7 @@ fn pill(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, content: Rect, no
     );
     let mut child = ui.new_child(UiBuilder::new().max_rect(switch));
     let mut on = text.on;
-    let name = format!("{GAME_PILL}: {}", text.game.name);
+    let name = t!("game.pill_name", game = &text.game.name);
     if toggles::switch(&mut child, &mut on, &name).labelled_by(label).changed() {
         let profile = text.game.clone();
         if on {
@@ -459,14 +468,14 @@ fn side(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, text: &GameText, no
 
 /// Match modes (module doc).
 fn modes(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, now: f64) {
-    let head = Some("Auto clips only in these modes");
-    card::group(ui, "Match modes", head, |ui, card| {
+    let head = Some(t!("group.modes_head"));
+    card::group(ui, t!("group.modes"), head, |ui, card| {
         let game = &text.game.id;
         for mode in &text.modes {
             let mut on = page.draft.integrations.auto_clips_in(game, mode);
-            let words = list_words(mode.label, None);
+            let words = list_words(mode.label.get(), None);
             let changed = card.row(ui, words, tokens::LIST_ROW, |ui, label| {
-                controls::switch(ui, &mut on, (mode.label, label))
+                controls::switch(ui, &mut on, (mode.label.get(), label))
             });
             if changed {
                 page.draft.integrations.set_auto_clips_in(game, mode, on);
@@ -483,7 +492,7 @@ const fn list_words<'a>(label: &'a str, hint: Option<&'a str>) -> Words<'a> {
 
 /// One clip per fight (module doc): the game's own rules.
 fn fight(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
-    card::group(ui, "One clip per fight", None, |ui, card| {
+    card::group(ui, t!("group.fight"), None, |ui, card| {
         let rules = rules::table(&page.draft.auto_clips, game);
         let buffer = limits::secs(page.draft.recording.replay_buffer);
         let join = lists::up_to(&lists::JOIN_SECS, buffer.min(120));
@@ -491,19 +500,15 @@ fn fight(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
         // replay buffer as they cut a stored one; the row shows what the buffer leaves of it.
         let fight_span = rules.fight_span.min(page.draft.recording.replay_buffer);
         let rows: [(&str, Field, Choices); 4] = [
-            ("Join targets within", Field::FightSpan, lists::span_choices(&join, fight_span)),
+            (t!("row.join"), Field::FightSpan, lists::span_choices(&join, fight_span)),
+            (t!("row.wait"), Field::Watch, lists::span_choices(&lists::WAIT_SECS, rules.watch)),
             (
-                "Wait after the last",
-                Field::Watch,
-                lists::span_choices(&lists::WAIT_SECS, rules.watch),
-            ),
-            (
-                "Pause between clips",
+                t!("row.pause"),
                 Field::Cooldown,
                 lists::span_choices(&lists::PAUSE_SECS, rules.cooldown),
             ),
             (
-                "Auto clips per day",
+                t!("row.per_day"),
                 Field::DailyLimit,
                 lists::size_choices(&lists::DAILY_GB, rules.daily_budget),
             ),

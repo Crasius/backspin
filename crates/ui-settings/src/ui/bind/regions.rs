@@ -35,6 +35,7 @@
 //! The picture is always on the dark ground of the player (`theme::DARK`), in the light theme
 //! too: it stands for the game's picture, not for a surface of the app.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
 use bsp_model::settings::{MAX_SHARP_REGIONS, REGION_UNIT, SharpRegion, SharpRegions, Sharpness};
 use egui::accesskit::Role;
@@ -67,23 +68,23 @@ const GRIP_REACH: f32 = 18.0;
 /// How dark the unmarked picture is drawn (our own number: the marked parts stand out and the
 /// HUD under the dimming still reads).
 const DIMMED: f32 = 0.45;
-pub(crate) const TITLE: &str = "Sharper regions";
+pub(crate) const TITLE: Text = text!("row.regions");
 /// The row's state on a GPU whose encoder takes no regions (module doc, The row).
-pub(crate) const OFF: &str = "Off";
+pub(crate) const OFF: Text = text!("status.off");
 /// The picture's name for screen readers.
-pub(crate) const PICTURE: &str = "The picture to mark regions on";
+pub(crate) const PICTURE: Text = text!("regions.picture");
 /// The row's button and the dialog's buttons, as screen readers name them.
-pub(crate) const EDIT: &str = "Edit the sharper regions";
-pub(crate) const DONE: &str = "Close the sharper regions";
-pub(crate) const CENTRE: &str = "Mark the centre";
-pub(crate) const CLEAR: &str = "Remove every region";
-pub(crate) const UNDO: &str = "Bring the cleared regions back";
-pub(crate) const REMOVE: &str = "Remove this region";
-const KEYS: &str = "The arrows move it, Shift and the arrows size it, Delete removes it.";
-const PICKED: &str = "Drag it to move it, a corner to size it.";
-const FULL: &str = "4 regions are the most. Remove one to mark another.";
-const EMPTY: &str = "Nothing is marked: the whole picture gets the same quality.";
-const SOME: &str = "Click a region to set its strength.";
+pub(crate) const EDIT: Text = text!("regions.edit");
+pub(crate) const DONE: Text = text!("regions.done");
+pub(crate) const CENTRE: Text = text!("regions.centre_name");
+pub(crate) const CLEAR: Text = text!("regions.clear_name");
+pub(crate) const UNDO: Text = text!("regions.undo_name");
+pub(crate) const REMOVE: Text = text!("regions.remove_name");
+const KEYS: Text = text!("regions.keys");
+const PICKED: Text = text!("regions.picked");
+const FULL: Text = text!("regions.full");
+const EMPTY: Text = text!("regions.empty");
+const SOME: Text = text!("regions.some");
 
 /// What the pointer holds during a drag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,10 +177,10 @@ type Edit = Option<(SharpRegions, When)>;
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, label: Id) -> Option<When> {
     if encoder::regions_block(page).is_some() {
         // No board: the encoder takes no regions, and the row's second line says why.
-        controls::status(ui, OFF, controls::quiet_dot(ui)).labelled_by(label);
+        controls::status(ui, OFF.get(), controls::quiet_dot(ui)).labelled_by(label);
         return None;
     }
-    if controls::button(ui, "Edit", EDIT) {
+    if controls::button(ui, t!("button.edit"), EDIT.get()) {
         let game = page.scope().cloned();
         if let Some(game) = &game {
             page.art.forget_still(game);
@@ -222,18 +223,15 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage, which: Page, now: f64) {
 fn draw(ui: &Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now: f64) -> bool {
     let is_new = page.view.regions.dialog == Dialog::Opening;
     let says = match page.view.regions.game.as_ref() {
-        Some(game) => format!(
-            "Drag on the picture to mark what stays sharp in {}. The rest of the picture pays \
-             for it.",
-            page.texts.tile(game).map_or(game.as_str(), |tile| tile.game.name.as_str())
-        ),
-        None => "Drag on the picture to mark what stays sharp in every game. The rest of the \
-                 picture pays for it."
-            .to_owned(),
+        Some(id) => {
+            let game = page.texts.tile(id).map_or(id.as_str(), |tile| tile.game.name.as_str());
+            t!("regions.says_game", game)
+        }
+        None => t!("regions.says").to_owned(),
     };
     let id = Id::unique("ui-settings sharper regions");
     let modal = dialog::show(ui.ctx(), id, WIDTH, |ui| {
-        dialog::title(ui, TITLE);
+        dialog::title(ui, TITLE.get());
         dialog::text(ui, &says);
         dialog::gap(ui);
         let regions = page.recording().sharp_regions;
@@ -256,11 +254,11 @@ fn draw(ui: &Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now: f6
 /// The line under the picture: what the pointer or the keys do now (module doc).
 fn hint(board: &Board, regions: SharpRegions, has_keys: bool) -> &'static str {
     match board.picked {
-        Some(_) if has_keys => KEYS,
-        Some(_) => PICKED,
-        None if regions.is_full() => FULL,
-        None if regions.is_empty() => EMPTY,
-        None => SOME,
+        Some(_) if has_keys => KEYS.get(),
+        Some(_) => PICKED.get(),
+        None if regions.is_full() => FULL.get(),
+        None if regions.is_empty() => EMPTY.get(),
+        None => SOME.get(),
     }
 }
 
@@ -274,7 +272,7 @@ fn picture(
 ) -> (Edit, bool) {
     // The picture and the corners are the pointer's; the keys reach the regions (module doc).
     let (rect, ground) = ui.allocate_exact_size(vec2(WIDTH, HEIGHT), Sense::CLICK | Sense::DRAG);
-    ground.widget_info(|| WidgetInfo::labeled(Role::Image, true, PICTURE));
+    ground.widget_info(|| WidgetInfo::labeled(Role::Image, true, PICTURE.get()));
     let id = ground.id;
     // The game's picture at its own shape inside the box (module doc, The board).
     let frame = still.map_or(rect, |still| fitted(still.size_vec2(), rect));
@@ -298,7 +296,7 @@ fn picture(
     for (index, &region) in regions.as_slice().iter().enumerate() {
         let at = on_picture(frame, board.shown(index, region));
         let response = ui.interact(at, id.with(("region", index)), Sense::click_and_drag());
-        let name = format!("Region {}, {}", index + 1, region.strength.label());
+        let name = t!("regions.region", number = index + 1, strength = region.strength.label());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
         if board.focus == Some(index) {
             board.focus = None;
@@ -427,7 +425,7 @@ fn foot(ui: &mut Ui, board: &mut Board, mut regions: SharpRegions, is_new: bool)
                 regions.set(index, SharpRegion { strength: *strength, ..region });
                 edit = Some((regions, When::Now));
             }
-            if Button::secondary("Remove").named(REMOVE).show(ui).clicked() {
+            if Button::secondary(t!("button.remove")).named(REMOVE.get()).show(ui).clicked() {
                 regions.remove(index);
                 board.picked = None;
                 edit = Some((regions, When::Now));
@@ -435,12 +433,15 @@ fn foot(ui: &mut Ui, board: &mut Board, mut regions: SharpRegions, is_new: bool)
         }
         // Undo stands only over the empty board Clear left.
         board.cleared = board.cleared.filter(|_| regions.is_empty());
-        let (clear_words, clear_name) =
-            if board.cleared.is_some() { ("Undo", UNDO) } else { ("Clear", CLEAR) };
+        let (clear_words, clear_name) = if board.cleared.is_some() {
+            (t!("button.undo"), UNDO.get())
+        } else {
+            (t!("regions.clear"), CLEAR.get())
+        };
         let (centre, clear, done) = (
-            Button::secondary("Centre").named(CENTRE),
+            Button::secondary(t!("regions.centre")).named(CENTRE.get()),
             Button::secondary(clear_words).named(clear_name),
-            Button::primary("Done").named(DONE),
+            Button::primary(t!("button.done")).named(DONE.get()),
         );
         let right = centre.width(ui) + clear.width(ui) + done.width(ui) + 2.0 * tokens::SPACE_S;
         ui.add_space((ui.available_width() - right).max(0.0));

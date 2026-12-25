@@ -190,7 +190,7 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
 fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
     for (name, reason) in [
         ("wake-cut", Some(Cut::CaptureLost.reason())),
-        ("wake-overflow", Some(DISK_BEHIND)),
+        ("wake-overflow", Some(DISK_BEHIND.get())),
         ("wake-end", None),
     ] {
         let (root, paths) = scratch(name);

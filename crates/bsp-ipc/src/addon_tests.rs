@@ -22,7 +22,11 @@ fn next_notice(events: &Receiver<AddonEvent>) -> FromAddon {
 
 fn some_commands() -> [ToAddon; 4] {
     [
-        ToAddon::Hello { contracts: vec![bsp_addon::CONTRACT], base_version: "0.1.0".to_owned() },
+        ToAddon::Hello {
+            contracts: vec![bsp_addon::CONTRACT],
+            base_version: "0.1.0".to_owned(),
+            language: None,
+        },
         ToAddon::QueryStatus,
         ToAddon::Invoke {
             job: 7,

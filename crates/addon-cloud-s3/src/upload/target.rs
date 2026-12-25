@@ -14,6 +14,7 @@ use std::sync::Arc;
 use bsp_cloud::KeyStore;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
 use bsp_cloud::target::s3::S3Target;
+use bsp_i18n::{Kept, kept};
 
 /// The configured target and what the uploader could make of it.
 pub(crate) struct Live {
@@ -21,7 +22,7 @@ pub(crate) struct Live {
     /// The target's keys are in the Credential Manager.
     pub(crate) keys_stored: bool,
     /// The target to send to, or why there is none, in the user's words.
-    pub(crate) s3: Result<Arc<S3Target>, String>,
+    pub(crate) s3: Result<Arc<S3Target>, Kept>,
     /// The same target with connections of its own, for the uploads the user starts by hand.
     pub(crate) by_hand: Option<Arc<S3Target>>,
 }
@@ -37,7 +38,7 @@ pub(crate) fn load(cloud: &CloudSettings, keys: &KeyStore) -> Option<Live> {
     let made = |keys| S3Target::of(&config, keys).map(Arc::new).map_err(|error| error.what);
     let (s3, by_hand) = match &stored {
         Some(keys) => (made(keys), made(keys).ok()),
-        None => (Err("The target's keys are missing.".to_owned()), None),
+        None => (Err(kept!("target.no_keys")), None),
     };
     Some(Live { config, keys_stored, s3, by_hand })
 }

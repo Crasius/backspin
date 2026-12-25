@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::CloudCopy;
+use bsp_i18n::{Kept, Text, text};
 use bsp_media::{ByteSource, SourceIdentity};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -87,23 +88,15 @@ pub enum StreamState {
 
 impl StreamState {
     /// The sentence the Viewer shows; none while the clip plays.
-    pub const fn sentence(self) -> Option<&'static str> {
+    pub const fn sentence(self) -> Option<Text> {
         match self {
             Self::Ready => None,
-            Self::Buffering => Some("Buffering"),
-            Self::Lost => {
-                Some("The cloud storage cannot be reached. Check the connection and try again.")
-            }
-            Self::Replaced => {
-                Some("This clip was replaced in the cloud storage and cannot be played from there.")
-            }
-            Self::Gone => Some("This clip is no longer in the cloud storage."),
-            Self::Refused => Some(
-                "The cloud storage refused the access. Test the connection in the Cloud settings.",
-            ),
-            Self::CacheFailed => {
-                Some("The cache folder for cloud clips could not be written. Check the drive.")
-            }
+            Self::Buffering => Some(text!("stream.buffering")),
+            Self::Lost => Some(text!("stream.lost")),
+            Self::Replaced => Some(text!("stream.replaced")),
+            Self::Gone => Some(text!("stream.gone")),
+            Self::Refused => Some(text!("stream.refused")),
+            Self::CacheFailed => Some(text!("stream.cache_failed")),
         }
     }
 
@@ -201,7 +194,7 @@ pub(super) struct Inner {
     pub lane_rate: u64,
     pub trouble: Trouble,
     /// The target's own words for the last failure, for the log.
-    pub detail: Option<String>,
+    pub detail: Option<Kept>,
     /// The cache dropped a block of this clip for room: it is larger than the budget, and
     /// the stream keeps a window of it (`super`, The whole clip).
     pub cramped: bool,
@@ -487,7 +480,8 @@ impl RemoteSource {
             let held = inner.present.get(at).copied().unwrap_or(false);
             match inner.trouble {
                 Trouble::Ended(state) if state == StreamState::Replaced || !held => {
-                    return Err(io::Error::other(state.sentence().unwrap_or("the stream ended")));
+                    let why = state.sentence().map_or("the stream ended", Text::source);
+                    return Err(io::Error::other(why));
                 }
                 _ => {}
             }
@@ -577,7 +571,7 @@ impl Stream {
     }
 
     /// The target's own words for the last failure, for the log and a details line.
-    pub fn detail(&self) -> Option<String> {
+    pub fn detail(&self) -> Option<Kept> {
         self.shared.inner().detail.clone()
     }
 

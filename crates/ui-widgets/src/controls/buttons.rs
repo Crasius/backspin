@@ -37,6 +37,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
     Color32, Galley, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
@@ -343,14 +344,9 @@ pub fn toggle(
 /// "Favourite" with what a click does and its key as the tooltip. A bar's 36 px icon button;
 /// [`Button::head`] in a head.
 pub fn favourite(is_on: bool) -> Button<'static> {
-    let tooltip = if is_on { FAVOURITE_OFF } else { FAVOURITE_ON };
-    Button { name: Some(FAVOURITE), ..Button::icon(icons::STAR, tooltip).pressed(is_on) }
+    let tooltip = if is_on { t!("favourite.remove_key") } else { t!("favourite.add_key") };
+    Button { name: Some(t!("favourite.name")), ..Button::icon(icons::STAR, tooltip).pressed(is_on) }
 }
-
-/// The favourite toggle's name and its tooltips.
-pub const FAVOURITE: &str = "Favourite";
-const FAVOURITE_ON: &str = "Add to favourites (F)";
-const FAVOURITE_OFF: &str = "Remove from favourites (F)";
 
 /// An inline action (module doc): `words` as a subtle 28 px button whose right edge stands at
 /// `right_middle`'s x and whose middle at its y, named `name`; greyed and deaf to clicks
@@ -422,9 +418,7 @@ fn paint(ui: &mut Ui, button: &Button<'_>) -> Response {
     });
     if is_busy {
         let busy = ui.interact(rect, response.id.with("busy"), Sense::hover());
-        busy.widget_info(|| {
-            WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{name} in progress"))
-        });
+        busy.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, t!("busy", name)));
     } else {
         motion::Loop::reset(ui.ctx(), spinner_id(response.id));
     }

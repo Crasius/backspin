@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use bsp_i18n::t;
 use bsp_model::clip::Facet;
 use bsp_model::event::{Event, RoundState};
 use bsp_model::time::Timestamp;
@@ -90,11 +91,11 @@ impl RecordingRun {
                 // The parts are gone after a panic, so nothing sees them half changed.
                 let outcome = catch_unwind(AssertUnwindSafe(|| writer::run(parts)));
                 report(outcome.unwrap_or_else(|_| RecordingOutcome {
-                    entry: Err("the recording writer failed".to_owned()),
+                    entry: Err(t!("recording.writer_failed").to_owned()),
                     cut_short: None,
                 }));
             })
-            .map_err(|e| format!("the recording writer thread: {e}"))?;
+            .map_err(|e| t!("recording.writer_thread", error = e.to_string()))?;
         video.wakes(thread.thread().clone());
         audio.wakes(thread.thread().clone());
         let run = Self { markers, facets, rate_changed, thread: Some(thread) };

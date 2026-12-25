@@ -13,6 +13,7 @@ use bsp_cloud::TargetId;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetKind};
 use bsp_cloud::target::s3::endpoint::with_scheme;
+use bsp_i18n::t;
 use egui::Ui;
 use ui_theme::theme::icons;
 use ui_widgets::controls::buttons::Button;
@@ -94,15 +95,15 @@ impl Form {
     fn missing(&self, model: &Model) -> Option<&'static str> {
         let typed_keys = !self.access_key.is_empty() && !self.secret_key.is_empty();
         if self.place.provider.is_none() {
-            Some("Pick a provider.")
+            Some(t!("missing.provider"))
         } else if self.place.endpoint.trim().is_empty() {
-            Some("Fill in the endpoint.")
+            Some(t!("missing.endpoint"))
         } else if let Err(why) = self.place.region() {
-            Some(why)
+            Some(why.get())
         } else if self.bucket.trim().is_empty() {
-            Some("Fill in the bucket.")
+            Some(t!("missing.bucket"))
         } else if !model.keys_stored && !typed_keys {
-            Some("Fill in both keys.")
+            Some(t!("missing.keys"))
         } else {
             None
         }
@@ -110,21 +111,21 @@ impl Form {
 
     /// Draws the group (module doc).
     pub(super) fn show(&mut self, ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-        group_title(ui, "Where clips go");
-        let stored = if model.keys_stored { "Stored. Type both to replace them." } else { "" };
+        group_title(ui, t!("place.title"));
+        let stored = model.keys_stored.then(|| t!("place.keys_stored"));
         let hints = preset::preset(self.place.provider.unwrap_or(S3Provider::Other));
         card(ui, None, |ui, rows| {
-            rows.setting(ui, ("Provider", None), |ui| {
+            rows.setting(ui, (t!("place.provider"), None), |ui| {
                 // Before a pick the list leads with what to do (module doc).
                 let lead = usize::from(self.place.provider.is_none());
                 let mut labels: Vec<&str> = Vec::with_capacity(PROVIDERS.len() + 1);
                 if lead == 1 {
-                    labels.push("Choose a provider");
+                    labels.push(t!("place.choose_provider"));
                 }
                 labels.extend(PROVIDERS.iter().map(|provider| preset::label(*provider)));
                 let at = self.place.provider.and_then(|p| PROVIDERS.iter().position(|o| *o == p));
                 let mut picked = at.map_or(0, |at| at + lead);
-                if dropdown::choose(ui, Look::PANEL, &labels, &mut picked, "Provider")
+                if dropdown::choose(ui, Look::PANEL, &labels, &mut picked, t!("place.provider"))
                     && let Some(provider) = picked.checked_sub(lead).and_then(|i| PROVIDERS.get(i))
                 {
                     self.place.provider = Some(*provider);
@@ -133,37 +134,37 @@ impl Form {
             if self.place.provider.is_none() {
                 return;
             }
-            rows.setting(ui, ("Endpoint", hints.endpoint_note), |ui| {
-                row_text_field(ui, &mut self.place.endpoint, (hints.endpoint_hint, "Endpoint"))
+            rows.setting(ui, (t!("place.endpoint"), hints.endpoint_note), |ui| {
+                let names = (hints.endpoint_hint, t!("place.endpoint"));
+                row_text_field(ui, &mut self.place.endpoint, names)
             });
             if self.place.asks_region() {
-                rows.setting(ui, ("Region", Some("Optional. Empty is us-east-1.")), |ui| {
-                    row_text_field(ui, &mut self.place.region, ("us-east-1", "Region"))
+                rows.setting(ui, (t!("place.region"), Some(t!("place.region_note"))), |ui| {
+                    row_text_field(ui, &mut self.place.region, ("us-east-1", t!("place.region")))
                 });
             }
-            rows.setting(ui, ("Bucket", None), |ui| {
-                row_text_field(ui, &mut self.bucket, ("backspin", "Bucket"))
+            rows.setting(ui, (t!("place.bucket"), None), |ui| {
+                row_text_field(ui, &mut self.bucket, ("backspin", t!("place.bucket")))
             });
-            rows.setting(ui, ("Folder in the bucket", Some("Empty is the bucket's top.")), |ui| {
-                row_text_field(ui, &mut self.prefix, ("Optional", "Folder in the bucket"))
+            rows.setting(ui, (t!("place.folder"), Some(t!("place.folder_note"))), |ui| {
+                row_text_field(ui, &mut self.prefix, (t!("place.optional"), t!("place.folder")))
             });
-            let hint = (!stored.is_empty()).then_some(stored);
-            rows.setting(ui, ("Access key id", hint), |ui| {
-                row_text_field(ui, &mut self.access_key, ("", "Access key id"))
+            rows.setting(ui, (t!("place.access_key"), stored), |ui| {
+                row_text_field(ui, &mut self.access_key, ("", t!("place.access_key")))
             });
-            rows.setting(ui, ("Secret key", Some("Kept in Windows' Credential Manager.")), |ui| {
-                row_secret_field(ui, &mut self.secret_key, ("", "Secret key"))
+            rows.setting(ui, (t!("place.secret_key"), Some(t!("place.key_kept"))), |ui| {
+                row_secret_field(ui, &mut self.secret_key, ("", t!("place.secret_key")))
             });
             let missing = self.missing(model);
             let testing = model.test == Some(Test::Testing);
-            rows.setting(ui, ("Connection", missing), |ui| {
+            rows.setting(ui, (t!("place.connection"), missing), |ui| {
                 let enabled = missing.is_none() && !testing;
                 let saved = model.target().is_some_and(|target| *target == self.saved_as(model));
                 let typed = !self.access_key.is_empty();
                 let (label, icon) = if saved && !typed {
-                    ("Test again", icons::ARROW_CLOCKWISE)
+                    (t!("test.again"), icons::ARROW_CLOCKWISE)
                 } else {
-                    ("Save and test", icons::LINK_SIMPLE)
+                    (t!("test.save"), icons::LINK_SIMPLE)
                 };
                 let button = Button::primary(label).with_icon(icon).busy(testing);
                 if ui.add_enabled_ui(enabled, |ui| button.show(ui)).inner.clicked() {
@@ -177,12 +178,7 @@ impl Form {
             if let Some((line, tone)) = words::test(model) {
                 message(ui, &line, tone, None);
             } else if model.target().is_none() {
-                message(
-                    ui,
-                    "Nothing uploads until the connection test passed.",
-                    Tone::Neutral,
-                    None,
-                );
+                message(ui, t!("test.first"), Tone::Neutral, None);
             }
         });
     }

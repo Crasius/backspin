@@ -1,0 +1,224 @@
+{
+  "asked": {
+    "not_offered": "Das S3-Add-on bietet das nicht an.",
+    "no_id": "{clip} ist keine Clip-ID.",
+    "needs_clip": "Diese Aktion braucht einen Clip.",
+    "no_action": "Das S3-Add-on kennt die Aktion {action} hier nicht."
+  },
+  "view": {
+    "unknown": "Das S3-Add-on hat keine Ansicht {view}.",
+    "not_opened": "Die Einstellungsseite ließ sich nicht öffnen: {error}."
+  },
+  "menu": {
+    "stop": "Upload stoppen",
+    "upload": "Hochladen zu {place}",
+    "remove_from_pc": "Von diesem PC entfernen",
+    "delete": "Im Cloud-Speicher löschen",
+    "move_back": "Zurück auf diesen PC verschieben",
+    "bring_back": "Zurück auf diesen PC holen"
+  },
+  "clip": {
+    "moved_back": "Der Clip ist wieder auf diesem PC und im Cloud-Speicher gelöscht.",
+    "moved_back_still_named": "Der Clip ist wieder auf diesem PC und im Cloud-Speicher gelöscht, aber seine Begleitdatei nennt die Kopie noch: {error}.",
+    "stopped": "Der Download wurde gestoppt; auf diesem PC hat sich nichts geändert.",
+    "not_in_game": "Nicht während ein Spiel läuft. Versuche es nach dem Spiel noch einmal.",
+    "not_verified": "Die Kopie im Cloud-Speicher ist noch nicht geprüft.",
+    "no_right": "Der Schlüssel dieses Cloud-Speichers darf nicht löschen.",
+    "not_brought_back": "Der Clip wurde nicht zurückgeholt: {error}.",
+    "back_copy_stays": "Der Clip ist wieder auf diesem PC. Seine Kopie bleibt im Cloud-Speicher: {why}.",
+    "video_stays": "Das Video bleibt auf diesem PC: {why}.",
+    "video_left": "Das Video ist nicht mehr auf diesem PC; der Clip wird aus dem Cloud-Speicher abgespielt.",
+    "no_fetch": "Der Clip ließ sich nicht laden: {error}.",
+    "not_fetched": "Der Clip wurde nicht geladen: {error}.",
+    "no_storage": "Es ist kein Cloud-Speicher eingerichtet.",
+    "no_copy": "Dieser Clip hat keine Kopie im eingestellten Cloud-Speicher.",
+    "is_here": "Das Video des Clips ist auf diesem PC.",
+    "nothing_deleted": "Der Schlüssel dieses Cloud-Speichers darf nicht löschen. Es wurde nichts gelöscht.",
+    "not_deleted": "Der Cloud-Speicher hat es nicht ausgeführt: {error}.",
+    "deleted": "Der Clip wurde im Cloud-Speicher gelöscht.",
+    "deleted_still_named": "Der Clip wurde im Cloud-Speicher gelöscht, aber seine Begleitdatei nennt die Kopie noch: {error}."
+  },
+  "stays": {
+    "not_proven": "der Download ließ sich nicht mit ihr abgleichen",
+    "no_right": "der Schlüssel dieses Cloud-Speichers darf nicht löschen",
+    "not_marked": "der Clip ließ sich nicht als zurückgeholt markieren ({error})",
+    "refused": "der Cloud-Speicher hat sie nicht gelöscht ({error})"
+  },
+  "stream": {
+    "no_answer": "Der Cloud-Speicher antwortet nicht: {error}.",
+    "not_opened": "Der Clip ließ sich nicht öffnen: {error}.",
+    "no_pipes": "Die Verbindung zum Abspielen kam nicht zustande: {error}."
+  },
+  "target": {
+    "gone": "Der Cloud-Speicher des Clips steht nicht mehr in den Einstellungen.",
+    "not_returned": "Windows hat die Schlüssel von {name} nicht herausgegeben: {error}.",
+    "no_keys_of": "Die Schlüssel von {name} fehlen. Gib sie in den Einstellungen ein.",
+    "no_keys": "Die Schlüssel des Ziels fehlen.",
+    "unusable": "{name} lässt sich so, wie es eingerichtet ist, nicht nutzen: {error}.",
+    "not_stored": "Windows hat die Schlüssel nicht gespeichert: {error}.",
+    "not_saved": "Die Einstellungen wurden nicht gespeichert: {error}."
+  },
+  "reload": {
+    "base": "settings.json",
+    "own": "Die Einstellungsdatei des Add-ons",
+    "unreadable": "{name} ließ sich nicht lesen ({error}); es wurde nichts geändert"
+  },
+  "card": {
+    "no_name": "Cloud-Speicher",
+    "going": "Wird hochgeladen: {name}",
+    "queued": "Wartet auf Upload: {name}",
+    "went": "Hochgeladen: {name}"
+  },
+  "work": {
+    "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
+    "no_sidecar": "Die Kopie ließ sich nicht in der Begleitdatei vermerken: {error}."
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "wait": {
+    "gate": "{why} {until}",
+    "busy": "Dieser PC nutzt die Verbindung: {other} neben den Uploads, als frei gilt sie bis {quiet}. {until}",
+    "hours": "Außerhalb der Upload-Zeiten; die nächste beginnt um {start} (bis {end}). {until}",
+    "measuring_badge": "Wartet: Leitung wird gemessen",
+    "measuring": "Die Verbindung wird für das Tempolimit der Uploads gemessen; der Upload startet direkt danach, innerhalb einer Minute.",
+    "sweep_badge": "Wartet: räumt auf",
+    "sweep": "Unfertige Uploads werden aus dem Bucket entfernt; der Upload startet direkt danach.",
+    "behind_badge": "Wartet: anderer Upload",
+    "behind": "Ein anderer Clip wird hochgeladen; dieser startet, sobald er fertig ist.",
+    "settling_badge": "Wartet: Clip ändert sich noch",
+    "settling": "Der Clip wurde in den letzten Minuten geändert; der Upload startet, sobald er unverändert bleibt.",
+    "halted_badge": "Wartet: vom Ziel abgelehnt",
+    "halted": "{why} Uploads ruhen, bis du die Einstellungen des Ziels änderst und der Verbindungstest gelingt.",
+    "refused": "Das Ziel hat die Schlüssel abgelehnt."
+  },
+  "status": {
+    "title": "Status",
+    "upload": "Clips hochladen",
+    "last_problem": "Letztes Problem: {problem}",
+    "measuring": "Die Verbindung wird gemessen.",
+    "held_back": "Wartet, bis der Clip nicht mehr geändert wird.",
+    "working": "Lädt {clips, plural, one {einen Clip} other {{clips} Clips}} hoch, {percent} % fertig.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
+    "paused": "Uploads sind pausiert.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
+    "stopped": "Ein Problem hält die Uploads an.",
+    "waiting": "Wartet: {why}{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
+    "up_to_date": "Alles erledigt. Nichts wartet.",
+    "off": "Richte zuerst ein, wohin Clips sollen."
+  },
+  "test": {
+    "saved": "Gespeichert. Der Test startet, wenn kein Spiel läuft.",
+    "testing": "Verbindung wird getestet…",
+    "failed": "Der Test ist fehlgeschlagen: {why}",
+    "passed": "Verbunden. Der Schlüssel darf löschen, Clips lassen sich also auch dort löschen.",
+    "passed_no_delete": "Verbunden. Der Schlüssel darf nicht löschen; Clips werden nur auf diesem PC gelöscht.",
+    "again": "Erneut testen",
+    "save": "Speichern und testen",
+    "first": "Vor bestandenem Verbindungstest wird nichts hochgeladen."
+  },
+  "place": {
+    "title": "Wohin Clips kommen",
+    "provider": "Anbieter",
+    "choose_provider": "Anbieter wählen",
+    "other_provider": "Anderer S3-kompatibler",
+    "endpoint": "Endpunkt",
+    "r2_endpoint": "<Konto-ID>.r2.cloudflarestorage.com",
+    "region_read": "Die Region wird daraus gelesen.",
+    "region": "Region",
+    "region_note": "Optional. Leer heißt us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Ordner im Bucket",
+    "folder_note": "Leer heißt oberste Ebene.",
+    "optional": "Optional",
+    "access_key": "Zugriffsschlüssel-ID",
+    "secret_key": "Geheimer Schlüssel",
+    "key_kept": "In den Windows-Anmeldeinformationen.",
+    "keys_stored": "Gespeichert. Zum Ersetzen beide eingeben.",
+    "connection": "Verbindung"
+  },
+  "missing": {
+    "provider": "Wähle einen Anbieter.",
+    "endpoint": "Gib den Endpunkt ein.",
+    "no_region": "Dieser Endpunkt nennt keine Region.",
+    "bucket": "Gib den Bucket ein.",
+    "keys": "Gib beide Schlüssel ein."
+  },
+  "rules": {
+    "what": "Was hochgeladen wird",
+    "age": "Clips hochladen, älter als",
+    "after": "Nach dem Upload",
+    "kept": "Das Video bleibt auf diesem PC; im Bucket liegt eine Kopie.",
+    "remove_explained": "Nach einem geprüften Upload wird das Video von diesem PC gelöscht, um Platz zu schaffen; die Kopie im Bucket ist die Sicherung. Der Clip bleibt mit Bild, Titel und Tags in deiner Bibliothek und wird aus dem Bucket abgespielt.",
+    "question": "Videos nach geprüftem Upload entfernen?",
+    "confirm": "Nach dem Upload entfernen"
+  },
+  "network": {
+    "title": "Netzwerk",
+    "limit": "Upload-Tempo begrenzen",
+    "at_most": "Höchstens hochladen mit",
+    "limit_name": "Tempolimit für Uploads",
+    "slower": "Langsamer",
+    "faster": "Schneller",
+    "speed": "Dein Upload-Tempo",
+    "line": "Leitungstempo",
+    "lower": "Niedriger",
+    "higher": "Höher",
+    "typed": "Uploads laufen nur, wenn {free} % davon frei sind.",
+    "tested": "Aus dem Tempotest, wohl zu niedrig: Gib deins ein. Für Uploads müssen {free} % davon frei sein.",
+    "metered": "Über getaktete Verbindungen hochladen",
+    "paused": "Uploads sind pausiert; schalte sie unter Status ein."
+  },
+  "hours": {
+    "title": "Upload-Zeiten",
+    "any": "Jederzeit hochladen",
+    "any_note": "Oder nur in den Zeiten, die du festlegst.",
+    "set": "Zeiten festlegen",
+    "name": "Upload-Zeiten {number}",
+    "between": "Hochladen zwischen",
+    "remove": "Diese Zeiten entfernen",
+    "earlier_end": "Früheres Ende",
+    "later_end": "Späteres Ende",
+    "earlier_start": "Früherer Beginn",
+    "later_start": "Späterer Beginn",
+    "add": "Zeiten hinzufügen",
+    "every_day": "Jeden Tag",
+    "weekdays": "Werktags",
+    "weekends": "Am Wochenende"
+  },
+  "speed": {
+    "title": "Tempotest",
+    "test": "Tempo testen",
+    "testing": "Testet…",
+    "again": "Erneut versuchen",
+    "tested": "Getestet",
+    "never": "Noch nicht getestet. Der Test läuft vor dem ersten Upload.",
+    "measured_today": "{rate} zu deinem Bucket; getestet heute {time}.",
+    "measured": "{rate} zu deinem Bucket; getestet am {day}. {month} {time}.",
+    "starting": "Tempotest startet…",
+    "uploading_at": "Upload-Tempo wird getestet… {rate}, noch {left} s",
+    "uploading": "Upload-Tempo wird getestet… noch {left} s",
+    "reading": "Ein Clip wird aus deinem Bucket zurückgelesen… noch {left} s",
+    "failed": "Der Tempotest ist fehlgeschlagen: {why}",
+    "problem": "Leitung messen: {error}",
+    "no_copy": "In der Cloud liegt keine Kopie zum Lesen.",
+    "after_sweep": "Wartet: Zuerst endet das Aufräumen im Bucket.",
+    "after_clip": "Wartet: Zuerst endet der laufende Upload eines Clips.",
+    "after_clips": "Wartet: Zuerst enden die laufenden Uploads.",
+    "paused": "Uploads sind pausiert.",
+    "waits": "Wartet: {why}"
+  },
+  "month": {
+    "jan": "Jan.",
+    "feb": "Feb.",
+    "mar": "März",
+    "apr": "Apr.",
+    "may": "Mai",
+    "jun": "Juni",
+    "jul": "Juli",
+    "aug": "Aug.",
+    "sep": "Sep.",
+    "oct": "Okt.",
+    "nov": "Nov.",
+    "dec": "Dez."
+  }
+}

@@ -23,6 +23,7 @@
 //!   Siege, Marvel Rivals and Rocket League are those of their store pages,
 //!   each with a folder of that id in a Steam library cache; Rainbow Six Siege's is not tested.
 
+use bsp_i18n::Text;
 use bsp_integration::{Game, HudNeeds};
 use bsp_model::game::{GameCatalog, GameId};
 
@@ -62,6 +63,14 @@ pub fn catalog() -> GameCatalog {
     GameCatalog::new(GAMES.iter().map(|game| game.profile()).collect())
 }
 
+/// Hands the words of every game's kinds and modes to the model, so the English ones a clip keeps
+/// are said in the language in use (`bsp_model::clip::words`): a program that shows clips or
+/// names them calls it once at its start.
+pub fn name_words() {
+    let kinds = GAMES.iter().flat_map(|game| game.events.iter().copied());
+    bsp_model::clip::words::know_games(kinds, GAMES.iter().flat_map(|game| game.modes));
+}
+
 /// The game of `id`; `None` for a detected game.
 pub fn by_id(id: &GameId) -> Option<&'static Game> {
     GAMES.iter().copied().find(|game| game.id == id.as_str())
@@ -88,7 +97,7 @@ pub struct BuiltinArt {
     pub hero: &'static [u8],
     /// Whose pictures they are, in the words their rights' owner asks for; the game page's
     /// banner shows it behind an info sign.
-    pub credit: &'static str,
+    pub credit: Text,
 }
 
 /// Where an integration's pictures come from when the user chose none.
@@ -241,7 +250,7 @@ mod tests {
                 }
                 Some(Art::Shipped(art)) => {
                     assert!(jpeg(art.header) && jpeg(art.hero), "{}: two JPEGs", game.id);
-                    assert!(!art.credit.trim().is_empty(), "{}: a credit", game.id);
+                    assert!(!art.credit.get().trim().is_empty(), "{}: a credit", game.id);
                 }
             }
         }

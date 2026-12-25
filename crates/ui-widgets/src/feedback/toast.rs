@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::{t, text};
 use egui::accesskit::Role;
 use egui::{
     Align, Area, Context, Galley, Id, Layout, Order, Rect, Sense, Ui, WidgetInfo, pos2, vec2,
@@ -97,8 +98,8 @@ fn run(ctx: &Context, toasts: &mut Toasts, action: ToastAction, now: f64) {
         let reason = error.to_string();
         toasts.error(
             now,
-            format!("{label} did not work: {reason}."),
-            WaysOut::new(ToastAction::copy("Copy details", reason)),
+            t!("toast.failed", label, reason = &reason),
+            WaysOut::new(ToastAction::copy(text!("toast.copy_details"), reason)),
         );
     }
 }
@@ -152,7 +153,9 @@ fn draw(
             pos2(frame.right() - CLOSE - tokens::SPACE_XS, frame.top() + tokens::SPACE_XS),
             vec2(CLOSE, CLOSE),
         );
-        if crate::within(ui, close, |ui| Button::icon(icons::X, "Dismiss").show(ui).clicked()) {
+        if crate::within(ui, close, |ui| {
+            Button::icon(icons::X, t!("toast.dismiss")).show(ui).clicked()
+        }) {
             took = Some(Took::Dismiss(toast.id()));
         }
         if !toast.actions().is_empty() {

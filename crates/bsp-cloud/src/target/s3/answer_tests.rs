@@ -1,3 +1,5 @@
+use bsp_i18n::text;
+
 use super::*;
 use crate::target::ErrorClass;
 
@@ -48,23 +50,23 @@ fn an_error_text_has_our_words_the_status_the_code_and_what_the_storage_says() {
         <Message>The signature we calculated does not match</Message>\
         <AWSAccessKeyId>AKIDEXAMPLE</AWSAccessKeyId>\
         <StringToSign>AWS4-HMAC-SHA256 abc</StringToSign></Error>";
-    let error = error_in("Sending a part", 403, body).unwrap();
+    let error = error_in(text!("call.part"), 403, body).unwrap();
     assert_eq!(error.problem, Problem::KeysRefused);
     let text = "Sending a part: the target refuses the keys or they lack the right \
         (HTTP 403, SignatureDoesNotMatch). The storage says: The signature we calculated does \
         not match";
-    assert_eq!(error.what, text);
-    assert!(!error.what.contains("AKIDEXAMPLE") && !error.what.contains("HMAC"));
+    assert_eq!(error.what.source(), text);
+    assert!(!error.what.source().contains("AKIDEXAMPLE") && !error.what.source().contains("HMAC"));
     // A cap reads as a cap.
     let capped = "<Error><Code>AccessDenied</Code>\
         <Message>Cannot download file, download bandwidth or transaction (Class B) cap \
         exceeded.</Message></Error>";
-    let error = error_in("Reading", 403, capped).unwrap();
+    let error = error_in(text!("call.read"), 403, capped).unwrap();
     assert_eq!(error.problem, Problem::KeysRefused);
-    let text = "Reading: the target refuses the keys or they lack the right (HTTP 403, \
+    let text = "Reading the object: the target refuses the keys or they lack the right (HTTP 403, \
         AccessDenied). The storage says: Cannot download file, download bandwidth or \
         transaction (Class B) cap exceeded.";
-    assert_eq!(error.what, text);
+    assert_eq!(error.what.source(), text);
     // A message is plain text of a bounded length, and a word that may be a key id is left out.
     let odd = "Key <b>'0051a2b3c4d5e6f0000000001'</b>\r\n is not\tvalid &amp; \u{1b}[31mred";
     assert_eq!(said(odd).as_deref(), Some("Key (left out) is not valid amp; 31mred"));
@@ -72,13 +74,24 @@ fn an_error_text_has_our_words_the_status_the_code_and_what_the_storage_says() {
     assert_eq!(said(" <> \n"), None);
     // A code is reduced to letters and digits, so a service cannot write into the text.
     let code = Some("Bad <b>Code</b>\n; drop");
-    let odd = describe("Reading", Problem::Rejected, 400, (code, None));
-    assert_eq!(odd, "Reading: the target does not take the request (HTTP 400, BadbCodebdrop)");
-    let plain = describe("Reading", Problem::Busy, 503, (None, None));
-    assert_eq!(plain, "Reading: the target is busy or failed inside (HTTP 503)");
-    assert_eq!(error_in("Reading", 500, "<html>Bad gateway</html>"), None, "no error document");
+    let odd = describe(text!("call.read"), Problem::Rejected, 400, (code, None));
+    assert_eq!(
+        odd.source(),
+        "Reading the object: the target does not take the request (HTTP 400, BadbCodebdrop)"
+    );
+    let plain = describe(text!("call.read"), Problem::Busy, 503, (None, None));
+    assert_eq!(
+        plain.source(),
+        "Reading the object: the target is busy or failed inside (HTTP 503)"
+    );
+    assert_eq!(
+        error_in(text!("call.read"), 500, "<html>Bad gateway</html>"),
+        None,
+        "no error document"
+    );
     // CompleteMultipartUpload may answer 200 with an error in the body.
-    let late = error_in("Finishing", 200, "<Error><Code>InternalError</Code></Error>").unwrap();
+    let late =
+        error_in(text!("call.finish"), 200, "<Error><Code>InternalError</Code></Error>").unwrap();
     assert_eq!(late.problem, Problem::Busy);
 }
 

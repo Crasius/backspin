@@ -126,6 +126,7 @@ dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
  "bsp-cloud",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -154,6 +155,7 @@ dependencies = [
  "bsp-addon-kit",
  "bsp-cloud",
  "bsp-decode",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -174,6 +176,7 @@ dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
  "bsp-cloud",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
@@ -659,6 +662,7 @@ dependencies = [
  "bsp-addon",
  "bsp-cloud",
  "bsp-decode",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -679,6 +683,7 @@ dependencies = [
  "bsp-addon",
  "bsp-decode",
  "bsp-games",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -734,6 +739,7 @@ name = "bsp-cloud"
 version = "0.7.3"
 dependencies = [
  "base64 0.23.1",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-store",
@@ -756,6 +762,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-decode",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-sdk",
@@ -772,6 +779,7 @@ name = "bsp-detect"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "bsp-testkit",
@@ -788,6 +796,7 @@ dependencies = [
  "bsp-decode",
  "bsp-encode",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-sdk",
@@ -810,6 +819,7 @@ dependencies = [
  "bsp-events",
  "bsp-games",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-input",
  "bsp-integration",
  "bsp-media",
@@ -831,6 +841,7 @@ name = "bsp-events"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "bsp-policy",
@@ -850,6 +861,7 @@ name = "bsp-games"
 version = "0.7.3"
 dependencies = [
  "bsp-detect",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "game-aimlab",
@@ -877,9 +889,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-i18n"
+version = "0.7.3"
+dependencies = [
+ "fixed_decimal",
+ "icu_locale_core",
+ "icu_plurals",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bsp-input"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "bsp-testkit",
  "skrifa",
@@ -890,6 +915,7 @@ dependencies = [
 name = "bsp-integration"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "serde",
  "serde_json",
@@ -900,6 +926,7 @@ name = "bsp-ipc"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
  "serde",
  "serde_json",
@@ -923,6 +950,7 @@ name = "bsp-model"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
@@ -932,6 +960,7 @@ dependencies = [
 name = "bsp-policy"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
 ]
 
@@ -942,6 +971,7 @@ dependencies = [
  "bsp-addon",
  "bsp-engine",
  "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-ipc",
  "bsp-model",
@@ -975,7 +1005,9 @@ name = "bsp-setup"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
+ "bsp-store",
  "eframe",
  "egui",
  "egui_kittest",
@@ -992,6 +1024,7 @@ name = "bsp-store"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
  "bsp-testkit",
  "serde",
@@ -1842,6 +1875,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "fixed_decimal"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae"
+dependencies = [
+ "displaydoc",
+ "smallvec",
+ "writeable",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1968,6 +2012,7 @@ dependencies = [
 name = "game-aimlab"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -1978,6 +2023,7 @@ dependencies = [
 name = "game-apex-legends"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -1986,6 +2032,7 @@ dependencies = [
 name = "game-battlefield-6"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -1994,6 +2041,7 @@ dependencies = [
 name = "game-cs2"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -2005,6 +2053,7 @@ dependencies = [
 name = "game-deadlock"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2013,6 +2062,7 @@ dependencies = [
 name = "game-dota2"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -2023,6 +2073,7 @@ dependencies = [
 name = "game-kovaaks"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2031,6 +2082,7 @@ dependencies = [
 name = "game-league"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "ring",
@@ -2043,6 +2095,7 @@ dependencies = [
 name = "game-overwatch"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2051,6 +2104,7 @@ dependencies = [
 name = "game-the-finals"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2060,6 +2114,7 @@ name = "game-valorant"
 version = "0.7.3"
 dependencies = [
  "base64 0.23.1",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "ring",
@@ -2390,10 +2445,31 @@ checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
 dependencies = [
  "displaydoc",
  "litemap",
+ "serde",
  "tinystr",
  "writeable",
  "zerovec",
 ]
+
+[[package]]
+name = "icu_locale_fallback"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c"
+dependencies = [
+ "icu_locale_core",
+ "icu_locale_fallback_data",
+ "icu_provider",
+ "potential_utf",
+ "tinystr",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_locale_fallback_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c"
 
 [[package]]
 name = "icu_normalizer"
@@ -2414,6 +2490,25 @@ name = "icu_normalizer_data"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+
+[[package]]
+name = "icu_plurals"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ef046647b445acf95ce0f8083fa292467d3df649959fa9a20f3f8abfd957c5d"
+dependencies = [
+ "fixed_decimal",
+ "icu_locale_fallback",
+ "icu_plurals_data",
+ "icu_provider",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_plurals_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d43ff7df2c1a1d41588a6ddcba354d513d4a3e10eec22c06fe56d13c12a848ea"
 
 [[package]]
 name = "icu_properties"
@@ -2444,6 +2539,8 @@ checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
+ "serde",
+ "stable_deref_trait",
  "writeable",
  "yoke",
  "zerofrom",
@@ -3695,6 +3792,8 @@ version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
+ "serde_core",
+ "writeable",
  "zerovec",
 ]
 
@@ -4773,6 +4872,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
+ "serde_core",
  "zerovec",
 ]
 
@@ -4901,6 +5001,7 @@ dependencies = [
 name = "ui-base"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "eframe",
  "egui",
@@ -4915,6 +5016,7 @@ dependencies = [
 name = "ui-editor"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-input",
  "bsp-media",
  "bsp-model",
@@ -4937,6 +5039,7 @@ name = "ui-library"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-store",
@@ -4955,6 +5058,7 @@ dependencies = [
 name = "ui-overlay"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-input",
  "bsp-model",
  "egui",
@@ -4967,6 +5071,7 @@ name = "ui-player"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "cpal",
@@ -4986,6 +5091,7 @@ name = "ui-settings"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-integration",
  "bsp-ipc",
@@ -5004,6 +5110,7 @@ dependencies = [
 name = "ui-theme"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "egui",
  "egui_kittest",
@@ -5014,6 +5121,7 @@ dependencies = [
 name = "ui-widgets"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "egui",
  "egui_kittest",
@@ -6187,6 +6295,7 @@ dependencies = [
  "displaydoc",
  "yoke",
  "zerofrom",
+ "zerovec",
 ]
 
 [[package]]
@@ -6195,6 +6304,7 @@ version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
+ "serde",
  "yoke",
  "zerofrom",
  "zerovec-derive",

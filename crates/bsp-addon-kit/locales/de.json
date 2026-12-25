@@ -1,0 +1,83 @@
+{
+  "asked": {
+    "needs_clip": "Diese Aktion braucht einen Clip.",
+    "no_action": "{addon} kennt die Aktion {action} hier nicht.",
+    "no_id": "{clip} ist keine Clip-ID.",
+    "not_offered": "{addon} bietet das nicht an."
+  },
+  "card": {
+    "queued": "Wartet auf Upload: {name}"
+  },
+  "check": {
+    "no_answer": "{error}.",
+    "not_written": "Die Datei des Clips ließ sich nicht schreiben: {error}."
+  },
+  "clip": {
+    "no_copy": "Dieser Clip hat keine Kopie {at}.",
+    "is_here": "Das Video des Clips ist auf diesem PC.",
+    "not_checked": "Die Kopie {at} ist noch nicht geprüft.",
+    "not_in_game": "Nicht während ein Spiel läuft. Versuche es nach dem Spiel noch einmal.",
+    "remove_from_pc": "Von diesem PC entfernen",
+    "move_back": "Zurück auf diesen PC verschieben",
+    "bring_back": "Zurück auf diesen PC holen",
+    "delete": "Kopie {at} löschen",
+    "stopped": "Der Download wurde gestoppt; auf diesem PC hat sich nichts geändert.",
+    "not_brought_back": "Der Clip wurde nicht zurückgeholt: {error}.",
+    "back_copy_stays": "Der Clip ist wieder auf diesem PC. Seine Kopie {at} bleibt: {why}.",
+    "moved_back": "Der Clip ist wieder auf diesem PC und von {place} gelöscht.",
+    "moved_back_still_named": "Der Clip ist wieder auf diesem PC und von {place} gelöscht, aber seine Begleitdatei nennt die Kopie noch: {error}.",
+    "video_stays": "Das Video bleibt auf diesem PC: {why}.",
+    "video_left": "Das Video ist nicht mehr auf diesem PC; der Clip wird von {place} abgespielt.",
+    "no_fetch": "Der Clip ließ sich nicht laden: {error}.",
+    "not_fetched": "Der Clip wurde nicht geladen: {error}.",
+    "not_downloaded": "Der Clip wurde nicht heruntergeladen: {error}.",
+    "not_read": "Der Clip ließ sich nicht lesen: {error}.",
+    "nothing_deleted": "{why} Es wurde nichts gelöscht.",
+    "not_deleted": "{place} hat es nicht ausgeführt: {error}.",
+    "deleted": "Die Kopie {at} wurde gelöscht.",
+    "deleted_still_named": "Die Kopie {at} wurde gelöscht, aber die Begleitdatei des Clips nennt sie noch: {error}."
+  },
+  "library": {
+    "gone": "Der Clip ist nicht mehr in der Bibliothek.",
+    "no_clip": "{clip} ist kein Clip."
+  },
+  "program": {
+    "other_contract": "{addon} spricht Vertrag {contract}; die App bot {offered} an."
+  },
+  "rules": {
+    "age": "Alter",
+    "younger": "Jünger",
+    "older": "Älter",
+    "unit": "Einheit des Alters",
+    "auto_clips": "Auto-Clips",
+    "own_clips": "Deine Clips und Schnitte",
+    "recordings": "Lange Aufnahmen",
+    "video": "Das Video auf diesem PC",
+    "keep": "Auf diesem PC behalten",
+    "remove": "Von diesem PC entfernen",
+    "keep_after_all": "Behalten"
+  },
+  "sends": {
+    "stopped": "Der Upload wurde gestoppt."
+  },
+  "stays": {
+    "not_proven": "der Download ließ sich nicht mit ihr abgleichen",
+    "no_delete": "dort lässt sich nichts löschen",
+    "not_marked": "der Clip ließ sich nicht als zurückgeholt markieren ({error})",
+    "refused": "bei {place} ließ sie sich nicht löschen ({error})"
+  },
+  "stream": {
+    "no_copy": "Dieser Clip hat keine geprüfte Kopie {at}.",
+    "no_answer": "{place} antwortet nicht: {error}.",
+    "not_opened": "Der Clip ließ sich nicht öffnen: {error}.",
+    "no_pipes": "Die Verbindung zum Abspielen kam nicht zustande: {error}."
+  },
+  "view": {
+    "not_opened": "Die Einstellungsseite ließ sich nicht öffnen: {error}.",
+    "unknown": "{addon} hat keine Ansicht {view}."
+  },
+  "work": {
+    "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
+    "no_sidecar": "Die Kopie ließ sich nicht in der Begleitdatei vermerken: {error}."
+  }
+}

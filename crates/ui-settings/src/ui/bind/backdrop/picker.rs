@@ -12,6 +12,7 @@
 //! - **Keys.** Each card is a button in the tab order; Enter or a click picks it; Escape is the
 //!   page's (`crate::ui::bind::overlay`) and closes the list.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -43,8 +44,8 @@ const MOST_COLUMNS: u16 = 8;
 const TITLE_LINE: f32 = 22.0;
 const META_LINE: f32 = 18.0;
 /// The list's title, as screen readers name it.
-pub(crate) const TITLE: &str = "Clips on this PC";
-pub(crate) const SHOW_ALL: &str = "Show all clips";
+pub(crate) const TITLE: Text = text!("backdrop.clips");
+pub(crate) const SHOW_ALL: Text = text!("backdrop.show_all");
 
 /// What the user did in the list this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +73,8 @@ pub(crate) fn show(
     let area = Area::new(Id::unique("ui-settings backdrop list"));
     area.order(Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
         let (frame, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Dialog, true, TITLE));
+        response
+            .widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Dialog, true, TITLE.get()));
         ui.painter().add(style::popup_shape(&palette, frame));
         let inner = frame.shrink(PAD);
         let mut ui =
@@ -158,11 +160,11 @@ fn head(ui: &mut Ui, width: f32) {
     let palette = theme::palette(ui.ctx());
     let (row, _) = ui.allocate_exact_size(vec2(width, tokens::ROW_CONTROL), Sense::hover());
     let font = TypeRole::Heading.font();
-    let title = text::line(ui, TITLE, font, palette.text_primary, row.width() / 2.0);
+    let title = text::line(ui, TITLE.get(), font, palette.text_primary, row.width() / 2.0);
     let at = pos2(row.left(), row.center().y - title.size().y / 2.0);
     let rect = Rect::from_min_size(at, title.size());
     let heading = ui.interact(rect, Id::unique("ui-settings backdrop title"), Sense::hover());
-    heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, TITLE));
+    heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, TITLE.get()));
     ui.painter().galley(at, title, palette.text_primary);
 }
 
@@ -178,9 +180,9 @@ fn empty(
             // A filter without a chip is the page's game, which has no clip.
             let chip = games.iter().find(|(id, _)| id == game).map(|(_, name)| name.as_str());
             let name = chip.or(page_game).unwrap_or(game.as_str());
-            format!("No clips of {name} on this PC yet.")
+            t!("backdrop.none_of", name)
         }
-        None => "No clips on this PC yet. A clip you save shows here.".to_owned(),
+        None => t!("backdrop.none").to_owned(),
     };
     let galley =
         text::line(ui, &words, TypeRole::Body.font(), palette.text_secondary, ui.available_width());
@@ -192,7 +194,7 @@ fn empty(
         return false;
     }
     ui.add_space(tokens::SPACE_M);
-    ui.horizontal(|ui| Button::secondary(SHOW_ALL).show(ui).clicked()).inner
+    ui.horizontal(|ui| Button::secondary(SHOW_ALL.get()).show(ui).clicked()).inner
 }
 
 /// One clip's card at `rect` (module doc); whether it was picked.

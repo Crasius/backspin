@@ -50,6 +50,7 @@
 use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
 
+use bsp_i18n::text;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 
 use super::AHEAD_PACE;
@@ -196,7 +197,7 @@ fn fetch_run(shared: &Shared, job: Job, buffer: &mut Vec<u8>) -> Result<(), Targ
         shared.note(&shared.inner());
         let read = shared.target.read(&shared.remote, range, into)?;
         if read == 0 {
-            let what = "the object ends before the length its copy records";
+            let what = text!("copy.ends_early");
             return Err(TargetError::new(Problem::PastEnd, what));
         }
         got += read;
@@ -256,7 +257,7 @@ fn store(shared: &Shared, job: Job, bytes: &[u8], started: Timestamp) {
         Err(error) => {
             tracing::warn!("cloud stream: a block was not written to the cache: {error}");
             inner.trouble = Trouble::Ended(StreamState::CacheFailed);
-            inner.detail = Some(error.to_string());
+            inner.detail = Some(error.to_string().into());
         }
     }
     shared.wake(&mut inner);

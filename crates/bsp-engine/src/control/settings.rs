@@ -34,8 +34,9 @@
 
 use std::sync::mpsc::TrySendError;
 
+use bsp_i18n::Text;
 use bsp_integration::GsiPayload;
-use bsp_model::settings::Settings;
+use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::time::Clock;
 use bsp_policy::TriggerPolicy;
 
@@ -49,7 +50,7 @@ use super::{
     Control, ControlMessage, GSI_RETRY_EVERY, clips, effects, log_tail, report, stats, ticks,
 };
 
-const BUFFER: &str = "Replay buffer on/off";
+const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 
 /// New settings from the recorder (`super`, module doc).
 pub(super) fn apply(control: &mut Control, new: &Settings) {
@@ -160,8 +161,8 @@ pub(super) fn rate_refused(control: &mut Control) {
 fn restart_pipeline(control: &mut Control, run: usize) {
     let game = control.runs[run].game().clone();
     let restart = Input::GameSeen { game, restart: true };
-    if let Err(reason) = effects::apply_input(control, run, restart, BUFFER) {
-        control.fail(BUFFER, reason);
+    if let Err(reason) = effects::apply_input(control, run, restart, BUFFER.get()) {
+        control.fail(BUFFER.get(), reason);
     }
 }
 

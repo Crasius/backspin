@@ -20,6 +20,7 @@
 //! keep what differs from the values the game ships with, one sparse choice per changed value,
 //! and a value set back to the shipped one leaves none (`AutoClipSettings::edit`).
 
+use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_model::time::TimeSpan;
 use egui::accesskit::Role;
@@ -63,7 +64,7 @@ fn columns(left: f32, width: f32, wide: bool) -> [f32; 5] {
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
     let width = ui.available_width();
     let wide = width >= WIDE;
-    let _title = ui_widgets::layout::panel::group_title(ui, "Clip targets");
+    let _title = ui_widgets::layout::panel::group_title(ui, t!("group.targets"));
     let table = rules::table(&page.draft.auto_clips, game);
     // The rows own their words, so the page is free to change while they are drawn.
     let rows = rules::rows(&table, rules::has_rounds(game));
@@ -81,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64
 fn needs(page: &SettingsPage, game: &GameId, id: &str) -> Option<String> {
     let def = bsp_model::event::find(rules::events(game), id)?;
     let source = page.texts.game(game)?.sources.needs(def)?;
-    Some(format!("Needs {source}"))
+    Some(t!("targets.needs", source))
 }
 
 /// The head row naming the columns; the label nodes of Before, After and On, which name a
@@ -98,15 +99,20 @@ fn head(ui: &mut Ui, wide: bool) -> [Id; 3] {
     ui.painter().rect_filled(rect, corners, palette.panel_head);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, palette.line_soft));
     let [label, condition, before, after, on] = columns(rect.left(), rect.width(), wide);
-    let mut names = vec![(label, "What makes a clip", false)];
+    let mut names = vec![(label, t!("group.targets_head"), "label", false)];
     if wide {
-        names.push((condition, "Condition", false));
+        names.push((condition, t!("targets.condition"), "condition", false));
     }
-    names.extend([(before, "Before", true), (after, "After", true), (on, "On", false)]);
+    let [before_id, after_id, on_id] = ["before", "after", "on"];
+    names.extend([
+        (before, t!("targets.before"), before_id, true),
+        (after, t!("targets.after"), after_id, true),
+        (on, t!("status.on"), on_id, false),
+    ]);
     let middle = rect.top() + (card::HEAD - 1.0) / 2.0;
-    let id_of = |words: &str| ui.make_persistent_id(("ui-settings targets head", words));
-    for (left, words, centred) in names {
-        let id = id_of(words);
+    let id_of = |column: &str| ui.make_persistent_id(("ui-settings targets head", column));
+    for (left, words, column, centred) in names {
+        let id = id_of(column);
         let galley =
             text::line(ui, words, TypeRole::Small.font(), palette.text_secondary, f32::INFINITY);
         let x = if centred { left + (SECONDS - galley.size().x) / 2.0 } else { left };
@@ -115,7 +121,7 @@ fn head(ui: &mut Ui, wide: bool) -> [Id; 3] {
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
         ui.painter().galley(cell.min, galley, palette.text_secondary);
     }
-    ["Before", "After", "On"].map(id_of)
+    [before_id, after_id, on_id].map(id_of)
 }
 
 /// A condition's place in `row`: in the Condition column that starts at `column`, or, on a card

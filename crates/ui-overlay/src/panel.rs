@@ -24,6 +24,7 @@
 mod keys;
 mod mouse;
 
+use bsp_i18n::{Language, decimal, language, t};
 use bsp_input::look::Rgb;
 use egui::accesskit::Role;
 use egui::{
@@ -68,18 +69,19 @@ const PREVIEW_KEY: f32 = 24.0;
 const PREVIEW_SMALL: f32 = 0.6;
 const PREVIEW_INSET: f32 = tokens::SPACE_M;
 
-/// A text made from a key, rewritten only when the key changes.
+/// A text made from a key, rewritten only when the key or the language in use changes.
 #[derive(Default)]
 pub struct Memo<K> {
-    key: Option<K>,
+    key: Option<(K, &'static Language)>,
     text: String,
 }
 
 impl<K: PartialEq + Copy> Memo<K> {
     pub fn of(&mut self, key: K, write: impl FnOnce(K) -> String) -> &str {
-        if self.key != Some(key) {
+        let wanted = Some((key, language()));
+        if self.key != wanted {
             self.text = write(key);
-            self.key = Some(key);
+            self.key = wanted;
         }
         &self.text
     }
@@ -103,11 +105,8 @@ pub struct Texts {
 }
 
 fn tenths(value: u32, unit: &str) -> String {
-    if value.is_multiple_of(10) {
-        format!("{}\u{a0}{unit}", value / 10)
-    } else {
-        format!("{}.{}\u{a0}{unit}", value / 10, value % 10)
-    }
+    let places = usize::from(!value.is_multiple_of(10));
+    format!("{}\u{a0}{unit}", decimal(f64::from(value) / 10.0, places))
 }
 
 pub(crate) fn percent(value: u32) -> String {
@@ -133,7 +132,7 @@ pub(crate) fn float(value: u32) -> f32 {
 /// The selected part's name as the inspector's title (module doc).
 pub fn title(ui: &mut Ui, part: Part) {
     let palette = theme::palette(ui.ctx());
-    let words = if part == Part::Mouse { "Mouse" } else { "Keys" };
+    let words = part.name();
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TITLE), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words));
@@ -166,7 +165,7 @@ fn shown_keys<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>) {
     });
     section(
         ui,
-        "Keys shown",
+        t!("panel.keys_shown"),
         false,
         |ui| {
             if let Some(aside) = &aside {
@@ -174,7 +173,7 @@ fn shown_keys<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>) {
             }
         },
         |ui| {
-            note(ui, "Click a key to show or hide it.");
+            note(ui, t!("panel.click_a_key"));
             arrange::picker(ui, ctx, arrange::Columns::One);
             ui.add_space(tokens::SPACE_M);
             arrange::reset_all(ui, ctx);
@@ -312,11 +311,12 @@ pub(crate) fn value_font() -> egui::FontId {
 
 /// One of `labels` as segments that span the row's control and value columns (module doc); the
 /// parts keep the arrows while one has the focus. Each part is a tab stop and reads as a radio
-/// button; the arrows on a focused part choose the one beside it. True when the choice changed.
+/// button; the arrows on a focused part choose the one beside it. `salt` tells the segments of two
+/// rows apart. True when the choice changed.
 pub(crate) fn segments(
     ui: &mut Ui,
     sliders: &mut Vec<Id>,
-    labels: &[&str],
+    (salt, labels): (&str, &[&str]),
     chosen: &mut usize,
 ) -> bool {
     let palette = theme::palette(ui.ctx());
@@ -333,7 +333,7 @@ pub(crate) fn segments(
     for (index, label) in labels.iter().enumerate() {
         let left = inner.left() + float(u32::try_from(index).unwrap_or(0)) * (part + gap);
         let cell = Rect::from_min_size(pos2(left, inner.top()), vec2(part, inner.height()));
-        let id = ui.make_persistent_id(("segment", index, *label));
+        let id = ui.make_persistent_id(("segment", salt, index));
         sliders.push(id);
         let response = ui.interact(cell, id, Sense::click());
         let is_chosen = *chosen == index;
@@ -352,7 +352,7 @@ pub(crate) fn segments(
                 *chosen = to;
                 changed = true;
                 ui.memory_mut(|memory| {
-                    memory.request_focus(ui.make_persistent_id(("segment", to, labels[to])));
+                    memory.request_focus(ui.make_persistent_id(("segment", salt, to)));
                 });
             }
         }
@@ -389,7 +389,7 @@ pub(crate) fn stepper(ui: &mut Ui, value: &str, (less, more): (&str, &str), name
     let plus = Rect::from_min_max(pos2(rect.right() - STEP_CELL, rect.top()), rect.max);
     let mut step = 0;
     for (cell, words, icon, by) in [(minus, less, icons::MINUS, -1), (plus, more, icons::PLUS, 1)] {
-        let response = ui.interact(cell, frame.id.with(words), Sense::click());
+        let response = ui.interact(cell, frame.id.with(by), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
         let fill = state_fill(ui, &response, egui::Color32::TRANSPARENT);
         ui.painter().rect_filled(cell.shrink(1.0), tokens::RADIUS_SMALL, fill);
@@ -522,6 +522,7 @@ pub(crate) fn note(ui: &mut Ui, words_: &str) {
 
 #[cfg(test)]
 mod tests {
+    use bsp_i18n::{LANGUAGES, set_language};
     use egui::{Color32, Context, RawInput};
     use ui_theme::theme::fonts;
 
@@ -536,18 +537,19 @@ mod tests {
     /// points off their field's right edge. Every row's name fits the label column whole, every
     /// value a slider can show fits the value field whole with `VALUE_PAD` on both
     /// sides, and every segmented control's label fits its part with the same room, in the app's
-    /// font; the columns have fixed widths, so this holds at every window size.
+    /// font and in every language; the columns have fixed widths, so this holds at every window size.
     #[test]
     fn every_size_and_its_name_fit_their_columns_whole() {
         let ctx = Context::default();
         fonts::install(&ctx);
         let (mut value, mut name, mut widest) = (0.0_f32, 0.0_f32, String::new());
-        let mut segment = 0.0_f32;
-        for pass in 0..2 {
+        let mut segments: Vec<(f32, String)> = Vec::new();
+        // Each language takes its turn, after a frame that loads the font.
+        let turns = std::iter::once(None).chain(LANGUAGES.iter().map(Some));
+        for turn in turns {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                if pass == 0 {
-                    return;
-                }
+                let Some(language) = turn else { return };
+                set_language(language);
                 let measure = |words: &str, font: egui::FontId| {
                     text::line(ui, words, font, Color32::WHITE, f32::INFINITY).size().x
                 };
@@ -569,7 +571,7 @@ mod tests {
                     values.push(percent(whole));
                 }
                 values.extend(mouse::COUNTS_SHOWN.map(mouse::counts_text));
-                values.push("Off".to_owned());
+                values.push(keys::OFF.get().to_owned());
                 for shown in &values {
                     value = value.max(measure(shown, value_font()));
                 }
@@ -587,34 +589,36 @@ mod tests {
                     &DepthShows::ALL.map(DepthShows::label),
                     &KeysBackdrop::ALL.map(KeysBackdrop::label),
                 ];
-                let state: &[&str] = &["Idle", "Pressed"];
+                let state: &[&str] = &[t!("keys.idle"), t!("keys.pressed")];
                 let sets = rows
                     .iter()
                     .map(|labels| (*labels, control))
                     .chain([(state, keys::STATE_WIDTH)]);
                 for (labels, room) in sets {
                     let cell = part(room, labels.len());
-                    for label in labels {
-                        let needed = measure(label, TypeRole::Chip.font()) + 2.0 * VALUE_PAD;
-                        segment = segment.max(needed - cell);
-                    }
+                    let widths = labels.iter().map(|label| measure(label, TypeRole::Chip.font()));
+                    let lacks = widths.map(|width| width + 2.0 * VALUE_PAD - cell);
+                    segments.extend(lacks.zip(labels.iter().map(|label| (*label).to_owned())));
                 }
                 let names = [arrange::WIDE, arrange::HIGH];
                 for label in mouse::LABELS.iter().chain(keys::LABELS).chain(&names) {
+                    let label = label.get();
                     let width = measure(label, TypeRole::Label.font());
                     if width > name {
                         name = width;
-                        widest = (*label).to_owned();
+                        widest = label.to_owned();
                     }
                 }
             });
             // No renderer takes the font atlas here.
             output.textures_delta.clear();
         }
+        set_language(&LANGUAGES[0]);
         assert!(value > 0.0 && value <= VALUE - 2.0 * VALUE_PAD, "the widest value: {value}");
         // One width for every row: no wider than the widest value needs, to a whole 4 points.
         assert!(VALUE - 2.0 * VALUE_PAD - value < 4.0, "the widest value {value} in {VALUE}");
-        assert!(segment <= 0.0, "a segment's label lacks {segment} of its room");
+        segments.retain(|(lack, _)| *lack > 0.0);
+        assert!(segments.is_empty(), "labels of segments lack room: {segments:?}");
         assert!(name <= LABEL - GAP, "the longest name, {widest}: {name}");
     }
 
@@ -635,7 +639,8 @@ mod tests {
             });
             row(ui, "Mode", |ui| {
                 let mut chosen = 0;
-                segments(ui, &mut sliders, &["Wrap", "Pan", "Spring"], &mut chosen);
+                let modes = ["Wrap", "Pan", "Spring"];
+                segments(ui, &mut sliders, ("mode", &modes), &mut chosen);
                 edges.push(ui.min_rect().right());
             });
             row(ui, "Keys wide", |ui| {

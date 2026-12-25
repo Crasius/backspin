@@ -11,14 +11,15 @@
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, Text, text};
 use bsp_model::ids::ClipId;
 
 use super::mailbox::{Mail, Post};
 
-type Word = Result<(), String>;
+type Word = Result<(), Kept>;
 
 /// What a job hears whose wait the user ended.
-const STOPPED: &str = "The upload was stopped.";
+const STOPPED: Text = text!("sends.stopped");
 
 /// A clip a job waits for.
 pub(super) struct Sending {
@@ -57,9 +58,9 @@ pub(super) fn send<M: Send + 'static>(post: &Post<M>, clip: ClipId, stop: &StopS
     let back = post.clone();
     stop.on_stop(move || {
         // The job may have gone on to its next step: then nobody listens.
-        if word.try_send(Err(STOPPED.to_owned())).is_ok() {
+        if word.try_send(Err(STOPPED.into())).is_ok() {
             back.send(Mail::Unsend(clip));
         }
     });
-    heard.recv().unwrap_or_else(|_program_ends| Err(STOPPED.to_owned()))
+    heard.recv().unwrap_or_else(|_program_ends| Err(STOPPED.into()))
 }

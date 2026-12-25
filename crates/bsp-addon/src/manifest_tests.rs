@@ -49,6 +49,19 @@ fn a_manifest_of_data_only_needs_four_fields() {
     assert_eq!(manifest.targets().count(), 0);
 }
 
+#[test]
+fn a_manifests_words_follow_the_language_and_fall_back_to_its_own() {
+    let mut manifest = cloud_s3();
+    let words = r#"{"name":"S3-Speicher","titles":{"settings":"Cloudspeicher"}}"#;
+    manifest.translations.insert("de".to_owned(), serde_json::from_str(words).unwrap());
+    assert_eq!(manifest.name_in("de"), "S3-Speicher");
+    assert_eq!(manifest.title_in("settings", "de"), Some("Cloudspeicher"));
+    assert_eq!(manifest.name_in("fr"), manifest.name);
+    let target = manifest.targets().next().unwrap();
+    assert_eq!(manifest.label_in(&target.id, "de"), Some(target.label.as_str()));
+    assert_eq!(manifest.title_in("nowhere", "de"), None);
+}
+
 /// Every reason the base refuses a manifest, each reached.
 #[test]
 fn a_manifest_is_held_to_its_folder_and_its_program_to_the_prefix() {

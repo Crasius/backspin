@@ -33,6 +33,8 @@
 //! `Encoder` binds to one thread (NVENC's sequence-header query must run on the thread that
 //! encodes): create it on the encoder thread and keep it there.
 
+bsp_i18n::catalog!("en", "de");
+
 mod config;
 mod error;
 pub mod nal;

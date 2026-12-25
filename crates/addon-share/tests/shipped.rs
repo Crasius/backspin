@@ -29,6 +29,7 @@ use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::KeyStore;
 use bsp_cloud::settings::{AfterUpload, AgeUnit, TargetCheck, UploadAge};
+use bsp_i18n::Language;
 use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, Sidecar};
@@ -235,6 +236,7 @@ impl Rig {
             instance: format!("test.share.{unique}"),
             keys: KeyStore::for_tests(&format!("BackspinTest/share/{unique}")),
             pacing: Pacing::Stepped(Arc::clone(&self.clock)),
+            system_language: Language::of_tag("en").expect("the app speaks English"),
             in_front: Arc::default(),
             own_process: false,
         }
@@ -342,4 +344,49 @@ fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
         _ => None,
     });
     assert_eq!(doing, Some(Activity::Waiting), "nothing starts again");
+}
+
+/// The app switches its language while a clip waits: the status that stands says its reason in the
+/// new one, without a word from the recorder, and in English again after the switch back.
+#[test]
+fn a_switch_of_the_apps_language_says_the_standing_status_anew() {
+    let rig = Rig::new();
+    let recorder_pipe = format!(r"\\.\pipe\Backspin.test.share.recorder.{}", rig.unique);
+    let addon_pipe = format!(r"\\.\pipe\Backspin.test.share.{}", rig.unique);
+    let recorder =
+        FakeRecorder::start(&recorder_pipe, RecorderState::Buffering { game: GameId::new("test") });
+    let setup = rig.setup(recorder_pipe, addon_pipe.clone());
+    let (ended, program) = mpsc::channel();
+    std::thread::spawn(move || drop(ended.send(addon_share::serve(setup))));
+    rig.clock.wait_rest(0);
+    let (sender, events) = mpsc::channel();
+    let app = AddonClient::connect(&addon_pipe, move |event| {
+        let _test_gone = sender.send(event);
+    })
+    .unwrap();
+    recorder.heard(&rig.clock);
+
+    let until = |reason: &str| {
+        loop {
+            match events.recv().expect("the add-on runs") {
+                AddonEvent::Notice(FromAddon::Status(status))
+                    if status.waits_for.as_deref() == Some(reason) =>
+                {
+                    break;
+                }
+                AddonEvent::Notice(_other) => {}
+                other @ AddonEvent::Disconnected(_) => {
+                    panic!("no status says {reason:?}: {other:?}")
+                }
+            }
+        }
+    };
+    app.send(&ToAddon::QueryStatus).unwrap();
+    until("A game is running.");
+    app.send(&ToAddon::SetLanguage { tag: "de".to_owned() }).unwrap();
+    until("Ein Spiel läuft.");
+    app.send(&ToAddon::SetLanguage { tag: "en".to_owned() }).unwrap();
+    until("A game is running.");
+    app.send(&ToAddon::Shutdown).unwrap();
+    assert_eq!(program.recv().unwrap().unwrap(), Ended::Stopped);
 }

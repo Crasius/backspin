@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread::Thread;
 
+use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::Timestamp;
 
@@ -66,9 +67,9 @@ impl Cut {
     /// The reason the user reads.
     pub(crate) fn reason(self) -> &'static str {
         match self {
-            Self::DeviceLost => "the GPU was lost and did not come back",
-            Self::FormatChanged => "the video format changed",
-            Self::CaptureLost => "the capture of the game did not come back",
+            Self::DeviceLost => t!("recording.device_lost"),
+            Self::FormatChanged => t!("recording.format_changed"),
+            Self::CaptureLost => t!("recording.capture_lost"),
         }
     }
 

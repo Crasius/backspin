@@ -32,6 +32,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
 use bsp_model::settings::StorageSettings;
@@ -243,9 +244,7 @@ pub struct InsideOneDrive;
 
 impl InsideOneDrive {
     /// The refusal in the user's words, beside the folder field.
-    pub const MESSAGE: &'static str = "This folder is inside OneDrive, which can keep a file \
-        only online and take its copy off this PC, so clips could break or go missing. Choose a \
-        folder outside OneDrive.";
+    pub const MESSAGE: Text = text!("folder.onedrive");
 }
 
 /// Refuses a clips folder inside `OneDrive` (module doc, `OneDrive`); the folder picker's check.

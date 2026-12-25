@@ -1,0 +1,121 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "knife_kill": {
+      "one": "Messer-Kill",
+      "many": "Messer-Kills",
+      "title": "Messer-Kill"
+    },
+    "first_blood": {
+      "one": "First Blood",
+      "many": "First Bloods",
+      "title": "First Blood"
+    },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "Clutch",
+      "hint": "Runde gewonnen, obwohl aus deinem Team nur noch du gelebt hast"
+    },
+    "team_ace": {
+      "one": "Team-Ace",
+      "many": "Team-Aces",
+      "title": "Team-Ace",
+      "hint": "Jeder aus deinem Team hatte einen Kill in einer gewonnenen Runde"
+    },
+    "flawless": {
+      "one": "Flawless",
+      "many": "Flawless-Runden",
+      "title": "Flawless"
+    },
+    "thrifty": {
+      "one": "Thrifty",
+      "many": "Thrifty-Runden",
+      "title": "Thrifty",
+      "hint": "Dein Team hat eine Runde mit weniger Ausrüstung gewonnen"
+    },
+    "spike_defuse": {
+      "one": "Spike entschärft",
+      "many": "Spike-Entschärfungen",
+      "title": "Entschärfung"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    },
+    "spike_plant": {
+      "one": "Spike platziert",
+      "many": "Spike-Platzierungen",
+      "title": "Platzierung"
+    },
+    "match_win": {
+      "one": "Match gewonnen",
+      "many": "Matchsiege",
+      "title": "Match gewonnen"
+    },
+    "death": {
+      "one": "Tod",
+      "many": "Tode",
+      "title": "Tod"
+    }
+  },
+  "sources": {
+    "log": "Match, Modus und Runden",
+    "report": "Kills, Assists, Runden und der Spike",
+    "hud": "Deine Kills und Tode"
+  },
+  "hud": {
+    "kill_feed": {
+      "name": "Killfeed",
+      "place": "oben rechts"
+    },
+    "kill_banner": {
+      "name": "Kill-Banner",
+      "place": "unter dem Fadenkreuz"
+    },
+    "spectator_prompt": {
+      "name": "Zuschauerhinweis",
+      "place": "unten links"
+    }
+  },
+  "credit": "Backspin was created under Riot Games' \"Legal Jibber Jabber\" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.",
+  "modes": {
+    "standard": "Competitive, Unrated und Premier",
+    "swiftplay": "Swiftplay",
+    "spike_rush": "Spike Rush",
+    "replication": "Replikation",
+    "deathmatch": "Deathmatch",
+    "team_deathmatch": "Team-Deathmatch",
+    "escalation": "Eskalation",
+    "range": {
+      "label": "The Range",
+      "in_a_match": "der Range"
+    },
+    "other": {
+      "label": "Andere Modi",
+      "in_a_match": "diesem Modus"
+    }
+  },
+  "riot": {
+    "not_running": "Der Riot Client läuft nicht",
+    "client_unread": "Die Antwort des Riot Client ließ sich nicht lesen",
+    "lockfile_unread": "Die Lockfile des Riot Client ließ sich nicht lesen",
+    "refused": "Riot hat die Matchdaten nicht herausgegeben",
+    "region": "Die Matchdaten von Riot kommen aus einer Region, die Backspin nicht kennt",
+    "not_described": "Das beendete Match war nicht beschrieben",
+    "unread": "Die Matchdaten von Riot ließen sich nicht lesen",
+    "not_you": "Die Matchdaten von Riot nennen dich nicht"
+  }
+}

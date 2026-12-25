@@ -11,6 +11,7 @@
 
 use std::io::{Cursor, Read};
 
+use bsp_i18n::{Kept, Text, text};
 use rusty_s3::Credentials;
 use ureq::http::request::Builder;
 use ureq::http::{HeaderMap, Request};
@@ -32,7 +33,7 @@ pub(super) enum Payload<'a> {
 /// One request: its method, its signed URL, and the headers that were signed with it.
 pub(super) struct Call<'a> {
     /// What the call does, for the error text ("Sending a part").
-    pub what: &'static str,
+    pub what: Text,
     pub method: &'static str,
     pub url: String,
     pub headers: &'a [(&'a str, &'a str)],
@@ -52,14 +53,14 @@ impl Answer {
     }
 
     /// The body as text, for the XML answers.
-    pub fn text(mut self, what: &str) -> Result<String, TargetError> {
+    pub fn text(mut self, what: Text) -> Result<String, TargetError> {
         read_text(&mut self.body).ok_or_else(|| {
-            TargetError::new(Problem::Unreachable, format!("{what}: the answer broke off"))
+            TargetError::of_call(Problem::Unreachable, what, text!("why.answer_broke_off"))
         })
     }
 
     /// Fills `into` from the body; how many bytes came.
-    pub fn read_into(self, what: &str, into: &mut [u8]) -> Result<usize, TargetError> {
+    pub fn read_into(self, what: Text, into: &mut [u8]) -> Result<usize, TargetError> {
         read_into(what, self.body, into)
     }
 }
@@ -79,13 +80,15 @@ impl Wire {
         &self.credentials
     }
 
-    /// `text` without the keys, should it hold one (module doc, No secret in an error).
-    pub fn scrubbed(&self, text: String) -> String {
+    /// `what` without the keys, should it hold one (module doc, No secret in an error). A key can
+    /// only be in what the service sent, which is the same in every language.
+    pub fn scrubbed(&self, what: Kept) -> Kept {
+        let text = what.source();
         let keys = [self.credentials.key(), self.credentials.secret()];
         if keys.iter().any(|key| text.contains(key)) {
-            keys.iter().fold(text, |text, key| text.replace(key, "[key]"))
+            keys.iter().fold(text, |text, key| text.replace(key, "[key]")).into()
         } else {
-            text
+            what
         }
     }
 
@@ -102,7 +105,7 @@ impl Wire {
                 error.what = self.scrubbed(error.what);
                 error
             })
-            .inspect_err(|error| tracing::debug!("{what} failed: {error}"))
+            .inspect_err(|error| tracing::debug!("{} failed: {error}", what.source()))
     }
 
     fn exchange(&self, call: Call<'_>) -> Result<Answer, TargetError> {
@@ -114,8 +117,7 @@ impl Wire {
         let agent = self.line.agent();
         let run = |request: Builder, body: SendBody<'_>| {
             let request = request.body(body).map_err(|_| {
-                let why = format!("{what}: the request could not be built");
-                TargetError::new(Problem::BadSetup, why)
+                TargetError::of_call(Problem::BadSetup, what, text!("why.no_request"))
             })?;
             agent.run(request).map_err(|error| transport_error(what, &error))
         };

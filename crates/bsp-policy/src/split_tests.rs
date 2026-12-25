@@ -2,6 +2,7 @@
 //! (10 s before, 3 s after) and Death off, the shipped fight span (90 s) and watch (30 s), the
 //! default two-minute buffer, and a ten-minute recording.
 
+use bsp_i18n::Text;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::event::{ClipDefault, Event, EventDef, EventSource, Mark, Role, Words};
 use bsp_model::game::GameId;
@@ -13,7 +14,12 @@ use super::{Piece, Recording, split};
 const fn moment(id: &'static str, clip: ClipDefault) -> EventDef {
     EventDef {
         id,
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip,

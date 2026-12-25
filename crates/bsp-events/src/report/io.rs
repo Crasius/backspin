@@ -31,6 +31,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 
+use bsp_i18n::t;
 use bsp_integration::{Answer, HeaderValue, ReportDef, ReportError, ReportIo, ReportRoot, Secret};
 
 use super::net::{self, Internet, Unanswered};
@@ -152,31 +153,28 @@ impl Machinery {
 
     fn refuse(&mut self, refused: Refused) -> ReportError {
         let provider = self.def.provider;
-        self.fail(
-            format!("refused {}", refused.words()),
-            format!("{provider}'s match data could not be asked for"),
-        )
+        self.fail(format!("refused {}", refused.words()), t!("report.not_asked", provider))
     }
 
     fn file_failed(&mut self, why: &str) -> ReportError {
         let provider = self.def.provider;
-        self.fail(format!("a file {why}"), format!("A file of {provider} did not read"))
+        self.fail(format!("a file {why}"), t!("report.file_unread", provider))
     }
 
     fn unanswered(&mut self, step: &str, error: Unanswered) -> ReportError {
         let provider = self.def.provider;
         let (kind, words) = match error {
-            Unanswered::NoConnection => ("no connection", format!("No connection to {provider}")),
-            Unanswered::TimedOut => ("a timeout", format!("No connection to {provider}")),
+            Unanswered::NoConnection => ("no connection", t!("report.no_connection", provider)),
+            Unanswered::TimedOut => ("a timeout", t!("report.no_connection", provider)),
             Unanswered::Tls(reason) => {
                 self.notes.extend(reason.map(|reason| format!("{step}: TLS: {reason}")));
-                ("a TLS failure", format!("The secure connection to {provider} failed"))
+                ("a TLS failure", t!("report.not_secure", provider))
             }
             Unanswered::Unreadable => {
-                ("an answer outside our limits", format!("{provider}'s answer did not read"))
+                ("an answer outside our limits", t!("report.answer_unread", provider))
             }
             Unanswered::Unsendable => {
-                ("a request that could not be sent", format!("{provider} could not be asked"))
+                ("a request that could not be sent", t!("report.unsendable", provider))
             }
         };
         self.fail(format!("{step}: {kind}"), words)
@@ -225,21 +223,19 @@ impl ReportIo for Machinery {
         match net::loopback_get((port, root), path, (name, value), self.timeouts) {
             Ok(body) => Ok(body),
             Err(GetError::Status(401 | 403)) => Err(ReportError::Denied),
-            Err(GetError::Status(status)) => Err(self.fail(
-                format!("loopback: status {status}"),
-                format!("{provider}'s local API did not answer the request"),
-            )),
-            Err(GetError::Unreachable) => Err(self.fail(
-                "loopback: no answer".to_owned(),
-                format!("{provider}'s local API does not answer"),
-            )),
+            Err(GetError::Status(status)) => Err(self
+                .fail(format!("loopback: status {status}"), t!("report.local_refused", provider))),
+            Err(GetError::Unreachable) => {
+                Err(self
+                    .fail("loopback: no answer".to_owned(), t!("report.local_silent", provider)))
+            }
             Err(GetError::Malformed) => Err(self.fail(
                 "loopback: an answer outside our limits".to_owned(),
-                format!("{provider}'s local API did not answer the request"),
+                t!("report.local_refused", provider),
             )),
             Err(GetError::Tls(reason)) => Err(self.fail(
                 format!("loopback: TLS: {reason}"),
-                "The local API's certificate is not the pinned one".to_owned(),
+                t!("report.local_certificate").to_owned(),
             )),
         }
     }

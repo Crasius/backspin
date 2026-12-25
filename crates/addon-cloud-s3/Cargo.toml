@@ -24,6 +24,7 @@ test-launch = ["bsp-cloud/test-support"]
 [dependencies]
 bsp-addon.workspace = true
 bsp-addon-kit.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 bsp-ipc.workspace = true
@@ -39,6 +40,7 @@ ui-theme.workspace = true
 ui-widgets.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The key store under a root of the tests' own, the target in memory.
 bsp-cloud = { workspace = true, features = ["test-support"] }

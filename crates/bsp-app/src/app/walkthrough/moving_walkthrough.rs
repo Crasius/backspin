@@ -272,7 +272,7 @@ fn record(entry: &ClipEntry, place: &str, stands: bool) {
 struct Dials(Vec<(&'static str, Arc<FakeDial>)>);
 
 impl Dial for Dials {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
+    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
         self.of(&addon.id).dial(addon, deliver)
     }
 }

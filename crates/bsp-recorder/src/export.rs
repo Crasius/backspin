@@ -52,9 +52,12 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
 pub fn run(job_file: &Path) -> ExitCode {
     // The tuning's result has no log to go to; an export at normal priority still works.
     let _tuning = process::tune();
-    let adapter = AppPaths::for_user()
-        .ok()
-        .and_then(|paths| settings_file::load(&paths).settings.general.gpu);
+    let general = AppPaths::for_user()
+        .map(|paths| settings_file::load(&paths).settings.general)
+        .unwrap_or_default();
+    // The key caps of an overlay are drawn into the picture.
+    bsp_i18n::set_language(general.language.over(bsp_i18n::system_language()));
+    let adapter = general.gpu;
     let control = Arc::new(Control::new());
     let heard = Arc::clone(&control);
     // Without the thread no word is heard; the export still ends on its own.

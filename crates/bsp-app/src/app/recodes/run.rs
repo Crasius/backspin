@@ -21,6 +21,7 @@ use std::process::ChildStdin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::{
     EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure, ExportJob, ExportNotice, SoundAsk,
     VideoAsk,
@@ -42,7 +43,7 @@ pub enum Told {
     /// The new video was not smaller; the clip is as it was.
     NotSmaller,
     /// Why the clip stays as it was, for the user.
-    Failed(String),
+    Failed(Kept),
     /// The user cancelled it; the clip is as it was.
     Cancelled,
 }
@@ -133,13 +134,13 @@ fn start(video: PathBuf, recode: Recode, job_dir: PathBuf, tell: &Tell) -> Arc<d
     let thread = std::thread::Builder::new().name("bsp-app-recode".to_owned()).spawn(move || {
         let last = match read_entry(&video) {
             Ok(entry) => run(&entry, recode, &job_dir, &heard, &*told),
-            Err(error) => Told::Failed(format!("The clip could not be read: {error}.")),
+            Err(error) => Told::Failed(kept!("clip_unread", error = error.to_string())),
         };
         told(last);
     });
     if let Err(error) = thread {
         tracing::warn!(%error, "re-encode: no thread for the run");
-        tell(Told::Failed("Backspin could not start the re-encode. Try again.".to_owned()));
+        tell(Told::Failed(text!("recode.no_start").into()));
     }
     input
 }
@@ -153,7 +154,7 @@ fn run(
     tell: &dyn Fn(Told),
 ) -> Told {
     let Ok(temp) = bsp_store::atomic::temp_path(&entry.video_path) else {
-        return Told::Failed("The clip's file has no name to write beside.".to_owned());
+        return Told::Failed(text!("recode.no_name").into());
     };
     let job = ExportJob {
         source: entry.video_path.clone(),
@@ -189,16 +190,14 @@ fn encode(
 ) -> Result<ByteSize, Told> {
     let (job_file, mut worker) = worker::start(job_dir, job).map_err(|not| {
         Told::Failed(match not {
-            NotStarted::NoWorker => "The recorder's program is missing, so nothing can be \
-                re-encoded. Reinstall Backspin."
-                .to_owned(),
-            NotStarted::NoJobFile => "Backspin could not write the job. Try again.".to_owned(),
+            NotStarted::NoWorker => text!("recode.no_worker").into(),
+            NotStarted::NoJobFile => text!("recode.no_job").into(),
         })
     })?;
     if let Some(stdin) = worker.stdin.take() {
         input.attach(stdin);
     }
-    let mut last = Err(Told::Failed("The re-encode ended without a result. Try again.".to_owned()));
+    let mut last = Err(Told::Failed(text!("recode.no_result").into()));
     if let Some(output) = worker.stdout.take() {
         for line in BufReader::new(output).lines() {
             let Ok(line) = line else { break };
@@ -265,58 +264,54 @@ fn swap(entry: &ClipEntry, temp: &Path, bytes: ByteSize) -> Told {
 
 fn unreadable(what: &str) -> Told {
     tracing::warn!("re-encode: the new video read back wrong ({what}); the clip stays");
-    Told::Failed(
-        "The new video did not read back as it was written, so the clip stays as it is. Check \
-         the drive and try again."
-            .to_owned(),
-    )
+    Told::Failed(text!("recode.unread_back").into())
 }
 
 /// The plain reason the swap failed (UW-03), as the editor's cut words it.
-fn swap_sentence(error: &io::Error) -> String {
+fn swap_sentence(error: &io::Error) -> Kept {
     // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_UNABLE_TO_REMOVE_REPLACED: a
     // program holds the video without the share to delete it.
     if matches!(error.raw_os_error(), Some(32 | 33 | 1175)) {
-        "Another program has the clip open. Close it there and try again.".to_owned()
+        text!("recode.clip_open").into()
     } else if VideoChanged::is(error) {
-        "The clip changed while it was re-encoded, so it stays as it is now.".to_owned()
+        text!("recode.clip_changed").into()
     } else {
         disk_sentence(error)
     }
 }
 
-fn disk_sentence(error: &io::Error) -> String {
+fn disk_sentence(error: &io::Error) -> Kept {
     if error.kind() == io::ErrorKind::StorageFull || matches!(error.raw_os_error(), Some(39 | 112))
     {
-        "The drive is full. The clip stays as it is.".to_owned()
+        text!("recode.full").into()
     } else {
-        format!("The clip could not be replaced ({error}). It stays as it is.")
+        kept!("recode.not_replaced", error = error.to_string())
     }
 }
 
 /// The user's sentence for a worker's failure (UW-03).
-fn sentence(reason: ExportFailure) -> String {
+fn sentence(reason: ExportFailure) -> Kept {
     let said = match reason {
         ExportFailure::FullChroma => {
-            "The clip is recorded in 4:4:4, whose colour detail a re-encode would lose."
+            text!("recode.full_chroma")
         }
-        ExportFailure::TenBit => "A 10-bit clip can't be re-encoded.",
-        ExportFailure::Undecodable(_) => "The graphics card can't decode this clip.",
+        ExportFailure::TenBit => text!("recode.ten_bit"),
+        ExportFailure::Undecodable(_) => text!("recode.undecodable"),
         ExportFailure::NoEncoder => {
-            "No hardware encoder is free. Close other programs that record and try again."
+            text!("recode.no_encoder")
         }
-        ExportFailure::NoCodec => "The graphics card doesn't encode the codec this template names.",
-        ExportFailure::DiskFull => "The drive is full.",
-        ExportFailure::Source => "The clip could not be read.",
+        ExportFailure::NoCodec => text!("recode.no_codec"),
+        ExportFailure::DiskFull => text!("recode.drive_full"),
+        ExportFailure::Source => text!("recode.unread"),
         ExportFailure::Destination
         | ExportFailure::Job
         | ExportFailure::Cancelled
         | ExportFailure::NoInput
         | ExportFailure::NothingToDraw
         | ExportFailure::TooLong
-        | ExportFailure::Other => "The re-encode failed.",
+        | ExportFailure::Other => text!("recode.failed"),
     };
-    format!("{said} The clip stays as it is.")
+    kept!("recode.stays", why = &Kept::from(said))
 }
 
 fn remove(path: &Path) {
@@ -423,7 +418,7 @@ mod tests {
         std::fs::write(&entry.video_path, b"cut meanwhile").unwrap();
         let smaller = ByteSize::from_bytes(1);
         let Told::Failed(sentence) = swap(&entry, &temp, smaller) else { panic!("refused") };
-        assert!(sentence.contains("changed while it was re-encoded"), "{sentence}");
+        assert!(sentence.said().contains("changed while it was re-encoded"), "{sentence:?}");
         assert_eq!(std::fs::read(&entry.video_path).unwrap(), b"cut meanwhile");
     }
 }

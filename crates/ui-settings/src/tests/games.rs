@@ -62,7 +62,7 @@ fn open_cs2(harness: &mut egui_kittest::Harness<'_, super::State>) {
 
 /// Opens Detection's popover in the gallery's head.
 fn open_detection(harness: &mut egui_kittest::Harness<'_, super::State>) {
-    press(harness, Role::Button, DETECTION);
+    press(harness, Role::Button, DETECTION.get());
     harness.run_settled();
 }
 
@@ -194,7 +194,7 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     open_cs2(&mut harness);
     assert_eq!(tabs(&harness), ["Auto clips", "Recording", "Audio"]);
     let declared = bsp_games::by_id(&cs2()).expect("CS2 is registered").events;
-    let expected: Vec<&str> = declared.iter().map(|def| def.words.one).collect();
+    let expected: Vec<&str> = declared.iter().map(|def| def.words.one.get()).collect();
     assert_eq!(target_rows(&harness), expected, "declared order");
     assert!(shows(&harness, "In one round"), "the streak's, from its condition");
     assert!(!has(&harness, Role::Label, "Bookmark"), "the bookmark is no target");
@@ -683,7 +683,7 @@ fn valorant_names_its_sources_and_a_target_says_it_needs_riot_match_data() {
     );
     assert!(shows(&harness, "Your kills and deaths, live. On this PC."));
     assert!(shows(&harness, "after each match. Online from Riot."));
-    assert!(!has(&harness, Role::TextInput, PORT), "the port is the gallery's");
+    assert!(!has(&harness, Role::TextInput, PORT.get()), "the port is the gallery's");
     shot(&mut harness, "game-valorant-list");
     harness.key_press(egui::Key::Escape);
     harness.run_settled();
@@ -713,7 +713,7 @@ fn the_port_sits_in_the_gallerys_head() {
     let scratch = Scratch::new("games-detection");
     let mut harness = games(&scratch);
     open_detection(&mut harness);
-    assert!(has(&harness, Role::TextInput, PORT), "the port");
+    assert!(has(&harness, Role::TextInput, PORT.get()), "the port");
     shot(&mut harness, "games-detection");
 }
 

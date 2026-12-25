@@ -20,6 +20,7 @@
 //!   left starts again for the same game once it is back, within [`RECORDING_WAIT`]; later it
 //!   is left off, since an old intent should not start a recording by surprise.
 
+use bsp_i18n::{Text, text};
 use bsp_model::control::PipelineCommand;
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
@@ -94,14 +95,14 @@ impl Presence {
         self.asleep || self.locked || self.disconnected
     }
 
-    /// Why the pipeline does not run while away, for the answer to a command.
-    pub(super) fn reason(&self) -> Option<&'static str> {
+    /// Why the pipeline does not run while away: the whole answer to a command.
+    pub(super) fn reason(&self) -> Option<Text> {
         if self.asleep {
-            Some("the computer sleeps")
+            Some(text!("paused.asleep"))
         } else if self.locked {
-            Some("Windows is locked")
+            Some(text!("paused.locked"))
         } else if self.disconnected {
-            Some("the session is not on a screen")
+            Some(text!("paused.off_screen"))
         } else {
             None
         }

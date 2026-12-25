@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use bsp_i18n::t;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -48,20 +49,20 @@ impl FacetKind {
     pub const ALL: [Self; 3] = [Self::Mode, Self::Map, Self::Scenario];
 
     /// "Mode", "Map": one value, the heading of a filter and the label of a clip's detail.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Mode => "Mode",
-            Self::Map => "Map",
-            Self::Scenario => "Scenario",
+            Self::Mode => t!("facet.mode.one"),
+            Self::Map => t!("facet.map.one"),
+            Self::Scenario => t!("facet.scenario.one"),
         }
     }
 
     /// "Modes", "Maps": every value of the kind ("All maps").
-    pub const fn plural(self) -> &'static str {
+    pub fn plural(self) -> &'static str {
         match self {
-            Self::Mode => "Modes",
-            Self::Map => "Maps",
-            Self::Scenario => "Scenarios",
+            Self::Mode => t!("facet.mode.many"),
+            Self::Map => t!("facet.map.many"),
+            Self::Scenario => t!("facet.scenario.many"),
         }
     }
 }

@@ -3,6 +3,7 @@
 //! edges. Each page has one primary action at the foot's right end; Uninstall, the destructive
 //! one, stands apart at the left end of the maintenance page's foot and asks first.
 
+use bsp_i18n::t;
 use egui::{Align, Layout, Margin, Ui, UiBuilder, Vec2, vec2};
 use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::buttons::Button;
@@ -33,7 +34,7 @@ pub fn show(setup: &mut Setup, ui: &mut Ui) {
     match setup.page.clone() {
         Page::Loading => {
             dialog::title(&mut page, "Backspin Setup");
-            dialog::text(&mut page, "Reading the setup…");
+            dialog::text(&mut page, t!("window.reading"));
         }
         Page::Broken(reason) => broken(setup, &mut page, &reason),
         Page::Choose => choose(setup, &mut page),
@@ -45,9 +46,9 @@ pub fn show(setup: &mut Setup, ui: &mut Ui) {
 }
 
 fn broken(setup: &mut Setup, ui: &mut Ui, reason: &str) {
-    dialog::title(ui, "This setup cannot install");
+    dialog::title(ui, t!("broken.title"));
     dialog::text(ui, reason);
-    dialog::text(ui, "Download the setup again.");
+    dialog::text(ui, t!("broken.again"));
     if foot_close(ui) {
         setup.wants_close = true;
     }
@@ -58,16 +59,16 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
     let existing = setup.existing().cloned();
     match &existing {
         None => {
-            dialog::title(ui, "Install Backspin");
-            dialog::text(ui, &format!("Version {version}, for your Windows account only."));
+            dialog::title(ui, t!("choose.install_title"));
+            dialog::text(ui, &t!("choose.version", version));
         }
         Some(found) => {
-            dialog::title(ui, "Backspin is installed");
-            let installed = found.version.as_deref().unwrap_or("unknown");
+            dialog::title(ui, t!("choose.installed_title"));
+            let installed = found.version.as_deref().unwrap_or(t!("choose.unknown"));
             let line = if installed == version {
-                format!("Version {version}. Switch add-ons on or off and apply.")
+                t!("choose.same", version)
             } else {
-                format!("Version {installed}. Apply updates it to {version}.")
+                t!("choose.update", installed, version)
             };
             dialog::text(ui, &line);
         }
@@ -76,11 +77,12 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
     panel::card(ui, None, |ui, rows| {
         if let Some(found) = &existing {
             let folder = found.dir.display().to_string();
-            rows.setting(ui, ("Folder", Some(&folder)), |_| {});
+            rows.setting(ui, (t!("choose.folder"), Some(&folder)), |_| {});
         } else {
-            rows.setting(ui, ("Folder", None), |ui| {
+            rows.setting(ui, (t!("choose.folder"), None), |ui| {
                 let size = vec2(FIELD_WIDTH.min(ui.available_width()), tokens::FIELD_HEIGHT);
-                text_field(ui, &mut setup.dir_text, ("Install folder", "Install folder"), size);
+                let name = t!("choose.install_folder");
+                text_field(ui, &mut setup.dir_text, (name, name), size);
             });
         }
     });
@@ -88,13 +90,13 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
     addons_card(setup, ui);
     let is_installed = existing.is_some();
     let (apply, uninstall) = dialog::foot(ui, |ui| {
-        let words = if is_installed { "Apply" } else { "Install" };
+        let words = if is_installed { t!("choose.apply") } else { t!("choose.install") };
         let enabled = !setup.dir_text.trim().is_empty();
         let apply = ui.add_enabled_ui(enabled, |ui| Button::primary(words).show(ui)).inner;
         let uninstall = is_installed
             && ui
                 .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    Button::danger("Uninstall").outlined().show(ui)
+                    Button::danger(t!("choose.uninstall")).outlined().show(ui)
                 })
                 .inner
                 .clicked();
@@ -108,8 +110,8 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
 }
 
 fn addons_card(setup: &mut Setup, ui: &mut Ui) {
-    panel::card(ui, Some("What to install"), |ui, rows| {
-        rows.setting(ui, ("Backspin", Some("The recorder and the app. Always installed.")), |ui| {
+    panel::card(ui, Some(t!("choose.what")), |ui, rows| {
+        rows.setting(ui, ("Backspin", Some(t!("choose.base"))), |ui| {
             switch_disabled(ui, true, "Backspin");
         });
         for row in &mut setup.rows {
@@ -123,12 +125,12 @@ fn addons_card(setup: &mut Setup, ui: &mut Ui) {
 
 fn confirm_uninstall(setup: &mut Setup, ui: &mut Ui) {
     let folder = setup.existing().map(|found| found.dir.display().to_string()).unwrap_or_default();
-    dialog::title(ui, "Uninstall Backspin?");
-    dialog::text(ui, &format!("Removes the programs and add-ons from {folder}."));
-    dialog::text(ui, "Your clips, your library and your settings stay.");
+    dialog::title(ui, t!("uninstall.title"));
+    dialog::text(ui, &t!("uninstall.removes", folder));
+    dialog::text(ui, t!("uninstall.stays"));
     let (yes, no) = dialog::foot(ui, |ui| {
-        let yes = Button::danger("Uninstall").show(ui).clicked();
-        let no = Button::secondary("Cancel").show(ui).clicked();
+        let yes = Button::danger(t!("choose.uninstall")).show(ui).clicked();
+        let no = Button::secondary(t!("uninstall.cancel")).show(ui).clicked();
         (yes, no)
     });
     if yes {
@@ -144,19 +146,20 @@ fn confirm_uninstall(setup: &mut Setup, ui: &mut Ui) {
 
 fn done(setup: &mut Setup, ui: &mut Ui, work: Work) {
     if work == Work::Uninstall {
-        dialog::title(ui, "Backspin was removed");
-        dialog::text(ui, "Your clips, your library and your settings are still there.");
+        dialog::title(ui, t!("done.removed"));
+        dialog::text(ui, t!("done.still_there"));
         if foot_close(ui) {
             setup.wants_close = true;
         }
         return;
     }
-    let title = if work == Work::Install { "Backspin is installed" } else { "Changes applied" };
+    let is_new = work == Work::Install;
+    let title = if is_new { t!("done.installed") } else { t!("done.changed") };
     dialog::title(ui, title);
-    dialog::text(ui, "Find Backspin in the Start menu.");
+    dialog::text(ui, t!("done.find"));
     let (start, close) = dialog::foot(ui, |ui| {
-        let start = Button::primary("Start Backspin").show(ui).clicked();
-        let close = Button::secondary("Close").show(ui).clicked();
+        let start = Button::primary(t!("done.start")).show(ui).clicked();
+        let close = Button::secondary(t!("window.close")).show(ui).clicked();
         (start, close)
     });
     if start {
@@ -168,14 +171,14 @@ fn done(setup: &mut Setup, ui: &mut Ui, work: Work) {
 
 fn failed(setup: &mut Setup, ui: &mut Ui, work: Work, reason: &str) {
     let title = match work {
-        Work::Uninstall => "Backspin could not be removed",
-        Work::Install | Work::Change => "The setup could not finish",
+        Work::Uninstall => t!("failed.not_removed"),
+        Work::Install | Work::Change => t!("failed.not_finished"),
     };
     dialog::title(ui, title);
     dialog::text(ui, reason);
     let (back, close) = dialog::foot(ui, |ui| {
-        let back = Button::primary("Back").show(ui).clicked();
-        let close = Button::secondary("Close").show(ui).clicked();
+        let back = Button::primary(t!("failed.back")).show(ui).clicked();
+        let close = Button::secondary(t!("window.close")).show(ui).clicked();
         (back, close)
     });
     if back {
@@ -187,14 +190,14 @@ fn failed(setup: &mut Setup, ui: &mut Ui, work: Work, reason: &str) {
 
 fn working(ui: &mut Ui, work: Work, progress: Progress) {
     let title = match work {
-        Work::Install => "Installing Backspin",
-        Work::Change => "Applying changes",
-        Work::Uninstall => "Removing Backspin",
+        Work::Install => t!("working.install"),
+        Work::Change => t!("working.change"),
+        Work::Uninstall => t!("working.uninstall"),
     };
     let (step, fraction) = match progress {
-        Progress::Stopping => ("Closing Backspin…", None),
-        Progress::Copying(fraction) => ("Copying files…", Some(fraction)),
-        Progress::Finishing => ("Finishing…", None),
+        Progress::Stopping => (t!("working.closing"), None),
+        Progress::Copying(fraction) => (t!("working.copying"), Some(fraction)),
+        Progress::Finishing => (t!("working.finishing"), None),
     };
     dialog::title(ui, title);
     dialog::text(ui, step);
@@ -205,5 +208,5 @@ fn working(ui: &mut Ui, work: Work, progress: Progress) {
 
 /// A foot with Close alone; whether it was clicked.
 fn foot_close(ui: &mut Ui) -> bool {
-    dialog::foot(ui, |ui| Button::primary("Close").show(ui).clicked())
+    dialog::foot(ui, |ui| Button::primary(t!("window.close")).show(ui).clicked())
 }

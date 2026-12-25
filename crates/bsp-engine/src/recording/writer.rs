@@ -43,6 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use bsp_i18n::{Text, t, text};
 use bsp_input::LogReader;
 use bsp_media::{Durability, FragmentWriter, Sample, TrackSpec};
 use bsp_model::clip::course::{self, MatchMark, RoundMark};
@@ -71,7 +72,7 @@ pub(crate) struct RecordingOutcome {
 }
 
 /// The reason given when a feed overflowed.
-pub(crate) const DISK_BEHIND: &str = "the disk could not keep up";
+pub(crate) const DISK_BEHIND: Text = text!("recording.disk_behind");
 
 pub(crate) struct WriterParts {
     pub(crate) video: FeedConsumer,
@@ -110,14 +111,14 @@ pub(crate) fn run(mut parts: WriterParts) -> RecordingOutcome {
     let mut open = match wait_for_keyframe(&mut parts, &mut scratch) {
         Some(Ok(open)) => open,
         Some(Err(error)) => {
-            let error = format!("The recording did not start: {error}");
+            let error = t!("recording.not_started", error);
             return RecordingOutcome { entry: Err(error), cut_short: None };
         }
         None => {
-            let error = "the recording ended before its first frame".to_owned();
+            let error = t!("recording.no_frame").to_owned();
             let cut = parts.video.cut().map(|cut| cut.reason().to_owned());
             let cut_short =
-                cut.or_else(|| parts.video.overflowed().then(|| DISK_BEHIND.to_owned()));
+                cut.or_else(|| parts.video.overflowed().then(|| DISK_BEHIND.get().to_owned()));
             return RecordingOutcome { entry: Err(error), cut_short };
         }
     };
@@ -152,7 +153,7 @@ pub(crate) fn run(mut parts: WriterParts) -> RecordingOutcome {
         let overflowed = parts.video.overflowed() || parts.audio.overflowed();
         let ended = parts.video.is_finished() && parts.audio.is_finished();
         if failure.is_some() || overflowed || ended {
-            let cut_short = failure.or_else(|| overflowed.then(|| DISK_BEHIND.to_owned()));
+            let cut_short = failure.or_else(|| overflowed.then(|| DISK_BEHIND.get().to_owned()));
             return RecordingOutcome { entry: finish(open, &parts), cut_short };
         }
         if !worked {
@@ -196,15 +197,15 @@ fn open_file(
     utc_offset_minutes: i32,
     origin: bsp_model::time::Timestamp,
 ) -> Result<Open, String> {
-    let tracks = specs.tracks().ok_or("the encoder has no sequence header yet")?;
+    let tracks = specs.tracks().ok_or_else(|| t!("recording.no_header"))?;
     let sidecar = sidecar::draft(draft, &tracks);
     let local = draft.created.with_offset_minutes(utc_offset_minutes);
     // The clips folder only (module doc).
     let path = library::new_clip_path(paths, &sidecar, local).map_err(|error| {
-        format!(
-            "the clips folder {} cannot be written ({error}). Connect its drive or choose another \
-             folder.",
-            paths.clips_dir().display()
+        t!(
+            "recording.folder",
+            folder = paths.clips_dir().display().to_string(),
+            error = error.to_string()
         )
     })?;
     let specs = tracks.all();

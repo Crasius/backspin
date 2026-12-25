@@ -46,6 +46,7 @@ use bsp_cloud::settings::{LineMeasurement, NetworkLimits};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::transfer::Lanes;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::Bitrate;
 
@@ -54,7 +55,7 @@ use crate::ui::{Run, Speed};
 /// A measurement that failed is tried again after this (our own).
 pub(crate) const RETRY: TimeSpan = TimeSpan::from_secs(10 * 60);
 /// What the status says while a measurement runs.
-pub(crate) const MEASURING: &str = "Measuring the connection.";
+pub(crate) const MEASURING: Text = text!("status.measuring");
 
 /// The measurement a round wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +85,7 @@ pub(crate) struct Measuring {
     /// The download rate alone was tried and failed with the copies known so far.
     download_failed: bool,
     /// Why the last whole measurement failed, in the user's words (module doc, The page).
-    failed: Option<String>,
+    failed: Option<Kept>,
     /// The user's asks taken so far.
     asks: u64,
     /// The measurements that ended with a result.
@@ -163,7 +164,7 @@ impl Measuring {
                     Wanted::Line => {
                         self.asked = false;
                         self.not_before = Some(now + RETRY);
-                        self.failed = Some(error.to_string());
+                        self.failed = Some(error.words());
                     }
                     Wanted::Download => self.download_failed = true,
                 }
@@ -195,7 +196,7 @@ impl Measuring {
             None if self.asked => Some(held.map_or(Run::Starting, Run::Waiting)),
             None => None,
         };
-        let failed = if run.is_some() { None } else { self.failed.clone() };
+        let failed = if run.is_some() { None } else { self.failed.as_ref().map(Kept::said) };
         Speed { run, failed, asks: self.asks, done: self.done, ..Speed::default() }
     }
 }
@@ -258,9 +259,7 @@ pub(crate) fn run(
         (Wanted::Download, Some(copy)) => {
             measure::measure_download(&probe, copy).map(Found::Download)
         }
-        (Wanted::Download, None) => {
-            Err(MeasureError::Line("No copy in the cloud to read.".to_owned()))
-        }
+        (Wanted::Download, None) => Err(MeasureError::Line(kept!("speed.no_copy"))),
     }
 }
 
@@ -318,7 +317,7 @@ mod tests {
         assert_eq!(measuring.wanted(&limits, Some(CABLE), true, NOW), Some(Wanted::Download));
 
         // The copy could not be read: not again before another copy came, or the user asks.
-        let gone = MeasureError::Line("gone".to_owned());
+        let gone = MeasureError::Line("gone".into());
         assert_eq!(
             measuring.ended(Wanted::Download, Err(gone.clone()), &mut limits, NOW),
             Err(gone)
@@ -350,7 +349,7 @@ mod tests {
     fn a_failed_measurement_waits_before_it_is_tried_again() {
         let mut measuring = Measuring::default();
         let mut limits = NetworkLimits::default();
-        let failed = MeasureError::Line("The counters cannot be read.".to_owned());
+        let failed = MeasureError::Line("The counters cannot be read.".into());
         assert_eq!(
             measuring.ended(Wanted::Line, Err(failed.clone()), &mut limits, NOW),
             Err(failed)
@@ -391,7 +390,7 @@ mod tests {
         let reading = measuring.shown(Some((read, 0)), None, NOW + ms(4_000)).run;
         assert_eq!(reading, Some(Run::Reading { left: 6 }));
 
-        let refused = MeasureError::Line("Could not reach the bucket.".to_owned());
+        let refused = MeasureError::Line("Could not reach the bucket.".into());
         assert!(measuring.ended(Wanted::Line, Err(refused), &mut limits, NOW).is_err());
         let failed = measuring.shown(None, None, NOW);
         assert_eq!(

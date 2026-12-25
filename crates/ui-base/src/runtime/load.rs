@@ -8,10 +8,12 @@
 use std::fmt::Display;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::{Text, text};
+
 use super::background::{Background, Task, TaskPoll};
 
 /// What a view says when a job ended without a result (it panicked).
-pub const LOST: &str = "The background work stopped unexpectedly.";
+pub const LOST: Text = text!("load.lost");
 
 /// The state of one value loaded once.
 #[derive(Default)]
@@ -41,7 +43,7 @@ impl<T: Send + 'static> Load<T> {
             TaskPoll::Pending => return false,
             TaskPoll::Done(Ok(value)) => Self::Ready(value),
             TaskPoll::Done(Err(error)) => Self::Failed(error),
-            TaskPoll::Lost => Self::Failed(LOST.to_owned()),
+            TaskPoll::Lost => Self::Failed(LOST.get().to_owned()),
         };
         *self = next;
         true
@@ -251,7 +253,7 @@ mod tests {
         load.start(&background, || -> Result<u32, String> { panic!("the job fails") });
         background.wait_idle();
         assert!(load.poll());
-        assert_eq!(load.error(), Some(super::LOST));
+        assert_eq!(load.error(), Some(super::LOST.get()));
     }
 
     #[test]

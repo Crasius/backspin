@@ -13,13 +13,19 @@
 //!   the assists miss recall (92.1 %): badges that show while the player is dead are not counted
 //!   (`docs/games.md`, Deadlock).
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
 
 /// Several kills in one fight; no source sends its count; it ships on (module doc).
 pub static MULTI_KILL: EventDef = EventDef {
     id: "multi_kill",
-    words: Words { one: "Multi-kill", many: "Multi-kills", title: "multi-kill", hint: None },
-    value: Some(ValueWords { pattern: "{n}K", named: &[] }),
+    words: Words {
+        one: text!("events.multi_kill.one"),
+        many: text!("events.multi_kill.many"),
+        title: text!("events.multi_kill.title"),
+        hint: None,
+    },
+    value: Some(ValueWords { pattern: text!("events.multi_kill.count"), named: &[] }),
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 12, 4),
     role: Role::Streak { of: "kill", tiers: &[] },
@@ -30,7 +36,12 @@ pub static MULTI_KILL: EventDef = EventDef {
 /// The `KILL` badge: the player's own kill of an enemy hero.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Kill", many: "Kills", title: "kill", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 10, 3),
@@ -42,7 +53,12 @@ pub static KILL: EventDef = EventDef {
 /// The `ASSIST` badge.
 pub static ASSIST: EventDef = EventDef {
     id: "assist",
-    words: Words { one: "Assist", many: "Assists", title: "assist", hint: None },
+    words: Words {
+        one: text!("events.assist.one"),
+        many: text!("events.assist.many"),
+        title: text!("events.assist.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::TriangleUp,
     clip: ClipDefault::new(false, 8, 3),

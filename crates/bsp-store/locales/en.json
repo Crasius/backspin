@@ -1,0 +1,14 @@
+{
+  "folder": {
+    "onedrive": "This folder is inside OneDrive, which can keep a file only online and take its copy off this PC, so clips could break or go missing. Choose a folder outside OneDrive.",
+    "fallback": "{reason}; the fallback folder: {error}"
+  },
+  "clip": {
+    "locked": "another program is changing this clip",
+    "changed": "the clip's video changed while the replacement was made",
+    "title": "the title has no usable characters"
+  },
+  "picture": {
+    "no_picture": "the file is no JPEG or PNG"
+  }
+}

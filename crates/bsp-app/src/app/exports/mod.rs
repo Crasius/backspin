@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::t;
 use bsp_ipc::{SoundAsk, VideoAsk};
 use bsp_model::clip::Trim;
 use bsp_model::settings::{PresetId, Settings};
@@ -168,11 +169,20 @@ impl Exports {
         }
         if let Some(standing) = &self.recode_card {
             let lines = super::recodes::words::card(standing);
-            let shown = job_card::show_lines(ctx, "Re-encodes", &lines, free);
+            let shown = job_card::show_lines(ctx, t!("recode.name"), &lines, free);
             self.recode_took = self.recode_took.or(shown.act);
             free = above(free, shown.rect);
         }
         free
+    }
+
+    /// Names the queue's clips again, in the language in use now.
+    pub fn retitle(&mut self, library: &Library) {
+        self.queue.retitle(|video| {
+            let mut entries = library.entries().iter();
+            let entry = entries.find(|entry| entry.video_path == video)?;
+            Some(ui_library::logic::words::title(&entry.sidecar))
+        });
     }
 
     fn start(&mut self, id: JobId, order: Order) {
@@ -237,7 +247,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
         folder: folder.to_path_buf(),
         length: ask.range.map(|range| range.end - range.start).or(whole),
         range: ask.range,
-        preset_name: preset.map(|preset| preset.name.clone()).unwrap_or_default(),
+        preset_name: preset.map(|preset| preset.label().to_owned()).unwrap_or_default(),
         preset: ask.preset,
         make,
     }

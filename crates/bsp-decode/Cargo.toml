@@ -19,6 +19,7 @@ doctest = false
 test-support = []
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-media.workspace = true
 bsp-gpu.workspace = true
@@ -33,6 +34,7 @@ windows = { workspace = true, features = ["Win32_Graphics_Dxgi"] }
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
 # The fixture clips: AV1, HEVC, H.264 and HEVC 4:4:4.
 bsp-media = { workspace = true, features = ["test-support"] }

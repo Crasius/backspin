@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use bsp_i18n::t;
 /// The line before a licence or a notice block, and the one around a program's heading.
 const BLOCK_RULE: &str =
     "================================================================================";
@@ -56,6 +57,16 @@ pub(crate) struct Package {
 }
 
 impl Package {
+    /// The licence expression in the language in use: "MIT oder Apache-2.0" in German.
+    pub(crate) fn licence_words(&self) -> String {
+        let said = |words: String, (english, own): (&str, &str)| {
+            words.replace(&format!(" {english} "), &format!(" {own} "))
+        };
+        [("or", t!("licences.or")), ("and", t!("list.join")), ("with", t!("licences.with"))]
+            .into_iter()
+            .fold(self.licence.clone(), said)
+    }
+
     /// Whether every word of `query` (trimmed, lower case) starts a word of its name or licence:
     /// "mpl" finds MPL-2.0 but not "simplecss", "symph" finds the symphonia crates.
     pub(crate) fn matches(&self, query: &str) -> bool {
@@ -81,7 +92,7 @@ impl Notices {
             .filter_map(|at| self.licences.get(*at))
             .map(|licence| licence.title.as_str())
             .collect();
-        titles.join(" and ")
+        titles.join(&format!(" {} ", t!("list.join")))
     }
 
     /// `package`'s licence text; several each under its title.

@@ -99,11 +99,11 @@ fn pick(stage: &mut Stage, name: &str, entry: &str) {
 }
 
 fn is_open(stage: &Stage) -> bool {
-    stage.harness.query_by_role_and_label(Role::Switch, REPLAY_BUFFER).is_some()
+    stage.harness.query_by_role_and_label(Role::Switch, REPLAY_BUFFER.get()).is_some()
 }
 
 fn open(stage: &mut Stage) {
-    click_on(stage, Role::Button, QUICK_SETTINGS);
+    click_on(stage, Role::Button, QUICK_SETTINGS.get());
     assert!(is_open(stage), "a click on the state opens the quick settings");
 }
 
@@ -159,8 +159,8 @@ fn the_state_opens_the_running_games_and_their_settings() {
     let mut stage = started("quick-one", Some(&[]));
     open(&mut stage);
     assert_eq!(tiles(&stage), [format!("{CS2}, in front, replay buffer on")]);
-    assert!(stage.harness.query_by_role_and_label(Role::Button, ADD_GAME).is_some());
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    assert!(stage.harness.query_by_role_and_label(Role::Button, ADD_GAME.get()).is_some());
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True), "the buffer runs");
     assert!(is_chosen(&stage, "Game window"));
     assert!(is_chosen(&stage, "144"));
@@ -178,14 +178,17 @@ fn the_state_opens_the_running_games_and_their_settings() {
     assert_eq!(resolution.as_deref(), Some("Same as the game"));
     let keep = value(&stage, Role::ComboBox, "Keep the last");
     assert_eq!(keep.as_deref(), Some("2 minutes"));
-    let mic = value(&stage, Role::ComboBox, MICROPHONE);
+    let mic = value(&stage, Role::ComboBox, MICROPHONE.get());
     assert_eq!(mic.as_deref(), Some("Off"), "the track is off by default");
-    let scope = value(&stage, Role::ComboBox, APPLIES_TO);
+    let scope = value(&stage, Role::ComboBox, APPLIES_TO.get());
     assert_eq!(scope, Some(only(CS2)), "the game's own values at first");
-    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY).is_none(), "nothing waits");
+    assert!(
+        stage.harness.query_by_role_and_label(Role::Button, APPLY.get()).is_none(),
+        "nothing waits"
+    );
     // The popover hangs under the state, their right edges on one line, inside the window.
-    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS).rect();
-    let foot = stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS).rect();
+    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS.get()).rect();
+    let foot = stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS.get()).rect();
     assert!(foot.top() > owner.bottom(), "{foot:?} under {owner:?}");
     assert!(foot.right() <= owner.right() + 0.5, "right-aligned: {foot:?} {owner:?}");
     assert_eq!(super::hit(owner.center()), Hit::Client, "the state takes the pointer");
@@ -195,9 +198,9 @@ fn the_state_opens_the_running_games_and_their_settings() {
     stage.harness.set_size(egui::vec2(width, height));
     stage.settle();
     open_if_closed(&mut stage);
-    let foot = stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS).rect();
+    let foot = stage.harness.get_by_role_and_label(Role::Button, ALL_SETTINGS.get()).rect();
     assert!(foot.bottom() <= height && foot.right() <= width, "{foot:?}");
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER).rect();
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get()).rect();
     assert!(switch.top() >= 0.0, "the head stays: {switch:?}");
     stage.check_frame();
     stage.harness.set_size(super::WINDOW);
@@ -217,13 +220,13 @@ fn the_state_opens_the_running_games_and_their_settings() {
     open(&mut none);
     assert_eq!(tiles(&none), Vec::<String>::new(), "no game, no tile");
     assert!(none.harness.query_by_label("No game running").is_some(), "the quiet line");
-    let add = none.harness.get_by_role_and_label(Role::Button, ADD_GAME).rect();
-    let one_add = stage.harness.get_by_role_and_label(Role::Button, ADD_GAME).rect();
+    let add = none.harness.get_by_role_and_label(Role::Button, ADD_GAME.get()).rect();
+    let one_add = stage.harness.get_by_role_and_label(Role::Button, ADD_GAME.get()).rect();
     assert!((add.height() - one_add.height()).abs() < 0.5, "the tiles' height (UL-07)");
-    let switch = none.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = none.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert!(switch.accesskit_node().is_disabled(), "nothing to switch without a game");
-    assert!(none.harness.query_by_role_and_label(Role::ComboBox, APPLIES_TO).is_none());
-    assert!(none.harness.query_by_label(ALL_GAMES).is_some(), "only the defaults");
+    assert!(none.harness.query_by_role_and_label(Role::ComboBox, APPLIES_TO.get()).is_none());
+    assert!(none.harness.query_by_label(ALL_GAMES.get()).is_some(), "only the defaults");
     for stage in [&mut stage, &mut two, &mut none] {
         stage.check_frame();
     }
@@ -233,7 +236,7 @@ fn the_state_opens_the_running_games_and_their_settings() {
 fn the_switch_toggles_the_replay_buffer_and_goes_back_when_refused() {
     let mut stage = started("quick-toggle", Some(&[]));
     open(&mut stage);
-    click_on(&mut stage, Role::Switch, REPLAY_BUFFER);
+    click_on(&mut stage, Role::Switch, REPLAY_BUFFER.get());
     stage.until_recorder("the toggle", |recorder| {
         recorder.commands().contains(&Command::ToggleReplayBuffer)
     });
@@ -241,7 +244,7 @@ fn the_switch_toggles_the_replay_buffer_and_goes_back_when_refused() {
         app.words.state.text().contains("replay buffer off")
     });
     stage.settle();
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert_eq!(
         switch.accesskit_node().toggled(),
         Some(Toggled::False),
@@ -249,10 +252,10 @@ fn the_switch_toggles_the_replay_buffer_and_goes_back_when_refused() {
     );
     assert!(is_open(&stage), "the switch keeps the popover open");
     stage.world.recorder.refuse_toggle("the encoder is busy");
-    click_on(&mut stage, Role::Switch, REPLAY_BUFFER);
+    click_on(&mut stage, Role::Switch, REPLAY_BUFFER.get());
     stage.until("the refusal", |app| app.quick.pending.is_none());
     stage.settle();
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert_eq!(
         switch.accesskit_node().toggled(),
         Some(Toggled::False),
@@ -291,16 +294,20 @@ fn a_switched_off_game_that_runs_shows_and_the_switch_records_it_again() {
     world.recorder.serve();
     let mut stage = world.start();
     stage.settle();
-    click_on(&mut stage, Role::Button, QUICK_SETTINGS);
+    click_on(&mut stage, Role::Button, QUICK_SETTINGS.get());
     let tile = format!("larp, {RECOGNIZED_OFF}");
     assert!(stage.harness.query_by_role_and_label(Role::Button, &tile).is_some(), "its tile");
     assert!(stage.harness.query_by_label("No game running").is_none(), "no quiet line");
-    assert!(stage.harness.query_by_label(NOT_RECORDED).is_some(), "the card says it");
+    assert!(stage.harness.query_by_label(NOT_RECORDED.get()).is_some(), "the card says it");
     let name = record_game("larp");
     let switch = stage.harness.get_by_role_and_label(Role::Switch, &name);
     assert!(!switch.accesskit_node().is_disabled(), "the switch takes it");
     assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::False));
-    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO), Some(only("larp")), "its own values");
+    assert_eq!(
+        value(&stage, Role::ComboBox, APPLIES_TO.get()),
+        Some(only("larp")),
+        "its own values"
+    );
     stage.check_frame();
 
     click_on(&mut stage, Role::Switch, &name);
@@ -312,7 +319,7 @@ fn a_switched_off_game_that_runs_shows_and_the_switch_records_it_again() {
     });
     stage.settle();
     assert!(is_open(&stage), "the switch keeps the popover open");
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True), "it records");
     assert!(stage.harness.query_by_role_and_label(Role::Button, &tile).is_none());
     assert!(toasts(&stage).is_empty(), "{:?}", toasts(&stage));
@@ -338,10 +345,10 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     let mut stage = started("quick-record", Some(&[]));
     open(&mut stage);
     let ready = (Some("Click to start".to_owned()), Some(Toggled::False));
-    assert_eq!(record_card(&stage, START_RECORDING), ready, "ready, not recording");
+    assert_eq!(record_card(&stage, START_RECORDING.get()), ready, "ready, not recording");
     let kept = keeps("2 minutes");
     assert!(stage.harness.query_by_label(&kept).is_some(), "the buffer's card says what it keeps");
-    click_on(&mut stage, Role::Button, START_RECORDING);
+    click_on(&mut stage, Role::Button, START_RECORDING.get());
     stage.until_recorder("the toggle", |recorder| {
         recorder.commands().contains(&Command::ToggleRecording)
     });
@@ -359,30 +366,30 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     stage.until_drawn("the recording's time", |stage| {
         stage
             .harness
-            .query_by_role_and_label(Role::Button, STOP_RECORDING)
+            .query_by_role_and_label(Role::Button, STOP_RECORDING.get())
             .is_some_and(|node| node.accesskit_node().value().as_deref() == Some(time.as_str()))
     });
     let running = (Some(time), Some(Toggled::True));
-    assert_eq!(record_card(&stage, STOP_RECORDING), running, "the running card says so");
-    assert!(stage.harness.query_by_role_and_label(Role::Button, START_RECORDING).is_none());
+    assert_eq!(record_card(&stage, STOP_RECORDING.get()), running, "the running card says so");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, START_RECORDING.get()).is_none());
     assert!(is_open(&stage), "the card keeps the popover open");
     shots::save(&mut stage.harness, "quick-settings-recording").unwrap();
     stage.check_frame();
     stage.world.recorder.refuse_toggle("the disk is full");
-    click_on(&mut stage, Role::Button, STOP_RECORDING);
+    click_on(&mut stage, Role::Button, STOP_RECORDING.get());
     stage.until("the refusal", |app| app.quick.pending.is_none());
     stage.settle();
-    let (_, toggled) = record_card(&stage, STOP_RECORDING);
+    let (_, toggled) = record_card(&stage, STOP_RECORDING.get());
     assert_eq!(toggled, Some(Toggled::True), "back to the recorder's state");
     assert_eq!(toasts(&stage), ["The recording did not stop: the disk is full."]);
 
     let mut none = started("quick-record-none", None);
     open(&mut none);
-    let start = none.harness.get_by_role_and_label(Role::Button, START_RECORDING);
+    let start = none.harness.get_by_role_and_label(Role::Button, START_RECORDING.get());
     assert!(start.accesskit_node().is_disabled(), "the recorder records only a running game");
-    let (sub, _) = record_card(&none, START_RECORDING);
+    let (sub, _) = record_card(&none, START_RECORDING.get());
     assert_eq!(sub.as_deref(), Some("Records while a game runs"));
-    let switch = none.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = none.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert!(switch.accesskit_node().is_disabled(), "both cards rest without a game");
     assert!(none.harness.query_by_label("Switches while a game runs").is_some());
 }
@@ -424,10 +431,11 @@ fn every_row_writes_its_setting_and_reloads_the_recorder() {
         click_on(stage, Role::Switch, "Other apps' sound");
     });
     assert!(s.audio.system);
-    let s = step(&mut stage, "Microphone", &|stage| pick(stage, MICROPHONE, "USB Microphone"));
+    let s =
+        step(&mut stage, "Microphone", &|stage| pick(stage, MICROPHONE.get(), "USB Microphone"));
     assert!(s.audio.microphone);
     assert_eq!(s.audio.microphone_device.as_deref(), Some("{usb}"));
-    let s = step(&mut stage, "Microphone off", &|stage| pick(stage, MICROPHONE, "Off"));
+    let s = step(&mut stage, "Microphone off", &|stage| pick(stage, MICROPHONE.get(), "Off"));
     assert!(!s.audio.microphone, "Off switches the track off");
     assert!(s.per_game.games().next().is_none(), "no game: only the defaults change");
     stage.check_frame();
@@ -441,7 +449,7 @@ fn the_scope_writes_the_games_own_value_unless_all_games_is_chosen() {
     let default_buffer = Settings::default().recording.replay_buffer;
     let mut stage = started("quick-scope", Some(&[]));
     open(&mut stage);
-    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO), Some(only(CS2)));
+    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO.get()), Some(only(CS2)));
     assert!(stage.harness.query_by_label(&own(CS2)).is_none(), "nothing of its own yet");
     // The replay buffer's length is live: saved at once, as Counter-Strike 2's own.
     pick(&mut stage, "Keep the last", "15 seconds");
@@ -451,7 +459,7 @@ fn the_scope_writes_the_games_own_value_unless_all_games_is_chosen() {
     assert_eq!(s.recording.replay_buffer, default_buffer, "the default stays");
     assert!(stage.harness.query_by_label(&own(CS2)).is_some(), "the own value's dot");
     // All games, chosen: the rows show the default, and a change writes it.
-    pick(&mut stage, APPLIES_TO, ALL_GAMES);
+    pick(&mut stage, APPLIES_TO.get(), ALL_GAMES.get());
     assert_eq!(value(&stage, Role::ComboBox, "Keep the last").as_deref(), Some("2 minutes"));
     pick(&mut stage, "Keep the last", "5 minutes");
     let s = saved(&mut stage);
@@ -462,7 +470,7 @@ fn the_scope_writes_the_games_own_value_unless_all_games_is_chosen() {
     stage.settle();
     assert!(!is_open(&stage));
     open(&mut stage);
-    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO), Some(only(CS2)), "Only again");
+    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO.get()), Some(only(CS2)), "Only again");
     let keep = value(&stage, Role::ComboBox, "Keep the last");
     assert_eq!(keep.as_deref(), Some("15 seconds"), "the game's own value");
 }
@@ -480,12 +488,16 @@ fn the_rows_follow_the_picked_tile() {
     open(&mut stage);
     assert!(is_chosen(&stage, "144"), "Counter-Strike 2 follows the default");
     assert!(stage.harness.query_by_label(&own(FINALS)).is_none());
-    pick(&mut stage, APPLIES_TO, ALL_GAMES);
+    pick(&mut stage, APPLIES_TO.get(), ALL_GAMES.get());
     click_on(&mut stage, Role::Button, &format!("{FINALS}, in the background, replay buffer kept"));
     assert!(is_open(&stage), "a tile keeps the popover open");
     assert!(is_chosen(&stage, "60"), "THE FINALS' own frame rate");
     assert!(stage.harness.query_by_label(&own(FINALS)).is_some(), "marked as its own");
-    assert_eq!(value(&stage, Role::ComboBox, APPLIES_TO), Some(only(FINALS)), "Only the pick");
+    assert_eq!(
+        value(&stage, Role::ComboBox, APPLIES_TO.get()),
+        Some(only(FINALS)),
+        "Only the pick"
+    );
 }
 
 /// While a game runs, a change that restarts its replay buffer waits in the popover's own Apply
@@ -497,32 +509,32 @@ fn a_restart_waits_for_apply_in_the_popover() {
     open(&mut stage);
     click_on(&mut stage, Role::RadioButton, "60");
     assert!(is_open(&stage), "the popover holds the change itself");
-    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY).is_some(), "its bar");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY.get()).is_some(), "its bar");
     let words = format!("Restarts the replay buffer of {CS2}");
     assert!(stage.harness.query_by_label(&words).is_some(), "the bar says what Apply does");
     let cs2 = GameId::new("cs2");
     let rate = |settings: &Settings| settings.for_game(&cs2).recording.frame_rate;
     assert_eq!(rate(&saved(&mut stage)), 144, "not written before Apply");
-    click_on(&mut stage, Role::Button, UNDO);
-    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY).is_none(), "dropped");
+    click_on(&mut stage, Role::Button, UNDO.get());
+    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY.get()).is_none(), "dropped");
     assert!(is_chosen(&stage, "144"), "the saved value again");
     click_on(&mut stage, Role::RadioButton, "60");
     // Closing keeps the change waiting; the head's state says so.
     stage.harness.key_press(Key::Escape);
     stage.settle();
     assert!(!is_open(&stage));
-    let line = value(&stage, Role::Button, QUICK_SETTINGS).unwrap_or_default();
-    assert!(line.ends_with(WAITS), "{line}");
+    let line = value(&stage, Role::Button, QUICK_SETTINGS.get()).unwrap_or_default();
+    assert!(line.ends_with(WAITS.get()), "{line}");
     open(&mut stage);
     let before = reloads(&stage);
-    click_on(&mut stage, Role::Button, APPLY);
+    click_on(&mut stage, Role::Button, APPLY.get());
     let s = saved(&mut stage);
     assert_eq!(rate(&s), 60, "Apply writes it, as the game's own");
     assert_eq!(s.recording.frame_rate, 144, "the default stays");
     reloaded(&mut stage, before, "the reload after Apply");
-    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY).is_none());
-    let line = value(&stage, Role::Button, QUICK_SETTINGS).unwrap_or_default();
-    assert!(!line.contains(WAITS), "{line}");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, APPLY.get()).is_none());
+    let line = value(&stage, Role::Button, QUICK_SETTINGS.get()).unwrap_or_default();
+    assert!(!line.contains(WAITS.get()), "{line}");
 }
 
 /// All settings and Add a game land on their pages and close the popover.
@@ -531,22 +543,25 @@ fn all_settings_and_add_a_game_land_on_their_pages() {
     let games = Section::Games.page();
     let mut stage = started("quick-nav", Some(&[]));
     open(&mut stage);
-    pick(&mut stage, APPLIES_TO, ALL_GAMES);
-    click_on(&mut stage, Role::Button, ALL_SETTINGS);
+    pick(&mut stage, APPLIES_TO.get(), ALL_GAMES.get());
+    click_on(&mut stage, Role::Button, ALL_SETTINGS.get());
     assert_eq!(stage.page(), Page::Settings(Section::Recording.page()), "the defaults' page");
     assert!(!is_open(&stage));
     let mut only_game = started("quick-nav-only", Some(&[]));
     open(&mut only_game);
-    click_on(&mut only_game, Role::Button, ALL_SETTINGS);
+    click_on(&mut only_game, Role::Button, ALL_SETTINGS.get());
     assert_eq!(only_game.page(), Page::Settings(games), "the game's own page");
     assert!(only_game.harness.query_by_label_contains("Frame rate").is_some(), "its Recording tab");
-    assert!(only_game.harness.query_by_role_and_label(Role::Button, ADD_GAME).is_none());
+    assert!(only_game.harness.query_by_role_and_label(Role::Button, ADD_GAME.get()).is_none());
     let mut add = started("quick-nav-add", None);
     open(&mut add);
-    click_on(&mut add, Role::Button, ADD_GAME);
+    click_on(&mut add, Role::Button, ADD_GAME.get());
     assert_eq!(add.page(), Page::Settings(games));
     assert!(!is_open(&add));
-    assert!(add.harness.query_by_role_and_label(Role::Heading, ADD_GAME).is_some(), "the dialog");
+    assert!(
+        add.harness.query_by_role_and_label(Role::Heading, ADD_GAME.get()).is_some(),
+        "the dialog"
+    );
 }
 
 #[test]
@@ -568,21 +583,21 @@ fn a_press_outside_on_the_drag_area_and_escape_close_it() {
     assert!(!is_open(&stage), "the press on the head's drag area closes it");
     open(&mut stage);
     // A second click on the state closes it too.
-    click_on(&mut stage, Role::Button, QUICK_SETTINGS);
+    click_on(&mut stage, Role::Button, QUICK_SETTINGS.get());
     assert!(!is_open(&stage));
     // By the keyboard: the state takes the focus, Enter opens, Escape closes and gives it back.
-    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS);
+    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS.get());
     owner.focus();
     stage.harness.run();
     stage.harness.key_press(Key::Enter);
     stage.settle();
     assert!(is_open(&stage), "Enter on the state opens it");
-    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER);
+    let switch = stage.harness.get_by_role_and_label(Role::Switch, REPLAY_BUFFER.get());
     assert!(switch.is_focused(), "the keyboard lands on its first control");
     stage.harness.key_press(Key::Escape);
     stage.settle();
     assert!(!is_open(&stage), "Escape closes it");
-    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS);
+    let owner = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS.get());
     assert!(owner.is_focused(), "the focus is back on the state");
 }
 

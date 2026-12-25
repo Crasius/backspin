@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_integration::{Game, GsiPayload};
 
 use crate::gsi::http::{self, HeadError, Method, Persistence, RequestHead, Status};
@@ -49,11 +50,11 @@ const MAX_ACCEPT_FAILURES: u32 = 16;
 #[derive(Debug, thiserror::Error)]
 pub enum GsiError {
     /// Another program holds the port, or Windows reserves it.
-    #[error("port {port} on 127.0.0.1 is in use or reserved")]
+    #[error("{}", t!("gsi.port", port = port.to_string()))]
     PortInUse { port: u16 },
-    #[error("cannot listen on 127.0.0.1:{port}")]
+    #[error("{}", t!("gsi.listen", port = port.to_string()))]
     Listen { port: u16, source: io::Error },
-    #[error("cannot start the GSI listener thread")]
+    #[error("{}", t!("gsi.thread"))]
     Thread(#[source] io::Error),
 }
 

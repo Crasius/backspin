@@ -106,6 +106,7 @@ use bsp_encode::{
     SubmitOutcome,
 };
 use bsp_gpu::{DeviceRemoval, GpuDevice};
+use bsp_i18n::t;
 use bsp_media::TrackSpec;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, EncoderBackend, PlaybackSupport};
@@ -568,11 +569,9 @@ impl EncodeThread {
             }
             self.drain_out();
         } else if !self.restarts.take(self.parts.clock.now()) {
-            let last = self.last_error.as_deref().unwrap_or("no detail");
+            let last = self.last_error.as_deref().unwrap_or_else(|| t!("video.no_detail"));
             let backend = self.parts.health.backend().label();
-            let detail = format!(
-                "the encoder ({backend}) failed {MAX_RESTARTS} times within a minute; last: {last}"
-            );
+            let detail = t!("video.encoder", backend, tries = MAX_RESTARTS, last);
             self.parts.health.set(Some(detail));
             return false;
         }
@@ -617,7 +616,7 @@ impl EncodeThread {
             return;
         }
         let backend = self.parts.health.backend().label();
-        tracing::error!("the encoder ({backend}) failed; the next frame reopens it: {error}");
+        tracing::error!("the encoder ({backend}) failed; the next frame reopens it: {error:?}");
         self.last_error = Some(error.to_string());
         self.encoder = None;
         self.inputs.reset();
@@ -647,7 +646,7 @@ impl EncodeThread {
                 StageCounters::bump(&counters.encoded);
             });
             if let Err(error) = finished {
-                tracing::warn!("the encoder did not finish cleanly: {error}");
+                tracing::warn!("the encoder did not finish cleanly: {error:?}");
             }
         }
         self.inputs.reset();

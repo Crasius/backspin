@@ -17,6 +17,7 @@ use crate::repo::Crate;
 /// depend on them, so a new game adds no row.
 const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 0: the add-on contract as plain data, and the domain model on it.
+    ("bsp-i18n", &[], &[]),
     ("bsp-addon", &[], &[]),
     ("bsp-model", &["bsp-addon"], &[]),
     // Layer 1.
@@ -198,7 +199,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
-    ("bsp-setup", &["bsp-model", "bsp-addon", "ui-theme", "ui-widgets"], &[]),
+    ("bsp-setup", &["bsp-model", "bsp-addon", "bsp-store", "ui-theme", "ui-widgets"], &[]),
     ("repo-lint", &[], &[]),
     ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games"], &[]),
     ("render-icon", &[], &[]),
@@ -206,6 +207,10 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // pattern window in its ignored test.
     ("ac-proof", &["bsp-capture"], &["bsp-model", "bsp-testkit"]),
 ];
+
+/// The words of every crate that shows any: layer 0 below the whole table, so no row names it. It
+/// uses no workspace crate itself.
+const WORDS_CRATE: &str = "bsp-i18n";
 
 /// The workspace crates a member may depend on: any kind, and dev-only.
 type Allowed = (&'static [&'static str], &'static [&'static str]);
@@ -269,7 +274,7 @@ pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
             let listed = |list: &[&str]| list.iter().any(|pattern| names(pattern, name));
             let allowed =
                 listed(normal) || (dependency.dev_only && (listed(dev) || name == krate.name));
-            if members.contains(&name) && !allowed {
+            if members.contains(&name) && name != WORDS_CRATE && !allowed {
                 findings.push(Finding::file(
                     Rule::CrateDirection,
                     &manifest,

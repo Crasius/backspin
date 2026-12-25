@@ -201,7 +201,7 @@ fn codec_caps<C>(
     match read(&component) {
         Ok(caps) => Some(caps),
         Err(error) => {
-            tracing::warn!("{what}: not offered: {error}");
+            tracing::warn!("{what}: not offered: {error:?}");
             None
         }
     }

@@ -38,6 +38,11 @@ fn lock_sleep_and_disconnect_take_the_owner_away_until_none_of_them_holds() {
     assert_eq!(apply(PresenceEvent::Unlock), None, "a repeated event changes nothing");
 }
 
+/// The answer to a command while away.
+fn reason(presence: &Presence) -> Option<&'static str> {
+    presence.reason().map(Text::get)
+}
+
 #[test]
 fn a_resume_without_a_suspend_restarts_a_running_pipeline() {
     let mut presence = Presence::default();
@@ -46,9 +51,10 @@ fn a_resume_without_a_suspend_restarts_a_running_pipeline() {
     assert!(!presence.away());
     presence.apply(PresenceEvent::Lock, &idle);
     assert_eq!(presence.apply(PresenceEvent::Resume, &idle), None, "it does not run while away");
-    assert_eq!(presence.reason(), Some("Windows is locked"));
+    assert_eq!(reason(&presence), Some("Recording is paused while Windows is locked"));
     presence.apply(PresenceEvent::Suspend, &idle);
-    assert_eq!(presence.reason(), Some("the computer sleeps"), "sleep is named first");
+    let asleep = Some("Recording is paused while the computer sleeps");
+    assert_eq!(reason(&presence), asleep, "sleep is named first");
 }
 
 #[test]

@@ -30,6 +30,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_integration::{PollDef, PollSnapshot, RoundError};
 use bsp_model::game::GameId;
 
@@ -42,9 +43,9 @@ pub const POLL_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PollError {
-    #[error("the TLS setup failed: {0}")]
+    #[error("{}", t!("poll.tls_setup", error = .0.to_string()))]
     Tls(#[source] rustls::Error),
-    #[error("cannot start the poll thread: {0}")]
+    #[error("{}", t!("poll.thread", error = .0.to_string()))]
     Thread(#[source] io::Error),
 }
 

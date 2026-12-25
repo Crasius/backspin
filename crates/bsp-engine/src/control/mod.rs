@@ -432,7 +432,7 @@ impl Control {
 
     /// A toggle of the holder's session (module doc, Commands).
     fn toggle(&mut self, input: Input, what: &'static str) -> Result<(), String> {
-        let at = self.holder().ok_or(session::NO_GAME)?;
+        let at = self.holder().ok_or_else(session::no_game)?;
         effects::apply_input(self, at, input, what)
     }
 

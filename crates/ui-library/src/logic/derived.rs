@@ -4,7 +4,8 @@
 //! an empty wall, the filters whose removal brings clips back. [`Derived::update`] compares a
 //! small stamp each frame and rebuilds only what the change touched: the words when the library
 //! or the UTC offset changed, the lists when the library or the chosen game changed, the rest
-//! also when the filter or the day changed.
+//! also when the filter or the day changed. A switch of the language builds all of it again from
+//! the clips at hand: nothing is read from the disk, and what the wall shows stays where it is.
 //!
 //! # The picked collection
 //!
@@ -25,7 +26,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
+use bsp_model::clip::words::facet as said;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -37,7 +40,7 @@ use super::moment::Moment;
 use super::place::Where;
 use super::words::{self, Day};
 
-/// The words of one card, built once per library change.
+/// The words of one card, built once per change of the library or the language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipTexts {
     pub title: String,
@@ -89,6 +92,7 @@ struct Stamp {
     today: Day,
     filter: Filter,
     holding: bool,
+    language: &'static Language,
 }
 
 /// The derived view.
@@ -137,8 +141,11 @@ impl Derived {
         let old = self.stamp.as_ref();
         let filter_changed = old.is_none_or(|old| old.filter != *filter);
         let version_changed = old.is_none_or(|old| old.version != version);
-        let words_changed =
-            version_changed || old.is_none_or(|old| old.offset_minutes != offset_minutes);
+        let language = language();
+        let language_changed = old.is_none_or(|old| old.language != language);
+        let words_changed = version_changed
+            || language_changed
+            || old.is_none_or(|old| old.offset_minutes != offset_minutes);
         let is_same = old.is_some_and(|old| old.today == today && old.holding == holding);
         let rescoped = std::mem::take(&mut self.rescoped);
         if is_same && !filter_changed && !words_changed && !rescoped {
@@ -149,13 +156,13 @@ impl Derived {
             self.held.clear();
         }
         let shown = model.shown();
-        if version_changed || game_changed {
+        if version_changed || game_changed || language_changed {
             self.remote.clone_from(model.remote());
             self.choices = Choices::of(shown, filter.game.as_ref(), &self.remote);
             self.choices.set_collections(self.collections.clone());
             self.choices_version += 1;
         }
-        if version_changed || filter_changed || rescoped {
+        if version_changed || filter_changed || rescoped || language_changed {
             self.chips =
                 filter.narrowings().map(|field| chip(filter, &self.choices, field)).collect();
         }
@@ -171,8 +178,8 @@ impl Derived {
         }
         self.select(shown, filter, today, (hold, &arrivals));
         self.ways_back = self.ways_back_of(shown, filter);
-        self.stamp =
-            Some(Stamp { version, offset_minutes, today, filter: filter.clone(), holding });
+        let filter = filter.clone();
+        self.stamp = Some(Stamp { version, offset_minutes, today, filter, holding, language });
         true
     }
 
@@ -349,7 +356,7 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
             let game = filter.game.as_ref();
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
         }
-        Field::Facet(kind) => (field.label(), name(sub.facet(kind))),
+        Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
         Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
         Field::Tag => (field.label(), name(filter.tag.as_deref())),
@@ -359,9 +366,9 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         Field::Favourites => ("", field.label().to_owned()),
     };
     let remove = if prefix.is_empty() {
-        format!("Remove filter {value}")
+        t!("filter.remove", value = &value)
     } else {
-        format!("Remove filter {prefix} {value}")
+        t!("filter.remove_named", name = prefix, value = &value)
     };
     Chip { field, prefix, value, remove }
 }

@@ -15,6 +15,9 @@ pub mod events;
 mod payload;
 mod tracker;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::text;
 use bsp_integration::{Game, GsiDef, GsiTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
@@ -33,7 +36,7 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::LocalApiPush,
-        delivers: "Your kills, assists, deaths and wins",
+        delivers: text!("sources.game"),
         fires: &["kill", "assist", "death", "match_win"],
     }],
     hud_elements: &[],

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use bsp_ipc::{Command, Notice};
 use bsp_model::control::MicLevel;
 use bsp_model::settings::{
-    BufferStorage, CaptureSource, Hotkey, HotkeyAction, HoverPreview, LibrarySort,
+    BufferStorage, CaptureSource, Hotkey, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort,
     Modifiers as Keys, RateControl, RatePreset, Settings, Theme,
 };
 use bsp_model::time::TimeSpan;
@@ -70,7 +70,7 @@ fn every_page_shows_its_groups_in_the_boards_lines_and_columns() {
         for line in 0..=lines {
             let titles: Vec<_> = table::groups_of(which)
                 .filter(|group| group.line == line)
-                .map(|group| (group.right, rect_of(&harness, Role::Label, group.title)))
+                .map(|group| (group.right, rect_of(&harness, Role::Label, group.title.get())))
                 .collect();
             for (right, rect) in &titles {
                 assert!(rect.top() > above, "{which:?} line {line}: {rect:?} under the one before");
@@ -315,7 +315,7 @@ fn cancel_keeps_the_folder_and_a_folder_inside_onedrive_is_refused() {
     let scratch = Scratch::new("pages-picker-onedrive");
     let inside = PathBuf::from(r"C:\Users\me\OneDrive - Contoso\Videos\Clips");
     let harness = pick(PickedFolder::Chosen(inside), &scratch);
-    assert!(shows(&harness, InsideOneDrive::MESSAGE), "the refusal shows under the row");
+    assert!(shows(&harness, InsideOneDrive::MESSAGE.get()), "the refusal shows under the row");
     assert_eq!(harness.state().page().settings().storage.clips_folder, None);
 }
 
@@ -380,6 +380,7 @@ fn general_rows_save_and_about_opens_the_logs_and_the_settings_file() {
     press(&mut harness, Role::RadioButton, "Light");
     press(&mut harness, Role::RadioButton, "Whole clip");
     choose(&mut harness, "Sort", "Oldest first");
+    choose(&mut harness, "Language", "Deutsch");
     press(&mut harness, Role::Switch, "Start with Windows");
     // The click lands in the next frame; the page changes only after it.
     harness.run_settled();
@@ -395,6 +396,8 @@ fn general_rows_save_and_about_opens_the_logs_and_the_settings_file() {
     settle(&mut harness);
     let file = saved(&scratch);
     assert_eq!(file.general.theme, Theme::Light);
+    let german = bsp_i18n::Language::of_tag("de").unwrap();
+    assert_eq!(file.general.language, LanguageChoice::Of(german));
     assert!(file.general.start_with_windows);
     assert_eq!(file.library.hover_preview, HoverPreview::WholeClip);
     assert_eq!(file.library.sort, LibrarySort::OldestFirst);
@@ -413,7 +416,8 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_some(), "open");
     assert!(shows(&harness, "The recorder did not answer."), "the entry");
-    let close = harness.get_by_role_and_label(Role::Button, crate::ui::about::activity::CLOSE);
+    let close =
+        harness.get_by_role_and_label(Role::Button, crate::ui::about::activity::CLOSE.get());
     assert!(close.accesskit_node().is_focused(), "Close has the focus");
     press(&mut harness, Role::Button, "Copy all");
     harness.step();
@@ -421,7 +425,7 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
         matches!(command, egui::OutputCommand::CopyText(text) if text.contains("did not answer"))
     });
     assert!(copied, "Copy all puts the log on the clipboard");
-    press(&mut harness, Role::Button, crate::ui::about::activity::CLOSE);
+    press(&mut harness, Role::Button, crate::ui::about::activity::CLOSE.get());
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_none(), "Close");
     show_page(&mut harness, Page::General);

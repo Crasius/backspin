@@ -11,5 +11,9 @@ publish = false
 workspace = true
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }

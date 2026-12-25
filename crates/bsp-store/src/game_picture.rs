@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
 use bsp_model::game::GameId;
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +75,7 @@ pub fn own(paths: &AppPaths, game: &GameId) -> Option<PathBuf> {
 pub fn set_own(paths: &AppPaths, game: &GameId, source: &Path) -> io::Result<()> {
     let bytes = std::fs::read(source).map_err(|error| crate::at_path(error, source))?;
     let Picture { width, height, pixels } = picture::decode(&bytes, OWN_MAX_WIDTH)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the file is no JPEG or PNG"))?;
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, t!("picture.no_picture")))?;
     let jpeg = platform::encode_jpeg(width, height, &pixels, OWN_QUALITY)?;
     atomic::write(&paths.game_picture_file(game), &jpeg)
 }

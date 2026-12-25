@@ -116,15 +116,18 @@ fn moments(entry: &ClipEntry, length_ms: i64) -> Vec<Value> {
     found.into_iter().take(MOMENTS).map(moment).collect()
 }
 
-/// The JSON of a link that plays `played` for the clip of `entry` (module doc).
+/// The JSON of a link that plays `played` for the clip of `entry` (module doc). Its words are
+/// English, as the page is, so a switch of the language leaves a link's page as it stands.
 pub(super) fn body(played: &Played, entry: &ClipEntry) -> Value {
     let facet = |kind| entry.sidecar.facet(kind, &entry.video_path).map(|value| cut(value, WORD));
+    let (title, moments) =
+        bsp_i18n::in_english(|| (title(entry), moments(entry, played.shape.length_ms)));
     let words = json!({
-        "title": title(entry),
+        "title": title,
         "game": cut(&entry.sidecar.game_name, WORD),
         "map": facet(FacetKind::Map),
         "mode": facet(FacetKind::Mode).or_else(|| facet(FacetKind::Scenario)),
-        "moments": moments(entry, played.shape.length_ms),
+        "moments": moments,
     });
     let mut body = json!(played);
     if let (Some(body), Value::Object(words)) = (body.as_object_mut(), words) {

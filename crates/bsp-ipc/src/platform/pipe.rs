@@ -185,10 +185,15 @@ impl Pipe {
     }
 
     /// Waits up to `bound` until an instance of `name` waits for a client, its server's
-    /// `ConnectNamedPipe` pending (`WaitNamedPipeW`); `false` when none did in time.
+    /// `ConnectNamedPipe` pending (`WaitNamedPipeW`); `false` when none did in time. A bound of
+    /// zero asks nothing: to `WaitNamedPipeW` zero means the server's own default wait.
     pub(crate) fn await_free_instance(name: &str, bound: Duration) -> io::Result<bool> {
-        let name = wide(name);
+        // `u32::MAX` is `NMPWAIT_WAIT_FOREVER`.
         let millis = u32::try_from(bound.as_millis()).unwrap_or(u32::MAX);
+        if millis == 0 {
+            return Ok(false);
+        }
+        let name = wide(name);
         // SAFETY: the name is NUL-terminated and outlives the call.
         let waited = unsafe { WaitNamedPipeW(PCWSTR(name.as_ptr()), millis) };
         match waited.ok() {

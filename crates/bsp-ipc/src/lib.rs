@@ -46,7 +46,9 @@ pub use protocol::export::{
 };
 pub use protocol::export::{EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
-pub use server::{ClientId, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer};
+pub use server::{
+    ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,
+};
 
 use frame::FrameError;
 
@@ -55,7 +57,7 @@ pub enum IpcError {
     /// Another process holds the pipe name (with the single-instance check, not one of ours).
     #[error("the pipe name {0} is in use by another process")]
     NameTaken(String),
-    /// Every server instance still has a client after [`BUSY_WAIT`].
+    /// Every server instance still has a client after the connect's wait ([`BUSY_WAIT`]).
     #[error("the recorder serves its maximum number of apps")]
     Busy,
     /// The pipe belongs to another user: someone else created it under our name.

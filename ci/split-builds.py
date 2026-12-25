@@ -1,6 +1,7 @@
 """Splits the builds of the CI image into two lists for tar (ci/image.sh): what belongs to the
 workspace's own crates, which every change to them builds again, and what belongs to their
-dependencies, which stays the same until `Cargo.lock` or a feature changes.
+dependencies, which stays the same until something they are built from changes: `Cargo.lock`, a
+feature, a profile or a flag.
 
 Cargo names a build's file or folder `<crate>-<hash>`, a library's `lib<crate>-<hash>`. An entry goes
 to the dependencies only when it carries such a name and no crate or target of the workspace has
@@ -41,11 +42,16 @@ def is_dependency(path, own):
     return bool(named) and not any(n in own or n.removeprefix("lib") in own for n in named)
 
 
+def stop(error):
+    raise error
+
+
 def main():
     root, *lists = sys.argv[1:]
     own = own_names()
     entries = {True: [], False: []}
-    for folder, folders, files in os.walk(root):
+    # os.walk skips a folder it cannot read unless told otherwise, and the image would lack it.
+    for folder, folders, files in os.walk(root, onerror=stop):
         entries[False].append(folder)
         links = [f for f in folders if os.path.islink(os.path.join(folder, f))]
         for name in files + links:

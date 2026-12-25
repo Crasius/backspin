@@ -74,14 +74,15 @@ rm "$work/crane.tar.gz"
 # compare, hence the POSIX format. Paths are relative to /, as the layers lay them over the base.
 # zstd, because every job unpacks what it pulls: against gzip -1 the layers are a third smaller and
 # unpack in a seventh of the time. The thread count is fixed so that every machine writes the same
-# bytes.
+# bytes. The shell sees only zstd's exit code, so each layer whose tar succeeded leaves a mark, and
+# without all four nothing is pushed.
 pack() {
     name="$1"
     shift
     {
         tar --format=posix --sort=name --owner=0 --group=0 --numeric-owner \
-            --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime -C / -cf - "$@" ||
-            touch "$work/failed"
+            --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime -C / -cf - "$@" &&
+            touch "$work/$name.packed"
     } | "$BUILD_DEPS/usr/bin/zstd" -q -T4 -6 > "$work/$name.tar.zst"
 }
 pack tools --mtime=@946684800 "${XWIN_CACHE_DIR#/}" "${BUILD_DEPS#/}" \
@@ -96,7 +97,9 @@ pack workspace --null --no-recursion --files-from="$work/workspace"
 wait "$tools"
 wait "$crates"
 wait "$dependencies"
-[ ! -e "$work/failed" ] || { echo "image: packing a layer failed" >&2; exit 1; }
+for name in tools crates dependencies workspace; do
+    [ -e "$work/$name.packed" ] || { echo "image: packing the layer $name failed" >&2; exit 1; }
+done
 ls -l "$work"/*.tar.zst
 
 section push

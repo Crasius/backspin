@@ -1,7 +1,7 @@
 //! A clip's public link in the library, with the add-on in memory: "Share link" stands under Play and
 //! shares in the quality the add-on suggests, the others stand beside it, the clip's card names each
 //! step of the job, the menu stops it, and the address the job ends with is on the clipboard with
-//! the toast that says so. The card then carries the link's mark. On a selection the clicked clip
+//! the toast that says so and opens it. The card then carries the link's mark. On a selection the clicked clip
 //! alone is shared.
 
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
+use ui_base::platform::opened_links;
 use ui_theme::test_support::shots;
 use ui_theme::toasts::Severity;
 
@@ -127,12 +128,13 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let wanted = (SHARE_LINK.to_owned(), Some(clip.clone()), Some("small".to_owned()));
     assert_eq!(sent.collect::<Vec<_>>(), [wanted], "the clicked clip alone");
 
-    for (at, does, said) in [
-        (1, Doing::Encoding, "re-encoding the video: 42 %"),
-        (2, Doing::Uploading, "uploading: 42 %"),
-        (3, Doing::Linking, "creating the link: 42 %"),
+    for (at, does, total, said) in [
+        (1, Doing::Encoding, 100, "re-encoding the video: 42 %"),
+        (2, Doing::Uploading, 100, "uploading: 42 %"),
+        (3, Doing::Linking, 0, "creating the link"),
     ] {
-        let (progress, step) = (Progress { done: 42, total: 100 }, Some(Step { does, at, of: 3 }));
+        let (progress, step) =
+            (Progress { done: total * 42 / 100, total }, Some(Step { does, at, of: 3 }));
         dial.push(FromAddon::Progress { job, progress, step });
         stage.settle();
         let wanted = format!(", sharing, step {at} of 3: {said}");
@@ -155,6 +157,11 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     }
     assert_eq!(clipboard, [LINK], "the address is on the clipboard");
     assert_eq!(toasts(&stage), [(Severity::Success, "Link copied.".to_owned())]);
+    stage.settle();
+    shoot(&mut stage, "share-toast");
+    stage.harness.get_by_role_and_label(Role::Button, "Open link").click();
+    stage.settle();
+    assert_eq!(opened_links(), [LINK], "the toast opens the link");
     let shared = "shared: anyone with the link can watch it";
     assert!(!card_says(&stage).contains(shared));
     let link = |blocked| ClipLink { clip: clip.clone(), blocked };

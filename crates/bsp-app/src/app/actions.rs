@@ -16,7 +16,7 @@
 //! job (an entry for the selection as one job per selected clip; a clip on which that action
 //! already runs is left alone, and a job that ends without a sentence, as one does for a clip its
 //! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
-//! the clipboard with its end), opens the add-on's sheet over the app
+//! the clipboard with its end, and its toast opens it), opens the add-on's sheet over the app
 //! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
 //! dialog deletes the clip here only once the add-on reports the copy gone (`addons::ui::Kept`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
@@ -37,6 +37,7 @@ use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
 use ui_settings::Section;
+use ui_theme::theme::icons;
 use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::App;
@@ -119,6 +120,14 @@ fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
         let ways_out = WaysOut::new(ToastAction::copy(t!("files.copy_link"), address.to_owned()));
         toasts.error(now, t!("files.no_browser", error = error.to_string()), ways_out);
     }
+}
+
+/// The way from a toast to the web page `text` was copied for ("Open link"); `None` for text that
+/// is no address.
+fn opens(text: &str) -> Option<ToastAction> {
+    let address = text.starts_with("https://").then(|| text.to_owned())?;
+    let open = move |_: &egui::Context| ui_base::platform::open_link(&address);
+    Some(ToastAction::fallible(icons::ARROW_SQUARE_OUT, t!("files.open_link"), open))
 }
 
 pub fn on_notice(app: &mut App, ctx: &egui::Context, choice: Choice) {
@@ -209,9 +218,10 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
             )
         }
         Some(Does::CopiesText { text, sentence }) => {
+            let open = opens(&text);
             ctx.copy_text(text);
             let said = sentence.unwrap_or_else(|| t!("files.copied_text").to_owned());
-            app.toasts.success(now, said, None);
+            app.toasts.success(now, said, open);
             Ok(())
         }
         _ if runs => Ok(()),
@@ -279,7 +289,11 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         return;
     }
     match note {
-        Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
+        Note::Finished { clip, result: Ok((outcome, sentence)), copies, .. } => {
+            let open = copies.as_deref().and_then(opens);
+            if let Some(text) = copies {
+                ctx.copy_text(text);
+            }
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
             match (outcome, id) {
                 (Outcome::Deleted, Some(id)) => {
@@ -300,7 +314,7 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
                 }
-                Some(sentence) => app.toasts.success(now, sentence, None),
+                Some(sentence) => app.toasts.success(now, sentence, open),
                 None => {}
             }
         }
@@ -318,7 +332,6 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 WaysOut::new(ToastAction::copy(t!("copy_message"), sentence)),
             );
         }
-        Note::Copies(text) => ctx.copy_text(text),
         Note::Changed(_) => app.library.refresh(&app.background),
         Note::ViewResult { open, done } => {
             let sheet = &mut app.addons_kept.sheet;

@@ -234,9 +234,9 @@ impl Toasts {
         self.show(now, Severity::Info, text.into(), Vec::new());
     }
 
-    /// A confirmation of the user's action, with an Undo when the action has one.
-    pub fn success(&mut self, now: f64, text: impl Into<Words>, undo: Option<ToastAction>) {
-        self.show(now, Severity::Success, text.into(), undo.into_iter().collect());
+    /// A confirmation of the user's action, with an Undo when it has one or the way to what it made.
+    pub fn success(&mut self, now: f64, text: impl Into<Words>, next: Option<ToastAction>) {
+        self.show(now, Severity::Success, text.into(), next.into_iter().collect());
     }
 
     pub fn warning(&mut self, now: f64, text: impl Into<Words>, ways_out: Option<WaysOut>) {

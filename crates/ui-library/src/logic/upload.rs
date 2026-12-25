@@ -48,7 +48,7 @@ pub struct Live {
     /// The pill's icon, where the phase's own does not say what runs (a job of the app's).
     pub icon: Option<icons::Icon>,
     /// The step of a job in several, from 1, and how many there are: `progress` counts that step
-    /// alone, and the bar has a piece for each.
+    /// alone, and the bar has a piece for each, a short one for the last, which finishes the job.
     pub step: Option<(u8, u8)>,
 }
 

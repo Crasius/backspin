@@ -368,6 +368,7 @@
     "no_handle": "das Fenster hat kein Handle",
     "not_dragged": "Die Datei ließ sich nicht ziehen: {error}.",
     "copy_link": "Link kopieren",
+    "open_link": "Link öffnen",
     "no_browser": "Der Browser ließ sich nicht öffnen: {error}.",
     "copied_text": "In die Zwischenablage kopiert.",
     "copied": "Datei kopiert",

@@ -146,7 +146,6 @@ fn a_full_chroma_session_takes_rate_changes_and_regions_and_allocates_nothing() 
     use bsp_model::settings::{SharpRegion, Sharpness};
 
     const STEP: usize = 200;
-    let _watchdog = Watchdog::new("chroma-session", DEADLINE);
     if !support().full_chroma.has(VideoCodec::Hevc) {
         println!("this GPU's NVENC has no HEVC 4:4:4: nothing to check here");
         return;

@@ -3,6 +3,11 @@
 //! bottom-right corner, the newest at the bottom, each as tall as its own wrapped text and action
 //! row, measured before it is placed.
 //!
+//! Everything stands on two lines: the icons (the severity's and the first action's) in one column
+//! at the inner padding, the words (the text and the first action's label) in the next. The dismiss
+//! cross mirrors the severity's icon at the right padding, on the text's first line. A button's own
+//! padding hangs out over those lines, so its fill on hover surrounds what stands on them.
+//!
 //! A toast arrives with a short rise and fade, waits while the pointer rests on it, and leaves when
 //! its time is up; `Toasts::tick` gives the next deadline, so standing toasts cost one frame when
 //! one leaves, not a frame per second. An error stands until the user takes a way out or dismisses
@@ -21,7 +26,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion, style};
 use ui_theme::toasts::{Severity, Toast, ToastAction, Toasts, WaysOut};
 
-use crate::controls::buttons::Button;
+use crate::controls::buttons::{Button, ICON_GAP};
 
 /// A toast's width at most, its inner padding, and the gap between toasts and to the free rect's
 /// edges (our own numbers).
@@ -33,6 +38,9 @@ const EDGE: f32 = tokens::SPACE_L;
 const RISE: f32 = 8.0;
 /// The dismiss button in the top-right corner; the text keeps clear of it.
 const CLOSE: f32 = tokens::CONTROL_HEIGHT_SMALL;
+/// How far an action's button reaches over its icon above and below: into the padding, so the icon
+/// stands as far from the toast's bottom as the severity's from its top.
+const OVERHANG: f32 = (tokens::CONTROL_HEIGHT_SMALL - icons::SIZE) / 2.0;
 
 /// What the user did to a toast this frame.
 enum Took {
@@ -61,7 +69,7 @@ pub fn show(ctx: &Context, toasts: &mut Toasts, free: Rect) -> Rect {
         let text = wrapped(
             ctx,
             toast.text(),
-            width - 2.0 * PADDING - icons::SIZE - tokens::SPACE_S - CLOSE,
+            width - 2.0 * PADDING - icons::SIZE - ICON_GAP - CLOSE,
             palette.text_primary,
         );
         let height = toast_height(&text, !toast.actions().is_empty());
@@ -112,7 +120,8 @@ fn wrapped(ctx: &Context, text: &str, width: f32, color: egui::Color32) -> Arc<G
 
 fn toast_height(text: &Galley, has_actions: bool) -> f32 {
     let line = text.size().y.max(icons::SIZE);
-    let actions = if has_actions { tokens::SPACE_S + tokens::CONTROL_HEIGHT_SMALL } else { 0.0 };
+    let row = tokens::SPACE_S + tokens::CONTROL_HEIGHT_SMALL - OVERHANG;
+    let actions = if has_actions { row } else { 0.0 };
     2.0 * PADDING + line + actions
 }
 
@@ -147,22 +156,19 @@ fn draw(
         let (icon, color) = severity_glyph(toast.severity(), palette);
         let icon_center = pos2(inner.left() + icons::SIZE / 2.0, inner.top() + icons::SIZE / 2.0);
         crate::glyph::paint(ui, icon, icon_center, icons::SIZE, color);
-        let text_left = inner.left() + icons::SIZE + tokens::SPACE_S;
+        let text_left = inner.left() + icons::SIZE + ICON_GAP;
         ui.painter().galley(pos2(text_left, inner.top()), text, palette.text_primary);
-        let close = Rect::from_min_size(
-            pos2(frame.right() - CLOSE - tokens::SPACE_XS, frame.top() + tokens::SPACE_XS),
-            vec2(CLOSE, CLOSE),
-        );
+        let close_center = pos2(inner.right() - icons::SIZE / 2.0, icon_center.y);
+        let close = Rect::from_center_size(close_center, vec2(CLOSE, CLOSE));
         if crate::within(ui, close, |ui| {
-            Button::icon(icons::X, t!("toast.dismiss")).show(ui).clicked()
+            Button::icon(icons::X, t!("toast.dismiss")).small().show(ui).clicked()
         }) {
             took = Some(Took::Dismiss(toast.id()));
         }
         if !toast.actions().is_empty() {
-            let row = Rect::from_min_max(
-                pos2(text_left - tokens::SPACE_S, inner.bottom() - tokens::CONTROL_HEIGHT_SMALL),
-                inner.right_bottom(),
-            );
+            let corner = pos2(inner.left() - tokens::SPACE_S, inner.bottom() + OVERHANG);
+            let size = vec2(inner.right() - corner.x, tokens::CONTROL_HEIGHT_SMALL);
+            let row = Rect::from_min_size(corner - vec2(0.0, size.y), size);
             if let Some(index) = action_row(ui, row, toast) {
                 took = Some(Took::Action(toast.id(), index));
             }
@@ -178,7 +184,8 @@ fn action_row(ui: &mut Ui, row: Rect, toast: &Toast) -> Option<usize> {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_XS;
             let mut clicked = None;
             for (index, action) in toast.actions().iter().enumerate() {
-                if Button::subtle(action.label()).with_icon(action.icon()).show(ui).clicked() {
+                let button = Button::subtle(action.label()).with_icon(action.icon()).small();
+                if button.icon_size(icons::SIZE).show(ui).clicked() {
                     clicked = Some(index);
                 }
             }
@@ -196,6 +203,7 @@ mod tests {
     use egui::{Id, Rect, pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use ui_theme::theme::tokens;
     use ui_theme::toasts::{ToastAction, Toasts, WaysOut, take_retry};
 
     use super::show;
@@ -240,6 +248,10 @@ mod tests {
         );
         let found = ui_theme::test_support::clip_check::inspect(&mut harness);
         assert!(found.is_empty(), "the text keeps clear of the buttons: {found:#?}");
+        let toast = harness.get_by_label(ERROR).rect();
+        let retry = harness.get_by_label("Retry").rect();
+        let icons = toast.left() + super::PADDING;
+        assert_eq!(retry.left() + tokens::SPACE_S, icons, "its icon stands under the toast's");
         harness.get_by_label("Retry").click();
         harness.run();
         assert!(*retried.borrow(), "the view sees the retry");

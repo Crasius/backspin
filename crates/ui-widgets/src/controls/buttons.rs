@@ -54,7 +54,7 @@ use crate::controls::chips;
 
 /// Gap between the icon and the words (`.tb`: 7), and between the words and a key hint (`.kc` after
 /// the words: 7).
-const ICON_GAP: f32 = 7.0;
+pub(crate) const ICON_GAP: f32 = 7.0;
 const HINT_GAP: f32 = 7.0;
 /// The small icon button's icon: a 16 px close icon whose cross spans 12 of its 24 units (8 px),
 /// the app's own cross ([`icons::X`]).

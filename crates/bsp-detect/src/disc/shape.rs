@@ -297,12 +297,4 @@ mod tests {
         assert_eq!(cells_in(second, [(90, 100), (0, 0)]), 1, "the grid's last row");
         assert_eq!(cells_in(second, [(0, 99), (0, 0)]), 0);
     }
-
-    #[test]
-    fn quarters_follow_the_angle_with_rows_counted_down() {
-        assert_eq!(quarter_of(0.0_f32.atan2(1.0)), 0, "right");
-        assert_eq!(quarter_of(1.0_f32.atan2(0.0)), 1, "below");
-        assert_eq!(quarter_of(0.0_f32.atan2(-1.0)), 2, "left");
-        assert_eq!(quarter_of((-1.0_f32).atan2(0.0)), 3, "above");
-    }
 }

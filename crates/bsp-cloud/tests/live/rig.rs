@@ -3,16 +3,15 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use bsp_cloud::TargetId;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::{ObjectPlan, Piece, Probe, RemoteStat, Session, Target};
+use bsp_cloud::target::{Probe, Session, Target};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError, Uploaded};
-use bsp_cloud::verify::{Crc64Nvme, Md5, expected_etag};
+use bsp_cloud::verify::{Md5, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, QpcClock, Timestamp};
@@ -129,59 +128,6 @@ impl Rig {
                 checksum: self.probe().stores_crc64nvme,
             })
         })
-    }
-
-    /// The bytes of a multipart upload of two parts of `part_size` and a short third.
-    pub fn hand_bytes(&self, name: &str, part_size: u64) -> Vec<u8> {
-        let part = usize::try_from(part_size).expect("the test's own files and names are sound");
-        fs::read(self.file(&format!("hand/{name}"), 2 * part + 1000))
-            .expect("the test's own files and names are sound")
-    }
-
-    /// A multipart upload of `bytes` in parts of `part_size`, made call by call: what the
-    /// target holds at its end, or the call that failed. A failed one is aborted.
-    pub fn by_hand(
-        &self,
-        target: &dyn Target,
-        name: &str,
-        bytes: &[u8],
-        part_size: u64,
-        checksum: bool,
-    ) -> Result<RemoteStat, String> {
-        let part = usize::try_from(part_size).unwrap_or(usize::MAX);
-        let plan = ObjectPlan {
-            name: format!("hand/{name}"),
-            size: ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
-            part_size: ByteSize::from_bytes(part_size),
-            checksum,
-        };
-        let session =
-            target.begin(&plan, None).map_err(|error| format!("CreateMultipartUpload: {error}"))?;
-        let rest = || {
-            let mut done = Vec::new();
-            for (number, chunk) in (1_u32..).zip(bytes.chunks(part)) {
-                let mut body = Cursor::new(chunk);
-                let piece = Piece {
-                    number,
-                    len: u64::try_from(chunk.len()).unwrap_or(u64::MAX),
-                    md5: Md5::of(chunk),
-                    crc64nvme: checksum.then(|| Crc64Nvme::of(chunk)),
-                    body: &mut body,
-                };
-                let sent = target.send(&session, piece);
-                done.push(sent.map_err(|error| format!("UploadPart {number}: {error}"))?);
-            }
-            let whole = checksum.then(|| Crc64Nvme::of(bytes));
-            let remote = target
-                .finish(&session, &done, whole)
-                .map_err(|error| format!("CompleteMultipartUpload: {error}"))?;
-            target.stat(&remote).map_err(|error| format!("HeadObject: {error}"))
-        };
-        let stat = rest();
-        if stat.is_err() {
-            self.live.seen("  aborting it", target.abort(&session));
-        }
-        stat
     }
 
     /// Removes what the test stored in the bucket and ends it (`live`, Cleanup and Lines).

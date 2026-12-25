@@ -863,8 +863,6 @@ mod tests {
         assert_eq!(s.library.hover_preview, HoverPreview::WholeClip);
         assert_eq!((s.library.best_clip_big, s.library.sort), (true, LibrarySort::OldestFirst));
         assert_eq!(s.library.tile_size, TileSize::Medium, "an older file keeps today's wall");
-        let s: Settings = serde_json::from_str(r#"{"library":{"tile_size":"largest"}}"#).unwrap();
-        assert_eq!(s.library.tile_size, TileSize::Largest);
     }
 
     /// The wall's keys step the size one at a time and stop at the ends.

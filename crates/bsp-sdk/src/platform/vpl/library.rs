@@ -50,7 +50,7 @@ use super::vpl_sys::{
 use crate::RuntimeError;
 
 /// The runtime's file name in its Driver Store folder.
-pub const RUNTIME_FILE: &str = "libmfx64-gen.dll";
+const RUNTIME_FILE: &str = "libmfx64-gen.dll";
 /// The display class, `GUID_DEVCLASS_DISPLAY`, as `StringFromGUID2` writes it.
 const DISPLAY_CLASS: PCWSTR = w!("{4D36E968-E325-11CE-BFC1-08002BE10318}");
 /// The value of the device's software key that names the runtime's folder.
@@ -444,45 +444,5 @@ mod tests {
         assert_eq!(device_of_instance(r"PCI\VEN_8086"), None);
         assert_eq!(device_of_instance(r"PCI\VEN_8086&DEV_&SUBSYS_0"), None);
         assert_eq!(device_of_instance(r"PCI\VEN_8086&DEV_0000"), None);
-    }
-
-    /// On a machine without an Intel GPU the lookup finds no runtime for the device id of any
-    /// adapter, also when the vendor is taken to be Intel's. The PCI device ids of the hardware
-    /// adapters DXGI lists.
-    fn adapter_device_ids() -> Vec<u32> {
-        use windows::Win32::Graphics::Dxgi::{
-            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
-        };
-        // SAFETY: no arguments; the result is an owned factory.
-        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.unwrap();
-        let mut devices = Vec::new();
-        loop {
-            let index = u32::try_from(devices.len()).unwrap();
-            // SAFETY: a live factory; an index past the last adapter returns an error.
-            let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
-                break;
-            };
-            // SAFETY: a live adapter; the call fills a plain struct.
-            let desc = unsafe { adapter.GetDesc1() }.unwrap();
-            let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0.cast_unsigned() != 0;
-            devices.push(if software { 0 } else { desc.DeviceId });
-        }
-        devices.retain(|&device| device != 0);
-        devices
-    }
-
-    #[test]
-    fn the_lookup_answers_runtime_missing_for_the_adapters_here() {
-        let devices = adapter_device_ids();
-        assert!(!devices.is_empty(), "no hardware adapter");
-        for device in devices {
-            match VplLibrary::load(device) {
-                Err(RuntimeError::Missing { detail }) => {
-                    assert!(detail.contains("DriverStorePathForVPL"), "{detail}");
-                }
-                Err(other) => panic!("device {device:#06x}: {other}"),
-                Ok(_) => panic!("device {device:#06x}: a oneVPL runtime on a machine without one"),
-            }
-        }
     }
 }

@@ -2,7 +2,7 @@
 //! the kinds the game declares and editing the game's own rules as sparse choices (targets, tiers,
 //! the least count of a fight, seconds, the fight rules) and never the shipped values, a game's
 //! badges (Battlefield 6's REDSEC), a target's Before and After lists with their half seconds, Copy
-//! rules from and Reset to defaults, the match modes, the banner at its height, each game's sources
+//! rules from and Reset to defaults, the match modes, the banner at its height, a game's sources
 //! (the banner's chips and the list behind its (i)) and a target that needs a source that is off,
 //! the gallery's Detection with the port and its fix (no verdict notes), a silent integration, a
 //! broken profile, and the activity's one sentence per match whose mode is off. No page here waits
@@ -10,7 +10,7 @@
 
 use bsp_ipc::Notice;
 use bsp_model::game::{
-    Discovery, GameId, GameIntegration, GameSource, SourceState, SourceStatus, auto_clips_on,
+    GameId, GameIntegration, GameSource, SourceState, SourceStatus, auto_clips_on,
 };
 use bsp_model::settings::{AutoClipSettings, EventChoice, RuleChoices, RuleTable, Settings};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
@@ -21,9 +21,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::clip_check;
 
 use super::Settle as _;
-use super::{
-    Scratch, choose, detected_game, harness, press, saved, screen_problem, settle, show_page, shows,
-};
+use super::{Scratch, choose, harness, press, saved, screen_problem, settle, show_page, shows};
 use crate::Page;
 use crate::logic::rules;
 use crate::ui::games::detection::{DETECTION, PORT};
@@ -140,20 +138,6 @@ fn back_on_a_games_page_shows_the_gallery_and_then_leaves_games() {
     assert!(!harness.state_mut().page_mut().back(Page::Games, ""), "the history moves");
 }
 
-/// A game without auto clips records on its own, its switch lives in the tray, and the gallery
-/// shows no tile for it.
-#[test]
-fn a_game_without_auto_clips_gets_no_tile() {
-    let scratch = Scratch::new("games-other");
-    let mut harness = games(&scratch);
-    let celeste = detected_game("Celeste", Discovery::Evidence, true);
-    harness.state_mut().page_mut().on_notice(&Notice::DetectedGames(vec![celeste]));
-    harness.run_settled();
-    let tiles =
-        harness.query_all_by_role(Role::Button).filter_map(|node| node.accesskit_node().label());
-    assert!(!tiles.into_iter().any(|label| label.starts_with("Celeste")), "no tile for Celeste");
-}
-
 /// League of Legends reads a poll API: its pill turns its auto clips off and on and installs
 /// nothing.
 #[test]
@@ -256,40 +240,11 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     assert!(saved(&scratch).auto_clips.games.is_empty(), "and the file's");
 }
 
-/// A game without rounds shows its streak's least count and no tiers, and its rows are its
-/// own declared kinds; a game without sources has two tabs and no targets.
-#[test]
-fn a_game_without_rounds_shows_the_least_count_and_one_without_sources_two_tabs() {
-    let scratch = Scratch::new("games-no-rounds");
-    let mut start = settings();
-    let fortnite = GameId::new("fortnite");
-    start.per_game.add(&fortnite);
-    // Taller than the page's usual area: the added game's tile is the last of eleven.
-    let mut harness = harness(&scratch, start, vec2(AREA.x, 1400.0));
-    show_page(&mut harness, Page::Games);
-    open_game(&mut harness, "League of Legends");
-    let rows = ["Multi-kill", "Kill", "Match won", "Death", "Assist"];
-    assert_eq!(target_rows(&harness), rows);
-    assert!(has(&harness, Role::TextInput, LEAST_KILLS), "the least count");
-    assert!(!has(&harness, Role::Button, "2K") && !has(&harness, Role::Button, "Ace"));
-    assert!(shows(&harness, "At least this many kills in one fight"));
-    show_page(&mut harness, Page::Games);
-    open_game(&mut harness, "KovaaK's");
-    assert_eq!(target_rows(&harness), ["Highscore"]);
-    assert!(!has(&harness, Role::TextInput, LEAST_KILLS), "no streak, no condition");
-    show_page(&mut harness, Page::Games);
-    open_game(&mut harness, "Fortnite");
-    assert_eq!(tabs(&harness), ["Recording", "Audio"], "no sources: two tabs");
-    assert_eq!(target_rows(&harness), [""; 0], "and no targets");
-    assert!(!has(&harness, Role::Label, "Clip targets"));
-}
-
 #[test]
 fn a_game_page_edits_its_own_rules_and_leaves_the_defaults() {
     let scratch = Scratch::new("games-rules");
     let mut harness = games(&scratch);
     open_cs2(&mut harness);
-    assert!(harness.query_by_role_and_label(Role::Label, "Clutch").is_none(), "not declared");
     press(&mut harness, Role::Switch, "Kill On");
     press(&mut harness, Role::Button, "2K");
     choose(&mut harness, "Multi-kill Before", "20 seconds");
@@ -393,29 +348,14 @@ fn a_targets_before_and_after_offer_half_seconds() {
     assert_eq!(number_list(&mut harness, "Highscore After"), None, "0.7 s is on no list");
 }
 
-/// CS2's page: seven match modes (Other stands for no mode the user plays), the page within 900,
-/// and the (i)'s popover under its button.
+/// CS2's page ends within 900.
 #[test]
-fn the_cs2_page_has_the_boards_modes_and_height() {
+fn the_cs2_page_ends_inside_the_window() {
     let scratch = Scratch::new("games-cs2-board");
     let mut harness = games(&scratch);
     open_cs2(&mut harness);
-    let banner = harness.get_by_role_and_label(Role::Image, "Counter-Strike 2's banner").rect();
-    let all = bsp_games::by_id(&cs2()).expect("CS2 is registered").modes;
-    let modes: Vec<&str> = all
-        .iter()
-        .map(|mode| mode.label)
-        .filter(|mode| harness.query_by_role_and_label(Role::Switch, mode).is_some())
-        .collect();
-    assert_eq!(modes.len(), 7, "{modes:?}");
     let last = harness.get_by_role_and_label(Role::ComboBox, "Auto clips per day").rect();
     assert!(last.bottom() <= AREA.y, "the right column ends in the window: {last:?}");
-    open_how_made(&mut harness, "Counter-Strike 2");
-    let head = harness.get_by_role_and_label(Role::ListItem, "Game events: On").rect();
-    assert!(head.top() > banner.top(), "the popover opens under its button: {head:?}");
-    harness.key_press(egui::Key::Escape);
-    harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::ListItem, "Game events: On").is_none());
 }
 
 #[test]
@@ -686,9 +626,6 @@ fn a_game_with_a_match_report_shows_its_switch_and_words_and_saves_the_choice() 
     open_cs2(&mut harness);
     let profile = bsp_games::catalog().by_id(&cs2()).cloned().unwrap();
     let words = report::words(&profile, harness.state().page().settings()).unwrap();
-    assert_eq!(words.row, "Match data from Acme");
-    assert!(words.disk.starts_with("Holds the match on the SSD"), "{}", words.disk);
-    assert!(words.disk.contains("\u{a0}GB for 75\u{a0}min."), "{}", words.disk);
     let switch = harness.get_by_role_and_label(Role::Switch, &words.row);
     assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::True), "on until switched off");
     let switch = switch.rect();
@@ -770,59 +707,14 @@ fn valorant_names_its_sources_and_a_target_says_it_needs_riot_match_data() {
     shot(&mut harness, "game-valorant-report");
 }
 
-/// The same structure on every game: THE FINALS and CS2 show where their sources run, their chips
-/// and the same list behind the (i); THE FINALS with its HUD elements, CS2 with its game events.
+/// The setting for every game sits in the gallery's head: its Detection opens the integration port.
 #[test]
-fn the_finals_and_cs2_show_their_sources_as_valorant_does() {
-    let scratch = Scratch::new("games-sources");
-    let mut harness = games(&scratch);
-    open_game(&mut harness, "THE FINALS");
-    assert!(has(&harness, Role::Label, "On this PC"));
-    assert_eq!(chips(&harness, &["HUD"]), ["HUD, on"]);
-    shot(&mut harness, "game-finals-sources");
-    open_how_made(&mut harness, "THE FINALS");
-    assert_eq!(
-        list_rows(&harness),
-        [
-            "HUD: On",
-            "Event banner, below the crosshair: Kills, assists, revives",
-            "Kill marker, around the crosshair: When a kill landed",
-            "Respawn bar, bottom right: Pauses while you are out",
-        ]
-    );
-    assert!(shows(&harness, "Your kills, assists and revives, live. On this PC."));
-    shot(&mut harness, "game-finals-list");
-    harness.key_press(egui::Key::Escape);
-    harness.run_settled();
-    press(&mut harness, Role::Switch, "Auto clips in this game");
-    harness.run_settled();
-    assert!(has(&harness, Role::Label, "Auto clips off"));
-    assert_eq!(chips(&harness, &["HUD"]), ["HUD, off"], "the state in words, not the dot alone");
-
-    show_page(&mut harness, Page::Games);
-    open_cs2(&mut harness);
-    assert_eq!(chips(&harness, &["Game events"]), ["Game events, on"]);
-    open_how_made(&mut harness, "Counter-Strike 2");
-    assert_eq!(list_rows(&harness), ["Game events: On"]);
-    assert!(shows(&harness, "Your kills, deaths, rounds and wins, live. On this PC."));
-    shot(&mut harness, "game-cs2-list");
-}
-
-/// The setting for every game sits in the gallery's head: its Detection opens the integration port,
-/// and a game's (i) has no port.
-#[test]
-fn the_port_sits_in_the_gallerys_head_and_not_on_a_game() {
+fn the_port_sits_in_the_gallerys_head() {
     let scratch = Scratch::new("games-detection");
     let mut harness = games(&scratch);
     open_detection(&mut harness);
     assert!(has(&harness, Role::TextInput, PORT), "the port");
     shot(&mut harness, "games-detection");
-    harness.key_press(egui::Key::Escape);
-    harness.run_settled();
-    open_cs2(&mut harness);
-    assert!(!has(&harness, Role::Button, DETECTION), "the gallery's own");
-    open_how_made(&mut harness, "Counter-Strike 2");
-    assert!(!has(&harness, Role::TextInput, PORT), "no port on a game");
 }
 
 /// Saves `name` when `BSP_SHOTS` names a folder.

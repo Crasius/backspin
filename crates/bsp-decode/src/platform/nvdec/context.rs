@@ -27,8 +27,6 @@
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-#[cfg(feature = "test-support")]
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::cuda_sys::{CU_CTX_SCHED_BLOCKING_SYNC, CUDA_SUCCESS, CuContext, CuDevice, CuResult};
@@ -39,15 +37,8 @@ use super::library::{Api, LoadError, api};
 /// `ui_library`'s hover rest) and its click, short against the half gigabyte a context holds.
 pub(crate) const LINGER: Duration = Duration::from_secs(5);
 
-/// The keeper thread's mailbox and the thread, made with the first release.
-static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
-
-struct Keeper {
-    mailbox: Sender<Release>,
-    /// Joined only by [`release_kept`]; a shipped build lets the thread run detached.
-    #[cfg(feature = "test-support")]
-    thread: JoinHandle<()>,
-}
+/// The mailbox of the keeper thread, which starts with the first release and runs detached.
+static KEEPER: Mutex<Option<Sender<Release>>> = Mutex::new(None);
 
 /// The CUDA device of the DXGI adapter `adapter` (an `IDXGIAdapter*`; module doc, Which device).
 pub(crate) fn device_of(adapter: *mut c_void) -> Result<CuDevice, ContextError> {
@@ -169,7 +160,7 @@ impl Release {
 fn release_later(release: Release) {
     let mut keeper = KEEPER.lock().unwrap_or_else(PoisonError::into_inner);
     let release = match keeper.as_ref() {
-        Some(Keeper { mailbox, .. }) => match mailbox.send(release) {
+        Some(mailbox) => match mailbox.send(release) {
             Ok(()) => return,
             Err(SendError(release)) => release,
         },
@@ -180,34 +171,14 @@ fn release_later(release: Release) {
         .name("decode-cuda-keeper".to_owned())
         .spawn(move || keep(&inbox, LINGER, Release::now));
     match spawned {
-        Ok(thread) => {
+        Ok(_detached) => {
             // The receiver lives in the new thread, so this send cannot fail.
             let _sent = mailbox.send(release);
-            #[cfg(not(feature = "test-support"))]
-            drop(thread);
-            *keeper = Some(Keeper {
-                mailbox,
-                #[cfg(feature = "test-support")]
-                thread,
-            });
+            *keeper = Some(mailbox);
         }
         Err(error) => {
             tracing::warn!(%error, "decode: no CUDA keeper thread, the context goes at once");
             release.now();
-        }
-    }
-}
-
-/// Releases what the keeper holds now and waits until it did: its mailbox closes, so it lets go
-/// of everything and ends; the next release starts a new one. A seam for the measurement of a
-/// cold start (`test_support::release_kept_context`), which then needs no wait for [`LINGER`].
-#[cfg(feature = "test-support")]
-pub(crate) fn release_kept() {
-    let taken = KEEPER.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(Keeper { mailbox, thread }) = taken {
-        drop(mailbox);
-        if thread.join().is_err() {
-            tracing::warn!("decode: the CUDA keeper thread panicked");
         }
     }
 }

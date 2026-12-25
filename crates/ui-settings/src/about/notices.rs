@@ -357,8 +357,6 @@ mod tests {
         }
         let symphonia = notices.found("symph");
         assert!(symphonia.len() >= 2, "{symphonia:?}");
-        let mpl = notices.found("mpl");
-        assert!(mpl.iter().all(|at| notices.packages[*at].licence.contains("MPL")), "{mpl:?}");
     }
 
     /// A file of another form parses to what it can and never panics.

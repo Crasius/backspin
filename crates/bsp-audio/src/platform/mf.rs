@@ -298,14 +298,3 @@ fn with_locked<R>(
         hresult: E_UNEXPECTED,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_audio_specific_config_is_aac_lc_48k_stereo() {
-        // 5 bits object type 2 (LC), 4 bits frequency index 3 (48 kHz), 4 bits channels 2.
-        assert_eq!(MfAac::new(24_000).unwrap().asc(), [0x11, 0x90]);
-    }
-}

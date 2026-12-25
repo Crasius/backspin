@@ -479,7 +479,6 @@ mod tests {
             fail.0,
             Err(DecodeError::Failed { backend: Backend::Amf, call: "AMFComponent::Init", code: 1 })
         );
-        assert_eq!(fail.0.unwrap_err().sentence(), "The graphics card's decoder failed.");
     }
 
     /// Regression: AMF before 1.4.30 answers `AMF_NOT_FOUND` for

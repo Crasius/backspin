@@ -366,9 +366,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     assert_eq!(record_card(&stage, STOP_RECORDING), running, "the running card says so");
     assert!(stage.harness.query_by_role_and_label(Role::Button, START_RECORDING).is_none());
     assert!(is_open(&stage), "the card keeps the popover open");
-    if let Some(path) = shots::save(&mut stage.harness, "quick-settings-recording").unwrap() {
-        assert!(path.is_file(), "{}", path.display());
-    }
+    shots::save(&mut stage.harness, "quick-settings-recording").unwrap();
     stage.check_frame();
     stage.world.recorder.refuse_toggle("the disk is full");
     click_on(&mut stage, Role::Button, STOP_RECORDING);

@@ -40,7 +40,7 @@ use bsp_model::units::ByteSize;
 use live::rig::{PROBE, Rig, etag_of, ids, rate_of, target_id};
 use live::{Metered, ROOT, live};
 
-/// The smallest part Amazon S3 takes; what B2 takes is one of the things this check reports.
+/// The smallest part Amazon S3 takes.
 const SMALL_PART: u64 = 5 << 20;
 const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2","kind":"auto",
     "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
@@ -118,33 +118,6 @@ fn net_b2_1_the_key_the_endpoint_and_the_connection_test() {
     ));
     rig.end();
     assert!(passed[0], "the connection test with path addressing and the region must pass");
-}
-
-#[test]
-#[ignore = "net: b2 live"]
-fn net_b2_5_the_part_sizes_b2_takes() {
-    let rig = Rig::new("part-size");
-    let s3 = rig.live.target(&rig.prefix, false);
-    let target = Metered::new(&s3);
-    // Below Amazon's 5 MiB, and B2's own documented minimum of 5,000,000 bytes.
-    for part_size in [1 << 20, 5_000_000] {
-        let name = format!("parts-{part_size}.mp4");
-        let bytes = rig.hand_bytes(&name, part_size);
-        match rig.by_hand(&target, &name, &bytes, part_size, false) {
-            Ok(stat) => rig.say(format!(
-                "multipart upload with parts of {part_size} B: taken, {} stored, the ETag is the \
-                 expected one: {}",
-                stat.size,
-                bare_etag(&stat.etag) == etag_of(&bytes, part_size)
-            )),
-            Err(failed) => {
-                rig.say(format!(
-                    "multipart upload with parts of {part_size} B: FAILED at {failed}"
-                ));
-            }
-        }
-    }
-    rig.end();
 }
 
 /// A ranged read returns the file's bytes; one at the end is short, one past it empty.

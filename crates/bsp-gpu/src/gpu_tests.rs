@@ -1,9 +1,9 @@
 //! The crate's GPU tests: the conversion against a CPU BT.709 reference, an HDR capture's
 //! conversion against the CPU tone map (module `tone`), the region pass against
 //! `bsp_model::detect::reduce` on SDR and HDR captures, the allocation-free steady state, the
-//! conversion's GPU time beside the capture copy's, what one more submission a frame costs a
-//! GPU-bound load, and the region pass's GPU time against its DT-04 budget. Each needs a D3D11 device on the high-performance
-//! adapter, so each is ignored in the normal run: `cargo test -p bsp-gpu -- --ignored`.
+//! conversion's GPU time, and the region pass's GPU time against its DT-04 budget. Each needs a
+//! D3D11 device on the high-performance adapter, so each is ignored in the normal run:
+//! `cargo test -p bsp-gpu -- --ignored`.
 
 use std::time::Duration;
 
@@ -12,12 +12,11 @@ use bsp_model::detect::{
 };
 use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
-use bsp_testkit::gpu::{GpuLoad, GpuLoadConfig, ProcessGpu};
 use bsp_testkit::{Watchdog, count_allocations};
 
 use crate::{
-    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, GpuTimer, MAX_REGIONS,
-    OutputFormat, OutputPool, PoolTexture, RegionStats, ToneState,
+    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
+    OutputPool, PoolTexture, RegionStats, ToneState,
 };
 
 fn device() -> GpuDevice {
@@ -715,86 +714,6 @@ fn conversion_gpu_time_at_1440p() {
             }
         }
     }
-}
-
-/// The capture copy (`CaptureTexture::copy_from_surface`, the WGC callback's one GPU command)
-/// beside the conversion of the copy at the same size: what converting straight from the WGC
-/// surface would save in GPU time. It also prints the command buffers this process submitted per
-/// copy, conversion and flush (`bsp_testkit::gpu::ProcessGpu`): the frame path's own share of the
-/// submissions the engine's end-to-end check counts.
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter; prints GPU times"]
-fn capture_copy_gpu_time_beside_the_conversion() {
-    const ROUNDS: u64 = 600;
-    let _watchdog = Watchdog::new("copy timing", Duration::from_secs(120));
-    let device = device();
-    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    let mut copies = GpuTimer::new(&device).unwrap();
-    let sizes = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
-    for size in sizes.map(|(w, h)| FrameSize::new(w, h)) {
-        let surface = capture_texture(&device, size, &frame(size, pattern));
-        let captures = CapturePool::new(&device, size, CaptureFormat::Bgra8, 1).unwrap();
-        let capture = captures.acquire().unwrap();
-        let outputs = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
-        let output = outputs.acquire().unwrap();
-        let before = ProcessGpu::read(device.luid()).unwrap();
-        for _ in 0..ROUNDS {
-            copies.poll(&device).unwrap();
-            copies.begin(&device);
-            capture.texture().copy_from_surface(&device, surface.texture()).unwrap();
-            copies.end(&device);
-            converter.convert(&device, capture.texture(), output.texture()).unwrap();
-            device.flush();
-        }
-        let usage = ProcessGpu::read(device.luid()).unwrap().since(&before);
-        let (copy, conversion) = (copies.take_mean_us(), converter.take_mean_gpu_us());
-        println!(
-            "{size}: copy {copy:?} us, conversion {conversion:?} us mean GPU time; per round:"
-        );
-        print!("{}", usage.describe(ROUNDS));
-    }
-}
-
-/// What a GPU-bound game loses to the frame path's own commands, by how often they are
-/// submitted: a back-to-back `bsp_testkit::gpu::GpuLoad` (`144:1`) on the display's adapter, 5 s
-/// alone, then 5 s each of a 720p copy and conversion at 60 Hz, submitted with one flush a frame
-/// and with a flush after each. The same GPU work in both, so the difference between them is the
-/// cost of one more submission a frame. Both run in this process, so they share its GPU class.
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter and a GPU load; prints rates"]
-fn submissions_cost_a_gpu_bound_load() {
-    let _watchdog = Watchdog::new("submission cost", Duration::from_secs(120));
-    let device = device();
-    let size = FrameSize::new(1280, 720);
-    let surface = capture_texture(&device, size, &frame(size, pattern));
-    let captures = CapturePool::new(&device, size, CaptureFormat::Bgra8, 1).unwrap();
-    let capture = captures.acquire().unwrap();
-    let outputs = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
-    let output = outputs.acquire().unwrap();
-    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    let load = GpuLoad::start(GpuLoadConfig::parse("144:1").unwrap()).unwrap();
-    #[expect(clippy::disallowed_methods, reason = "the test paces its frames like a game")]
-    let pause = |span: Duration| std::thread::sleep(span);
-    pause(Duration::from_secs(3));
-    drop(load.phase("alone"));
-    pause(Duration::from_secs(5));
-    for flushes in [1, 2] {
-        let name = format!("{flushes} flushes a frame");
-        println!("{}", load.phase(&name));
-        let before = ProcessGpu::read(device.luid()).unwrap();
-        for _ in 0..5 * 60 {
-            capture.texture().copy_from_surface(&device, surface.texture()).unwrap();
-            if flushes == 2 {
-                device.flush();
-            }
-            converter.convert(&device, capture.texture(), output.texture()).unwrap();
-            device.flush();
-            pause(Duration::from_nanos(1_000_000_000 / 60));
-        }
-        let usage = ProcessGpu::read(device.luid()).unwrap().since(&before);
-        print!("{name}, per frame:\n{}", usage.describe(5 * 60));
-    }
-    println!("{}\n{}", load.phase("idle"), load.stop().unwrap());
 }
 
 /// The colour classes of the shipped THE FINALS profile (`crates/game-the-finals/hud/en`): their

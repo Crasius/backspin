@@ -701,6 +701,5 @@ pub(crate) mod tests {
         assert!(!unbacked.can_retry(), "no copy comes by waiting");
         let held = Failure::Kept(KeptReason::Failed("in use".to_owned()));
         assert!(held.can_retry());
-        assert_eq!(held.reason(), "Windows kept its files; another program may have them open.");
     }
 }

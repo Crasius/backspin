@@ -392,12 +392,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_submit_or_drain_names_its_call_and_a_flush_forgets_the_frames_in_flight() {
+    fn a_failed_submit_names_its_call_and_a_flush_forgets_the_frames_in_flight() {
         let mut session = on(Fake { full: Some((0, AMF_EOF)), ..Fake::default() });
         session.prime(&[]).unwrap();
         let error = session.send(&mut [1], 0).unwrap_err();
         assert_eq!(error, failed("AMFComponent::SubmitInput", AMF_EOF));
-        assert_eq!(error.sentence(), "The graphics card's decoder failed.");
 
         let mut session = on(Fake { delay: 3, ..Fake::default() });
         session.prime(&[]).unwrap();

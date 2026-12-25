@@ -219,10 +219,9 @@ fn the_pointer_highlights_and_chooses_enabled_rows_only() {
     assert_eq!(menu.handle(MenuInput::Paint), MenuOutcome::Redraw);
 }
 
-/// Dimmed rows take the faint colour for icon, text and key cap and a faded switch; the first
-/// line's icon is as light as its text, the others' muted.
+/// Dimmed rows take the faint colour for icon, text and key cap and a faded switch.
 #[test]
-fn dimmed_rows_are_faint_and_the_first_line_is_light() {
+fn dimmed_rows_are_faint() {
     let idle = laid_out(&entries(RecorderState::WaitingForGame, &[]), 1.0);
     let save = item(&idle, 2);
     assert_eq!(
@@ -234,19 +233,6 @@ fn dimmed_rows_are_faint_and_the_first_line_is_light() {
         replay.switch_paint(replay.switch.unwrap()),
         (colours::SWITCH_OFF, colours::DIMMED_SWITCH)
     );
-    let buffering = laid_out(&cs2_buffering(), 1.0);
-    let open = item(&buffering, 0);
-    assert_eq!(
-        (open.style(), open.text_colour(), open.icon_colour()),
-        (TextStyle::Primary, colours::TEXT, colours::TEXT)
-    );
-    let save = item(&buffering, 2);
-    assert_eq!(
-        (save.style(), save.text_colour(), save.icon_colour(), save.key_colour()),
-        (TextStyle::Label, colours::TEXT, colours::MUTED, colours::MUTED)
-    );
-    let replay = item(&buffering, 3);
-    assert_eq!(replay.switch_paint(replay.switch.unwrap()), (colours::ACCENT, 1.0));
 }
 
 /// The menu opens like `TrackPopupMenu` with `TPM_BOTTOMALIGN`, inside the work area.

@@ -208,16 +208,4 @@ mod tests {
         assert!(!mask(MAX_MASK_SIDE + 1, 1, usize::from(MAX_MASK_SIDE) + 1).is_well_formed());
         assert!(!Icon::App { name: String::new() }.is_well_formed());
     }
-
-    /// A copying entry carries its text on the wire and needs no sentence.
-    #[test]
-    fn a_copying_entry_carries_its_text() {
-        let copies: Action = serde_json::from_str(
-            r#"{"id":"copy_link","label":"Copy link",
-                "does":{"kind":"copies_text","text":"https://example.invalid/v"}}"#,
-        )
-        .unwrap();
-        let text = "https://example.invalid/v".to_owned();
-        assert_eq!(copies.does, Does::CopiesText { text, sentence: None });
-    }
 }

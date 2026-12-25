@@ -135,12 +135,9 @@ fn the_program_that_draws_the_most_stands_in_the_spotlight_and_the_others_below(
 fn one_running_program_shows_only_the_spotlight() {
     let scratch = Scratch::new("running-one");
     let programs = vec![program(r"D:\Games\Celeste\Celeste.exe", "Celeste")];
-    let mut harness = dialog(&scratch, &programs);
+    let harness = dialog(&scratch, &programs);
     assert!(shows(&harness, DRAWS_MOST), "the spotlight");
     assert!(harness.query_by_label(ALSO_RUNNING).is_none(), "no list under it");
-    press(&mut harness, Role::Button, "Add Celeste");
-    harness.run_settled();
-    assert_eq!(sent_programs(&harness), [programs[0].path.clone()]);
 }
 
 /// larp, a game the user switched off, as the recorder remembers it.

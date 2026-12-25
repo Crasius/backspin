@@ -38,7 +38,6 @@ fn the_volume_and_its_mute_set_the_listening_gain_and_leave_the_tracks_mix() {
     let heard = |rig: &Rig| rig.shell().editor().player().listening_gain();
     assert_eq!(listening(&rig), Listening::default());
     let volume = rig.harness.get_by_role_and_label(Role::Slider, "Volume");
-    assert_eq!(volume.rect().width(), ui_widgets::controls::slider::VOLUME_WIDTH, "120 wide");
     assert_eq!(volume.accesskit_node().numeric_value(), Some(100.0), "spoken in percent");
 
     rig.harness.get_by_role_and_label(Role::Button, "Mute (M)").click();

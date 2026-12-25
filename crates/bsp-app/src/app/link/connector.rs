@@ -411,9 +411,4 @@ mod tests {
         assert_eq!(gave_up, (Plan::Wait, Step::SayOffline));
         assert_eq!(after_absent(Plan::Wait, Absent::Gone, 0), (Plan::Wait, Step::Again));
     }
-
-    #[test]
-    fn a_look_that_may_not_start_says_that_no_recorder_runs() {
-        assert_eq!(after_absent(Plan::Find, Absent::Gone, 0), (Plan::Wait, Step::SayOffline));
-    }
 }

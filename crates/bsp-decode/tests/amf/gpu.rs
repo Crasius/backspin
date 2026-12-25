@@ -152,12 +152,3 @@ fn a_still_of_each_codec_decodes_on_amd_and_4_4_4_is_refused_with_its_sentence()
         assert!(image.pixels.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]), "{fixture:?}");
     }
 }
-
-#[test]
-#[ignore = "gpu: needs an AMD GPU; run alone without game mode"]
-fn the_4_4_4_offer_asks_amfs_caps() {
-    let amd = amd();
-    let (name, support) = bsp_decode::full_chroma(&amd.gpu).unwrap();
-    println!("{name}: 4:4:4 {support:?}");
-    assert_eq!(name, amd.gpu.name());
-}

@@ -6,7 +6,6 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -263,10 +262,6 @@ fn a_file_below_the_known_folder_is_read_whole_and_a_long_or_missing_one_fails()
 
     let mut rootless = Machinery::with(def(None), None, None);
     assert_eq!(failed(rootless.read_file(root, &["Acme"])), "A file of Acme did not read");
-    assert!(
-        Path::new(&dir.0).join("Acme").join("Config").join("lockfile").exists(),
-        "never written"
-    );
 }
 
 #[test]

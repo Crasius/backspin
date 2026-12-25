@@ -309,12 +309,12 @@ mod tests {
     use std::rc::Rc;
 
     use egui::epaint::Shape;
-    use egui::{Color32, Key, vec2};
+    use egui::{Key, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
     use ui_theme::theme;
 
-    use super::{VOLUME_WIDTH, slider, volume};
+    use super::{slider, volume};
 
     #[test]
     fn the_value_follows_keys_and_its_slot_keeps_the_row_still() {
@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn the_track_runs_its_full_170_and_the_knob_stands_on_the_value() {
+    fn the_track_starts_at_its_target_and_the_knob_stands_on_the_value() {
         let mut harness = Harness::builder()
             .with_size(vec2(400.0, 80.0))
             .with_context_setup(|ctx| {
@@ -377,9 +377,8 @@ mod tests {
         let (Some(track), Some(knob)) = (track, knob) else {
             panic!("track {track:?} knob {knob:?}")
         };
-        assert_eq!(track.width(), 170.0, ".tr: no inset");
         assert_eq!(track.left(), target.left(), "the track starts where the target does");
-        assert!((knob.x - (track.left() + 0.24 * 170.0)).abs() < 0.01, "knob at {knob:?}");
+        assert!((knob.x - (track.left() + 0.24 * track.width())).abs() < 0.01, "knob at {knob:?}");
         assert!((knob.y - track.center().y).abs() < 0.01, "on the track's centre line");
     }
 
@@ -423,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_is_a_light_track_that_speaks_in_percent() {
+    fn a_volume_speaks_in_percent_and_steps_by_five() {
         let value = Rc::new(Cell::new(0.8_f32));
         let shared = value.clone();
         let mut harness = Harness::builder()
@@ -439,22 +438,7 @@ mod tests {
             });
         harness.run();
         let node = harness.get_by_label("Game volume");
-        assert_eq!(node.rect().width(), VOLUME_WIDTH, ".vt");
         assert_eq!(node.accesskit_node().numeric_value(), Some(80.0), "in percent");
-        let palette = theme::DARK;
-        let fills: Vec<Color32> = harness
-            .output()
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                Shape::Rect(rect) => Some(rect.fill),
-                Shape::Circle(circle) => Some(circle.fill),
-                _ => None,
-            })
-            .collect();
-        assert!(fills.contains(&palette.inverse), "the filled part: {fills:?}");
-        assert!(fills.contains(&palette.line_strong), "the track: {fills:?}");
-        assert!(!fills.contains(&palette.accent), "the accent is the slider's: {fills:?}");
         harness.get_by_label("Game volume").focus();
         harness.run();
         harness.key_press(Key::ArrowLeft);

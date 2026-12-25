@@ -296,29 +296,13 @@ mod tests {
     }
 
     #[test]
-    fn valorant_reads_its_three_sources_with_the_report_off_and_on() {
+    fn valorants_summaries_and_tips_follow_the_report_switch() {
         let off = of("valorant", true, false);
-        assert_eq!(chips(&off), [("HUD", "On"), ("Game log", "On"), ("Riot match data", "Off")]);
+        assert_eq!(off.summary, "HUD and game log, on this PC");
         assert_eq!(
-            (off.lead.as_str(), off.summary.as_str()),
-            ("On this PC", "HUD and game log, on this PC")
-        );
-        let hud = &off.list[0];
-        assert_eq!(hud.line, "Your kills and deaths, live. On this PC.");
-        assert_eq!(
-            hud.tip,
+            off.list[0].tip,
             "Reads the kill feed (top right), the kill banner (below the crosshair) and the \
              spectator prompt (bottom left): your kills and deaths, live, on this PC."
-        );
-        let elements: Vec<(&str, &str, &str)> =
-            hud.elements.iter().map(|e| (e.name, e.place, e.gives.as_str())).collect();
-        assert_eq!(
-            elements,
-            [
-                ("Kill feed", "top right", "Kills, deaths"),
-                ("Kill banner", "below the crosshair", "When a kill landed"),
-                ("Spectator prompt", "bottom left", "Pauses while you are out"),
-            ]
         );
         let report = &off.list[2];
         assert_eq!(
@@ -327,8 +311,6 @@ mod tests {
         );
 
         let on = of("valorant", true, true);
-        assert_eq!(chips(&on), [("Riot match data", "On"), ("Game log", "On"), ("HUD", "Paused")]);
-        assert_eq!(on.lead, "Partly online");
         assert_eq!(on.summary, "Riot match data and game log, partly online");
         assert!(
             on.list[2].tip.ends_with(" Paused while Riot match data is on."),

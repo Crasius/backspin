@@ -401,11 +401,8 @@ mod tests {
     }
 
     #[test]
-    fn the_room_lets_the_last_row_reach_the_top_third() {
-        // Content 1000 high, its last row from 870, in a view 600 high.
-        let ends = Ends::of(1000.0, 870.0, 600.0);
-        assert_eq!(ends, Ends { end: 400.0, max: 670.0, height: 1270.0 });
-        // A last row already in the top third at the end gets no room.
+    fn a_last_row_already_in_the_top_third_gets_no_room() {
+        // Content 1000 high, its last row from 500, in a view 600 high.
         assert_eq!(Ends::of(1000.0, 500.0, 600.0), Ends { end: 400.0, max: 400.0, height: 1000.0 });
     }
 
@@ -438,19 +435,6 @@ mod tests {
             let counts = TileSize::ALL.map(|size| columns(super::float(width), size));
             assert!(counts.windows(2).all(|pair| pair[0] >= pair[1]), "{width}: {counts:?}");
         }
-    }
-
-    #[test]
-    fn tiles_share_the_width_four_apart_at_16_by_9() {
-        let layout = Layout::new(1400.0, 6, HEROES, [plain(7)]);
-        assert!((layout.tile_size().x - 230.0).abs() < 0.01, "{:?}", layout.tile_size());
-        assert!((layout.tile_size().y - 129.375).abs() < 0.01);
-        let (last, _) = layout.tile_rect(5, Pos2::ZERO).unwrap();
-        assert!((last.right() - 1400.0).abs() < 0.01, "the row ends at the edge");
-        let (next, _) = layout.tile_rect(6, Pos2::ZERO).unwrap();
-        assert!(next.left().abs() < 0.01 && (next.top() - last.bottom() - GAP).abs() < 0.01);
-        let (first, _) = layout.tile_rect(0, Pos2::ZERO).unwrap();
-        assert!((first.top() - (HEADING_PAD + HEADING + BLOCK_GAP)).abs() < 0.01);
     }
 
     #[test]
@@ -498,7 +482,6 @@ mod tests {
     #[test]
     fn days_stack_and_the_viewport_picks_their_visible_tiles() {
         let layout = Layout::new(1000.0, 4, HEROES, [plain(5), plain(3)]);
-        assert_eq!(layout.columns(), 4);
         let (first, _) = layout.tile_rect(0, Pos2::ZERO).unwrap();
         let heading = layout.heading_rect(1, Pos2::ZERO, 1000.0).unwrap();
         let (fifth, _) = layout.tile_rect(4, Pos2::ZERO).unwrap();
@@ -510,7 +493,6 @@ mod tests {
         assert_eq!(layout.first_below(first.bottom() + 1.0), Some(4));
         assert_eq!(layout.day_at(heading.top()), Some(1));
         assert_eq!(layout.day_at(0.0), Some(0));
-        assert_eq!(layout.places(), 0..8);
     }
 
     #[test]

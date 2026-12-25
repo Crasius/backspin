@@ -83,11 +83,12 @@ fn a_damaged_foreign_or_old_index_means_a_full_scan_not_a_failure() {
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"a");
     assert_eq!(scan(&paths).parsed, 1, "the first scan writes a valid index");
     let index = paths.library_index_file();
-    for content in [
-        &b"{ damaged"[..],
-        br#"{"version":99,"clips_dir":"","entries":[]}"#,
-        br#"{"version":1,"clips_dir":"C:\\elsewhere","entries":[]}"#,
-    ] {
+    // The index just written, its clip cached, as if another clips folder had written it.
+    let written = fs::read(&index).unwrap();
+    let mut foreign: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    foreign["clips_dir"] = "C:\\elsewhere".into();
+    let foreign = serde_json::to_vec(&foreign).unwrap();
+    for content in [&b"{ damaged"[..], br#"{"version":99,"clips_dir":"","entries":[]}"#, &foreign] {
         fs::write(&index, content).unwrap();
         let scan = scan(&paths);
         assert_eq!((scan.parsed, scan.entries.len(), scan.notes.len()), (1, 1, 0));

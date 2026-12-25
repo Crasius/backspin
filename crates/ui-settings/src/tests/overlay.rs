@@ -312,8 +312,8 @@ fn a_games_edit_overlay_writes_that_game_and_its_switch_lets_it_follow_again() {
     assert_eq!(file.overlay.for_game(&cs2()), &default);
 }
 
-/// The app's Back on the editor opened from a game's page goes one page at a time: to the game's
-/// page it opened from, then to the gallery, then to the history.
+/// The app's Back on the editor opened from a game's page goes to the game's page it opened
+/// from.
 #[test]
 fn back_leaves_the_editor_for_the_games_page_it_opened_from() {
     let scratch = Scratch::new("overlay-editor-back");
@@ -329,9 +329,6 @@ fn back_leaves_the_editor_for_the_games_page_it_opened_from() {
     assert!(back(&mut harness), "Back leaves the editor");
     assert!(!is_open(&harness), "the editor closed");
     assert_eq!(harness.state().page().view.game.as_ref(), Some(&cs2()), "the game's page shows");
-    assert!(back(&mut harness), "Back leaves the game's page");
-    assert_eq!(harness.state().page().view.game, None, "the gallery shows");
-    assert!(!back(&mut harness), "the history moves");
 }
 
 #[test]

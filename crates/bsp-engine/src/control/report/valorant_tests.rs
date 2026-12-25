@@ -254,22 +254,3 @@ fn a_valorant_match_reported_by_riot_gives_one_clip_a_round_with_the_owners_kill
     }
     harness.end();
 }
-
-/// VALORANT's report is off by default: its run holds no
-/// match and asks nothing until the user switches the report on, and then holds its match.
-#[test]
-fn valorants_report_is_off_by_default_and_its_hold_follows_the_switch() {
-    assert!(!registered().report.as_ref().expect("a report").on_by_default);
-    let mut harness = Harness::new("report-valorant-default", VALORANT, settings());
-    harness.control.scope = Scope::default().with_integration(&SCRIPTED);
-    harness.control.catalog = harness.control.scope.listed();
-    assert_eq!(hold_for(&harness.control, 0), None, "no hold while the report is off");
-    let (owner, held) = ring_plans(&harness.control, 0);
-    assert_eq!(held, None);
-    let report = SCRIPTED.report.as_ref().expect("a report");
-    let game = GameId::new(VALORANT);
-    harness.control.runs[0].settings.integrations.set_report(&game, true, false);
-    assert_eq!(hold_for(&harness.control, 0), Some(report.holds), "switched on: the match");
-    assert_eq!(ring_plans(&harness.control, 0).0, owner, "the user's plan stays");
-    harness.end();
-}

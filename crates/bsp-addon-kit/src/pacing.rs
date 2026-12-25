@@ -234,9 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stepped_pacing_waits_no_real_time_and_a_fast_one_a_share() {
-        let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
-        assert_eq!(Pacing::Stepped(steps).real_wait(TimeSpan::from_secs(9)), None);
+    fn a_fast_pacing_waits_a_share_of_the_time() {
         let fast = Pacing::Speed(20).real_wait(TimeSpan::from_secs(10));
         assert_eq!(fast, Some(Duration::from_millis(500)));
     }

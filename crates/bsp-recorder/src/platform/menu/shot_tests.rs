@@ -11,7 +11,6 @@
 //! real window.
 
 use std::ffi::c_void;
-use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
 
@@ -33,8 +32,6 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::core::PCWSTR;
 
 use super::icons::coverage;
@@ -136,28 +133,6 @@ fn the_menu_draws_the_same_offscreen_as_in_its_window_and_writes_shots() {
             }
         }
     }
-}
-
-/// The working set and the private bytes around six openings of one menu the window's way
-/// (its objects made, the menu laid out and drawn into a device context, everything dropped),
-/// printed for the RAM numbers of the change. No bound is asserted: test threads beside it move
-/// the numbers.
-/// Run it alone: `cargo test -p bsp-recorder --lib memory -- --ignored --nocapture
-/// --test-threads=1`.
-#[test]
-#[ignore = "measure: prints the process's memory around six menu openings, asserts nothing"]
-fn the_menu_memory_is_given_back_when_it_closes() {
-    let entries = cases().swap_remove(0).1;
-    let mut line = format!("working set / private (KiB): {} before", memory());
-    for opening in 1..=6 {
-        let mut painter = Painter::new(1.0).unwrap();
-        let menu = laid_out(&mut painter, &entries, 1.0, Some(2));
-        render_dc(&painter, &menu).unwrap();
-        let open = memory();
-        drop((painter, menu));
-        write!(line, ", open {opening}: {open}, closed: {}", memory()).unwrap();
-    }
-    println!("{line}");
 }
 
 /// Every menu icon draws inside its box and covers a real part of it, at 100 % and 150 %
@@ -275,17 +250,4 @@ fn render_dc(painter: &Painter, menu: &Menu) -> io::Result<Vec<u8>> {
     // SAFETY: the context was created above and is deleted once.
     assert!(unsafe { DeleteDC(dc) }.as_bool());
     drawn.map(|()| pixels)
-}
-
-/// The process's working set and private bytes, in KiB, as `working / private`.
-fn memory() -> String {
-    let mut counters = PROCESS_MEMORY_COUNTERS {
-        cb: size_u32::<PROCESS_MEMORY_COUNTERS>(),
-        ..PROCESS_MEMORY_COUNTERS::default()
-    };
-    // SAFETY: no arguments; the pseudo handle needs no closing.
-    let process = unsafe { GetCurrentProcess() };
-    // SAFETY: the handle names this process; `counters` is a writable local with its size.
-    assert!(unsafe { K32GetProcessMemoryInfo(process, &raw mut counters, counters.cb) }.as_bool());
-    format!("{} / {}", counters.WorkingSetSize / 1024, counters.PagefileUsage / 1024)
 }

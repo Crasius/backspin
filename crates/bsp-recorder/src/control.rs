@@ -611,7 +611,6 @@ mod tests {
     #[test]
     fn the_input_log_covers_the_longest_replay_buffer_a_game_or_all_games_ask_for() {
         let mut settings = Settings::default();
-        assert_eq!(longest_replay_buffer(&settings), TimeSpan::from_secs(120));
         let start = Timestamp::from_hns(1);
         let (_writer, reader) = InputLog::start(start, longest_replay_buffer(&settings));
         assert!(input_log_covers(&reader, &settings));

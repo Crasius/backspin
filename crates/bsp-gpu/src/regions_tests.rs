@@ -61,7 +61,6 @@ fn layout_writes_the_rules_and_the_pixel_boxes_of_rc_model() {
     assert_eq!(words[SPANS..SPANS + 2], [0, 0]);
     assert_eq!(words[COUNTS..COUNTS + 4], [1, 1, 80, 80]);
     assert_eq!(words[CLASS_RULES], 1);
-    assert_eq!(WORDS % 4, 0, "whole 16-byte registers");
 }
 
 #[test]

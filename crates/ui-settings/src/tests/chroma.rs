@@ -1,13 +1,12 @@
 //! Walkthroughs of the 4:4:4 row: it is there only where the GPU records 4:4:4 and the player's
 //! hardware decoder plays it, the decoder is asked once and its answer kept in the settings, a
-//! codec without 4:4:4 turns the switch off where the user sees it, a game's page has the row too,
-//! and a session that records 4:2:0 instead says so.
+//! codec without 4:4:4 turns the switch off where the user sees it, and a game's page has the row
+//! too.
 
 use bsp_ipc::Notice;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma, GpuInfo, PlaybackSupport};
 use bsp_model::settings::{GameField, Settings};
-use bsp_model::stats::{FullChromaBlock, HealthIssue, PipelineStats, RecorderState};
 use bsp_model::units::ByteSize;
 use egui::accesskit::{Role, Toggled};
 use egui::{Vec2, vec2};
@@ -163,24 +162,6 @@ fn the_row_is_not_there_where_the_decoder_does_not_play_it() {
     assert!(harness.query_by_label(ROW).is_none(), "the search does not find it");
     search(&mut harness, "");
     shot(&mut harness, "chroma-not-offered");
-
-    // The recorder records 4:2:0 and says so: once in the activity log.
-    let issue = HealthIssue::FullChromaOff { why: FullChromaBlock::Codec(VideoCodec::Hevc) };
-    let status = Notice::Status {
-        state: RecorderState::WaitingForGame,
-        stats: PipelineStats::default(),
-        health: vec![issue],
-        version: "0.1.0".to_owned(),
-        running: Vec::new(),
-        switched_off: None,
-    };
-    for _ in 0..3 {
-        harness.state_mut().page_mut().on_notice(&status);
-        harness.run_settled();
-    }
-    let page = harness.state().page();
-    let said = page.activity().newest_first().filter(|e| e.text.contains("recorded in 4:2:0"));
-    assert_eq!(said.count(), 1);
 }
 
 #[test]

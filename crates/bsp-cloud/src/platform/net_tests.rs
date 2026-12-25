@@ -1,6 +1,4 @@
-use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
 
 use bsp_model::time::{Clock, QpcClock};
 use bsp_testkit::count_allocations;
@@ -10,7 +8,7 @@ use super::*;
 /// Samples of the allocation count and of the timing.
 const ROUNDS: u32 = 10_000;
 
-/// The address the ignored observations ask the route for: `BSP_LINE_TO`, or a public one.
+/// The address the ignored observation asks the route for: `BSP_LINE_TO`, or a public one.
 /// Asking for a route sends nothing.
 fn observed_address() -> IpAddr {
     let named = std::env::var("BSP_LINE_TO").ok().and_then(|text| text.parse().ok());
@@ -71,31 +69,4 @@ fn observe_the_interface_that_routes_to_the_internet() {
     );
     assert!(sample.received > 0 && sample.sent > 0, "an interface in use has counted bytes");
     println!("observed: {:.2} us per sample", micros_per_sample(&mut counters));
-}
-
-/// Records a counter series for the fixtures in `tests/fixtures/line_series/`: one line per
-/// second with the milliseconds since the start, the wall clock in milliseconds (to lay an
-/// upload's own log beside it) and the two counters, into `BSP_LINE_OUT`,
-/// for `BSP_LINE_SECONDS` seconds (60 without it).
-#[test]
-#[ignore = "net: records the interface's counters for a minute into a file"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the recording test owns its thread and sleeps a second between two samples"
-)]
-fn record_a_counter_series() {
-    let out = std::env::var_os("BSP_LINE_OUT").expect("BSP_LINE_OUT names the file to write");
-    let seconds = std::env::var("BSP_LINE_SECONDS").ok().and_then(|text| text.parse().ok());
-    let seconds: u32 = seconds.unwrap_or(60);
-    let clock = QpcClock;
-    let mut counters = LineCounters::to(observed_address());
-    let start = clock.now();
-    let mut series = String::new();
-    for _ in 0..=seconds {
-        let sample = counters.sample(clock.now()).expect("a route to the internet");
-        let (ms, wall) = (sample.at.since(start).as_millis(), clock.wall_now().as_unix_millis());
-        writeln!(series, "{ms} {wall} {} {}", sample.received, sample.sent).unwrap();
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    std::fs::write(out, series).unwrap();
 }

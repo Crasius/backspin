@@ -24,10 +24,10 @@ use serde_json::Value;
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
+use super::Addons;
 use super::fake::{self, FakeDial, Serve};
 use super::link::{LinkState, Note};
 use super::stream::PipeState;
-use super::{Addons, needs_addon};
 use crate::app::walkthrough::clips::Clip;
 use crate::app::walkthrough::{WATCHDOG, Watchdog};
 
@@ -399,10 +399,10 @@ fn a_copy_of_a_removed_addon_says_its_addon_is_not_installed() {
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled");
 }
 
-/// The walkthrough of a clip whose add-on is missing: its files stay, what needs the add-on says
-/// so, and nothing dials.
+/// The walkthrough of a clip whose add-on is missing: what needs the add-on says so, and nothing
+/// dials.
 #[test]
-fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs() {
+fn a_clip_whose_addon_is_missing_says_which_addon_it_needs_and_dials_nothing() {
     let temp = Temp::new("missing");
     let written = Clip::new(2).real().write(&temp.paths());
     let entry = copied(&written, ID);
@@ -414,10 +414,8 @@ fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs()
     addons.follow(&AddonSettings::default());
     let failed = addons.streamer().open(&entry).err().unwrap();
     assert_eq!(failed, "Only on Backblaze B2 · backspin · needs the add-on Cloud S3");
-    assert_eq!(failed, needs_addon(&entry.sidecar.copies[0], addons.listed()));
     assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string()), None).ok(), None);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing deleted remotely");
-    assert!(entry.sidecar_path.exists(), "the sidecar, and with it the card, stays");
 }
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.

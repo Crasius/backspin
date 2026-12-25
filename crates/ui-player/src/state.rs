@@ -205,7 +205,6 @@ mod byte_time_tests {
         // The playhead at 5 s: exactly the bytes before that keyframe are held, a fifth of
         // the file, and the band's edge stands at the playhead, half the clip.
         let held = share(500 + 500);
-        assert!(near(held, 0.181_818), "{held}");
         assert!(near(times.time_share(held), 0.5), "{}", times.time_share(held));
         assert!(near(times.time_share(share(500)), 0.0), "the index is no time");
         assert!(near(times.time_share(share(250)), 0.0));

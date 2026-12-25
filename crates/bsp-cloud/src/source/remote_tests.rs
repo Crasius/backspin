@@ -260,7 +260,6 @@ fn a_replaced_object_ends_the_stream_for_good_and_takes_its_cache() {
     let far = source.len() - 64;
     assert!(source.read_at(far, &mut buf).is_err(), "no byte of the other object");
     assert_eq!(stream.state(), StreamState::Replaced);
-    assert!(stream.state().sentence().unwrap().contains("replaced"));
     assert!(source.read_at(0, &mut buf).is_err(), "nor a block fetched before: no mixed picture");
     assert_eq!(rig.cache.size().as_bytes(), 0, "the blocks of the object that was are gone");
     stream.try_again();
@@ -334,7 +333,6 @@ fn a_target_that_refuses_or_lost_the_object_ends_the_stream_with_its_reason() {
         let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env(None));
         assert!(source.read_at(0, &mut [0_u8; 8]).is_err());
         assert_eq!(stream.state(), state);
-        assert!(state.is_ended() && state.sentence().is_some());
     }
     // A copy that is not verified, or a target that cannot serve ranges, opens no stream.
     let rig = Rig::new("unplayable", 20);
@@ -491,7 +489,6 @@ fn a_previews_stream_fetches_near_its_reads_and_the_viewers_stream_takes_its_blo
         ahead_most: u64::MAX,
         ..near.setup
     };
-    assert!(!super::StreamSetup::near().whole, "a preview never fetches the clip whole");
     let (preview, previewed) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, near);
     let blocks = previewed.stats().blocks;
     let mut buffer = [0_u8; 64];

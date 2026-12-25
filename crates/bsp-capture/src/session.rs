@@ -70,27 +70,25 @@
 //!   window runs in exclusive fullscreen, which WGC cannot see. Deciding that capture is stuck or
 //!   black is the engine's.
 //! - **Park** ([`CaptureSession::park`], [`CaptureSession::resume`]). A parked session keeps its
-//!   WGC session, its pool and its item and drops its sink; its callback takes each frame and
-//!   hands it back to the pool unseen, with no copy and no GPU work of its own. A resume takes and
-//!   closes what the pool still holds, then hands the new sink the next composition. Why not stop
-//!   and start: every WGC session that starts and stops grows the process's dedicated GPU memory,
-//!   by about 29 MB on a monitor and 1 MB on a 640x360 window, and closing the pool, flushing the
-//!   device or a new device does not give it back \[measured: `tests/session_restarts.rs` on an
-//!   RTX 5090; the same symptom upstream: robmikh/Win32CaptureSample issue 77\]. Why
-//!   not leave the pool full, so WGC composes nothing into it: with a full pool parked beside a
-//!   running session, the running one's frames stalled for 50 to 70 ms about once a minute (a
-//!   counter shown three times, the next three missing) in 6 of 8 runs of `bsp-engine`'s two-game
-//!   check, and the process's dedicated GPU memory grew by about 25 MB before it levelled; with
-//!   the frames taken and dropped neither happened in 5 runs. Why not
-//!   slow a parked session down with a long delivery interval: on a monitor one run got no frame
-//!   for 5 s and the next grew GPU memory by 2.9 MB per park \[measured: the kept-session check
-//!   with the interval set to 1 s at the park and back at the resume\]. What a parked
-//!   session costs is what a running one costs without its sink: WGC's copy of each composition
-//!   into the pool, which the compositor does, and one callback per composition
-//!   (`tests/session_restarts.rs`, A parked session's cost); its pool stays in GPU memory. A
-//!   caller that switches its capture
-//!   off and on parks and resumes; it stops a session only when it is done with the target or the
-//!   device.
+//!   WGC session, its pool and its item and drops its sink; its callback takes each frame and hands
+//!   it back to the pool unseen, with no copy and no GPU work of its own. A resume takes and closes
+//!   what the pool still holds, then hands the new sink the next composition. Why not stop and
+//!   start: every WGC session that starts and stops grows the process's dedicated GPU memory, by
+//!   about 29 MB on a monitor and 1 MB on a 640x360 window, and closing the pool, flushing the
+//!   device or a new device does not give it back \[measured on an RTX 5090; the same symptom
+//!   upstream: robmikh/Win32CaptureSample issue 77\]. `tests/session_restarts.rs` holds the kept
+//!   session's memory to a bound. Why not leave the pool full, so WGC composes nothing into it:
+//!   with a full pool parked beside a running session, the running one's frames stalled for 50 to
+//!   70 ms about once a minute (a counter shown three times, the next three missing) in 6 of 8 runs
+//!   of `bsp-engine`'s two-game check, and the process's dedicated GPU memory grew by about 25 MB
+//!   before it levelled; with the frames taken and dropped neither happened in 5 runs. Why not slow
+//!   a parked session down with a long delivery interval: on a monitor one run got no frame for 5 s
+//!   and the next grew GPU memory by 2.9 MB per park \[measured: the kept-session check with the
+//!   interval set to 1 s at the park and back at the resume\]. What a parked session costs is what
+//!   a running one costs without its sink: WGC's copy of each composition into the pool, which the
+//!   compositor does, and one callback per composition; its pool stays in GPU memory. A caller that
+//!   switches its capture off and on parks and resumes; it stops a session only when it is done
+//!   with the target or the device.
 //! - **Rebuild** (PL-09, "restarts the failing stage"). [`CaptureSession::rebuild`] closes the
 //!   WGC session and its pool and starts new ones for the same target on the same device with
 //!   the same options; the sink and the counters carry over, so the consumer sees a gap in the

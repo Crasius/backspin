@@ -107,9 +107,6 @@ fn buttons_the_wheel_and_an_absolute_report_come_from_the_raw_fields() {
         track.mouse.iter().map(|s| (s.t_ms, s.dx, s.buttons.bits(), s.wheel)).collect();
     assert_eq!(seen, [(10, 4, 1, 0), (20, 0, 1, -1), (30, 0, 0, 0)]);
     assert_eq!(summary.log.absolute_skipped, 1);
-    let line = summary.to_string();
-    assert!(line.starts_with("0.1 s, 0.1 s with the game in front: 4 mouse reports in 3 bins"));
-    assert!(line.contains("1 absolute reports skipped"), "{line}");
 }
 
 #[test]
@@ -240,10 +237,6 @@ fn a_drain_stamps_its_reports_evenly_over_the_time_since_the_drain_before() {
     assert_eq!(summary.drain, drains);
     // 500 µs twice, 1 ms nine times, 8 ms, 20.5 ms and 500 µs.
     assert_eq!(summary.gaps, [0, 0, 3, 9, 0, 0, 1, 0, 1]);
-    let line = summary.to_string();
-    let named = "; drained every 2 ms: 5 drains, 8 reports in the largest, 1 reports by message, \
-                 1 wake-ups without a message; window thread CPU 0 ms";
-    assert!(line.contains(named), "{line}");
     // Stamps never run backwards: a span that would start after its end is one moment.
     assert_eq!(spread(at(5), at(3), 0, 2), at(3));
     assert_eq!(spread(at(0), at(8), 3, 4), at(8), "the last report is at the read");

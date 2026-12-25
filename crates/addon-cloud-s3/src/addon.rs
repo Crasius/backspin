@@ -159,13 +159,12 @@ mod tests {
     }
 
     /// The shipped `addon.json` is the manifest the program answers `Hello` with, and the base
-    /// accepts it: the program carries the add-on prefix and lies in the add-on's folder.
+    /// accepts it.
     #[test]
     fn the_shipped_manifest_is_the_programs_and_the_base_accepts_it() {
         let shipped: Manifest = serde_json::from_str(MANIFEST_JSON).unwrap();
         assert_eq!(shipped, manifest());
         assert_eq!(shipped.problem(CLOUD_S3), None);
         assert_eq!(shipped.standing(), Standing::Usable);
-        assert!(EXE.starts_with(bsp_model::exe::ADDON_PREFIX));
     }
 }

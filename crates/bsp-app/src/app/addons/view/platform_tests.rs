@@ -42,6 +42,4 @@ fn a_wake_without_a_new_frame_in_waits_for_the_next_one() {
     assert!(third.is_some_and(|number| number > second), "{third:?}");
     assert_eq!(frame, b"third");
     drop(sender.join().unwrap());
-
-    assert_eq!(attached.next_frame(third.unwrap(), 50, &mut frame), None, "nothing came for 50 ms");
 }

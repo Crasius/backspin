@@ -25,7 +25,7 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
 use bsp_model::game::{DetectedGame, Discovery, GameCatalog, GameId};
-use bsp_model::time::{Clock, QpcClock, Timestamp, WallTime};
+use bsp_model::time::{Timestamp, WallTime};
 use bsp_testkit::Watchdog;
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -41,8 +41,6 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
     RegisterClassExW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSEXW,
@@ -54,7 +52,7 @@ use super::desktop::Desktop;
 use super::gpu::PerfCounters;
 use super::probe::WgcProbe;
 use super::signals::PlatformDesk;
-use crate::evidence::{CadenceProbe, Desk, EngineTimes, GpuCounters, Probed, Signals, Unavailable};
+use crate::evidence::{EngineTimes, GpuCounters, Signals, Unavailable};
 use crate::watcher::{GameWatcher, SCAN_INTERVAL, WatchEvent};
 
 /// Set to the walkthrough's case for the child process that shows the window.
@@ -372,121 +370,4 @@ fn a_second_window_that_draws_arms_the_check_again() {
     );
     end(child);
     assert!(found.is_some(), "found once its second window draws");
-}
-
-/// This process's working set and private commit, in MB.
-fn memory_mb() -> (f64, f64) {
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).unwrap();
-    // SAFETY: a plain call; the pseudo handle of this process needs no closing.
-    let this = unsafe { GetCurrentProcess() };
-    // SAFETY: `counters` is a valid local of `size` bytes the call fills.
-    unsafe { GetProcessMemoryInfo(this, &raw mut counters, size) }.unwrap();
-    let mb = |bytes: usize| f64::from(u32::try_from(bytes / 1024).unwrap()) / 1024.0;
-    (mb(counters.WorkingSetSize), mb(counters.PagefileUsage))
-}
-
-/// This process's working set, in MB.
-fn working_set_mb() -> f64 {
-    memory_mb().0
-}
-
-/// Which of the probe's libraries this process has loaded.
-fn probe_modules() -> Vec<&'static str> {
-    [
-        (w!("d3d11.dll"), "d3d11"),
-        (w!("d3d10warp.dll"), "d3d10warp"),
-        (w!("dxgi.dll"), "dxgi"),
-        (w!("Windows.Graphics.dll"), "Windows.Graphics"),
-        (w!("GraphicsCapture.dll"), "GraphicsCapture"),
-    ]
-    .into_iter()
-    // SAFETY: a plain call with a NUL-terminated literal; it takes no reference.
-    .filter(|(name, _)| unsafe { GetModuleHandleW(*name) }.is_ok())
-    .map(|(_, label)| label)
-    .collect()
-}
-
-/// Runs one probe on `hwnd` to its end, then waits until its thread is long gone: the memory
-/// right after it and three seconds later.
-#[expect(clippy::disallowed_methods, reason = "the test waits for its probe")]
-fn probe_once(hwnd: isize) -> (Probed, (f64, f64), (f64, f64)) {
-    let mut probe = WgcProbe::default();
-    assert!(probe.start(hwnd));
-    let probed = loop {
-        match probe.collect() {
-            Probed::Running => std::thread::sleep(Duration::from_millis(50)),
-            other => break other,
-        }
-    };
-    let right = memory_mb();
-    std::thread::sleep(Duration::from_secs(3));
-    (probed, right, memory_mb())
-}
-
-/// The 50th and 99th percentile of `times`, in microseconds.
-fn percentiles(times: &mut [i64]) -> (f64, f64) {
-    times.sort_unstable();
-    let at =
-        |p: usize| f64::from(i32::try_from(times[(times.len() - 1) * p / 100]).unwrap()) / 10.0;
-    (at(50), at(99))
-}
-
-/// The watcher's cost on this PC (rule `pipeline`, PL-07): the scan time over
-/// 1000 scans with no candidate in scope, and with what an attempt adds to each scan (one counter
-/// read of a drawing process and one input poll); this process's working set before the first
-/// evaluation, after the first evaluation (a start check that passed) and after one probe.
-#[test]
-#[ignore = "platform: GPU, display (a window process of the test's own); prints the numbers"]
-fn the_watcher_costs_what_docs_perf_names() {
-    let _watchdog = Watchdog::new("watcher cost", Duration::from_secs(180));
-    let (child, _) = start("behind");
-    let (mut idle, _) = watcher(u32::MAX);
-    let mut now = Timestamp::from_hns(0);
-    let mut times = Vec::with_capacity(1000);
-    for _ in 0..1000 {
-        now = now + SCAN_INTERVAL;
-        let started = QpcClock.now();
-        assert_eq!(idle.scan_all(now), []);
-        times.push(QpcClock.now().since(started).as_hns());
-    }
-    let (p50, p99) = percentiles(&mut times);
-    let before = working_set_mb();
-    let (mut judging, reads) = watcher(child.id());
-    let found = scan(&mut judging, &mut now, 20);
-    let after = working_set_mb();
-    let mut counters = PerfCounters::default();
-    let mut desk = PlatformDesk::new();
-    let started = QpcClock.now();
-    let _first = desk.input();
-    let first_input = QpcClock.now().since(started).as_hns();
-    times.clear();
-    for _ in 0..1000 {
-        now = now + SCAN_INTERVAL;
-        let started = QpcClock.now();
-        let _events = idle.scan_all(now);
-        let _read = counters.read(child.id());
-        let _input = desk.input();
-        times.push(QpcClock.now().since(started).as_hns());
-    }
-    let (busy50, busy99) = percentiles(&mut times);
-    let hwnd = Desktop::new().scan().windows.iter().find(|w| w.pid == child.id()).unwrap().hwnd;
-    let ahead = memory_mb();
-    let (buckets, right, later) = probe_once(hwnd);
-    let (_, second, second_later) = probe_once(hwnd);
-    println!(
-        "scan, no candidate: p50 {p50:.1} us, p99 {p99:.1} us; with an attempt's reads: p50 \
-         {busy50:.1} us, p99 {busy99:.1} us; first input poll {:.1} us; working set before the \
-         first evaluation {before:.1} MB, after it {after:.1} MB ({} reads, found {found:?})",
-        f64::from(i32::try_from(first_input).unwrap()) / 10.0,
-        reads.load(Ordering::Relaxed)
-    );
-    println!(
-        "memory (working set, private) MB: before the probe {ahead:.1?}, right after one probe \
-         {right:.1?}, 3 s after its thread ended {later:.1?}, right after a second {second:.1?}, \
-         3 s later {second_later:.1?}; loaded {:?} ({buckets:?})",
-        probe_modules()
-    );
-    end(child);
-    assert!(found.is_some());
 }

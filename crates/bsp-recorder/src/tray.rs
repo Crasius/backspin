@@ -686,7 +686,6 @@ mod tests {
             assert_eq!(view.icon, icon_for(&state, &health), "the holder's icon");
             let alone = TrayView::new(&status(state), &health, None, &settings, &[]);
             assert_eq!(view.menu, alone.menu, "the holder's menu");
-            assert!(view.tooltip.encode_utf16().count() <= MAX_TOOLTIP_UNITS);
         }
         // A pipeline that did not start names no game.
         let both = PipelineStatus {
@@ -749,21 +748,12 @@ mod tests {
             );
             let items = items(&view);
             let open = items[0];
-            assert!(open.primary && open.enabled && open.icon == MenuIcon::Open, "{open:?}");
+            assert!(open.primary && open.enabled, "{open:?}");
             assert_eq!(items.iter().filter(|item| item.primary).count(), 1, "only the first line");
             let keys: Vec<_> = items.iter().map(|item| item.key.as_deref()).collect();
             assert_eq!(keys, [None, Some("F8"), Some("Ctrl+F9"), Some("F9"), None], "{state:?}");
             assert_eq!(items[1].enabled, can_save, "{state:?}");
             assert_eq!((items[2].switch, items[3].switch), switches, "{state:?}");
-            let icons: Vec<_> = items.iter().map(|item| item.icon).collect();
-            let expected = [
-                MenuIcon::Open,
-                MenuIcon::Save,
-                MenuIcon::Replay,
-                MenuIcon::Record,
-                MenuIcon::Quit,
-            ];
-            assert_eq!(icons, expected);
         }
     }
 

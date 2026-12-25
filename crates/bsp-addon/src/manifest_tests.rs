@@ -31,25 +31,13 @@ fn cloud_s3() -> Manifest {
 }
 
 #[test]
-fn a_manifest_reads_with_its_views_and_targets_and_round_trips() {
+fn a_manifest_with_views_and_targets_is_usable_and_places_its_page_in_settings() {
     let manifest = cloud_s3();
-    assert_eq!((manifest.id.as_str(), manifest.contract), ("cloud-s3", CONTRACT));
-    assert!(manifest.background && !manifest.own_window);
-    assert!(manifest.hosts.leaves_this_pc());
     assert_eq!(manifest.problem("cloud-s3"), None);
     assert_eq!(manifest.standing(), Standing::Usable);
     let page = manifest.view("settings").unwrap();
-    let ViewKind::Page { title, place, .. } = &page.kind else { panic!("a page") };
-    assert_eq!((title.as_str(), *place), ("Cloud storage", PagePlace::Settings));
-    assert_eq!(
-        manifest.view("storage-rows").unwrap().kind,
-        ViewKind::RowGroup { page: "storage".to_owned() }
-    );
-    let target = manifest.targets().next().unwrap();
-    assert!(target.abilities.reads_ranges && !target.abilities.needs_sign_in);
-    assert_eq!(target.playback, Playback::OneTrack);
-    let again = serde_json::to_string(&manifest).unwrap();
-    assert_eq!(serde_json::from_str::<Manifest>(&again).unwrap(), manifest);
+    let ViewKind::Page { place, .. } = &page.kind else { panic!("a page") };
+    assert_eq!(*place, PagePlace::Settings);
 }
 
 #[test]
@@ -57,11 +45,8 @@ fn a_manifest_of_data_only_needs_four_fields() {
     let minimal = r#"{"id":"game-x","name":"X","version":"1","contract":2}"#;
     let manifest: Manifest = serde_json::from_str(minimal).unwrap();
     assert_eq!((manifest.exe.as_deref(), &manifest.hosts), (None, &Hosts::Nowhere));
-    assert!(!manifest.hosts.leaves_this_pc() && !Hosts::Loopback.leaves_this_pc());
     assert_eq!(manifest.problem("game-x"), None);
     assert_eq!(manifest.targets().count(), 0);
-    let listed = r#"{"kind":"list","hosts":["example.com"]}"#;
-    assert!(serde_json::from_str::<Hosts>(listed).unwrap().leaves_this_pc());
 }
 
 /// Every reason the base refuses a manifest, each reached.

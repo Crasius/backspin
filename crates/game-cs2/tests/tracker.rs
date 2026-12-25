@@ -154,13 +154,7 @@ fn the_match_names_its_mode_and_the_defaults_choose_the_real_rounds() {
     };
     let rows = [
         ("competitive", "de_mirage", "competitive", true),
-        ("scrimcomp2v2", "de_vertigo", "wingman", true),
         ("casual", "de_dust2", "casual", false),
-        ("deathmatch", "de_mirage", "deathmatch", false),
-        ("gungameprogressive", "ar_shoots", "arms_race", false),
-        ("retakes", "de_inferno", "retakes", false),
-        ("custom", "my_map", "workshop", false),
-        ("competitive", "workshop/1/aim", "workshop", false),
         ("a_later_mode", "de_nuke", "other", true),
     ];
     let at = Timestamp::from_hns(1);

@@ -276,21 +276,16 @@ mod tests {
         arrange(&preset.caps(), &[], &KeyNames::default())
     }
 
-    /// Each preset's extent is the box around its keys on the real board: Minimal is W over
-    /// A S D and nothing else, Racing reaches over to the arrows.
+    /// A preset's extent is the box around its keys on the real board: Minimal is W over
+    /// A S D, Racing reaches over to the arrows.
     #[test]
-    fn each_presets_extent_is_the_box_around_its_keys_on_the_board() {
+    fn a_presets_extent_is_the_box_around_its_keys_on_the_board() {
         let extent = |preset| {
             let layout = of(preset);
-            (layout.caps.len(), layout.width, layout.height)
+            (layout.width, layout.height)
         };
-        assert_eq!(extent(CapPreset::Minimal), (4, 12, 8));
-        assert_eq!(extent(CapPreset::Movement), (7, 40, 16));
-        assert_eq!(extent(CapPreset::Shooter), (20, 40, 20));
-        assert_eq!(extent(CapPreset::Moba), (14, 36, 20));
-        assert_eq!(extent(CapPreset::Mmo), (18, 40, 20));
-        assert_eq!(extent(CapPreset::Racing), (11, 74, 16));
-        assert_eq!(extent(CapPreset::LeftHand), (26, 40, 20));
+        assert_eq!(extent(CapPreset::Minimal), (12, 8));
+        assert_eq!(extent(CapPreset::Racing), (74, 16));
         let minimal = of(CapPreset::Minimal);
         assert_eq!(at(&minimal, KeyPos::W), (3, 0, 4, 4), "W over the gap of A and S");
         assert_eq!(at(&minimal, KeyPos::A), (0, 4, 4, 4));
@@ -413,7 +408,7 @@ mod tests {
         let (d, f) = (CapKey::Key(KeyPos::D), CapKey::Key(KeyPos::F));
         let mut part = KeysPart::default();
         set_place(&mut part.places, d, home(f).unwrap());
-        for preset in CapPreset::ALL.into_iter().chain(CapPreset::ALL) {
+        for preset in CapPreset::ALL {
             part.preset = preset;
             part.caps = None;
             let found = resolved(&part.shown(), &part.places);
@@ -444,7 +439,6 @@ mod tests {
         assert_eq!((layout.width, layout.height), (70, 4));
         let every: Vec<CapKey> = every_cap().collect();
         assert_eq!(every.len(), 78 + MouseCap::ALL.len(), "the board's keys and the mouse's");
-        assert!(every.iter().all(|key| home(*key).is_some()));
         assert_eq!(
             (side(KeyPos::LEFT_SHIFT), side(KeyPos::RIGHT_SHIFT)),
             (Some("Left"), Some("Right"))

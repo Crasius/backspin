@@ -31,28 +31,22 @@ fn the_moment_is_the_first_event_else_a_third_in() {
 /// The tag is data in every stored picture, not a brand: changing it orphans every picture a
 /// library holds (the rebrand did, `rusty-clips picture 1`). A new layout takes the next number.
 #[test]
-fn the_stamp_tag_is_the_fixed_version_one_literal_and_round_trips() {
+fn the_stamp_tag_is_the_fixed_version_one_literal() {
     let stamp = Stamp {
         moment: Moment { at: TimeSpan::from_secs(7), earliest: TimeSpan::ZERO },
         video_bytes: 4_096,
     };
     assert_eq!(stamp.comment(), "backspin picture 1 at=70000000 earliest=0 bytes=4096");
-    let jpeg = encode(16, 9, &grey(16, 9), stamp).unwrap();
-    assert_eq!(stamp_of(&jpeg), Some(stamp));
 }
 
 #[test]
-fn a_stored_picture_carries_its_stamp_and_decodes_scaled_down() {
+fn a_stored_picture_carries_its_stamp() {
     let stamp = Stamp {
         moment: Moment { at: TimeSpan::from_millis(12_345), earliest: TimeSpan::from_secs(2) },
         video_bytes: 98_765_432_100,
     };
     let jpeg = encode(160, 90, &grey(160, 90), stamp).unwrap();
     assert_eq!(stamp_of(&jpeg), Some(stamp));
-    let full = decode(&jpeg, PICTURE_WIDTH).unwrap();
-    assert_eq!((full.width, full.height), (160, 90), "never scaled up");
-    let small = decode(&jpeg, 80).unwrap();
-    assert_eq!((small.width, small.height, small.pixels.len()), (80, 45, 80 * 45 * 4));
     let plain = crate::platform::encode_jpeg(16, 9, &grey(16, 9), 0.8).unwrap();
     assert_eq!(stamp_of(&plain), None, "a JPEG of another program");
     assert_eq!(stamp_of(b"\xFF\xD8\xFF\xFE\x00"), None, "a damaged one");

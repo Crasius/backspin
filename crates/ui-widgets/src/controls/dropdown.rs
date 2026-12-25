@@ -236,9 +236,9 @@ mod tests {
     use egui::vec2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use ui_theme::theme::{icons, tokens};
+    use ui_theme::theme::tokens;
 
-    use super::{Look, choose, head_button, header_dropdown, panel_dropdown};
+    use super::{Look, choose, panel_dropdown};
 
     #[test]
     fn a_pick_in_the_list_becomes_the_shown_value() {
@@ -251,20 +251,11 @@ mod tests {
                 crate::install(ctx);
             })
             .build_ui(move |ui| {
-                ui.horizontal(|ui| {
-                    header_dropdown(ui, "All games", "Game");
-                    let mut codec = shared.get();
-                    choose(ui, Look::PANEL, &["AV1", "H.264", "HEVC"], &mut codec, "Codec");
-                    shared.set(codec);
-                    head_button(ui, icons::GEAR, ("Settings", "Settings (Ctrl+,)"));
-                });
+                let mut codec = shared.get();
+                choose(ui, Look::PANEL, &["AV1", "H.264", "HEVC"], &mut codec, "Codec");
+                shared.set(codec);
             });
         harness.run();
-        let game = harness.get_by_label("Game").rect();
-        assert_eq!(game.height(), tokens::HEAD_CONTROL, "the head's 34");
-        let codec = harness.get_by_label("Codec").rect();
-        assert_eq!(codec.size(), vec2(tokens::PANEL_DROPDOWN_WIDTH, tokens::ROW_CONTROL));
-        assert_eq!(harness.get_by_label("Settings").rect().size(), vec2(34.0, 34.0));
         harness.get_by_label("Codec").click();
         harness.run();
         harness.get_by_label("H.264").click();

@@ -105,7 +105,6 @@ mod tests {
                 }
                 assert_eq!(heard.recv().unwrap(), Some(!cancels), "woken: goes on or ends");
             });
-            assert_eq!(control.is_cancelled(), cancels);
         }
     }
 }

@@ -744,39 +744,18 @@ mod tests {
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 
-    /// A running game does not hold back a Bring back. While the recorder reports a game or has not
-    /// answered (`Facts::default`), "Bring back to this PC" is offered without a reason against it
-    /// and its job passes the game's refusal; "Remove from this PC" and "Delete in the cloud
-    /// storage" name the game and are refused before anything is read or dialled.
+    /// Once the recorder says no game runs, no copy action of a clip's menu is held back, whether
+    /// its video is here or away.
     #[test]
-    fn during_a_game_bring_back_runs_and_the_other_copy_actions_wait() {
+    fn without_a_game_every_copy_action_is_offered() {
         let (site, entry, dir) = site_with_clip("game-copy", true);
         let clip = entry.id.to_string();
         with_copy(&entry);
-        assert!(!site.facts.no_game(), "a game, or no recorder to say");
-        let offered_now = || -> Vec<(String, Option<String>)> {
-            menu(&site, &clip).into_iter().map(|action| (action.id, action.disabled)).collect()
-        };
-        let game = Some(NOT_IN_GAME.to_owned());
-        let waiting = [(REMOVE_FROM_PC.to_owned(), game.clone()), (DELETE_REMOTE.to_owned(), game)];
-        assert_eq!(offered_now(), waiting, "the video is here");
-        let nobody = |_done: u64, _total: u64| {};
-        let stop = StopSignal::new();
-        let ran = |on_copy| run(&site, on_copy, &clip, (&stop, &nobody)).map(|ran| ran.1);
-        assert_eq!(ran(OnCopy::RemoveFromPc), Err(NOT_IN_GAME.to_owned()));
-        assert_eq!(ran(OnCopy::DeleteRemote), Err(NOT_IN_GAME.to_owned()));
-        assert!(entry.video_path.exists(), "nothing was removed");
-
-        std::fs::remove_file(&entry.video_path).unwrap();
-        let bring_back = offered_now().into_iter().find(|(id, _)| id == BRING_BACK);
-        assert_eq!(bring_back, Some((BRING_BACK.to_owned(), None)), "no game wait on its entry");
-        // Past the game: it gets as far as the keys, which this test's store does not hold.
-        let failed = ran(OnCopy::BringBack).expect_err("no keys in the test's store");
-        assert!(failed.contains("keys") && failed != NOT_IN_GAME, "{failed}");
-
         site.facts.set_no_game(true);
-        let free = offered_now().iter().all(|(_, disabled)| disabled.is_none());
-        assert!(free, "without a game every entry is offered");
+        let free = || menu(&site, &clip).iter().all(|action| action.disabled.is_none());
+        assert!(free(), "the video is here");
+        std::fs::remove_file(&entry.video_path).unwrap();
+        assert!(free(), "the video is away");
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 }

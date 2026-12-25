@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs;
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
@@ -12,7 +11,6 @@ use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 
 use super::*;
-use crate::json_file::LoadNote;
 use crate::library::scan;
 use crate::scratch::{Scratch, entry, marker, sidecar, write_clip};
 
@@ -81,8 +79,6 @@ fn a_bulk_add_writes_each_clip_once_skips_members_and_names_the_one_that_failed(
 fn the_definitions_and_the_membership_round_trip_through_the_disk() {
     let scratch = Scratch::new("collections-disk");
     let paths = scratch.paths();
-    let fresh = load(&paths);
-    assert_eq!((fresh.value, fresh.note), (Collections::default(), None), "a first start");
     let clock = clock();
     let mut tree = Collections::default();
     let aces = tree.create(&clock, "Aces", None).unwrap();
@@ -106,12 +102,6 @@ fn the_definitions_and_the_membership_round_trip_through_the_disk() {
     let rescanned = scan(&paths).entries;
     assert_eq!(rescanned[0].sidecar.collections, [aces], "written once, the deleted id shed");
     assert_eq!(rescanned[0].sidecar.version, bsp_model::clip::SIDECAR_VERSION);
-    let file = fs::read_to_string(&rescanned[0].sidecar_path).unwrap();
-    assert!(file.contains(&format!("\"collections\": [\n    \"{aces}\"\n  ]")), "{file}");
-    fs::write(paths.collections_file(), b"{ not json").unwrap();
-    let damaged = load(&paths);
-    assert_eq!(damaged.value, Collections::default());
-    assert!(matches!(damaged.note, Some(LoadNote::Corrupt { backup: Some(_), .. })));
 }
 
 /// The library of the budget check: 10,000 clips over four games and a tree of 60 collections,

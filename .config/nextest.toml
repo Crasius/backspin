@@ -28,9 +28,5 @@ filter = 'package(=ui-settings) & test(=tests::audit::every_section_fits_with_de
 threads-required = 5
 
 [[profile.default.overrides]]
-filter = 'package(=bsp-app) & test(=app::walkthrough::encoder_walkthrough::the_graphics_card_row_names_the_native_sdk_or_why_there_is_none)'
-threads-required = 3
-
-[[profile.default.overrides]]
 filter = 'package(=ui-editor) & test(=overlay::the_overlays_states_fit_every_window)'
 threads-required = 4

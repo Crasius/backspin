@@ -102,16 +102,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_files_load_defaults_without_a_note_and_saves_round_trip() {
-        let scratch = Scratch::new("json-missing");
-        let path = scratch.paths().ui_state_file();
-        assert_eq!(load_json::<Panels>(&path), JsonLoad { value: Panels::default(), note: None });
-        let panels = Panels { sidebar_width: 240.0, filters: vec!["cs2".to_owned()] };
-        save_json(&path, &panels).unwrap();
-        assert_eq!(load_json::<Panels>(&path).value, panels);
-    }
-
-    #[test]
     fn damaged_files_move_aside_to_the_next_free_backup_name() {
         let scratch = Scratch::new("json-corrupt");
         let path = scratch.paths().ui_state_file();

@@ -181,9 +181,6 @@ fn write_pcm16(frames: &[f32], out: &mut [u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::AudioTrackKind;
-    use bsp_model::time::{Clock, QpcClock};
-
     use super::*;
 
     #[test]
@@ -206,74 +203,5 @@ mod tests {
             out[..8].as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
         assert_eq!(values, [16_384, -32_767, 32_767, 0]);
         assert_eq!(out[8..], [0xAA, 0xAA]);
-    }
-
-    /// Seconds of audio per pass of [`bench_pcm16_and_aac_cost`].
-    const BENCH_SECONDS: u32 = 10;
-    /// Passes of each measurement; the fastest is the cost, the others met preemption.
-    const BENCH_PASSES: usize = 5;
-
-    #[test]
-    #[ignore = "bench: release mode on request, `cargo test --release -p bsp-audio --lib -- \
-                --ignored bench --nocapture`"]
-    fn bench_pcm16_and_aac_cost() {
-        let noise = noise(BENCH_SECONDS);
-        let silence = vec![0.0; noise.len()];
-        let mut out = [0_u8; INPUT_FRAMES * PCM_FRAME_BYTES];
-        let pcm = fastest(|| {
-            timed(|| {
-                for piece in noise.chunks(INPUT_FRAMES * CHANNELS) {
-                    std::hint::black_box(write_pcm16(std::hint::black_box(piece), &mut out));
-                }
-            })
-        });
-        println!("write_pcm16: {:.3} ms per second of audio", per_audio_second(pcm));
-        for (name, signal) in [("silence", &silence), ("noise", &noise)] {
-            let took = fastest(|| {
-                let mut encoder = AacEncoder::new(Bitrate::from_kbps(192)).unwrap();
-                timed(|| encode_all(&mut encoder, signal))
-            });
-            println!("AAC encode of {name}: {:.3} ms per second of audio", per_audio_second(took));
-        }
-    }
-
-    /// `seconds` of 48 kHz stereo noise in `[-0.5, 0.5)` from a fixed xorshift seed.
-    fn noise(seconds: u32) -> Vec<f32> {
-        let samples = usize::try_from(seconds * SAMPLE_RATE).unwrap() * CHANNELS;
-        let mut state = 0x2545_F491_u32;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            f32::from(u16::try_from(state >> 16).unwrap()) / 65_536.0 - 0.5
-        };
-        (0..samples).map(|_| next()).collect()
-    }
-
-    /// Encodes `signal` in blocks of one AAC frame, as the engine's audio thread gets them.
-    fn encode_all(encoder: &mut AacEncoder, signal: &[f32]) {
-        let base = TimeBase::new(1, SAMPLE_RATE);
-        let mut bytes = 0;
-        for (k, frames) in signal.chunks(INPUT_FRAMES * CHANNELS).enumerate() {
-            let offset = base.span_of(i64::try_from(k * INPUT_FRAMES).unwrap()).unwrap();
-            let time = Timestamp::from_hns(0) + offset;
-            let block = AudioBlock { track: AudioTrackKind::Game, time, frames };
-            encoder.encode(block, |packet| bytes += packet.data.len()).unwrap();
-        }
-        std::hint::black_box(bytes);
-    }
-
-    fn timed(f: impl FnOnce()) -> TimeSpan {
-        let start = QpcClock.now();
-        f();
-        QpcClock.now().since(start)
-    }
-
-    fn fastest(mut pass: impl FnMut() -> TimeSpan) -> TimeSpan {
-        (0..BENCH_PASSES).map(|_| pass()).min().unwrap()
-    }
-
-    fn per_audio_second(took: TimeSpan) -> f64 {
-        took.as_secs_f64() * 1_000.0 / f64::from(BENCH_SECONDS)
     }
 }

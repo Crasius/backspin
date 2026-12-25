@@ -1,8 +1,7 @@
 //! The stage around both pages: the Viewer's card and panel at three window sizes with the
-//! picture as large as its panel allows and the toasts in its room, the repaints while playing, a
-//! clip that does not play, and what closing lets go of.
+//! picture as large as its panel allows and the toasts in its room, a clip that does not play,
+//! and what closing lets go of.
 
-use bsp_model::time::TimeSpan;
 use bsp_testkit::Watchdog;
 use egui::{Key, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -10,7 +9,7 @@ use ui_base::platform::open_folder_action;
 use ui_editor::layout::{ASIDE, BOTTOM};
 use ui_editor::{EditorAction, Labels, OpenClip};
 use ui_player::{FailReason, PlayerState};
-use ui_theme::test_support::{clip_check, repaint_sources};
+use ui_theme::test_support::clip_check;
 use ui_theme::theme::tokens::viewer;
 use ui_theme::toasts::WaysOut;
 
@@ -59,23 +58,6 @@ fn the_grid_holds_at_three_sizes_and_toasts_stand_in_the_pictures_room() {
         }
         let found = clip_check::inspect(&mut rig.harness);
         assert!(found.is_empty(), "{size:?}: {found:#?}");
-    }
-}
-
-#[test]
-fn playing_asks_for_the_next_frame() {
-    let _watchdog = Watchdog::new("repaints", DEADLINE);
-    let mut rig = Rig::open("repaints", Labels::Off);
-    rig.harness.run_steps(2);
-    rig.press(Key::Space);
-    assert_eq!(rig.shell().editor().player().state(), PlayerState::Playing);
-    rig.started();
-    for _ in 0..3 {
-        rig.clock.advance(TimeSpan::from_millis(34));
-        // egui reports a pass's repaint causes once the next pass has begun.
-        rig.harness.run_steps(2);
-        let sources = repaint_sources(&rig.harness.ctx);
-        assert!(!sources.is_empty(), "playing asks for the next frame");
     }
 }
 

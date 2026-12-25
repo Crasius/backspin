@@ -68,8 +68,7 @@ impl Block {
     /// filled or copied into when it is made: for SSD mode's 4 MiB block that took 0.55 ms
     /// collected from an iterator and 1.2 ms copied from a zeroed `Vec` in a release build, and
     /// 29 ms and 1 ms in a debug build, where the engine's lock-hold test then failed under
-    /// load; this way it takes 10 µs in both (`arena_tests`,
-    /// `block_allocation_measure`).
+    /// load; this way it takes 10 µs in both.
     fn new(len: usize, align: usize) -> Self {
         let buf = Arc::new(vec![0_u8; len + align - 1].into_boxed_slice());
         // A byte buffer always has an aligned offset; were there none, the unbuffered write of

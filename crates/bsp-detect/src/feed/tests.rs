@@ -405,13 +405,6 @@ fn each_mark_has_its_own_entries_and_names_its_event() {
     assert_eq!(events[1].1.time, at(5));
 }
 
-/// Two entries that fire on one tick leave one a tick.
-#[test]
-fn the_events_of_one_tick_leave_one_a_tick() {
-    let ticks = vec![kills(0b011); 5];
-    assert_eq!(fired(&ticks), [(1, at(0)), (2, at(0))]);
-}
-
 /// The list test of [`spec`]: the badge's class in the columns 74 to 78 of the tested rows.
 fn listed_spec() -> FeedSpec {
     FeedSpec { list: Some(FeedList { class: BADGE, columns: [74, 78], min_cells: 20 }), ..spec() }

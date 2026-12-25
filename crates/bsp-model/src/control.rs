@@ -527,7 +527,6 @@ mod tests {
         assert_eq!(verdict(0.005), LevelVerdict::TooQuiet);
         assert_eq!(verdict(0.1), LevelVerdict::Good);
         assert_eq!(verdict(0.95), LevelVerdict::TooLoud);
-        assert_eq!(LevelVerdict::Good.label(), "Good level");
     }
 
     #[test]

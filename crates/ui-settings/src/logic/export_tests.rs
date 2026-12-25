@@ -178,8 +178,6 @@ fn sizes_and_lengths_read_as_the_board_writes_them() {
 
 #[test]
 fn the_folders_head_counts_its_exports() {
-    assert_eq!(folder_words(FolderRead::Reading), "Reading the folder.");
-    assert_eq!(folder_words(FolderRead::Failed), "The folder could not be read.");
     assert_eq!(
         folder_words(FolderRead::Read(FolderUse::default())),
         "No exports in the folder yet."

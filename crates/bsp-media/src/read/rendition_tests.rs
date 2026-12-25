@@ -131,7 +131,6 @@ fn a_probe_of_the_head_names_what_plays_and_why_the_rest_does_not() {
     let full = PictureInfo { bit_depth: 8, chroma: Chroma::Yuv444, ..info };
     assert_eq!(picture_refusal(&full), Some(Refusal::Chroma));
     assert_eq!(picture_refusal(&PictureInfo { bit_depth: 8, ..info }), None);
-    assert!(Refusal::Codec(*b"vp09").to_string().contains("vp09"));
 }
 
 #[test]

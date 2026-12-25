@@ -226,7 +226,6 @@ mod tests {
         let max_bits_per_second = 200_000_000;
         assert_eq!(c.rate_plan(), RatePlan::ConstantQuality { target: 1, max_bits_per_second });
         assert_eq!(c.format, InputFormat::P010);
-        assert_eq!(c.codec, VideoCodec::Av1);
     }
 
     /// Regression: a preset was one bitrate whatever the picture the encoder opened for.

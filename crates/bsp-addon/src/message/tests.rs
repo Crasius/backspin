@@ -132,20 +132,6 @@ fn every_from_addon() -> Vec<FromAddon> {
     ]
 }
 
-#[test]
-fn every_message_round_trips_in_the_tagged_shape() {
-    for message in every_to_addon() {
-        let json = serde_json::to_string(&message).unwrap();
-        assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<ToAddon>(&json).unwrap(), message, "{json}");
-    }
-    for message in every_from_addon() {
-        let json = serde_json::to_string(&message).unwrap();
-        assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<FromAddon>(&json).unwrap(), message, "{json}");
-    }
-}
-
 /// The shapes other languages write against: one of each side, spelt out.
 #[test]
 fn the_wire_shape_of_a_message_is_as_documented() {

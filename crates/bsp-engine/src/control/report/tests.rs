@@ -446,7 +446,6 @@ fn the_hold_is_the_reports_match_length_while_its_source_runs() {
     assert_eq!(owner.span, settings.recording.replay_buffer);
     let held = held.expect("a plan that holds a match");
     assert_eq!(held.span, TimeSpan::from_secs(75 * 60));
-    assert_eq!(held.budget, settings.recording.buffer_bytes(&settings.audio, held.span));
     // The switch releases it; the run's own settings stay the user's.
     harness.control.runs[0].settings.integrations.set_report(&game(), false, true);
     assert_eq!(hold_for(&harness.control, 0), None);

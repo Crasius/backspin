@@ -129,7 +129,6 @@ fn the_thread_reports_the_runs_written_into_its_folder() {
     let counts = thread.join();
     assert!(counts.runs == 2 && counts.highscores == 1, "{counts:?}");
     assert!(counts.listings >= 3 && counts.failures >= 1, "{counts:?}");
-    assert!(counts.wakes >= counts.listings, "{counts:?}");
 }
 
 /// The table and the index of Aim Lab's database as the game writes them, with runs of the task

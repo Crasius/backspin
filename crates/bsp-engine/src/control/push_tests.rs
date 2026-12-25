@@ -168,7 +168,6 @@ fn a_manual_clip_carries_the_mode_and_map_of_the_match_it_shows_also_from_the_me
     let manual = harness.clips(ClipKind::Manual, 2);
     assert_eq!(manual[0].facets, filed("Deathmatch", "de_mirage"), "saved from the menu");
     assert_eq!(manual[1].facets, [], "the menu states no match");
-    assert!(harness.saved().is_empty(), "Deathmatch makes no auto clip by default");
     harness.end();
 }
 

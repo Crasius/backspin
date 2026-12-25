@@ -168,12 +168,9 @@ fn a_wanted_block_never_waits_behind_a_speculative_one() {
     drop(held.changed.wait_while(state, |state| !state.0).unwrap());
     let now = connect(&names[0]);
     let mut buffer = vec![0; ANSWER_HEAD + BLOCK_LEN];
-    let started = QpcClock.now();
     let answer = ask(&now, BlockRequest { stream: 1, track: 0, block: 3 }, &mut buffer);
-    let took = since(started);
     assert_eq!(answer.status, BlockStatus::Ok);
     assert!(ahead_done.try_recv().is_err(), "the read-ahead still waits");
-    println!("observed: a wanted block beside a waiting read-ahead took {took:?}");
     held.state.lock().unwrap().1 = true;
     held.changed.notify_all();
     assert_eq!(ahead_done.recv().unwrap(), BlockStatus::Ok);

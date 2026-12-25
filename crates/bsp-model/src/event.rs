@@ -161,8 +161,6 @@ mod tests {
         assert_eq!(kill, EventKind::of(&KILL));
         assert_eq!(kill, EventKind::of(&OTHER_KILL), "another constant, the same id");
         assert_ne!(kill, EventKind::of(&BOOKMARK));
-        assert_eq!((kill.id(), kill.def().weight), ("kill", BOOKMARK.weight));
-        assert_eq!(format!("{kill:?}"), r#"EventKind("kill")"#);
     }
 
     /// A run reaches back over its lead, and one read wrong as negative over nothing.

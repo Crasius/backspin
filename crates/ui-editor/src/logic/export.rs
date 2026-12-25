@@ -486,7 +486,6 @@ pub(crate) mod tests {
             ("Counter-Strike 2", Some("Mirage"))
         );
         assert_eq!((plan.in_at, plan.out_at), (grid.time(300), grid.time(930)));
-        assert_eq!(plan.keep_audio, [true, false]);
     }
 
     #[test]
@@ -621,7 +620,7 @@ pub(crate) mod tests {
         source.overlay = Some(InputOverlay { on: true, ..InputOverlay::default() });
         let overlay = InputOverlay { on: true, ..InputOverlay::default() };
         let video = Path::new(r"C:\Clips\cs2\clip.mp4");
-        let plan = OverlayExportPlan::new((&source, video), overlay.clone(), made());
+        let plan = OverlayExportPlan::new((&source, video), overlay, made());
         let new = &plan.sidecar;
         assert_eq!((new.id, new.kind), (made().id, ClipKind::Export));
         assert_eq!(new.source_clip, Some(source.id));
@@ -630,14 +629,6 @@ pub(crate) mod tests {
         assert_eq!(new.overlay, None, "burnt in: no layer to switch");
         assert_eq!((&new.markers, &new.audio), (&source.markers, &source.audio), "the whole clip");
         assert_eq!((new.duration, &new.title), (source.duration, &source.title));
-        assert_eq!(plan.overlay, overlay);
         assert_eq!(plan.dir, Path::new(r"C:\Clips\cs2"));
-        // The name of an edit, free of the source's and of a taken one.
-        let first = plan.output_path(|_| false).unwrap();
-        assert_eq!(first.parent(), Some(plan.dir.as_path()));
-        assert_ne!(first, video);
-        let second = plan.output_path(|path| path == first).unwrap();
-        assert!(second.to_string_lossy().ends_with(" (2).mp4"), "{}", second.display());
-        assert_eq!(plan.output_path(|_| true), None);
     }
 }

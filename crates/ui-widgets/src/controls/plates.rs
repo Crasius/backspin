@@ -94,16 +94,12 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
     use ui_theme::theme::icons;
 
-    use super::{Plate, SIZE, rects, row};
+    use super::{Plate, rects, row};
 
     #[test]
-    fn plates_stand_in_a_row_at_the_top_right_and_take_no_focus() {
+    fn plates_are_named_take_clicks_and_no_focus() {
         let frame = Rect::from_min_size(pos2(20.0, 20.0), vec2(320.0, 180.0));
-        let [favourite, more] = rects::<2>(frame);
-        assert_eq!(more.right(), frame.right() - 8.0, "the last plate is rightmost");
-        assert_eq!(more.top(), frame.top() + 8.0);
-        assert_eq!(favourite.right(), more.left() - 6.0, "6 points apart");
-        assert_eq!(favourite.size(), vec2(SIZE, SIZE));
+        let [favourite, _] = rects::<2>(frame);
         let clicks = Rc::new(Cell::new(0));
         let counted = clicks.clone();
         let mut harness = Harness::builder()

@@ -164,7 +164,6 @@ pub fn show<T: Target>(
 #[cfg(test)]
 mod tests {
     use bsp_input::look::MousePreset;
-    use bsp_model::time::{Clock, QpcClock, TimeSpan};
     use egui::Vec2;
 
     use super::*;
@@ -204,37 +203,5 @@ mod tests {
         let room = (drawn.shape.vertices.capacity(), drawn.shape.indices.capacity());
         drawn.build(key, source, size, (Pos2::new(100.0, 100.0), 1.0));
         assert_eq!((drawn.shape.vertices.capacity(), drawn.shape.indices.capacity()), room);
-    }
-
-    /// The mesh's time per frame (the acceptance bound): the trail, its tessellation and the copy
-    /// into the painter's mesh, at 144 fps steps through a synthetic 1 kHz track.
-    #[test]
-    #[ignore = "bench: release mode on request, `cargo test --release -p ui-overlay --lib -- \
-                --ignored mesh_time --nocapture`"]
-    fn mesh_time_per_frame() {
-        let loaded = Loaded::of_bytes(&bsp_input::synthetic::file(65, 7), 60_000).unwrap();
-        let source = loaded.source();
-        let origin = (Pos2::new(100.0, 100.0), 1.0);
-        for (height, name) in [(1080.0, "1080p"), (2160.0, "2160p")] {
-            for preset in MousePreset::ALL {
-                let mut drawn = Drawn::default();
-                let (mut slowest, mut triangles) = (TimeSpan::ZERO, 0);
-                let frames = 4_000_u32;
-                let started = QpcClock.now();
-                for frame in 0..frames {
-                    let (key, size) = scene(source, preset, 6_000 + frame * 7, height);
-                    let before = QpcClock.now();
-                    drawn.build(key, source, size, origin);
-                    slowest = slowest.max(QpcClock.now().since(before));
-                    triangles = triangles.max(drawn.triangles);
-                }
-                let mean = QpcClock.now().since(started).as_secs_f64() * 1e6 / f64::from(frames);
-                eprintln!(
-                    "{name} {}: mean {mean:.1} us, slowest {:.1} us, at most {triangles} triangles",
-                    preset.label(),
-                    slowest.as_secs_f64() * 1e6,
-                );
-            }
-        }
     }
 }

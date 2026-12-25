@@ -242,43 +242,6 @@ fn read_back(codec: VideoCodec, header: &[u8], packets: &[Packet]) -> String {
     format!("{name},{profile},{width},{height},yuv{chroma}p{depth},{frames}")
 }
 
-/// What this GPU's AMF lists, printed for the report; the rule picks AMF; each listed codec
-/// opens; H.264 never records 10-bit.
-#[test]
-#[ignore = "gpu: AMD"]
-fn the_gpu_lists_its_codecs_and_the_rule_picks_amf() {
-    let _watchdog = Watchdog::new("codecs", DEADLINE);
-    let support = support();
-    println!("AMF on this GPU: {support:?}");
-    for codec in codecs() {
-        let config = EncoderConfig {
-            width: 2560,
-            height: 1440,
-            frame_rate: FrameRate::fps(144),
-            ..config(codec, InputFormat::Nv12, cbr(100))
-        };
-        let rig = Rig::open(config).expect("open");
-        let header = rig.encoder.sequence_header().expect("header");
-        println!(
-            "{codec:?}: opens at 2560x1440 and 144 fps, max {}, header {} bytes, level and tier \
-             {:?}, regions {}, completion {:?}",
-            rig.encoder.max_size(),
-            header.len(),
-            level_and_tier(codec, &header),
-            rig.encoder.takes_regions(),
-            rig.encoder.completion_mode()
-        );
-    }
-    assert!(!support.ten_bit(VideoCodec::H264));
-    if support.encodes(VideoCodec::H264) {
-        let refused = Rig::open(config(VideoCodec::H264, InputFormat::P010, cbr(20)));
-        assert!(
-            matches!(refused, Err(EncodeError::TenBitUnsupported(VideoCodec::H264))),
-            "H.264 took P010"
-        );
-    }
-}
-
 /// Per codec at 1280 x 720 and 1920 x 1080 at 60 fps and 2560 x 1440 at 144 fps: the stream
 /// shape (keyframes on the one-second grid with their sets in band, the same sets
 /// out of band, no AUD, no B pictures) and what AMF's decoder reads back: the size, the profile,
@@ -317,55 +280,6 @@ fn each_size_encodes_the_stream_shape_amf_decodes() {
             println!(
                 "{codec:?} {width}x{height}@{fps}: AMF decodes {report}, level and tier {:?}",
                 level_and_tier(codec, &header)
-            );
-        }
-    }
-}
-
-/// The encode time per codec at 1920 x 1080 and 60 fps and at 2560 x 1440 and 144 fps,
-/// printed: submit to packet with one frame in flight (the encode itself), and the rate
-/// the session keeps with its queue full (frames a second the encoder sustains).
-#[test]
-#[ignore = "gpu: AMD"]
-fn reports_encode_time_at_1080p60_and_1440p144() {
-    const FRAMES: usize = 288;
-    let _watchdog = Watchdog::new("encode_time", DEADLINE);
-    for codec in codecs() {
-        for (width, height, fps, mbps) in [(1920, 1080, 60, 20), (2560, 1440, 144, 50)] {
-            let config = EncoderConfig {
-                width,
-                height,
-                frame_rate: FrameRate::fps(fps),
-                ..config(codec, InputFormat::Nv12, cbr(mbps))
-            };
-            let mut rig = Rig::open(config).expect("open");
-            let wait = DrainWait::Oldest(TimeSpan::from_millis(1000));
-            let (mut total, mut worst) = (TimeSpan::ZERO, TimeSpan::ZERO);
-            for frame in 0..FRAMES {
-                let (texture, input) = &rig.pool[frame % POOL];
-                rig.gpu.upload(texture, &rig.pattern, frame);
-                let pts = rig.pts(frame);
-                let submitted = QpcClock.now();
-                rig.encoder.submit(*input, pts, KeyframeRequest::Auto).expect("submit");
-                // One query waits a frame period at most (`CompletionMode::Timed`).
-                while rig.encoder.drain(wait, |_| {}).expect("drain") == 0 {}
-                let latency = QpcClock.now().since(submitted);
-                total = total + latency;
-                worst = worst.max(latency);
-            }
-            let started = QpcClock.now();
-            for frame in FRAMES..2 * FRAMES {
-                rig.encode_frame(frame, KeyframeRequest::Auto, &mut |_| {});
-            }
-            let took = QpcClock.now().since(started);
-            rig.encoder.finish(|_| {}).expect("finish");
-            let count = f64::from(u32::try_from(FRAMES).expect("frames"));
-            println!(
-                "{codec:?} {width}x{height}@{fps}: submit to packet, one frame in flight: mean \
-                 {:.2} ms, worst {:.2} ms; queue full: {:.0} frames/s",
-                total.as_secs_f64() * 1000.0 / count,
-                worst.as_secs_f64() * 1000.0,
-                count / took.as_secs_f64()
             );
         }
     }

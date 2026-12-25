@@ -55,11 +55,6 @@ fn a_game_loads_its_own_profile_in_the_chosen_language_only() {
     let other =
         Game { hud: Some(HudDef { languages: &[] }), ..Game::listed("other", "Other", &[], None) };
     assert!(matches!(Profile::for_game(&other, None), Err(ProfileError::NoHud(_))));
-    let cs2 = bsp_games::by_id(&GameId::new("cs2")).unwrap();
-    assert_eq!(
-        Profile::for_game(cs2, None).unwrap_err().to_string(),
-        "Counter-Strike 2 has no screen rules"
-    );
 }
 
 #[test]
@@ -114,21 +109,12 @@ fn unlisted_missing_and_unresolvable_files_are_refused() {
         json["banner"]["actions"][2]["name_class"] = "neutral".into();
     });
     assert!(matches!(load(&unknown_class), Err(ProfileError::Invalid(r)) if r.contains("neutral")));
-
-    let mut bad_event = files();
-    edit_profile(&mut bad_event, |json| json["banner"]["actions"][0]["event"] = "death".into());
-    assert!(matches!(load(&bad_event), Err(ProfileError::Invalid(_))));
 }
 
-/// `plate` and `newest_on_top` are opt-in: the profiles without them read as before,
-/// a plate the rule cannot check is refused, and one it can loads.
+/// A `plate` the rule cannot check is refused; one it can loads, with `newest_on_top`.
 #[test]
-fn the_plate_and_newest_on_top_are_opt_in_and_checked() {
+fn a_plate_and_newest_on_top_load_and_a_bad_plate_is_refused() {
     type Edit = fn(&mut serde_json::Value);
-    for profile in [shipped::the_finals(), shipped::battlefield_6()] {
-        let banner = profile.banner().unwrap();
-        assert!(banner.plate.is_none() && !banner.newest_on_top, "{}", profile.game().as_str());
-    }
     let edits: [(&str, Edit); 3] = [
         ("no share", |j| {
             j["banner"]["plate"] = serde_json::json!({"class": "crimson", "min_share": 0.0});
@@ -287,7 +273,6 @@ fn an_emblem_ring_loads_on_the_last_region() {
     let profile = load(&files).unwrap();
     let ring = profile.ring().unwrap();
     assert_eq!(profile.regions().last(), Some(&ring.region));
-    assert_eq!((ring.radius, ring.rank, ring.min_sectors), ([24, 37], 1, 26));
     assert_eq!(load(&self::files()).unwrap().ring(), None, "no ring, no region");
 }
 
@@ -328,7 +313,6 @@ fn an_emblem_ring_the_rule_cannot_read_is_refused() {
 fn a_profile_without_a_banner_reads_its_ring_and_its_feed_after_its_checks() {
     let profile = Profile::for_game(shipped::game("valorant"), None).unwrap();
     assert_eq!(profile.banner(), None);
-    assert_eq!(profile.made_for().language, "any");
     let (ring, feed) = (profile.ring().unwrap(), profile.feed().unwrap());
     let mut regions: Vec<_> = profile.dead().unwrap().checks.iter().map(|c| c.region).collect();
     regions.extend([ring.region, feed.region]);

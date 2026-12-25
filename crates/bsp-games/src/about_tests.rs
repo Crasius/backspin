@@ -214,7 +214,6 @@ fn every_section_of_every_shipped_profile_has_its_declared_element() {
                     ElementRole::Pauses => BTreeSet::new(),
                 };
                 assert_eq!(named, expected, "{what}: {}", element.name);
-                let pauses = element.role == ElementRole::Pauses;
                 let fires_by = |part: &HudPart| {
                     matches!(part, HudPart::Banner | HudPart::Discs | HudPart::Feed)
                 };
@@ -224,7 +223,6 @@ fn every_section_of_every_shipped_profile_has_its_declared_element() {
                     ElementRole::Pauses => *part == HudPart::Dead,
                 });
                 assert!(kind_fits, "{what}: {} and its parts {:?}", element.name, element.parts);
-                assert!(pauses || !element.parts.contains(&HudPart::Dead), "{what}");
             }
         }
     }

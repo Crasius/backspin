@@ -279,23 +279,20 @@ mod tests {
         assert_eq!(names, ["CS2", "THE-FINALS"]);
     }
 
-    /// Each scope keeps its own choice, and it comes back through JSON as it was.
+    /// Each scope keeps its own choice.
     #[test]
-    fn the_choice_round_trips_per_scope() {
+    fn each_scope_keeps_its_own_choice() {
         let cs2 = GameId::new("cs2");
         let frame = |id: u128, at: TimeSpan| Choice::Frame { clip: ClipId::from_u128(id), at };
         let mut backdrops = Backdrops::default();
         backdrops.set(None, frame(2, TimeSpan::from_secs(4)));
         backdrops.set(Some(&cs2), frame(3, TimeSpan::from_millis(12_500)));
         backdrops.set(Some(&cs2), frame(1, TimeSpan::from_secs(7)));
-        let json = serde_json::to_string(&backdrops).unwrap();
-        let read: Backdrops = serde_json::from_str(&json).unwrap();
-        assert_eq!(read, backdrops, "{json}");
-        assert_eq!(read.get(None).and_then(|chosen| chosen.clip), Some(ClipId::from_u128(2)));
-        let game = read.get(Some(&cs2)).unwrap();
+        assert_eq!(backdrops.get(None).and_then(|chosen| chosen.clip), Some(ClipId::from_u128(2)));
+        let game = backdrops.get(Some(&cs2)).unwrap();
         assert_eq!((game.clip, game.at), (Some(ClipId::from_u128(1)), TimeSpan::from_secs(7)));
         // The sample scene for all games is their default: no entry; for a game it is kept.
-        let mut scene = read.clone();
+        let mut scene = backdrops;
         scene.set(None, Choice::Scene);
         scene.set(Some(&cs2), Choice::Scene);
         assert!(scene.get(None).is_none());

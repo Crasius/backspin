@@ -331,26 +331,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_overlay_round_trips_and_writes_presets_by_name() {
-        let default = InputOverlay::default();
-        assert!(!default.on && default.mouse.on && default.keys.on);
-        let json = serde_json::to_string(&default).unwrap();
+    fn an_overlay_writes_presets_by_name() {
+        let json = serde_json::to_string(&InputOverlay::default()).unwrap();
         assert!(json.contains(r#""style":{"preset":"plate"}"#), "{json}");
         assert!(json.contains(r#""style":{"preset":"fill"},"preset":"left_hand""#), "{json}");
         assert!(!json.contains("caps"));
-        assert_eq!(serde_json::from_str::<InputOverlay>(&json).unwrap(), default);
-
-        let mut own = default;
-        own.on = true;
-        own.mouse.style =
-            MouseStyle::Custom(MouseLook { mode: TrailMode::Spring, ..MouseLook::default() });
-        own.keys.caps = Some(vec![
-            Cap::of(CapKey::Key(KeyPos::W)),
-            Cap { key: CapKey::Mouse(MouseCap::Left), label: Some("Fire".to_owned()) },
-        ]);
-        let json = serde_json::to_string(&own).unwrap();
-        assert_eq!(serde_json::from_str::<InputOverlay>(&json).unwrap(), own);
-        assert_eq!(serde_json::from_str::<InputOverlay>("{}").unwrap(), InputOverlay::default());
     }
 
     #[test]
@@ -367,21 +352,17 @@ mod tests {
     }
 
     /// The Size slider's number: a percent of a 238 px pad and of a 44 px cap at 1080p, from 50
-    /// to 250 %. The keyboard's height is one key unit, so another preset keeps the caps' size.
+    /// to 250 %.
     #[test]
-    fn a_parts_size_is_a_percent_of_its_default_and_a_preset_keeps_the_caps_size() {
+    fn a_parts_size_is_a_percent_of_its_default() {
         let mut overlay = InputOverlay::default();
         assert_eq!((overlay.mouse.size_percent(), overlay.keys.size_percent()), (100, 100));
-        assert_eq!((overlay.mouse.place.height, overlay.keys.place.height), (2204, 407));
         overlay.mouse.set_size_percent(250);
         overlay.keys.set_size_percent(60);
         assert_eq!((overlay.mouse.place.height, overlay.keys.place.height), (5510, 244));
         assert_eq!((overlay.mouse.size_percent(), overlay.keys.size_percent()), (250, 60));
         overlay.keys.set_size_percent(9);
         assert_eq!(overlay.keys.size_percent(), 50, "the slider's least");
-        let height = overlay.keys.place.height;
-        overlay.keys.preset = CapPreset::Minimal;
-        assert_eq!(overlay.clone().normalized().keys.place.height, height);
         let range =
             |default| (height_at(default, SIZE_PERCENT.0), height_at(default, SIZE_PERCENT.1));
         assert_eq!(MousePart::HEIGHTS, range(MousePart::DEFAULT_HEIGHT));

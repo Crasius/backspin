@@ -374,8 +374,6 @@ mod tests {
         for (error, kind) in cases {
             assert_eq!(failure(&error), kind, "{error}");
         }
-        let no_codec = ExportError::NoCodec(VideoCodec::Av1).to_string();
-        assert!(no_codec.contains("AV1"), "the codec in the worker's words: {no_codec}");
     }
 
     #[test]

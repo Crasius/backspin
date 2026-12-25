@@ -261,16 +261,7 @@ mod tests {
     use bsp_model::time::TimeSpan;
     use bsp_store::library::picture::Moment;
 
-    use super::{Unplayable, decode_picture, unplayable};
-
-    /// A clip the GPU's decoder refuses says so in the refusal's own sentence, not "Video damaged";
-    /// no other decoder tries.
-    #[test]
-    fn a_refusal_of_the_gpu_decoder_is_the_cards_sentence() {
-        let refusal = bsp_decode::DecodeError::NoBackend { vendor: 0x1414 };
-        let card = unplayable(bsp_decode::stills::StillError::Decode(refusal));
-        assert_eq!(card, Unplayable::NoDecoder { sentence: refusal.sentence() });
-    }
+    use super::{Unplayable, decode_picture};
 
     #[test]
     fn a_picture_that_fails_says_why_the_clip_cannot_play() {

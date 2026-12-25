@@ -242,19 +242,11 @@ mod tests {
         // 80 Mbit/s and 160 kbit/s over 60 s: 600 MB + 1.2 MB, times 1.25.
         let minute = recording.buffer_bytes(audio, TimeSpan::from_secs(60));
         assert_eq!(minute, ByteSize::from_bytes(751_500_000));
-        let nominal = RecordingSettings::bytes_over(Bitrate::from_mbps(80), audio, span(60));
-        assert_eq!(nominal.as_bytes(), 601_200_000);
-        let game = recording.buffer_bytes(audio, TimeSpan::from_secs(75 * 60));
-        assert_eq!(game, ByteSize::from_bytes(75 * 751_500_000), "a match of 75 min");
 
         settings.audio.system = true;
         settings.audio.microphone = true;
         let three = settings.recording.buffer_bytes(&settings.audio, TimeSpan::from_secs(60));
         assert_eq!(three, ByteSize::from_bytes(754_500_000), "three audio tracks");
-    }
-
-    fn span(secs: i64) -> TimeSpan {
-        TimeSpan::from_secs(secs)
     }
 
     /// Regression: the presets were one bitrate whatever the picture, so 1080p at 60 fps

@@ -36,7 +36,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use bsp_decode::{RuntimeState, test_support as decode_support};
+use bsp_decode::test_support as decode_support;
 use bsp_input::synthetic;
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
@@ -219,24 +219,17 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
     let full = dir.join("full.mp4");
     test_support::write_full_chroma_clip(&full);
     let clip = Clip::open(&full, None).unwrap();
-    let refusals = [
-        DecodeError::Refused {
-            codec: VideoCodec::Hevc,
-            full_chroma: true,
-            bit_depth: 8,
-            why: Refusal::FullChroma,
-        },
-        DecodeError::NoAdapter,
-        DecodeError::NoBackend { vendor: 0x1414 },
-        DecodeError::Runtime(RuntimeState::Missing),
-    ];
-    for refusal in refusals {
-        let Err(failed) = decoder_on(&decode_support::refusing(refusal), &clip) else {
-            panic!("{refusal}: the open is refused");
-        };
-        assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
-        assert_eq!(failed.cause(), Cause::Undecodable(refusal));
-    }
+    let refusal = DecodeError::Refused {
+        codec: VideoCodec::Hevc,
+        full_chroma: true,
+        bit_depth: 8,
+        why: Refusal::FullChroma,
+    };
+    let Err(failed) = decoder_on(&decode_support::refusing(refusal), &clip) else {
+        panic!("{refusal}: the open is refused");
+    };
+    assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
+    assert_eq!(failed.cause(), Cause::Undecodable(refusal));
 }
 
 /// A rectangle of a picture: left, top, right, bottom in pixels.

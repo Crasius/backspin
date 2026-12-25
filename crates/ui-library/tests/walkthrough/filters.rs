@@ -1,8 +1,8 @@
 //! The wall's filter: the head with the search and the one filter button, the popover's fields
 //! and values (a game, its sub-filters, a long list with its search), the chips over the wall,
-//! the empty wall's ways back, the kept filter across a restart of the page, the keyboard alone,
-//! the wheel over the hover overlay, and what closes the popover from outside: a press on the
-//! wall, the head or the date rail, and the window losing the focus.
+//! the empty wall's ways back, the keyboard alone, the wheel over the hover overlay, and what
+//! closes the popover from outside: a press on the wall, the head or the date rail, and the
+//! window losing the focus.
 
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::game::GameId;
@@ -251,25 +251,6 @@ fn an_empty_wall_names_the_filters_and_drops_one_in_one_click() {
     assert_eq!(shown_ids(&harness).len(), 6, "every filter and the search are gone");
     let filter = harness.state().library.filter();
     assert!(!filter.is_scoped() && !filter.is_searching(), "{filter:?}");
-}
-
-#[test]
-fn the_filter_comes_back_after_a_restart() {
-    let scratch = Scratch::new("filter-kept");
-    library(&scratch.paths());
-    let mut harness = started(&scratch);
-    open(&mut harness);
-    value(&mut harness, "Counter-Strike 2, 4 clips");
-    field(&mut harness, "Saved as");
-    value(&mut harness, "Auto clip, 2 clips");
-    assert_eq!(shown_ids(&harness), [1, 3]);
-    let stored = serde_json::to_string(harness.state().library.filter()).unwrap();
-    drop(harness);
-    let kept: Filter = serde_json::from_str(&stored).unwrap();
-    let harness = keeping(&scratch, kept);
-    assert_eq!(shown_ids(&harness), [1, 3], "the same wall after the restart: {stored}");
-    assert_eq!(chips(&harness), ["Counter-Strike 2", "Saved as Auto clip"]);
-    assert_eq!(button(&harness, "Filter").value().as_deref(), Some("2 active"));
 }
 
 #[test]

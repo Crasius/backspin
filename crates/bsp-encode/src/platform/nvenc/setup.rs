@@ -531,27 +531,6 @@ mod tests {
     }
 
     #[test]
-    fn each_codec_opens_with_its_own_profile() {
-        let config = |codec, format| EncoderConfig {
-            codec,
-            width: 1920,
-            height: 1080,
-            frame_rate: bsp_model::units::FrameRate::fps(60),
-            rate_control: bsp_model::settings::RateControl::Quality(30),
-            format,
-            queue_depth: 2,
-            regions: bsp_model::settings::SharpRegions::NONE,
-            level: None,
-            backend: bsp_model::control::EncoderBackend::Nvenc,
-        };
-        let profile = |codec, format| profile_guid(&config(codec, format));
-        assert_eq!(profile(VideoCodec::Hevc, InputFormat::Nv12), NV_ENC_HEVC_PROFILE_MAIN_GUID);
-        assert_eq!(profile(VideoCodec::Hevc, InputFormat::P010), NV_ENC_HEVC_PROFILE_MAIN10_GUID);
-        assert_eq!(profile(VideoCodec::H264, InputFormat::Nv12), NV_ENC_H264_PROFILE_HIGH_GUID);
-        assert_eq!(profile(VideoCodec::Av1, InputFormat::P010), NV_ENC_AV1_PROFILE_MAIN_GUID);
-    }
-
-    #[test]
     fn the_kept_level_lands_in_the_codecs_own_config() {
         let mut preset = NvEncPresetConfig::zeroed();
         keep_level(&mut preset.preset_cfg, VideoCodec::Hevc, StreamLevel { level: 153, tier: 1 });

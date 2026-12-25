@@ -40,8 +40,6 @@ use std::sync::Arc;
 
 use cuda_sys::CuDevice;
 
-#[cfg(feature = "test-support")]
-pub(crate) use context::release_kept;
 pub(crate) use context::{Context, ContextError, CudaError};
 pub(crate) use decoder::NvDecoder;
 pub use frame::{GpuFrame, Layout, MAX_PLANES};

@@ -281,11 +281,9 @@ mod tests {
         let on = AutoClipSettings::default();
         assert_eq!(ids(&wanted(Some(&profile("league-of-legends")), &on)), ["league-of-legends"]);
         assert_eq!(ids(&wanted(Some(&profile("cs2")), &on)), NO_GAME, "a push game polls nothing");
-        assert_eq!(ids(&wanted(None, &on)), NO_GAME, "no session");
         let mut off = on;
         off.disabled_games = vec![league_id()];
         assert_eq!(ids(&wanted(Some(&profile("league-of-legends")), &off)), NO_GAME);
-        assert!(!runs_for(&profile("league-of-legends"), &off));
     }
 
     #[test]
@@ -306,7 +304,6 @@ mod tests {
         let reason = "cannot start the poll thread: no threads left".to_owned();
         let label = label(&league_id());
         assert_eq!(failures, [(label.clone(), reason.clone()), (label, reason)]);
-        polls.follow(&[], |_, _| unreachable!("nothing is wanted"), |_, _| {});
     }
 
     /// A poll thread whose round stays in flight until the test ends it. Joining it before

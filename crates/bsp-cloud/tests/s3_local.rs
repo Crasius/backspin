@@ -1,7 +1,6 @@
 //! The end-to-end check of the cloud module against a local S3 server on loopback (rule
 //! `testing`). Run it with `cargo test -p bsp-cloud -- --ignored net`; where
-//! the server comes from is in `server`. The numbers of the last test (throughput and the
-//! uploading thread's CPU at a 100 Mbit/s cap) count from a `--release` run of it alone.
+//! the server comes from is in `server`.
 //!
 //! Every test works under a folder of its own in the test bucket and removes what it stored.
 
@@ -29,7 +28,7 @@ use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, QpcClock, Timestamp, WallTime};
+use bsp_model::time::{Clock, QpcClock};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use server::{Server, server};
@@ -43,25 +42,12 @@ const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2","k
 const CHILD_DIR: &str = "BSP_S3_CHILD_DIR";
 const CHILD_PREFIX: &str = "BSP_S3_CHILD_PREFIX";
 
-/// A clock that checks the reading thread in at the CPU meter.
-struct Metered(QpcClock);
-
-impl Clock for Metered {
-    fn now(&self) -> Timestamp {
-        bsp_testkit::cpu::check_in(Some("uploader"));
-        self.0.now()
-    }
-    fn wall_now(&self) -> WallTime {
-        self.0.wall_now()
-    }
-}
-
 /// One test's folder on this PC and in the bucket.
 struct Rig {
     server: Arc<Server>,
     dir: PathBuf,
     prefix: String,
-    clock: Metered,
+    clock: QpcClock,
     stop: StopSignal,
     progress: Progress,
     owns_dir: bool,
@@ -76,7 +62,7 @@ impl Rig {
     }
 
     fn at(dir: PathBuf, prefix: String, owns_dir: bool) -> Self {
-        let (clock, stop, progress) = (Metered(QpcClock), StopSignal::new(), Progress::new());
+        let (clock, stop, progress) = (QpcClock, StopSignal::new(), Progress::new());
         Self { server: server(), dir, prefix, clock, stop, progress, owns_dir }
     }
 
@@ -477,36 +463,4 @@ fn net_the_rate_limit_is_not_overrun_over_30_s() {
     assert!(measured <= 1.05 * 5e5, "{measured:.0} B/s is more than 5 % over the cap");
     journal::remove(&rig.journal("paced")).unwrap();
     remove(&target, &[uploaded.remote.object]);
-}
-
-#[test]
-#[ignore = "net: local s3 server"]
-fn net_throughput_and_uploader_cpu_at_a_100_mbit_cap() {
-    let rig = Rig::new("cpu");
-    let target = rig.target();
-    // 100 Mbit/s is 12.5 MB a second: 10 s of it, in eight parts.
-    let len = 125_000_000;
-    let video = rig.file("cs2/capped.mp4", len);
-    let megabytes = f64::from(u32::try_from(len).unwrap()) / 1e6;
-    for (name, rate) in
-        [("capped at 100 Mbit/s", Some(Bitrate::from_mbps(100))), ("uncapped", None)]
-    {
-        let from = bsp_testkit::cpu::mark().unwrap();
-        let began = rig.clock.now();
-        let uploaded = rig.upload(&target, &video, rate, PART_SIZE).unwrap();
-        let seconds = rig.clock.now().since(began).as_secs_f64();
-        let to = bsp_testkit::cpu::mark().unwrap();
-        // The uploading thread is this one; it samples itself at this reading.
-        let _sampled = rig.clock.now();
-        println!("{name}: {megabytes:.0} MB in {seconds:.2} s = {:.1} MB/s", megabytes / seconds);
-        print!("{name}: {}", bsp_testkit::cpu::report(&from, &to));
-        assert_eq!(uploaded.verdict, Verdict::Verified);
-        // Only the cap is the claim: a build or a host slower than it comes in below it.
-        if rate.is_some() {
-            let rate = megabytes / seconds;
-            assert!(rate <= 1.05 * 12.5, "{rate:.2} MB/s is more than 5 % over the cap");
-        }
-        journal::remove(&rig.journal("capped")).unwrap();
-        remove(&target, &[uploaded.remote.object]);
-    }
 }

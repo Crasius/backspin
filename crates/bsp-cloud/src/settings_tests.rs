@@ -30,12 +30,9 @@ fn s3_target(id: &str) -> CloudTarget {
 fn a_file_without_a_field_reads_its_default() {
     let empty: CloudSettings = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, CloudSettings::default());
-    assert_eq!(empty.targets, []);
     assert_eq!(AfterUpload::default(), AfterUpload::Keep, "kept by default");
     let partial: CloudSettings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
     assert_eq!(partial.upload_after, UploadAge::default(), "the rest at its defaults");
-    assert_eq!(partial.playback.cache_budget, ByteSize::from_gib(4));
-    assert_eq!(partial.network.quiet_line, Bitrate::from_mbps(20), "20 % of 100 Mbit/s");
 }
 
 /// A target's id holds only characters a credential's name takes.

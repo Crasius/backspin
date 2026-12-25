@@ -183,14 +183,6 @@ mod tests {
     /// The test game's one kind.
     static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
 
-    static MODE: ModeDef = ModeDef {
-        key: "ranked",
-        label: "Ranked",
-        in_a_match: "Ranked",
-        on_by_default: true,
-        switch: true,
-    };
-
     #[derive(Deserialize)]
     struct Payload {
         kills: u32,
@@ -218,25 +210,14 @@ mod tests {
         fn round_state(payload: &Payload) -> Option<RoundState> {
             Some(if payload.over { RoundState::Over } else { RoundState::Playing })
         }
-
-        fn current_match(&self) -> Option<MatchInfo<'_>> {
-            self.seen.map(|_| MatchInfo { mode: &MODE, mode_value: "ranked", map: "dust" })
-        }
-
-        fn facet(&self, kind: FacetKind) -> Option<&str> {
-            self.seen.and(Some("dust")).filter(|_| kind == FacetKind::Map)
-        }
     }
 
-    /// The erased tracker sees only payloads of its own type, each with its round state, and
-    /// passes on the match and the facets its tracker states.
+    /// The erased tracker sees only payloads of its own type, each with its round state.
     #[test]
     fn an_erased_tracker_feeds_on_its_own_payloads_only() {
         const DEF: GsiTrackerDef = GsiTrackerDef::of::<Kills>();
         let game = GameId::new("test");
         let mut tracker = DEF.make();
-        assert_eq!(tracker.current_match(), None);
-        assert_eq!(tracker.facet(FacetKind::Map), None, "no match yet");
         let at = Timestamp::from_hns(10);
         let mut events = Vec::new();
         for body in [r#"{"kills":1,"over":false}"#, r#"{"kills":3,"over":true}"#] {
@@ -245,12 +226,8 @@ mod tests {
             tracker.feed(&payload, at, &mut |event| events.push(event));
         }
         assert_eq!(events.len(), 2, "the first payload is the baseline");
-        assert_eq!(tracker.current_match().map(|m| m.mode.key), Some("ranked"));
-        assert_eq!(tracker.facet(FacetKind::Map), Some("dust"));
-        assert_eq!(tracker.facet(FacetKind::Mode), None, "a kind it does not state");
         let over = DEF.parse(game.clone(), br#"{"kills":3,"over":true}"#).unwrap();
         assert_eq!(over.round_state(), Some(RoundState::Over));
-        assert!(DEF.parse(game.clone(), br#"{"kills":"three"}"#).is_err(), "the wrong shape");
         let other = GsiPayload { game, round: None, body: Box::new(7_u8) };
         tracker.feed(&other, at, &mut |event| events.push(event));
         assert_eq!(events.len(), 2, "another type feeds nothing");

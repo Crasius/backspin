@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bsp_media::test_support::{FRAMES, TempDir, frames, write_clip, write_cut_recording};
 use bsp_model::clip::AudioTrackKind;
-use bsp_model::time::{Clock, QpcClock, TimeSpan};
+use bsp_model::time::TimeSpan;
 use bsp_testkit::Watchdog;
 use ui_player::PlayerState;
 
@@ -25,9 +25,7 @@ fn a_clip_opens_on_its_first_frame_with_its_shape_and_its_tracks() {
     let dir = TempDir::new("open");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
-    let started = QpcClock.now();
     let mut rig = Rig::open(&path);
-    eprintln!("open to the first frame: {:?} ms", QpcClock.now().since(started).as_millis());
     rig.assert_shows(0);
     let player = rig.player();
     assert_eq!(player.state(), PlayerState::Ready);
@@ -76,10 +74,8 @@ fn a_seek_into_the_second_gop_shows_exactly_that_frame_and_steps_go_both_ways() 
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
     let mut rig = Rig::open(&path);
-    let started = QpcClock.now();
     rig.player().seek(frames(45) + TimeSpan::from_millis(10));
     rig.settle_on(45);
-    eprintln!("exact seek to frame 45: {:?} ms", QpcClock.now().since(started).as_millis());
     rig.assert_shows(45);
     assert_eq!(rig.player().position(), frames(45) + TimeSpan::from_millis(10));
     // Back across the ring's edge (six behind) and forward across its other edge (three ahead).
@@ -113,10 +109,8 @@ fn scrubbing_shows_the_keyframe_at_once_and_the_exact_frame_when_the_pointer_res
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
     let mut rig = Rig::open(&path);
-    let started = QpcClock.now();
     rig.player().scrub(frames(50));
     rig.settle_on(30);
-    eprintln!("keyframe seek to frame 30: {:?} ms", QpcClock.now().since(started).as_millis());
     rig.assert_shows(30);
     // The pointer moves on inside the GOP: the keyframe stays, nothing is decoded.
     rig.player().scrub(frames(55));

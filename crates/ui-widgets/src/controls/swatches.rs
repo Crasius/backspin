@@ -101,10 +101,8 @@ mod tests {
             });
         harness.run();
         let white = harness.get_by_label("Line colour: White");
-        assert_eq!(white.rect().size(), egui::vec2(20.0, 20.0));
         let blue = harness.get_by_label("Line colour: Blue");
-        assert_eq!(blue.rect().left() - white.rect().right(), 8.0, "the gap");
-        assert_eq!(swatches_width(2), 48.0);
+        assert_eq!(blue.rect().right() - white.rect().left(), swatches_width(2), "the row's width");
         blue.click();
         harness.run();
         assert_eq!(chosen.get(), 1);

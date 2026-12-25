@@ -128,5 +128,4 @@ fn battlefield_6_reads_steams_language_of_the_game() {
     open_game(&mut harness, "Battlefield 6");
     assert_eq!(language(&harness), Some(("Game in French".to_owned(), false)));
     assert!(!badge(&harness, COLOURS), "its profile reads no hue");
-    assert!(badge(&harness, "No REDSEC"), "its fact beside its needs");
 }

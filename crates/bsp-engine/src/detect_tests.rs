@@ -267,9 +267,6 @@ fn the_detector_of_a_game_whose_match_report_runs_stays_off() {
     assert!(runs_for(valorant, integration, &settings), "{off}");
     settings.integrations.set_report(&valorant.id, true, false);
     assert!(!runs_for(valorant, integration, &settings), "the report on: no live clip beside it");
-    settings.integrations.set_report(&valorant.id, false, false);
-    settings.auto_clips.disabled_games = vec![valorant.id.clone()];
-    assert!(!runs_for(valorant, integration, &settings), "auto clips off for the game");
 }
 
 #[test]

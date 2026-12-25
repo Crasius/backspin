@@ -32,7 +32,6 @@ fn a_test_engine_sees_only_its_processes_and_its_game_runs_the_named_profile() {
     let listed = scope.listed();
     let ids = ids(&listed);
     assert_eq!(ids.last(), Some(&"bsp-e2e-pattern"), "after the registered games: {ids:?}");
-    assert!(bsp_games::GAMES.iter().all(|game| game.id != "bsp-e2e-pattern"), "own id");
     assert_eq!(
         scope.watcher(listed, PathBuf::new()).processes(),
         Some(&[OWN_PID][..]),

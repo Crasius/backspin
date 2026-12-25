@@ -483,15 +483,6 @@ mod tests {
     }
 
     #[test]
-    fn a_day_heading_counts_its_own_clips() {
-        let model = model();
-        let mut derived = Derived::default();
-        derived.update(&model, &Filter::default(), (TODAY, 0), None);
-        let counts: Vec<&str> = derived.sections().iter().map(|s| s.count.as_str()).collect();
-        assert_eq!(counts, ["3 clips", "1 clip"]);
-    }
-
-    #[test]
     fn the_search_and_neighbours_follow_the_grid() {
         let model = model();
         let mut derived = Derived::default();

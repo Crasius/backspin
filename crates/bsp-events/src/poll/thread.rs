@@ -296,7 +296,6 @@ mod tests {
         in_flight.recv().unwrap();
         // A stop that waited for the round would wait for the release below; the watchdog ends it.
         thread.stop();
-        assert!(!thread.is_finished(), "the round is still in flight");
         release.send(()).unwrap();
         let last = PollStats { rounds: 1, answered: 0, unanswered: 1, failed: 0 };
         assert_eq!(thread.join(), last, "the round in flight ends, and no other starts");

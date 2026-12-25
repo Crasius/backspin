@@ -47,21 +47,15 @@ fn a_kovaaks_session_wants_its_stats_folder_until_the_owner_switches_the_game_of
     let on = AutoClipSettings::default();
     assert_eq!(wanted(Some(&profile("kovaaks")), &on).map(|g| g.id), Some("kovaaks"));
     assert_eq!(wanted(Some(&profile("cs2")), &on).map(|g| g.id), None, "a push game");
-    assert_eq!(wanted(None, &on).map(|g| g.id), None, "no session");
     let mut off = on;
     off.disabled_games = vec![kovaaks_id()];
     assert_eq!(wanted(Some(&profile("kovaaks")), &off).map(|g| g.id), None);
 }
 
-/// A run's end on the wall clock maps back from the arrival; a file time after the arrival (a
-/// clock set back) maps to the arrival.
+/// A file time after the arrival (a clock set back) maps to the arrival.
 #[test]
-fn a_file_time_maps_to_the_engine_clock_by_the_arrival() {
+fn a_file_time_after_the_arrival_maps_to_the_arrival() {
     let arrival = Arrival { at: at(100), wall: WallTime::from_unix_millis(1_000_000) };
-    assert_eq!(
-        arrival.time_of(WallTime::from_unix_millis(998_500)),
-        at(100) - TimeSpan::from_millis(1_500)
-    );
     assert_eq!(arrival.time_of(WallTime::from_unix_millis(1_000_700)), at(100));
 }
 

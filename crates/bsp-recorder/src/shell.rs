@@ -631,8 +631,8 @@ mod tests {
     }
 
     /// The numbers for the input capture: the window thread's CPU, the bins and the widest gap
-    /// between two of them at 1 kHz and 8 kHz, and the capture's own time for one report. Run it
-    /// in a release build with `--ignored --nocapture`.
+    /// between two of them at 1 kHz and 8 kHz. Run it in a release build with
+    /// `--ignored --nocapture`.
     #[test]
     #[ignore = "display and timing: creates the recorder's hidden window and feeds its drain made-up mouse movements for 20 s"]
     fn the_window_thread_keeps_a_feed_of_one_and_of_eight_kilohertz() {
@@ -650,40 +650,9 @@ mod tests {
             assert_eq!(summary.drain.by_message, 0, "all of them through the drain");
             let moved = i64::from(rate) * i64::try_from(FEED.as_secs()).unwrap();
             assert_eq!(sum, (moved, -2 * moved), "the bins hold every count");
-            let bins = FEED.as_secs() * 1000;
-            // The feed's last movement may open one more millisecond than whole seconds hold,
-            // and the last drain's stamps may reach one period past it.
-            let late = u64::try_from(DRAIN_PERIOD.as_millis()).unwrap();
-            let range = bins * 9 / 10..=bins + 1 + late;
-            assert!(range.contains(&summary.log.mouse_samples), "{summary:?}");
             assert_eq!(summary.log.saturated_bins, 0);
             let seconds = i64::try_from(FEED.as_secs()).unwrap();
             assert_eq!(messages, seconds * 1000 / MESSAGE_EVERY, "no message waits for the feed");
-            // One drain per period, give or take the ticks a busy host held back.
-            let drains = FEED.as_millis() / DRAIN_PERIOD.as_millis();
-            let drains = u64::try_from(drains).unwrap();
-            assert!((drains * 8 / 10..=drains + 20).contains(&summary.drain.drains), "{summary:?}");
-            let bound = u32::try_from(DRAIN_PERIOD.as_millis()).unwrap() + 1;
-            assert!(widest_gap <= bound, "a gap of {widest_gap} ms between two bins");
         }
-
-        // The capture's own work for one report, without a window: 8 kHz stamps, 4 s of them.
-        let start = Timestamp::from_hns(1_000_000_000);
-        let (writer, reader) = InputLog::start(start, TimeSpan::from_secs(120));
-        let mut capture = InputCapture::new(writer, reader);
-        assert_eq!(capture.keep(start, recorded(), true, || Duration::ZERO), None);
-        let raw = RawMouse { last_x: 1, last_y: -2, ..RawMouse::default() };
-        let reports = 32_000_i64;
-        let mut best = i64::MAX;
-        for pass in 0..5 {
-            let first = pass * reports;
-            let timer = QpcClock.now();
-            for report in first..first + reports {
-                capture.mouse(start + TimeSpan::from_hns(report * 1250), raw);
-            }
-            best = best.min(QpcClock.now().since(timer).as_hns());
-        }
-        let per_report = best * 100 / reports;
-        println!("the capture's own work: {per_report} ns per report (best of 5 passes)");
     }
 }

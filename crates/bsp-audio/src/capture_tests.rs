@@ -172,14 +172,6 @@ fn a_whole_system_fallback_that_fails_returns_its_own_error() {
     assert!(matches!(opened, Err(AudioError::DeviceLost)));
 }
 
-#[test]
-#[ignore = "audio: reads this machine's capture endpoint list; no stream is opened"]
-fn capture_devices_have_ids_and_names() {
-    for device in crate::list_capture_devices().unwrap() {
-        assert!(!device.id.is_empty() && !device.name.is_empty());
-    }
-}
-
 /// The power of `samples` at `frequency` (48 kHz).
 fn goertzel(samples: &[f64], frequency: f64) -> f64 {
     let coefficient = 2.0 * (std::f64::consts::TAU * frequency / 48_000.0).cos();

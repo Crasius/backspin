@@ -89,7 +89,6 @@ pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
 pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};
 pub use thumbnail::{ALPHA_PER_WHITE, THUMBNAIL_SIDE, Thumbnails};
-pub use timer::{GpuTimer, TIMER_SLOTS};
 pub use tone::ToneState;
 
 /// The pool of captured frames.

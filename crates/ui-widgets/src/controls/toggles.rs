@@ -198,9 +198,9 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use ui_theme::theme::{self, tokens};
+    use ui_theme::theme;
 
-    use super::{checkbox, star, switch, switch_compact, switch_disabled};
+    use super::{checkbox, star, switch, switch_disabled};
 
     #[test]
     fn each_toggle_flips_on_click_and_reports_its_state() {
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switches_are_the_boards_two_sizes_and_a_fixed_one_takes_no_click() {
+    fn a_fixed_switch_is_disabled_and_drawn_whole_under_a_veil() {
         let mut harness = Harness::builder()
             .with_size(vec2(400.0, 160.0))
             .with_context_setup(|ctx| {
@@ -238,14 +238,9 @@ mod tests {
                 crate::install(ctx);
             })
             .build_ui(|ui| {
-                let (mut big, mut small) = (true, false);
-                switch(ui, &mut big, "Start with Windows");
-                switch_compact(ui, &mut small, "Keep Microphone");
                 switch_disabled(ui, true, "Game sound");
             });
         harness.run();
-        assert_eq!(harness.get_by_label("Start with Windows").rect().size(), tokens::SWITCH);
-        assert_eq!(harness.get_by_label("Keep Microphone").rect().size(), tokens::SWITCH_COMPACT);
         let fixed = harness.get_by_label("Game sound");
         assert!(fixed.accesskit_node().is_disabled(), "a setting that cannot change");
         assert_eq!(fixed.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));

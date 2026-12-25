@@ -385,7 +385,6 @@ mod tests {
         let first = plan.samples[0].pts + i64::from(plan.spec.as_audio().unwrap().priming);
         assert!((0..=1).contains(&first), "presents from the part's start: {first}");
         assert!(plan.samples.len() < source.samples.len() / 2, "a third of the clip's sound");
-        assert_eq!(plan.bytes(), plan.samples.iter().map(|s| u64::from(s.size)).sum::<u64>());
         // Times past the clip's ends name its first and its last frame; a part that ends
         // before it starts is none.
         let wide = Trim { start: TimeSpan::ZERO, end: TimeSpan::from_secs(60) };

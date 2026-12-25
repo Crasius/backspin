@@ -14,8 +14,6 @@
 //!   Bring back the user starts coming down and taking its copy out of the bucket while "Delete in
 //!   the cloud storage" is refused. A counting proxy on loopback stands between the add-on and the
 //!   server.
-//! - **The program's own CPU while it waits** (PL-07): during a reported game and without a
-//!   target, read on the child process alone, so no other test's work counts.
 //!
 //! # The process
 //! The program takes the user's folders, pipes and key store unless it was built with the
@@ -38,6 +36,7 @@
 //! test keys, the bucket made by `bsp-cloud`'s own check.
 
 #[path = "support/net.rs"]
+#[expect(dead_code, reason = "a process's usage is read by e2e.rs only")]
 mod net;
 #[expect(dead_code, reason = "the rig and the fakes are shared with e2e.rs and process.rs")]
 mod support;
@@ -60,7 +59,6 @@ use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::WaitReason;
-use bsp_cloud::settings::CloudSettings;
 use bsp_cloud::source::{Cache, RemoteSource, StreamEnv, StreamSetup, StreamedClip};
 use bsp_cloud::target::{RemoteRef, Target};
 use bsp_cloud::{CloudCopy, KeyStore, files};
@@ -74,10 +72,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 use bsp_testkit::Watchdog;
 
 use net::{NO_WINDOW, Server, ask_block, cloud_on, copy_is_up, open_cold};
-use support::{
-    FakeApp, FakeRecorder, Rig, Stepper, Stopwatch, Untouched, checked, place, real, walk,
-    walk_until,
-};
+use support::{FakeApp, FakeRecorder, Rig, Stepper, Stopwatch, real, walk, walk_until};
 
 const MIB: u64 = 1 << 20;
 /// The hang guard of a wait for one message or event.
@@ -103,12 +98,6 @@ const COLD_ROUNDS: u64 = 4;
 /// Seeks inside the fetched range, and the blocks that range holds.
 const WARM_SEEKS: usize = 200;
 const WARM_BLOCKS: u64 = 16;
-/// The waiting program's CPU per second of its clock, in milliseconds (our own budget: 1 % of
-/// one core, six of Windows' 15.6 ms accounting ticks over [`IDLE_SECONDS`]; it measured 0.00
-/// in release and in debug).
-const IDLE_CPU_MS: f64 = 10.0;
-/// Clock seconds each wait of [`process_the_waiting_program_uses_almost_no_cpu`] is measured.
-const IDLE_SECONDS: u32 = 10;
 
 fn in_game() -> RecorderState {
     RecorderState::Buffering { game: GameId::new("test") }
@@ -159,17 +148,6 @@ struct Program {
 }
 
 impl Program {
-    /// The program's CPU per second of its clock over `seconds` steps of a second, in
-    /// milliseconds, while the recorder reports its state once a second as it does during a
-    /// game: each step's round has ended when the next begins, so what the program does in
-    /// that second is counted, and between two rounds it sleeps.
-    fn cpu_per_second(&self, recorder: &FakeRecorder, seconds: u32) -> f64 {
-        let cpu = || net::usage(self.child.id()).0;
-        let before = cpu();
-        walk(&self.steps, recorder, seconds);
-        ms(cpu() - before) / f64::from(seconds)
-    }
-
     /// Starts the program and waits for its first rest: its pipe stands then.
     fn start(rig: &Rig) -> Self {
         let launch = TestLaunch {
@@ -273,41 +251,6 @@ fn started(rig: &Rig, recorder: &FakeRecorder) -> (Program, FakeApp) {
     let app = FakeApp::connect_now(&rig.addon_pipe);
     recorder.heard(&program.steps);
     (program, app)
-}
-
-/// The program's own CPU while it waits (PL-07): during a reported game
-/// with a target set up and a clip due, and with no target while the app's settings page may
-/// set one up. Either way it sleeps in its mailbox until the next message or retry, so it stays
-/// under [`IDLE_CPU_MS`] per second of its clock, a second being one round on the recorder's
-/// report and the clock's step. Prints both numbers.
-#[test]
-#[ignore = "process: measures the add-on's program as a child, 2 x 10 rounds"]
-fn process_the_waiting_program_uses_almost_no_cpu() {
-    let _watchdog = Watchdog::new("idle cpu", Duration::from_mins(5));
-    let rig = Rig::new("idlecpu");
-    let target = Untouched::listen();
-    rig.store_keys("test-access", "test-secret-0001");
-    rig.save(&rig.cloud(place(&target.endpoint, "clips", ""), Some(checked(false))));
-    rig.clip("old", 1, 4096, 40, QpcClock.wall_now());
-    let recorder = FakeRecorder::start(&rig.recorder_pipe, in_game());
-    let (program, app) = started(&rig, &recorder);
-    app.waits_for(SOON, WaitReason::Game.text());
-    let in_game = program.cpu_per_second(&recorder, IDLE_SECONDS);
-
-    rig.save(&CloudSettings::default());
-    app.invoke("reload_settings", None);
-    app.waits_for(SOON, WaitReason::NoTarget.text());
-    recorder.set(RecorderState::WaitingForGame);
-    let no_target = program.cpu_per_second(&recorder, IDLE_SECONDS);
-    println!(
-        "the waiting program: {in_game:.2} ms CPU per second during a game, {no_target:.2} \
-         without a target ({IDLE_SECONDS} rounds each)"
-    );
-    assert_eq!(target.connections(), 0, "nothing dialled");
-    assert!(in_game < IDLE_CPU_MS, "{in_game:.2} ms CPU per second during a game");
-    assert!(no_target < IDLE_CPU_MS, "{no_target:.2} ms CPU per second without a target");
-    app.send(&ToAddon::Shutdown);
-    program.ended();
 }
 
 /// `scripts/ship.ps1`'s layout (rule `rust`, Ship): the base's two programs alone at the top

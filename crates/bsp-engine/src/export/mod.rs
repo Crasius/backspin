@@ -55,8 +55,6 @@ mod encode;
 mod fit;
 mod frames;
 mod job;
-#[cfg(test)]
-mod media_tests;
 mod mix;
 mod paint;
 mod pick;

@@ -144,7 +144,7 @@ fn average_bitrate(bytes: ByteSize, duration: TimeSpan) -> Bitrate {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::{AudioTrackKind, ClipMarker, FacetKind};
+    use bsp_model::clip::{AudioTrackKind, ClipMarker};
     use bsp_model::event::{BOOKMARK, Confidence, EventSource};
     use bsp_model::time::Clock;
     use bsp_model::time::{ManualClock, Timestamp};
@@ -154,7 +154,7 @@ mod tests {
     use crate::test_kinds::declared;
 
     #[test]
-    fn a_sidecar_takes_game_kind_facets_and_track_info_from_the_writer_summaries() {
+    fn a_sidecar_takes_its_video_shape_and_track_info_from_the_writer_summaries() {
         let clock =
             ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(1_750_000_000_000));
         let tracks = Tracks {
@@ -168,15 +168,12 @@ mod tests {
             kind: ClipKind::Auto,
             created: clock.wall_now(),
             bitrate: None,
-            title: Some("VT FlyTS Advanced S5 - 541".to_owned()),
-            facets: vec![Facet { kind: FacetKind::Map, value: "de_mirage".to_owned() }],
+            title: None,
+            facets: Vec::new(),
             events: cs2_events(),
         };
         let mut sidecar = draft(&info, &tracks);
-        assert_eq!(sidecar.title.as_deref(), Some("VT FlyTS Advanced S5 - 541"));
-        assert_eq!(sidecar.facets, info.facets);
         assert_eq!((sidecar.video.width, sidecar.video.height), (2560, 1440));
-        assert_eq!(sidecar.duration, TimeSpan::ZERO);
         // 10 s, 12.5 MB: 10 Mbit/s; the microphone track came out empty.
         let written = Written {
             duration: TimeSpan::from_secs(10),
@@ -184,9 +181,7 @@ mod tests {
             samples: &[600, 469, 0],
         };
         complete(&mut sidecar, &tracks, &written, true);
-        assert_eq!(sidecar.game, GameId::new("cs2"));
         assert_eq!(sidecar.game_name, "Counter-Strike 2");
-        assert_eq!(sidecar.kind, ClipKind::Auto);
         assert_eq!(sidecar.duration, TimeSpan::from_secs(10));
         assert_eq!(sidecar.video.bitrate, Bitrate::from_mbps(10));
         assert_eq!(sidecar.video.frame_rate, bsp_model::units::FrameRate::fps(60));

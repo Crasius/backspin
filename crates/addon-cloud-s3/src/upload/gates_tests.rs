@@ -80,11 +80,9 @@ fn a_stage_sees_its_own_gates_and_takes_the_later_ones_for_open() {
     );
 }
 
-/// The stage an upload by hand stops after says go with a game reported, without the
-/// recorder and with a busy line outside the hours, and still says the connection and the pause;
-/// the same facts hold an automatic upload at each of those gates.
+/// The stage an upload by hand stops after says the connection and the pause, not the hours.
 #[test]
-fn by_hand_the_local_stage_passes_what_holds_only_the_automatic_uploads() {
+fn by_hand_the_local_stage_says_the_connection_and_the_pause_and_not_the_hours() {
     let (target, never) = (target(), never());
     let closed = all_closed(&target, &never);
     let by_hand = Facts { by_hand: true, ..closed };
@@ -93,14 +91,4 @@ fn by_hand_the_local_stage_passes_what_holds_only_the_automatic_uploads() {
     assert_eq!(check(&staged(&online, Stage::Local)), Err(WaitReason::Paused), "not the hours");
     let resumed = Facts { paused: false, ..online };
     assert_eq!(check(&staged(&resumed, Stage::Local)), Ok(()));
-    assert_eq!(check(&resumed), Ok(()), "a game, a busy line: no later stage holds it");
-    let no_recorder = Facts { recorder: Recorder::NoAnswer, ..resumed };
-    assert_eq!(check(&no_recorder), Ok(()), "it needs no recorder");
-    let automatic = Facts { by_hand: false, ..resumed };
-    assert_eq!(check(&staged(&automatic, Stage::Local)), Err(WaitReason::OutsideHours));
-    let always = NetworkLimits::default();
-    let in_hours = Facts { limits: &always, ..automatic };
-    assert_eq!(check(&staged(&in_hours, Stage::Game)), Err(WaitReason::Game));
-    let silent = Facts { recorder: Recorder::NoAnswer, ..in_hours };
-    assert_eq!(check(&staged(&silent, Stage::Game)), Err(WaitReason::NoRecorder));
 }

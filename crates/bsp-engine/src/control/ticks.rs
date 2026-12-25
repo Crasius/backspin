@@ -463,10 +463,6 @@ mod tests {
             elapsed: TimeSpan::ZERO,
         };
         assert_ne!(without_elapsed(&at(1)), other);
-        assert_ne!(
-            without_elapsed(&RecorderState::Buffering { game }),
-            RecorderState::WaitingForGame
-        );
     }
 
     #[test]

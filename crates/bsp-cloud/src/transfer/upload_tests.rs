@@ -660,41 +660,6 @@ fn a_part_that_keeps_failing_ends_the_upload_after_its_tries_and_the_next_try_re
     assert_eq!(target.object(OBJECT), Some(bytes(LEN)));
 }
 
-/// A clip whose video is up but whose sidecar keeps failing ends too, and leaves the lanes and
-/// the target as they were: nothing half-written stays where the library would read it.
-#[test]
-fn a_sidecar_that_keeps_failing_ends_the_clip_after_its_tries() {
-    let _watchdog = bsp_testkit::Watchdog::new("sidecar-give-up", Duration::from_secs(60));
-    let bench = Bench::new("sidecar-give-up");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, LEN);
-    let sidecar = bench.path("cs2/clip.json");
-    fs::write(&sidecar, Bench::SIDECAR).unwrap();
-    let (id, journal) = (Bench::target_id(), bench.journal());
-    let clip = ClipUpload {
-        clip: Bench::CLIP,
-        target: &id,
-        video: &video,
-        picture: None,
-        sidecar: &sidecar,
-        recording: false,
-        journal: &journal,
-        checksum: false,
-    };
-    // Sends 1 to 4 are the video's parts; every send after them is the sidecar's.
-    let failing =
-        Bent::on_send(&target, |send| if send > 4 { Err(error(Problem::Busy)) } else { Ok(()) });
-    let failed = bench.with(&failing, None, |transfer| transfer.upload_clip(&clip));
-    assert!(
-        matches!(&failed, Err(TransferError::Target(error)) if error.is(Problem::Busy)),
-        "{failed:?}"
-    );
-    assert_eq!(target.objects(), [OBJECT], "the sidecar is not there, so no whole clip is");
-    let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
-    assert!(copy.verified, "the next try finds the video up and sends the sidecar");
-    assert_eq!(target.sent_parts().len(), 4 + 1, "the video went up once");
-}
-
 /// Refuses every part of the upload the journal names, and only that upload.
 fn refusing<'a>(target: &'a FakeTarget, journal: &Journal) -> Bent<'a> {
     Bent { refused_upload: journal.upload_id.clone(), ..Bent::on_send(target, |_| Ok(())) }

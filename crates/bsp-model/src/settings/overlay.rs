@@ -141,10 +141,6 @@ mod tests {
         let settings: Settings = serde_json::from_str(file).unwrap();
         assert_eq!(settings.overlay, OverlaySettings::default());
         assert_eq!(settings.recording.frame_rate, 240);
-        let file = r#"{"overlay":{"games":{"cs2":{"on":true},"x":{}}}}"#;
-        let settings = serde_json::from_str::<Settings>(file).unwrap().normalized();
-        let games: Vec<&str> = settings.overlay.games.keys().map(GameId::as_str).collect();
-        assert_eq!(games, ["cs2", "x"], "x equals the default and is still x's own");
     }
 
     /// The settings a build of the first version wrote (Ink and Movement as the

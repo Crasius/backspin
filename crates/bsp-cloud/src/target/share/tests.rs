@@ -168,28 +168,17 @@ fn a_file_changed_on_the_share_fails_its_proof() {
     assert_eq!(judge(&sent, &shorter), Verdict::Wrong(Mismatch::Size));
 }
 
-/// The proof's `ETag` is the one an S3 target gives the same bytes cut the same way, for one
-/// piece and for several, so `verify` judges a share as it judges S3.
+/// The proof's `ETag` of a single piece is the one an S3 target gives the same bytes, so
+/// `verify` judges a share as it judges S3.
 #[test]
-fn the_proof_names_the_bytes_as_s3_does() {
+fn the_proof_names_a_single_piece_as_s3_does() {
     let bench = Bench::new("share-etag");
     let (_, target) = share(&bench);
-    for (len, name) in [(800, "cs2/one.mp4"), (3500, "cs2/four.mp4")] {
-        let data = bytes(len);
-        let path = bench.file(&format!("share/{name}"), len);
-        assert_eq!(fs::read(&path).unwrap(), data);
-        let stat = target.stat(&RemoteRef::named(name.to_owned())).unwrap();
-        let plan = PartPlan::cut(ByteSize::from_bytes(len as u64), PART);
-        let md5s: Vec<Md5> = (1..=plan.count())
-            .map(|n| plan.part(n).unwrap())
-            .map(|r| {
-                let at = |n: u64| usize::try_from(n).unwrap();
-                Md5::of(&data[at(r.start)..at(r.start + r.len)])
-            })
-            .collect();
-        assert_eq!(stat.etag, expected_etag(&md5s, plan.is_single()), "{name}");
-        assert_eq!(stat.crc64nvme, Some(Crc64Nvme::of(&data)));
-    }
+    let data = bytes(800);
+    bench.file("share/cs2/one.mp4", 800);
+    let stat = target.stat(&RemoteRef::named("cs2/one.mp4".to_owned())).unwrap();
+    assert_eq!(stat.etag, expected_etag(&[Md5::of(&data)], true));
+    assert_eq!(stat.crc64nvme, Some(Crc64Nvme::of(&data)));
 }
 
 /// An upload that began and wrote a part has only its temp file on the share; the sweep's

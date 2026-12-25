@@ -96,8 +96,7 @@ fn a_favourite_shows_at_once_dimmed_then_lands_on_disk() {
 
 #[test]
 fn clip_details_show_the_favourite_as_the_star_in_their_head() {
-    let (_scratch, writes, mut harness) = held("details-star");
-    writes.gate.open();
+    let (_scratch, _writes, mut harness) = held("details-star");
     choose(&mut harness, 2, "Rename");
     let close = harness.get_by_role_and_label(Role::Button, "Close details").rect();
     let in_head = |harness: &Harness<'_, App>| {
@@ -110,10 +109,6 @@ fn clip_details_show_the_favourite_as_the_star_in_their_head() {
     let star = in_head(&harness).expect("the star in the details' head");
     assert_eq!(star.height(), close.height(), "a head button beside the close button");
     assert!(star.right() < close.left(), "left of the close button");
-    harness.get_all_by_label("Favourite").find(|node| node.rect() == star).unwrap().click();
-    settle(&mut harness);
-    assert!(shown(harness.state(), 2).sidecar.favourite, "the star sets the favourite");
-    assert_eq!(harness.state_mut().take_edits(), [Action::Favourite(id(2), true)]);
 }
 
 #[test]

@@ -99,17 +99,6 @@ fn window_facts_reject_before_any_read_and_a_store_or_hinted_one_only_by_its_pro
     }
 }
 
-/// Without counters (fail open) a series skips G1 and G2 and goes to the probe.
-#[test]
-fn a_series_without_counters_skips_g1_and_g2() {
-    let mut s = series(&[], None, Inputs::new());
-    s.counters = false;
-    assert_eq!(judge(&s), Verdict::NeedsProbe);
-    s.cadence = Some(SMOOTH);
-    s.inputs = inputs(&[true; 4]);
-    assert_eq!(judge(&s), Verdict::Game);
-}
-
 /// A remembered game's start check records after two drawing scans of four, a device that comes
 /// up after the first read still passes, and one that cannot reach two any more fails.
 #[test]

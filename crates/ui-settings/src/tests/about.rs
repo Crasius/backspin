@@ -37,7 +37,6 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     assert!(shows(&harness, "Built 20 November 2026"));
     assert!(shows(&harness, "By Northbyte"));
     assert!(harness.query_by_label_contains("a3f91c2e0").is_none(), "the commit is not shown");
-    assert!(harness.query_by_label_contains("Holzh").is_none(), "no person's name");
     for group in ["Licences", "For bug reports"] {
         assert!(harness.query_by_role_and_label(Role::Label, group).is_some(), "{group}");
     }

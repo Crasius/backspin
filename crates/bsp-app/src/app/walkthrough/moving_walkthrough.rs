@@ -707,7 +707,6 @@ fn the_moving_shots() {
     press(&mut stage, STOP);
     until_says(&mut stage, "Fetched for the move");
     shoot(&mut stage, "move-left");
-    stage.harness.query_all_by_role_and_label(Role::Button, "Try again: move clips").last();
 }
 
 #[test]

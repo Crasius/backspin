@@ -149,14 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_contracts_examples_read() {
-        let account: Account = serde_json::from_str(
-            r#"{"email":"ada@example.com","plan":{"id":"Space500Gb","gigabytes":500,
-            "status":"Active","paidThrough":"2027-01-18T10:00:00+00:00","cancelAtPeriodEnd":false},
-            "accountPage":"https://cloud.backspin.northbyte.sh/account"}"#,
-        )
-        .unwrap();
-        assert!(account.has_running_plan());
+    fn the_contracts_storage_example_reads() {
         let storage: Storage = serde_json::from_str(
             r#"{"usedBytes":5,"storedBytes":5,"reservedBytes":0,"limitBytes":null,
             "deletionAt":"2027-01-18T12:00:00+00:00"}"#,

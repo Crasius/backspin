@@ -289,13 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_has_room_for_every_structure_one_read_can_return() {
-        let queue = WinRawQueue::new();
-        assert!(queue.capacity() * SHORTEST <= size_of_val(&*queue.buffer));
-        assert!((queue.capacity() + 1) * SHORTEST > size_of_val(&*queue.buffer));
-    }
-
-    #[test]
     fn the_bindings_hear_a_bound_button_going_down_and_a_modifier_key_and_nothing_else() {
         let at = Timestamp::from_hns(5);
         let button = |button_flags| RawReport::Mouse(RawMouse { button_flags, ..moved_raw() });

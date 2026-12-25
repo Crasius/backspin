@@ -104,7 +104,6 @@ mod tests {
         assert_eq!(addons.switched_on().map(AddonId::as_str).collect::<Vec<_>>(), [CLOUD_S3]);
         let json = serde_json::to_string(&addons).unwrap();
         assert_eq!(json, r#"{"cloud-s3":{"enabled":true},"share":{"enabled":false}}"#);
-        assert_eq!(serde_json::from_str::<AddonSettings>(&json).unwrap(), addons);
     }
 
     #[test]

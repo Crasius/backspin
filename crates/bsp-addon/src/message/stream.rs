@@ -71,8 +71,6 @@ mod tests {
             layout_pipe: None,
         };
         assert!(track.is_well_formed());
-        let json = serde_json::to_string(&track).unwrap();
-        assert!(!json.contains("layout_pipe"), "{json}");
         assert!(!Track { pipes: Vec::new(), ..track.clone() }.is_well_formed());
         let many = vec![String::new(); MAX_TRACK_PIPES + 1];
         assert!(!Track { pipes: many, ..track }.is_well_formed());

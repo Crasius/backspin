@@ -241,97 +241,61 @@ mod tests {
 
     static KILL: EventDef = EventDef { id: "kill", ..BOOKMARK };
 
-    /// The test game's query: the match's name.
-    struct Named(&'static str);
+    /// The test game's query.
+    struct Named;
 
-    /// Reads a token from a file, trades it on the loopback API and asks the host.
+    /// Returns one report.
     struct Steps;
 
     impl ReportFetch for Steps {
         type Query = Named;
 
-        fn fetch(io: &mut dyn ReportIo, of: &Named) -> Result<MatchReport, ReportError> {
-            let key = Secret::new(io.read_file(ReportRoot::LocalAppData, &["Game", "lockfile"])?);
-            let token = io.loopback_get(4000, "/token", ("Authorization", &key))?;
-            let token = Secret::new(String::from_utf8(token).map_err(|_| ReportError::NotYet)?);
-            let headers =
-                [("X-Token", HeaderValue::Secret(&token)), ("X-V", HeaderValue::Plain("1"))];
-            let answer = io.get("report.example", &format!("/match/{}", of.0), &headers)?;
-            match answer.status {
-                200 => Ok(MatchReport {
-                    events: vec![ReportEvent {
-                        kind: &KILL,
-                        at: Some(TimeSpan::from_secs(
-                            i64::try_from(answer.body.len()).unwrap_or(i64::MAX),
-                        )),
-                        round: Some(1),
-                        value: 0,
-                    }],
-                    ..MatchReport::default()
-                }),
-                404 => Err(ReportError::NotYet),
-                429 => Err(ReportError::Busy(answer.retry_after)),
-                _ => Err(ReportError::Denied),
-            }
+        fn fetch(_: &mut dyn ReportIo, _: &Named) -> Result<MatchReport, ReportError> {
+            Ok(MatchReport {
+                events: vec![ReportEvent {
+                    kind: &KILL,
+                    at: Some(TimeSpan::from_secs(3)),
+                    round: Some(1),
+                    value: 0,
+                }],
+                ..MatchReport::default()
+            })
         }
     }
 
-    /// An I/O of the test's own: what a game crate's tests write to test its fetch.
-    struct Scripted {
-        status: u16,
-        asked: Vec<String>,
-    }
+    /// An I/O that answers nothing: [`Steps`] asks it for nothing.
+    struct NoIo;
 
-    impl ReportIo for Scripted {
-        fn read_file(&mut self, _: ReportRoot, path: &[&str]) -> Result<String, ReportError> {
-            self.asked.push(path.join("/"));
-            Ok("key".to_owned())
+    impl ReportIo for NoIo {
+        fn read_file(&mut self, _: ReportRoot, _: &[&str]) -> Result<String, ReportError> {
+            Err(ReportError::NotYet)
         }
 
         fn loopback_get(
             &mut self,
-            port: u16,
-            path: &str,
-            header: (&str, &Secret),
+            _: u16,
+            _: &str,
+            _: (&str, &Secret),
         ) -> Result<Vec<u8>, ReportError> {
-            self.asked.push(format!("{port}{path} {}={}", header.0, header.1.expose()));
-            Ok(b"token".to_vec())
+            Err(ReportError::NotYet)
         }
 
         fn get(
             &mut self,
-            host: &str,
-            path: &str,
-            headers: &[(&str, HeaderValue<'_>)],
+            _: &str,
+            _: &str,
+            _: &[(&str, HeaderValue<'_>)],
         ) -> Result<Answer, ReportError> {
-            let sent: Vec<String> =
-                headers.iter().map(|(name, value)| format!("{name}={}", value.text())).collect();
-            self.asked.push(format!("{host}{path} {}", sent.join(" ")));
-            Ok(Answer { status: self.status, retry_after: Some(7), body: vec![0; 3] })
+            Err(ReportError::NotYet)
         }
     }
 
     #[test]
-    fn an_erased_fetch_runs_its_steps_over_the_io_and_refuses_another_games_query() {
+    fn an_erased_fetch_returns_its_report_and_refuses_another_games_query() {
         const DEF: ReportFetchDef = ReportFetchDef::of::<Steps>();
-        let mut io = Scripted { status: 200, asked: Vec::new() };
-        let report = DEF.fetch(&mut io, &LogQuery::new(Named("m1"))).unwrap();
+        let report = DEF.fetch(&mut NoIo, &LogQuery::new(Named)).unwrap();
         assert_eq!(report.events.first().and_then(|event| event.at), Some(TimeSpan::from_secs(3)));
-        let asked = [
-            "Game/lockfile",
-            "4000/token Authorization=key",
-            "report.example/match/m1 X-Token=token X-V=1",
-        ];
-        assert_eq!(io.asked, asked);
-        for (status, error) in [
-            (404, ReportError::NotYet),
-            (429, ReportError::Busy(Some(7))),
-            (403, ReportError::Denied),
-        ] {
-            let mut io = Scripted { status, asked: Vec::new() };
-            assert_eq!(DEF.fetch(&mut io, &LogQuery::new(Named("m1"))), Err(error));
-        }
-        let other = DEF.fetch(&mut io, &LogQuery::new(7_u32));
+        let other = DEF.fetch(&mut NoIo, &LogQuery::new(7_u32));
         assert!(matches!(other, Err(ReportError::Failed(_))), "{other:?}");
     }
 

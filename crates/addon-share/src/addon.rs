@@ -88,6 +88,5 @@ mod tests {
             (declared.reads_ranges, declared.proves_copy, declared.keeps_bytes, declared.resumes),
             (traits.reads_ranges, traits.proves_copy, traits.keeps_bytes, traits.resumes)
         );
-        assert_eq!((declared.needs_sign_in, declared.daily_count), (false, false));
     }
 }

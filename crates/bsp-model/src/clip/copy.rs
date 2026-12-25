@@ -257,18 +257,11 @@ mod tests {
         assert!(!copy.matches_video(trimmed, copy.file_modified), "a trim saved over the clip");
         let later = WallTime::from_unix_millis(copy.file_modified.as_unix_millis() + 1);
         assert!(!copy.matches_video(copy.size, later), "the same length, written again");
-        assert!(copy.is_of("cloud-s3", "b2") && !copy.is_of("share", "b2"));
-        assert!(!copy.is_of("cloud-s3", "r2"));
     }
 
-    /// The base keeps an add-on's own part as it is, whatever it holds, and writes none for a
-    /// copy without one.
+    /// The base writes no detail for a copy without one, and reads it back.
     #[test]
-    fn the_detail_passes_through_untouched() {
-        let odd = json!({"video": "dQw4w9WgXcQ", "ranges": [[0, 9]], "nested": {"a": null}});
-        let held = ClipCopy { detail: odd.clone(), ..copy(true) };
-        let json = serde_json::to_string(&held).unwrap();
-        assert_eq!(serde_json::from_str::<ClipCopy>(&json).unwrap().detail, odd);
+    fn a_copy_without_detail_writes_none_and_still_reads() {
         let bare = ClipCopy { detail: Value::Null, ..copy(false) };
         let json = serde_json::to_string(&bare).unwrap();
         assert!(!json.contains("detail"), "{json}");

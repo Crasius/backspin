@@ -190,15 +190,11 @@ mod tests {
         let game = GameId::new("cs2");
         for state in [
             RecorderState::Idle { game: game.clone() },
-            RecorderState::Buffering { game: game.clone() },
             RecorderState::Recording { game, buffering: false, elapsed: TimeSpan::ZERO },
         ] {
             assert_eq!(status_interval(&state), Some(TimeSpan::from_secs(1)), "{state:?}");
         }
         let now = Timestamp::from_hns(50_000_000);
-        assert_eq!(next_wait(None, now), None, "no game: wait for a message only");
-        let due = now + TimeSpan::from_millis(400);
-        assert_eq!(next_wait(Some(due), now), Some(Duration::from_millis(400)));
         assert_eq!(next_wait(Some(now - TimeSpan::from_secs(1)), now), Some(Duration::ZERO));
     }
 

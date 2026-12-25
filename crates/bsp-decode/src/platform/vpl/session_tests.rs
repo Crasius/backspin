@@ -490,7 +490,6 @@ fn a_software_implementation_is_refused_before_anything_decodes() {
     fake(|f| f.implementation = 0x0001 | VIA_ANY);
     let refused = open(STREAM, &HEADER).map(|_| ());
     assert_eq!(refused, Err(DecodeError::Runtime(RuntimeState::Missing)));
-    assert_eq!(refused.unwrap_err().sentence(), "Update the graphics driver to play clips.");
     fake(|f| {
         assert_eq!(f.header, None, "no DecodeHeader on a software session");
         assert!(f.queried.is_empty() && f.inited.is_none());

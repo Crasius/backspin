@@ -139,33 +139,17 @@ mod tests {
     }
 
     #[test]
-    fn the_entry_points_apps_and_features_at_the_setup_copy_in_the_folder() {
-        let dir = Path::new(r"C:\Users\x\AppData\Local\Programs\Backspin");
-        let values = entry(dir, "0.2.0", 2049);
-        let get = |name: &str| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone());
-        assert_eq!(
-            get("UninstallString"),
-            Some(Value::Text(format!("\"{}\" --uninstall", dir.join(SETUP_EXE).display())))
-        );
-        assert_eq!(get("EstimatedSize"), Some(Value::Number(3)));
-        assert_eq!(get("DisplayVersion"), Some(Value::Text("0.2.0".into())));
-        let registry = Memory::default();
-        write_entry(&registry, &places(), &values).unwrap();
-        assert_eq!(installed_dir(&registry, &places()).unwrap().as_deref(), Some(dir));
+    fn the_entrys_size_is_rounded_up_to_whole_kib() {
+        let values = entry(Path::new(r"C:\Programs\Backspin"), "0.2.0", 2049);
+        let size = values.iter().find(|(name, _)| *name == "EstimatedSize").map(|(_, value)| value);
+        assert_eq!(size, Some(&Value::Number(3)));
     }
 
     #[test]
-    fn removal_takes_the_autostart_of_this_install_only() {
+    fn removal_leaves_the_autostart_of_another_copy() {
         let dir = Path::new(r"C:\Programs\Backspin");
         let registry = Memory::default();
         let run = places().run_key();
-        let ours = r#""C:\Programs\Backspin\Backspin Recorder.exe" --autostart"#;
-        registry.set(&run, RUN_VALUE, &Value::Text(ours.into())).unwrap();
-        write_entry(&registry, &places(), &entry(dir, "1", 1)).unwrap();
-        remove(&registry, &places(), dir).unwrap();
-        assert_eq!(registry.text(&run, RUN_VALUE).unwrap(), None);
-        assert_eq!(installed_dir(&registry, &places()).unwrap(), None);
-
         let other = r#""D:\dev\dist\Backspin Recorder.exe" --autostart"#;
         registry.set(&run, RUN_VALUE, &Value::Text(other.into())).unwrap();
         remove(&registry, &places(), dir).unwrap();

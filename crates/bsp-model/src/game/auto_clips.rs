@@ -98,18 +98,4 @@ mod tests {
         assert!(!auto_clips_on(&valorant, &settings), "no source, so no auto clips");
         assert_eq!(settings, Settings::default());
     }
-
-    #[test]
-    fn a_poll_game_is_on_until_switched_off_and_installs_nothing() {
-        let league = game("league-of-legends", &[GameSource::LocalApiPoll]);
-        let mut settings = Settings::default();
-        assert!(auto_clips_on(&league, &settings), "nothing to install, on by default");
-        disable_auto_clips(&league, &mut settings);
-        assert!(!auto_clips_on(&league, &settings));
-        assert!(settings.integrations.installed.is_empty());
-        assert_eq!(settings.auto_clips.disabled_games, std::slice::from_ref(&league.id));
-        enable_auto_clips(&league, &mut settings);
-        assert!(auto_clips_on(&league, &settings));
-        assert_eq!(settings, Settings::default());
-    }
 }

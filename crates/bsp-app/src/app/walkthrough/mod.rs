@@ -21,14 +21,14 @@
 //!
 //! Every frame runs the accessibility check (UT-03, `ui_theme::test_support::install`), and every
 //! walkthrough ends with the clip audit of what it shows (UT-02, [`Stage::audit`]). The link and
-//! the workers run in real time on their own threads, so waits run frames until a condition
+//! the workers run on their own threads, so waits run frames until a condition
 //! holds ([`Stage::until`]), and a frame runs only when something asked for one, as in the app's
 //! own event loop: a repaint request (a worker's result, the link's news, an add-on's push, the
 //! frame's own wish), a worker counting out, or the fake recorder taking a command
 //! (`ui_theme::test_support::wait`). A frame asked for later (a toast's time, a timer of the
 //! app's on the input time) runs at once when nothing else runs or waits ([`unsettled`]): the
-//! harness's clock moves a step a frame. If [`WATCHDOG`] catches a hang, the wait names what
-//! still ran ([`unsettled`]). [`Stage::settle`] is the wait between two
+//! harness's clock moves a step a frame. A wait has no bound: nextest ends a test that hangs.
+//! [`Stage::settle`] is the wait between two
 //! steps of a walkthrough: it takes the input queued before it and returns once nothing runs or
 //! waits and no frame asks for another, so what the walkthrough reads next no longer changes.
 
@@ -85,7 +85,6 @@ use ui_base::platform::hit_test::{self, CaptionButton, Hit, WindowFrame};
 use ui_editor::DiskFiles;
 use ui_library::DiskWrites;
 use ui_player::Sound;
-pub use ui_theme::test_support::wait::Watchdog;
 use ui_theme::test_support::wait::{Wake, Wakes};
 use ui_theme::test_support::{clip_audit, clip_check, shots};
 
@@ -96,9 +95,6 @@ use super::link::LinkState;
 use super::nav::Page;
 use super::ui_state::UiState;
 use super::{App, Parts};
-
-/// Allow for workers sharing a few cores with other tests during a game.
-pub const WATCHDOG: Duration = Duration::from_secs(60);
 
 pub const WINDOW: Vec2 = vec2(1280.0, 800.0);
 
@@ -287,39 +283,29 @@ impl Stage {
         world
     }
 
-    /// Runs frames in real time until `done` holds: the link and the workers do not follow the
-    /// harness clock.
-    pub fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let mut watchdog = Watchdog::new(WATCHDOG);
-        self.run_until(what, &mut watchdog, |stage| done(stage.harness.state()));
-    }
-
-    /// [`Self::until`] with the hang guard `budget`: a wait on a real program and a server.
-    pub fn until_within(&mut self, what: &str, budget: Duration, done: impl Fn(&App) -> bool) {
-        let mut watchdog = Watchdog::new(budget);
-        self.run_until(what, &mut watchdog, |stage| done(stage.harness.state()));
+    /// Runs frames, each on a wake, until `done` holds: the link and the workers do not follow
+    /// the harness clock. `what` names the wait for the reader, here and in the waits below.
+    pub fn until(&mut self, _what: &str, done: impl Fn(&App) -> bool) {
+        self.run_until(|stage| done(stage.harness.state()));
     }
 
     /// Runs frames until `done` holds for what the harness drew (a label, a node).
-    pub fn until_drawn(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
-        let mut watchdog = Watchdog::new(WATCHDOG);
-        self.run_until(what, &mut watchdog, done);
+    pub fn until_drawn(&mut self, _what: &str, done: impl Fn(&Self) -> bool) {
+        self.run_until(done);
     }
 
-    /// Runs frames in real time until `done` holds for what a stand-in outside the app holds
+    /// Runs frames until `done` holds for what a stand-in outside the app holds
     /// (it wakes the app when it changes, as a view's list does).
-    pub fn until_outside(&mut self, what: &str, done: impl Fn() -> bool) {
-        let mut watchdog = Watchdog::new(WATCHDOG);
-        self.run_until(what, &mut watchdog, |_| done());
+    pub fn until_outside(&mut self, _what: &str, done: impl Fn() -> bool) {
+        self.run_until(|_| done());
     }
 
-    /// Runs frames in real time until the fake recorder shows `done`.
-    pub fn until_recorder(&mut self, what: &str, done: impl Fn(&FakeRecorder) -> bool) {
-        let mut watchdog = Watchdog::new(WATCHDOG);
-        self.run_until(what, &mut watchdog, |stage| done(&stage.world.recorder));
+    /// Runs frames until the fake recorder shows `done`.
+    pub fn until_recorder(&mut self, _what: &str, done: impl Fn(&FakeRecorder) -> bool) {
+        self.run_until(|stage| done(&stage.world.recorder));
     }
 
-    fn run_until(&mut self, what: &str, watchdog: &mut Watchdog, done: impl Fn(&Self) -> bool) {
+    fn run_until(&mut self, done: impl Fn(&Self) -> bool) {
         if !done(self) {
             loop {
                 self.wakes.drain();
@@ -328,7 +314,7 @@ impl Stage {
                 if done(self) {
                     break;
                 }
-                self.wait(what, watchdog);
+                self.wait();
             }
         }
         self.harness.step();
@@ -359,19 +345,12 @@ impl Stage {
         ui_theme::test_support::wait::tap(&self.harness.ctx, Arc::clone(&self.repaint), later);
     }
 
-    /// Blocks until something asks for the next frame (module doc); a wait that runs into
-    /// `watchdog` fails and names what still ran.
-    pub fn wait(&self, what: &str, watchdog: &mut Watchdog) {
-        if self.later.load(Ordering::SeqCst) && unsettled(self.harness.state()).is_empty() {
-            assert!(!watchdog.expired(), "timed out waiting for: {what}; the frames ran on");
-            return;
+    /// Blocks until something asks for the next frame (module doc).
+    pub fn wait(&self) {
+        let is_due = self.later.load(Ordering::SeqCst) && !unsettled(self.harness.state());
+        if !is_due {
+            self.wakes.next();
         }
-        assert!(
-            self.wakes.wait(watchdog),
-            "timed out waiting for: {what}; link {:?}; still running: {:?}",
-            self.harness.state().link.state(),
-            unsettled(self.harness.state())
-        );
     }
 
     /// Runs until nothing runs or waits any more ([`unsettled`]) and the frames ask for no
@@ -379,19 +358,17 @@ impl Stage {
     /// work that input starts is waited for; and the frames that end the wait (a scroll coming
     /// to rest, a page opening) may start work again, so it looks once more after them.
     pub fn settle(&mut self) {
-        let mut watchdog = Watchdog::new(WATCHDOG);
         loop {
             self.wakes.drain();
             self.later.store(false, Ordering::SeqCst);
             self.harness.step();
             let viewport = &self.harness.output().viewport_output[&egui::ViewportId::ROOT];
-            let idle = unsettled(self.harness.state()).is_empty();
-            if viewport.repaint_delay.is_zero() || self.wakes.take_pending() {
-                assert!(!watchdog.expired(), "the app kept requesting frames");
-            } else if idle {
+            let asks = viewport.repaint_delay.is_zero() || self.wakes.take_pending();
+            if !asks && !unsettled(self.harness.state()) {
                 return;
-            } else {
-                self.wait("the app to settle", &mut watchdog);
+            }
+            if !asks {
+                self.wait();
             }
         }
     }
@@ -555,11 +532,11 @@ impl Stage {
     }
 }
 
-/// What still runs or waits in `app`, by name: the link that has not settled, the workers, the
-/// library reading its folder, the editor's jobs, retention, the settings' write and loads, and
-/// the recorder's answer to a quick setting, an add-on view's answer to a frame-in. A wait that
-/// times out names them.
-fn unsettled(app: &App) -> Vec<&'static str> {
+/// Whether anything still runs or waits in `app` that another thread ends with a wake: the link
+/// that has not settled, the workers, the library reading its folder, the editor's jobs, retention,
+/// the settings' write and loads, the recorder's answer to a quick setting, an add-on view's answer
+/// to a frame-in, and the hover preview's copy, bytes or picture.
+fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
         || (*link == LinkState::Connected && app.link.status().is_none());
@@ -568,21 +545,17 @@ fn unsettled(app: &App) -> Vec<&'static str> {
     // The settings take their loads' results only while a page of them shows.
     let settings_load =
         matches!(app.history.current(), Page::Settings(_)) && app.settings.is_loading();
-    [
-        (link_runs, "the link"),
-        (app.background.running() != 0, "background workers"),
-        (library_runs, "the library's work"),
-        (app.stage.editor().is_busy(), "the editor's jobs"),
-        (app.library.is_loading(), "the library's load"),
-        (app.retention.is_waiting(), "retention"),
-        (app.settings.is_saving(), "the settings' write"),
-        (settings_load, "the settings' loads"),
-        (app.quick.pending.is_some(), "the recorder's answer to a quick setting"),
-        (!app.addons.views_answered(), "an add-on view's answer"),
-    ]
-    .into_iter()
-    .filter_map(|(runs, name)| runs.then_some(name))
-    .collect()
+    link_runs
+        || app.background.running() != 0
+        || library_runs
+        || app.stage.editor().is_busy()
+        || app.library.is_loading()
+        || app.retention.is_waiting()
+        || app.settings.is_saving()
+        || settings_load
+        || app.quick.pending.is_some()
+        || !app.addons.views_answered()
+        || app.preview.is_waiting()
 }
 
 /// What the window would answer at `at` from the title bar the last frame published: the

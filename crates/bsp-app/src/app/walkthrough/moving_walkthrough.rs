@@ -295,6 +295,9 @@ fn start(world: World, yard: &Arc<Yard>, on: &[&'static str]) -> (Stage, Arc<Dia
     let mut parts = world.parts();
     parts.addons = AddonParts { found: found.collect(), dial: Arc::clone(&dials) as _ };
     let mut stage = world.start_with(parts);
+    for (_, dial) in &dials.0 {
+        dial.set_wake(stage.wakes.wake());
+    }
     for id in on {
         until_ready(&mut stage, id);
     }

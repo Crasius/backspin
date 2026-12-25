@@ -53,8 +53,8 @@ use ui_widgets::layout::settle;
 
 use self::addons::Addons;
 pub use self::addons::link::Addon;
-pub use self::link::Recorder;
 use self::link::{Event, Link};
+pub use self::link::{Pause, Recorder};
 use self::nav::{History, Move, Page, Section};
 use self::notice::Alert;
 pub use self::parts::Parts;

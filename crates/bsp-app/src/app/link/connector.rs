@@ -25,6 +25,15 @@
 //! starts anyway, and a recorder that still answers after that goes to the UI, which shows its
 //! version again.
 //!
+//! # Pauses
+//! Between two tries of a look the connector waits on its control channel, for what comes first:
+//! - **the leaving recorder's end**: its connection's reader thread sends [`Control::Left`], and
+//!   the restart tries again at once;
+//! - **the user's start** ([`Control::Start`]) or the app's close ([`Control::Close`]);
+//! - **the pause's end** ([`Pause`]). Windows announces no pipe name that opens or goes, so a
+//!   recorder that starts, and the last instances of one that leaves, are found by trying again
+//!   on a timer. A walkthrough's stand-in passes the pauses itself: it knows when its pipe changed.
+//!
 //! Every count and pause here is our own number.
 
 use std::io;
@@ -37,13 +46,13 @@ use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
 use bsp_model::stats::{HealthIssue, RecorderState};
 
-use super::{LinkState, Recorder};
+use super::{LinkState, Pause, Recorder};
 
 /// The longest pause between two tries.
 const MAX_PAUSE: Duration = Duration::from_secs(2);
 const FIRST_PAUSE: Duration = Duration::from_millis(100);
 /// Tries after a start before the recorder is started again (about 0.7 s with the pauses above).
-const RESTART_LOOKS: u32 = 3;
+pub(super) const RESTART_LOOKS: u32 = 3;
 /// Starts in one look at most.
 const STARTS: u32 = 3;
 /// Tries after the last start before the link says the recorder did not come up (about 30 s).
@@ -59,6 +68,13 @@ pub(super) enum Control {
     Start,
     /// The recorder asked to stop closed the connection: start it again once it has gone.
     Restart,
+    /// The connection to a recorder on its way out ended (module doc, Pauses).
+    Left,
+    /// The app closes: the connector ends.
+    Close,
+    /// A pause passed ([`Pause::Stepped`]).
+    #[cfg(test)]
+    Passed,
 }
 
 /// What the connector tells the UI.
@@ -66,10 +82,6 @@ pub(super) enum Report {
     Client(IpcClient),
     Event(ClientEvent),
     State(LinkState),
-    /// The fake recorder finishes a start synchronously. Its next retry tick comes
-    /// from the walkthrough taking this report, even when the start stepped aside.
-    #[cfg(test)]
-    RetryAfterStart,
 }
 
 /// What a look does when a try finds no pipe.
@@ -140,6 +152,8 @@ pub(super) struct Connector {
     pub(super) report: Sender<Report>,
     pub(super) latest: Arc<Mutex<Option<Notice>>>,
     pub(super) ctx: egui::Context,
+    /// Into its own controls, for the reader thread of a leaving recorder's connection.
+    pub(super) control: Sender<Control>,
 }
 
 impl Connector {
@@ -150,12 +164,28 @@ impl Connector {
         loop {
             let Some(client) = self.look(controls, plan) else { return };
             self.send(Report::Client(client));
-            plan = match controls.recv() {
-                Ok(Control::Look) => Plan::Find,
-                Ok(Control::Start) => Plan::Start,
-                Ok(Control::Restart) => Plan::Restart,
-                Err(_app_closed) => return,
+            plan = loop {
+                match controls.recv() {
+                    Ok(Control::Look) => break Plan::Find,
+                    Ok(Control::Start) => break Plan::Start,
+                    Ok(Control::Restart) => break Plan::Restart,
+                    Ok(Control::Close) | Err(_) => return,
+                    // Of a look that is over.
+                    Ok(_) => {}
+                }
             };
+        }
+    }
+
+    /// The next control within the pause after `tries` tries; `Timeout` once it passed.
+    fn pause(&self, controls: &Receiver<Control>, tries: u32) -> Result<Control, RecvTimeoutError> {
+        match &self.recorder.pause {
+            Pause::Timed => controls.recv_timeout(pause(tries)),
+            #[cfg(test)]
+            Pause::Stepped(_) => match controls.recv()? {
+                Control::Passed => Err(RecvTimeoutError::Timeout),
+                control => Ok(control),
+            },
         }
     }
 
@@ -169,7 +199,7 @@ impl Connector {
             let waits = waits_for_gone(plan, tries);
             // A recorder on its way out gets a connection the UI never hears of.
             let on_event: Box<dyn FnMut(ClientEvent) + Send> =
-                if waits { Box::new(|_leaving| {}) } else { Box::new(self.on_event()) };
+                if waits { Box::new(self.on_leaving()) } else { Box::new(self.on_event()) };
             match self.try_pipe(on_event, &mut leaving, &mut failure) {
                 Try::Answered(client) if waits => {
                     // A closing instance never reads it; its connection closes all the same.
@@ -191,20 +221,17 @@ impl Connector {
                     (then, Step::Again) => plan = then,
                 },
             }
-            let wait = || controls.recv_timeout(pause(tries));
-            #[cfg(test)]
-            let wait = || {
-                if matches!(plan, Plan::Started(_)) {
-                    self.send(Report::RetryAfterStart);
-                    controls.recv().map_err(Into::into)
-                } else {
-                    wait()
+            loop {
+                match self.pause(controls, tries) {
+                    // The end of a connection an earlier try already let go.
+                    Ok(Control::Left) if leaving.is_none() => {}
+                    Ok(Control::Close) | Err(RecvTimeoutError::Disconnected) => return None,
+                    Ok(Control::Start) if matches!(plan, Plan::Find | Plan::Wait) => {
+                        plan = Plan::Start;
+                        break;
+                    }
+                    Ok(_) | Err(RecvTimeoutError::Timeout) => break,
                 }
-            };
-            match wait() {
-                Ok(Control::Start) if matches!(plan, Plan::Find | Plan::Wait) => plan = Plan::Start,
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return None,
             }
             tries = tries.saturating_add(1);
         }
@@ -261,6 +288,18 @@ impl Connector {
     fn send(&self, report: Report) {
         if self.report.send(report).is_ok() {
             self.ctx.request_repaint();
+        }
+    }
+
+    /// The reader thread's callback for the connection to a recorder on its way out: its end
+    /// wakes the look (module doc, Pauses).
+    fn on_leaving(&self) -> impl FnMut(ClientEvent) + Send + 'static {
+        let control = self.control.clone();
+        move |event| {
+            if matches!(event, ClientEvent::Disconnected(_)) {
+                // Fails only once the connector has ended.
+                let _connector_gone = control.send(Control::Left);
+            }
         }
     }
 

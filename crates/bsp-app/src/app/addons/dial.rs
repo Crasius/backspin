@@ -2,9 +2,15 @@
 //! and the add-on's program started when no add-on serves the pipe: the app starts an enabled
 //! add-on it cannot reach, as it starts the recorder.
 //!
-//! The dial runs on the link thread only. It tries the pipe, starts the program once when the
-//! pipe is not there, and tries again every [`RETRY`] for at most [`START_WAIT`] (our own bounds:
-//! a program that has not opened its pipe by then counts as failed to start).
+//! The dial runs on the link thread only, so every wait here blocks nobody else. It tries the
+//! pipe:
+//! - **Nobody serves it:** the dial starts the program once and waits until the program that runs
+//!   says its pipe is served ([`Ready`], set by the add-on's `bsp_addon_kit::program::serve`), at
+//!   most [`START_WAIT`]; then it tries once more. The event exists before the first try, so a
+//!   program that opens its pipe between the try and the wait is heard. One that never says so
+//!   and has no pipe after the wait counts as failed to start.
+//! - **It is served and busy:** each try waits for a free instance itself ([`bsp_ipc::BUSY_WAIT`]),
+//!   so the dial tries again at once, at most [`BUSY_TRIES`] times.
 
 use std::io;
 use std::time::Duration;
@@ -13,9 +19,12 @@ use bsp_addon::message::ToAddon;
 use bsp_ipc::{AddonClient, DisconnectReason, IpcError, PipeEvent, addon_pipe_name};
 
 use super::link::{Addon, Deliver, Dial, Incoming, Wire};
+use super::platform::Ready;
 
-const RETRY: Duration = Duration::from_millis(50);
+/// How long a started program has until its pipe is served (our own).
 const START_WAIT: Duration = Duration::from_secs(10);
+/// Tries at a busy pipe, half a second each (our own).
+const BUSY_TRIES: u32 = 20;
 
 /// Starts an add-on's program without waiting for it (`crate::platform::start_addon`).
 pub type Start = Box<dyn Fn(&Addon) -> io::Result<()> + Send + Sync>;
@@ -29,12 +38,14 @@ pub struct PipeDial {
     /// The add-on's pipe: `bsp_ipc::addon_pipe_name` in the app ([`PipeDial::new`]); a test that
     /// starts the add-on's program on a launch of its own names that launch's pipe.
     pub pipe: PipeName,
+    /// [`START_WAIT`] in the app; none in a test, which waits for the event alone.
+    pub start_wait: Option<Duration>,
 }
 
 impl PipeDial {
     /// The dial of the app: each add-on's own pipe of the session, its program started by `start`.
     pub fn new(start: Start) -> Self {
-        Self { start, pipe: Box::new(addon_pipe_name) }
+        Self { start, pipe: Box::new(addon_pipe_name), start_wait: Some(START_WAIT) }
     }
 }
 
@@ -44,18 +55,15 @@ impl Wire for AddonClient {
     }
 }
 
-/// Whether a failed connect means "nobody serves the pipe yet".
+/// Whether a failed connect means "nobody serves the pipe".
 fn not_there(error: &IpcError) -> bool {
-    match error {
-        IpcError::Io(error) => error.kind() == io::ErrorKind::NotFound,
-        IpcError::Busy => true,
-        _ => false,
-    }
+    matches!(error, IpcError::Io(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
 impl Dial for PipeDial {
     fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
         let name = (self.pipe)(&addon.id).map_err(|error| error.to_string())?;
+        let ready = Ready::of(&name).map_err(|error| error.to_string())?;
         let deliver = std::sync::Arc::new(std::sync::Mutex::new(deliver));
         let connect = || {
             let deliver = std::sync::Arc::clone(&deliver);
@@ -68,26 +76,21 @@ impl Dial for PipeDial {
                 deliver(incoming);
             })
         };
-        let mut started = false;
-        let mut waited = Duration::ZERO;
-        loop {
-            match connect() {
-                Ok(client) => return Ok(Box::new(client)),
-                Err(error) if not_there(&error) && waited < START_WAIT => {
-                    if !started {
-                        started = true;
-                        (self.start)(addon)
-                            .map_err(|error| format!("Its program did not start: {error}."))?;
-                    }
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "the link thread owns this wait for the program it started"
-                    )]
-                    std::thread::sleep(RETRY);
-                    waited += RETRY;
-                }
-                Err(error) => return Err(format!("It could not be reached: {error}.")),
+        let mut reached = connect();
+        if reached.as_ref().is_err_and(not_there) {
+            (self.start)(addon).map_err(|error| format!("Its program did not start: {error}."))?;
+            ready.wait(self.start_wait);
+            reached = connect();
+        }
+        for _ in 1..BUSY_TRIES {
+            if !matches!(reached, Err(IpcError::Busy)) {
+                break;
             }
+            reached = connect();
+        }
+        match reached {
+            Ok(client) => Ok(Box::new(client)),
+            Err(error) => Err(format!("It could not be reached: {error}.")),
         }
     }
 }

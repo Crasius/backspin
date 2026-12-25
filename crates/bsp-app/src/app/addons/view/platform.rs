@@ -4,55 +4,39 @@
 //!
 //! - **Names.** The section and its events are named from a token of 128 random bits
 //!   (`super::super::platform::random_token`), carried to the add-on by `OpenView` only.
+//! - **The waker** sleeps on the paint event without a limit. Dropping [`Hosted`] says so and sets
+//!   that event once more, so the waker sees it and ends.
 //! - **Security.** They take the default descriptor of the app's process token (the user, the
 //!   system and the administrators), not the pipes' user-only one. Only those can open them, and
 //!   a program of the same user is no boundary anyway.
 //! - **The view's side in the tests.** Creating a section or an event under a name that exists
 //!   opens the existing one, so the tests' view attaches with `Attached` (built for the tests
-//!   only) through the same calls.
+//!   only) through the same calls. A third event, set when [`Hosted`] is dropped, ends its wait.
 #![expect(unsafe_code, reason = "Win32 section and event calls; one call per block")]
 
 use std::io;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bsp_addon::section::{self, LEN, Shared};
-use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
     PAGE_READWRITE, UnmapViewOfFile,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+#[cfg(test)]
+use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
+use super::super::platform::{Reset, event, owned, set, wait, wide};
 use super::Transport;
 
-/// How long the waker sleeps before it looks whether its view closed (our own).
-const LOOK_MS: u32 = 250;
-
-fn wide(name: &str) -> Vec<u16> {
-    name.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
-    if handle.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the call that returned `handle` just created or opened it and nothing else owns it.
-    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
-}
-
-fn event(name: &str) -> io::Result<OwnedHandle> {
-    let name = wide(name);
-    // SAFETY: the name is NUL-terminated and outlives the call; no security attributes; an
-    // auto-reset event that starts unset.
-    owned(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) })
-}
-
-fn set(event: &OwnedHandle) {
-    // SAFETY: `event` is a live event handle its owner holds for the call.
-    let _set = unsafe { SetEvent(event.as_raw_handle()) };
+/// The name of the event that says the app closed the section `section` (module doc, The view's
+/// side in the tests).
+#[cfg(test)]
+fn closed_event(section: &str) -> io::Result<OwnedHandle> {
+    event(&format!("{section}.closed"), Reset::Never)
 }
 
 /// A view's section in this process's memory.
@@ -133,6 +117,10 @@ pub struct Hosted {
     mapped: Mapped,
     frame: OwnedHandle,
     closed: Arc<AtomicBool>,
+    /// The waker's event, to wake it for the close.
+    paint: OwnedHandle,
+    #[cfg(test)]
+    view_ends: OwnedHandle,
     /// The newest list's serial the waker last woke the app for (the tests' "no wake is on its
     /// way", [`Transport::wake_pending`]), held while it wakes, so a look never falls between
     /// the wake and the serial.
@@ -145,7 +133,11 @@ impl Hosted {
     /// `wake` whenever the view put a paint list out (the app asks egui for a repaint).
     pub fn create(token: &str, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
         let [section, frame, paint] = section::names(token);
-        let (mapped, frame, paint) = (Mapped::create(&section)?, event(&frame)?, event(&paint)?);
+        let mapped = Mapped::create(&section)?;
+        let (frame, paint) = (event(&frame, Reset::Auto)?, event(&paint, Reset::Auto)?);
+        #[cfg(test)]
+        let view_ends = closed_event(&section)?;
+        let painted = paint.try_clone()?;
         let closed = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&closed);
         // The tests' waker reads the newest serial through a mapping of its own.
@@ -154,18 +146,15 @@ impl Hosted {
         #[cfg(test)]
         let told = Arc::clone(&woken);
         std::thread::Builder::new().name("view-waker".to_owned()).spawn(move || {
-            while !done.load(Ordering::Acquire) {
-                // SAFETY: `paint` is a live event handle this thread owns.
-                if unsafe { WaitForSingleObject(paint.as_raw_handle(), LOOK_MS) } == 0 {
-                    #[cfg(test)]
-                    let mut woken = told.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    #[cfg(test)]
-                    let newest = section::newest_paint(&seen);
-                    wake();
-                    #[cfg(test)]
-                    {
-                        *woken = newest;
-                    }
+            while wait(&painted, None) && !done.load(Ordering::Acquire) {
+                #[cfg(test)]
+                let mut woken = told.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                #[cfg(test)]
+                let newest = section::newest_paint(&seen);
+                wake();
+                #[cfg(test)]
+                {
+                    *woken = newest;
                 }
             }
         })?;
@@ -173,6 +162,9 @@ impl Hosted {
             mapped,
             frame,
             closed,
+            paint,
+            #[cfg(test)]
+            view_ends,
             #[cfg(test)]
             woken,
         })
@@ -204,6 +196,9 @@ impl Transport for Hosted {
 impl Drop for Hosted {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
+        set(&self.paint);
+        #[cfg(test)]
+        set(&self.view_ends);
     }
 }
 
@@ -213,6 +208,7 @@ pub struct Attached {
     mapped: Mapped,
     frame: OwnedHandle,
     paint: OwnedHandle,
+    closed: OwnedHandle,
     /// Told each time a wake brought no new frame-in and the wait goes on.
     woke_for_nothing: Option<std::sync::mpsc::Sender<()>>,
 }
@@ -221,8 +217,9 @@ pub struct Attached {
 impl Attached {
     pub fn open(token: &str) -> io::Result<Self> {
         let [section, frame, paint] = section::names(token);
-        let (mapped, frame, paint) = (Mapped::create(&section)?, event(&frame)?, event(&paint)?);
-        Ok(Self { mapped, frame, paint, woke_for_nothing: None })
+        let (mapped, closed) = (Mapped::create(&section)?, closed_event(&section)?);
+        let (frame, paint) = (event(&frame, Reset::Auto)?, event(&paint, Reset::Auto)?);
+        Ok(Self { mapped, frame, paint, closed, woke_for_nothing: None })
     }
 
     /// Tells `told` each time [`Self::next_frame`] woke for no new frame-in and waits again.
@@ -230,18 +227,19 @@ impl Attached {
         self.woke_for_nothing = Some(told);
     }
 
-    /// Waits for a frame-in above `last` and copies the newest one into `out`; `None` once none
-    /// came for `ms`.
+    /// Blocks until a frame-in above `last` came and copies the newest one into `out`; `None`
+    /// once the app closed the section.
     ///
     /// A wake is not a new frame-in: the event is set per frame-in, and this reads the newest
     /// one, so the wake of a frame-in that an earlier read already took is still pending, and a
     /// read can find the app in the middle of its next write. Both wait again. (Taken as "no
     /// frame-in came", such a wake ended the walkthroughs' view while the app still sent to it:
     /// the view never answered again, whenever two frame-ins fell around one read.)
-    pub fn next_frame(&self, last: u64, ms: u32, out: &mut Vec<u8>) -> Option<u64> {
+    pub fn next_frame(&self, last: u64, out: &mut Vec<u8>) -> Option<u64> {
+        let events = [self.frame.as_raw_handle(), self.closed.as_raw_handle()];
         loop {
-            // SAFETY: `frame` is a live event handle `self` owns.
-            let woken = unsafe { WaitForSingleObject(self.frame.as_raw_handle(), ms) } == 0;
+            // SAFETY: `events` names two live event handles `self` owns; a wait for either.
+            let woken = unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, INFINITE) } == 0;
             let read = section::read_frame(&self.mapped, last, out);
             if read.is_some() || !woken {
                 return read;

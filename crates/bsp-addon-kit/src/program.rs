@@ -9,6 +9,8 @@
 //! - **The control pipe** ([`serve`]) is `bsp-ipc`'s add-on server: JSON frames, the user-only
 //!   descriptor, a thread per client. Each message goes to the add-on's handler with the
 //!   client that sent it; a pipe that does not start leaves the add-on working without the app.
+//!   Once it listens, an app that started this program and waits hears of it
+//!   ([`crate::platform::announce_served`]).
 //! - **`Hello`** is answered by [`welcome`] with the contract number and the manifest the
 //!   program was built with, or refused.
 //! - **The end** is the add-on's own: on `Shutdown`, when it is switched off, or when its
@@ -53,7 +55,10 @@ pub fn serve(
     on: impl Fn(ClientId, ToAddon) + Send + Sync + 'static,
 ) -> Option<AddonServer> {
     match AddonServer::start(name, on) {
-        Ok(server) => Some(server),
+        Ok(server) => {
+            crate::platform::announce_served(name);
+            Some(server)
+        }
         Err(error) => {
             tracing::error!("the app cannot reach this add-on: its pipe did not start: {error}");
             None

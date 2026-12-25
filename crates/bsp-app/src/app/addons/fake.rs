@@ -4,6 +4,7 @@
 //! them instead of a real add-on.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ui_theme::test_support::wait::Wake;
@@ -15,6 +16,7 @@ use bsp_addon::message::{Action, ClipOffer, FromAddon, ToAddon};
 use bsp_addon::paint::{self, FLOATING, Next, Texture, Writer};
 use bsp_addon::section::{self, Local};
 use bsp_ipc::data;
+use bsp_ipc::held::HeldMap;
 
 use super::link::{Addon, Deliver, Dial, Incoming, Wire};
 use super::view::Transport;
@@ -55,7 +57,8 @@ pub fn manifest(id: &str) -> Manifest {
     .unwrap()
 }
 
-/// The add-on in memory (module doc). Every dial counts; a dial while `down` fails.
+/// The add-on in memory (module doc). Every dial counts; a dial while `down` fails. An
+/// `OpenStream` its answers leave open is refused.
 pub struct FakeDial {
     pub answer: Answer,
     pub dials: AtomicU32,
@@ -64,7 +67,7 @@ pub struct FakeDial {
     deliver: Mutex<Option<Arc<Mutex<Deliver>>>>,
     /// Every message the app sent, as its label.
     pub sent: Arc<Mutex<Vec<ToAddon>>>,
-    /// The test's wake, told after each message the app sent (a send from a link's thread).
+    /// The test's wake, told after each dial and each message the app sent (from a link's thread).
     woken: Arc<Mutex<Option<Wake>>>,
 }
 
@@ -80,9 +83,16 @@ impl FakeDial {
         })
     }
 
-    /// Wakes the test after each message the app sends.
+    /// Wakes the test after each dial and each message the app sends.
     pub fn set_wake(&self, wake: Wake) {
         *self.woken.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    fn woke(&self) {
+        let wake = self.woken.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 
     /// The add-on ends: its connection closes.
@@ -116,7 +126,14 @@ struct FakeWire {
 impl Wire for FakeWire {
     fn send(&self, message: &ToAddon) -> Result<(), String> {
         self.sent.lock().unwrap_or_else(PoisonError::into_inner).push(message.clone());
-        for reply in (self.answer)(message) {
+        let mut replies = (self.answer)(message);
+        if let (ToAddon::OpenStream { stream, .. }, true) = (message, replies.is_empty()) {
+            // As every add-on does: a silent one would leave the opener waiting on a clock that
+            // stands.
+            let sentence = "This stand-in serves no clip.".to_owned();
+            replies.push(FromAddon::StreamFailed { stream: *stream, sentence, retry: false });
+        }
+        for reply in replies {
             (self.deliver.lock().unwrap_or_else(PoisonError::into_inner))(Incoming::Message(reply));
         }
         let wake = self.woken.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -130,6 +147,7 @@ impl Wire for FakeWire {
 impl Dial for FakeDial {
     fn dial(&self, _addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
         self.dials.fetch_add(1, Ordering::SeqCst);
+        self.woke();
         if self.down.load(Ordering::SeqCst) {
             return Err("It could not be reached.".to_owned());
         }
@@ -145,13 +163,14 @@ impl Dial for FakeDial {
 }
 
 /// How a test's data pipe answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub enum Serve {
     Blocks,
-    /// Answers each request after a wait, as a block fetched from far away.
-    Delayed(std::time::Duration),
-    /// Reads the first request and never answers.
-    Hang,
+    /// Answers each request once this returned, called on the pipe's thread, as a block fetched
+    /// from far away.
+    After(Arc<dyn Fn() + Send + Sync>),
+    /// Reads the first request, calls this and never answers.
+    Hang(Arc<dyn Fn() + Send + Sync>),
 }
 
 static PIPES: AtomicU64 = AtomicU64::new(0);
@@ -172,15 +191,15 @@ pub fn serve_track(name: &str, bytes: Arc<[u8]>, serve: Serve) {
         }
         let mut pipe = pipe;
         while let Ok(request) = data::read_request(&mut pipe) {
-            if serve == Serve::Hang {
+            if let Serve::Hang(asked) = &serve {
+                asked();
                 // Holds the pipe open and never answers, until the app cancels and closes.
                 let mut rest = [0_u8; 1];
                 let _closed = std::io::Read::read(&mut pipe, &mut rest);
                 return;
             }
-            if let Serve::Delayed(wait) = serve {
-                #[expect(clippy::disallowed_methods, reason = "a test server's wait for a block")]
-                std::thread::sleep(wait);
+            if let Serve::After(come) = &serve {
+                come();
             }
             let start = usize::try_from(request.block * BLOCK).unwrap_or(usize::MAX);
             let block = bytes.get(start..).map(|rest| &rest[..rest.len().min(BLOCK_LEN)]);
@@ -191,6 +210,26 @@ pub fn serve_track(name: &str, bytes: Arc<[u8]>, serve: Serve) {
                 _ => data::write_answer(&mut pipe, BlockStatus::Refused, b""),
             };
             if written.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// Serves the map of what the add-on holds on the new data pipe `name` from a thread of its own:
+/// each request's version goes to `asked`, and the next of `maps` answers it. Ends with either.
+pub fn serve_maps(name: &str, asked: Sender<u64>, maps: Receiver<HeldMap>) {
+    let mut pipe = data::listen(name).unwrap();
+    std::thread::spawn(move || {
+        if data::accept(&pipe).is_err() {
+            return;
+        }
+        while let Ok(request) = data::read_request(&mut pipe) {
+            if asked.send(request.block).is_err() {
+                return;
+            }
+            let Ok(map) = maps.recv() else { return };
+            if data::write_answer(&mut pipe, BlockStatus::Ok, &map.encode()).is_err() {
                 return;
             }
         }

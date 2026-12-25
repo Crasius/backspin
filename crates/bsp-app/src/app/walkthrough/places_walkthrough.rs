@@ -97,6 +97,9 @@ impl Installed {
         let mut parts = world.parts();
         parts.addons = AddonParts { found: self.found(), dial: Arc::clone(self) as _ };
         let mut stage = world.start_with(parts);
+        for (_, dial) in &self.0 {
+            dial.set_wake(stage.wakes.wake());
+        }
         for id in on {
             until_ready(&mut stage, id);
         }

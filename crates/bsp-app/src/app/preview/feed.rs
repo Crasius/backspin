@@ -156,7 +156,6 @@ mod tests {
     use std::io;
     use std::path::Path;
     use std::sync::mpsc::{self, Receiver, Sender};
-    use std::time::Duration;
 
     use bsp_media::SourceIdentity;
 
@@ -198,7 +197,7 @@ mod tests {
         let len = 10 * BLOCK + 5;
         let source = Told { len, reads: Mutex::new(reads), go: None, identity };
         let feed = Feed::start(Box::new(source)).expect("the reader's thread");
-        let next = || read.recv_timeout(Duration::from_secs(10)).expect("a read");
+        let next = || read.recv().expect("a read");
         // From inside the third block to inside the fifth: the blocks 2, 3 and 4.
         feed.want(Some((0.25, 0.45)));
         assert_eq!([next(), next(), next()], [2 * BLOCK, 3 * BLOCK, 4 * BLOCK]);
@@ -212,7 +211,7 @@ mod tests {
         feed.want(Some((0.9, 1.0)));
         assert_eq!([next(), next()], [9 * BLOCK, 10 * BLOCK]);
         drop(feed);
-        assert!(read.recv_timeout(Duration::from_secs(10)).is_err(), "the thread ended");
+        assert!(read.recv().is_err(), "the thread ended");
     }
 
     /// Regression: the ask is taken back and made again while the last read of its pass is
@@ -227,7 +226,7 @@ mod tests {
         let source =
             Told { len: 2 * BLOCK, reads: Mutex::new(reads), go: Some(Mutex::new(gone)), identity };
         let feed = Feed::start(Box::new(source)).expect("the reader's thread");
-        let next = || read.recv_timeout(Duration::from_secs(60)).expect("a read");
+        let next = || read.recv().expect("a read");
         feed.want(Some((0.0, 1.0)));
         assert_eq!(next(), 0);
         go.send(()).unwrap();
@@ -240,6 +239,6 @@ mod tests {
         assert_eq!(next(), BLOCK);
         go.send(()).unwrap();
         drop(feed);
-        assert!(read.recv_timeout(Duration::from_secs(60)).is_err(), "the thread ended");
+        assert!(read.recv().is_err(), "the thread ended");
     }
 }

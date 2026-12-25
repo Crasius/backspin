@@ -19,18 +19,22 @@
 //!   slots after a connection, which name clips that went up before the app looked.
 //! - **A link that ends** fails its running jobs and streams with a sentence; the next request
 //!   that needs it dials again ([`Link::redial`]).
+//! - **A worker that needs the link** waits for its state ([`Link::settled`]): every change of the
+//!   board notifies [`Shared::changed`], from the link thread and the transport's reader thread.
 //! - Two transports behind [`Dial`]: the pipe (`super::dial`) and the in-memory add-on of the
 //!   tests (`super::fake`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bsp_addon::message::action::{Action, UPLOAD_NOW};
 use bsp_addon::message::slot::{MAX_SLOTS, Phase};
 use bsp_addon::message::{
     ClipOffer, ClipSlot, FromAddon, Outcome, Progress, Status, StreamState, ToAddon, Track,
 };
+use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use super::stream::PipeStream;
 
@@ -289,10 +293,36 @@ enum Control {
     },
 }
 
+/// The board and what a waiting worker wakes on (module doc).
+#[derive(Default)]
+struct Shared {
+    board: Mutex<Board>,
+    /// The link thread or the reader thread changed the board.
+    changed: Condvar,
+}
+
+impl Shared {
+    fn board(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn end(&self, sentence: String) {
+        self.board().end(sentence);
+        self.changed.notify_all();
+    }
+}
+
+/// How long a wait for something due at `due` on `clock` may last before it looks at the clock
+/// again; `None` once it is due. Only the clock ends such a wait, never the system's timer.
+pub(super) fn time_left(clock: &dyn Clock, due: Timestamp) -> Option<Duration> {
+    let hns = u64::try_from(due.since(clock.now()).as_hns()).ok().filter(|hns| *hns > 0)?;
+    Some(Duration::from_nanos(hns.saturating_mul(100)))
+}
+
 /// The UI's side of one link (module doc).
 pub struct Link {
     pub addon: Addon,
-    board: Arc<Mutex<Board>>,
+    shared: Arc<Shared>,
     wire: Arc<Mutex<Option<Box<dyn Wire>>>>,
     control: Sender<Control>,
 }
@@ -300,14 +330,14 @@ pub struct Link {
 impl Link {
     /// Starts the link thread for `addon`; `wake` asks the app for a frame.
     pub fn start(addon: Addon, dial: Arc<dyn Dial>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let board = Arc::new(Mutex::new(Board::default()));
+        let shared = Arc::new(Shared::default());
         let wire: Arc<Mutex<Option<Box<dyn Wire>>>> = Arc::new(Mutex::new(None));
         let (control, controls) = mpsc::channel();
         let job = LinkThread {
             addon: addon.clone(),
             dial,
             wake,
-            board: Arc::clone(&board),
+            shared: Arc::clone(&shared),
             wire: Arc::clone(&wire),
             control: control.clone(),
         };
@@ -315,18 +345,34 @@ impl Link {
         let thread = std::thread::Builder::new().name(name).spawn(move || job.run(&controls));
         // The thread ends by itself once the link closes; nothing joins it.
         if let Err(error) = thread {
-            let mut held = board.lock().unwrap_or_else(PoisonError::into_inner);
-            held.state = Some(LinkState::Gone(format!("The link did not start: {error}")));
+            shared.board().state =
+                Some(LinkState::Gone(format!("The link did not start: {error}")));
         }
-        Self { addon, board, wire, control }
+        Self { addon, shared, wire, control }
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {
-        self.board.lock().unwrap_or_else(PoisonError::into_inner)
+        self.shared.board()
     }
 
     pub fn state(&self) -> LinkState {
         self.board().state.clone().unwrap_or(LinkState::Connecting)
+    }
+
+    /// Blocks until the link is no longer connecting (module doc), at most `limit` on `clock`:
+    /// its state then, [`LinkState::Connecting`] when the limit passed.
+    pub fn settled(&self, clock: &dyn Clock, limit: TimeSpan) -> LinkState {
+        let due = clock.now() + limit;
+        let mut board = self.board();
+        loop {
+            match &board.state {
+                None | Some(LinkState::Connecting) => {}
+                Some(state) => return state.clone(),
+            }
+            let Some(left) = time_left(clock, due) else { return LinkState::Connecting };
+            let woken = self.shared.changed.wait_timeout(board, left);
+            board = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
     }
 
     /// Sends `message` once the link is ready; else the sentence why not.
@@ -370,7 +416,7 @@ struct LinkThread {
     addon: Addon,
     dial: Arc<dyn Dial>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    board: Arc<Mutex<Board>>,
+    shared: Arc<Shared>,
     wire: Arc<Mutex<Option<Box<dyn Wire>>>>,
     control: Sender<Control>,
 }
@@ -404,16 +450,18 @@ impl LinkThread {
     }
 
     fn connect(&self) {
-        self.board.lock().unwrap_or_else(PoisonError::into_inner).state =
-            Some(LinkState::Connecting);
-        let (board, wake, control) =
-            (Arc::clone(&self.board), Arc::clone(&self.wake), self.control.clone());
+        self.shared.board().state = Some(LinkState::Connecting);
+        let (shared, wake, control) =
+            (Arc::clone(&self.shared), Arc::clone(&self.wake), self.control.clone());
         let id = self.addon.id.clone();
         let deliver: Deliver = Box::new(move |incoming| {
-            let keep = board.lock().unwrap_or_else(PoisonError::into_inner).take(&id, incoming);
-            if !keep {
+            let mut board = shared.board();
+            if !board.take(&id, incoming) {
+                // Before a waiter sees the end: its redial comes after this drop.
                 let _closing = control.send(Control::Drop);
             }
+            drop(board);
+            shared.changed.notify_all();
             wake();
         });
         match self.dial.dial(&self.addon, deliver) {
@@ -428,14 +476,10 @@ impl LinkThread {
                 *held = Some(wire);
                 drop(held);
                 if let Err(error) = sent {
-                    self.board().end(format!("It did not take Hello: {error}"));
+                    self.shared.end(format!("It did not take Hello: {error}"));
                 }
             }
-            Err(error) => self.board().end(error),
+            Err(error) => self.shared.end(error),
         }
-    }
-
-    fn board(&self) -> MutexGuard<'_, Board> {
-        self.board.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

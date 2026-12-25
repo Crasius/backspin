@@ -2,18 +2,13 @@
 //! a thread asks for next, and one round trip on its data pipe.
 
 use std::fs::File;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use bsp_addon::block::{BlockRequest, BlockStatus};
 use bsp_ipc::data;
 use bsp_model::time::Timestamp;
 
 use super::{Inner, STALE, Shared};
-
-/// [`STALE`] as a thread's sleep.
-const STALE_WAIT: Duration = Duration::from_millis(100);
 
 /// What a fetch thread asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,15 +72,18 @@ impl FetchJob {
             let taken = next.and_then(|block| Some((block, take_victim(&mut inner)?)));
             let Some((block, mut data)) = taken else {
                 // Woken by a read; by itself only to fetch ahead once the last seek is old.
-                let pause = if inner.sought.is_some() { STALE_WAIT } else { Duration::MAX };
-                let woken = shared.changed.wait_timeout(inner, pause);
-                inner = woken.unwrap_or_else(PoisonError::into_inner).0;
+                let old = inner.sought.map(|sought| sought + STALE);
+                inner = shared.wait(inner, old);
                 continue;
             };
             if let Some(mine) = inner.fetching.get_mut(index) {
                 *mine = Some((block, now));
             }
+            let is_awaited = inner.waiting > 0;
             drop(inner);
+            if is_awaited {
+                shared.changed.notify_all();
+            }
             let got = round_trip(&pipe, BlockRequest { stream, track, block }, &mut data);
             shared.fetched.fetch_add(1, Ordering::Relaxed);
             inner = shared.inner();

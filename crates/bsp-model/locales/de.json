@@ -1,0 +1,67 @@
+{
+  "kinds": {
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "headshot": {
+      "one": "Kopfschuss",
+      "many": "Kopfschüsse",
+      "title": "Kopfschuss"
+    },
+    "one_tap": {
+      "one": "One-Tap",
+      "many": "One-Taps",
+      "title": "One-Tap"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    },
+    "revive": {
+      "one": "Wiederbelebung",
+      "many": "Wiederbelebungen",
+      "title": "Wiederbelebung"
+    },
+    "death": {
+      "one": "Tod",
+      "many": "Tode",
+      "title": "Tod"
+    },
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K",
+      "ace": "Ass"
+    },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "Clutch",
+      "against": "Clutch 1v{n}"
+    },
+    "round_win": {
+      "one": "Runde gewonnen",
+      "many": "Rundensiege",
+      "title": "Runde gewonnen"
+    },
+    "match_win": {
+      "one": "Match gewonnen",
+      "many": "Matchsiege",
+      "title": "Match gewonnen"
+    },
+    "highscore": {
+      "one": "Highscore",
+      "many": "Highscores",
+      "title": "Highscore"
+    },
+    "bookmark": {
+      "one": "Lesezeichen",
+      "many": "Lesezeichen",
+      "title": "Lesezeichen"
+    }
+  }
+}

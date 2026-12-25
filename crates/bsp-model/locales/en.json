@@ -1,0 +1,67 @@
+{
+  "kinds": {
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "headshot": {
+      "one": "Headshot",
+      "many": "Headshots",
+      "title": "headshot"
+    },
+    "one_tap": {
+      "one": "One-tap",
+      "many": "One-taps",
+      "title": "one-tap"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "assist"
+    },
+    "revive": {
+      "one": "Revive",
+      "many": "Revives",
+      "title": "revive"
+    },
+    "death": {
+      "one": "Death",
+      "many": "Deaths",
+      "title": "death"
+    },
+    "multi_kill": {
+      "one": "Multi-kill",
+      "many": "Multi-kills",
+      "title": "multi-kill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "clutch",
+      "against": "Clutch 1v{n}"
+    },
+    "round_win": {
+      "one": "Round won",
+      "many": "Round wins",
+      "title": "round won"
+    },
+    "match_win": {
+      "one": "Match won",
+      "many": "Match wins",
+      "title": "match won"
+    },
+    "highscore": {
+      "one": "Highscore",
+      "many": "Highscores",
+      "title": "highscore"
+    },
+    "bookmark": {
+      "one": "Bookmark",
+      "many": "Bookmarks",
+      "title": "bookmark"
+    }
+  }
+}

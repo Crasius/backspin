@@ -42,6 +42,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use bsp_addon::message::{FromAddon, Outcome, Progress, StreamState, ToAddon};
 use bsp_cloud::source::StreamSetup;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, t};
 use bsp_ipc::{AddonPipe, ClientId, FromClient, PipeSender};
 use bsp_model::ids::ClipId;
 
@@ -144,7 +145,7 @@ struct CopyJob {
 
 /// How an action ended: what it did, the toast's sentence, the text for the clipboard and the
 /// `ClipChanged` for every app; or why not, in the user's words.
-type Ended = Result<(Finished, Option<FromAddon>), String>;
+type Ended = Result<(Finished, Option<FromAddon>), Kept>;
 
 /// The front (module doc).
 pub(super) struct Front<M> {
@@ -182,6 +183,11 @@ impl<M: Send + 'static> Front<M> {
         }
     }
 
+    /// Has every open view drawn again (`crate::language`).
+    pub(crate) fn draw_again(&self) {
+        lock(&self.open).views.values().for_each(OpenView::draw_again);
+    }
+
     /// What the pipe hands over from `client`: a message, or that it left.
     pub(crate) fn hear(self: &Arc<Self>, client: ClientId, heard: FromClient<ToAddon>) {
         match heard {
@@ -204,6 +210,7 @@ impl<M: Send + 'static> Front<M> {
 
     /// One message of `client` (module doc).
     fn on(self: &Arc<Self>, client: ClientId, command: ToAddon) {
+        crate::language::heard(&command);
         match command {
             ToAddon::OpenStream { stream, clip, near } => {
                 self.open_stream(client, (stream, near), clip);
@@ -260,9 +267,9 @@ impl<M: Send + 'static> Front<M> {
             let setup = if near { StreamSetup::near() } else { StreamSetup::default() };
             // Weak: the stream it is kept in is held by the front.
             let teller = Arc::downgrade(&front);
-            let lost: stream::Lost = Arc::new(move |sentence| {
-                tracing::info!("Stream {number} ended: {sentence}");
-                let state = StreamState::Lost { sentence: sentence.to_owned() };
+            let lost: stream::Lost = Arc::new(move |why| {
+                tracing::info!("Stream {number} ended: {}", why.source());
+                let state = StreamState::Lost { sentence: why.get().to_owned() };
                 if let Some(front) = teller.upgrade() {
                     front.send(client, &FromAddon::StreamState { stream: number, state });
                 }
@@ -275,8 +282,9 @@ impl<M: Send + 'static> Front<M> {
                     lock(&front.open).streams.insert((client, number), opened);
                     front.send(client, &FromAddon::Opened { stream: number, tracks });
                 }
-                Err((sentence, retry)) => {
-                    tracing::info!("Clip {clip} did not open: {sentence}");
+                Err((why, retry)) => {
+                    tracing::info!("Clip {clip} did not open: {}", why.source());
+                    let sentence = why.said();
                     let failed = FromAddon::StreamFailed { stream: number, sentence, retry };
                     front.send(client, &failed);
                 }
@@ -286,7 +294,8 @@ impl<M: Send + 'static> Front<M> {
 
     fn open_view(&self, client: ClientId, open: u32, view: &str, section: &str) {
         if view != SETTINGS_VIEW {
-            let sentence = format!("{} has no view {view:?}.", self.site.place.words().addon);
+            let (addon, view) = (self.site.place.words().addon, format!("{view:?}"));
+            let sentence = t!("view.unknown", addon, view);
             return self.send(client, &FromAddon::ViewFailed { open, sentence });
         }
         match OpenView::open(section, format!("copy-view-{open}"), (self.pages)()) {
@@ -295,7 +304,7 @@ impl<M: Send + 'static> Front<M> {
                 self.send(client, &FromAddon::ViewOpened { open });
             }
             Err(error) => {
-                let sentence = format!("The settings page did not open: {error}.");
+                let sentence = t!("view.not_opened", error = error.to_string());
                 self.send(client, &FromAddon::ViewFailed { open, sentence });
             }
         }
@@ -369,9 +378,10 @@ impl<M: Send + 'static> Front<M> {
                 {
                     tracing::warn!("The apps were not told of the change: {error}");
                 }
+                let sentence = sentence.map(|sentence| sentence.said());
                 FromAddon::Done { job: number, outcome, sentence, copies }
             }
-            Err(sentence) => FromAddon::Failed { job: number, sentence },
+            Err(why) => FromAddon::Failed { job: number, sentence: why.said() },
         };
         self.end(job, &answer);
     }
@@ -410,7 +420,7 @@ impl<M: Send + 'static> Front<M> {
             }
             return;
         };
-        let sentence = actions::STOPPED.to_owned();
+        let sentence = actions::STOPPED.get().to_owned();
         self.end(&waiting, &FromAddon::Failed { job, sentence });
     }
 

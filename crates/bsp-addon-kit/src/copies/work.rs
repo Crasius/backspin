@@ -33,6 +33,7 @@ use bsp_cloud::transfer::{ClipUpload, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_decode::stills::{RgbaImage, StillError};
+use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
@@ -120,9 +121,9 @@ pub(super) struct Stored {
 pub(super) enum Failure {
     Stopped,
     /// Only the user or the place ends it; the sentence for the user.
-    Refused(String),
+    Refused(Kept),
     Skipped {
-        reason: String,
+        reason: Kept,
         retry_in: TimeSpan,
     },
 }
@@ -157,7 +158,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
     {
-        return Err(file_failure("The copy's journal folder could not be made", &error));
+        return Err(file_failure(kept!("work.no_journal", error = error.to_string())));
     }
     let picture = picture::picture_path(&entry.video_path);
     let copy = transfer
@@ -175,7 +176,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     let verified = copy.verified;
     let before = CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id);
     let recorded = record(entry, copy.clone().into_copy_of(bench.addon.clone(), &bench.label))
-        .map_err(|error| file_failure("The copy could not be written into the sidecar", &error))?;
+        .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
@@ -256,7 +257,7 @@ pub(super) fn failure_of(error: &TransferError) -> Failure {
         _ => None,
     };
     if class == Some(ErrorClass::Refused) {
-        return Failure::Refused(sentence(&error.to_string()));
+        return Failure::Refused(error.words().sentence());
     }
     let retry_in = match error {
         TransferError::FileChanged => SETTLE,
@@ -270,24 +271,11 @@ pub(super) fn failure_of(error: &TransferError) -> Failure {
             CLIP_SKIP
         }
     };
-    Failure::Skipped { reason: sentence(&error.to_string()), retry_in }
+    Failure::Skipped { reason: error.words().sentence(), retry_in }
 }
 
-fn file_failure(what: &str, error: &io::Error) -> Failure {
-    Failure::Skipped { reason: format!("{what}: {error}."), retry_in: FILE_SKIP }
-}
-
-/// `text` as a sentence: a capital first, a full stop last.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut sentence: String = first.to_uppercase().chain(chars).collect();
-    if !sentence.ends_with(['.', '!', '?']) {
-        sentence.push('.');
-    }
-    sentence
+const fn file_failure(reason: Kept) -> Failure {
+    Failure::Skipped { reason, retry_in: FILE_SKIP }
 }
 
 #[cfg(test)]
@@ -336,7 +324,7 @@ mod tests {
         assert_eq!(failure_of(&TransferError::Stopped), Failure::Stopped);
         assert_eq!(
             failure_of(&target(Problem::KeysRefused)),
-            Failure::Refused("The place said no.".to_owned())
+            Failure::Refused(Kept::from("the place said no").sentence())
         );
         for later in [Problem::Unreachable, Problem::Busy, Problem::Missing] {
             let Failure::Skipped { retry_in, .. } = failure_of(&target(later)) else {

@@ -38,21 +38,26 @@ use bsp_cloud::source::{
 use bsp_cloud::target::{Problem, RemoteRef, Target, TargetError};
 use bsp_cloud::transfer::{Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_store::library::{ClipEntry, CopyPatch};
 
 use super::{Site, stream};
 use crate::check::check;
 use crate::copies::asked::OnCopy;
-use crate::copies::{Place, work};
+use crate::copies::{Place, Words, work};
 use crate::library::{mark_brought_back, patch_own_copy};
 
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
-pub(in crate::copies) const STOPPED: &str = "The download was stopped; nothing changed on this PC.";
+pub(in crate::copies) const STOPPED: Text = text!("clip.stopped");
 
 /// Why an action that waits for the game ([`OnCopy::waits_for_game`]) is refused while the
 /// recorder reports a game, or has not answered.
-pub(in crate::copies) const NOT_IN_GAME: &str =
-    "Not while a game runs: do this once the game has ended.";
+pub(in crate::copies) const NOT_IN_GAME: Text = text!("clip.not_in_game");
+
+/// Why nothing can be done with a copy the clip does not have.
+pub(in crate::copies) fn no_copy(words: &Words) -> Kept {
+    kept!("clip.no_copy", at = words.at)
+}
 
 impl OnCopy {
     /// Whether the action is refused while a game runs or the recorder has not answered (module
@@ -70,10 +75,9 @@ impl OnCopy {
 fn upload_entry(place: &dyn Place, (copying, entry): (bool, Option<&ClipEntry>)) -> Option<Action> {
     let words = place.words();
     let (id, label, icon) = if copying {
-        (STOP_UPLOAD, words.stop.to_owned(), "stop")
+        (STOP_UPLOAD, words.stop.get().to_owned(), "stop")
     } else {
-        let label = format!("{} {}", words.send, upload_place(place, entry?)?);
-        (UPLOAD_NOW, label, words.icon)
+        (UPLOAD_NOW, (words.send)(&upload_place(place, entry?)?), words.icon)
     };
     let icon = Some(bsp_addon::message::action::Icon::App { name: icon.to_owned() });
     Some(Action { id: id.to_owned(), label, icon, disabled: None, does: Does::Runs })
@@ -103,7 +107,7 @@ pub(in crate::copies) fn offered(
     let copying = site.facts.copying().map(|copying| copying.to_string());
     let in_game = !site.facts.no_game();
     let found = site.entries(clips.iter().map(String::as_str));
-    let offer = |(clip, entry): (&String, Result<ClipEntry, String>)| {
+    let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
         let upload = upload_entry(place, (copying.as_ref() == Some(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
@@ -122,7 +126,7 @@ fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = place.copy_of(entry) else { return Vec::new() };
     let (can_delete, words) = (place.may_delete(), place.words());
     let is_kept = keeps(place, entry).is_some();
-    let why = |held: bool, sentence: &str| held.then(|| sentence.to_owned());
+    let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
     let entry_of = |(id, does): (&str, OnCopy), label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -131,27 +135,28 @@ fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
         does: Does::Runs,
     };
     let here = entry.video_path.exists();
-    let unverified = why(!copy.verified, &format!("The copy {} is not checked yet.", words.at));
+    let unverified = (!copy.verified).then(|| t!("clip.not_checked", at = words.at));
     let mut actions = vec![if here {
-        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), "Remove from this PC", unverified)
+        let label = t!("clip.remove_from_pc");
+        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), label, unverified)
     } else {
         entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete && !is_kept), None)
     }];
     let no_right = why(!can_delete, words.no_delete);
     let delete = (DELETE_REMOTE, OnCopy::DeleteRemote);
-    actions.push(entry_of(delete, &format!("Delete {}", words.at), no_right));
+    actions.push(entry_of(delete, &t!("clip.delete", at = words.at), no_right));
     actions
 }
 
 /// Why the add-on's own work keeps the copy of `entry` (module doc, The add-on's own entries).
-fn keeps(place: &dyn Place, entry: &ClipEntry) -> Option<&'static str> {
+fn keeps(place: &dyn Place, entry: &ClipEntry) -> Option<Text> {
     place.own().and_then(|own| own.keeps(entry))
 }
 
 /// The words of the Bring back entry (module doc): a move where the copy will go after the
 /// download, which a verified copy allows that may go (`may_go`).
-const fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
-    if copy.verified && may_go { "Move back to this PC" } else { "Bring back to this PC" }
+fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
+    if copy.verified && may_go { t!("clip.move_back") } else { t!("clip.bring_back") }
 }
 
 /// Deletes the objects of `copy` on `line`: sidecar, picture, layout, then the video, so a
@@ -199,36 +204,34 @@ fn bring_back(
     let transfer = Transfer::new(line, &pace, &progress);
     let proven = match transfer.download_told(copy, &entry.video_path, told) {
         Ok(downloaded) => downloaded.proven,
-        Err(TransferError::Stopped) => return Err(STOPPED.to_owned()),
-        Err(error) => return Err(format!("The clip was not brought back: {error}.")),
+        Err(TransferError::Stopped) => return Err(STOPPED.into()),
+        Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
     };
     site.cache().forget(entry.id);
     let changed = Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
     // Marked whether the copy goes or stays: the user wanted this clip here.
     let marked = mark_brought_back(&entry.sidecar_path, entry.id, true);
-    let kept = if !proven {
-        Some("the download could not be checked against it".to_owned())
+    let stays = if !proven {
+        Some(kept!("stays.not_proven"))
     } else if !site.place.may_delete() {
-        Some("nothing there can be deleted".to_owned())
+        Some(kept!("stays.no_delete"))
     } else if let Some(why) = keeps(site.place.as_ref(), entry) {
-        Some(why.to_owned())
+        Some(why.into())
     } else if let Err(error) = marked {
-        Some(format!("the clip could not be marked as brought back ({error})"))
+        Some(kept!("stays.not_marked", error = error.to_string()))
     } else {
         let refused = delete_copy(line, copy).err();
-        refused.map(|error| format!("{} did not delete it ({error})", words.place))
+        refused.map(|error| kept!("stays.refused", place = words.place, error = error.what))
     };
-    if let Some(why) = kept {
-        let sentence = format!("The clip is on this PC again. Its copy stays {}: {why}.", words.at);
+    if let Some(why) = stays {
+        let sentence = kept!("clip.back_copy_stays", at = words.at, why);
         return Ok((Outcome::ChangedInPart, Some(sentence), changed));
     }
     let sentence = match forget_copy(site, (entry, copy)) {
-        Ok(_) => format!("The clip is on this PC again and gone from {}.", words.place),
-        Err(error) => format!(
-            "The clip is on this PC again and gone from {}, but its sidecar still names the \
-             copy: {error}.",
-            words.place
-        ),
+        Ok(_) => kept!("clip.moved_back", place = words.place),
+        Err(error) => {
+            kept!("clip.moved_back_still_named", place = words.place, error = error.to_string())
+        }
     };
     Ok((Outcome::Changed, Some(sentence), changed))
 }
@@ -240,13 +243,12 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
     work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
     release_copy(line, copy, AfterUpload::Remove, entry, why)
-        .map_err(|kept| format!("The video stays on this PC: {kept}."))?;
+        .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
     if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
         tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
     }
-    let place = site.place.words().place;
-    let sentence = format!("The video left this PC; the clip plays from {place}.");
+    let sentence = kept!("clip.video_left", place = site.place.words().place);
     let changed = Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
     Ok((Outcome::Changed, Some(sentence), changed))
 }
@@ -254,7 +256,7 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
 /// What a job answers: what it did, the sentence for the toast (none where it had nothing to
 /// do; module doc, A selection) and the `ClipChanged` for the app when the clip changed; or why
 /// not, in the user's words.
-pub(in crate::copies) type Ran = Result<(Outcome, Option<String>, Option<FromAddon>), String>;
+pub(in crate::copies) type Ran = Result<(Outcome, Option<Kept>, Option<FromAddon>), Kept>;
 
 /// Whether the video of `clip` is on this PC, as far as the control thread's last library read
 /// and a look at the file tell without a scan: a Bring back of it has nothing to do (module
@@ -271,7 +273,7 @@ fn fetch(
     (entry, copy): (&ClipEntry, &CloudCopy),
     line: Arc<dyn Target>,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
-) -> Result<(), String> {
+) -> Result<(), Kept> {
     let streamed = StreamedClip {
         clip: entry.id,
         copy,
@@ -280,14 +282,14 @@ fn fetch(
     };
     let env = stream::env(site, StreamSetup::default());
     let (source, handle) = RemoteSource::open(line, site.cache(), &streamed, env)
-        .map_err(|error| format!("The clip could not be fetched: {error}."))?;
+        .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;
     let fetched = fetch_whole((&source, &handle), copy, &entry.video_path, stop, told);
     handle.close();
     fetched.map_err(|error| match error {
-        FetchError::Stopped => STOPPED.to_owned(),
+        FetchError::Stopped => STOPPED.into(),
         // The stream's sentence is whole as it is.
         FetchError::Read(sentence) => sentence,
-        error => format!("The clip was not fetched: {error}."),
+        error => kept!("clip.not_fetched", error = error.words()),
     })
 }
 
@@ -309,7 +311,7 @@ pub(in crate::copies) fn run(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     if on_copy.waits_for_game() && !site.facts.no_game() {
-        return Err(NOT_IN_GAME.to_owned());
+        return Err(NOT_IN_GAME.into());
     }
     let words = site.place.words();
     let entry = site.entry(clip)?;
@@ -321,7 +323,7 @@ pub(in crate::copies) fn run(
         return check_copy(site, &entry);
     }
     let copy = site.place.copy_of(&entry);
-    let copy = copy.ok_or_else(|| format!("This clip has no copy {}.", words.at))?;
+    let copy = copy.ok_or_else(|| no_copy(words))?;
     let line = site.place.reach(&copy)?;
     let changed = || Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
     match on_copy {
@@ -331,7 +333,7 @@ pub(in crate::copies) fn run(
             bring_back(site, (&entry, &copy), line.as_ref(), (stop, told))
         }
         OnCopy::Fetch => {
-            let here = "The clip's video is on this PC.".to_owned();
+            let here = kept!("clip.is_here");
             if entry.video_path.exists() {
                 return Ok((Outcome::Nothing, Some(here), None));
             }
@@ -343,20 +345,18 @@ pub(in crate::copies) fn run(
         OnCopy::Check => check_copy(site, &entry),
         OnCopy::DeleteRemote => {
             if !site.place.may_delete() {
-                return Err(format!("{} Nothing was deleted.", words.no_delete));
+                return Err(kept!("clip.nothing_deleted", why = words.no_delete));
             }
             if let Some(own) = site.place.own() {
                 own.ends(&entry)?;
             }
-            delete_copy(line.as_ref(), &copy)
-                .map_err(|error| format!("{} did not do it: {error}.", words.place_first))?;
-            let message = forget_copy(site, (&entry, &copy)).map_err(|error| {
-                format!(
-                    "The clip was deleted {}, but its sidecar still names the copy: {error}.",
-                    words.at
-                )
+            delete_copy(line.as_ref(), &copy).map_err(|error| {
+                kept!("clip.not_deleted", place = words.place_first, error = error.what)
             })?;
-            let sentence = format!("The clip was deleted {}.", words.at);
+            let message = forget_copy(site, (&entry, &copy)).map_err(|error| {
+                kept!("clip.deleted_still_named", at = words.at, error = error.to_string())
+            })?;
+            let sentence = kept!("clip.deleted", at = words.at);
             Ok((Outcome::Changed, Some(sentence), message))
         }
     }

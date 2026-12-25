@@ -38,6 +38,7 @@ use bsp_cloud::pace::Progress;
 use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
 use bsp_cloud::target::Target;
 use bsp_cloud::wait::{StopSignal, Timing};
+use bsp_i18n::{Kept, Text};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
@@ -53,6 +54,7 @@ use super::sends::Sends;
 use super::status::{self, Board};
 use super::work::{self, Bench, Failure, Job, Outcome};
 use super::{Desk, Files, Words};
+use crate::language::Said;
 use crate::recorder::RECONNECT;
 
 /// The pace of the rounds while something changes by the second (the S3 add-on's).
@@ -118,7 +120,7 @@ pub struct Moves<M> {
     /// What an earlier run left at the place was swept.
     swept: bool,
     /// A refusal that stops the copies until [`Self::go_on`].
-    pub(super) halted: Option<String>,
+    pub(super) halted: Option<Kept>,
 }
 
 impl<M: Send + 'static> Moves<M> {
@@ -136,7 +138,7 @@ impl<M: Send + 'static> Moves<M> {
     }
 
     /// Notes a problem for the page and the apps.
-    pub fn problem(&mut self, message: String) {
+    pub fn problem(&mut self, message: Kept) {
         self.board.problem(self.clock.wall_now(), message);
     }
 
@@ -208,6 +210,9 @@ impl<M: Send + 'static> Moves<M> {
                 tracing::info!("The app {base_version} says hello.");
                 self.board.send(client, &crate::program::welcome(manifest, contracts));
             }
+            // The front took it over (`crate::language`); the round after this message sends the
+            // status and the slots in it.
+            ToAddon::SetLanguage { .. } => {}
             ToAddon::QueryStatus => self.board.answer(client),
             ToAddon::Pause => self.paused = true,
             ToAddon::Resume => self.paused = false,
@@ -228,19 +233,19 @@ impl<M: Send + 'static> Moves<M> {
                             copies: None,
                         }
                     }
-                    Err(sentence) => FromAddon::Failed { job: *job, sentence },
+                    Err(why) => FromAddon::Failed { job: *job, sentence: why.said() },
                 };
                 self.board.send(client, &answer);
                 return quit;
             }
             ToAddon::Watch { on } => self.board.watch(client, *on),
-            other => self.board.fail(client, other.label(), not_offered(self.words)),
+            other => self.board.fail(client, other.label(), &not_offered(self.words)),
         }
         false
     }
 
     /// One of the add-on's actions; whether the program ends, or why not, in the user's words.
-    fn invoked<D: Desk<Mail = M>>(&mut self, desk: &mut D, asked: Asked) -> Result<bool, String> {
+    fn invoked<D: Desk<Mail = M>>(&mut self, desk: &mut D, asked: Asked) -> Result<bool, Kept> {
         match asked {
             Asked::ReloadSettings => {
                 desk.reload();
@@ -306,15 +311,15 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Tells the jobs that wait for a clip what became of it (`super::sends`); `gate` says why no
     /// clip may go now.
-    fn answer_sends(&mut self, gate: Option<&str>) {
+    fn answer_sends(&mut self, gate: Option<Text>) {
         let running = self.running.as_ref().and_then(|running| running.clip).map(|(clip, _)| clip);
         for clip in self.sends.clips().into_iter().filter(|clip| running != Some(*clip)) {
             let skipped = self.skipped.iter().find(|skipped| skipped.clip == clip);
             let word = if let Some(skipped) = skipped {
                 Err(skipped.reason.clone())
             } else if self.asked.contains(&clip) {
-                let Some(why) = self.halted.as_deref().or(gate) else { continue };
-                let why = why.to_owned();
+                let halted = self.halted.clone();
+                let Some(why) = halted.or_else(|| gate.map(Kept::from)) else { continue };
                 self.settled(clip);
                 Err(why)
             } else {
@@ -334,7 +339,7 @@ impl<M: Send + 'static> Moves<M> {
         }
         self.facts.set_copying(None);
         let wall = self.clock.wall_now();
-        let place = self.words.place;
+        let place = self.words.place.source();
         match outcome {
             Outcome::Swept(swept) => {
                 self.swept = true;
@@ -362,7 +367,8 @@ impl<M: Send + 'static> Moves<M> {
             }
             Outcome::Clip { result: Err(Failure::Stopped), .. } => {}
             Outcome::Clip { clip, result: Err(Failure::Refused(why)) } => {
-                tracing::warn!("{} refused clip {clip}: {why}", self.words.place_first);
+                let place = self.words.place_first.source();
+                tracing::warn!("{place} refused clip {clip}: {}", why.source());
                 self.board.problem(wall, why.clone());
                 self.halted = Some(why);
             }
@@ -466,7 +472,7 @@ impl<M: Send + 'static> Moves<M> {
         match work::start(job, bench, self.post.clone()) {
             Ok(handle) => {
                 if let Some((clip, _)) = clip {
-                    tracing::info!("Copying clip {clip} to {}.", self.words.place);
+                    tracing::info!("Copying clip {clip} to {}.", self.words.place.source());
                     self.facts.set_copying(Some(clip));
                 }
                 self.running =
@@ -494,6 +500,8 @@ pub(super) struct ControlSetup<D: Desk> {
     pub(super) recorder: RecorderLink,
     pub(super) notices: Option<PipeSender<AddonPipe>>,
     pub(super) facts: Arc<Facts>,
+    /// Has the open views drawn again (`crate::language`).
+    pub(super) draw_again: Box<dyn Fn()>,
 }
 
 /// The loop (module doc).
@@ -503,6 +511,8 @@ pub(super) struct Control<D: Desk> {
     manifest: Manifest,
     mailbox: Mailbox<D::Mail>,
     recorder: RecorderLink,
+    said: Said,
+    draw_again: Box<dyn Fn()>,
     quit: bool,
 }
 
@@ -540,6 +550,8 @@ impl<D: Desk> Control<D> {
             manifest: setup.manifest,
             mailbox: setup.mailbox,
             recorder: setup.recorder,
+            said: Said::now(),
+            draw_again: setup.draw_again,
             quit: !setup.enabled,
         }
     }
@@ -600,7 +612,7 @@ impl<D: Desk> Control<D> {
     /// An ask of the add-on's own job for a clip, as if the user had made it.
     fn ask_for(&mut self, asked: Asked) {
         if let Err(why) = self.moves.invoked(&mut self.desk, asked) {
-            tracing::warn!("A job's ask for its clip was not taken: {why}");
+            tracing::warn!("A job's ask for its clip was not taken: {}", why.source());
         }
     }
 
@@ -646,7 +658,11 @@ impl<D: Desk> Control<D> {
         }
         let held_by = module.or(line).map(|reason| self.desk.waits_text(reason));
         self.moves.answer_sends(held_by);
+        let another_language = self.said.changes();
         status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
+        if another_language {
+            (self.draw_again)();
+        }
     }
 
     /// How long the mailbox may sleep: until something is worth a look ([`Self::rest`]), and while

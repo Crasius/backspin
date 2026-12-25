@@ -107,6 +107,13 @@ impl Wakes {
         self.queue.try_recv().is_ok()
     }
 
+    /// Blocks until the next wake. A wake that came since the last [`Self::drain`] returns at once.
+    /// It has no bound: nextest ends a hung test (`.config/nextest.toml`).
+    pub fn next(&self) {
+        // The queue holds a sender of its own, so it never closes while the test waits.
+        self.queue.recv().expect("the queue keeps its own sender");
+    }
+
     /// Blocks until the next wake; false when `watchdog` ran out first (the caller fails the
     /// test and says what it waited for). A wake that came since the last [`Self::drain`]
     /// returns at once.

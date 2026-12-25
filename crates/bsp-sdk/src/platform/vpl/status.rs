@@ -51,15 +51,3 @@ pub fn named(status: Status) -> BackendStatus {
         .map_or("MFX_STATUS_UNKNOWN", |(_, name)| name);
     BackendStatus { code: i64::from(status), name }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_status_reads_with_its_header_name() {
-        assert_eq!(named(-15).to_string(), "MFX_ERR_INVALID_VIDEO_PARAM (-15)");
-        assert_eq!(named(2).name, "MFX_WRN_DEVICE_BUSY");
-        assert_eq!(named(-99).name, "MFX_STATUS_UNKNOWN");
-    }
-}

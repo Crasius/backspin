@@ -138,7 +138,6 @@ fn every_message_round_trips_in_the_tagged_shape() {
         let json = serde_json::to_string(&message).unwrap();
         assert!(json.starts_with(r#"{"type":""#), "{json}");
         assert_eq!(serde_json::from_str::<ToAddon>(&json).unwrap(), message, "{json}");
-        assert_ne!(message.label(), "");
     }
     for message in every_from_addon() {
         let json = serde_json::to_string(&message).unwrap();

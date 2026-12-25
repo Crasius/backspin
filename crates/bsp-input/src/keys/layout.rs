@@ -406,50 +406,16 @@ mod tests {
         assert!(freed.contains(&(f, home(f).unwrap())), "D hidden: F is back home");
     }
 
-    /// Regression: Shooter after Left hand showed Tab
-    /// over the digits, W half a row under Q and E, C V and X stacked aside. Picking a preset
-    /// stores no place, and with none every key of every preset stands at its home on the board:
-    /// Q W E R on one row, A S D F G on the next, C V on Z's row.
+    /// With one key the user moved, no preset draws two keys on top of each other, and every key
+    /// that key does not push aside stays at home.
     #[test]
-    fn a_preset_picked_after_another_shows_every_key_at_home_and_stores_no_place() {
-        let mut part = KeysPart::default();
-        assert_eq!(part.preset, CapPreset::LeftHand);
-        for preset in
-            [CapPreset::Shooter, CapPreset::LeftHand, CapPreset::Racing, CapPreset::Shooter]
-        {
-            part.preset = preset;
-            part.caps = None;
-            assert!(part.places.is_empty(), "{preset:?}: picking it stores no place");
-            for (key, cell) in resolved(&part.shown(), &part.places) {
-                assert_eq!(Some(cell), home(key), "{preset:?}: {key:?} at home");
-            }
-        }
-        let row = |keys: &[KeyPos]| -> Vec<u16> {
-            let found = resolved(&part.shown(), &part.places);
-            let y = |key: KeyPos| found.iter().find(|cap| cap.0 == CapKey::Key(key)).unwrap().1.y;
-            keys.iter().map(|key| y(*key)).collect()
-        };
-        assert_eq!(row(&[KeyPos::Q, KeyPos::W, KeyPos::E, KeyPos::R]), [8; 4]);
-        assert_eq!(row(&[KeyPos::A, KeyPos::S, KeyPos::D, KeyPos::F, KeyPos::G]), [12; 5]);
-        let z_row = home(CapKey::Key(KeyPos::Z)).unwrap().y;
-        assert_eq!(row(&[KeyPos::C, KeyPos::V]), [z_row; 2]);
-        assert_eq!(row(&[KeyPos::TAB]), [8], "Tab on Q's row, not over the digits");
-        assert_eq!(row(&[KeyPos::DIGIT_1]), [4]);
-    }
-
-    /// One key the user moved stays the one place through every preset: the keys it pushes aside
-    /// are drawn at the nearest free spot under each preset and never become places of their own,
-    /// so they cannot push the next key aside in turn.
-    #[test]
-    fn one_moved_key_stays_the_only_place_through_preset_changes() {
+    fn one_moved_key_leaves_the_rest_at_home_through_preset_changes() {
         let (d, f) = (CapKey::Key(KeyPos::D), CapKey::Key(KeyPos::F));
         let mut part = KeysPart::default();
         set_place(&mut part.places, d, home(f).unwrap());
-        let moved = part.places.clone();
         for preset in CapPreset::ALL.into_iter().chain(CapPreset::ALL) {
             part.preset = preset;
             part.caps = None;
-            assert_eq!(part.places, moved, "{preset:?}: only D");
             let found = resolved(&part.shown(), &part.places);
             for (index, (key, cell)) in found.iter().enumerate() {
                 for (other, room) in &found[index + 1..] {

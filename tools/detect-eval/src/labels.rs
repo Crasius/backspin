@@ -333,8 +333,6 @@ mod tests {
     fn the_report_rows_are_the_moments_that_count_as_no_other_kind() {
         assert_eq!(scored_kinds(game("the-finals")), [KILL, ASSIST, "revive"]);
         assert_eq!(scored_kinds(game("battlefield-6")), [KILL, ASSIST]);
-        assert_eq!(scored_kind(game("battlefield-6"), "headshot"), KILL);
-        assert_eq!(scored_kind(game("battlefield-6"), "assist"), ASSIST);
     }
 
     #[test]

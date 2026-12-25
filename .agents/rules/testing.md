@@ -94,11 +94,11 @@ A test waits on the event its flow produces, through the seam its crate offers; 
 
 ## OS-bound tests
 Only a test that needs real operating system work can exceed the unit test budget. Explain the cost beside the test.
-- The `os_bound` modules exercise the Windows credential store and two processes racing on one sidecar.
+- The `os_bound` module of `bsp-store` races two processes on one sidecar.
 - The `bsp-setup` integration test `headless` installs, changes and removes a copy of the real setup program.
 - These tests keep every round and run whenever their package is in scope. Nextest schedules them early.
   A timer, repeated setup or unnecessary computation is a reason to fix a test (RS-TEST-08).
-- Every call to the credential store takes one mutex for the whole sign-in. The tests that call it in a row (the store's own, the share login's, the add-on process tests) run one after another in the nextest group `credential-store` (`.config/nextest.toml`), so none queues behind the race test. `the_turn_at_the_store_is_one_for_all_processes` proves the mutex across two processes.
+- Every call to the credential store takes one mutex for the whole sign-in: `every_call_to_the_store_takes_one_turn` proves that each call takes it, `the_turn_at_the_store_is_one_for_all_processes` that it holds across two processes. A test makes a few calls, never a loop of them, because every other test at the store waits meanwhile.
 
 ## Scratch files
 A durable write ends with a flush to the disk (`bsp_store::atomic`, `bsp_media`'s `DirectFile`). The volume runs the flushes of all processes one after another, so tests that write many small files queued behind each other.

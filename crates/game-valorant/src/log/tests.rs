@@ -6,7 +6,7 @@ use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::RoundState;
 use bsp_model::time::WallTime;
 
-use super::{MODES, ROUND_BREAK, RiotMatch, ValorantLog};
+use super::{RiotMatch, ValorantLog};
 
 /// A made-up match id in the log's form.
 const MATCH: &str = "0a1b2c3d-0000-4000-8000-00000000000f";
@@ -150,7 +150,7 @@ fn a_deathmatch_is_stated_with_its_mode_map_and_key_and_ends_with_its_report_que
     assert!(log.report_query().is_none(), "once per match");
 }
 
-/// A bomb match plays its first round from the map load and each next one [`ROUND_BREAK`] after
+/// A bomb match plays its first round from the map load and each next one a round break after
 /// the end before; leaving it before its end hands its query over.
 #[test]
 fn a_bomb_match_states_its_rounds_and_leaving_it_hands_the_query_over() {
@@ -173,7 +173,6 @@ fn a_bomb_match_states_its_rounds_and_leaving_it_hands_the_query_over() {
         })
         .collect();
     let next = |secs: i64| WallTime::from_unix_millis(wall(secs).as_unix_millis() + 7000);
-    assert_eq!(ROUND_BREAK.as_millis(), 7000);
     let expected = [
         (wall(13), RoundState::Playing, Some(0)),
         (wall(120), RoundState::Over, Some(0)),
@@ -226,8 +225,6 @@ fn an_unknown_mode_path_is_other_modes_and_known_paths_find_their_modes() {
         let facts = self::facts(&mut log, &lines);
         assert_eq!(stated(&facts[0]).map(|m| m.mode.key), Some(key), "{path}");
     }
-    let keys: Vec<&str> = MODES.iter().filter(|mode| mode.on_by_default).map(|m| m.key).collect();
-    assert_eq!(keys, ["standard", "swiftplay", "spike_rush", "replication", "other"]);
 }
 
 /// A truncated line, a line without a time, a malformed id and a host that is not Riot's state

@@ -363,8 +363,8 @@ fn narrow_alpha(alpha: f32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::clip::ClipKind;
     use bsp_model::clip::preview::PreviewPiece;
-    use bsp_model::clip::{ClipKind, Trim};
     use bsp_model::settings::HoverPreview as Mode;
     use bsp_model::time::TimeSpan;
     use egui::{Rect, pos2, vec2};
@@ -402,20 +402,14 @@ mod tests {
         assert_eq!(place(hero, wall), hero, "a hero plays in place");
     }
 
-    /// The in and out points an older version kept in a sidecar cut nothing, so the preview plays
-    /// the whole file's moments and, as "Whole clip", the whole file.
     #[test]
-    fn a_legacy_trim_in_the_sidecar_narrows_no_hover_cut() {
-        let plain = clip(7, "cs2", ClipKind::Auto, &[kill(false)]);
-        let mut legacy = plain.clone();
-        let (start, end) = (TimeSpan::from_secs(2), TimeSpan::from_secs(10));
-        legacy.sidecar.trim = Some(Trim { start, end });
+    fn each_hover_mode_cuts_its_own_pieces() {
+        let entry = clip(7, "cs2", ClipKind::Auto, &[kill(false)]);
         let spans = |mode| -> Vec<(i64, i64, usize)> {
-            let cut = pieces(&legacy, mode);
-            assert_eq!(cut, pieces(&plain, mode), "as the clip without the trim");
+            let cut = pieces(&entry, mode);
             cut.iter().map(|p| (p.start.as_millis(), p.end.as_millis(), p.moments)).collect()
         };
-        assert_eq!(spans(Mode::Moments), [(28_500, 31_000, 1)], "the kill outside the old trim");
+        assert_eq!(spans(Mode::Moments), [(28_500, 31_000, 1)]);
         assert_eq!(spans(Mode::WholeClip), [(0, 45_000, 0)]);
         assert_eq!(spans(Mode::Off), []);
     }

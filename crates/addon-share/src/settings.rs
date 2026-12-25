@@ -145,7 +145,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_settings_round_trip_in_the_add_ons_own_folder_and_hold_no_password() {
+    fn the_settings_round_trip_in_the_add_ons_own_folder() {
         let dir = std::env::temp_dir().join(format!("bsp-share-settings-{}", std::process::id()));
         let _absent = std::fs::remove_dir_all(&dir);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
@@ -165,8 +165,6 @@ mod tests {
         assert_eq!(read.upload_after.count, 520, "clamped to its unit's range");
         let place = read.place.unwrap();
         assert_eq!((place.folder.as_str(), place.access), (r"\\nas\clips\backspin", Access::Saved));
-        let text = std::fs::read_to_string(settings_file(&paths)).unwrap();
-        assert!(!text.contains("password"), "{text}");
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 }

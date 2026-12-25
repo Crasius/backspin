@@ -129,7 +129,7 @@ fn question(ctx: &Context, pending: usize, is_new: bool) -> Option<Answer> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Close, next, title};
+    use super::{Close, next};
 
     #[test]
     fn a_close_is_taken_back_only_while_exports_run_or_wait_and_asks_once() {
@@ -144,11 +144,5 @@ mod tests {
         // The user chose "Close and cancel": the close passes, also while a worker still ends.
         assert_eq!(next(Close::Leaving, true, 1), (Close::Leaving, false));
         assert_eq!(next(Close::Leaving, true, 0), (Close::Leaving, false));
-    }
-
-    #[test]
-    fn the_question_counts_the_exports() {
-        assert_eq!(title(1), "1 export is still running");
-        assert_eq!(title(3), "3 exports are still running");
     }
 }

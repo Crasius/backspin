@@ -86,35 +86,3 @@ pub static MODES: [ModeDef; 8] = [
         switch: false,
     },
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_mode_has_its_own_def_with_the_board_words_and_the_defaults() {
-        let all = [
-            Cs2Mode::Competitive,
-            Cs2Mode::Wingman,
-            Cs2Mode::Casual,
-            Cs2Mode::Deathmatch,
-            Cs2Mode::ArmsRace,
-            Cs2Mode::Retakes,
-            Cs2Mode::Workshop,
-            Cs2Mode::Other,
-        ];
-        let keys: Vec<&str> = all.iter().map(|mode| mode.def().key).collect();
-        let listed: Vec<&str> = MODES.iter().map(|mode| mode.key).collect();
-        assert_eq!(keys, listed, "one def per mode, in the settings' order");
-        let on: Vec<&str> = MODES.iter().filter(|m| m.on_by_default).map(|m| m.key).collect();
-        assert_eq!(on, ["competitive", "wingman", "other"]);
-        assert_eq!(Cs2Mode::Workshop.def().label, "Workshop maps", "the board's words");
-        assert_eq!(MODES.iter().filter(|mode| mode.switch).count(), 7, "every known mode");
-        assert_eq!(Cs2Mode::Workshop.def().in_a_match, "a workshop or custom map");
-        assert_eq!(Cs2Mode::Deathmatch.def().in_a_match, "Deathmatch");
-        let on_clips: Vec<Option<&str>> = all.iter().map(|mode| mode.on_a_clip()).collect();
-        let labels: Vec<Option<&str>> =
-            MODES.iter().map(|mode| mode.switch.then_some(mode.label)).collect();
-        assert_eq!(on_clips, labels, "a clip is filed under its mode's switch, or under none");
-    }
-}

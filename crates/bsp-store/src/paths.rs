@@ -331,23 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn the_fallback_folder_sits_in_the_local_folder_whatever_the_clips_folder() {
-        let storage = StorageSettings {
-            clips_folder: Some(PathBuf::from(r"E:\Clips")),
-            ..StorageSettings::default()
-        };
-        let moved = paths().with_storage(&storage);
-        assert_eq!(moved.fallback_clips_dir(), Path::new(r"C:\local\fallback-clips"));
-        assert_eq!(moved.fallback_clips_dir(), paths().fallback_clips_dir());
-    }
-
-    #[test]
-    fn an_add_ons_data_folder_sits_in_the_local_folder_by_its_id() {
-        let id = AddonId::new("cloud-s3").unwrap();
-        assert_eq!(paths().addon_dir(&id), Path::new(r"C:\local\addons\cloud-s3"));
-    }
-
-    #[test]
     fn a_clips_folder_inside_onedrive_is_refused() {
         for (folder, refused) in [
             (r"C:\Users\me\OneDrive\Videos\Clips", true),

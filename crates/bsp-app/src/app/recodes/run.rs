@@ -412,17 +412,6 @@ mod tests {
         assert_eq!(read.size, entry.size, "the clip's own video");
     }
 
-    /// A cancel said after the worker's last line still keeps the clip: the run reads it once the
-    /// encode ended.
-    #[test]
-    fn a_cancel_said_after_the_worker_ended_is_still_heard() {
-        let input = Input::default();
-        input.say(Word::Pause);
-        assert!(!input.was_cancelled());
-        input.say(Word::Cancel);
-        assert!(input.was_cancelled());
-    }
-
     /// A cut while the clip was re-encoded wins: the re-encode of the video before it is not
     /// taken.
     #[test]

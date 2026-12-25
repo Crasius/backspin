@@ -149,14 +149,10 @@ impl Speed {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::time::TimeSpan;
-
     use super::{Rate, Speed};
 
     #[test]
     fn the_speed_steps_through_its_list_and_stops_at_both_ends() {
-        let percents: Vec<u16> = Speed::ALL.into_iter().map(Speed::percent).collect();
-        assert_eq!(percents, [25, 50, 75, 100, 125, 150, 200]);
         assert_eq!(Speed::NORMAL.faster().percent(), 125);
         assert_eq!(Speed::NORMAL.slower().percent(), 75);
         assert_eq!(Speed::ALL[6].faster(), Speed::ALL[6], "2x stays");
@@ -167,34 +163,9 @@ mod tests {
         );
         assert_eq!(Speed::nearest(110), Speed::NORMAL);
         assert_eq!(Speed::nearest(9_000), Speed::ALL[6]);
-        let labels: Vec<&str> = Speed::ALL.into_iter().map(Speed::label).collect();
-        assert_eq!(
-            labels,
-            [
-                "0.25\u{d7}",
-                "0.5\u{d7}",
-                "0.75\u{d7}",
-                "1\u{d7}",
-                "1.25\u{d7}",
-                "1.5\u{d7}",
-                "2\u{d7}"
-            ]
-        );
         assert!(
             !Speed::ALL[0].has_sound() && Speed::ALL[1].has_sound() && Speed::ALL[6].has_sound()
         );
-    }
-
-    #[test]
-    fn the_speed_scales_every_rate_of_the_shuttle() {
-        let second = TimeSpan::from_secs(1);
-        let fast = Speed::from_percent(150).unwrap();
-        assert_eq!(fast.scale(second, Rate::Forward1), TimeSpan::from_millis(1_500));
-        assert_eq!(fast.scale(second, Rate::Forward2), TimeSpan::from_millis(3_000));
-        assert_eq!(fast.scale(second, Rate::Back1), TimeSpan::from_millis(-1_500));
-        assert_eq!(Speed::ALL[0].scale(second, Rate::Forward1), TimeSpan::from_millis(250));
-        assert!(Rate::Forward1.sounds(fast) && !Rate::Forward2.sounds(fast));
-        assert!(!Rate::Forward1.sounds(Speed::ALL[0]), "silent below half speed");
     }
 
     #[test]

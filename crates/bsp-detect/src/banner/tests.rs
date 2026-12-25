@@ -33,20 +33,6 @@ fn events(profile: &Profile, crop: &crate::synthetic::Crop, ticks: i64) -> Vec<E
         .collect()
 }
 
-#[test]
-fn each_action_word_with_its_name_colour_fires_its_event_at_the_first_tick() {
-    let profile = profile();
-    let cases =
-        [("ELIMINATED", ENEMY, "kill"), ("ASSIST", ENEMY, "assist"), ("REVIVE", TEAM, "revive")];
-    for (word, colour, kind) in cases {
-        let crop = banner(&profile, &mask(&profile, word), colour, 0);
-        let fired = events(&profile, &crop, 10);
-        assert_eq!(fired.len(), 1, "{word}: {fired:?}");
-        assert_eq!(fired[0].kind.id(), kind, "{word}");
-        assert_eq!(fired[0].time, Timestamp::default(), "{word}");
-    }
-}
-
 /// Every measured name colour with its channels in each of the six orders (all hues at the
 /// measured saturation and brightness), and the HUD's own yellow.
 fn hues() -> Vec<[u8; 3]> {

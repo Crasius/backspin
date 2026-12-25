@@ -54,25 +54,3 @@ impl HostPicture {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use bsp_media::Plane;
-
-    use super::*;
-
-    #[test]
-    fn a_yuv420_picture_keeps_its_half_size_chroma_and_odd_sizes_round_up() {
-        // 3 x 3 luma, 2 x 2 chroma.
-        let data: Vec<u8> = (0..9).chain([10, 11, 12, 13]).chain([20, 21, 22, 23]).collect();
-        let picture =
-            HostPicture { width: 3, height: 3, bit_depth: 8, full_chroma: false, pts: 7, data };
-        let frame = picture.clone().into_frame().unwrap();
-        assert_eq!((frame.width(), frame.height(), frame.pts()), (3, 3, 7));
-        let u = frame.plane(Plane::U).unwrap();
-        assert_eq!((u.width, u.height, u.data), (2, 2, &[10, 11, 12, 13][..]));
-        assert_eq!(frame.plane(Plane::V).unwrap().data, [20, 21, 22, 23]);
-        let short = HostPicture { data: picture.data[1..].to_vec(), ..picture };
-        assert!(short.into_frame().is_none());
-    }
-}

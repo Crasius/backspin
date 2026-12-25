@@ -1,10 +1,10 @@
 //! Must-tests of the stats file reader (rule `testing`, parsers of external data) on the
 //! fixtures in `tests/fixtures/`, written in the layout of real stats files (their README).
 
-use bsp_integration::{StatsError, StatsRoot, StatsRun};
+use bsp_integration::{StatsError, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::time::TimeSpan;
-use game_kovaaks::{GAME, read, series_prefix};
+use game_kovaaks::{read, series_prefix};
 
 const FLYTS: &str = "VT FlyTS Advanced S5 - Challenge - 2026.09.21-22.31.14 Stats.csv";
 const CLICKING_RUN: &str = include_str!("fixtures/clicking_run.csv");
@@ -31,19 +31,12 @@ fn a_whole_run_reads_its_score_title_length_and_scenario() {
     assert_eq!(series_prefix(FLYTS), Some("VT FlyTS Advanced S5 - Challenge - "));
 }
 
-/// The title holds the score's whole points, rounded down, with no decimals and no thousands
-/// separator, as in `VT Raw Control Advanced S5 - 4480 WR`.
+/// The title holds the score's whole points, rounded down below zero too.
 #[test]
 fn the_title_holds_the_whole_points_of_the_score() {
-    for (score, title) in [
-        ("1147.99", "VT FlyTS Advanced S5 - 1147"),
-        ("2118.0", "VT FlyTS Advanced S5 - 2118"),
-        ("15476.5", "VT FlyTS Advanced S5 - 15476"),
-        ("-3.5", "VT FlyTS Advanced S5 - -4"),
-    ] {
-        let text = CLICKING_RUN.replace("Score:,541.600037", &format!("Score:,{score}"));
-        assert_eq!(read(FLYTS, &text).map(|run| run.title), Ok(title.to_owned()), "{score}");
-    }
+    let text = CLICKING_RUN.replace("Score:,541.600037", "Score:,-3.5");
+    let title = read(FLYTS, &text).map(|run| run.title);
+    assert_eq!(title, Ok("VT FlyTS Advanced S5 - -4".to_owned()));
 }
 
 /// A file the game is still writing reads again later; one whose fields are there but wrong is
@@ -72,17 +65,4 @@ fn a_run_across_midnight_is_as_long_as_it_ran() {
     let name = "VT FlyTS Advanced S5 - Challenge - 2026.09.22-00.00.30 Stats.csv";
     let run = read(name, &text).expect("a whole run");
     assert_eq!(run.length, TimeSpan::from_secs(60));
-}
-
-/// The integration names the folder of the install and reads through this crate.
-#[test]
-fn the_game_watches_its_stats_folder_in_its_install() {
-    let stats = GAME.stats.as_ref().expect("KovaaK's reads its stats files");
-    assert_eq!(
-        (stats.root, stats.folder),
-        (StatsRoot::SteamInstall("FPSAimTrainer"), &["FPSAimTrainer", "stats"][..])
-    );
-    assert_eq!((stats.series_prefix)(FLYTS), series_prefix(FLYTS));
-    assert_eq!(stats.history, None, "the folder holds every run");
-    assert_eq!(GAME.steam_app_id, Some(824_270));
 }

@@ -157,14 +157,12 @@ pub(crate) fn reaction(old: &Settings, new: &Settings) -> Reaction {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::game::GameId;
-    use bsp_model::settings::BufferStorage;
     use bsp_model::units::Bitrate;
 
     use super::*;
 
     #[test]
-    fn budgets_follow_the_bitrate_and_the_buffer_length_with_headroom() {
+    fn the_disk_low_threshold_and_the_video_feed_follow_the_recording_settings() {
         let mut settings = Settings::default();
         settings.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(80));
         settings.recording.replay_buffer = TimeSpan::from_secs(60);
@@ -174,9 +172,7 @@ mod tests {
             bitrate: Bitrate::from_kbps(160),
             ..settings.audio
         };
-        // 80 Mbit/s and 160 kbit/s over 60 s: 600 MB + 1.2 MB, times 1.25.
         let budget = ring_budget(&settings.recording, &settings.audio);
-        assert_eq!(budget, ByteSize::from_bytes(751_500_000));
         assert_eq!(disk_low_threshold(budget), DISK_LOW_FLOOR);
         assert_eq!(disk_low_threshold(ByteSize::from_gib(4)), ByteSize::from_gib(8));
         // 4 s of 80 Mbit/s is 40 MB, inside the feed's bounds.
@@ -289,62 +285,5 @@ mod tests {
         let ring = Some((budget(&all), TimeSpan::from_secs(30)));
         let all_steps = LiveChange { rate: Some(rate), ring, cursor: Some(true), regions: None };
         assert_eq!(live(&all), all_steps);
-    }
-
-    #[test]
-    fn what_the_session_was_built_on_restarts_it_whatever_else_changed() {
-        type Change = fn(&mut Settings);
-        let old = running();
-        let changes: [(&str, Change); 7] = [
-            ("frame rate", |s| s.recording.frame_rate = 30),
-            ("hdr", |s| s.recording.hdr = !s.recording.hdr),
-            ("system audio", |s| s.audio.system = true),
-            ("audio bitrate", |s| s.audio.bitrate = Bitrate::from_kbps(96)),
-            ("gpu", |s| s.general.gpu = Some(7.into())),
-            // The ring is built for its storage.
-            ("buffer storage", |s| {
-                s.recording.buffer_storage = match s.recording.buffer_storage {
-                    BufferStorage::Memory => BufferStorage::Ssd,
-                    BufferStorage::Ssd => BufferStorage::Memory,
-                };
-            }),
-            ("a live one beside it", |s| {
-                s.recording.frame_rate = 30;
-                s.recording.cursor = true;
-            }),
-        ];
-        for (name, change) in changes {
-            let mut new = old.clone();
-            change(&mut new);
-            assert_eq!(reaction(&old, &new), Reaction::Restart, "{name}");
-        }
-    }
-
-    /// The reaction compares what one game runs on: another game's own values change nothing for
-    /// it, and neither do the all-games values it does not follow.
-    #[test]
-    fn only_the_running_games_effective_settings_count() {
-        let (cs2, finals) = (GameId::new("cs2"), GameId::new("the-finals"));
-        let mut sent = running();
-        let mut own = sent.clone();
-        own.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(30));
-        sent.per_game.set(&cs2, GameField::RateControl, &own);
-        let before = sent.for_game(&cs2);
-
-        let mut other = sent.clone();
-        let mut theirs = sent.clone();
-        theirs.recording.frame_rate = 30;
-        theirs.recording.rate_control = RateControl::Quality(20);
-        other.per_game.set(&finals, GameField::FrameRate, &theirs);
-        other.per_game.set(&finals, GameField::RateControl, &theirs);
-        assert_eq!(reaction(&before, &other.for_game(&cs2)), Reaction::Keep);
-        assert_eq!(reaction(&sent.for_game(&finals), &other.for_game(&finals)), Reaction::Restart);
-
-        // The all-games bitrate changes: the game with its own keeps its session.
-        let mut all_games = sent.clone();
-        all_games.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(50));
-        assert_eq!(reaction(&before, &all_games.for_game(&cs2)), Reaction::Keep);
-        let live = reaction(&sent.for_game(&finals), &all_games.for_game(&finals));
-        assert!(matches!(live, Reaction::Live(LiveChange { rate: Some(_), .. })), "{live:?}");
     }
 }

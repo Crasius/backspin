@@ -599,26 +599,3 @@ pub fn utilization_3d(process: GpuProcess, seconds: u32) -> Result<f64> {
         )),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn configs_read_as_rate_and_busy_share() {
-        let paced = GpuLoadConfig::parse("144:0.9").unwrap();
-        assert_eq!(paced, GpuLoadConfig { rate: 144, busy: 0.9 });
-        assert!(paced.paced());
-        assert!(!GpuLoadConfig::parse(" 60 : 1 ").unwrap().paced());
-        for bad in ["144", "0:0.5", "144:0", "144:1.5", "x:0.5"] {
-            assert_eq!(GpuLoadConfig::parse(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn percentiles_take_the_nearest_rank() {
-        let mut nanos: Vec<u64> = (1..=100).map(|us| us * 1000).collect();
-        assert_eq!(Percentiles::of(&mut nanos), Percentiles { p50: 50, p99: 99 });
-        assert_eq!(Percentiles::of(&mut []), Percentiles::default());
-    }
-}

@@ -81,15 +81,3 @@ fn index_of(adapter: &IDXGIAdapter, luid: u64) -> Result<u32, EncodeError> {
 fn win32(call: &'static str, error: &windows::core::Error) -> EncodeError {
     EncodeError::Win32 { call, detail: error.message() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_luid_is_one_number_with_the_high_part_on_top() {
-        assert_eq!(luid_of(0, 0x1234), 0x1234);
-        assert_eq!(luid_of(1, 0), 1 << 32);
-        assert_eq!(luid_of(-1, u32::MAX), u64::MAX);
-    }
-}

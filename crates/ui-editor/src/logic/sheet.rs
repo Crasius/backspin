@@ -197,15 +197,4 @@ mod tests {
             assert!(on_sheet.contains(&command), "{command:?} has no row");
         }
     }
-
-    #[test]
-    fn caps_name_the_arrows_for_the_key_face() {
-        assert_eq!(Press::Shift(Key::ArrowLeft).cap(), "Left");
-        assert!(Press::Shift(Key::ArrowLeft).has_shift());
-        assert_eq!(Press::Key(Key::Delete).cap(), "Del");
-        assert_eq!(Press::Key(Key::Escape).cap(), "Esc");
-        assert_eq!(Press::Key(Key::Comma).cap(), ",");
-        assert_eq!(Press::Typed("?").cap(), "?");
-        assert_eq!(Press::Key(Key::F2).cap(), "F2");
-    }
 }

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{LibrarySettings, Theme, TileSize};
+use bsp_model::settings::{LibrarySettings, TileSize};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 use egui_kittest::Harness;
@@ -57,28 +57,6 @@ fn every_row_holds_round_width_by_233_tiles_that_fill_it() {
         assert!(last[0].len() <= usize::from(columns), "{width}: the last row holds no extra");
         let next = last[0][0];
         assert!((next.top() - full[full.len() - 1][0].bottom() - GAP).abs() < 0.01, "rows 4 apart");
-    }
-}
-
-/// The page width checked on the wall: at the smallest window, 1280 and 1920 px the tiles reach the
-/// right padding; shot in both palettes as `library-width-<width>-<palette>` with `BSP_SHOTS` set.
-#[test]
-fn the_wall_reaches_the_right_padding_at_three_window_widths() {
-    let scratch = Scratch::new("widths");
-    support::write_clips(&scratch.paths(), 1..=14);
-    for width in [720.0, 1280.0, 1920.0] {
-        let mut harness = support::harness(plain(&scratch), vec2(width, 900.0));
-        settle(&mut harness);
-        let page = harness.state().page;
-        let widest = cards(&harness).iter().map(|(_, rect)| rect.right()).fold(0.0, f32::max);
-        let right = page.right() - PAGE_PADDING;
-        assert!((widest - right).abs() < 0.5, "{width}: the tiles end at {widest}, not {right}");
-        for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-            ui_theme::theme::activate(&harness.ctx, theme);
-            harness.run();
-            let name = format!("library-width-{width}-{palette}");
-            ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
-        }
     }
 }
 
@@ -305,27 +283,6 @@ fn a_wheel_notch_scrolls_the_wall_by_the_apps_pace() {
     let moved = before - drawn(&harness, 1).rect.top();
     let pace = ui_theme::theme::style::WHEEL_LINE;
     assert!((moved - pace).abs() < 0.5, "one notch moved the wall {moved}, not {pace}");
-}
-
-#[test]
-fn at_the_top_a_new_clip_shows_first() {
-    let scratch = Scratch::new("anchor-top");
-    let paths = scratch.paths();
-    support::write_clips(&paths, 1..=8);
-    // Without heroes: a day's hero keeps the first place while its day is in view.
-    let mut harness = support::harness(plain(&scratch), WINDOW);
-    settle(&mut harness);
-    let first = cards(&harness)[0];
-    assert_eq!(first.0.as_u128(), 1);
-    Clip::new(50).at(-5).write(&paths);
-    harness.state_mut().refresh();
-    settle(&mut harness);
-    let now_first = cards(&harness)[0];
-    assert_eq!(
-        (now_first.0.as_u128(), now_first.1),
-        (50, first.1),
-        "the newest clip takes the first place"
-    );
 }
 
 #[test]

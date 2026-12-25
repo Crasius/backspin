@@ -46,7 +46,6 @@ fn a_sample_reads_the_routes_interface_and_allocates_nothing() {
     let second = counters.sample(clock.now()).unwrap();
     assert_eq!(second.interface, first.interface);
     assert!(second.received >= first.received && second.sent >= first.sent, "counters grow");
-    println!("loopback: {:.2} us per sample", micros_per_sample(&mut counters));
 
     let v6 = LineCounters::to(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)).sample(first.at);
     assert_eq!(v6.map(|sample| sample.interface).ok(), Some(first.interface), "::1 routes too");

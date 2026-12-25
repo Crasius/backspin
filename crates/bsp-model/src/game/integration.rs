@@ -146,39 +146,6 @@ mod tests {
         assert!(!SourceState::Waiting.is_problem());
     }
 
-    #[test]
-    fn the_last_event_is_the_latest_of_its_sources() {
-        let push = GameSource::LocalApiPush;
-        let mut game = GameIntegration {
-            game: GameId::new("dota-2"),
-            auto_clips: false,
-            sources: vec![
-                source(push, SourceState::Off),
-                source(GameSource::ScreenRules, SourceState::Off),
-            ],
-        };
-        assert_eq!(game.last_event(), None);
-        game.sources[0].last_event = Some(WallTime::from_unix_millis(5));
-        game.sources[1].last_event = Some(WallTime::from_unix_millis(9));
-        assert_eq!(game.last_event(), Some(WallTime::from_unix_millis(9)));
-    }
-
-    #[test]
-    fn states_read_and_write_as_tagged_objects() {
-        let states = [
-            SourceState::NotRunning,
-            SourceState::PortInUse { port: 52_317 },
-            SourceState::Problem { reason: "No.".to_owned() },
-            SourceState::ModeOff { mode: "deathmatch".to_owned(), map: "de_dust2".to_owned() },
-        ];
-        let json = serde_json::to_string(&states).unwrap();
-        assert_eq!(
-            json,
-            r#"[{"state":"not_running"},{"state":"port_in_use","port":52317},{"state":"problem","reason":"No."},{"state":"mode_off","mode":"deathmatch","map":"de_dust2"}]"#
-        );
-        assert_eq!(serde_json::from_str::<Vec<SourceState>>(&json).unwrap(), states);
-    }
-
     /// An older recorder still lists event kinds per source (`bsp-ipc`, module `protocol`); the
     /// status reads without them.
     #[test]

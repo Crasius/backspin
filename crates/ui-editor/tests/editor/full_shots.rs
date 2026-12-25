@@ -28,8 +28,6 @@ use crate::shots as boards;
 /// The full-screen shots' screen and the wide screen of the ambient fill.
 const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
 const WIDE: Vec2 = Vec2::new(2560.0, 1080.0);
-/// The sample clip's last frame.
-const LAST: usize = fixture::BOARD_FRAMES - 1;
 
 /// The sample clip in the Viewer on a screen of `size` with `trim` saved, at the shots' playhead,
 /// in full screen with the pointer on the picture.
@@ -148,35 +146,6 @@ fn the_full_screen_trim_board() {
     assert!(rig.shell().editor().is_fullscreen(), "Trim stays in full screen");
     assert!(has_button(&rig, "Save as new clip"), "the trim bar");
     save(&mut rig, "full-trim");
-}
-
-#[test]
-fn the_full_screen_end_card_board() {
-    let _watchdog = Watchdog::new("full screen end board", DEADLINE);
-    let (mut rig, _cold) = boards::board_at(
-        "shot-full-end",
-        (Mode::Viewer, None),
-        fixture::BOARD_KINDS,
-        (SCREEN, 0.0),
-    );
-    rig.click_at(rig.strip_at(0.995));
-    rig.settle("the playhead near the end and both neighbours' first frames", |shell| {
-        let editor = shell.editor();
-        editor.player().shown().is_some_and(|shown| shown.index + 30 >= LAST)
-            && editor.held_first_frames() == 2
-    });
-    enter(&mut rig);
-    rig.press(Key::Space);
-    rig.started();
-    rig.clock.advance(TimeSpan::from_secs(2));
-    rig.settle("the stop on the last frame", |shell| {
-        let player = shell.editor().player();
-        player.state() == PlayerState::Ready
-            && player.position() >= frames(i64::try_from(LAST).unwrap())
-    });
-    rig.harness.step();
-    assert!(has_button(&rig, "Replay") && has_button(&rig, "Play next"), "the end card");
-    save(&mut rig, "full-end");
 }
 
 #[test]

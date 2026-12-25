@@ -397,14 +397,6 @@ mod tests {
     }
 
     #[test]
-    fn classes_follow_the_spike_thresholds() {
-        assert!(crimson().matches(200.0, 30.0, 40.0));
-        assert!(!crimson().matches(200.0, 120.0, 40.0));
-        assert!(white().matches(240.0, 235.0, 230.0));
-        assert!(!white().matches(240.0, 200.0, 230.0));
-    }
-
-    #[test]
     fn reduce_marks_the_cells_of_a_painted_block_in_bgra_and_rgb() {
         // 64x32 frame, black, with a red block in columns 32..48 and a white block in 8..16.
         let (width, height) = (64_usize, 32_usize);

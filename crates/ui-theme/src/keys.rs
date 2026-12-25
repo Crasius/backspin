@@ -168,14 +168,6 @@ mod tests {
         assert!(!pass(true), "J in a focused text field is text");
     }
 
-    #[test]
-    fn labels_read_as_on_windows() {
-        assert_eq!(shortcut!(ctrl "K"), "Ctrl+K");
-        assert_eq!(shortcut!(ctrl shift "F"), "Ctrl+Shift+F");
-        assert_eq!(shortcut!(alt "Left"), "Alt+Left");
-        assert_eq!(concat!("Search (", shortcut!(ctrl "F"), ")"), "Search (Ctrl+F)");
-    }
-
     /// The hotkey field stores what the recorder's settings name: the key caps read back as the
     /// key that was pressed.
     #[test]

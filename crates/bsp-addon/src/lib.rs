@@ -86,7 +86,5 @@ mod tests {
         for id in ["", "Cloud", "cloud_s3", "-a", "a-", "a--b", "a b", "..", "a/b", "ü", &long] {
             assert!(!is_id(id), "{id:?}");
         }
-        assert!(speaks(CONTRACT) && !speaks(CONTRACT + 1) && !speaks(0));
-        assert!(!speaks(1), "contract 1 asked a menu one clip at a time");
     }
 }

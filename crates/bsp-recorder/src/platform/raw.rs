@@ -242,14 +242,6 @@ mod tests {
         mouse
     }
 
-    /// The layout the offsets above stand on \[docs: `RAWINPUT`, 64-bit\].
-    #[test]
-    fn the_structures_have_the_sizes_of_a_64_bit_build() {
-        assert_eq!((HEADER, DATA), (24, 24));
-        assert_eq!((size_of::<RAWMOUSE>(), size_of::<RAWKEYBOARD>()), (24, 16));
-        assert_eq!((size_of::<RAWINPUT>(), SHORTEST), (48, 40));
-    }
-
     #[test]
     fn a_buffer_of_mixed_structures_is_walked_block_by_block() {
         let mut buffer = vec![0_u64; 32];
@@ -299,7 +291,6 @@ mod tests {
     #[test]
     fn a_batch_has_room_for_every_structure_one_read_can_return() {
         let queue = WinRawQueue::new();
-        assert_eq!(size_of_val(&*queue.buffer), READ_REPORTS * size_of::<RAWINPUT>());
         assert!(queue.capacity() * SHORTEST <= size_of_val(&*queue.buffer));
         assert!((queue.capacity() + 1) * SHORTEST > size_of_val(&*queue.buffer));
     }

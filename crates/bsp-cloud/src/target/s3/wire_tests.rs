@@ -666,22 +666,31 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
     }
 }
 
-/// The product's timeouts, short enough for a test: a part whose answer never comes, or whose
-/// bytes stop moving, fails within a fraction of a second (`crate::http`, Timeouts).
-const QUICK: Timeouts = Timeouts {
-    resolve: Duration::from_secs(2),
-    connect: Duration::from_secs(2),
-    send_head: Duration::from_secs(2),
-    answer: Duration::from_millis(300),
-    per_io: Duration::from_millis(300),
+/// Timeouts that never end a call in a test: the resource guard suspends a test run for minutes
+/// on a loaded machine, and each test's `Watchdog` is its hang guard.
+const PATIENT: Timeouts = Timeouts {
+    resolve: Duration::from_secs(3600),
+    connect: Duration::from_secs(3600),
+    send_head: Duration::from_secs(3600),
+    answer: Duration::from_secs(3600),
+    per_io: Duration::from_secs(3600),
 };
 
+/// [`PATIENT`] with a short wait for an answer: a part whose answer never comes, or whose bytes
+/// stop moving, fails within a fraction of a second (`crate::http`, Timeouts).
+const QUICK: Timeouts =
+    Timeouts { answer: Duration::from_millis(300), per_io: Duration::from_millis(300), ..PATIENT };
+
 /// Uploads `len` bench bytes as one piece through the transfer, to the S3 target at `canned`
-/// with the [`QUICK`] timeouts, on the transfer bench's clock: its back-off waits move the
+/// with `timeouts`, on the transfer bench's clock: its back-off waits move the
 /// clock, not the test. The outcome and how many back-off waits there were.
-fn upload_through(canned: &Canned, len: usize) -> (Result<Uploaded, TransferError>, usize) {
+fn upload_through(
+    canned: &Canned,
+    len: usize,
+    timeouts: Timeouts,
+) -> (Result<Uploaded, TransferError>, usize) {
     let endpoint = format!("http://127.0.0.1:{}", canned.port);
-    let target = bounded_at(&endpoint, false, QUICK).unwrap();
+    let target = bounded_at(&endpoint, false, timeouts).unwrap();
     let bench = Bench::new("s3-wire");
     let video = bench.file("cs2/a.mp4", len);
     let pace = Pace::new(&bench.clock, &bench.wait, None);
@@ -722,10 +731,11 @@ fn piece_taken(len: usize) -> [Step; 2] {
 fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
     // Larger than a socket's buffers, so the cut comes while the body is still being written.
     const LEN: usize = 8 << 20;
-    let _watchdog = Watchdog::new("cut-part", Duration::from_secs(30));
+    let _watchdog = Watchdog::new("cut-part", Duration::from_secs(60));
     let [taken, head] = piece_taken(LEN);
     let canned = serve(vec![Step::Cut, taken, head]);
-    let (uploaded, waits) = upload_through(&canned, LEN);
+    // The cut ends the first part, no timeout does.
+    let (uploaded, waits) = upload_through(&canned, LEN, PATIENT);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the cut");
     let requests = canned.requests();
@@ -742,7 +752,7 @@ fn a_part_the_target_never_answers_times_out_goes_again_and_the_upload_completes
     let _watchdog = Watchdog::new("held-part", Duration::from_secs(10));
     let [taken, head] = piece_taken(LEN);
     let canned = serve(vec![Step::Hold, taken, head]);
-    let (uploaded, waits) = upload_through(&canned, LEN);
+    let (uploaded, waits) = upload_through(&canned, LEN, QUICK);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the timeout");
     assert_eq!(canned.requests().len(), 3);

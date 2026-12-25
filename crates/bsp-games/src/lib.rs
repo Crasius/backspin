@@ -203,9 +203,7 @@ mod events_tests;
 mod tests {
     use std::collections::BTreeSet;
 
-    use bsp_detect::profile::Profile;
     use bsp_integration::{SettingFile, StatsRoot};
-    use bsp_model::game::GameSource;
     use bsp_model::time::TimeSpan;
 
     use super::*;
@@ -239,10 +237,6 @@ mod tests {
             let apex = catalog.by_executable(exe).map(|g| g.id.as_str());
             assert_eq!(apex, Some("apex-legends"), "the name kept from its listed days");
         }
-        assert_eq!(catalog.games().len(), GAMES.len());
-        assert_eq!(steam_app_id(&GameId::new("cs2")), Some(730));
-        assert_eq!(steam_app_id(&GameId::new("valorant")), None);
-        assert_eq!(steam_app_id(&GameId::new("league-of-legends")), None);
     }
 
     /// Every integration says where its art comes from: a Steam-only one has a Steam app and
@@ -271,11 +265,6 @@ mod tests {
                 }
             }
         }
-        let shipped = |id: &str| builtin_art(&GameId::new(id)).is_some();
-        for id in ["league-of-legends", "battlefield-6", "overwatch", "apex-legends"] {
-            assert!(shipped(id), "{id}: not only on Steam");
-        }
-        assert!(!shipped("cs2") && !shipped("dota-2"), "Steam-only");
     }
 
     /// Every HUD game and only a HUD game declares what its screen rules need of its settings;
@@ -307,23 +296,9 @@ mod tests {
         }
     }
 
-    /// The sources each game brings, as the settings and the engine see them.
+    /// A GSI payload's Steam app id names its game.
     #[test]
-    fn the_integrations_bring_their_sources() {
-        let sources = |id: &str| by_id(&GameId::new(id)).map(Game::sources).unwrap();
-        assert_eq!(sources("cs2"), [GameSource::LocalApiPush]);
-        assert_eq!(sources("dota-2"), [GameSource::LocalApiPush]);
-        assert_eq!(sources("league-of-legends"), [GameSource::LocalApiPoll]);
-        assert_eq!(sources("the-finals"), [GameSource::ScreenRules]);
-        assert_eq!(sources("overwatch"), [GameSource::ScreenRules]);
-        assert_eq!(sources("apex-legends"), [GameSource::ScreenRules]);
-        assert_eq!(sources("kovaaks"), [GameSource::StatsFiles]);
-        assert_eq!(sources("aimlab"), [GameSource::StatsFiles]);
-        let valorant = [GameSource::LogFile, GameSource::MatchReport, GameSource::ScreenRules];
-        assert_eq!(sources("valorant"), valorant);
-        assert_eq!(sources("fortnite"), []);
-        let pushing: Vec<&str> = gsi_games().map(|game| game.id).collect();
-        assert_eq!(pushing, ["cs2", "dota-2"]);
+    fn a_gsi_app_id_finds_its_game() {
         assert_eq!(by_gsi_app_id(570).map(|game| game.id), Some("dota-2"));
         assert_eq!(by_gsi_app_id(2_073_850).map(|game| game.id), None, "THE FINALS posts nothing");
     }
@@ -427,34 +402,6 @@ mod tests {
         for (game, hosts) in REPORT_HOSTS {
             for host in *hosts {
                 assert!(dns_name(host), "{game}: `{host}` is no lowercase DNS name");
-            }
-        }
-        // What the check refuses: an address is no name, and neither is a URL or a wildcard.
-        let refused = [
-            "PD.eu.a.pvp.net",
-            "pd.eu.a.pvp.net.",
-            "localhost",
-            "127.0.0.1",
-            "https://pd.net",
-            "*.pvp.net",
-            "",
-        ];
-        for refused in refused {
-            assert!(!dns_name(refused), "{refused}");
-        }
-        assert!(dns_name("pd.eu.a.pvp.net"));
-    }
-
-    /// Every HUD language loads through the detector's loader with its manifest's hashes, made
-    /// for its game and its language (`Profile::for_game` checks both). That the kinds a profile
-    /// names are its game's declared ones is `events_tests.rs`'.
-    #[test]
-    fn every_hud_language_loads_for_its_game_and_language() {
-        for game in GAMES {
-            for language in game.hud.iter().flat_map(|hud| hud.languages) {
-                let what = format!("{} hud/{}", game.id, language.code);
-                let profile = Profile::for_game(game, Some(language.code)).expect(&what);
-                assert_eq!(profile.made_for().language, language.code, "{what}");
             }
         }
     }

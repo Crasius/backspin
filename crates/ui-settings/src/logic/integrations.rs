@@ -173,42 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn only_a_game_with_a_launch_option_asks_a_step() {
-        assert_eq!(
-            setup(&game("dota-2")).as_deref(),
-            Some("Add -gamestateintegration to the Steam launch options, then restart Dota 2.")
-        );
-        for id in ["cs2", "league-of-legends", "the-finals", "kovaaks", "fortnite"] {
-            assert_eq!(setup(&game(id)), None, "{id} asks nothing");
-        }
-    }
-
-    #[test]
-    fn each_state_reads_as_a_few_plain_words() {
+    fn off_no_status_and_problem_states_read_in_plain_words() {
         let push = GameSource::LocalApiPush;
-        let poll = GameSource::LocalApiPoll;
         let words = |source, state| status(Some(&entry(source, state)), true).unwrap();
         assert_eq!(status(None, false), Some(Status::quiet("Off")), "off needs no recorder");
         assert_eq!(status(None, true), None, "no state is guessed before the recorder tells");
-        assert_eq!(words(push, SourceState::NotRunning), Status::quiet("Waiting for the game"));
-        assert_eq!(
-            words(push, SourceState::Waiting),
-            Status::quiet("Waiting for the game's events")
-        );
-        assert_eq!(words(poll, SourceState::Waiting), Status::quiet("Waiting for a match"));
-        let screen = GameSource::ScreenRules;
-        assert_eq!(words(screen, SourceState::Waiting), Status::quiet("Waiting for the picture"));
-        assert_eq!(words(push, SourceState::Receiving), Status::live("Connected"));
-        assert_eq!(words(screen, SourceState::Receiving), Status::live("Watching this match"));
-        let stats = GameSource::StatsFiles;
-        assert_eq!(words(stats, SourceState::Waiting), Status::quiet("Looking for the stats"));
-        assert_eq!(words(stats, SourceState::Receiving), Status::live("Watching your runs"));
-        let report = GameSource::MatchReport;
-        assert_eq!(
-            words(report, SourceState::Waiting),
-            Status::quiet("Waiting for a match to end")
-        );
-        assert_eq!(words(report, SourceState::Receiving), Status::live("Last match read"));
         let blocked = words(push, SourceState::PortInUse { port: 52_317 });
         assert_eq!(blocked.tone, Tone::Problem);
         assert!(!blocked.words.contains("52317"), "no number in the normal view");

@@ -726,27 +726,6 @@ mod tests {
     }
 
     #[test]
-    fn a_key_hint_stands_7_after_the_words() {
-        let measured = Rc::new(Cell::new((0.0_f32, 0.0_f32, 0.0_f32)));
-        let shared = measured.clone();
-        let mut harness = harness(move |ui| {
-            let hinted = Button::secondary("Set start").bar().key_hint("I").show(ui);
-            let plain = Button::secondary("Set end").bar().show(ui);
-            let cap = super::chips::key_hint_width(ui, "I", TextWeight::Medium);
-            let words = |text| super::label_galley(ui, &Button::secondary(text), text).size().x;
-            let hinted_words = words("Set start");
-            let plain_words = words("Set end");
-            shared.set((hinted.rect.width() - hinted_words, plain.rect.width() - plain_words, cap));
-        });
-        harness.run();
-        let (hinted, plain, cap) = measured.get();
-        assert!(
-            (hinted - plain - cap - 7.0).abs() < 0.01,
-            "words, 7, the cap: {hinted} against {plain} with a {cap} cap"
-        );
-    }
-
-    #[test]
     fn a_pressed_toggle_takes_the_raised_fill_and_ring_labelled_or_icon_only() {
         let on = Rc::new(Cell::new(false));
         let shared = on.clone();

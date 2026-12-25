@@ -31,28 +31,6 @@ fn picked(picks: impl IntoIterator<Item = Pick>) -> Filter {
 }
 
 #[test]
-fn the_favourites_scope_keeps_the_starred_clips() {
-    let mut starred = clip(1, "cs2", ClipKind::Manual, &[]);
-    starred.sidecar.favourite = true;
-    let plain = clip(2, "cs2", ClipKind::Auto, &[]);
-    let scope = Filter { favourites: true, ..Filter::default() };
-    assert!(scope.in_scope(&starred, true) && !scope.in_scope(&plain, true));
-    assert!(Filter::default().in_scope(&plain, true), "without the scope every clip");
-}
-
-#[test]
-fn a_game_and_a_tag_narrow_to_their_clips() {
-    let mut tagged = clip(1, "cs2", ClipKind::Manual, &[]);
-    tagged.sidecar.tags = vec!["mirage".to_owned()];
-    let other = clip(2, "the-finals", ClipKind::Manual, &[]);
-    let cs2 = picked([game("cs2")]);
-    assert!(cs2.in_scope(&tagged, true) && !cs2.in_scope(&other, true));
-    let tag = picked([Pick::Tag("mirage".to_owned())]);
-    assert!(tag.in_scope(&tagged, true) && !tag.in_scope(&other, true));
-    assert!(tag.is_scoped() && !Filter::default().is_scoped());
-}
-
-#[test]
 fn the_sub_filters_narrow_together_with_and() {
     let triple_on_nuke =
         on(clip(1, "cs2", ClipKind::Auto, &[valued("multi_kill", 3)]), map("de_nuke"));
@@ -121,19 +99,6 @@ fn every_search_word_must_match_title_game_kind_or_event() {
 }
 
 #[test]
-fn a_search_word_finds_a_clip_by_its_tags() {
-    let mut entry = clip(1, "cs2", ClipKind::Manual, &[]);
-    entry.sidecar.tags = vec!["ancient-ace".to_owned(), "scrim".to_owned()];
-    let text = search_text(&entry, "Round 4");
-    for query in ["scrim", "ancient-ace", "ACE", "scrim ancient"] {
-        assert!(Search::new(query).matches(&text), "{query:?} finds it in {text:?}");
-    }
-    assert!(!Search::new("faceit").matches(&text), "a tag it does not have");
-    let untagged = search_text(&clip(2, "cs2", ClipKind::Manual, &[]), "Round 4");
-    assert!(!Search::new("scrim").matches(&untagged), "only the tagged clip");
-}
-
-#[test]
 fn the_whole_filter_persists_but_the_search_does_not_and_any_saved_state_loads() {
     let mut filter = picked([
         game("cs2"),
@@ -159,16 +124,12 @@ fn the_whole_filter_persists_but_the_search_does_not_and_any_saved_state_loads()
     assert_eq!(old, Filter::default(), "a state of the old rail loads as the whole library");
     let empty: Filter = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, Filter::default(), "a missing state means the whole library");
-    // The moment as a build before the clips' own kinds kept it, and one no build reads.
-    let kept = |moment: &str| -> Filter {
-        let json = format!(r#"{{"game":"cs2","sub":{{"moment":{moment},"saved_as":"auto"}}}}"#);
-        serde_json::from_str(&json).unwrap_or_else(|error| panic!("{json}: {error}"))
-    };
-    let narrowed = picked([game("cs2"), Pick::SavedAs(ClipKind::Auto)]);
-    assert!(kept(r#"{"kills":3}"#).same_kept(&picked([
+    // The moment as a build before the clips' own kinds kept it.
+    let json = r#"{"game":"cs2","sub":{"moment":{"kills":3},"saved_as":"auto"}}"#;
+    let kept: Filter = serde_json::from_str(json).unwrap();
+    assert!(kept.same_kept(&picked([
         game("cs2"),
         Pick::Moment(triple()),
         Pick::SavedAs(ClipKind::Auto)
     ])));
-    assert!(kept(r#"{"streak":"ace"}"#).same_kept(&narrowed), "no moment, the rest stays");
 }

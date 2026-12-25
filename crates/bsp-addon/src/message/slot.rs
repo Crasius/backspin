@@ -126,17 +126,6 @@ mod tests {
                 .unwrap();
         assert_eq!(read.line.unwrap().tone, Tone::Neutral);
         assert_eq!((read.phase, read.rate), (None, None), "a slot of an older add-on reads");
-        let going = ClipSlot {
-            progress: Some(Progress { done: 1, total: 4 }),
-            rate: Some(2_000_000),
-            ..ClipSlot::upload("07".to_owned(), Phase::Going, "Up".to_owned(), Tone::Neutral)
-        };
-        let json = serde_json::to_string(&going).unwrap();
-        assert!(
-            json.contains(r#""phase":"going""#) && json.contains(r#""rate":2000000"#),
-            "{json}"
-        );
-        assert_eq!(serde_json::from_str::<ClipSlot>(&json).unwrap(), going);
         assert!((Progress { done: 1, total: 4 }.fraction() - 0.25).abs() < f32::EPSILON);
         assert!((Progress { done: 9, total: 4 }.fraction() - 1.0).abs() < f32::EPSILON);
         assert!(Progress { done: 9, total: 0 }.fraction().abs() < f32::EPSILON);

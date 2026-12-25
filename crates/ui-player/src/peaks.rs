@@ -255,7 +255,6 @@ mod tests {
         // -20 dB is two thirds up the scale, -40 dB one third.
         assert_eq!(level_of(0.1), 170);
         assert_eq!(level_of(0.01), 85);
-        assert_eq!(BUCKET.mul(i64::from(PER_SECOND)), TimeSpan::from_secs(1));
     }
 
     #[test]

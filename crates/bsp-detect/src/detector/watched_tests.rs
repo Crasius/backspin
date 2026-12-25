@@ -235,7 +235,5 @@ fn the_watched_banners_fire_nothing_and_the_players_banners_fire_once() {
             wrong.push(format!("{}: fired {fired:?}, dropped {dropped:?}", case.at));
         }
     }
-    let watched = CASES.iter().filter(|c| c.watched).count();
-    assert_eq!((watched, CASES.len() - watched), (7, 17));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

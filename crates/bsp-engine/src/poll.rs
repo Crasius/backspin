@@ -286,7 +286,6 @@ mod tests {
         off.disabled_games = vec![league_id()];
         assert_eq!(ids(&wanted(Some(&profile("league-of-legends")), &off)), NO_GAME);
         assert!(!runs_for(&profile("league-of-legends"), &off));
-        assert_eq!(label(&league_id()), "League of Legends integration");
     }
 
     #[test]

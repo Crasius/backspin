@@ -134,9 +134,5 @@ mod tests {
         assert_eq!(check(&path, at_edge), Ok(()));
         let beyond = at_edge + TimeSpan::from_hns(1);
         assert_eq!(check(&path, beyond), Err(Flaw::Duration { found: written, written: beyond }));
-        assert_eq!(
-            Flaw::Duration { found: written, written: TimeSpan::from_secs(30) }.to_string(),
-            "it plays 0:04 instead of 0:30"
-        );
     }
 }

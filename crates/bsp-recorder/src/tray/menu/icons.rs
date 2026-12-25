@@ -153,8 +153,6 @@ mod tests {
                 base: None
             }
         );
-        let doc = document(&record.body, 27);
-        assert!(doc.contains(r#"width="27" height="27""#) && doc.ends_with("</svg>"), "{doc}");
     }
 
     #[test]

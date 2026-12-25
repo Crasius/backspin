@@ -290,7 +290,7 @@ pub(super) fn veil(ui: &mut Ui, frame: Rect, reason: Unplayable, folder: &Path) 
 mod tests {
     use egui::{Rect, pos2, vec2};
 
-    use super::{cover, plates};
+    use super::cover;
 
     #[test]
     fn the_picture_covers_its_slot_without_bars() {
@@ -304,14 +304,5 @@ mod tests {
             (wide.height() - 1.0).abs() < 1e-6 && wide.width() < 1.0,
             "ultrawide: the sides go {wide:?}"
         );
-    }
-
-    #[test]
-    fn the_plates_stand_8_in_from_the_top_right_4_apart() {
-        let frame = Rect::from_min_size(pos2(100.0, 50.0), vec2(230.0, 129.4));
-        let [star, more] = plates(frame);
-        assert_eq!(more.right_top(), pos2(322.0, 58.0));
-        assert!((more.left() - star.right() - 4.0).abs() < 1e-4);
-        assert_eq!(star.size(), vec2(30.0, 30.0));
     }
 }

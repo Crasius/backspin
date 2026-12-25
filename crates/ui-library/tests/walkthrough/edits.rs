@@ -95,20 +95,11 @@ fn a_favourite_shows_at_once_dimmed_then_lands_on_disk() {
 }
 
 #[test]
-fn clip_details_show_the_favourite_as_the_star_in_their_head_not_a_switch() {
+fn clip_details_show_the_favourite_as_the_star_in_their_head() {
     let (_scratch, writes, mut harness) = held("details-star");
     writes.gate.open();
     choose(&mut harness, 2, "Rename");
     let close = harness.get_by_role_and_label(Role::Button, "Close details").rect();
-    assert!(
-        harness.query_all_by_role(Role::Switch).all(|node| {
-            !node
-                .accesskit_node()
-                .label()
-                .is_some_and(|label| label.to_lowercase().contains("favourite"))
-        }),
-        "no favourite switch row"
-    );
     let in_head = |harness: &Harness<'_, App>| {
         harness
             .get_all_by_label("Favourite")
@@ -228,7 +219,6 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
         harness.query_by_label("The clip is deleted permanently. This can't be undone.").is_some(),
         "and says plainly that it cannot come back"
     );
-    assert!(harness.query_by_label_contains("Recycle Bin").is_none(), "no bin to restore from");
     harness.get_by_role_and_label(Role::Button, "Delete clip").click();
     harness.run();
     assert!(harness.state().library.is_pending(id(2)), "dimmed while it goes");

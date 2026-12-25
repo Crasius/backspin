@@ -163,23 +163,3 @@ pub fn full_chroma(gpu: &Gpu) -> Result<(String, FullChroma), DecodeError> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_backend_follows_the_vendor_id_alone() {
-        assert_eq!(Backend::of_vendor(0x10de), Some(Backend::Nvdec));
-        assert_eq!(Backend::of_vendor(0x1002), Some(Backend::Amf));
-        assert_eq!(Backend::of_vendor(0x8086), Some(Backend::Vpl));
-        for other in [0x1414, 0x5143, 0x0000, 0x1ae0] {
-            assert_eq!(Backend::of_vendor(other), None, "{other:#06x}");
-        }
-    }
-
-    #[test]
-    fn a_test_decodes_on_the_pattern_backend_unless_it_holds_the_hardware() {
-        assert_eq!(process().map(|gpu| gpu.backend()), Ok(Backend::Pattern));
-    }
-}

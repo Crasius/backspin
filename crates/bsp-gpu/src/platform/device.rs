@@ -517,6 +517,5 @@ mod tests {
             assert_eq!(DeviceRemoval::from_code(code(hex)), Some(removal), "{hex:#x}");
             assert_eq!(removal.code(), code(hex));
         }
-        assert_eq!(DeviceRemoval::Reset.to_string(), "the GPU was reset (0x887a0007)");
     }
 }

@@ -512,24 +512,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_export_without_events_in_its_range_is_named_edit() {
-        let grid = Grid::new(FrameRate::fps(30), 45 * 30);
-        let mut range = TrimRange::full(&grid);
-        range.set_in(TimeSpan::from_secs(1), &grid);
-        range.set_out(TimeSpan::from_secs(5), &grid);
-        let path = Path::new(r"C:\Clips\Counter-Strike 2\a.mp4");
-        let plan = ExportPlan::new(
-            (&source(ClipKind::Auto), path),
-            (range, &grid),
-            vec![],
-            made(),
-            Labels::Off,
-        );
-        assert_eq!(plan.sidecar.markers, []);
-        assert_eq!(plan.stem, "Counter-Strike 2 2026-11-06 22-30-15 Edit");
-    }
-
-    #[test]
     fn a_cut_keeps_the_clip_and_moves_its_markers_to_the_new_first_frame() {
         let grid = Grid::new(FrameRate::fps(30), 45 * 30);
         let mut range = TrimRange::full(&grid);

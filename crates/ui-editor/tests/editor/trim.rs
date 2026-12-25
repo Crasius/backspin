@@ -263,21 +263,6 @@ fn a_sidecar_left_under_the_new_clips_name_sends_the_save_to_the_next_name() {
 }
 
 #[test]
-fn cancel_drops_the_points_and_goes_back() {
-    let _watchdog = Watchdog::new("trim cancel", DEADLINE);
-    let mut rig = Rig::trim("trim-cancel", Labels::Off);
-    keep_a_second(&mut rig, 5);
-    assert!(rig.shell().editor().has_unsaved());
-    click(&mut rig, Role::Button, "Cancel");
-    let editor = rig.shell().editor();
-    assert_eq!(editor.mode(), Mode::Viewer, "back to the Viewer");
-    assert_eq!(editor.trim(), Some((frames(0), frames(89))), "the whole clip");
-    assert!(!editor.has_unsaved());
-    rig.harness.run_steps(3);
-    assert!(rig.last_update().is_none(), "nothing written");
-}
-
-#[test]
 fn enter_on_a_focused_button_presses_it_and_saves_nothing() {
     let _watchdog = Watchdog::new("trim enter", DEADLINE);
     let mut rig = Rig::trim("trim-enter", Labels::Off);

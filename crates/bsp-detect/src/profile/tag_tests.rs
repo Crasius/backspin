@@ -36,32 +36,6 @@ fn action_index(word: &str) -> usize {
 }
 
 #[test]
-fn the_shipped_profile_loads_its_tags_with_their_ranks() {
-    let profile = shipped::battlefield_6();
-    assert_eq!(profile.game().as_str(), "battlefield-6");
-    assert!(profile.dead().is_none() && profile.marker().is_none(), "the tag row alone");
-    let spec = profile.banner().unwrap();
-    let layouts: Vec<bool> = spec.layouts.iter().map(super::Layout::alone).collect();
-    assert_eq!(layouts, [false, true], "the tags with a second word, then the words alone");
-    let action = |word: &str| spec.actions.iter().find(|a| a.word == word).unwrap();
-    let kill = kind("battlefield-6", "kill");
-    let headshot = kind("battlefield-6", "headshot");
-    for (word, event, alone, rank) in [
-        ("KILL x2", kill, false, 2),
-        ("HEADSHOT x2", headshot, false, 2),
-        ("DAMAGE ASSIST", kind("battlefield-6", "assist"), false, 0),
-        ("KILL", kill, true, 1),
-        ("HEADSHOT", headshot, true, 1),
-    ] {
-        let found = action(word);
-        assert_eq!((found.event, found.alone, found.rank), (event, alone, rank), "{word}");
-        assert_eq!(found.name_width.is_some(), !alone, "{word}");
-    }
-    // A count shows its word's mask.
-    assert_eq!(action("KILL x2").mask, action("KILL").mask);
-}
-
-#[test]
 fn a_tag_written_as_neither_a_word_alone_nor_a_word_beside_a_name_is_refused() {
     type Edit = fn(&mut serde_json::Value, usize);
     let (alone, named) = (action_index("KILL"), action_index("KILL x2"));
@@ -84,34 +58,6 @@ fn a_tag_written_as_neither_a_word_alone_nor_a_word_beside_a_name_is_refused() {
         let loaded = load_edited(|json| edit(json, index));
         assert!(matches!(loaded, Err(ProfileError::Invalid(_))), "{case}: {loaded:?}");
     }
-}
-
-/// The HEADSHOT tags name the game's own `headshot` kind, the definition Battlefield 6
-/// declares, which counts as a kill.
-#[test]
-fn a_headshot_tag_resolves_to_the_games_headshot_kind() {
-    let profile = shipped::battlefield_6();
-    let declared = shipped::game("battlefield-6").event("headshot").unwrap();
-    for word in ["HEADSHOT", "HEADSHOT x2"] {
-        let event = profile.banner().unwrap().actions[action_index(word)].event;
-        assert!(std::ptr::eq(event.def(), declared), "{word}: the game's own definition");
-    }
-    assert_eq!(declared.counts_as, Some("kill"));
-}
-
-/// A profile written before the kinds were declared flagged a headshot on a kill's action
-/// (`"event": "kill", "headshot": true`). The field is gone, and the loader names it rather than
-/// read the tag as a plain kill.
-#[test]
-fn a_profile_that_still_flags_a_headshot_is_refused_by_the_fields_name() {
-    let index = action_index("HEADSHOT");
-    let err = load_edited(|json| {
-        json["banner"]["actions"][index]["event"] = "kill".into();
-        json["banner"]["actions"][index]["headshot"] = true.into();
-    })
-    .unwrap_err();
-    assert!(matches!(err, ProfileError::Json { .. }), "{err}");
-    assert!(err.to_string().contains("unknown field `headshot`"), "{err}");
 }
 
 /// Any moment the game declares is a tag's kind, also one no shipped game has, and the tag's

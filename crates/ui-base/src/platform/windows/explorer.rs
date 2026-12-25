@@ -287,15 +287,6 @@ mod tests {
         String::from_utf16(body).unwrap()
     }
 
-    /// Regression: a clip name with spaces did not reach Explorer whole.
-    #[test]
-    fn a_path_reaches_the_shell_as_it_is() {
-        let clip = r"C:\Users\me\Videos\Backspin\the-finals\THE FINALS 2026-11-07 20-03-09, 4 kills – Ünïcode.mp4";
-        assert_eq!(text(&shell_path(Path::new(clip))), clip, "no quotes, no prefix, no change");
-        let folder = r"D:\Clip folder, with spaces\";
-        assert_eq!(text(&shell_path(Path::new(folder))), folder);
-    }
-
     #[test]
     fn a_canonical_drive_path_loses_only_its_verbatim_prefix() {
         let canonical = PathBuf::from(r"\\?\D:\Clips\a b.mp4");

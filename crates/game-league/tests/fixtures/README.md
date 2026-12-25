@@ -25,7 +25,5 @@ real League match. No real response of the API has been checked against them.
 | `gamestats.json` | The match clock at 141 s, with the documented fields |
 | `match.json` | One match in order: start, the player's kill (id 2), first blood, an assist (4), a death (5), a turret, two kills (7, 8) and the game's double kill (9), a dragon, the won end (11) |
 | `unknown_fields.json` | Fields and event names a newer game version may send: an unknown event, extra fields on known ones, a top-level field next to `Events` |
-| `malformed_types.json` | `EventID` as a string: not a valid event list |
-
 Tests build snapshots from `match.json` by taking its first events and choosing the game time
 (`tests/lol_tracker.rs`, `upto`).

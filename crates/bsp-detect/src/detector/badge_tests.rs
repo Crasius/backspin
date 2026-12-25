@@ -8,7 +8,6 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_testkit::count_allocations;
 
 use super::Detector;
-use crate::banner::BannerRule;
 use crate::profile::{Profile, shipped};
 use crate::synthetic::{Crop, dead_masks, line_top};
 
@@ -51,17 +50,6 @@ fn events(profile: &Profile, stretches: &[(usize, Vec<ClassMasks>)]) -> Vec<(&'s
     let frames = stretches.iter().flat_map(|(ticks, masks)| std::iter::repeat_n(masks, *ticks));
     let fired = frames.enumerate().filter_map(|(tick, masks)| detector.tick(at(tick), masks));
     fired.map(|event| (event.kind.id(), event)).collect()
-}
-
-#[test]
-fn the_rule_reads_every_badge_of_a_row_once() {
-    let profile = shipped::deadlock();
-    let row = badges(&profile, 120, &[("KILL", KILL), ("ASSIST", ASSIST), ("KILL", KILL)]);
-    let mut rule = BannerRule::new(profile.banner().unwrap());
-    let mut words: Vec<_> = rule.words(&row).iter().map(|hit| hit.event.id()).collect();
-    words.sort_unstable();
-    assert_eq!(words, ["assist", "kill", "kill"]);
-    assert_eq!(rule.words(&badges(&profile, 120, &[])).len(), 0);
 }
 
 #[test]

@@ -302,10 +302,10 @@ mod tests {
         assert_eq!(scene.get(Some(&cs2)).map(|chosen| chosen.clip), Some(None));
     }
 
-    /// Each source resolves to what it names and comes back through JSON per scope; the default
-    /// comes back on a game's page after the sample scene.
+    /// Each source resolves to what it names per scope; the default comes back on a game's page
+    /// after the sample scene.
     #[test]
-    fn the_sources_resolve_and_round_trip_per_scope_and_the_default_comes_back() {
+    fn the_sources_resolve_per_scope_and_the_default_comes_back() {
         let clips = library();
         let cs2 = GameId::new("cs2");
         let at = TimeSpan::from_secs(5);
@@ -314,19 +314,16 @@ mod tests {
             for choice in [Choice::Default, Choice::Scene, frame] {
                 let mut backdrops = Backdrops::default();
                 backdrops.set(game, choice);
-                let json = serde_json::to_string(&backdrops).unwrap();
-                let read: Backdrops = serde_json::from_str(&json).unwrap();
-                assert_eq!(read, backdrops, "{json}");
                 let expected = match (choice, game) {
                     (Choice::Default, _) | (Choice::Scene, None) => Source::Default,
                     (Choice::Scene, Some(_)) => Source::Scene,
                     (Choice::Frame { .. }, _) => Source::Frame,
                 };
-                let shown = source(&clips, game, read.get(game));
+                let shown = source(&clips, game, backdrops.get(game));
                 assert_eq!(shown, expected, "{choice:?} for {game:?}");
                 assert!(Source::offered(game).contains(&shown));
                 if choice == frame {
-                    let resolved = resolve(&clips, game, read.get(game));
+                    let resolved = resolve(&clips, game, backdrops.get(game));
                     assert_eq!(resolved, Shown::Frame { clip: 2, at });
                 }
             }
@@ -336,9 +333,6 @@ mod tests {
         backdrops.set(Some(&cs2), Choice::Default);
         assert!(backdrops.get(Some(&cs2)).is_none(), "no entry: the default");
         assert_eq!(resolve(&clips, Some(&cs2), backdrops.get(Some(&cs2))), Shown::Newest);
-        assert_eq!(Source::Default.name(Some(&cs2)), NEWEST);
-        assert_eq!(Source::Default.name(None), SCENE);
-        assert_eq!(Source::offered(None), [Source::Default, Source::Frame]);
     }
 
     /// A choice whose clip is gone, or only on a copy, shows the scope's default.

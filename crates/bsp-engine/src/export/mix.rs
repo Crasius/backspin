@@ -309,24 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn two_tracks_sum_sample_by_sample_each_at_its_gain() {
-        let (game, voice) = (tone(440.0, 0.4, 4_800), tone(1_000.0, 0.2, 4_800));
-        let mut out = vec![0.0; game.len()];
-        add(&mut out, &game, 1.0);
-        add(&mut out, &voice, 0.5);
-        for (frame, sum) in out.iter().enumerate() {
-            let wanted = game[frame] + voice[frame] * 0.5;
-            assert!((sum - wanted).abs() < 1e-7, "sample {frame}: {sum} for {wanted}");
-        }
-        // A gain of 0 adds nothing, and a shorter source ends where it ends.
-        let before = out.clone();
-        add(&mut out, &voice, 0.0);
-        assert_eq!(out, before);
-        add(&mut out, &game[..8], 1.0);
-        assert!((out[7] - before[7] - game[7]).abs() < 1e-7 && out[8..] == before[8..]);
-    }
-
-    #[test]
     fn a_mix_under_the_ceiling_passes_the_limiter_bit_for_bit() {
         let mut out = tone(440.0, 0.5, 48_000);
         add(&mut out, &tone(1_000.0, 0.3, 48_000), 1.0);

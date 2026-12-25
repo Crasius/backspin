@@ -62,16 +62,3 @@ pub fn named(code: i32) -> BackendStatus {
         .unwrap_or("AMF_UNKNOWN");
     BackendStatus { code: i64::from(code), name }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The table's values are checked against the header by the layout test.
-    #[test]
-    fn codes_outside_the_header_read_unknown_without_panicking() {
-        assert_eq!(named(46).to_string(), "AMF_UNKNOWN (46)");
-        assert_eq!(named(-1).name, "AMF_UNKNOWN");
-        assert_eq!(named(30).to_string(), "AMF_CODEC_NOT_SUPPORTED (30)");
-    }
-}

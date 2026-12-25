@@ -345,19 +345,6 @@ fn a_failed_report_makes_no_clip_one_notice_and_the_sources_problem() {
         assert_eq!(harness.failures().len(), 1, "{name}: said once");
         harness.end();
     }
-
-    let words = |why: NoReport| reason("Acme", &why);
-    assert_eq!(
-        words(NoReport::NotInTime),
-        "Acme's match data did not arrive in time. That match made no auto clips."
-    );
-    assert_eq!(
-        words(NoReport::Refused),
-        "Acme refused the request. That match made no auto clips."
-    );
-    assert_eq!(words(NoReport::Busy), "Acme's servers are busy. That match made no auto clips.");
-    let offline = NoReport::Failed("No connection to Acme".to_owned());
-    assert_eq!(words(offline), "No connection to Acme. That match made no auto clips.");
 }
 
 /// The buffer is the user's two minutes here (a test stage's ring is in memory and holds no

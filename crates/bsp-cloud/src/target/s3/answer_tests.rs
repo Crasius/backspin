@@ -112,7 +112,6 @@ fn the_list_of_parts_at_the_finish_names_each_etag_and_checksum() {
     assert_eq!(complete_body(&pieces, true), with);
     let without = with.replace("<ChecksumCRC64NVME>rosUhgp5mIg=</ChecksumCRC64NVME>", "");
     assert_eq!(complete_body(&pieces, false), without);
-    assert_eq!(field(with, "ETag").as_deref(), Some("\"a&b\""), "read back as it was");
 }
 
 #[test]

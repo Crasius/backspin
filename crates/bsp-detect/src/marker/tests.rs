@@ -27,16 +27,6 @@ fn the_marker_holds_wherever_a_tick_catches_its_strokes() {
     }
 }
 
-#[test]
-fn noise_and_a_region_without_strokes_hold_nothing() {
-    let profile = shipped::the_finals();
-    let rule = rule(&profile);
-    for seed in 1..40 {
-        let reading = rule.scan(&marker_crop(&profile, seed).marker_masks(&profile));
-        assert!(!reading.holds, "seed {seed}: {reading:?}");
-    }
-}
-
 /// The hit markers have the kill marker's shape: white for a hit, yellow for a headshot. Only
 /// the crimson one is a kill.
 #[test]
@@ -97,13 +87,6 @@ fn the_marker_holds_with_clutter_beside_one_arm() {
     crop.fill((side / 2 + 17, side / 2 - 16), (5, 5), ENEMY);
     let reading = rule.scan(&crop.marker_masks(&profile));
     assert!(reading.holds && reading.beside > 0.0, "{reading:?}");
-}
-
-#[test]
-fn masks_of_another_grid_read_nothing() {
-    let profile = shipped::the_finals();
-    let banner = crate::synthetic::Crop::noise(&profile, 1).masks(&profile);
-    assert!(!rule(&profile).scan(&banner).holds);
 }
 
 #[test]

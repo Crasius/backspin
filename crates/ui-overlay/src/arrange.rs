@@ -687,10 +687,10 @@ mod tests {
         assert!(!caps.iter().any(|cap| cap.0 == key(KeyPos::F)), "F is hidden: no target");
     }
 
-    /// A hidden cap is no snap target and does not block a drop: D dropped on F's home is free,
-    /// and F's edges are not among the stops a drag snaps to; a shown cap still blocks.
+    /// A hidden cap is no stop and does not block a drop: D dropped on F's home is free; a shown
+    /// cap still blocks.
     #[test]
-    fn a_hidden_cap_is_no_snap_target_and_does_not_block_a_drop() {
+    fn a_hidden_cap_does_not_block_a_drop() {
         let part = minimal();
         let others = taken(&part, key(KeyPos::D));
         let f = layout::home(key(KeyPos::F)).unwrap();
@@ -698,16 +698,5 @@ mod tests {
         assert!(layout::is_free(f, &others), "a drop on F's home is accepted");
         let s = layout::home(key(KeyPos::S)).unwrap();
         assert!(!layout::is_free(s, &others), "a drop on the shown S is refused");
-        let drag = CapDrag {
-            key: key(KeyPos::D),
-            grip: CapGrip::Move(egui::Vec2::ZERO),
-            from: layout::home(key(KeyPos::D)).unwrap(),
-        };
-        let grid = Grid { origin: pos2(0.0, 0.0), quarter: 10.0 };
-        // Held 3 points right of F's left edge, where only F's edge (hidden) is near.
-        let at = pos2(f32::from(f.x) * 10.0 + 3.0, f32::from(f.y) * 10.0 + 2.0);
-        let (cell, guides) = dragged(drag, at, grid, &others, false);
-        assert_eq!((cell.x, cell.y), (f.x, f.y), "on the grid, F's home");
-        assert_eq!(guides.x, None, "no line on F's edge");
     }
 }

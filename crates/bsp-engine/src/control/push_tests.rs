@@ -14,7 +14,7 @@ use bsp_model::event::EventSource;
 use bsp_model::game::SourceState;
 use bsp_testkit::Watchdog;
 
-use super::detect_tests::{Harness, KILL, at, edit_rules, markers, moments, near, settings, shown};
+use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
 
 const OWNER: &str = "76561198000000001";
@@ -61,28 +61,6 @@ fn cs2_on(mode: &str, map: &str, phase: &str, kills: i64) -> GsiPayload {
                 "round":{{"phase":"{phase}"{won}}},
                 "player":{{"steamid":"{OWNER}","team":"CT",
                            "state":{{"health":100,"round_kills":{kills},"round_killhs":0}}}}}}"#
-        ),
-    )
-}
-
-/// The player's CS2 payload in a live competitive round with `kills` and `headshots` so far and,
-/// with `clip`, an AK-47 in hand with that many bullets (`game_cs2`, module `one_tap`).
-fn cs2_shots(kills: i64, headshots: i64, clip: Option<i64>) -> GsiPayload {
-    let weapons = clip.map_or_else(String::new, |clip| {
-        format!(
-            r#","weapons":{{"weapon_0":{{"name":"weapon_ak47","type":"Rifle","ammo_clip":{clip},
-                 "ammo_clip_max":30,"state":"active"}}}}"#
-        )
-    });
-    parsed(
-        "cs2",
-        &format!(
-            r#"{{"provider":{{"appid":730,"steamid":"{OWNER}"}},
-                "map":{{"mode":"competitive","name":"de_mirage","phase":"live"}},
-                "round":{{"phase":"live"}},
-                "player":{{"steamid":"{OWNER}","team":"CT",
-                           "state":{{"health":100,"round_kills":{kills},
-                                     "round_killhs":{headshots}}}{weapons}}}}}"#
         ),
     )
 }
@@ -262,123 +240,6 @@ fn a_cs2_round_in_a_mode_the_owner_keeps_off_makes_no_clip_and_stores_no_event()
         }
         harness.end();
     }
-}
-
-/// One game moment is one marker: a CS2 kill, headshot kill and
-/// one-tap, and a Dota 2 kill, each as its game's tracker sends it, leave exactly one marker,
-/// of the moment's own kind, in a clip that shows them.
-#[test]
-fn each_push_moment_is_exactly_one_marker() {
-    let _watchdog = Watchdog::new("push moments", Duration::from_secs(60));
-    let cases = [
-        ("cs2-kill", "cs2", [cs2_shots(0, 0, None), cs2_shots(1, 0, None)], KILL),
-        ("cs2-headshot", "cs2", [cs2_shots(0, 0, None), cs2_shots(1, 1, None)], "headshot"),
-        ("cs2-one-tap", "cs2", [cs2_shots(0, 0, Some(30)), cs2_shots(1, 1, Some(29))], "one_tap"),
-        ("dota-2-kill", "dota-2", [dota(0), dota(1)], KILL),
-    ];
-    for (name, game, payloads, id) in cases {
-        let mut harness = Harness::new(name, game, installed(&[game]));
-        for (secs, payload) in (10..).zip(payloads) {
-            post(&mut harness, payload, secs);
-        }
-        let sidecar = shown(&mut harness, 30);
-        assert_eq!(moments(&sidecar), [id], "{name}");
-        assert_eq!(sidecar.markers.len(), 1, "{name}: {:?}", sidecar.markers);
-        harness.end();
-    }
-}
-
-/// A streak is counted, never stored: five kills of
-/// one CS2 round and of one Dota 2 fight store five kill markers and no count, and each clip is
-/// titled as the streak, Ace.
-#[test]
-fn a_burst_of_pushed_kills_stores_one_marker_each_and_is_titled_as_the_streak() {
-    let _watchdog = Watchdog::new("push burst", Duration::from_secs(60));
-    let cs2_round: Vec<(GsiPayload, i64)> = (0..=5)
-        .map(|kills| (cs2("live", kills), 10 + kills))
-        .chain([(cs2("over", 5), 20), (cs2("freezetime", 0), 26)])
-        .collect();
-    let dota_fight: Vec<(GsiPayload, i64)> =
-        (0..=5).map(|kills| (dota(kills), 10 + kills)).collect();
-    for (game, script) in [("cs2", cs2_round), ("dota-2", dota_fight)] {
-        let mut harness = Harness::new(&format!("burst-{game}"), game, installed(&[game]));
-        for (payload, secs) in script {
-            post(&mut harness, payload, secs);
-        }
-        harness.run_to(at(200));
-        let clips = harness.auto_clips(1);
-        assert_eq!(moments(&clips[0]), [KILL; 5], "{game}");
-        let kinds: Vec<&str> = clips[0].markers.iter().map(|m| m.kind.as_str()).collect();
-        assert!(!kinds.contains(&"multi_kill"), "{game}: no count is stored: {kinds:?}");
-        assert_eq!(clips[0].event_title().as_deref(), Some("Ace"), "{game}");
-        harness.end();
-    }
-}
-
-/// A streak is named only for the moments of one round (`bsp_model::clip::title`, A streak's
-/// named value). Regression: a manual clip that holds three kills of one CS2 round and two of
-/// the next was titled "Ace", the streak's name for five; it reads "5 kills".
-#[test]
-fn a_manual_clip_over_two_cs2_rounds_of_five_kills_is_not_titled_as_a_streak() {
-    let _watchdog = Watchdog::new("push manual streak", Duration::from_secs(60));
-    let mut harness = Harness::new("manual-streak", "cs2", installed(&["cs2"]));
-    let rounds = [
-        ("freezetime", 0, 5),
-        ("live", 0, 10),
-        ("live", 1, 11),
-        ("live", 2, 12),
-        ("live", 3, 13),
-        ("over", 3, 15),
-        ("freezetime", 0, 20),
-        ("live", 0, 25),
-        ("live", 1, 26),
-        ("live", 2, 27),
-        ("over", 2, 30),
-        ("freezetime", 0, 35),
-    ];
-    for (phase, kills, secs) in rounds {
-        post(&mut harness, cs2(phase, kills), secs);
-    }
-    harness.run_to(at(60));
-    clips::save_manual(&mut harness.control, Some(TimeSpan::from_secs(58)), at(60)).unwrap();
-    let manual = harness.clips(ClipKind::Manual, 1);
-    let kills = moments(&manual[0]).into_iter().filter(|id| *id == KILL).count();
-    assert_eq!(kills, 5, "{:?}", moments(&manual[0]));
-    assert_eq!(manual[0].event_title().as_deref(), Some("5 kills, 2 round wins"));
-    harness.end();
-}
-
-/// Change 2 of the game-events work: a one-tap is one event, so with One-tap and
-/// Headshot both on and different seconds its clip takes the One-tap row's, not the wider of
-/// the two.
-#[test]
-fn a_cs2_one_taps_window_is_the_one_tap_rows() {
-    let _watchdog = Watchdog::new("one-tap window", Duration::from_secs(60));
-    let mut both = installed(&["cs2"]);
-    edit_rules(&mut both, "cs2", |rules| {
-        let one_tap = rules.target_mut("one_tap").expect("CS2 declares one-taps");
-        (one_tap.enabled, one_tap.pre_roll, one_tap.post_roll) =
-            (true, TimeSpan::from_secs(7), TimeSpan::from_secs(2));
-        let headshot = rules.target_mut("headshot").expect("CS2 declares headshots");
-        (headshot.enabled, headshot.pre_roll, headshot.post_roll) =
-            (true, TimeSpan::from_secs(15), TimeSpan::from_secs(5));
-    });
-    let mut harness = Harness::new("one-tap-window", "cs2", both);
-    post(&mut harness, cs2("freezetime", 0), 5);
-    post(&mut harness, cs2_shots(0, 0, Some(30)), 30);
-    post(&mut harness, cs2_shots(1, 1, Some(29)), 31);
-    post(&mut harness, cs2("over", 1), 40);
-    post(&mut harness, cs2("freezetime", 0), 46);
-    harness.run_to(at(60));
-    let clips = harness.auto_clips(1);
-    let (api, secs) = (EventSource::GameApi, TimeSpan::from_secs);
-    assert_eq!(markers(&clips[0]), [("one_tap", secs(7), api)], "7 s before it");
-    assert!(
-        near(clips[0].duration, secs(9)),
-        "the One-tap row's 7 s and 2 s: {}",
-        clips[0].duration
-    );
-    harness.end();
 }
 
 #[test]

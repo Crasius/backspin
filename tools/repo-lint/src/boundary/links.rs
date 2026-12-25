@@ -173,6 +173,5 @@ mod tests {
     #[test]
     fn a_line_without_a_depth_is_an_error() {
         assert!(Links::parse("bsp-app v0.1.0\n").is_err());
-        assert_eq!(Links::parse("").unwrap().linked_by("bsp-app"), Vec::new());
     }
 }

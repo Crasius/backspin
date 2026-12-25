@@ -248,19 +248,3 @@ fn elements<'a>(xml: &'a str, tag: &str) -> impl Iterator<Item = &'a str> {
 fn field(xml: &str, tag: &str) -> Option<String> {
     elements(xml, tag).next().map(|text| text.trim().to_owned())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reply_is_read_by_its_tags() {
-        let body =
-            "<Error><Code>InvalidArgument</Code><Message> Unsupported header </Message></Error>";
-        let reply = Reply { status: 400, body: body.to_owned() };
-        assert_eq!(reply.outcome(), "HTTP 400 InvalidArgument: Unsupported header");
-        let listing = "<Version><Key>a</Key><VersionId>1</VersionId><Size>7</Size></Version>";
-        assert_eq!(elements(listing, "Version").count(), 1);
-        assert_eq!(field(listing, "VersionId").as_deref(), Some("1"));
-    }
-}

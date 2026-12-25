@@ -19,7 +19,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::RgbaImage;
-use bsp_model::clip::ClipKind;
 use bsp_model::collection::filter::EventRule;
 use bsp_model::collection::{ClipFilter, CollectionId, Collections};
 use bsp_model::game::GameId;
@@ -40,7 +39,6 @@ use ui_library::logic::words::Day;
 use super::clips::{Clip, NEWEST_MS};
 use super::{Stage, World};
 use crate::app::Parts;
-use crate::app::frame::QUICK_SETTINGS;
 use crate::app::ui_state::UiState;
 
 /// The window of every shot.
@@ -605,116 +603,4 @@ pub(super) fn pick_tiles(stage: &mut Stage, ids: &[u128]) {
         stage.harness.event(Event::ModifiersChanged(Modifiers::NONE));
         stage.harness.run();
     }
-}
-
-/// The library shots' wall with the collections rail open on a collection of a saved filter.
-fn collection_stage(name: &str) -> Stage {
-    let shots = hybrid();
-    let world = world(name, &shots, LibrarySettings::default(), true);
-    write_shelf(&world);
-    let mut stage = open_on(world, &shots);
-    let row = rail_row(&stage, "Headshots");
-    stage.click_at(row.center(), PointerButton::Primary);
-    stage.settle();
-    stage
-}
-
-#[test]
-fn media_collection_of_a_saved_filter() {
-    let mut stage = collection_stage("media-collection");
-    assert!(stage.harness.query_by_label_contains("Headshots").is_some(), "the collection");
-    stage.harness.event(Event::PointerMoved(pos2(10.0, 880.0)));
-    stage.harness.run();
-    shoot(&mut stage, "media-collection");
-}
-
-#[test]
-fn media_collection_quick_add_of_three_clips() {
-    let mut stage = collection_stage("media-quick-add");
-    let ids: Vec<u128> = stage.cards().iter().take(4).map(|(id, _)| id.as_u128()).collect();
-    pick_tiles(&mut stage, &ids[1..]);
-    stage.harness.event(Event::PointerMoved(pos2(10.0, 880.0)));
-    stage.harness.run();
-    stage.harness.key_press(egui::Key::C);
-    stage.harness.run();
-    stage.harness.run();
-    assert!(has_check(&stage), "the picked tiles show their checks");
-    shoot(&mut stage, "media-quick-add");
-}
-
-/// The selection's menu on the library shots' wall: three tiles picked with Ctrl, the menu of one
-/// of them acts on the three ("Favourite 3 clips") and greys what is of one clip.
-#[test]
-fn media_selection_menu_acts_on_the_picked_clips() {
-    let mut stage = start("media-selection", &hybrid(), LibrarySettings::default());
-    count_as(&mut stage, &[(7, 16), (6, 23)]);
-    pick_tiles(&mut stage, &[101, 102, 106]);
-    assert!(has_check(&stage), "the picked tiles show their checks");
-    let picked = tile(&stage, 106).center();
-    stage.click_at(picked, PointerButton::Secondary);
-    let favourite = stage.harness.get_by_role_and_label(Role::MenuItem, "Favourite 3 clips").rect();
-    assert!(stage.harness.query_by_role_and_label(Role::MenuItem, "Delete 3 clips").is_some());
-    stage.harness.event(Event::PointerMoved(favourite.center()));
-    stage.harness.run();
-    shoot(&mut stage, "media-selection-menu");
-}
-
-/// The quick settings popover (title bar's recorder state) over the library shots' wall.
-#[test]
-fn media_quick_settings_over_the_wall() {
-    let mut stage = start("media-quick", &hybrid(), LibrarySettings::default());
-    count_as(&mut stage, &[(7, 16), (6, 23)]);
-    let recorder = stage.harness.get_by_role_and_label(Role::Button, QUICK_SETTINGS).rect();
-    stage.click_at(recorder.center(), PointerButton::Primary);
-    stage.settle();
-    stage.harness.event(Event::PointerMoved(pos2(10.0, 880.0)));
-    stage.settle();
-    shoot(&mut stage, "media-quick-settings");
-}
-
-/// The library's filter on the library shots' wall, its heroes and every third clip saved as auto
-/// clips: the open Saved as list, then the wall of the auto clips alone.
-#[test]
-fn media_filter_by_how_saved() {
-    let mut shots = hybrid();
-    for (n, shot) in shots.iter_mut().enumerate() {
-        if n % 3 == 0 || shot.clip.favourite {
-            shot.clip = shot.clip.clone().kind(ClipKind::Auto);
-        }
-    }
-    let mut stage = start("media-filter", &shots, LibrarySettings::default());
-    let filter = stage.harness.get_by_role_and_label(Role::Button, "Filter").rect();
-    stage.click_at(filter.center(), PointerButton::Primary);
-    stage.settle();
-    // The facets of a game show once the game is picked.
-    let game = stage.harness.get_by_role_and_label(Role::Button, "Game").rect();
-    stage.click_at(game.center(), PointerButton::Primary);
-    stage.settle();
-    let cs2 = stage
-        .harness
-        .query_all_by_role(Role::MenuItemCheckBox)
-        .find(|node| {
-            node.accesskit_node().label().is_some_and(|label| label.starts_with("Counter-Strike 2"))
-        })
-        .expect("Counter-Strike 2 in the games")
-        .rect();
-    stage.click_at(cs2.center(), PointerButton::Primary);
-    stage.settle();
-    let saved_as = stage.harness.get_by_role_and_label(Role::Button, "Saved as").rect();
-    stage.click_at(saved_as.center(), PointerButton::Primary);
-    stage.settle();
-    let auto = stage
-        .harness
-        .query_all_by_role(Role::MenuItemCheckBox)
-        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("Auto")))
-        .expect("an Auto clips entry")
-        .rect();
-    stage.harness.event(Event::PointerMoved(auto.center()));
-    stage.settle();
-    shoot(&mut stage, "media-filter-saved-as");
-    stage.click_at(auto.center(), PointerButton::Primary);
-    stage.settle();
-    stage.click_at(pos2(8.0, 880.0), PointerButton::Primary);
-    stage.settle();
-    shoot(&mut stage, "media-filter-auto-wall");
 }

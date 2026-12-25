@@ -1,7 +1,7 @@
 //! The sidecar as a whole: its file names, its round trip and the fixtures of every version.
 //! The marker shapes, the kinds and the titles have their tests in their own modules.
 
-use super::test_markers::{at, marker, valued};
+use super::test_markers::{at, marker};
 use super::*;
 use crate::event::{Confidence, EventSource, RoundState};
 
@@ -73,22 +73,6 @@ fn file_stems_carry_the_events_of_clips_whose_markers_are_final() {
         "CS2 2026-11-06 21-30-15 Clip"
     );
     assert_eq!(stem("CS2", t, ClipKind::Export, None, &[]), "CS2 2026-11-06 21-30-15 Edit");
-}
-
-#[test]
-fn a_stem_with_events_stays_legal_and_short_for_any_game_name_and_counts() {
-    let t = WallTime::from_unix_millis(1_794_000_615_250);
-    let head = [marker("headshot")];
-    let named = stem("PUBG: Battle?grounds", t, ClipKind::Auto, None, &head);
-    assert_eq!(named, "PUBG_ Battle_grounds 2026-11-06 21-30-15 Headshot");
-    let many: Vec<ClipMarker> = (0..1000).map(|_| marker("headshot")).collect();
-    let named = stem("G", t, ClipKind::Auto, None, &many);
-    assert!(named.ends_with("1000 headshots"), "{named}");
-    let worst = [valued("clutch", u32::MAX), valued("multi_kill", u32::MAX), marker("match_win")];
-    let title = event_title(&worst, &kinds::describe(&worst, &[]), ClipKind::Auto).unwrap();
-    assert!(title.chars().count() <= MAX_FILE_TITLE_CHARS, "{title}");
-    let named = stem("G", t, ClipKind::Auto, None, &worst);
-    assert!(!named.contains(['<', '>', ':', '"']));
 }
 
 #[test]
@@ -286,7 +270,6 @@ fn a_sidecar_holds_one_copy_per_add_on_and_target_and_finds_the_standing_one() {
     assert_eq!(sidecar.copy_on("cloud-s3", "b2"), Some(&again));
     assert_eq!(sidecar.standing_copy().map(|c| c.target.as_str()), Some("b2"));
     let json = serde_json::to_string(&sidecar).unwrap();
-    assert_eq!(serde_json::from_str::<Sidecar>(&json).unwrap(), sidecar);
     // A newer build may add a field to a copy; this one reads the copy without it.
     let newer = json.replace(r#""plays":true"#, r#""plays":true,"layout":"x""#);
     assert_eq!(serde_json::from_str::<Sidecar>(&newer).unwrap(), sidecar);

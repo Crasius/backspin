@@ -80,25 +80,6 @@ fn pushing_a_keyboards_reports_into_the_depth_ring_allocates_nothing() {
 }
 
 #[test]
-fn pushing_reports_into_the_log_allocates_nothing() {
-    let (mut writer, reader) = InputLog::start(at(0), TimeSpan::from_secs(120));
-    writer.set_capture(at(0), CAPTURE);
-    writer.set_focus(at(0), true);
-    for t in 0..4000 {
-        step(&mut writer, t);
-    }
-    let ((), allocations) = count_allocations(|| {
-        for t in 4000..4000 + STEPS {
-            step(&mut writer, t);
-        }
-    });
-    assert_eq!(allocations, 0);
-    let stats = reader.stats();
-    assert!(stats.mouse_samples > u64::from(STEPS), "{stats:?}");
-    assert!(stats.key_samples > 20 && stats.guard_trips >= 3, "{stats:?}");
-}
-
-#[test]
 fn copying_a_clips_input_into_a_track_that_has_grown_allocates_nothing() {
     let (mut writer, mut depth, reader) =
         InputLog::start_with_depth(at(0), TimeSpan::from_secs(120));

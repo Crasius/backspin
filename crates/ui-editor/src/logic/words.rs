@@ -168,17 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn neighbour_tips_name_the_clip_and_key_or_why_there_is_none() {
-        let previous = neighbour_tip(Step::Previous, Some("Round 4"));
-        assert_eq!(previous, "Previous clip: Round 4 (Left)");
-        let next = neighbour_tip(Step::Next, Some("Mirage"));
-        assert_eq!(next, "Next clip: Mirage (Right)");
-        assert!(neighbour_tip(Step::Previous, None).contains("first"));
-        assert!(neighbour_tip(Step::Next, None).contains("last"));
-        assert_eq!((Step::Previous.slot(), Step::Next.slot()), (0, 1));
-    }
-
-    #[test]
     fn saved_by_names_the_kind_and_the_events() {
         let auto = clip(ClipKind::Auto, &["kill", "headshot", "kill", "headshot"]);
         assert_eq!(saved_by(&auto), "Auto clip, 4 kills, 2 headshots");

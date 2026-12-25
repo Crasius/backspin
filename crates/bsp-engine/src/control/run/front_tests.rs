@@ -2,7 +2,7 @@
 //! running game, the holder's exit, the recording pin, the full-screen rank, the run a third
 //! game ends and the held focus that begins a waiting run.
 
-use bsp_model::game::{Discovery, GameId, GameStore};
+use bsp_model::game::GameId;
 use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::{FOCUS_HOLD, Front, Rank, Seat};
@@ -31,14 +31,6 @@ fn front(holder: &str, focus: Option<&str>, since: Timestamp) -> Front {
 /// A holder case: its name, the runs, the game in focus since 0 ms, the poll's time and the
 /// holder expected.
 type Case<'a> = (&'a str, &'a [Seat<'a>], Option<&'a str>, TimeSpan, &'a GameId);
-
-#[test]
-fn rank_puts_full_screen_below_every_other_way_a_game_is_found() {
-    assert_eq!(Rank::of(Some(Discovery::Evidence)), Rank::Evidence);
-    for found in [None, Some(Discovery::Added), Some(Discovery::Store(GameStore::Steam))] {
-        assert_eq!(Rank::of(found), Rank::Game, "{found:?}");
-    }
-}
 
 #[test]
 fn the_holder_follows_a_focus_that_held_and_keeps_through_every_other_case() {

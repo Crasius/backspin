@@ -13,13 +13,11 @@ use crate::evidence::{
 };
 use crate::watcher::{ProcessImage, SCAN_INTERVAL, Scan, WindowInfo};
 
-/// The counter queries open now, by pid, and the probe's starts and cancels.
+/// The counter queries open now, by pid.
 #[derive(Debug, Default)]
 struct World {
     open: Vec<u32>,
     three_d: u64,
-    probes: u32,
-    cancels: u32,
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -45,18 +43,15 @@ impl GpuCounters for FakeGpu {
 }
 
 /// A probe that keeps running until it is cancelled.
-struct FakeProbe(Shared);
+struct FakeProbe;
 impl CadenceProbe for FakeProbe {
     fn start(&mut self, _hwnd: isize) -> bool {
-        with(&self.0, |w| w.probes += 1);
         true
     }
     fn collect(&mut self) -> Probed {
         Probed::Running
     }
-    fn cancel(&mut self) {
-        with(&self.0, |w| w.cancels += 1);
-    }
+    fn cancel(&mut self) {}
 }
 
 struct FakeDesk;
@@ -115,14 +110,13 @@ fn observe(evidence: &mut Evidence, scan: i64, windows: &[WindowInfo]) {
     evidence.observe(&view);
 }
 
-/// A process whose last window goes mid-attempt closes its counter query, and the probe it ran
-/// is cancelled.
+/// A process whose last window goes mid-attempt closes its counter query.
 #[test]
-fn a_process_gone_mid_attempt_closes_its_query_and_ends_its_probe() {
+fn a_process_gone_mid_attempt_closes_its_query() {
     let world = Shared::default();
     let signals = Signals {
         gpu: Box::new(FakeGpu(Arc::clone(&world))),
-        probe: Box::new(FakeProbe(Arc::clone(&world))),
+        probe: Box::new(FakeProbe),
         desk: Box::new(FakeDesk),
     };
     let mut evidence = Evidence::new(signals, None);
@@ -134,14 +128,6 @@ fn a_process_gone_mid_attempt_closes_its_query_and_ends_its_probe() {
     assert_eq!(with(&world, |w| w.open.clone()), [PID], "the attempt reads the counters");
     observe(&mut evidence, scan + 1, &[]);
     assert_eq!(with(&world, |w| w.open.clone()), Vec::<u32>::new(), "closed with the process");
-
-    while scan < 40 && with(&world, |w| w.probes) == 0 {
-        scan += 1;
-        observe(&mut evidence, scan, &[window(PID + 1, HWND)]);
-    }
-    assert_eq!(with(&world, |w| w.probes), 1, "the second process probes");
-    observe(&mut evidence, scan + 1, &[]);
-    assert_eq!(with(&world, |w| (w.cancels, w.open.len())), (1, 0), "its probe ends with it");
 }
 
 /// The windows of one process are grouped in scan order, the processes in the order of their

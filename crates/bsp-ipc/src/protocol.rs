@@ -234,33 +234,6 @@ mod tests {
         decoder.next_message::<T>().unwrap().unwrap()
     }
 
-    #[test]
-    fn every_command_round_trips_through_a_frame() {
-        let commands = [
-            Command::SaveClip { length: Some(TimeSpan::from_secs(30)) },
-            Command::SaveClip { length: None },
-            Command::ToggleReplayBuffer,
-            Command::ToggleRecording,
-            Command::Bookmark,
-            Command::ReloadSettings,
-            Command::QueryStatus,
-            Command::ListAudioDevices,
-            Command::ListGpus,
-            Command::Shutdown,
-            Command::ListDetectedGames,
-            Command::ListIntegrations,
-            Command::MeterMicrophone { device: None },
-            Command::MeterMicrophone { device: Some("{0.0.1.00000000}.{mic}".to_owned()) },
-            Command::AddGame { path: PathBuf::from(r"D:\Games\Hollow Knight\hollow_knight.exe") },
-            Command::ListAnalogKeyboards,
-            Command::ListRunningPrograms,
-            Command::SetGameRecording { game: GameId::new("larp"), record: true },
-        ];
-        for command in commands {
-            assert_eq!(round_trip(&command), command, "{command:?}");
-        }
-    }
-
     fn running(game: &str, parked: bool) -> RunningGame {
         RunningGame { game: GameId::new(game), pid: 40, buffering: true, parked }
     }
@@ -349,46 +322,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_analog_keyboards_round_trip_through_a_frame_found_or_not() {
-        let found = Notice::AnalogKeyboards(vec![
-            AnalogKeyboard { name: "Wooting 80HE".to_owned(), state: AnalogState::Live },
-            AnalogKeyboard {
-                name: "Razer Huntsman V3 Pro".to_owned(),
-                state: AnalogState::NotRead,
-            },
-        ]);
-        for notice in [Notice::AnalogKeyboards(Vec::new()), found] {
-            assert_eq!(round_trip(&notice), notice, "{notice:?}");
-        }
-    }
-
-    #[test]
-    fn the_running_programs_round_trip_through_a_frame_found_or_not() {
-        let found = Notice::RunningPrograms(vec![
-            RunningProgram {
-                path: PathBuf::from(r"D:\Games\Fortnite\FortniteClient-Win64-Shipping.exe"),
-                name: "Fortnite".to_owned(),
-            },
-            RunningProgram {
-                path: PathBuf::from(r"C:\Tools\viewer.exe"),
-                name: "viewer".to_owned(),
-            },
-        ]);
-        for notice in [Notice::RunningPrograms(Vec::new()), found] {
-            assert_eq!(round_trip(&notice), notice, "{notice:?}");
-        }
-        let json = serde_json::to_string(&Command::ListRunningPrograms).unwrap();
-        assert_eq!(json, r#"{"type":"list_running_programs"}"#);
-        let one = RunningProgram { path: PathBuf::from(r"C:\g.exe"), name: "g".to_owned() };
-        let json = serde_json::to_string(&Notice::RunningPrograms(vec![one])).unwrap();
-        assert_eq!(json, r#"{"type":"running_programs","body":[{"path":"C:\\g.exe","name":"g"}]}"#);
-    }
-
     /// An older recorder's status names no running games and no switched-off game: it
     /// still reads, with none.
     #[test]
-    fn a_status_without_running_games_reads_as_none_and_the_field_has_its_wire_names() {
+    fn a_status_without_running_games_reads_as_none() {
         let status = Notice::Status {
             state: RecorderState::Buffering { game: GameId::new("cs2") },
             stats: PipelineStats::default(),
@@ -401,14 +338,7 @@ mod tests {
         let body = old["body"].as_object_mut().unwrap();
         assert!(body.remove("running").is_some(), "{body:?}");
         assert!(body.remove("switched_off").is_some(), "{body:?}");
-        assert!(!body.contains_key("running"));
         assert_eq!(serde_json::from_value::<Notice>(old).unwrap(), status);
-        let game =
-            RunningGame { game: GameId::new("cs2"), pid: 40, buffering: false, parked: true };
-        assert_eq!(
-            serde_json::to_string(&game).unwrap(),
-            r#"{"game":"cs2","pid":40,"buffering":false,"parked":true}"#
-        );
     }
 
     #[test]

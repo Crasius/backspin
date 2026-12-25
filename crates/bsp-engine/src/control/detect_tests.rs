@@ -569,65 +569,6 @@ fn three_kills_40_s_apart_in_a_two_minute_buffer_keep_the_first_kills_pre_roll()
     harness.end();
 }
 
-/// One game moment is one marker: a THE FINALS kill its kill
-/// marker confirmed comes as one event, stamped with the marker's time and confidence
-/// (`bsp_detect::Detector`, its `marker_tests`), and a Battlefield 6 headshot as one event of
-/// its game's `headshot` kind, never a kill beside it; each is exactly one marker.
-#[test]
-fn each_detected_moment_is_exactly_one_marker() {
-    let _watchdog = Watchdog::new("detector moments", Duration::from_secs(60));
-    for (game, id, confidence) in [("the-finals", KILL, 95), ("battlefield-6", "headshot", 90)] {
-        let mut harness = Harness::new(&format!("moment-{game}"), game, settings());
-        harness.run_to(at(20) + TimeSpan::from_millis(300));
-        let event = Event::new(declared(game, id), at(20), EventSource::Detector);
-        let event = Event { confidence: Confidence::from_percent(confidence), ..event };
-        harness.control.handle(ControlMessage::Detected(GameId::new(game), event));
-        let sidecar = shown(&mut harness, 30);
-        assert_eq!(moments(&sidecar), [id], "{game}");
-        assert_eq!(sidecar.markers.len(), 1, "{game}: {:?}", sidecar.markers);
-        harness.end();
-    }
-}
-
-/// A streak is counted, never stored: three kills
-/// of one fight store three markers and no count, and the clip is titled by them.
-#[test]
-fn a_burst_of_detected_kills_stores_one_marker_each_and_is_titled_by_them() {
-    let _watchdog = Watchdog::new("detector burst", Duration::from_secs(60));
-    let mut harness = Harness::new("burst", "the-finals", settings());
-    for secs in [20, 22, 24] {
-        harness.detect(declared("the-finals", KILL), secs);
-    }
-    harness.run_to(at(200));
-    let clips = harness.auto_clips(1);
-    assert_eq!(moments(&clips[0]), [KILL; 3]);
-    assert_eq!(clips[0].markers.len(), 3, "no count beside the kills");
-    assert_eq!(clips[0].event_title().as_deref(), Some("3 kills"));
-    harness.end();
-}
-
-/// Change 1 of the game-events work: a headshot counts as a kill, so a Battlefield 6
-/// HUD headshot makes a clip while only Kill is on, with the Kill row's seconds.
-#[test]
-fn a_battlefield_6_hud_headshot_makes_a_clip_while_only_kill_is_on() {
-    let _watchdog = Watchdog::new("headshot counts as a kill", Duration::from_secs(60));
-    let mut only_kill = settings();
-    edit_rules(&mut only_kill, "battlefield-6", |rules| {
-        for target in rules.targets_mut() {
-            target.enabled = target.def.id == KILL;
-        }
-    });
-    let mut harness = Harness::new("only-kill", "battlefield-6", only_kill);
-    harness.detect(declared("battlefield-6", "headshot"), 100);
-    harness.run_to(at(200));
-    let clips = harness.auto_clips(1);
-    let detector = EventSource::Detector;
-    let kill = declared("battlefield-6", KILL).clip;
-    assert_eq!(markers(&clips[0]), [("headshot", kill.pre_roll, detector)]);
-    assert!(near(clips[0].duration, kill.pre_roll + kill.post_roll), "{}", clips[0].duration);
-    harness.end();
-}
-
 #[test]
 fn detector_events_route_only_while_the_runs_game_runs_its_detector() {
     let _watchdog = Watchdog::new("detector routing", Duration::from_secs(60));

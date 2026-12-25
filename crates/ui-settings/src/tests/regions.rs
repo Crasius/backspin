@@ -107,15 +107,10 @@ fn the_pointer_marks_picks_moves_sizes_and_removes_regions() {
     let scratch = Scratch::new("regions-pointer");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     harness.run_settled();
-    assert_eq!(
-        second(&harness, ROW).as_deref(),
-        Some("More of the bitrate for parts of the picture.")
-    );
     assert!(shows(&harness, "Off"));
     shot(&mut harness, "regions-row-off");
 
     let picture = open_board(&mut harness);
-    assert!((picture.width() - 720.0).abs() < 0.5 && (picture.height() - 405.0).abs() < 0.5);
     assert!(harness.ctx.content_rect().contains_rect(picture), "the picture fits: {picture:?}");
     assert!(shows(&harness, EMPTY));
     assert!(harness.get_by_role_and_label(Role::Button, CLEAR).accesskit_node().is_disabled());

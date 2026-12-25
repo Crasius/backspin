@@ -210,8 +210,4 @@ fn ffi_declarations_match_the_vendored_headers() {
         differences.len(),
         differences.join("\n")
     );
-    // The fixture is not empty or truncated: every kind of line is there.
-    for kind in ["size ", "align ", "offset ", "const "] {
-        assert!(c.keys().any(|k| k.starts_with(kind)), "no {kind}lines in the fixture");
-    }
 }

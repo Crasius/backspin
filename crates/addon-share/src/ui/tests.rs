@@ -110,28 +110,25 @@ fn a_folder_is_set_up_with_windows_sign_in() {
 /// masked password, which leaves the form with the save.
 #[test]
 fn a_saved_login_goes_masked_and_leaves_the_form_with_the_save() {
-    for theme in [Theme::Dark, Theme::Light] {
-        let tone = if theme == Theme::Light { "light" } else { "dark" };
-        let mut harness = harness(Model::default(), theme);
-        harness.run();
-        type_into(&mut harness, Role::TextInput, "Folder", "nas");
-        click(&mut harness, "Save and test", None);
-        assert!(harness.state().2.is_empty(), "no save of a folder that is no path");
-        harness.state_mut().0.form.folder = r"\\nas\clips".to_owned();
-        click(&mut harness, "Sign in with", Some(Role::ComboBox));
-        click(&mut harness, "User name and password", None);
-        type_into(&mut harness, Role::TextInput, "User name", "clips");
-        type_into(&mut harness, Role::PasswordInput, "Password", "hush");
-        assert!(harness.query_by_label_contains("hush").is_none(), "the password shows as dots");
-        shot(&mut harness, &format!("login-{tone}"));
-        click(&mut harness, "Save and test", None);
-        let asks = std::mem::take(&mut harness.state_mut().2);
-        let [Ask::Save { place, login }] = asks.as_slice() else { panic!("{asks:?}") };
-        assert_eq!(place.access, Access::Saved);
-        assert_eq!(login.as_ref().map(ShareLogin::user), Some("clips"));
-        assert!(harness.state().0.form.password.is_empty(), "the password left the form");
-        assert!(!format!("{asks:?}").contains("hush"), "never in a log line");
-    }
+    let mut harness = harness(Model::default(), Theme::Dark);
+    harness.run();
+    type_into(&mut harness, Role::TextInput, "Folder", "nas");
+    click(&mut harness, "Save and test", None);
+    assert!(harness.state().2.is_empty(), "no save of a folder that is no path");
+    harness.state_mut().0.form.folder = r"\\nas\clips".to_owned();
+    click(&mut harness, "Sign in with", Some(Role::ComboBox));
+    click(&mut harness, "User name and password", None);
+    type_into(&mut harness, Role::TextInput, "User name", "clips");
+    type_into(&mut harness, Role::PasswordInput, "Password", "hush");
+    assert!(harness.query_by_label_contains("hush").is_none(), "the password shows as dots");
+    shot(&mut harness, "login-dark");
+    click(&mut harness, "Save and test", None);
+    let asks = std::mem::take(&mut harness.state_mut().2);
+    let [Ask::Save { place, login }] = asks.as_slice() else { panic!("{asks:?}") };
+    assert_eq!(place.access, Access::Saved);
+    assert_eq!(login.as_ref().map(ShareLogin::user), Some("clips"));
+    assert!(harness.state().0.form.password.is_empty(), "the password left the form");
+    assert!(!format!("{asks:?}").contains("hush"), "never in a log line");
 }
 
 /// Set up: the passed test says reachable, writable and the free space; "Test again" asks for

@@ -253,18 +253,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn at_the_boards_size_the_parts_stand_where_the_boards_put_them() {
-        let places = Places::of(Rect::from_min_size(pos2(0.0, 32.0), vec2(1440.0, 900.0)));
-        let at = |rect: Rect| (rect.left(), rect.top() - 32.0, rect.width(), rect.height());
-        assert_eq!(at(places.head), (0.0, 0.0, 1440.0, 56.0));
-        assert_eq!(at(places.picture), (16.0, 72.0, 1140.0, 641.0));
-        assert_eq!(at(places.aside), (1168.0, 72.0, 256.0, 641.0));
-        assert_eq!(at(places.bottom), (16.0, 725.0, 1408.0, 159.0));
-        assert_eq!(at(places.strip), (31.0, 736.0, 1378.0, 86.0));
-        assert_eq!(at(places.controls), (31.0, 830.0, 1378.0, 43.0));
-    }
-
-    #[test]
     fn the_input_lane_stands_under_the_strip_and_the_picture_gives_up_its_room() {
         let window = Rect::from_min_size(pos2(0.0, 32.0), vec2(1440.0, 900.0));
         let (plain, laned) = (Places::of(window), Places::laned(window, true));

@@ -46,38 +46,3 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
         gitdir.ancestors().find(|folder| folder.file_name().is_some_and(|n| n == ".git"))?;
     dot_git.parent().map(Path::to_path_buf)
 }
-
-#[cfg(test)]
-mod tests {
-    use bsp_media::test_support::TempDir;
-
-    use super::{board_picture, main_checkout};
-
-    #[test]
-    fn a_board_picture_is_the_stills_newest_first_round_again() {
-        let dir = TempDir::new("board-pictures");
-        for name in ["a 23-20-00.jpg", "a 23-39-33.jpg", "a 23-21-31.mp4", "notes.json"] {
-            std::fs::write(dir.path().join(name), b"").unwrap();
-        }
-        let named = |n| board_picture(dir.path(), n).and_then(|p| Some(p.file_name()?.to_owned()));
-        assert_eq!(named(0).unwrap(), "a 23-39-33.jpg", "newest first by name");
-        assert_eq!(named(1).unwrap(), "a 23-20-00.jpg", "stills only");
-        assert_eq!(named(2).unwrap(), "a 23-39-33.jpg", "round again past the last");
-        let empty = TempDir::new("board-pictures-none");
-        assert!(board_picture(empty.path(), 0).is_none(), "no still, no picture");
-    }
-
-    #[test]
-    fn a_worktree_finds_its_main_checkout_through_its_git_file() {
-        let dir = TempDir::new("main-checkout");
-        let main = dir.path().join("main");
-        let tree = dir.path().join("tree");
-        std::fs::create_dir_all(main.join(".git/worktrees/tree")).unwrap();
-        std::fs::create_dir_all(&tree).unwrap();
-        let pointer = format!("gitdir: {}\n", main.join(".git/worktrees/tree").display());
-        std::fs::write(tree.join(".git"), pointer).unwrap();
-        assert_eq!(main_checkout(&tree), Some(main.clone()));
-        assert_eq!(main_checkout(&main), Some(main), "the main checkout is its own");
-        assert_eq!(main_checkout(dir.path()), None, "no checkout");
-    }
-}

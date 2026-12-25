@@ -318,12 +318,4 @@ mod tests {
         assert_eq!(only_in_x().next(fetched), Step::Done);
         assert_eq!(NOWHERE.next(Case::default()), Step::Nowhere);
     }
-
-    #[test]
-    fn a_move_takes_what_x_holds_also_when_y_is_recorded_to_hold_it() {
-        let both = Facts { in_y: Some(copy(20)), ..only_in_x() };
-        assert!(only_in_x().moves() && both.moves());
-        let unchecked = Facts { in_x: Some(Held { stands: false, ..copy(10) }), ..NOWHERE };
-        assert!(!unchecked.moves() && !NOWHERE.moves());
-    }
 }

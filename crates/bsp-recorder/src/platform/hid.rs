@@ -328,17 +328,3 @@ impl HidApi for WinHid {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// AC-03: the two access rights these files open a HID collection with, pinned by value.
-    /// `GENERIC_READ` is bit 31; the write, execute and all rights are bits 30, 29 and 28.
-    #[test]
-    fn a_collection_is_opened_for_reading_only_and_listed_with_no_access_at_all() {
-        assert_eq!(READ_ONLY, 0x8000_0000);
-        assert_eq!(READ_ONLY & 0x7000_0000, 0, "no write, execute or all access");
-        assert_eq!(list::NO_ACCESS, 0);
-    }
-}

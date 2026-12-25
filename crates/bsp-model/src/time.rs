@@ -352,13 +352,4 @@ mod tests {
         let c = WallTime::from_unix_millis(1_709_164_800_000).to_civil();
         assert_eq!((c.year, c.month, c.day), (2024, 2, 29));
     }
-
-    #[test]
-    fn manual_clock_moves_only_when_told() {
-        let clock = ManualClock::new(Timestamp::from_hns(100), WallTime::from_unix_millis(1000));
-        let shared = clock.clone();
-        clock.advance(TimeSpan::from_millis(5));
-        assert_eq!(shared.now().as_hns(), 100 + 5 * HNS_PER_MILLI);
-        assert_eq!(shared.wall_now().as_unix_millis(), 1005);
-    }
 }

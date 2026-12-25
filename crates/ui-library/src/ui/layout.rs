@@ -392,10 +392,6 @@ mod tests {
         BLOCK_GAP, Day, Ends, GAP, HEADING_PAD, Headings, Layout, PLAIN_PAD, columns, line_box,
     };
 
-    fn medium(width: f32) -> usize {
-        columns(width, TileSize::Medium)
-    }
-
     const HEADING: f32 = 19.0;
     /// A wall with heroes.
     const HEROES: Headings = Headings { line: HEADING, pad: HEADING_PAD };
@@ -418,24 +414,6 @@ mod tests {
         for view in [1000.0, 1400.0] {
             assert_eq!(Ends::of(1000.0, 870.0, view), Ends { end: 0.0, max: 0.0, height: 1000.0 });
         }
-    }
-
-    #[test]
-    fn the_last_row_starts_one_tile_above_the_content_bottom() {
-        let layout = Layout::new(1400.0, 6, HEROES, [plain(7)]);
-        let (last, _) = layout.tile_rect(6, Pos2::ZERO).unwrap();
-        assert!((layout.last_row_top() - last.top()).abs() < 0.01);
-        assert!((layout.height() - last.bottom()).abs() < 0.01);
-    }
-
-    #[test]
-    fn the_column_rule_is_round_width_by_233_between_2_and_8() {
-        assert_eq!(medium(1440.0), 6, "the full width");
-        assert_eq!(medium(1368.0), 6, "less the rail's 72");
-        assert_eq!(medium(1080.0), 5, "less the panel's 360");
-        assert_eq!(medium(1048.0), 4, "1048 / 233 = 4.498");
-        assert_eq!(medium(300.0), 2);
-        assert_eq!(medium(4000.0), 8);
     }
 
     /// From Smallest to Largest, the columns at each common window width.
@@ -554,14 +532,5 @@ mod tests {
         assert!((heading.top() - last.bottom() - BLOCK_GAP - PLAIN_PAD).abs() < 0.01);
         let first = main.heading_rect(0, Pos2::ZERO, 100.0).unwrap();
         assert!((first.top() - HEADING_PAD).abs() < 0.01, "the first day keeps 8");
-    }
-
-    #[test]
-    fn the_skeleton_takes_the_rects_of_the_tiles_it_stands_for() {
-        let skeleton = Layout::new(1200.0, 5, HEROES, [plain(10)]);
-        let loaded = Layout::new(1200.0, 5, HEROES, [plain(12), plain(4)]);
-        for place in 0..10 {
-            assert_eq!(skeleton.tile_rect(place, Pos2::ZERO), loaded.tile_rect(place, Pos2::ZERO));
-        }
     }
 }

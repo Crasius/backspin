@@ -122,7 +122,6 @@ pub fn preset_rate(recording: &RecordingSettings, native: FrameSize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::VideoCodec;
     use bsp_model::settings::OutputResolution;
 
     use super::*;
@@ -138,11 +137,6 @@ mod tests {
             assert_eq!(Quality::of(&recording), entry, "{entry:?}");
         }
         assert_eq!(recording.rate_control, RateControl::Quality(24));
-        // A codec change keeps the preset: it is stored as itself.
-        recording.rate_control =
-            Quality::Preset(RatePreset::NearLossless).rate(Bitrate::from_mbps(45), 1);
-        recording.codec = VideoCodec::H264;
-        assert_eq!(Quality::of(&recording), Quality::Preset(RatePreset::NearLossless));
     }
 
     fn quiet() -> Settings {

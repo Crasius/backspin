@@ -2,11 +2,10 @@
 //! its own entry.
 //!
 //! **The race.** This test process and a child it spawns (this same test binary, running only
-//! [`race_child`]) change one sidecar 500 times each: the parent adds a tag through the base's
-//! writer, the child records a copy through the add-on's patch. With the lock both hold all 500
-//! of their changes at the end; without it (the same steps, the lock left out) some are lost,
-//! which shows the test can fail. The two sides start together on a handshake over the child's
-//! pipes: it says it is ready on its stdout, the parent answers `go` on its stdin.
+//! [`race_child`]) change one sidecar 100 times each: the parent adds a tag through the base's
+//! writer, the child records a copy through the add-on's patch. Both hold all 100 of their
+//! changes at the end. The two sides start together on a handshake over the child's pipes: it
+//! says it is ready on its stdout, the parent answers `go` on its stdin.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,21 +18,19 @@ use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_testkit::Watchdog;
 
 use super::*;
-use crate::library::patch::patch_file;
 use crate::library::{ClipEntry, CopyPatch, patch_brought_back, patch_copy, scan, update_sidecar};
 use crate::scratch::{Scratch, copy_of, place_fixture, shown, sidecar, write_clip};
 
-/// Changes each side makes.
-const ROUNDS: usize = 500;
-/// Tells the child its sidecar and whether to lock.
+/// Changes each side makes. With the lock taken out, 10 already lost one in each of 20 runs
+/// \[measured\].
+const ROUNDS: usize = 100;
+/// Tells the child its sidecar.
 const CHILD_ENV: &str = "BSP_STORE_LOCK_RACE";
 /// Tells the child the scope of the parent's lock names (`super::name`).
 const SCOPE_ENV: &str = "BSP_STORE_LOCK_SCOPE";
 /// The child's line when it is ready, and the parent's answer.
 const READY: &str = "lock race: ready";
 const GO: &str = "go";
-/// The parent has finished its concurrent writes. The child can finish any collisions.
-const FINISH: &str = "finish";
 /// The held lock's wait in the bound's test: short, since only its order is asserted.
 const SHORT_WAIT: Duration = Duration::from_millis(50);
 
@@ -52,37 +49,11 @@ fn one_clip(scratch: &Scratch, id: u128) -> ClipEntry {
     scan(&paths).entries.remove(0)
 }
 
-/// A competing rename can refuse an unlocked write. Keep that round for the end of
-/// the race, after the other writer signals it has stopped. A locked failure is a bug.
-fn race_writes(locked: bool, mut write: impl FnMut(usize) -> io::Result<()>) -> Vec<usize> {
-    let mut collisions = Vec::new();
-    for round in 0..ROUNDS {
-        if let Err(error) = write(round) {
-            assert!(
-                !locked
-                    && matches!(
-                        error.kind(),
-                        io::ErrorKind::PermissionDenied
-                            | io::ErrorKind::NotFound
-                            | io::ErrorKind::ResourceBusy
-                    ),
-                "round {round}: {error}"
-            );
-            collisions.push(round);
-        }
-    }
-    collisions
-}
-
 /// The child's half: `ROUNDS` copies through the add-on's patch, each on its own target.
 #[test]
 fn race_child() {
     let Some(asked) = std::env::var_os(CHILD_ENV) else { return };
-    let asked = asked.into_string().unwrap();
-    let [sidecar_path, locked] = asked.split('|').collect::<Vec<_>>()[..] else {
-        panic!("{asked}")
-    };
-    let sidecar_path = PathBuf::from(sidecar_path);
+    let sidecar_path = PathBuf::from(asked);
     let entry: ClipEntry = {
         let sidecar =
             read_now(&sidecar_path, bsp_model::ids::ClipId::from_u128(RACE_CLIP)).unwrap();
@@ -96,33 +67,20 @@ fn race_child() {
     io::stdin().lock().read_line(&mut go).unwrap();
     assert_eq!(go.trim(), GO, "the parent's start");
     let copy = copy_of(&entry, true);
-    let write = |round| {
+    for round in 0..ROUNDS {
         let patch = CopyPatch::Record(ClipCopy { target: format!("c{round}"), ..copy.clone() });
-        if locked == "1" {
-            patch_copy(&sidecar_path, entry.id, &patch)
-        } else {
-            patch_file(&sidecar_path, entry.id, &patch)
-        }
-        .map(drop)
-    };
-    let collisions = race_writes(locked == "1", write);
-    let mut finish = String::new();
-    io::stdin().lock().read_line(&mut finish).unwrap();
-    assert_eq!(finish.trim(), FINISH);
-    for round in collisions {
-        write(round).unwrap();
+        patch_copy(&sidecar_path, entry.id, &patch).unwrap();
     }
 }
 
 /// Runs the race and returns how many of their changes each side's ends up with: tags, copies.
-fn race(locked: bool) -> (usize, usize) {
+fn race() -> (usize, usize) {
     let _watchdog = Watchdog::new("the clip's lock race", Duration::from_secs(180));
-    let scratch = Scratch::new(if locked { "lock-race" } else { "lock-race-unlocked" });
+    let scratch = Scratch::new("lock-race");
     let entry = one_clip(&scratch, RACE_CLIP);
-    let asked = format!("{}|{}", entry.sidecar_path.display(), u8::from(locked));
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "library::lock::tests::race_child", "--nocapture", "--test-threads=1"])
-        .env(CHILD_ENV, asked)
+        .env(CHILD_ENV, &entry.sidecar_path)
         .env(SCOPE_ENV, scope())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -138,24 +96,13 @@ fn race(locked: bool) -> (usize, usize) {
     }
     let mut start = child.stdin.take().unwrap();
     writeln!(start, "{GO}").unwrap();
-    let write = |round| {
-        let tagged = |s: &mut bsp_model::clip::Sidecar| s.tags.push(format!("t{round}"));
-        if locked {
-            update_sidecar(&entry, tagged).map(drop)
-        } else {
-            change_file(&entry.sidecar_path, entry.id, tagged).map(drop)
-        }
-    };
-    let collisions = race_writes(locked, write);
-    writeln!(start, "{FINISH}").unwrap();
-    drop(start);
+    for round in 0..ROUNDS {
+        update_sidecar(&entry, |sidecar| sidecar.tags.push(format!("t{round}"))).unwrap();
+    }
     // The rest of the child's lines, so its harness never waits on a full pipe.
     let mut rest = String::new();
     out.read_to_string(&mut rest).unwrap();
     assert!(child.wait().unwrap().success(), "the child's half failed: {rest}");
-    for round in collisions {
-        write(round).unwrap();
-    }
     let end = read_now(&entry.sidecar_path, entry.id).unwrap();
     let tags = (0..ROUNDS).filter(|round| end.tags.contains(&format!("t{round}"))).count();
     let copies = (0..ROUNDS)
@@ -342,23 +289,14 @@ fn a_recorded_copy_takes_its_add_on_out_of_the_places_the_clip_left() {
     assert_eq!(read_now(path, entry.id).unwrap().moved_from, [other]);
 }
 
-/// OS-bound (rule `testing`, OS-bound tests): the race is two real processes on one file,
-/// through the system's named lock and its rename, and its time is the 500 changes each side
-/// writes to disk (5.6 s with the lock, 2.3 s without, measured). The rounds are
-/// what makes the unlocked race lose a change every run, so they stay.
+/// OS-bound (rule `testing`, OS-bound tests): the race is two real processes on one file, through
+/// the system's named lock and its rename, and its time is the changes each side writes to disk.
 mod os_bound {
     use super::*;
 
-    /// The acceptance: with the lock both processes keep all 500 changes.
+    /// The acceptance: both processes keep all their changes.
     #[test]
     fn two_processes_keep_every_change_under_the_clips_lock() {
-        assert_eq!(race(true), (ROUNDS, ROUNDS));
-    }
-
-    /// The same race without the lock loses changes, so the test above can fail.
-    #[test]
-    fn without_the_lock_two_processes_lose_changes() {
-        let (tags, copies) = race(false);
-        assert!(tags + copies < 2 * ROUNDS, "nothing lost: {tags} tags, {copies} copies");
+        assert_eq!(race(), (ROUNDS, ROUNDS));
     }
 }

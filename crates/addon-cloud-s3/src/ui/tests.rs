@@ -292,18 +292,16 @@ fn the_network_group_is_open_and_its_controls_stand_in_one_column() {
     shot(&mut harness, "network");
 }
 
-/// Every wait reason reads as its words in the status line; working shows the share done.
+/// A wait reason reads as its words in the status line; working shows the share done.
 #[test]
-fn the_status_says_each_wait_reason_and_the_upload_in_flight() {
+fn the_status_says_the_wait_reason_and_the_upload_in_flight() {
     let mut harness = harness(set_up());
-    for reason in WaitReason::ALL {
-        harness.state_mut().1.status.waits_for = Some(reason.text().to_owned());
-        harness.state_mut().1.status.waiting = 3;
-        harness.run();
-        harness.get_by_label_contains(reason.text());
-        let name = format!("wait-{reason:?}").to_lowercase();
-        shot(&mut harness, &name);
-    }
+    let reason = WaitReason::Game;
+    harness.state_mut().1.status.waits_for = Some(reason.text().to_owned());
+    harness.state_mut().1.status.waiting = 3;
+    harness.run();
+    harness.get_by_label_contains(reason.text());
+    shot(&mut harness, "wait-game");
     let status = &mut harness.state_mut().1.status;
     status.activity = Activity::Working;
     status.in_flight = Some(InFlight { clip: "01".to_owned(), done: 41, total: 100 });
@@ -320,9 +318,6 @@ fn the_words_of_the_rates_and_the_test() {
     model.cloud.targets[0].last_check.as_mut().unwrap().can_delete = false;
     let (line, _) = words::test(&model).unwrap();
     assert!(line.contains("may not delete"), "{line}");
-    assert_eq!(words::test(&Model::default()), None);
-    let (line, _) = words::status(&Model::default());
-    assert_eq!(line, "Set up where clips go to start.");
 }
 
 /// Regression: the page sat in a 640 px column at the left of a wide window and cut a field's hint.

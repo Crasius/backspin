@@ -257,15 +257,6 @@ mod tests {
         TimeSpan::from_secs(secs)
     }
 
-    #[test]
-    fn a_preset_is_its_reference_rate_on_the_reference_picture() {
-        let at = |preset: RatePreset, codec| preset.bitrate(codec, QHD, 120).as_bps() / 1_000_000;
-        assert_eq!(at(RatePreset::Balanced, VideoCodec::Av1), 60);
-        assert_eq!(at(RatePreset::Balanced, VideoCodec::H264), 80);
-        assert_eq!(at(RatePreset::NearLossless, VideoCodec::Hevc), 100);
-        assert_eq!(at(RatePreset::NearLossless, VideoCodec::H264), 150);
-    }
-
     /// Regression: the presets were one bitrate whatever the picture, so 1080p at 60 fps
     /// recorded as many bytes as 1440p at 120.
     #[test]

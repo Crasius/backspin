@@ -87,18 +87,3 @@ fn this_process() -> HANDLE {
     // SAFETY: no preconditions; the pseudo handle needs no closing.
     unsafe { GetCurrentProcess() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classes_keep_the_kernel_order() {
-        for (index, class) in (0..).zip(GpuClass::ALL) {
-            assert_eq!(class.raw(), D3DKMT_SCHEDULINGPRIORITYCLASS(index));
-            assert_eq!(GpuClass::from_raw(class.raw()), Some(class));
-        }
-        assert_eq!(GpuClass::from_raw(D3DKMT_SCHEDULINGPRIORITYCLASS(6)), None);
-        assert_eq!(GpuClass::BelowNormal.to_string(), "below normal");
-    }
-}

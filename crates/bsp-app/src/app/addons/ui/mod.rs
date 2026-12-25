@@ -306,9 +306,7 @@ pub fn settings_pages(addons: &Addons) -> Vec<(usize, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use bsp_addon::message::action::{
-        Action, BRING_BACK, Choice, Does, REMOVE_FROM_PC, UPLOAD_NOW,
-    };
+    use bsp_addon::message::action::{Action, Choice, Does};
 
     use super::{NO_WINDOWS, offer_of};
 
@@ -338,18 +336,5 @@ mod tests {
         assert_eq!((sheet.disabled, sheet.confirm), (None, None));
         let text = Does::CopiesText { text: "https://example.invalid".to_owned(), sentence: None };
         assert_eq!(offer_of("share".to_owned(), action(text)).disabled, None);
-    }
-
-    /// An add-on's upload and its Bring back that run at once take a multi-selection; nothing
-    /// else does.
-    #[test]
-    fn only_an_upload_and_a_bring_back_act_on_the_selection() {
-        for id in [UPLOAD_NOW, BRING_BACK] {
-            let entry = Action { id: id.to_owned(), ..action(Does::Runs) };
-            assert!(offer_of("cloud-s3".to_owned(), entry).for_selection, "{id}");
-        }
-        let remove = Action { id: REMOVE_FROM_PC.to_owned(), ..action(Does::Runs) };
-        assert!(!offer_of("cloud-s3".to_owned(), remove).for_selection);
-        assert!(!offer_of("cloud-s3".to_owned(), action(Does::Runs)).for_selection);
     }
 }

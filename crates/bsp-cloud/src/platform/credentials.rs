@@ -10,7 +10,10 @@
 //! keys out of files, backups and logs, not away from the user's other programs.
 //!
 //! A [`KeyStore`] names the root its credentials live under, so a test writes under a root of
-//! its own and never meets the user's entries.
+//! its own and never meets the user's entries. A test of something else than the store takes one in
+//! memory (`KeyStore::in_memory`): beside other programs that use Windows' store, which take no
+//! turn with ours, 3 of about 1400 runs of an add-on started without the sign-in stored just
+//! before \[measured\].
 //!
 //! **Secrets that are not a pair of keys.** One entry per name under the store's root
 //! ([`KeyStore::store_secret`]), each one blob of text in a [`Secret`]: today the `share`
@@ -65,10 +68,13 @@ const USER_LABEL: &str = "Backspin";
 const LOCK_NAME: &str = r"Local\Backspin.credentials";
 
 /// A call's turn at the store: the named mutex, held until drop.
+#[must_use = "the turn ends when it is dropped"]
 struct Turn(HANDLE);
 
 /// Waits for the turn at the store, with no time limit: every holder is one call to Windows.
 fn turn() -> io::Result<Turn> {
+    #[cfg(test)]
+    tests::TURNS.set(tests::TURNS.get() + 1);
     turn_within(INFINITE)?.ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
@@ -106,22 +112,59 @@ impl Drop for Turn {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyStore {
     root: String,
+    #[cfg(any(test, feature = "test-support"))]
+    memory: Option<memory::Entries>,
 }
 
 impl KeyStore {
     /// The store of the user's targets.
     pub fn owner() -> Self {
-        Self { root: OWNER_ROOT.to_owned() }
+        Self {
+            root: OWNER_ROOT.to_owned(),
+            #[cfg(any(test, feature = "test-support"))]
+            memory: None,
+        }
     }
 
     /// A store under a root of a test's own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(root: &str) -> Self {
-        Self { root: root.to_owned() }
+        Self { root: root.to_owned(), memory: None }
     }
 
-    fn name_of(&self, target: &TargetId) -> Vec<u16> {
-        wide(&format!("{}/{target}", self.root))
+    /// An empty store in this process's memory, shared by its clones (module doc).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn in_memory() -> Self {
+        Self { root: "memory".to_owned(), memory: Some(memory::Entries::default()) }
+    }
+
+    fn write(&self, name: &str, blob: &Secret) -> io::Result<()> {
+        let name = self.named(name);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(memory) = &self.memory {
+            memory.write(name, blob);
+            return Ok(());
+        }
+        write(name, blob)
+    }
+
+    fn read<T>(&self, name: &str, parse: impl FnOnce(&[u8]) -> Option<T>) -> io::Result<Option<T>> {
+        let name = self.named(name);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(memory) = &self.memory {
+            return Ok(memory.read(&name, parse));
+        }
+        read(&name, parse)
+    }
+
+    fn delete(&self, name: &str) -> io::Result<()> {
+        let name = self.named(name);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(memory) = &self.memory {
+            memory.delete(&name);
+            return Ok(());
+        }
+        delete(&name)
     }
 
     fn named(&self, name: &str) -> Vec<u16> {
@@ -130,17 +173,17 @@ impl KeyStore {
 
     /// Writes the keys of `target`, in place of the ones stored before.
     pub fn store(&self, target: &TargetId, keys: &S3Keys) -> io::Result<()> {
-        write(self.name_of(target), &keys.to_blob())
+        self.write(target.as_str(), &keys.to_blob())
     }
 
     /// The keys of `target`; `None` when none are stored or the entry is not one of ours.
     pub fn load(&self, target: &TargetId) -> io::Result<Option<S3Keys>> {
-        read(&self.name_of(target), S3Keys::from_blob)
+        self.read(target.as_str(), S3Keys::from_blob)
     }
 
     /// Removes the keys of `target`; none stored is fine.
     pub fn forget(&self, target: &TargetId) -> io::Result<()> {
-        delete(&self.name_of(target))
+        self.delete(target.as_str())
     }
 
     /// Writes the secret `name` (`<root>/<name>`), in place of the one stored before. Fails for
@@ -150,20 +193,71 @@ impl KeyStore {
         if len == 0 || len > MAX_BLOB {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "no secret of that size"));
         }
-        write(self.named(name), secret)
+        self.write(name, secret)
     }
 
     /// The secret `name`; `None` when none is stored or it is not text.
     pub fn load_secret(&self, name: &str) -> io::Result<Option<Secret>> {
-        read(&self.named(name), |blob| {
+        self.read(name, |blob| {
             String::from_utf8(blob.to_vec()).ok().filter(|text| !text.is_empty()).map(Secret::new)
         })
     }
 
     /// Removes the secret `name`; none stored is fine.
     pub fn forget_secret(&self, name: &str) -> io::Result<()> {
-        delete(&self.named(name))
+        self.delete(name)
     }
+}
+
+/// The entries of [`KeyStore::in_memory`].
+#[cfg(any(test, feature = "test-support"))]
+mod memory {
+    use std::collections::BTreeMap;
+    use std::fmt;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    use crate::secret::Secret;
+
+    #[derive(Clone, Default)]
+    pub(super) struct Entries(Arc<Mutex<BTreeMap<Vec<u16>, Secret>>>);
+
+    impl Entries {
+        fn held(&self) -> MutexGuard<'_, BTreeMap<Vec<u16>, Secret>> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(super) fn write(&self, name: Vec<u16>, blob: &Secret) {
+            self.held().insert(name, Secret::new(blob.expose().to_owned()));
+        }
+
+        pub(super) fn read<T>(
+            &self,
+            name: &[u16],
+            parse: impl FnOnce(&[u8]) -> Option<T>,
+        ) -> Option<T> {
+            self.held().get(name).and_then(|blob| parse(blob.expose().as_bytes()))
+        }
+
+        pub(super) fn delete(&self, name: &[u16]) {
+            self.held().remove(name);
+        }
+    }
+
+    /// Without the entries: they are secrets.
+    impl fmt::Debug for Entries {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("Entries").finish_non_exhaustive()
+        }
+    }
+
+    /// Two stores are one when they share their entries.
+    impl PartialEq for Entries {
+        fn eq(&self, other: &Self) -> bool {
+            Arc::ptr_eq(&self.0, &other.0)
+        }
+    }
+
+    impl Eq for Entries {}
 }
 
 /// Writes `blob` as the generic credential `name`.
@@ -320,37 +414,31 @@ mod tests {
         assert!(store.load_secret("token").unwrap().is_none(), "removed");
     }
 
-    /// Only the real Windows store reproduces the lost writes. The cost of the next
-    /// call after a write grew with the number of credentials in the store.
-    mod os_bound {
-        use super::*;
+    thread_local! {
+        /// The turns this thread took ([`turn`]).
+        pub(super) static TURNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
 
-        fn lost_entries(thread: u32) -> Vec<String> {
-            let mut lost = Vec::new();
-            for round in 0..16 {
-                let root = format!("BackspinTest/parallel-{}-{thread}-{round}", std::process::id());
-                let store = KeyStore::for_tests(&root);
-                store.store_secret("client", &Secret::new("id\nsecret".to_owned())).unwrap();
-                let read = store.load_secret("client");
-                store.forget_secret("client").unwrap();
-                if read.unwrap().is_none() {
-                    lost.push(root);
-                }
-            }
-            lost
-        }
-
-        /// Regression (module doc, One call at a time): entries written on many threads at once
-        /// are all there right after. Without the lock about one in 200 was lost \[measured\],
-        /// so this run of 256 misses one about three times in four.
-        #[test]
-        fn entries_written_on_many_threads_at_once_are_all_kept() {
-            let threads: Vec<_> =
-                (0..16).map(|thread| std::thread::spawn(move || lost_entries(thread))).collect();
-            let lost: Vec<String> =
-                threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect();
-            assert!(lost.is_empty(), "written and gone: {lost:?}");
-        }
+    /// Regression (module doc, One call at a time): a call beside another one lost entries, so
+    /// every call to the store takes its turn first. That a turn shuts everyone else out is the
+    /// test below.
+    #[test]
+    fn every_call_to_the_store_takes_one_turn() {
+        let store = KeyStore::for_tests(&format!("BackspinTest/turns-{}", std::process::id()));
+        let target = TargetId::new("unit-test-turns").unwrap();
+        let keys = S3Keys::new("TESTKEYID0003".to_owned(), "test-secret".to_owned()).unwrap();
+        let secret = Secret::new("one".to_owned());
+        let turns = |name: &str, call: &dyn Fn()| {
+            let before = TURNS.get();
+            call();
+            assert_eq!(TURNS.get() - before, 1, "{name}");
+        };
+        turns("store", &|| store.store(&target, &keys).unwrap());
+        turns("load", &|| drop(store.load(&target).unwrap()));
+        turns("forget", &|| store.forget(&target).unwrap());
+        turns("store_secret", &|| store.store_secret("token", &secret).unwrap());
+        turns("load_secret", &|| drop(store.load_secret("token").unwrap()));
+        turns("forget_secret", &|| store.forget_secret("token").unwrap());
     }
 
     /// Set in the child of the test below.

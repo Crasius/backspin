@@ -4,7 +4,6 @@
 //! join into one clip whose tracks read from their own files.
 
 use std::fs;
-use std::path::Path;
 
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::TimeSpan;
@@ -14,9 +13,7 @@ use crate::codec::av1::Chroma;
 use crate::error::MediaError;
 use crate::read::rendition::picture_refusal;
 use crate::read::sidx::FRAGMENT_HEAD;
-use crate::read::{
-    ByteSource, CountingSource, Half, Layout, Mp4File, Refusal, Rendition, write_rendition,
-};
+use crate::read::{CountingSource, Half, Layout, Mp4File, Refusal, Rendition, write_rendition};
 use crate::test_support::{FRAMES, TempDir, moof_offsets, top_level_boxes, write_clip};
 
 fn rendition(dir: &TempDir, half: Half, cycles: usize) -> Vec<u8> {
@@ -171,15 +168,4 @@ fn two_renditions_join_into_one_clip_whose_tracks_read_from_their_own_files() {
     assert!(matches!(twice, Err(MediaError::InvalidInput(_))));
     let thrice = open(&video, "v").join(open(&audio, "a")).unwrap().join(open(&audio, "b"));
     assert!(matches!(thrice, Err(MediaError::InvalidInput(_))));
-}
-
-/// The fixture's path stays apart from the renditions' (they share the temp folder).
-#[test]
-fn a_rendition_is_written_beside_no_leftover() {
-    let dir = TempDir::new("rendition-files");
-    let path = dir.join("v.mp4");
-    write_rendition(&path, Half::Video, 1).unwrap();
-    let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, [Path::new("v.mp4").as_os_str()]);
-    assert!(CountingSource::new(fs::read(&path).unwrap(), "x").len() > 0);
 }

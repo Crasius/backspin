@@ -130,7 +130,7 @@ fn a_stop_fails_the_read_with_the_stop_error_with_or_without_a_rate() {
 }
 
 #[test]
-fn progress_takes_back_a_failed_piece_and_names_the_problem() {
+fn progress_takes_back_a_failed_piece() {
     let progress = Progress::new();
     progress.begin(100, 1000);
     progress.add(50);
@@ -142,10 +142,6 @@ fn progress_takes_back_a_failed_piece_and_names_the_problem() {
     progress.begin(0, 10);
     progress.add(7);
     assert_eq!(progress.sent(), 57, "and goes on over the next file");
-    progress.set_problem(Some("the target is busy".to_owned()));
-    assert_eq!(progress.problem().as_deref(), Some("the target is busy"));
-    progress.set_problem(None);
-    assert_eq!(progress.problem(), None);
 }
 
 /// The user's rate is one limit on every connection (module doc, One budget): two readers

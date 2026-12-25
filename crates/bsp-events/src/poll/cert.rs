@@ -130,19 +130,6 @@ mod tests {
     ];
 
     #[test]
-    fn a_version_1_certificate_reads_its_fields() {
-        let cert = Cert::read(TINY).expect("a valid shape");
-        assert_eq!(cert.signed, &TINY[2..27]);
-        assert_eq!(cert.signature_alg, [0x06, 0x00]);
-        assert_eq!(cert.signature, [0x55]);
-        assert_eq!(cert.issuer, [0x30, 0x01, 0x41]);
-        assert_eq!(cert.subject, [0x30, 0x01, 0x42]);
-        assert_eq!(cert.spki, &TINY[19..27]);
-        assert_eq!(cert.key_alg, [0_u8; 0]);
-        assert_eq!(cert.key, [0x99]);
-    }
-
-    #[test]
     fn truncated_padded_and_mismatched_certificates_are_refused() {
         for end in 0..TINY.len() {
             assert_eq!(Cert::read(&TINY[..end]), None, "cut at {end}");

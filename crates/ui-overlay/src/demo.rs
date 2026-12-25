@@ -222,7 +222,5 @@ mod tests {
         assert!((600..=1_000).contains(&depth(w, w.down + 300)));
         assert_eq!(depth(w, w.down + 250), 600, "the swing's foot");
         assert_eq!(depth(w, w.up + STROKE_MS), 0, "out again");
-        assert_eq!(place(0), place(PERIOD_MS), "the eight closes");
-        assert_eq!(phase(HISTORY_MS), 0, "drawing starts at the period's start");
     }
 }

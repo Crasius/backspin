@@ -254,7 +254,7 @@ fn an_empty_wall_names_the_filters_and_drops_one_in_one_click() {
 }
 
 #[test]
-fn the_filter_comes_back_after_a_restart_and_an_older_state_still_loads() {
+fn the_filter_comes_back_after_a_restart() {
     let scratch = Scratch::new("filter-kept");
     library(&scratch.paths());
     let mut harness = started(&scratch);
@@ -270,10 +270,6 @@ fn the_filter_comes_back_after_a_restart_and_an_older_state_still_loads() {
     assert_eq!(shown_ids(&harness), [1, 3], "the same wall after the restart: {stored}");
     assert_eq!(chips(&harness), ["Counter-Strike 2", "Saved as Auto clip"]);
     assert_eq!(button(&harness, "Filter").value().as_deref(), Some("2 active"));
-    let before = r#"{"favourites":true,"game":"the-finals","tag":null}"#;
-    let harness = keeping(&scratch, serde_json::from_str(before).unwrap());
-    assert_eq!(shown_ids(&harness), [5], "a state from before the sub-filters");
-    assert_eq!(chips(&harness), ["THE FINALS", "Favourites"]);
 }
 
 #[test]

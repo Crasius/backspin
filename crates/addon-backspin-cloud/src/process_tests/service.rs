@@ -1,4 +1,4 @@
-//! A stand-in for the service and its store on one loopback port, written from the contract: the
+//! A stand-in for the service and its store on a loopback port, written from the contract: the
 //! sign-in's three addresses, the account, the space, the uploads with their parts, the objects
 //! and their signed addresses. A test sets what it answers ([`StandIn::set`]) and reads what it
 //! was asked ([`StandIn::calls`]).
@@ -7,6 +7,11 @@
 //! `Content-MD5`, or with an `x-amz-` header is refused, and a call without the last access token
 //! gets 401. The refresh token spent last is taken once more, for an answer that was lost; any other
 //! spent one ends the sign-in.
+//!
+//! Every run of the add-on gets a port of its own ([`StandIn::next_door`]), and the stand-in hears
+//! nothing more on the one before. A run ends inside the test's process, so a thread of it can
+//! outlive it, which the program's end rules out for the real one; such a thread spent the refresh
+//! token of the next run and ended its sign-in.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -156,27 +161,39 @@ fn form(text: &str) -> BTreeMap<String, String> {
 impl StandIn {
     /// A service with a running plan of `limit` bytes.
     pub fn start(limit: u64) -> Self {
+        let plan = Some("Active");
+        let state = State { limit, plan, email: "ada@example.com", ..State::default() };
+        let service = Self(Arc::new((Mutex::new(state), Condvar::new())));
+        service.next_door();
+        service
+    }
+
+    /// Listens on a new port from now on, and on no other (module doc).
+    pub fn next_door(&self) -> u16 {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect(OWN);
         let port = listener.local_addr().expect(OWN).port();
-        let plan = Some("Active");
-        let state = State { port, limit, plan, email: "ada@example.com", ..State::default() };
-        let service = Self(Arc::new((Mutex::new(state), Condvar::new())));
-        let serving = service.clone();
+        self.set(|state| state.port = port);
+        let serving = self.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let service = serving.clone();
-                service.set(|state| {
-                    state.opened += 1;
-                    state.open += 1;
+                let is_heard = service.set(|state| {
+                    let is_heard = state.port == port;
+                    state.opened += u32::from(is_heard);
+                    state.open += u32::from(is_heard);
+                    is_heard
                 });
+                if !is_heard {
+                    return;
+                }
                 std::thread::spawn(move || {
-                    service.serve(&stream);
+                    service.serve(&stream, port);
                     let _gone = stream.shutdown(Shutdown::Both);
                     service.set(|state| state.open -= 1);
                 });
             }
         });
-        service
+        port
     }
 
     pub fn port(&self) -> u16 {
@@ -240,13 +257,14 @@ impl StandIn {
         format!("{back}?code=hush-code&state={}", asked["state"])
     }
 
-    fn serve(&self, stream: &TcpStream) {
+    fn serve(&self, stream: &TcpStream, port: u16) {
         let mut reader = BufReader::new(stream);
-        while let Some(call) = self.read(&mut reader) {
+        while let Some(call) = self.read(&mut reader, port) {
             if call.path == "/connect/revoke" {
                 self.until("the sign-out is let go on", |state| !state.holds_sign_outs);
             }
-            let reply = self.set(|state| answer(state, &call));
+            let reply = self.set(|state| (state.port == port).then(|| answer(state, &call)));
+            let Some(reply) = reply else { return };
             let is_lost = call.path == "/connect/token"
                 && self.set(|state| {
                     let left = state.loses_refreshes.checked_sub(1);
@@ -271,7 +289,7 @@ impl StandIn {
         }
     }
 
-    fn read(&self, reader: &mut BufReader<&TcpStream>) -> Option<Call> {
+    fn read(&self, reader: &mut BufReader<&TcpStream>, port: u16) -> Option<Call> {
         let mut line = String::new();
         reader.read_line(&mut line).ok().filter(|read| *read > 0)?;
         let mut words = line.split_whitespace();
@@ -286,7 +304,9 @@ impl StandIn {
             headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
         }
         let length: u64 = headers.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
-        self.set(|state| state.calls.push(format!("{method} {path}")));
+        self.set(|state| {
+            (state.port == port).then(|| state.calls.push(format!("{method} {path}")))
+        })?;
         let number: Option<u32> = path.rsplit('/').next().and_then(|number| number.parse().ok());
         let from = self.now().stalls_from.filter(|_| method == "PUT");
         let is_stalled = from.is_some_and(|from| number.is_some_and(|number| number >= from));

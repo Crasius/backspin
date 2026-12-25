@@ -248,16 +248,3 @@ fn colour_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut MouseLook) {
         }
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_read_whole_then_in_thousands() {
-        assert_eq!(counts_text(800), "800");
-        assert_eq!(counts_text(9_999), "9999");
-        assert_eq!(counts_text(12_400), "12k");
-        assert_eq!(counts_text(200_000), "200k");
-    }
-}

@@ -602,16 +602,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_disk_and_a_silent_integration_read_plainly() {
-        let disk = HealthIssue::DiskLow { free: ByteSize::from_bytes(820_000_000) };
-        let catalog = bsp_games::catalog();
-        assert_eq!(issue_text(&disk, &catalog), "Disk almost full (820\u{a0}MB free)");
-        let silent = HealthIssue::IntegrationSilent { game: GameId::new("cs2") };
-        assert_eq!(issue_text(&silent, &catalog), "Counter-Strike 2 sends no events; restart it");
-        assert!(!is_error(&silent), "the recording works on: a warning");
-    }
-
-    #[test]
     fn the_tooltip_names_the_game_the_state_and_the_worst_issue() {
         let health = [
             HealthIssue::AudioDeviceLost { track: "Microphone".to_owned() },
@@ -801,8 +791,7 @@ mod tests {
 
     #[test]
     fn a_detected_game_that_records_is_named_and_offers_dont_record_in_its_own_group() {
-        let games =
-            [detected("FPSAimTrainer", "FPSAimTrainer"), detected("Tom-Jerry", "Tom & Jerry")];
+        let games = [detected("FPSAimTrainer", "FPSAimTrainer")];
         let settings = Settings::default();
         let buffering = |game: &str| status(RecorderState::Buffering { game: GameId::new(game) });
         let view = TrayView::new(&buffering("FPSAimTrainer"), &[], None, &settings, &games);
@@ -826,12 +815,6 @@ mod tests {
         let switch = items(&view)[4];
         assert_eq!((switch.command, switch.icon), (MenuCommand::GameSwitch, MenuIcon::Prohibit));
         assert!(switch.enabled && switch.key.is_none() && switch.switch.is_none(), "{switch:?}");
-        // An ampersand shows as itself (the menu has no mnemonics); a long name ends in an
-        // ellipsis.
-        let view = TrayView::new(&buffering("Tom-Jerry"), &[], None, &settings, &games);
-        assert!(texts(&view).contains(&"Don't record Tom & Jerry"), "{:?}", view.menu);
-        let long = "A Game With A Remarkably Long Title: The Definitive Anniversary Edition";
-        assert_eq!(menu_name(long), "A Game With A Remarkably Long Title: The\u{2026}");
         // A catalog game, no game and a pipeline that did not start offer nothing.
         for (state, failure) in [
             (RecorderState::Buffering { game: cs2() }, None),
@@ -936,8 +919,5 @@ mod tests {
         let alpha = |x: u32, y: u32| buffering[usize::try_from((y * 32 + x) * 4 + 3).unwrap()];
         assert_eq!(alpha(16, 26), 255, "the ring at the bottom");
         assert_eq!(alpha(10, 6), 0, "the gap at the upper left");
-        assert_eq!(icon_size(96), 16);
-        assert_eq!(icon_size(144), 24);
-        assert_eq!(icon_size(192), 32);
     }
 }

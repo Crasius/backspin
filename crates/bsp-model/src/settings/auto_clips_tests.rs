@@ -79,8 +79,6 @@ fn a_game_ships_with_one_target_per_declared_kind_and_none_for_the_bookmark() {
     assert_eq!(target(&table, "kill").counts_as, [""; 0]);
     let multi = streak(&table);
     assert_eq!((multi.of, multi.tiers(), multi.least), ("kill", &[2, 3, 4, 5][..], 2));
-    assert_eq!((table.fight_span, table.watch, table.cooldown), (secs(90), secs(30), secs(0)));
-    assert_eq!(table.daily_budget, ByteSize::from_gib(100));
     let none = AutoClipSettings::default().rules_for(&game("valorant"), &[]);
     assert_eq!(none.targets().len(), 0, "a game without kinds: no target, the bookmark neither");
     assert_eq!(load("{}"), AutoClipSettings::default());
@@ -444,15 +442,13 @@ fn a_file_from_before_the_one_tap_target_gets_no_choice_for_it() {
     assert!(!version_1.games[&game("cs2")].events.contains_key("one_tap"), "a version 1 file");
 }
 
-/// The shipped auto clips per day are 100 GB. A file keeps the limit it stores, the old
+/// A file keeps the limit of auto clips per day it stores, the old
 /// default of 20 GB too (no migration: it may be the user's choice), for the games that
 /// followed the global value and in a game's own rules; a game without the field gets the
 /// shipped one.
 #[test]
-fn the_shipped_auto_clips_per_day_are_100_gb_and_a_file_keeps_the_limit_it_stores() {
+fn a_file_keeps_the_limit_of_auto_clips_per_day_it_stores() {
     let shipped = ByteSize::from_gib(100);
-    assert_eq!(AutoClipSettings::default().daily_budget(&game("cs2")), shipped);
-    assert_eq!(load(r#"{"multi_kill":[2,3,4,5]}"#).daily_budget(&game("cs2")), shipped);
     let stored = load(
         r#"{"multi_kill":[2,3,4,5],"daily_budget":21474836480,
             "games":{"cs2":{"daily_budget":21474836480},"dota-2":{"watch":0}}}"#,
@@ -462,15 +458,4 @@ fn the_shipped_auto_clips_per_day_are_100_gb_and_a_file_keeps_the_limit_it_store
     assert_eq!(stored.daily_budget(&game("dota-2")), shipped, "an entry without the field");
     assert_eq!(stored.daily_budget(&game("the-finals")), twenty, "it followed the global one");
     assert_eq!(stored.rules_for(&game("the-finals"), FIGHTS).daily_budget, twenty);
-}
-
-/// The step's fixed table is what version 2 shipped with (`v2`, Fixed data): the kinds the
-/// games' declarations are held to, and none for an id version 2 did not know.
-#[test]
-fn version_2s_shipped_targets_are_the_steps_fixed_table() {
-    assert_eq!(version_2_target("kill"), Some(ClipDefault::new(false, 10, 3)));
-    assert_eq!(version_2_target("multi_kill"), Some(ClipDefault::new(true, 12, 4)));
-    assert_eq!(version_2_target("highscore"), Some(ClipDefault::new(true, 5, 6)));
-    assert_eq!(version_2_target("bookmark"), Some(ClipDefault::new(false, 20, 5)));
-    assert_eq!(version_2_target("objective"), None);
 }

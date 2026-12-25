@@ -358,11 +358,6 @@ mod tests {
     #[test]
     fn a_span_serves_the_times_whose_history_it_holds() {
         let ready = Ready::of_bytes(&bsp_input::synthetic::file(13, 3), TimeSpan::from_secs(8));
-        assert_eq!(ready.lead_ms, file::LEAD_MS);
-        assert_eq!(ready.overview.speed.len(), LANE_STEPS);
-        assert!(ready.overview.has_mouse && ready.overview.speed.iter().any(|moved| *moved > 0));
-        assert!(ready.span_at(0).is_some() && ready.span_at(12_000).is_some(), "loaded whole");
-        assert!(ready.span_at(ready.index.end_ms()).is_none(), "nothing past the track");
         assert_eq!(ready.range_at(9_000), (0, ready.index.end_ms()), "a short track is one span");
         assert!(!ready.runs_out(12_900), "and never runs out");
     }

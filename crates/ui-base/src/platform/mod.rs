@@ -28,6 +28,7 @@ mod windows;
 
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::text;
 use serde::{Deserialize, Serialize};
 use ui_theme::theme::icons;
 use ui_theme::toasts::ToastAction;
@@ -132,7 +133,7 @@ pub use windows::explorer::{opened_links, refuse_links};
 /// action is built here.
 pub fn open_folder_action(folder: impl Into<PathBuf>) -> ToastAction {
     let folder = folder.into();
-    ToastAction::fallible(icons::FOLDER_OPEN, "Open folder", move |_| open_folder(&folder))
+    ToastAction::fallible(icons::FOLDER_OPEN, text!("open_folder"), move |_| open_folder(&folder))
 }
 
 /// Opens the folder of `file` in Explorer with the file selected ("Show in folder"), through the

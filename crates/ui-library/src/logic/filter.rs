@@ -18,6 +18,7 @@
 //! does not know are ignored and missing ones take their default, so a state saved before the
 //! sub-filters loads; a kept moment this build cannot read is no moment (`super::moment::read`).
 
+use bsp_i18n::{inside, t};
 use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::collection::CollectionId;
@@ -51,14 +52,14 @@ impl Field {
     /// The field's name in the filter and on its chip.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Collection => "Collection",
-            Self::Game => "Game",
+            Self::Collection => t!("field.collection"),
+            Self::Game => t!("field.game"),
             Self::Facet(kind) => kind.label(),
-            Self::Moment => "Moment",
-            Self::SavedAs => "Saved as",
-            Self::Tag => "Tag",
-            Self::Place => "Where",
-            Self::Favourites => "Favourites",
+            Self::Moment => t!("field.moment"),
+            Self::SavedAs => t!("field.saved_as"),
+            Self::Tag => t!("field.tag"),
+            Self::Place => t!("field.place"),
+            Self::Favourites => t!("field.favourites"),
         }
     }
 
@@ -66,14 +67,14 @@ impl Field {
     /// an empty wall offers.
     pub fn any_label(self) -> String {
         match self {
-            Self::Collection => "All clips".to_owned(),
-            Self::Game => "All games".to_owned(),
-            Self::Facet(kind) => format!("All {}", kind.plural().to_lowercase()),
-            Self::Moment => "All moments".to_owned(),
-            Self::SavedAs => "All kinds".to_owned(),
-            Self::Tag => "All tags".to_owned(),
-            Self::Place => "Anywhere".to_owned(),
-            Self::Favourites => "Not only favourites".to_owned(),
+            Self::Collection => t!("any.collection").to_owned(),
+            Self::Game => t!("any.game").to_owned(),
+            Self::Facet(kind) => t!("any.facet", kinds = inside(kind.plural())),
+            Self::Moment => t!("any.moment").to_owned(),
+            Self::SavedAs => t!("any.saved_as").to_owned(),
+            Self::Tag => t!("any.tag").to_owned(),
+            Self::Place => t!("any.place").to_owned(),
+            Self::Favourites => t!("any.favourites").to_owned(),
         }
     }
 }
@@ -306,7 +307,8 @@ impl Search {
 /// What the search looks through for `entry`, lowercase: `title`, the game, the kind, the tags
 /// and every event's names by the clip's own kinds: the names of its kind and of every kind
 /// that one counts as (a headshot is a kill too, a streak's count the kind it counts), and a
-/// value's own words ("3K", "Clutch 1v2"). Built once per library change.
+/// value's own words ("3K", "Clutch 1v2"). Built once per change of the library or the
+/// language: a search finds the words the wall shows.
 pub fn search_text(entry: &ClipEntry, title: &str) -> String {
     let sidecar = &entry.sidecar;
     let mut text = format!("{title} {} {}", sidecar.game_name, sidecar.kind.label());

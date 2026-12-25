@@ -14,6 +14,7 @@
 
 use std::path::Path;
 
+use bsp_i18n::t;
 use egui::load::SizedTexture;
 use egui::{
     Align, Color32, Id, Image, Mesh, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2,
@@ -43,9 +44,6 @@ pub const PLATE: f32 = 30.0;
 const PLATE_INSET: f32 = tokens::SPACE_S;
 const PLATE_GAP: f32 = tokens::TILE_GAP;
 const PLATE_ALPHA: f32 = 0.55;
-/// The selection check's plate, at the top left like the plates at the right.
-const CHECK_TIP_ON: &str = "Deselect (Ctrl+click, Space)";
-const CHECK_TIP_OFF: &str = "Select (Ctrl+click, Space)";
 
 const VEIL_ALPHA: f32 = 0.84;
 const VEIL_PADDING: f32 = tokens::SPACE_L;
@@ -54,7 +52,6 @@ const VEIL_GAP: f32 = tokens::SPACE_S;
 const VEIL_BUTTON_GAP: f32 = tokens::SPACE_XS;
 /// The rows the veil's detail may wrap into before it is cut.
 const VEIL_DETAIL_ROWS: usize = 3;
-const OPEN_FOLDER: &str = "Open folder";
 
 /// Paints `thumb` covering `frame` (module doc); whether it drew a picture.
 pub(super) fn paint(ui: &Ui, frame: Rect, thumb: Thumb, loading: Loading) -> bool {
@@ -204,7 +201,7 @@ pub(super) fn check(
             egui::accesskit::Role::CheckBox,
             true,
             is_selected,
-            format!("Select {title}"),
+            t!("tile.select", title),
         )
     });
     if ui.is_rect_visible(rect) {
@@ -222,7 +219,11 @@ pub(super) fn check(
         ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, ground);
         ui_widgets::glyph::paint(ui, glyph, rect.center(), icons::SIZE, ink);
     }
-    response.on_hover_text(if is_selected { CHECK_TIP_ON } else { CHECK_TIP_OFF })
+    response.on_hover_text(if is_selected {
+        t!("tile.deselect_tip")
+    } else {
+        t!("tile.select_tip")
+    })
 }
 
 /// Words on a picture in the dark palette's `ink`, `font`, left-aligned at `left` with their
@@ -255,7 +256,7 @@ pub(super) fn veil(ui: &mut Ui, frame: Rect, reason: Unplayable, folder: &Path) 
     let detail = reason.detail(folder);
     let muted = (TypeRole::Small.font(), palette.text_secondary);
     let place_galley = text::wrapped(ui, &detail, muted, (room, VEIL_DETAIL_ROWS, Align::Center));
-    let button_width = buttons::width_of(ui, OPEN_FOLDER, false).min(room);
+    let button_width = buttons::width_of(ui, t!("tile.open_folder"), false).min(room);
     let height = head.size().y
         + VEIL_GAP
         + place_galley.size().y
@@ -282,8 +283,10 @@ pub(super) fn veil(ui: &mut Ui, frame: Rect, reason: Unplayable, folder: &Path) 
         vec2(button_width, tokens::ROW_CONTROL),
     );
     ui.painter().rect_filled(slot, tokens::RADIUS_PILL, palette.frame);
-    let tooltip = format!("Open {}", folder.display());
-    ui_widgets::within(ui, slot, |ui| Button::secondary(OPEN_FOLDER).tooltip(&tooltip).show(ui))
+    let tooltip = t!("tile.open_this_folder", folder = folder.display().to_string());
+    ui_widgets::within(ui, slot, |ui| {
+        Button::secondary(t!("tile.open_folder")).tooltip(&tooltip).show(ui)
+    })
 }
 
 #[cfg(test)]

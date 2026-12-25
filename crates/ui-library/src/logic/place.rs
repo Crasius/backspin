@@ -4,6 +4,7 @@
 //! The filter's values say "the cloud" for any add-on's target: today every add-on that keeps
 //! a copy keeps it online, and the card's mark and the menu name the place itself.
 
+use bsp_i18n::t;
 use bsp_model::clip::{ClipCopy, ClipPlace, PlaceKind};
 use serde::{Deserialize, Serialize};
 
@@ -54,11 +55,20 @@ impl Where {
     }
 
     /// The value's words in the filter and on its chip.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::ThisPcOnly => "Only on this PC",
-            Self::AlsoCopied => "Also in the cloud",
-            Self::OnlyCopy => "Only in the cloud",
+            Self::ThisPcOnly => t!("place.this_pc"),
+            Self::AlsoCopied => t!("place.also_copied"),
+            Self::OnlyCopy => t!("place.only_copy"),
+        }
+    }
+
+    /// The same words inside a sentence: a collection's rule line.
+    pub fn inside(self) -> &'static str {
+        match self {
+            Self::ThisPcOnly => t!("place.inside.this_pc"),
+            Self::AlsoCopied => t!("place.inside.also_copied"),
+            Self::OnlyCopy => t!("place.inside.only_copy"),
         }
     }
 }
@@ -74,8 +84,8 @@ pub fn short(label: &str) -> &str {
 pub fn mark(place: &ClipPlace) -> Option<String> {
     match place {
         ClipPlace::ThisPc => None,
-        ClipPlace::ThisPcAnd { label } => Some(format!("Also on {}", short(label))),
-        ClipPlace::Only { label } => Some(format!("Only on {}", short(label))),
+        ClipPlace::ThisPcAnd { label } => Some(t!("place.also_on", place = short(label))),
+        ClipPlace::Only { label } => Some(t!("place.only_on", place = short(label))),
     }
 }
 

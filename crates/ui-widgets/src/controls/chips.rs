@@ -8,8 +8,10 @@
 //! Badge text is the primary text on a raised surface and the tone is a dot beside it, so every
 //! badge reads 4.5:1 whatever its tone, and the tone is never the colour of the words alone.
 
+use bsp_i18n::{inside, t};
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use ui_theme::keys;
 use ui_theme::narrow;
 use ui_theme::text;
 use ui_theme::theme::fonts::{self, TextWeight};
@@ -123,7 +125,7 @@ pub fn tag_chip(ui: &mut Ui, tag: &str, ground: TagGround) -> TagChip {
         pos2(rect.right() - TAG_RIGHT - REMOVE / 2.0, rect.center().y),
         vec2(REMOVE, REMOVE),
     );
-    let name = format!("Remove tag {tag}");
+    let name = t!("chip.remove_tag", tag);
     let remove = ui.interact(button, chip.id.with("remove"), Sense::click());
     remove.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
     if ui.is_rect_visible(rect) {
@@ -219,7 +221,7 @@ pub fn paint_key_hint(
 pub fn key_hint(ui: &mut Ui, key: &str) -> Response {
     let size = vec2(key_hint_width(ui, key, TextWeight::Regular), tokens::KEY_HINT_HEIGHT + 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, key));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, keys::said(key)));
     if ui.is_rect_visible(rect) {
         let left_center = pos2(rect.left(), rect.center().y);
         paint_key_hint(ui, key, left_center, (false, TextWeight::Regular));
@@ -294,7 +296,7 @@ pub fn copy_chip(ui: &mut Ui, label: &str, value: &str, max_width: f32) -> Respo
         let mut info = WidgetInfo::labeled(
             Role::Button,
             response.enabled(),
-            format!("Copy {}", label.to_lowercase()),
+            t!("chip.copy", what = inside(label)),
         );
         info.current_text_value = Some(value.to_owned());
         info

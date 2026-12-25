@@ -20,6 +20,7 @@
 //! overlay's. The wall then moves under the pointer, which ends the tile's rest and closes the
 //! overlay, so it never stays over another tile.
 
+use bsp_i18n::t;
 use bsp_model::clip::kinds;
 use bsp_model::clip::preview::{PreviewPiece, hover_pieces};
 use bsp_model::clip::{Sidecar, Trim};
@@ -205,11 +206,7 @@ pub(in crate::ui) fn show(
         })
         .inner;
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::accesskit::Role::Button,
-            true,
-            format!("Preview of {title}"),
-        )
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, t!("hover.preview", title))
     });
     state.rect = Some(rect);
     state.at = at;
@@ -279,9 +276,9 @@ pub fn piece_label(
     let moment = held.and_then(|piece| piece.moment).and_then(|place| clip.markers.get(place));
     match (moment, held) {
         (Some(marker), _) => {
-            format!("{}, {} of {count}", kinds::label_of(&clip.kinds, marker), piece + 1)
+            t!("hover.moment", label = kinds::label_of(&clip.kinds, marker), at = piece + 1, count)
         }
-        (None, Some(_)) if count > 1 => format!("Part {} of {count}", piece + 1),
+        (None, Some(_)) if count > 1 => t!("hover.part", at = piece + 1, count),
         _ => title.to_owned(),
     }
 }
@@ -303,7 +300,8 @@ fn bottom(
     let dark = theme::DARK;
     let room = rect.width() - 2.0 * PAD_SIDE;
     let words_bottom = rect.bottom() - PAD_BOTTOM - BAR - ROW_GAP;
-    let time = format!("Preview {} of {}", progress.played, progress.total);
+    let time =
+        t!("hover.time", played = progress.played.to_string(), total = progress.total.to_string());
     let time_galley = text::line(ui, &time, time_font, dark.text_strong, room);
     let time_rect = Rect::from_min_size(
         pos2(rect.right() - PAD_SIDE - time_galley.size().x, words_bottom - time_galley.size().y),

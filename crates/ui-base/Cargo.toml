@@ -21,6 +21,7 @@ doctest = false
 test-support = []
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 ui-theme.workspace = true
 eframe.workspace = true
@@ -52,6 +53,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The placement test runs its windows on a desktop of its own (CreateDesktopW, SetThreadDesktop).
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_StationsAndDesktops"] }

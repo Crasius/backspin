@@ -15,6 +15,7 @@
 //! The stepper's width follows its card's column (`crate::layout::column`): every stepper of a
 //! card is as wide as the widest, so their left edges line up.
 
+use bsp_i18n::{language, t};
 use bsp_model::units::Bitrate;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
@@ -160,11 +161,13 @@ fn parse(text: &str) -> Option<f64> {
     (value.is_finite() && value >= 0.0).then_some(value)
 }
 
-/// `value` with at most `decimals` decimals, trailing zeros left off ("0.25", "250").
+/// `value` with at most `decimals` decimals in the language's sign, trailing zeros left off
+/// ("0.25", "250").
 fn format(value: f64, decimals: u8) -> String {
     let fixed = format!("{value:.*}", usize::from(decimals));
     if fixed.contains('.') {
-        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+        let short = fixed.trim_end_matches('0').trim_end_matches('.');
+        short.replace('.', language().decimal.encode_utf8(&mut [0; 4]))
     } else {
         fixed
     }
@@ -253,7 +256,7 @@ pub fn rate(ui: &mut Ui, rate: &mut Bitrate, spec: &Rate<'_>) -> bool {
         ui.data(|data| data.get_temp::<RateUnit>(unit_id)).unwrap_or(RateUnit::fitting(*rate));
     let labels = RateUnit::ALL.map(RateUnit::label);
     let mut at = RateUnit::ALL.iter().position(|each| *each == unit).unwrap_or(1);
-    let unit_name = format!("{} unit", spec.name);
+    let unit_name = t!("rate.unit", name = spec.name);
     if dropdown::choose(ui, Look::PANEL, &labels, &mut at, &unit_name)
         && let Some(picked) = RateUnit::ALL.get(at)
     {

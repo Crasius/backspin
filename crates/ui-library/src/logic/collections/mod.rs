@@ -4,7 +4,8 @@
 //! themselves are `bsp_model::collection`.
 //!
 //! - **One evaluation per change** (RS-PERF-01). [`Index::update`] compares a stamp (the model's
-//!   version, the definitions' version and the day, which ends "the last N days") and builds the
+//!   version, the definitions' version, the day, which ends "the last N days", and the language, in
+//!   which the kinds and the Collection list are worded) and builds the
 //!   clips' facts and two evaluations only when it moved: one with each collection's
 //!   sub-collections (the rail's counts, and the wall of a collection whose switch is on) and one
 //!   without (the wall of a collection whose switch is off). A frame that changes nothing reads
@@ -21,6 +22,7 @@ pub mod saved;
 
 use std::collections::{HashMap, HashSet};
 
+use bsp_i18n::{Language, language};
 use bsp_model::clip::kinds::MarkerKind;
 use bsp_model::collection::{ClipFacts, CollectionId, Collections, Evaluation, Query};
 use bsp_model::ids::ClipId;
@@ -31,8 +33,9 @@ use super::choices::{Choice, Options};
 use super::filter::{Field, Pick};
 use super::words::Day;
 
-/// What the index was built from: the model's version, the definitions' version and the day.
-type Stamp = (u64, u64, Day);
+/// What the index was built from: the model's version, the definitions' version, the day and the
+/// language.
+type Stamp = (u64, u64, Day, &'static Language);
 
 /// What every collection shows now (module doc).
 #[derive(Default)]
@@ -60,7 +63,7 @@ impl Index {
         (collections, defs): (&Collections, u64),
         (today, now): (Day, WallTime),
     ) -> bool {
-        let stamp = (model.version(), defs, today);
+        let stamp = (model.version(), defs, today, language());
         if self.stamp == Some(stamp) {
             return false;
         }

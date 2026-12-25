@@ -145,7 +145,7 @@ impl<'a> Entry<'a> {
     }
 
     /// The item of `action`: its icon, label and shortcut.
-    pub const fn action(action: Action) -> Self {
+    pub fn action(action: Action) -> Self {
         let (icon, label, shortcut) = action.parts();
         match Self::item(label) {
             Self::Item(item) => Self::Item(Item { icon: Some(icon), shortcut, ..item }),

@@ -47,7 +47,7 @@
 //! | thumbnail textures ([`thumbs::ThumbStore`], holder `library thumbnails`) | one GPU texture per clip, at the width the card needs | every frame the card shows; scrolling back | a read and a JPEG decode of the clip's stored picture (milliseconds) | [`thumbs::MEMORY_BUDGET`] 128 MiB: about 100 cards at 2x | unseen for `UNSEEN_TEXTURE_SECONDS`, then the least recently drawn beyond the budget; never one the last frame drew (US-05) | hot |
 //! | stored pictures (`bsp_store::library::picture`, `<stem>.jpg` beside the clip) | the picture the recorder made at save, or the app once for an older clip | after a restart, and for every texture that left memory | an AV1 keyframe decode, a JPEG encode and a write, once per clip | one file of up to about 60 KB per clip, part of the clip | with the clip (rename, delete) | the clip's own file |
 //! | thumbnail files (`bsp_store::cache::DiskCache` in `AppPaths::thumbs_dir`) | the same pictures, only for clips whose folder takes no file | as the stored pictures | as the stored pictures | `bsp_store::cache::THUMBS_LIMIT` 512 MiB | least recently used | cold |
-//! | derived view ([`logic::derived::Derived`]) | the filtered order, the day sections, each clip's title, meta line and search text | every frame | one pass over the library | one copy, about 200 bytes per clip | the library, the filter or the day changes | hot |
+//! | derived view ([`logic::derived::Derived`]) | the filtered order, the day sections, each clip's title, meta line and search text | every frame | one pass over the library | one copy, about 200 bytes per clip | the library, the filter, the day or the language changes | hot |
 //!
 //! Keys name the clip's own content (US-09): its id plus the video's size and modified time, the
 //! moment the picture shows and the width bucket, so a rename or a favourite reloads nothing and
@@ -76,9 +76,11 @@ mod sources;
 pub mod thumbs;
 pub mod ui;
 
+bsp_i18n::catalog!("en", "de");
+
 pub use page::Library;
 pub use sources::{DiskWrites, PictureSource, Sources, Unplayable, Writes};
 pub use ui::{
     Action, AddonAsk, Answer, Confirm, Copies, DELETE_REMOTE, DrawnCard, HEAD_DRAG_ROOM,
-    HoverPreview, Live, Offer, RailDrawn, SettingsSection, TRY_AGAIN, Upload, View, upload_icon,
+    HoverPreview, Live, Offer, RailDrawn, SettingsSection, Upload, View, upload_icon,
 };

@@ -16,6 +16,7 @@
 //!   date range, the length, the title, the facets) shows and can be removed; the line has no
 //!   editor for them.
 
+use bsp_i18n::{Value, inside, t};
 use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::clip::{ClipKind, PlaceKind};
 use bsp_model::collection::ClipFilter;
@@ -69,34 +70,34 @@ impl Rule {
     ];
 
     /// The name of the part in "+ Rule"'s list and as its value's accessible name.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Games => "Game",
-            Self::Moments => "Moment",
-            Self::Tags => "Tag",
-            Self::SavedAs => "Saved as",
-            Self::Favourite => "Favourite",
-            Self::Created => "Date",
-            Self::Places => "Where",
-            Self::Facets => "Session",
-            Self::Duration => "Length",
-            Self::Title => "Title",
+            Self::Games => t!("rule.name.games"),
+            Self::Moments => t!("rule.name.moments"),
+            Self::Tags => t!("rule.name.tags"),
+            Self::SavedAs => t!("rule.name.saved_as"),
+            Self::Favourite => t!("rule.name.favourite"),
+            Self::Created => t!("rule.name.created"),
+            Self::Places => t!("rule.name.places"),
+            Self::Facets => t!("rule.name.facets"),
+            Self::Duration => t!("rule.name.duration"),
+            Self::Title => t!("rule.name.title"),
         }
     }
 
     /// The muted words before the value.
-    pub const fn lead(self) -> &'static str {
+    pub fn lead(self) -> &'static str {
         match self {
-            Self::Games => "from",
-            Self::Moments => "with",
-            Self::Tags => "tagged",
-            Self::SavedAs => "saved as",
-            Self::Favourite => "that are",
-            Self::Created => "in the",
-            Self::Places => "kept",
-            Self::Facets => "on",
-            Self::Duration => "lasting",
-            Self::Title => "named",
+            Self::Games => t!("rule.lead.games"),
+            Self::Moments => t!("rule.lead.moments"),
+            Self::Tags => t!("rule.lead.tags"),
+            Self::SavedAs => t!("rule.lead.saved_as"),
+            Self::Favourite => t!("rule.lead.favourite"),
+            Self::Created => t!("rule.lead.created"),
+            Self::Places => t!("rule.lead.places"),
+            Self::Facets => t!("rule.lead.facets"),
+            Self::Duration => t!("rule.lead.duration"),
+            Self::Title => t!("rule.lead.title"),
         }
     }
 
@@ -137,7 +138,7 @@ impl Words<'_> {
         let kind = kinds::find(self.kinds, &rule.kind);
         let (one, many) = kind.map_or_else(
             || (rule.kind.clone(), rule.kind.clone()),
-            |kind| (bsp_i18n::inside(kind.one()), bsp_i18n::inside(kind.many())),
+            |kind| (inside(kind.one()), inside(kind.many())),
         );
         if rule.at_least > 1 { format!("{} {many}", rule.at_least) } else { with_article(&one) }
     }
@@ -148,10 +149,11 @@ impl Words<'_> {
     }
 }
 
-/// "a kill", "an ace".
-fn with_article(word: &str) -> String {
-    let starts_with_vowel = word.chars().next().is_some_and(|ch| "aeiou".contains(ch));
-    if starts_with_vowel { format!("an {word}") } else { format!("a {word}") }
+/// "a kill", "an ace": English picks its article by the word's first letter, a language without
+/// that choice reads `other`.
+fn with_article(kind: &str) -> String {
+    let starts_with_vowel = kind.chars().next().is_some_and(|ch| "aeiou".contains(ch));
+    t!("rule.one", article = if starts_with_vowel { "an" } else { "a" }, kind)
 }
 
 /// The parts `filter` sets, in the sentence's order.
@@ -166,52 +168,56 @@ pub fn value(filter: &ClipFilter, rule: Rule, words: &Words<'_>) -> String {
         Rule::Moments => or_list(filter.events.iter().map(|event| words.event(event))),
         Rule::Tags => match &filter.tags {
             Some(TagRule::AnyOf(tags)) => or_list(tags.iter().cloned()),
-            Some(TagRule::AllOf(tags)) => tags.join(" and "),
+            Some(TagRule::AllOf(tags)) => {
+                let all = tags.iter().cloned().reduce(|left, right| t!("list.and", left, right));
+                all.unwrap_or_default()
+            }
             None => String::new(),
         },
-        Rule::SavedAs => or_list(filter.saved_as.iter().map(|kind| kind_label(*kind))),
+        Rule::SavedAs => or_list(filter.saved_as.iter().map(|kind| kind_label(*kind).to_owned())),
         Rule::Favourite => match filter.favourite {
-            Some(false) => "not starred".to_owned(),
-            _ => "starred".to_owned(),
+            Some(false) => t!("rule.not_starred").to_owned(),
+            _ => t!("rule.starred").to_owned(),
         },
         Rule::Created => match filter.created {
-            Some(DateRule::LastDays(1)) => "last day".to_owned(),
-            Some(DateRule::LastDays(days)) => format!("last {days} days"),
-            Some(DateRule::Between { .. }) => "set dates".to_owned(),
+            Some(DateRule::LastDays(days)) => t!("rule.last_days", days),
+            Some(DateRule::Between { .. }) => t!("rule.set_dates").to_owned(),
             None => String::new(),
         },
         Rule::Places => {
-            or_list(filter.places.iter().map(|place| Where::of_kind(*place).label().to_lowercase()))
+            or_list(filter.places.iter().map(|place| Where::of_kind(*place).inside().to_owned()))
         }
         Rule::Facets => or_list(filter.facets.iter().map(|facet| facet.value.clone())),
         Rule::Duration => duration(filter),
         Rule::Title => {
-            filter.title.as_ref().map(|text| format!("\u{201c}{text}\u{201d}")).unwrap_or_default()
+            filter.title.as_ref().map(|title| t!("rule.quoted", title)).unwrap_or_default()
         }
     }
 }
 
 /// How a way of saving reads in the line and its list.
-pub fn kind_label(kind: ClipKind) -> String {
+pub fn kind_label(kind: ClipKind) -> &'static str {
     match kind {
-        ClipKind::Manual => "a clip".to_owned(),
-        ClipKind::Auto => "an auto clip".to_owned(),
-        ClipKind::Recording => "a recording".to_owned(),
-        ClipKind::Export => "an edit".to_owned(),
+        ClipKind::Manual => t!("rule.kind.manual"),
+        ClipKind::Auto => t!("rule.kind.auto"),
+        ClipKind::Recording => t!("rule.kind.recording"),
+        ClipKind::Export => t!("rule.kind.edit"),
     }
 }
 
 fn or_list(values: impl Iterator<Item = String>) -> String {
-    values.collect::<Vec<_>>().join(" or ")
+    values.reduce(|left, right| t!("list.or", left, right)).unwrap_or_default()
 }
 
 fn duration(filter: &ClipFilter) -> String {
     let Some(span) = filter.duration else { return String::new() };
-    let secs = |time: bsp_model::time::TimeSpan| format!("{:.0} s", time.as_secs_f64());
+    let secs = |time: bsp_model::time::TimeSpan| {
+        t!("rule.seconds", seconds = Value::decimal(time.as_secs_f64(), 0))
+    };
     match (span.min, span.max) {
-        (Some(min), Some(max)) => format!("{} to {}", secs(min), secs(max)),
-        (Some(min), None) => format!("at least {}", secs(min)),
-        (None, Some(max)) => format!("at most {}", secs(max)),
+        (Some(min), Some(max)) => t!("rule.between", least = secs(min), most = secs(max)),
+        (Some(min), None) => t!("rule.at_least", least = secs(min)),
+        (None, Some(max)) => t!("rule.at_most", most = secs(max)),
         (None, None) => String::new(),
     }
 }

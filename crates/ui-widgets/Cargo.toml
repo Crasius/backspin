@@ -14,11 +14,13 @@ workspace = true
 doctest = false
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 ui-theme.workspace = true
 egui.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

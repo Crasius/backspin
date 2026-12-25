@@ -19,6 +19,7 @@
 //! The counts come from the page's collection index, counted once per change of the library or
 //! the collections, never per frame (`crate::logic::collections::Index`).
 
+use bsp_i18n::t;
 use bsp_model::collection::{Collection, CollectionId};
 use egui::accesskit::Role;
 use egui::{
@@ -51,11 +52,6 @@ const NAME_X: f32 = 47.0;
 const MARK: f32 = 14.0;
 /// A tool's square on a hovered row.
 const TOOL: f32 = 24.0;
-
-const NEW_TIP: &str = "New collection (Ctrl+N)";
-const HIDE_TIP: &str = "Hide collections (Ctrl+B)";
-const SUB_TIP: &str = "New sub-collection (Ctrl+Shift+N)";
-const MORE_TIP: &str = "More (Shift+F10)";
 
 /// A row of the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,18 +133,23 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
 
 fn head(ui: &mut Ui, rect: Rect, palette: &Palette, acts: &mut Vec<Act>) {
     let middle = rect.top() + HEAD / 2.0 + 4.0;
-    let words =
-        text::line(ui, "Collections", TypeRole::Label.font(), palette.text_secondary, 140.0);
+    let words = text::line(
+        ui,
+        t!("collections.title"),
+        TypeRole::Label.font(),
+        palette.text_secondary,
+        140.0,
+    );
     let at = pos2(rect.left() + SIDE + 8.0, middle - words.size().y / 2.0);
     ui.painter().galley(at, words, palette.text_secondary);
     let size = vec2(tokens::ROW_CONTROL, tokens::ROW_CONTROL);
     let hide = Rect::from_center_size(pos2(rect.right() - SIDE - size.x / 2.0, middle), size);
     let new = hide.translate(vec2(-size.x, 0.0));
     let new_clicked = ui_widgets::within(ui, new, |ui| {
-        Button::icon_small(icons::PLUS, NEW_TIP).show(ui).clicked()
+        Button::icon_small(icons::PLUS, t!("collections.new_tip")).show(ui).clicked()
     });
     let hide_clicked = ui_widgets::within(ui, hide, |ui| {
-        Button::icon_small(icons::SIDEBAR_SIMPLE, HIDE_TIP).show(ui).clicked()
+        Button::icon_small(icons::SIDEBAR_SIMPLE, t!("collections.hide_tip")).show(ui).clicked()
     });
     if new_clicked {
         acts.push(Act::New(None));
@@ -191,10 +192,15 @@ fn rows(ui: &mut Ui, page: &mut Page<'_>, palette: &Palette, acts: &mut Vec<Act>
     let all = ui.allocate_space(vec2(width, ROW)).1.shrink2(vec2(SIDE, 0.0));
     let count = page.model.shown().len().to_string();
     let response = ui.interact(all, row_id(RowKey::All), Sense::click());
-    let look = Look { name: "All clips", count: &count, is_picked: picked.is_none() };
+    let look = Look { name: t!("collections.all"), count: &count, is_picked: picked.is_none() };
     paint_row(ui, &response, palette, &look, NAME_X - INDENT - 5.0);
     response.widget_info(|| {
-        WidgetInfo::selected(Role::TreeItem, true, picked.is_none(), format!("All clips, {count}"))
+        WidgetInfo::selected(
+            Role::TreeItem,
+            true,
+            picked.is_none(),
+            t!("collections.all_count", count = &count),
+        )
     });
     take_focus(page, &response, RowKey::All);
     if response.clicked() {
@@ -303,7 +309,11 @@ fn tree_row(
         let hit = Rect::from_center_size(at, vec2(INDENT, ROW));
         let toggle = ui.interact(hit, row_id(key).with("caret"), Sense::CLICK);
         toggle.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, true, if is_folded { "Unfold" } else { "Fold" })
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                if is_folded { t!("collections.unfold") } else { t!("collections.fold") },
+            )
         });
         glyph::paint(ui, caret, at, tokens::ICON_SMALL, palette.text_secondary);
         if toggle.clicked() {
@@ -351,9 +361,9 @@ fn tree_row(
 
 fn menu_entries() -> [menu::Entry<'static>; 3] {
     [
-        menu::Entry::item("Rename").shortcut("F2"),
-        menu::Entry::item("New sub-collection").shortcut("Ctrl+Shift+N"),
-        menu::Entry::item("Delete").shortcut("Del").danger(),
+        menu::Entry::item(t!("collections.rename")).shortcut("F2"),
+        menu::Entry::item(t!("collections.new_sub")).shortcut("Ctrl+Shift+N"),
+        menu::Entry::item(t!("collections.delete")).shortcut("Del").danger(),
     ]
 }
 
@@ -362,8 +372,9 @@ fn tools(ui: &mut Ui, rect: Rect, row: &Response, id: CollectionId, acts: &mut V
     let size = vec2(TOOL, TOOL);
     let more = Rect::from_center_size(pos2(rect.right() - 4.0 - TOOL / 2.0, rect.center().y), size);
     let sub = more.translate(vec2(-TOOL, 0.0));
-    let sub_clicked = tool(ui, sub, (row.id.with("sub"), icons::PLUS, SUB_TIP));
-    let more_clicked = tool(ui, more, (row.id.with("more"), icons::DOTS_THREE, MORE_TIP));
+    let sub_clicked = tool(ui, sub, (row.id.with("sub"), icons::PLUS, t!("collections.sub_tip")));
+    let more_clicked =
+        tool(ui, more, (row.id.with("more"), icons::DOTS_THREE, t!("collections.more_tip")));
     if sub_clicked {
         acts.push(Act::New(Some(id)));
     }
@@ -400,8 +411,9 @@ fn rename_field(
         pos2(left, rect.top() + 3.0),
         pos2(rect.right() - 2.0, rect.bottom() - 3.0),
     );
+    let words = (t!("collections.name_hint"), t!("collections.name"));
     let response = ui_widgets::within(ui, place, |ui| {
-        field::text_field(ui, &mut renaming.text, ("Name", "Collection name"), place.size())
+        field::text_field(ui, &mut renaming.text, words, place.size())
     });
     if std::mem::take(&mut renaming.is_new) {
         response.request_focus();
@@ -453,8 +465,7 @@ fn drop_on(
             ui.painter().rect_stroke(rect, tokens::RADIUS_SMALL, line, egui::StrokeKind::Inside);
             let moving =
                 ui.input(|input| input.modifiers.shift) && page.filter.collection.is_some();
-            let verb = if moving { "Move" } else { "Add" };
-            let said = format!("{verb} {} to {path}", crate::logic::words::clips(clips.len()));
+            let said = t!("collections.drop.clips", moving, count = clips.len(), path);
             (Ok(said), Act::AddClips(target, clips.clone(), moving))
         }
         Dragged::Collection(moved) => {
@@ -479,8 +490,8 @@ fn drop_on(
             }
             let mut tried = collections.clone();
             let said = tried.move_to(*moved, parent, place).map(|()| match words {
-                Zone::Into => format!("Move into {path}"),
-                Zone::Before | Zone::After => "Move here".to_owned(),
+                Zone::Into => t!("collections.drop.into", path),
+                Zone::Before | Zone::After => t!("collections.drop.here").to_owned(),
             });
             (said.map_err(|refusal| refusal.to_string()), Act::Move(*moved, parent, place))
         }

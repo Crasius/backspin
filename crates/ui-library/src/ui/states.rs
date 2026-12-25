@@ -12,6 +12,7 @@
 //!
 //! The loading skeleton is the grid's (`super::grid`); a clip that cannot play is its card's.
 
+use bsp_i18n::t;
 use bsp_model::settings::HotkeyAction;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens;
@@ -24,7 +25,6 @@ use crate::logic::filter::Field;
 /// The ways an empty wall names one by one before Show all clips (our own number: three buttons
 /// at most).
 const WAYS: usize = 2;
-const SHOW_ALL: &str = "Show all clips";
 
 pub(super) fn show(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let mut area = ui.available_rect_before_wrap().shrink2(egui::vec2(PAGE_PADDING, 0.0));
@@ -46,20 +46,19 @@ pub(super) fn show(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) 
 fn no_clips_yet(ui: &mut egui::Ui, page: &Page<'_>, view: &mut View<'_>) {
     let folder = page.clips_dir.display();
     let length = view.recording.clip_length.min(view.recording.replay_buffer);
-    let title = "No clips yet";
+    let title = t!("empty.none.title");
+    let length = length.to_string();
+    let folder = folder.to_string();
     let hotkey = view.hotkeys.binding(HotkeyAction::SaveClip);
+    let others = [t!("empty.none.folder")];
     let (detail, ways) = match hotkey {
         Some(hotkey) => (
-            format!(
-                "While a game runs, {} saves the last {length}. New clips go to {folder}.",
-                hotkey.label()
-            ),
-            Ways::one("Change folder"),
+            t!("empty.none.with_key", key = hotkey.label(), length, folder),
+            Ways::one(t!("empty.none.folder")),
         ),
-        None => (
-            format!("Set a hotkey to save the last {length} of a game. New clips go to {folder}."),
-            Ways::with("Set a hotkey", &["Change folder"]),
-        ),
+        None => {
+            (t!("empty.none.no_key", length, folder), Ways::with(t!("empty.none.set_key"), &others))
+        }
     };
     let section = match (states::empty(ui, icons::FILM_STRIP, (title, &detail), ways), hotkey) {
         (Some(0), None) => SettingsSection::Hotkeys,
@@ -70,9 +69,8 @@ fn no_clips_yet(ui: &mut egui::Ui, page: &Page<'_>, view: &mut View<'_>) {
 }
 
 fn no_favourites(ui: &mut egui::Ui, page: &mut Page<'_>) {
-    let detail = "Star a clip with F or its star to keep it here.";
-    if states::empty(ui, icons::STAR, ("No favourites yet", detail), Ways::one(SHOW_ALL)).is_some()
-    {
+    let words = (t!("empty.favourites.title"), t!("empty.favourites.detail"));
+    if states::empty(ui, icons::STAR, words, Ways::one(t!("empty.show_all"))).is_some() {
         page.filter.favourites = false;
     }
 }
@@ -89,29 +87,31 @@ fn narrowed_by(page: &Page<'_>) -> String {
         });
     }
     if page.filter.is_searching() {
-        parts.push(format!("\u{201c}{}\u{201d}", page.filter.search.trim()));
+        parts.push(t!("empty.match.quoted", search = page.filter.search.trim()));
     }
     match parts.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) if !rest.is_empty() => {
+            t!("list.and", left = rest.join(", "), right = last)
+        }
         _ => parts.concat(),
     }
 }
 
 fn way_label(narrowing: Narrowing) -> String {
     match narrowing {
-        Narrowing::Search => "Clear search".to_owned(),
+        Narrowing::Search => t!("empty.match.clear_search").to_owned(),
         Narrowing::Field(field) => field.any_label(),
     }
 }
 
 fn no_match(ui: &mut egui::Ui, page: &mut Page<'_>) {
-    let detail = format!("No clip matches {}.", narrowed_by(page));
+    let detail = t!("empty.match.detail", filters = narrowed_by(page));
     let narrowings = page.filter.fields().count() + usize::from(page.filter.is_searching());
     let back: Vec<Narrowing> = page.derived.ways_back().iter().copied().take(WAYS).collect();
     let mut labels: Vec<String> = back.iter().copied().map(way_label).collect();
     // One filter alone is all there is to drop: its own button says so.
     if back.is_empty() || narrowings > 1 {
-        labels.push(SHOW_ALL.to_owned());
+        labels.push(t!("empty.show_all").to_owned());
     }
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let Some((first, rest)) = labels.split_first() else {
@@ -119,7 +119,7 @@ fn no_match(ui: &mut egui::Ui, page: &mut Page<'_>) {
     };
     let icon =
         if page.filter.is_searching() { icons::MAGNIFYING_GLASS } else { icons::FUNNEL_SIMPLE };
-    let title = ("No clips match", detail.as_str());
+    let title = (t!("empty.match.title"), detail.as_str());
     let Some(clicked) = states::empty(ui, icon, title, Ways::with(first, rest)) else {
         return;
     };

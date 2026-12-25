@@ -1,7 +1,7 @@
 //! What every piece of the app's egui code stands on, without a window: the theme and the rules
 //! that hold across widgets. `ui-widgets` builds the atoms on it; an add-on's view draws with both
-//! in a process that has no window of egui's, so this crate depends on `egui`, `resvg` and
-//! `bsp-model` only: no `eframe`, no Windows call, no thread, no file. `ui-base` adds the app's
+//! in a process that has no window of egui's, so this crate depends on `egui`, `resvg`,
+//! `bsp-model` and `bsp-i18n` only: no `eframe`, no Windows call, no thread, no file. `ui-base` adds the app's
 //! window, its background work and its caches on top.
 //!
 //! # What lives where
@@ -15,8 +15,8 @@
 //! - [`text`]: the galley cache for texts drawn every frame and the font-atlas probe.
 //! - [`zoom`] and [`surfaces`]: Ctrl+wheel and Ctrl+Plus/Minus/0 with contextual regions (the
 //!   timeline zooms itself), the persisted level.
-//! - [`keys`]: `consume_plain`, the typing gate, the [`shortcut!`] labels and the virtual-key
-//!   codes of egui's keys.
+//! - [`keys`]: `consume_plain`, the typing gate, the [`shortcut!`] labels, [`keys::said`] for
+//!   the names on the user's keyboard, and the virtual-key codes of egui's keys.
 //! - [`pointer`](mod@pointer): the pointing hand on everything clickable and what closes a popup
 //!   from outside.
 //! - [`toasts`]: the toasts' model ([`toasts::Toasts`] with [`toasts::WaysOut`]); `ui-widgets`
@@ -37,6 +37,8 @@ pub mod text;
 pub mod theme;
 pub mod toasts;
 pub mod zoom;
+
+bsp_i18n::catalog!("en", "de");
 
 /// An `f64` the UI computed (input time, a delay, a ratio, a coordinate) as the `f32` egui takes.
 /// These values stay far inside `f32`'s range, and the precision lost lies below what a frame

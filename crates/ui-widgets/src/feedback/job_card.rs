@@ -19,6 +19,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
     Align, Area, Color32, Context, Galley, Id, Layout, Order, Rect, Response, Sense, Stroke, Ui,
@@ -167,20 +168,20 @@ pub enum Act {
 }
 
 impl Act {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::ShowInFolder => "Show in folder",
-            Self::CopyFile => "Copy file",
-            Self::CopyFiles => "Copy files",
-            Self::OpenInTrim => "Open in Trim",
-            Self::EditPreset => "Edit preset",
-            Self::TryAgain => "Try again",
-            Self::OpenFolder => "Open folder",
-            Self::ChangeFolder => "Change folder",
-            Self::CancelAll => "Cancel all",
-            Self::Cancel => "Cancel export",
-            Self::Close => "Close",
-            Self::ToggleQueue => "Show the queue",
+            Self::ShowInFolder => t!("job.act.show_in_folder"),
+            Self::CopyFile => t!("job.act.copy_file"),
+            Self::CopyFiles => t!("job.act.copy_files"),
+            Self::OpenInTrim => t!("job.act.open_in_trim"),
+            Self::EditPreset => t!("job.act.edit_preset"),
+            Self::TryAgain => t!("job.act.try_again"),
+            Self::OpenFolder => t!("job.act.open_folder"),
+            Self::ChangeFolder => t!("job.act.change_folder"),
+            Self::CancelAll => t!("job.act.cancel_all"),
+            Self::Cancel => t!("job.act.cancel"),
+            Self::Close => t!("job.act.close"),
+            Self::ToggleQueue => t!("job.act.show_queue"),
         }
     }
 }
@@ -226,24 +227,24 @@ pub fn lines<'a>(card: &JobCard<'a>) -> Lines<'a> {
             what: Some((waiting.clip, waiting.preset)),
             bar: Some((waiting.fraction, true)),
             meta: Some((
-                Cow::Owned(format!("Goes on when {} is not in front", waiting.game)),
+                Cow::Owned(t!("job.paused.until", game = waiting.game)),
                 Cow::Owned(percent(waiting.fraction)),
             )),
-            ..Lines::titled(Cow::Borrowed("Waits while you play"))
+            ..Lines::titled(Cow::Borrowed(t!("job.paused.title")))
         },
         JobCard::Done(done) => Lines {
             mark: Some(Mark::Done),
             what: Some((done.file, "")),
-            meta: Some((Cow::Borrowed(done.result), Cow::Owned(format!("took {}", done.took)))),
+            meta: Some((Cow::Borrowed(done.result), Cow::Owned(t!("job.took", took = done.took)))),
             ways: vec![Act::ShowInFolder, Act::CopyFile],
-            ..Lines::titled(Cow::Borrowed("Exported"))
+            ..Lines::titled(Cow::Borrowed(t!("job.done")))
         },
         JobCard::Batch(batch) => batch_lines(&batch),
         JobCard::Failed(failed) => Lines {
             mark: Some(Mark::Error),
             notes: vec![(None, Cow::Borrowed(failed.sentence))],
             ways: foot(failed.ways.iter().copied()),
-            ..Lines::titled(Cow::Borrowed("Not exported"))
+            ..Lines::titled(Cow::Borrowed(t!("job.failed")))
         },
     }
 }
@@ -268,12 +269,12 @@ impl<'a> Lines<'a> {
 
 fn running_lines<'a>(running: &Running<'a>) -> Lines<'a> {
     let title = if running.of > 1 {
-        Cow::Owned(format!("Exporting {} of {}", running.at, running.of))
+        Cow::Owned(t!("job.running.batch", at = running.at, of = running.of))
     } else {
-        Cow::Borrowed("Exporting")
+        Cow::Borrowed(t!("job.running.one"))
     };
     let progress = match running.left {
-        Some(left) => format!("{}, about {left} left", percent(running.fraction)),
+        Some(left) => t!("job.running.left", percent = percent(running.fraction), left),
         None => percent(running.fraction),
     };
     let has_queue = !running.queue.is_empty();
@@ -295,11 +296,11 @@ fn batch_lines<'a>(batch: &Batch<'a>) -> Lines<'a> {
         return Lines {
             mark: Some(Mark::Done),
             meta: Some((
-                Cow::Owned(format!("{}, {} together", batch.preset, batch.total)),
-                Cow::Owned(format!("took {}", batch.took)),
+                Cow::Owned(t!("job.batch.total", preset = batch.preset, total = batch.total)),
+                Cow::Owned(t!("job.took", took = batch.took)),
             )),
             ways: vec![Act::ShowInFolder, Act::CopyFiles],
-            ..Lines::titled(Cow::Owned(format!("{} clips exported", batch.count)))
+            ..Lines::titled(Cow::Owned(t!("job.batch.done", count = batch.count)))
         };
     }
     let made = batch.count.saturating_sub(batch.failures.len());
@@ -311,7 +312,7 @@ fn batch_lines<'a>(batch: &Batch<'a>) -> Lines<'a> {
         mark: Some(Mark::Warning),
         notes: notes.collect(),
         ways: foot(std::iter::once(Act::ShowInFolder).chain(ways)),
-        ..Lines::titled(Cow::Owned(format!("{made} of {} clips exported", batch.count)))
+        ..Lines::titled(Cow::Owned(t!("job.batch.some", made, count = batch.count)))
     }
 }
 
@@ -324,8 +325,8 @@ fn percent(fraction: f32) -> String {
 fn queue_row<'a>(row: &QueueRow<'a>) -> (Option<Mark>, &'a str, &'a str) {
     match row.state {
         RowState::Done(size) => (Some(Mark::Done), row.clip, size),
-        RowState::Waiting => (None, row.clip, "Waiting"),
-        RowState::Failed => (Some(Mark::Error), row.clip, "Failed"),
+        RowState::Waiting => (None, row.clip, t!("job.row.waiting")),
+        RowState::Failed => (Some(Mark::Error), row.clip, t!("job.row.failed")),
     }
 }
 
@@ -349,7 +350,7 @@ pub struct Shown {
 
 /// The card at the lower right of `free`; nothing when `free` is too narrow for it.
 pub fn show(ctx: &Context, card: &JobCard<'_>, free: Rect) -> Shown {
-    show_lines(ctx, "Exports", &lines(card), free)
+    show_lines(ctx, t!("job.name"), &lines(card), free)
 }
 
 /// A card of `lines` at the lower right of `free`, named `name` for a screen reader: the export
@@ -486,18 +487,18 @@ fn top_row(
     let mut act = None;
     let mut right = band.right();
     let close = Rect::from_min_max(pos2(right - TOP, band.top()), pos2(right, band.bottom()));
-    if mini_button(ui, (close, card), icons::X, lines.close.label()).clicked() {
+    if mini_button(ui, (close, card.with("close")), icons::X, lines.close.label()).clicked() {
         act = Some(lines.close);
     }
     right = close.left() - GAP;
     if let Some(is_open) = lines.chevron {
         let chevron = Rect::from_min_max(pos2(right - TOP, band.top()), pos2(right, band.bottom()));
         let (icon, name) = if is_open {
-            (icons::CARET_DOWN, "Hide the queue")
+            (icons::CARET_DOWN, t!("job.act.hide_queue"))
         } else {
             (icons::CARET_UP, Act::ToggleQueue.label())
         };
-        if mini_button(ui, (chevron, card), icon, name).clicked() {
+        if mini_button(ui, (chevron, card.with("chevron")), icon, name).clicked() {
             act = Some(Act::ToggleQueue);
         }
         right = chevron.left() - GAP;
@@ -546,7 +547,7 @@ fn bar(ui: &Ui, (band, card): (Rect, Id), fraction: f32, rests: bool, palette: &
     let shown = fraction.clamp(0.0, 1.0);
     let response = ui.interact(band, card.with("bar"), Sense::hover());
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, "Progress");
+        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, t!("job.progress"));
         info.value = Some(f64::from(shown) * 100.0);
         info
     });
@@ -637,10 +638,10 @@ fn foot_row(ui: &mut Ui, foot: Rect, ways: &[Act]) -> Option<Act> {
 }
 
 /// The card's 24 px icon button (`.ib` in its head): the 12 px icon in the secondary ink, the
-/// raised fill on hover, `name` as its name and tooltip.
-fn mini_button(ui: &mut Ui, (rect, card): (Rect, Id), icon: icons::Icon, name: &str) -> Response {
+/// raised fill on hover, `name` as its name and tooltip; `id` its own in the card.
+fn mini_button(ui: &mut Ui, (rect, id): (Rect, Id), icon: icons::Icon, name: &str) -> Response {
     let palette = theme::palette(ui.ctx());
-    let response = ui.interact(rect, card.with(("button", name)), Sense::click());
+    let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let lit = response.hovered() || response.has_focus();
     if lit {

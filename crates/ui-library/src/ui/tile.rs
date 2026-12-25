@@ -36,6 +36,7 @@
 
 use std::path::Path;
 
+use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::ExportPreset;
@@ -58,8 +59,6 @@ use crate::thumbs::Thumb;
 /// tile's (`padding: 28px 12px 10px`, 14/600 and 12 px).
 const HERO_WORDS: Words = Words { top: 30.0, side: 14.0, bottom: 12.0, title: 16.0, note: 13.0 };
 const HOVER_WORDS: Words = Words { top: 28.0, side: 12.0, bottom: 10.0, title: 14.0, note: 12.0 };
-/// The hero's note.
-pub const BEST: &str = "Best of the day";
 /// Between the title and the note when both share a line (our own number, the flex gap's room).
 const WORDS_GAP: f32 = tokens::SPACE_S;
 
@@ -223,7 +222,7 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
         let is_menu_open = menu::is_open(ui, &response);
         let is_lit = (is_pointed || has_keyboard) && broken.is_none();
         if tile.is_hero && broken.is_none() {
-            words(ui, frame, HERO_WORDS, (&tile.texts.title, BEST));
+            words(ui, frame, HERO_WORDS, (&tile.texts.title, t!("tile.best")));
         } else if is_lit {
             let length = tile.entry.sidecar.duration.to_string();
             words(ui, frame, HOVER_WORDS, (&tile.texts.title, &length));
@@ -317,8 +316,7 @@ fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
 fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     let [star_rect, more_rect] = picture::plates(tile.rect);
     let is_favourite = is_starred(tile);
-    let star_name =
-        if is_favourite { "Remove from favourites (F)" } else { "Add to favourites (F)" };
+    let star_name = if is_favourite { t!("tile.unstar") } else { t!("tile.star") };
     let star = picture::plate(
         ui,
         response.id.with("star"),
@@ -326,7 +324,7 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
         (icons::STAR, is_favourite),
         star_name,
     );
-    let more_name = format!("More for {} (Shift+F10)", tile.texts.title);
+    let more_name = t!("tile.more", title = &tile.texts.title);
     let more = picture::plate(
         ui,
         response.id.with("more"),
@@ -491,17 +489,18 @@ fn tooltip(response: Response, tile: &Tile<'_>, reason: Unplayable) {
 fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
     let mut said = format!("{}, {}", tile.texts.title, tile.texts.meta);
     if tile.is_hero {
-        said.push_str(", best of the day");
+        said.push_str(", ");
+        said.push_str(t!("tile.spoken.best"));
     }
     if tile.entry.sidecar.favourite {
-        said.push_str(", favourite");
+        said.push_str(", ");
+        said.push_str(t!("tile.spoken.favourite"));
     }
     said.push_str(&card::spoken(tile.mark));
     if let Some(reason) = broken {
-        said.push_str(", can't play: ");
-        said.push_str(reason.sentence());
-        said.push(' ');
-        said.push_str(&reason.place(folder(tile.entry)));
+        let why = format!("{} {}", reason.sentence(), reason.place(folder(tile.entry)));
+        said.push_str(", ");
+        said.push_str(&t!("tile.spoken.broken", why));
     }
     said
 }

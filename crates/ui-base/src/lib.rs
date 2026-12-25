@@ -16,7 +16,8 @@
 //! - [`runtime`]: background work on std threads ([`runtime::Background`], [`runtime::Task`]),
 //!   [`runtime::Load`] and [`runtime::Live`], the memory caches ([`runtime::BoundedCache`],
 //!   [`runtime::TextureMemory`], [`runtime::Holder`]) and the disk tier ([`runtime::ColdTier`]).
-//! - [`frame_stats`]: the Ctrl+Shift+F overlay against the 165 Hz and 240 Hz budgets.
+//! - [`frame_stats`]: the Ctrl+Shift+F overlay against the 165 Hz and 240 Hz budgets; a tool for
+//!   developers, in English in every language.
 //!
 //! # Cache policy
 //!
@@ -37,3 +38,5 @@
 pub mod frame_stats;
 pub mod platform;
 pub mod runtime;
+
+bsp_i18n::catalog!("en", "de");

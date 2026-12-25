@@ -3,6 +3,7 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 
+use bsp_addon::message::ToAddon;
 use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
 
@@ -171,7 +172,14 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     running.pass(1);
     // The tokens go a moment before the word on why comes.
     let page = running.until(|page| page.stand == Stand::Out && page.note.is_some());
-    assert_eq!(page.note.as_deref(), Some("Your sign-in ended. Sign in again to go on."));
+    let note = "Your sign-in ended. Sign in again to go on.";
+    assert_eq!(page.note.as_deref(), Some(note));
+    // The note that stands follows the app's language.
+    let german = "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um weiterzumachen.";
+    for (tag, told) in [("de", german), ("en", note)] {
+        running.send(&ToAddon::SetLanguage { tag: tag.to_owned() });
+        running.until(|page| page.note.as_deref() == Some(told));
+    }
     assert_eq!(rig.stored_token(), None);
     let opened = rig.service.now().opened;
     running.pass(1000);

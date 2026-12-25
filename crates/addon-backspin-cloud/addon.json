@@ -48,5 +48,10 @@
         }
       ]
     }
-  ]
+  ],
+  "translations": {
+    "de": {
+      "description": "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab."
+    }
+  }
 }

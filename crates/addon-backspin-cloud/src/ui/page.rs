@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
+use bsp_i18n::{t, text};
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
 use ui_theme::theme::{self, tokens};
@@ -20,6 +21,7 @@ use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
 use super::{Ask, Model, Room, Stand, words};
+use crate::addon::LABEL;
 use crate::desk::Mail;
 use crate::settings::CloudStorageSettings;
 use crate::share::Quality;
@@ -33,13 +35,13 @@ const BAR: f32 = 6.0;
 
 /// The rules' cards in this add-on's words.
 const WORDS: RulesWords = RulesWords {
-    what: "What uploads",
-    age: "Upload clips older than",
-    after: "After upload",
-    kept: "The video stays on this PC; Backspin Cloud holds a copy.",
-    remove_explained: words::REMOVE_EXPLAINED,
-    question: "Remove videos after a checked upload?",
-    confirm: "Remove after upload",
+    what: text!("rules.what"),
+    age: text!("rules.age"),
+    after: text!("rules.after"),
+    kept: text!("rules.kept"),
+    remove_explained: text!("rules.remove_explained"),
+    question: text!("rules.question"),
+    confirm: text!("rules.confirm"),
 };
 
 /// The page's own state between passes.
@@ -100,41 +102,36 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
         uploads(ui, model, room, asks);
         ui.add_space(GROUP_GAP);
     }
-    group_title(ui, "Account");
+    group_title(ui, t!("account.title"));
     card(ui, None, |ui, rows| {
         match &model.stand {
             Stand::Out => {
-                let hint = "In a closed test for now. You need an invitation or a gift.";
-                rows.setting(ui, ("Backspin Cloud", Some(hint)), |ui| {
-                    if Button::primary("Get started").show(ui).clicked() {
+                let hint = t!("account.invited");
+                rows.setting(ui, (LABEL, Some(hint)), |ui| {
+                    if Button::primary(t!("account.start")).show(ui).clicked() {
                         asks.push(Ask::Start);
                     }
                 });
             }
             Stand::Browser => {
-                let words = "Finish in your browser. This page follows by itself.";
-                if message(ui, words, Tone::Accent, Some("Open again")) {
+                let words = t!("account.in_browser");
+                if message(ui, words, Tone::Accent, Some(t!("account.open_again"))) {
                     asks.push(Ask::OpenAgain);
                 }
             }
             Stand::Unread => {
                 if model.trouble.is_none() {
-                    message(
-                        ui,
-                        "Signed in. Your plan shows here in a moment.",
-                        Tone::Neutral,
-                        None,
-                    );
+                    message(ui, t!("account.unread"), Tone::Neutral, None);
                 }
             }
             Stand::NoPlan => {
-                rows.setting(ui, ("Plan", Some("Signed in. No plan yet.")), |ui| {
-                    account_page(ui, Button::primary("Open account page"), asks);
+                rows.setting(ui, (t!("account.plan"), Some(t!("account.no_plan"))), |ui| {
+                    account_page(ui, Button::primary(t!("account.open_page")), asks);
                 });
             }
             Stand::Ended { until, is_due } => {
                 let words = words::ended(until.as_deref(), *is_due);
-                if message(ui, &words, Tone::Warning, Some("Open account page")) {
+                if message(ui, &words, Tone::Warning, Some(t!("account.open_page"))) {
                     asks.push(Ask::AccountPage);
                 }
             }
@@ -146,9 +143,7 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
             message(ui, note, Tone::Warning, None);
         }
         if let Some(trouble) = &model.trouble {
-            let words = format!(
-                "Backspin Cloud did not answer: {trouble}. Backspin tries again by itself."
-            );
+            let words = t!("account.no_answer", trouble);
             message(ui, &words, Tone::Warning, None);
         }
         if !matches!(model.stand, Stand::Out | Stand::Browser) {
@@ -159,12 +154,12 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
 
 /// The switch of the uploads and their state in words.
 fn uploads(ui: &mut Ui, model: &Model, room: Room, asks: &mut Vec<Ask>) {
-    group_title(ui, "Status");
+    group_title(ui, t!("status.title"));
     let (line, tone) = words::status(model, room);
     card(ui, None, |ui, rows| {
         let mut on = !model.is_paused;
-        rows.setting(ui, ("Upload clips", None), |ui| {
-            if switch(ui, &mut on, "Upload clips").changed() {
+        rows.setting(ui, (t!("status.upload"), None), |ui| {
+            if switch(ui, &mut on, t!("status.upload")).changed() {
                 asks.push(Ask::Pause(!on));
             }
         });
@@ -174,7 +169,12 @@ fn uploads(ui: &mut Ui, model: &Model, room: Room, asks: &mut Vec<Ask>) {
             && tone != Tone::Error
             && room == Room::Fits
         {
-            message(ui, &format!("Last problem: {}", problem.message), Tone::Neutral, None);
+            message(
+                ui,
+                &t!("status.last_problem", problem = &problem.message),
+                Tone::Neutral,
+                None,
+            );
         }
     });
 }
@@ -187,8 +187,8 @@ fn space(
     asks: &mut Vec<Ask>,
 ) {
     let used = words::used(space);
-    rows.setting(ui, ("Storage", Some(&used)), |ui| {
-        account_page(ui, Button::secondary("Change plan"), asks);
+    rows.setting(ui, (t!("space.title"), Some(&used)), |ui| {
+        account_page(ui, Button::secondary(t!("space.change_plan")), asks);
     });
     bar(ui, &used, space, room);
     if let Some((words, tone, fix)) = words::trouble(room, space, payment_failed)
@@ -226,23 +226,24 @@ fn bar(ui: &mut Ui, name: &str, (used, limit): (u64, u64), room: Room) {
 fn account(ui: &mut Ui, rows: &mut Rows, model: &Model, asks: &mut Vec<Ask>) {
     if let Some(only) = model.leaving {
         message(ui, &words::leaving(only), Tone::Warning, None);
-        rows.setting(ui, ("Sign out?", None), |ui| {
-            if Button::secondary("Sign out").show(ui).clicked() {
+        rows.setting(ui, (t!("account.sign_out_ask"), None), |ui| {
+            if Button::secondary(t!("account.sign_out")).show(ui).clicked() {
                 asks.push(Ask::SignOutNow);
             }
-            if Button::secondary("Stay signed in").show(ui).clicked() {
+            if Button::secondary(t!("account.stay")).show(ui).clicked() {
                 asks.push(Ask::Stay);
             }
         });
         return;
     }
-    let label = if model.email.is_some() { "Signed in as" } else { "Signed in" };
+    let label =
+        if model.email.is_some() { t!("account.signed_in_as") } else { t!("account.signed_in") };
     rows.setting(ui, (label, model.email.as_deref()), |ui| {
-        if Button::secondary("Sign out").show(ui).clicked() {
+        if Button::secondary(t!("account.sign_out")).show(ui).clicked() {
             asks.push(Ask::SignOut);
         }
         if model.email.is_some() {
-            account_page(ui, Button::secondary("Open account"), asks);
+            account_page(ui, Button::secondary(t!("account.open")), asks);
         }
     });
 }
@@ -272,13 +273,13 @@ fn rules_group(ui: &mut Ui, form: &mut RulesForm, model: &Model, asks: &mut Vec<
 
 /// What a link plays.
 fn links(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, "Links");
+    group_title(ui, t!("link.title"));
     card(ui, None, |ui, rows| {
         let picked = model.settings.link_quality;
         let mut at = Quality::ALL.iter().position(|quality| *quality == picked).unwrap_or(0);
-        rows.setting(ui, ("Link quality", None), |ui| {
+        rows.setting(ui, (t!("link.quality"), None), |ui| {
             let labels = Quality::ALL.map(Quality::label);
-            if dropdown::choose(ui, Look::PANEL, &labels, &mut at, "Link quality")
+            if dropdown::choose(ui, Look::PANEL, &labels, &mut at, t!("link.quality"))
                 && let Some(link_quality) = Quality::ALL.get(at).copied()
             {
                 let taken = CloudStorageSettings { link_quality, ..model.settings.clone() };

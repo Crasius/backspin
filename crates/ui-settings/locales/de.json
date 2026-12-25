@@ -171,7 +171,10 @@
     "export_reveal": "Ordner öffnen",
     "export_reveal_hint": "Mit den neuen Dateien ausgewählt. Nie über einem Spiel.",
     "export_reveal_also": "explorer export anzeigen zeigen",
-    "own_licence": "Backspin"
+    "own_licence": "Backspin",
+    "language": "Sprache",
+    "language_hint": "Wechselt sofort, ohne Neustart.",
+    "language_also": "english deutsch englisch übersetzung language"
   },
   "page": {
     "keys": "Tasten",
@@ -786,5 +789,8 @@
     "title": "Suchergebnisse",
     "none": "Keine Einstellung passt zu „{query}“.",
     "open": "{page} für {row} öffnen"
+  },
+  "language": {
+    "system": "Sprache von Windows"
   }
 }

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use bsp_ipc::{Command, Notice};
 use bsp_model::control::MicLevel;
 use bsp_model::settings::{
-    BufferStorage, CaptureSource, Hotkey, HotkeyAction, HoverPreview, LibrarySort,
+    BufferStorage, CaptureSource, Hotkey, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort,
     Modifiers as Keys, RateControl, RatePreset, Settings, Theme,
 };
 use bsp_model::time::TimeSpan;
@@ -380,6 +380,7 @@ fn general_rows_save_and_about_opens_the_logs_and_the_settings_file() {
     press(&mut harness, Role::RadioButton, "Light");
     press(&mut harness, Role::RadioButton, "Whole clip");
     choose(&mut harness, "Sort", "Oldest first");
+    choose(&mut harness, "Language", "Deutsch");
     press(&mut harness, Role::Switch, "Start with Windows");
     // The click lands in the next frame; the page changes only after it.
     harness.run_settled();
@@ -395,6 +396,8 @@ fn general_rows_save_and_about_opens_the_logs_and_the_settings_file() {
     settle(&mut harness);
     let file = saved(&scratch);
     assert_eq!(file.general.theme, Theme::Light);
+    let german = bsp_i18n::Language::of_tag("de").unwrap();
+    assert_eq!(file.general.language, LanguageChoice::Of(german));
     assert!(file.general.start_with_windows);
     assert_eq!(file.library.hover_preview, HoverPreview::WholeClip);
     assert_eq!(file.library.sort, LibrarySort::OldestFirst);

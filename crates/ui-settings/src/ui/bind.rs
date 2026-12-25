@@ -44,9 +44,10 @@ pub(crate) mod places;
 pub(crate) mod regions;
 mod video;
 
-use bsp_i18n::{Text, kept, t, text};
+use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use bsp_model::settings::{
-    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LibrarySort, RateControl, Theme, TileSize,
+    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort, RateControl,
+    Theme, TileSize,
 };
 use bsp_model::units::Bitrate;
 use egui::{Id, Key, TextEdit, Ui};
@@ -215,6 +216,7 @@ pub(crate) fn control(
         | RowId::KeptClips
         | RowId::CleanUp => storage(ui, page, id, labels),
         RowId::StartWithWindows
+        | RowId::Language
         | RowId::Theme
         | RowId::ClipSound
         | RowId::BestClipBig
@@ -426,6 +428,21 @@ fn general(
     match id {
         RowId::StartWithWindows => {
             switch(ui, &mut page.draft.general.start_with_windows, (name, label))
+        }
+        RowId::Language => {
+            let general = &mut page.draft.general;
+            let named = |choice: &LanguageChoice| match choice {
+                LanguageChoice::System => t!("language.system").to_owned(),
+                LanguageChoice::Of(language) => language.name.to_owned(),
+            };
+            let all: Vec<LanguageChoice> = std::iter::once(LanguageChoice::System)
+                .chain(LANGUAGES.iter().map(LanguageChoice::Of))
+                .collect();
+            let choices = Choices::of(&all, &general.language, named);
+            let picked =
+                controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
+            general.language = *all.get(picked)?;
+            now
         }
         RowId::Theme => {
             let general = &mut page.draft.general;

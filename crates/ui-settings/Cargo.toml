@@ -13,6 +13,10 @@ workspace = true
 [lib]
 doctest = false
 
+[features]
+# The app's walkthroughs choose the language on any page (`quick::set_language`).
+test-support = []
+
 [dependencies]
 bsp-i18n.workspace = true
 bsp-model.workspace = true

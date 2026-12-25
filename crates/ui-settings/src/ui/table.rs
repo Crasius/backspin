@@ -455,6 +455,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         head: None,
         rows: &[
             found(
+                row(RowId::Language, text!("row.language"), Some(text!("row.language_hint"))),
+                text!("row.language_also"),
+            ),
+            found(
                 row(
                     RowId::StartWithWindows,
                     text!("row.start_with_windows"),

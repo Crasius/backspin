@@ -67,6 +67,7 @@ bsp-media = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 ui-base = { workspace = true, features = ["test-support"] }
+ui-settings = { workspace = true, features = ["test-support"] }
 # The sample pictures of the library's shots (`ui_editor::test_support`).
 ui-editor = { workspace = true, features = ["test-support"] }
 # The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.

@@ -1,0 +1,23 @@
+[package]
+name = "bsp-i18n"
+description = "The app's languages: one JSON file of ICU messages per crate and language, the language in use, switched while the program runs, and the check of the files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# The check every catalog runs over its own files (src/check.rs), for tests only (RL015).
+test-support = []
+
+[dependencies]
+fixed_decimal.workspace = true
+icu_locale_core.workspace = true
+icu_plurals.workspace = true
+serde_json.workspace = true
+# The one call that names the user's display languages (src/platform).
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }

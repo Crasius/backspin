@@ -128,6 +128,7 @@ pub fn manifest() -> Manifest {
         own_window: false,
         views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
         capabilities: vec![Capability::Target { targets: vec![s3] }],
+        translations: std::collections::BTreeMap::new(),
     }
 }
 

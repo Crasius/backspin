@@ -50,6 +50,14 @@ pub enum ToAddon {
     Hello {
         contracts: Vec<u32>,
         base_version: String,
+        /// The tag of the language the app shows; left out by a base from before languages.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+    },
+    /// The user chose another language: say everything in `tag` from now on, and send again what
+    /// was pushed in words ([`FromAddon::Status`], [`FromAddon::Slots`]).
+    SetLanguage {
+        tag: String,
     },
     /// Answer with one [`FromAddon::Status`] to this client (also the readiness probe).
     QueryStatus,
@@ -121,6 +129,7 @@ impl ToAddon {
     pub const fn label(&self) -> &'static str {
         match self {
             Self::Hello { .. } => "Hello",
+            Self::SetLanguage { .. } => "Set the language",
             Self::QueryStatus => "Status",
             Self::Pause => "Pause",
             Self::Resume => "Resume",

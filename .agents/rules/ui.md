@@ -33,6 +33,7 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 ## Messages and states
 - No dead ends. Every hint, error and empty state carries the direct action: Retry, "Open folder" with the exact path, or the setup step that fixes it (choose a GPU, allow microphone access, enable GSI for CS2).
 - Loading shows the final layout (skeletons) so nothing jumps when data arrives.
+- No word a user reads stands in the code: it is a message in the crate's `locales/en.json` and `de.json`, said with `t!` or `text!` (`docs/localization.md`). A layout holds the German words too, which run longer.
 - The same rule holds for reports to the maintainer: give the exact path.
 
 ## Settings pages

@@ -17,6 +17,7 @@ name = "backspin"
 path = "src/main.rs"
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 # The catalog of every game, for the status line and the notices.
 bsp-games.workspace = true

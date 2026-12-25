@@ -334,6 +334,7 @@ mod tests {
             own_window: false,
             views: Vec::new(),
             capabilities: Vec::new(),
+            translations: std::collections::BTreeMap::new(),
         };
         Discovered { folder: Path::new("addons").join(id), manifest: Ok(manifest) }
     }

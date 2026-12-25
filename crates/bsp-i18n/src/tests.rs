@@ -1,0 +1,123 @@
+use crate::catalog::{Catalog, Text};
+use crate::check::{calls_in, faults};
+use crate::language::{LANGUAGES, Language, inside, language, set_language};
+use crate::message::{Message, Value};
+use crate::number;
+
+static WORDS: Catalog = Catalog::new(&[
+    (
+        "en",
+        r#"{ "save": "Save", "only_en": "English", "clips": "{count, plural, =0 {No clips} one {# clip} other {# clips}}",
+             "moved": "{count, plural, one {# clip} other {# clips}} moved to {place}" }"#,
+    ),
+    (
+        "de",
+        r#"{ "save": "Speichern", "clips": "{count, plural, =0 {Keine Clips} one {# Clip} other {# Clips}}",
+             "moved": "Nach {place} verschoben: {count, plural, one {# Clip} other {# Clips}}" }"#,
+    ),
+]);
+
+fn of(tag: &str) -> &'static Language {
+    Language::of_tag(tag).unwrap()
+}
+
+fn written(message: &str, tag: &str, values: &[(&str, Value<'_>)]) -> String {
+    Message::parse(message).unwrap().write(values, of(tag))
+}
+
+#[test]
+fn a_switch_changes_every_word_from_the_next_call_on() {
+    const SAVE: Text = Text::new(&WORDS, "save");
+    let moved = || WORDS.say_with("moved", &[("place", "D:".into()), ("count", 1_u32.into())]);
+    assert_eq!((SAVE.get(), moved().as_str()), ("Save", "1 clip moved to D:"));
+    assert!(set_language(of("de")));
+    assert!(!set_language(of("de")), "the same language is no switch");
+    assert_eq!((SAVE.get(), moved().as_str()), ("Speichern", "Nach D: verschoben: 1 Clip"));
+    assert_eq!(SAVE.source(), "Save", "what a file keeps stays English");
+    assert_eq!(WORDS.say("only_en"), "English", "a missing message falls back to the source");
+    assert_eq!(WORDS.say("nowhere"), "nowhere");
+    assert_eq!(
+        (inside("Headshots").as_str(), number::decimal(1234.56, 1)),
+        ("Headshots", "1.234,6".to_owned())
+    );
+    set_language(&LANGUAGES[0]);
+    assert_eq!(
+        (inside("Headshots").as_str(), number::integer(-1_234_567)),
+        ("headshots", "-1,234,567".to_owned())
+    );
+    assert_eq!(language().tag, "en");
+}
+
+#[test]
+fn amounts_ranks_and_words_pick_their_case() {
+    let clips = "{n, plural, =0 {none} one {# clip} other {# clips}}";
+    let with = |n: i64| written(clips, "en", &[("n", n.into())]);
+    assert_eq!([with(0), with(1), with(12_480)], ["none", "1 clip", "12,480 clips"]);
+    let size =
+        |value| written("{gb, plural, one {# hour} other {# hours}}", "de", &[("gb", value)]);
+    assert_eq!(size(Value::decimal(1.0, 1)), "1,0 hours", "1.0 is no single one in German");
+    let rank = "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}";
+    let place = |n: i64| written(rank, "en", &[("n", n.into())]);
+    assert_eq!([place(1), place(12), place(22), place(103)], ["1st", "12th", "22nd", "103rd"]);
+    let kind = "{on, select, true {On in {game}} other {Off}}";
+    let state = |on: bool| written(kind, "en", &[("on", on.into()), ("game", "CS2".into())]);
+    assert_eq!([state(true), state(false)], ["On in CS2", "Off"]);
+}
+
+#[test]
+fn plain_values_keep_their_digits_and_quotes_hold_signs() {
+    let values = [("year", Value::from(2026)), ("size", Value::decimal(1.5, 1))];
+    assert_eq!(written("{year}, {size} GB", "de", &values), "2026, 1,5 GB");
+    assert_eq!(written("{year, number}", "de", &values), "2.026");
+    assert_eq!(written("It isn't '{'this'}' # {year}", "en", &values), "It isn't {this} # 2026");
+    assert_eq!(written("it''s", "en", &[]), "it's");
+}
+
+#[test]
+fn a_message_that_does_not_read_says_why() {
+    let why = |message: &str| Message::parse(message).unwrap_err().to_string();
+    assert_eq!(why("{n, plural, one {#}}"), "the choice by `n` has no `other`");
+    assert_eq!(why("{n, plural, some {#} other {#}}"), "`n` has no place for a case `some`");
+    assert_eq!(why("{n, date}"), "`n` has the unknown form `date`");
+    assert_eq!(why("done}"), "a `}` closes nothing");
+    assert_eq!(why("{n"), "`n` is not closed");
+    assert_eq!(why("{n, plural, other {#"), "a case is not closed");
+}
+
+#[test]
+fn a_tag_with_a_region_finds_its_language() {
+    let tag = |wanted| Language::of_tag(wanted).map(|language| language.tag);
+    assert_eq!(
+        [tag("de-AT"), tag("DE"), tag("en_US"), tag("xx")],
+        [Some("de"), Some("de"), Some("en"), None]
+    );
+}
+
+#[test]
+fn the_check_names_every_fault() {
+    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone" }, "n": "{n, plural, one {#} other {#}}" }"#;
+    let de =
+        r#"{ "a": { "save": "Speichern {nam}", "new": "Neu" }, "n": "{n, plural, other {#}}" }"#;
+    let code = r#"
+        // t!("comment")
+        let a = t!("a.save", name = list(1, ")")); format!("{a}");
+        let b = bsp_i18n::t!(
+            "n", n, m = 2,
+        );
+        const C: Text = text!("a.none");
+    "#;
+    let mut found = faults(&[("en", en), ("de", de)], &calls_in(code));
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "code: `n` takes {\"n\"}, given {\"m\", \"n\"}",
+            "code: no message `a.none`",
+            "de: `a.gone` is missing",
+            "de: `a.new` is not in en",
+            "de: `a.save` takes {\"nam\"}, en takes {\"name\"}",
+            "de: `n` has an amount without `one`",
+            "en: no code says `a.gone`",
+        ]
+    );
+}

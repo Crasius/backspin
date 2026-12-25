@@ -476,6 +476,7 @@ impl LinkThread {
                 let hello = ToAddon::Hello {
                     contracts: bsp_addon::SPOKEN.to_vec(),
                     base_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    language: Some(bsp_i18n::language().tag.to_owned()),
                 };
                 // Held before `Hello` goes, so the answer finds the wire in place.
                 let mut held = self.wire.lock().unwrap_or_else(PoisonError::into_inner);

@@ -18,6 +18,7 @@ test-support = []
 [dependencies]
 # The contract's spelling of an id (src/addon.rs); the crate holds data only.
 bsp-addon.workspace = true
+bsp-i18n.workspace = true
 serde.workspace = true
 # A copy's part that only its add-on reads stays as the JSON it is (src/clip/copy.rs).
 serde_json.workspace = true

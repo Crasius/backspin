@@ -100,6 +100,7 @@ mod tests {
             own_window: false,
             views: Vec::new(),
             capabilities: Vec::new(),
+            translations: std::collections::BTreeMap::new(),
         }
     }
 

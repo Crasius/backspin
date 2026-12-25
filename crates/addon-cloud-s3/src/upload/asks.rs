@@ -49,7 +49,7 @@ use crate::ui::{Ask, Model, Speed, Test};
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
     match command {
-        ToAddon::Hello { contracts, base_version } => {
+        ToAddon::Hello { contracts, base_version, .. } => {
             tracing::info!("The app {base_version} says hello.");
             let welcome = bsp_addon_kit::program::welcome(&addon::manifest(), contracts);
             control.board.send(client, &welcome);

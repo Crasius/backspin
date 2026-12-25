@@ -16,6 +16,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 
 | Layer | Crate | Holds | May depend on |
 |---|---|---|---|
+| 0 | `bsp-i18n` | The app's languages: the catalog of ICU messages a crate brings in `locales/<tag>.json`, the language in use, numbers in it, the check of the files. Every crate may depend on it, so no other row names it | none |
 | 0 | `bsp-addon` | The add-on contract: the manifest, the messages, the block, frame-in and paint-list formats as plain data | none |
 | 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | addon |
 | 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |

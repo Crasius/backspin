@@ -204,7 +204,7 @@ impl<M: Send + 'static> Moves<M> {
         (client, command): (ClientId, &ToAddon),
     ) -> bool {
         match command {
-            ToAddon::Hello { contracts, base_version } => {
+            ToAddon::Hello { contracts, base_version, .. } => {
                 tracing::info!("The app {base_version} says hello.");
                 self.board.send(client, &crate::program::welcome(manifest, contracts));
             }

@@ -10,11 +10,12 @@ use bsp_addon::message::action::{
 };
 use bsp_addon::message::{Doing, FromAddon, Links, ToAddon};
 use bsp_ipc::{ExportFailure, VideoAsk};
-use bsp_model::clip::VideoCodec;
-use bsp_model::settings::{Limit, Picture, RateCap};
+use bsp_model::clip::{InputOverlay, VideoCodec};
+use bsp_model::settings::{Limit, OverlaySettings, Picture, RateCap};
 use bsp_model::stats::RecorderState;
 use bsp_model::units::Bitrate;
-use bsp_store::library;
+use bsp_store::library::input::input_path;
+use bsp_store::{library, settings_file};
 use serde_json::{Value, json};
 
 use super::move_tests::upload;
@@ -222,6 +223,66 @@ fn net_a_clip_in_full_chroma_is_encoded_again_for_its_link() {
     assert_eq!((jobs.len(), &jobs[0].video), (1, &wanted));
     assert_eq!(held(&rig).1["quality"], json!("everywhere"));
     ends_with_links(&running, running.invoke(STOP_SHARING, 1), |links| links.clips.is_empty());
+    running.stop();
+}
+
+/// The app shows every clip with `overlay` that has none of its own.
+fn show(rig: &Rig, overlay: &InputOverlay) {
+    let mut base = settings_file::load(&rig.paths).settings;
+    base.overlay = OverlaySettings { defaults: overlay.clone(), ..OverlaySettings::default() };
+    settings_file::save(&rig.paths, &base).expect(OWN);
+}
+
+/// A clip the app shows with its input overlay has it in the video of its link, from the settings
+/// or its own, also when the clip is only in the cloud. A clip without recorded input and one whose
+/// overlay is off play as they lie. An overlay switched on after the link was made leaves the link
+/// and offers a new one.
+#[test]
+fn net_a_link_shows_the_input_overlay_the_clip_is_shown_with() {
+    let rig = sharing();
+    let video = rig.mp4(1, 1);
+    let on = InputOverlay { on: true, ..InputOverlay::default() };
+    let made = || std::mem::take(&mut *rig.worker.jobs.lock().expect(OWN));
+    show(&rig, &on);
+    let running = started(&rig);
+    let first = share(&running, "original");
+    assert!(made().is_empty(), "no input was recorded: the clip goes up as it is");
+    assert_eq!(ids(&links(&running)), [COPY_LINK, STOP_SHARING]);
+
+    fs::write(input_path(&video), b"input").expect(OWN);
+    let menu = links(&running);
+    assert_eq!(ids(&menu), [COPY_LINK, STOP_SHARING, SHARE_LINK]);
+    assert!(matches!(&menu[0].does, Does::CopiesText { text, .. } if *text == first), "{menu:?}");
+    let second = share(&running, "original");
+    let jobs = made();
+    assert_eq!((jobs.len(), &jobs[0].overlay, &jobs[0].source), (1, &Some(on.clone()), &video));
+    assert!(matches!(&jobs[0].video, VideoAsk::Preset { picture: Picture::Source, .. }));
+    let (address, told) = held(&rig);
+    assert_eq!((&address, &told["quality"]), (&second, &json!("everywhere")));
+    assert_eq!(ids(&links(&running)), [COPY_LINK, STOP_SHARING], "it has the overlay now");
+
+    // The clip's own overlay goes before the settings'.
+    let mut sidecar = library::read_entry(&video).expect(OWN).sidecar;
+    sidecar.overlay = Some(InputOverlay::default());
+    let json = serde_json::to_vec(&sidecar).expect(OWN);
+    fs::write(video.with_extension("json"), json).expect(OWN);
+    assert_eq!(ids(&links(&running)), [COPY_LINK, STOP_SHARING, SHARE_LINK]);
+    let _plain = share(&running, "original");
+    assert!(made().is_empty(), "switched off for this clip");
+
+    assert!(running.done(running.invoke(STOP_SHARING, 1)).is_ok());
+    sidecar = library::read_entry(&video).expect(OWN).sidecar;
+    sidecar.overlay = Some(on.clone());
+    let json = serde_json::to_vec(&sidecar).expect(OWN);
+    fs::write(video.with_extension("json"), json).expect(OWN);
+    show(&rig, &InputOverlay::default());
+    assert!(running.done(running.invoke(REMOVE_FROM_PC, 1)).is_ok());
+    assert!(!video.exists());
+    let _link = share(&running, "small");
+    let jobs = made();
+    assert_eq!((jobs.len(), &jobs[0].overlay), (1, &Some(on)));
+    assert_ne!(jobs[0].source, video);
+    assert_no_file_left(&rig);
     running.stop();
 }
 

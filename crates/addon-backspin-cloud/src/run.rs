@@ -100,8 +100,7 @@ pub(crate) fn serve_with(
         };
         let standing = Arc::new(Mutex::new(Standing::default()));
         let makers = (Arc::clone(&world.exporter), world.film_strip);
-        let dir = ground.paths.addon_dir(&addon_id());
-        let shares = Shares::new(ways.clone(), Arc::clone(&standing), makers, &dir);
+        let shares = Shares::new(ways.clone(), Arc::clone(&standing), makers, &ground.paths);
         let shares = Arc::new(shares);
         let model = Arc::new(Mutex::new(Model::default()));
         built(&post, &model);

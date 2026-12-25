@@ -8,6 +8,9 @@
 //! - **4:4:4.** Firefox, Safari and phones play 4:2:0 alone, not 4:4:4 and not 4:2:2 either. So
 //!   Original of a clip in another layout is encoded again in H.264 and 4:2:0, at the clip's own
 //!   size, frame rate and bitrate.
+//! - **The input overlay** is part of the picture a link plays when the app shows the clip with it
+//!   (`super::shown_overlay`). Drawing it in takes a new picture, so Original of such a clip is
+//!   encoded again as one in 4:4:4 is.
 //! - **Steps.** The job names what it does ([`Maker::begin`]): fetching the clip, making the file,
 //!   the upload, the link; each step's progress is its own.
 //! - **A clip only in the cloud** is downloaded into the job's folder first when a file is made
@@ -36,10 +39,11 @@ use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
 use bsp_media::Mp4File;
 use bsp_media::codec::av1::Chroma;
-use bsp_model::clip::VideoCodec;
+use bsp_model::clip::{InputOverlay, VideoCodec};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Limit, Picture, RateCap, RateControl, Recode};
 use bsp_model::units::Bitrate;
+use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, picture};
 
 use super::book::Book;
@@ -124,12 +128,12 @@ fn has_browser_chroma(file: &Mp4File) -> bool {
         .is_none_or(|video| matches!(video.config.info().chroma, Chroma::Yuv420 | Chroma::Mono))
 }
 
-/// What the exporter makes for `quality` of the clip of `entry`; `is_converted` for an Original in
-/// 4:4:4 (module doc).
-fn video_ask(quality: Quality, entry: &ClipEntry, is_converted: bool) -> VideoAsk {
+/// What the exporter makes for `quality` of the clip of `entry`; `is_encoded` for an Original whose
+/// picture cannot stay as it is (module doc, 4:4:4 and The input overlay).
+fn video_ask(quality: Quality, entry: &ClipEntry, is_encoded: bool) -> VideoAsk {
     match quality.recode() {
         Some(recode) => ask_of(&recode),
-        None if is_converted => VideoAsk::Preset {
+        None if is_encoded => VideoAsk::Preset {
             codec: VideoCodec::H264,
             limit: Limit::Bitrate(facts_of(entry).bitrate),
             picture: Picture::Source,
@@ -144,8 +148,16 @@ pub(super) struct Ready {
     pub(super) played: Played,
     /// The clip after the job's own upload of it.
     pub(super) entry: ClipEntry,
-    /// Original was encoded again (module doc, 4:4:4).
+    /// Original was encoded again for its chroma (module doc, 4:4:4).
     pub(super) is_converted: bool,
+}
+
+/// What a link is asked to play.
+#[derive(Clone, Copy)]
+pub(super) struct Wanted<'a> {
+    pub(super) quality: Quality,
+    /// The input overlay the clip is shown with.
+    pub(super) overlay: Option<&'a InputOverlay>,
 }
 
 /// The making of one link's file (module doc).
@@ -161,26 +173,28 @@ pub(super) struct Maker<'a> {
 }
 
 impl Maker<'_> {
-    /// Makes and uploads what a link to the clip of `entry` in `quality` needs. The objects it
+    /// Makes and uploads what a link to the clip of `entry` needs to play `wanted`. The objects it
     /// made are in `extras` whatever comes of it, for the caller to give up.
     pub(super) fn make(
         &self,
         entry: &ClipEntry,
-        quality: Quality,
+        wanted: Wanted<'_>,
         extras: &mut Vec<String>,
     ) -> Result<Ready, Kept> {
+        let quality = wanted.quality;
         let work = WorkFolder::make(self.folder)
             .map_err(|error| kept!("make.not_begun", error = error.to_string()))?;
         let file = self.hands.open(entry)?;
         let is_converted = quality == Quality::Original && !has_browser_chroma(&file);
         let is_as_it_lies = is_for_browsers(&file)
             && !is_converted
+            && wanted.overlay.is_none()
             && quality.recode().is_none_or(|recode| is_already(entry, &file, &recode));
         if is_as_it_lies {
             self.as_it_lies(entry, (quality, file), &work, extras)
         } else {
             drop(file);
-            self.a_new_file(entry, (quality, is_converted), &work, extras)
+            self.a_new_file(entry, (wanted, is_converted), &work, extras)
         }
     }
 
@@ -235,7 +249,7 @@ impl Maker<'_> {
     fn a_new_file(
         &self,
         entry: &ClipEntry,
-        (quality, is_converted): (Quality, bool),
+        (Wanted { quality, overlay }, is_converted): (Wanted<'_>, bool),
         work: &WorkFolder,
         extras: &mut Vec<String>,
     ) -> Result<Ready, Kept> {
@@ -248,10 +262,15 @@ impl Maker<'_> {
             let source = work.0.join("clip.mp4");
             self.begin(Doing::Downloading, (1, steps));
             self.hands.download(entry, &source, told.as_ref())?;
+            if overlay.is_some() {
+                fs::copy(input_path(&entry.video_path), input_path(&source))
+                    .map_err(|error| kept!("make.not_begun", error = error.to_string()))?;
+            }
             source
         };
         let made = work.0.join("link.mp4");
-        let video = video_ask(quality, entry, is_converted);
+        let is_encoded = is_converted || overlay.is_some();
+        let video = video_ask(quality, entry, is_encoded);
         let making = if video == VideoAsk::Keep { Doing::Preparing } else { Doing::Encoding };
         self.begin(making, (fetched + 1, steps));
         let job = ExportJob {
@@ -260,7 +279,7 @@ impl Maker<'_> {
             range: None,
             video,
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
-            overlay: None,
+            overlay: overlay.cloned(),
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
         export((self.exporter, self.hands.in_front()), &work.0, &job, hears)
@@ -290,7 +309,7 @@ impl Maker<'_> {
             poster_id: poster,
             preview_count: if preview.is_some() { PREVIEWS } else { 0 },
             preview_id: preview,
-            quality: if is_converted { Plays::Everywhere } else { Plays::of(quality) },
+            quality: if is_encoded { Plays::Everywhere } else { Plays::of(quality) },
             shape,
         };
         Ok(Ready { played, entry: entry.clone(), is_converted })

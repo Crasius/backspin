@@ -93,16 +93,15 @@ pub enum LinkState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     /// Job `job` on `clip` ended: what it did and the toast's sentence, or why it failed.
-    /// `slots` is [`Board::slots_seen`] at that moment.
+    /// `copies` is text it made for the user, which goes on the clipboard; `slots` is
+    /// [`Board::slots_seen`] at that moment.
     Finished {
         job: u64,
         clip: Option<String>,
         result: Result<(Outcome, Option<String>), Kept>,
+        copies: Option<String>,
         slots: u64,
     },
-    /// A finished job made this text for the user: it goes on the clipboard. The job's own
-    /// `Finished` follows.
-    Copies(String),
     /// The add-on changed `clip` on the disk.
     Changed(String),
     /// Open view `open` failed or the add-on ended under it.
@@ -198,13 +197,9 @@ impl Board {
                 }
             }
             FromAddon::Done { job, outcome, sentence, copies } => {
-                // Only a job the app runs reaches the user's clipboard.
-                if self.jobs.iter().any(|running| running.number == job) {
-                    self.notes.extend(copies.map(Note::Copies));
-                }
-                self.finish(job, Ok((outcome, sentence)));
+                self.finish(job, Ok((outcome, sentence)), copies);
             }
-            FromAddon::Failed { job, sentence } => self.finish(job, Err(sentence.into())),
+            FromAddon::Failed { job, sentence } => self.finish(job, Err(sentence.into()), None),
             FromAddon::ViewFailed { open, sentence } => {
                 self.views.retain(|view| *view != open);
                 self.notes.push(Note::ViewFailed { open, sentence: sentence.into() });
@@ -272,14 +267,21 @@ impl Board {
         false
     }
 
-    fn finish(&mut self, job: u64, result: Result<(Outcome, Option<String>), Kept>) {
+    /// Job `job` ended; only one the app runs is noted, so no other text reaches the clipboard.
+    fn finish(
+        &mut self,
+        job: u64,
+        result: Result<(Outcome, Option<String>), Kept>,
+        copies: Option<String>,
+    ) {
         if let Some(at) = self.jobs.iter().position(|running| running.number == job) {
             let ended = self.jobs.swap_remove(at);
             let clip = ended.clip;
             if result.is_err() && ended.action == UPLOAD_NOW {
                 self.queued.retain(|queued| Some(queued) != clip.as_ref());
             }
-            self.notes.push(Note::Finished { job, clip, result, slots: self.slots_seen });
+            let slots = self.slots_seen;
+            self.notes.push(Note::Finished { job, clip, result, copies, slots });
         }
     }
 
@@ -295,7 +297,8 @@ impl Board {
         for job in std::mem::take(&mut self.jobs) {
             let result = Err(sentence.clone());
             let slots = self.slots_seen;
-            self.notes.push(Note::Finished { job: job.number, clip: job.clip, result, slots });
+            let (job, clip) = (job.number, job.clip);
+            self.notes.push(Note::Finished { job, clip, result, copies: None, slots });
         }
         for (_, waiting) in self.opening.drain(..) {
             let _gave_up = waiting.send(Err((sentence.clone(), true)));

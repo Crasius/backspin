@@ -368,6 +368,7 @@
     "no_handle": "the window has no handle",
     "not_dragged": "The file was not dragged: {error}.",
     "copy_link": "Copy link",
+    "open_link": "Open link",
     "no_browser": "The browser did not open: {error}.",
     "copied_text": "Copied to the clipboard.",
     "copied": "File copied",

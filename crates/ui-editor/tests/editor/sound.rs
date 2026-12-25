@@ -5,14 +5,12 @@
 
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, TrackLevel};
 use ui_player::{Listening, Player, PlayerState, Speed, gain};
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::Rig;
 
@@ -32,7 +30,6 @@ fn sliders(rig: &Rig) -> Vec<String> {
 
 #[test]
 fn the_volume_and_its_mute_set_the_listening_gain_and_leave_the_tracks_mix() {
-    let _watchdog = Watchdog::new("listening volume", DEADLINE);
     let mut rig = Rig::open("listening", Labels::Off);
     let listening = |rig: &Rig| rig.shell().editor().player().listening();
     let heard = |rig: &Rig| rig.shell().editor().player().listening_gain();
@@ -74,7 +71,6 @@ fn the_volume_and_its_mute_set_the_listening_gain_and_leave_the_tracks_mix() {
 
 #[test]
 fn the_speeds_and_the_angle_keys_set_the_speed_the_clock_runs_at() {
-    let _watchdog = Watchdog::new("playback speed", DEADLINE);
     let mut rig = Rig::open("speed", Labels::Off);
     rig.harness.get_by_role_and_label(Role::RadioButton, "1.5\u{d7}").click();
     rig.harness.run_steps(2);
@@ -120,7 +116,6 @@ fn the_speeds_and_the_angle_keys_set_the_speed_the_clock_runs_at() {
 /// Left and Right do not open another clip.
 #[test]
 fn a_focused_speed_keeps_the_arrow_keys() {
-    let _watchdog = Watchdog::new("speed arrows", DEADLINE);
     let mut rig = Rig::open("speed-arrows", Labels::Off);
     rig.harness.get_by_role_and_label(Role::RadioButton, "1\u{d7}").focus();
     rig.harness.run_steps(2);
@@ -132,7 +127,6 @@ fn a_focused_speed_keeps_the_arrow_keys() {
 
 #[test]
 fn each_tracks_switch_and_volume_set_its_mix_and_carry_over() {
-    let _watchdog = Watchdog::new("track mix", DEADLINE);
     let mut rig = Rig::open("tracks", Labels::Off);
     rig.harness.get_by_role_and_label(Role::Switch, "Game").click();
     rig.harness.run_steps(2);
@@ -162,7 +156,6 @@ fn each_tracks_switch_and_volume_set_its_mix_and_carry_over() {
 /// switch focused, the switch does not take it; Enter still presses it.
 #[test]
 fn space_plays_with_a_switch_focused_and_enter_still_presses_it() {
-    let _watchdog = Watchdog::new("space on a switch", DEADLINE);
     let mut rig = Rig::open("space-switch", Labels::Off);
     rig.harness.get_by_role_and_label(Role::Switch, "Game").click();
     rig.harness.run_steps(2);

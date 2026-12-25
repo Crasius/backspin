@@ -240,7 +240,9 @@ impl Editor {
         let OpenClip { entry, title, previous, next, place } = clip;
         self.opens += 1;
         if let Some(copy) = copy {
-            self.remote = Some(remote::Remote::start(copy));
+            let ctx = self.env.spawner.ctx();
+            let wake = Arc::new(move || ctx.request_repaint());
+            self.remote = Some(remote::Remote::start(copy, wake));
         } else {
             self.player.open(&entry.video_path);
             jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));

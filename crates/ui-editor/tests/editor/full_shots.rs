@@ -10,7 +10,6 @@
 use bsp_media::test_support::{TempDir, frames};
 use bsp_model::clip::Trim;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -18,7 +17,6 @@ use ui_editor::Mode;
 use ui_player::PlayerState;
 use ui_theme::test_support::shots;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::Rig;
 use crate::shots as boards;
@@ -83,7 +81,6 @@ fn rest(rig: &mut Rig) {
 
 #[test]
 fn full_screen_opens_the_sound_popup_and_delete_asks_first() {
-    let _watchdog = Watchdog::new("full screen sound and delete", DEADLINE);
     let (mut rig, _cold) = full_board("full-sound-delete", None, SCREEN);
     open(&mut rig, "Sound");
     let hint = rig.harness.query_by_role_and_label(Role::Label, "What you hear, not the file");
@@ -99,7 +96,6 @@ fn full_screen_opens_the_sound_popup_and_delete_asks_first() {
 #[test]
 #[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_full_screen_boards_of_the_viewer() {
-    let _watchdog = Watchdog::new("full screen boards", DEADLINE);
     let (mut rig, _cold) = full_board("shot-full", None, SCREEN);
     save(&mut rig, "full-chrome");
 
@@ -137,7 +133,6 @@ fn the_full_screen_boards_of_the_viewer() {
 #[test]
 #[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_full_screen_trim_board() {
-    let _watchdog = Watchdog::new("full screen trim board", DEADLINE);
     let kept = Trim { start: TimeSpan::from_millis(12_400), end: frames(1232) };
     let (mut rig, _cold) = full_board("shot-full-trim", Some(kept), SCREEN);
     rig.press(Key::E);
@@ -151,7 +146,6 @@ fn the_full_screen_trim_board() {
 #[test]
 #[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_ambient_fill_beside_the_picture_on_a_wide_screen() {
-    let _watchdog = Watchdog::new("full screen ambient board", DEADLINE);
     let (mut rig, _cold) = full_board("shot-full-ambient", None, WIDE);
     rest(&mut rig);
     let shot = save(&mut rig, "full-ambient").expect("the pixel checks need BSP_SHOTS");

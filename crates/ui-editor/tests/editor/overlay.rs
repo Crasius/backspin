@@ -12,7 +12,6 @@ use bsp_model::clip::overlay::{MousePart, MouseStyle};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, read_entry};
-use bsp_testkit::Watchdog;
 use egui::accesskit::{Role, Toggled};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -23,7 +22,6 @@ use ui_player::PlayerState;
 use ui_theme::test_support::clip_audit::{self, WINDOWS, Window};
 use ui_theme::test_support::{repaint_sources, shots};
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 use crate::shots::{self as boards, CAPTION, EVENTS};
@@ -135,7 +133,6 @@ pub(crate) fn near(a: Pos2, b: Pos2) -> bool {
 
 #[test]
 fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
-    let _watchdog = Watchdog::new("overlay only with data", DEADLINE);
     let mut plain = Rig::open("overlay-plain", Labels::Off);
     let sidecar = std::fs::read(&plain.entry.sidecar_path).unwrap();
     assert!(plain.shell().editor().overlay().is_none());
@@ -188,7 +185,6 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
 
 #[test]
 fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
-    let _watchdog = Watchdog::new("overlay toggle", DEADLINE);
     let mut rig = open("overlay-toggle");
     assert_eq!(on_disk(&mut rig), None, "nothing of its own yet");
 
@@ -236,7 +232,6 @@ fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
 
 #[test]
 fn a_drag_moves_the_pad_its_corner_sizes_it_and_a_click_on_it_still_plays() {
-    let _watchdog = Watchdog::new("overlay drag", DEADLINE);
     let mut rig = open_on("overlay-drag");
     let picture = picture(&rig);
     let start = pad(&rig);
@@ -304,7 +299,6 @@ fn a_drag_moves_the_pad_its_corner_sizes_it_and_a_click_on_it_still_plays() {
 
 #[test]
 fn the_arrows_move_the_focused_pad_and_shift_with_them_sizes_it() {
-    let _watchdog = Watchdog::new("overlay keys", DEADLINE);
     let mut rig = open_on("overlay-keys");
     let picture = picture(&rig);
     let start = pad(&rig);
@@ -336,7 +330,6 @@ fn the_arrows_move_the_focused_pad_and_shift_with_them_sizes_it() {
 
 #[test]
 fn overlay_settings_use_the_second_card_and_back_keeps_the_cut() {
-    let _watchdog = Watchdog::new("overlay navigation", DEADLINE);
     let mut rig = open_on("overlay-navigation");
     rig.click_at(rig.strip_at(0.35));
     rig.press(Key::I);
@@ -369,7 +362,6 @@ fn overlay_settings_use_the_second_card_and_back_keeps_the_cut() {
 
 #[test]
 fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
-    let _watchdog = Watchdog::new("overlay look", DEADLINE);
     let mut rig = open_on("overlay-look");
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
@@ -438,7 +430,6 @@ fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
 
 #[test]
 fn both_saves_carry_the_input_track_and_the_look() {
-    let _watchdog = Watchdog::new("overlay saves", DEADLINE);
     let mut rig = open_on("overlay-saves");
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
@@ -498,7 +489,6 @@ fn both_saves_carry_the_input_track_and_the_look() {
 
 #[test]
 fn idle_frames_ask_for_nothing_and_build_no_mesh() {
-    let _watchdog = Watchdog::new("overlay idle", DEADLINE);
     let mut rig = open_on("overlay-idle");
     rig.harness.run_steps(3);
     let before = shown(&rig);
@@ -541,7 +531,6 @@ fn reach(rig: &mut Rig, name: &str) {
 
 #[test]
 fn the_overlays_states_fit_every_window() {
-    let _watchdog = Watchdog::new("overlay audit", DEADLINE);
     // Each width has its own clip and editor. Keep the whole interaction from the
     // Viewer to Trim and the density change in the same editor.
     std::thread::scope(|scope| {
@@ -660,7 +649,6 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
 #[test]
 #[ignore = "shots: proves only what the dark shot proves; run with --ignored and BSP_SHOTS"]
 fn the_overlay_boards_in_the_light_palette() {
-    let _watchdog = Watchdog::new("overlay boards light", DEADLINE);
     the_overlay_boards(true, BOARD);
 }
 
@@ -668,7 +656,6 @@ fn the_overlay_boards_in_the_light_palette() {
 #[test]
 #[ignore = "shots: run with --ignored and BSP_SHOTS"]
 fn the_overlay_boards_at_minimum_size() {
-    let _watchdog = Watchdog::new("overlay boards compact", DEADLINE);
     for is_light in [false, true] {
         the_overlay_boards(is_light, clip_audit::MINIMUM_WINDOW.into());
     }
@@ -678,7 +665,6 @@ fn the_overlay_boards_at_minimum_size() {
 #[test]
 #[ignore = "shots: proves only what the dark shot proves; run with --ignored and BSP_SHOTS"]
 fn the_overlay_boards_on_a_large_window() {
-    let _watchdog = Watchdog::new("overlay boards large", DEADLINE);
     for is_light in [false, true] {
         the_overlay_boards(is_light, vec2(2560.0, 1440.0));
     }

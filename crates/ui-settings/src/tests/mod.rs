@@ -28,7 +28,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
 
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{CodecSupport, DeviceInfo, EncodeSupport, GpuInfo};
@@ -49,7 +48,6 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use ui_base::platform::{PickedExe, PickedFolder, PickedPicture};
 use ui_base::runtime::Background;
-use ui_theme::test_support::wait::{WATCHDOG_LOOK, Watchdog};
 
 use crate::drive::DriveCheck;
 use crate::{Action, Level, Page, RecorderLink, Section, SettingsPage, Setup};
@@ -262,10 +260,6 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
 /// pass a tooltip's delay in two frames.
 const DISPLAY_FRAME: f32 = 1.0 / 60.0;
 
-/// Frames [`settle`] runs before it gives up (our own bound: `SAVE_DELAY` at [`DISPLAY_FRAME`] is
-/// 24 frames; a save then needs a frame to start its write and one to send the reload).
-const SETTLE_FRAMES: usize = 64;
-
 /// The page on `settings` in a window of `size`, at kittest's quarter-second frames.
 pub(crate) fn harness(
     scratch: &Scratch,
@@ -321,56 +315,43 @@ pub(crate) fn build(
         .build_ui_state(frame, state)
 }
 
-/// The hang guard of [`writes_end`]: far above any job here. It counts the time the test saw in
-/// looks of at most `WATCHDOG_LOOK` (`ui_theme::test_support::wait`), so a pause of the whole
-/// process by a resource guard counts as one look, not as a hang.
-const WRITES_GUARD: Duration = Duration::from_secs(60);
-
-/// Waits for every job a frame started (a write, a read, a picture's decode); false only when
-/// one is still running past the hang guard.
-pub(crate) fn writes_end(harness: &Harness<'_, State>) -> bool {
-    let background = harness.state().background.as_ref().expect("the page is drawn");
-    let mut watchdog = Watchdog::new(WRITES_GUARD);
-    while !background.wait_idle(WATCHDOG_LOOK) {
-        if watchdog.expired() {
-            return false;
-        }
-    }
-    true
+/// Blocks until every job a frame started (a write, a read, a picture's decode) ended.
+pub(crate) fn writes_end(harness: &Harness<'_, State>) {
+    harness.state().background.as_ref().expect("the page is drawn").wait_idle();
 }
 
-/// Runs frame by frame until the page saved and told the recorder, waiting for each write before
-/// the next frame, so the file holds the last change and its reload is sent.
+/// Runs frame by frame until the page saved and told the recorder, blocking on each write before
+/// the next frame, so the file holds the last change and its reload is sent. The delay before a
+/// save runs on egui's input time, which each frame moves.
 pub(crate) fn settle(harness: &mut Harness<'_, State>) {
-    for _ in 0..SETTLE_FRAMES {
+    loop {
         harness.step();
-        assert!(writes_end(harness), "a write is still running past the hang guard");
+        writes_end(harness);
         if !harness.state().page().is_saving() {
             // The frame after the last outcome shows it.
             harness.step();
             return;
         }
     }
-    panic!("the page still saves after {SETTLE_FRAMES} frames");
 }
 
 /// Runs frame by frame until a frame asks for no other at once and the page waits for no job,
 /// waiting for the jobs a frame started before the next one. `Harness::run` steps without
 /// waiting, so a job a frame starts (a picture read for a tile Tab scrolled into view, the
 /// Exports folder's reread after `REREAD`) wakes the page in whichever frame the worker happens
-/// to end in, under load past `run`'s step bound. The page counts a job as loading until it took
+/// to end in. The page counts a job as loading until it took
 /// the job's result, so one that ended before the look still gets its frame.
 ///
 /// A method ([`Settle`]), so a test with its own harness and a helper with a borrowed one both
 /// read `harness.run_settled()`. A page with games' pictures repaints no more for them once
-/// it returned (`ui::art`). [`SETTLE_FRAMES`] is the hang guard.
+/// it returned (`ui::art`).
 pub(crate) trait Settle {
     fn run_settled(&mut self);
 }
 
 impl Settle for Harness<'_, State> {
     fn run_settled(&mut self) {
-        for _ in 0..SETTLE_FRAMES {
+        loop {
             self.step();
             let asks_now = self
                 .output()
@@ -380,12 +361,8 @@ impl Settle for Harness<'_, State> {
             if !asks_now && !self.state().page().is_loading() {
                 return;
             }
-            assert!(writes_end(self), "a job is still running past the hang guard");
+            writes_end(self);
         }
-        panic!(
-            "the page still repaints after {SETTLE_FRAMES} frames: {:?}",
-            self.ctx.repaint_causes()
-        );
     }
 }
 

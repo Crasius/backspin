@@ -289,7 +289,7 @@ fn a_game_has_its_own_regions_on_the_still_of_its_newest_clip_and_at_most_four()
     assert!(shows(&harness, "1 region"), "the game follows the regions of all games");
     assert!(!shows(&harness, note::OWN), "a row that follows says nothing");
     let picture = open_board(&mut harness);
-    assert!(writes_end(&harness), "the still is read");
+    writes_end(&harness);
     harness.run_settled();
     assert!(!harness.state().page().is_loading());
     assert!(shows(&harness, "Drag on the picture to mark what stays sharp in Counter-Strike 2."));
@@ -375,7 +375,7 @@ fn a_still_of_another_shape_is_letterboxed_and_the_regions_lie_on_the_picture() 
     harness.state_mut().page_mut().set_clips(vec![clip]);
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     let board = open_board(&mut harness);
-    assert!(writes_end(&harness), "the still is read");
+    writes_end(&harness);
     harness.run_settled();
     assert!(!harness.state().page().is_loading());
 

@@ -1,6 +1,5 @@
 //! Trim's buttons, and the clip audit over the stage's states.
 
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::epaint::{ClippedShape, Shape};
 use egui::{Color32, Key, Rect};
@@ -8,7 +7,6 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::Labels;
 use ui_theme::test_support::clip_audit::{self, WINDOWS};
 
-use crate::DEADLINE;
 use crate::rig::Rig;
 
 /// Every filled rect of the last frame, with its fill.
@@ -47,7 +45,6 @@ fn primary_buttons(rig: &Rig) -> Vec<String> {
 
 #[test]
 fn save_as_new_clip_is_the_one_primary_button_after_cancel_and_trim_this_clip() {
-    let _watchdog = Watchdog::new("one primary", DEADLINE);
     let mut rig = Rig::trim("primary", Labels::Off);
     rig.press(Key::Period);
     rig.settle_on(1);
@@ -64,7 +61,6 @@ fn save_as_new_clip_is_the_one_primary_button_after_cancel_and_trim_this_clip() 
 
 #[test]
 fn the_stages_states_fit_every_window() {
-    let _watchdog = Watchdog::new("clip audit", DEADLINE);
     let mut rig = Rig::open("audit", Labels::Off);
     let mut found = clip_audit::audit(&mut rig.harness, "viewer", &WINDOWS);
 

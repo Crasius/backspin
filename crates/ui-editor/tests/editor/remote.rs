@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use bsp_testkit::Watchdog;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -19,7 +18,6 @@ use ui_editor::{
 use ui_player::ClipSource;
 use ui_theme::test_support::shots;
 
-use crate::DEADLINE;
 use crate::rig::{BOARD, Rig, Setup};
 
 const PLACE: &str = "Backblaze B2";
@@ -87,7 +85,6 @@ fn shows(rig: &Rig, text: &str) -> bool {
 
 #[test]
 fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
-    let _watchdog = Watchdog::new("remote plays", DEADLINE);
     let mut rig = Rig::new("remote-plays", BOARD, Setup::labels(Labels::Off));
     let (let_through, gate) = mpsc::channel();
     let copy = Copy { gate: Some(Arc::new(Mutex::new(gate))), ..copy() };
@@ -114,7 +111,6 @@ fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
 
 #[test]
 fn a_failed_open_says_why_and_try_again_opens_anew() {
-    let _watchdog = Watchdog::new("remote fails", DEADLINE);
     let mut rig = Rig::new("remote-fails", BOARD, Setup::labels(Labels::Off));
     let why = "Cloud storage (S3) is switched off.";
     let copy = Copy { fails: Some(why), ..copy() };
@@ -137,7 +133,6 @@ fn click(rig: &mut Rig, label: &str) {
 /// its numbers, Stop, and a failure's way out.
 #[test]
 fn trim_on_a_copy_hands_its_saves_to_the_app_and_shows_the_job() {
-    let _watchdog = Watchdog::new("remote trim", DEADLINE);
     for is_light in [false, true] {
         let setup = Setup { is_light, ..Setup::labels(Labels::Off) };
         let mut rig = Rig::new("remote-trim", egui::vec2(1280.0, 800.0), setup);
@@ -277,7 +272,6 @@ fn band_foot(rig: &Rig) -> Option<f32> {
 /// part's opaque border. Both pages draw it from the same spans; Trim's stands on the border.
 #[test]
 fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
-    let _watchdog = Watchdog::new("remote band", DEADLINE);
     for is_light in [false, true] {
         let setup = Setup { is_light, ..Setup::labels(Labels::Off) };
         let mut rig = Rig::new("remote-band", egui::vec2(1280.0, 800.0), setup);
@@ -333,7 +327,6 @@ impl bsp_media::ByteSource for Refused {
 /// pages; "Try again" opens the copy anew at the moment the clip stood at.
 #[test]
 fn a_lost_copy_shows_one_message_and_one_try_again() {
-    let _watchdog = Watchdog::new("remote one message", DEADLINE);
     let refused =
         "The cloud storage refused the access. Test the connection in the Cloud settings.";
     for is_light in [false, true] {

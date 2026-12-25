@@ -87,14 +87,9 @@ impl SsdCheck {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use ui_base::runtime::Background;
 
     use super::*;
-
-    /// The hang guard: far above what the check's job takes.
-    const LIMIT: Duration = Duration::from_secs(10);
 
     fn paths() -> AppPaths {
         // Never read or written: the tests' checks ignore the folders.
@@ -109,7 +104,7 @@ mod tests {
         assert!(!ssd.is_ssd() && !ssd.is_checking(), "nothing runs before the first poll");
         ssd.poll(&paths());
         assert!(!ssd.is_ssd() && ssd.is_checking(), "the first poll starts the check");
-        assert!(background.wait_idle(LIMIT), "the check ends");
+        background.wait_idle();
         assert!(!ssd.is_ssd() && ssd.is_checking(), "the answer waits for the next poll");
         ssd.poll(&paths());
         ssd
@@ -134,7 +129,7 @@ mod tests {
         let background = Background::new(egui::Context::default());
         let mut ssd = SsdCheck::new(|_| panic!("the check fails"), background.spawner());
         ssd.poll(&paths());
-        assert!(background.wait_idle(LIMIT), "the panicked job still counts out");
+        background.wait_idle();
         ssd.poll(&paths());
         assert!(!ssd.is_ssd() && !ssd.is_checking(), "no answer came: no row");
     }

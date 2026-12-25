@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bsp_media::test_support::TempDir;
-use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp};
+use bsp_model::time::{Clock, ManualClock, Timestamp};
 use bsp_store::library::ClipEntry;
 use egui::{Key, Modifiers, Painter, Rect, UiBuilder, Vec2, pos2};
 use egui_kittest::Harness;
@@ -31,13 +31,14 @@ use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
 use ui_player::{Env, Picture, Player, Sound, Surface};
+use ui_theme::test_support::wait::{WATCHDOG_LOOK, Watchdog};
 use ui_theme::toasts::Toasts;
 
 use crate::fixture;
 
 /// The hang guard of one settle (module doc, Waiting), well inside the watchdog's deadline: a
 /// fixture frame decodes in about a millisecond, the guard may slow the machine down.
-const SETTLE_TIME: TimeSpan = TimeSpan::from_secs(20);
+const SETTLE_TIME: Duration = Duration::from_secs(20);
 /// The harness's step: `egui_kittest`'s default of a quarter second of egui time a frame.
 const STEP: Duration = Duration::from_millis(250);
 /// The shots' window without the caption strip.
@@ -264,7 +265,7 @@ impl Rig {
 
     /// [`Self::settle`] on the harness: what the accessibility tree shows and the shell holds.
     pub fn settle_tree(&mut self, what: &str, done: impl Fn(&Harness<'static, Shell>) -> bool) {
-        let started = QpcClock.now();
+        let mut watchdog = Watchdog::new(SETTLE_TIME);
         loop {
             // The wakes so far are all for the frame drawn next.
             while self.wakes.try_recv().is_ok() {}
@@ -272,11 +273,11 @@ impl Rig {
             if done(&self.harness) {
                 return;
             }
-            let left = SETTLE_TIME - QpcClock.now().since(started);
-            let left = Duration::from_millis(u64::try_from(left.as_millis()).unwrap_or(0));
-            if left.is_zero() || self.wakes.recv_timeout(left).is_err() {
-                let player = self.shell().editor().player().state();
-                panic!("waited {SETTLE_TIME:?} for {what}; player {player:?}");
+            while self.wakes.recv_timeout(WATCHDOG_LOOK).is_err() {
+                if watchdog.expired() {
+                    let player = self.shell().editor().player().state();
+                    panic!("waited {SETTLE_TIME:?} for {what}; player {player:?}");
+                }
             }
         }
     }

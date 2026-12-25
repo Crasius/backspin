@@ -65,10 +65,13 @@ const USER_LABEL: &str = "Backspin";
 const LOCK_NAME: &str = r"Local\Backspin.credentials";
 
 /// A call's turn at the store: the named mutex, held until drop.
+#[must_use = "the turn ends when it is dropped"]
 struct Turn(HANDLE);
 
 /// Waits for the turn at the store, with no time limit: every holder is one call to Windows.
 fn turn() -> io::Result<Turn> {
+    #[cfg(test)]
+    tests::TURNS.set(tests::TURNS.get() + 1);
     turn_within(INFINITE)?.ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
@@ -320,37 +323,31 @@ mod tests {
         assert!(store.load_secret("token").unwrap().is_none(), "removed");
     }
 
-    /// Only the real Windows store reproduces the lost writes. The cost of the next
-    /// call after a write grew with the number of credentials in the store.
-    mod os_bound {
-        use super::*;
+    thread_local! {
+        /// The turns this thread took ([`turn`]).
+        pub(super) static TURNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
 
-        fn lost_entries(thread: u32) -> Vec<String> {
-            let mut lost = Vec::new();
-            for round in 0..16 {
-                let root = format!("BackspinTest/parallel-{}-{thread}-{round}", std::process::id());
-                let store = KeyStore::for_tests(&root);
-                store.store_secret("client", &Secret::new("id\nsecret".to_owned())).unwrap();
-                let read = store.load_secret("client");
-                store.forget_secret("client").unwrap();
-                if read.unwrap().is_none() {
-                    lost.push(root);
-                }
-            }
-            lost
-        }
-
-        /// Regression (module doc, One call at a time): entries written on many threads at once
-        /// are all there right after. Without the lock about one in 200 was lost \[measured\],
-        /// so this run of 256 misses one about three times in four.
-        #[test]
-        fn entries_written_on_many_threads_at_once_are_all_kept() {
-            let threads: Vec<_> =
-                (0..16).map(|thread| std::thread::spawn(move || lost_entries(thread))).collect();
-            let lost: Vec<String> =
-                threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect();
-            assert!(lost.is_empty(), "written and gone: {lost:?}");
-        }
+    /// Regression (module doc, One call at a time): a call beside another one lost entries, so
+    /// every call to the store takes its turn first. That a turn shuts everyone else out is the
+    /// test below.
+    #[test]
+    fn every_call_to_the_store_takes_one_turn() {
+        let store = KeyStore::for_tests(&format!("BackspinTest/turns-{}", std::process::id()));
+        let target = TargetId::new("unit-test-turns").unwrap();
+        let keys = S3Keys::new("TESTKEYID0003".to_owned(), "test-secret".to_owned()).unwrap();
+        let secret = Secret::new("one".to_owned());
+        let turns = |name: &str, call: &dyn Fn()| {
+            let before = TURNS.get();
+            call();
+            assert_eq!(TURNS.get() - before, 1, "{name}");
+        };
+        turns("store", &|| store.store(&target, &keys).unwrap());
+        turns("load", &|| drop(store.load(&target).unwrap()));
+        turns("forget", &|| store.forget(&target).unwrap());
+        turns("store_secret", &|| store.store_secret("token", &secret).unwrap());
+        turns("load_secret", &|| drop(store.load_secret("token").unwrap()));
+        turns("forget_secret", &|| store.forget_secret("token").unwrap());
     }
 
     /// Set in the child of the test below.

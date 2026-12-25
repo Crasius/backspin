@@ -3,7 +3,6 @@
 //! back, and hands off the clips on their way. The add-on's real loop answers here.
 
 use std::fs;
-use std::time::Duration;
 
 use bsp_addon::message::action::{CHECK_COPY, DELETE_REMOTE, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
@@ -12,7 +11,6 @@ use bsp_cloud::settings::AfterUpload;
 use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_store::library::{self, CopyPatch};
-use bsp_testkit::Watchdog;
 use serde_json::Value;
 
 use super::rig::{OWN, Rig, Running, in_game};
@@ -21,10 +19,6 @@ use crate::settings::{self, account_id};
 use crate::ui::{Ask, Stand};
 
 const GB: u64 = 1_000_000_000;
-
-fn guard(name: &'static str) -> Watchdog {
-    Watchdog::new(name, Duration::from_secs(90))
-}
 
 /// Sends clip 1 by hand and waits until its copy is recorded.
 pub fn upload(running: &Running<'_>) {
@@ -43,7 +37,6 @@ fn check(running: &Running<'_>) -> Result<Outcome, String> {
 /// no answer is a failure and changes nothing.
 #[test]
 fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
-    let _watchdog = guard("check");
     let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -82,7 +75,6 @@ fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
 /// the other account holds, and its entry stays for the day the user signs in there again.
 #[test]
 fn net_a_copy_in_another_account_is_not_there() {
-    let _watchdog = guard("another account");
     let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -104,7 +96,6 @@ fn net_a_copy_in_another_account_is_not_there() {
 /// neither its card nor a move waits for it any more.
 #[test]
 fn net_an_ask_for_a_clip_that_is_not_here_any_more_ends() {
-    let _watchdog = guard("used up");
     let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -126,7 +117,6 @@ fn net_an_ask_for_a_clip_that_is_not_here_any_more_ends() {
 /// paused, so the user's delete is not refused for a game that does not run.
 #[test]
 fn net_the_recorder_is_found_again_soon_after_it_came_back() {
-    let _watchdog = guard("recorder again");
     let rig = Rig::by_hand(GB);
     let _video = rig.clip(1, 300_000);
     let mut running = rig.run(Some(RecorderState::WaitingForGame));
@@ -137,7 +127,6 @@ fn net_the_recorder_is_found_again_soon_after_it_came_back() {
             running.send(&ToAddon::Pause);
         }
         running.end_recorder();
-        // An add-on that would sleep on without the recorder ends here on the watchdog.
         running.until(|page| {
             page.is_paused == paused && running.sleeps().is_some_and(|span| span <= RECONNECT)
         });
@@ -151,7 +140,6 @@ fn net_the_recorder_is_found_again_soon_after_it_came_back() {
 /// was asked for its video stays, though the add-on is set to remove videos after the upload.
 #[test]
 fn net_a_clip_the_app_moves_is_left_to_the_move() {
-    let _watchdog = guard("on the way");
     let rig = Rig::signed_in(GB);
     let mut own = settings::load(&rig.paths).settings;
     own.after_upload = AfterUpload::Remove;

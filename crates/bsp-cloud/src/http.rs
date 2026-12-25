@@ -17,7 +17,7 @@
 //! over two minutes, and a paced body waits in its reader, not in a socket. [`PER_IO`] is the
 //! stall guard of a body: a part whose bytes stop moving fails within it, whatever its size,
 //! and a part whose answer never comes fails after [`ANSWER`]. [`Timeouts::PRODUCT`] holds
-//! them; a test dials a loopback responder with shorter ones ([`agent_bounded`]).
+//! them.
 //!
 //! # Hanging up
 //! A [`Line`] is an agent that can be hung up: [`Line::hang_up`] shuts it down, which closes its
@@ -125,6 +125,12 @@ pub struct Line {
 impl Line {
     pub fn new(https_only: bool, timeouts: Timeouts) -> Self {
         Self { agent: Mutex::new(agent_bounded(https_only, timeouts)), https_only, timeouts }
+    }
+
+    /// The line whose first calls go through `agent`, until it is hung up.
+    #[cfg(test)]
+    pub(crate) fn over(agent: Agent) -> Self {
+        Self { agent: Mutex::new(agent), https_only: false, timeouts: Timeouts::PRODUCT }
     }
 
     /// The agent for a call that starts now.

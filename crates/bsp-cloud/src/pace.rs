@@ -216,10 +216,11 @@ impl<'a> Pace<'a> {
             return Ok(want);
         };
         loop {
-            let asked = bucket.lock().map_err(|_| poisoned())?.take(want, self.clock.now());
+            let now = self.clock.now();
+            let asked = bucket.lock().map_err(|_| poisoned())?.take(want, now);
             match asked {
                 Ok(granted) => return Ok(granted),
-                Err(span) if self.wait.wait(span) => return Err(stopped_error()),
+                Err(span) if self.wait.wait(now, span) => return Err(stopped_error()),
                 Err(_) => {}
             }
         }

@@ -139,11 +139,8 @@ fn read_into(
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
 
-    use bsp_model::time::QpcClock;
     use bsp_model::units::{Bitrate, ByteSize};
-    use bsp_testkit::Watchdog;
 
     use super::super::Cache;
     use super::super::test_target::{
@@ -152,7 +149,7 @@ mod tests {
     use super::*;
     use crate::target::Target;
     use crate::target::fake::{FakeTarget, ROOT};
-    use crate::wait::StopSignal;
+    use crate::wait::{StepClock, StopSignal};
 
     const FAST: Bitrate = Bitrate::from_mbps(4000);
 
@@ -176,7 +173,8 @@ mod tests {
         let copy = copy_of(&object, &bytes);
         let slow = Arc::new(Slow::new(fake));
         let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
-        let cache = Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(QpcClock));
+        let cache =
+            Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(StepClock::new()));
         Rig { dir, bytes, copy, slow, target, cache }
     }
 
@@ -184,7 +182,6 @@ mod tests {
     /// the blocks a stream already holds are not fetched again.
     #[test]
     fn a_whole_clip_lands_checked_and_held_blocks_are_not_fetched_again() {
-        let _watchdog = Watchdog::new("fetch-whole", Duration::from_secs(120));
         let rig = rig("fetch-whole");
         let dest = rig.dir.join("clips").join("clip.mp4");
         let mut whole = env_with_lanes(4);
@@ -215,7 +212,6 @@ mod tests {
     /// file in the video's place and no temp file beside it.
     #[test]
     fn a_fetch_that_fails_leaves_nothing_on_this_pc() {
-        let _watchdog = Watchdog::new("fetch-fails", Duration::from_secs(120));
         let rig = rig("fetch-fails");
         let folder = rig.dir.join("clips");
         let dest = folder.join("clip.mp4");
@@ -225,7 +221,7 @@ mod tests {
         let fetch = |copy: &CloudCopy, stop: &StopSignal| {
             caches.set(caches.get() + 1);
             let dir = rig.dir.join(&format!("other-{}", caches.get()));
-            let cache = Cache::open(dir, ByteSize::from_gib(1), Arc::new(QpcClock));
+            let cache = Cache::open(dir, ByteSize::from_gib(1), Arc::new(StepClock::new()));
             let (source, stream) = open(&rig.target, &cache, (2, copy), FAST, env_with_lanes(2));
             fetch_whole((&source, &stream), copy, &dest, stop, &|_, _| {})
         };

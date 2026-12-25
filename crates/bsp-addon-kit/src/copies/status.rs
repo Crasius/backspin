@@ -56,6 +56,11 @@ impl Board {
         }
     }
 
+    /// `client` left the pipe.
+    pub(super) fn gone(&mut self, client: ClientId) {
+        self.watching.remove(&client);
+    }
+
     pub(super) fn owe_slots(&mut self) {
         self.owes_slots = true;
     }
@@ -80,10 +85,6 @@ impl Board {
         }
         self.owes_slots = false;
         self.slots = slots;
-        if let Some(notices) = &self.notices {
-            let connected = notices.clients();
-            self.watching.retain(|client| connected.contains(client));
-        }
         for client in &self.watching {
             self.send(*client, &FromAddon::Slots(self.slots.clone()));
         }

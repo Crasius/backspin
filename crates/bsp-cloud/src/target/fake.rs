@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use bsp_model::units::ByteSize;
 
@@ -63,6 +63,8 @@ struct Upload {
 /// A target in memory (module doc).
 pub struct FakeTarget {
     state: Mutex<State>,
+    /// Notified under the state's lock when a part arrived whole.
+    arrived: Condvar,
     traits: Mutex<TargetTraits>,
 }
 
@@ -83,7 +85,11 @@ impl FakeTarget {
             needs_sign_in: false,
             daily_count: false,
         };
-        Self { state: Mutex::new(State::default()), traits: Mutex::new(traits) }
+        Self {
+            state: Mutex::new(State::default()),
+            arrived: Condvar::new(),
+            traits: Mutex::new(traits),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -143,6 +149,12 @@ impl FakeTarget {
     /// The numbers of the parts that arrived whole, in order, multipart and single alike.
     pub fn sent_parts(&self) -> Vec<u32> {
         self.state().sent_parts.clone()
+    }
+
+    /// Blocks until `count` parts arrived whole.
+    pub fn await_sent_parts(&self, count: usize) {
+        let held = self.arrived.wait_while(self.state(), |state| state.sent_parts.len() < count);
+        drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 
     /// How often [`Target::delete`] and [`Target::hang_up`] were called.
@@ -236,6 +248,7 @@ impl Target for FakeTarget {
             state.objects.insert(session.object.clone(), Stored { bytes, etag });
         }
         state.sent_parts.push(piece.number);
+        self.arrived.notify_all();
         let crc64nvme = piece.crc64nvme;
         Ok(PieceDone { number: piece.number, len: piece.len, md5: piece.md5, etag, crc64nvme })
     }

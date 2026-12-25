@@ -216,7 +216,7 @@ impl StandIn {
         self.now().calls.iter().filter(|call| call.contains(part)).count()
     }
 
-    /// Blocks until `wanted` holds; the test's watchdog is the hang guard.
+    /// Blocks until `wanted` holds.
     pub fn until(&self, what: &str, wanted: impl Fn(&State) -> bool) {
         waits_for(what);
         let held = self.0.1.wait_while(self.now(), |state| !wanted(state));

@@ -364,6 +364,7 @@ mod tests {
     use bsp_cloud::verify::Mismatch;
     use bsp_media::test_support::{TempDir, write_clip};
     use bsp_model::clip::Sidecar;
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
     use super::*;
 
@@ -434,7 +435,8 @@ mod tests {
     #[test]
     fn the_upload_keeps_a_current_picture_beside_the_clip() {
         let (_dir, _paths, entry) = clip_on_disk("s3-picture-kept");
-        let clock = bsp_model::time::QpcClock;
+        let wall = WallTime::from_unix_millis(1);
+        let clock = ManualClock::new(Timestamp::from_hns(1), wall);
         keep_picture(&clock, &entry, "the upload");
         let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
         assert!(stored.is_some(), "made on the GPU's decoder, with the clip's stamp");

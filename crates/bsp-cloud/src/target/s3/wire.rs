@@ -17,7 +17,7 @@ use ureq::http::{HeaderMap, Request};
 use ureq::{Body, SendBody};
 
 use super::answer::{describe, error_in, problem_of};
-use crate::http::{Line, Timeouts, read_into, read_text, retry_after, transport_error};
+use crate::http::{Line, read_into, read_text, retry_after, transport_error};
 use crate::secret::S3Keys;
 use crate::target::{Problem, TargetError};
 
@@ -71,11 +71,8 @@ pub(super) struct Wire {
 }
 
 impl Wire {
-    pub fn new(keys: &S3Keys, https_only: bool, timeouts: Timeouts) -> Self {
-        Self {
-            line: Line::new(https_only, timeouts),
-            credentials: Credentials::new(keys.access_key_id(), keys.secret_key()),
-        }
+    pub fn new(keys: &S3Keys, line: Line) -> Self {
+        Self { line, credentials: Credentials::new(keys.access_key_id(), keys.secret_key()) }
     }
 
     pub fn credentials(&self) -> &Credentials {

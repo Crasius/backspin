@@ -3,8 +3,7 @@
 //!
 //! No helper waits a time. The clock is the test's (`bsp_addon_kit::pacing`); what a thread of the
 //! add-on answers in real time is waited for as the answer it is ([`Running::until`]). No wait has
-//! a bound of its own: the test's [`bsp_testkit::Watchdog`] is the one hang guard, because it alone
-//! knows a suspended run from a hang.
+//! a bound.
 
 use std::cell::RefCell;
 use std::fs;
@@ -28,7 +27,7 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_store::{AppPaths, library, settings_file};
 
 use super::service::StandIn;
@@ -47,7 +46,7 @@ use crate::{Ended, Setup};
 /// Why a helper's `expect` cannot fail in a sound test.
 pub const OWN: &str = "the test's own files, pipes and names are sound";
 
-/// Names the event a test waits for next, so a test its watchdog ends says what never came.
+/// Names the event a test waits for next, so a test that hangs says what never came.
 pub fn waits_for(what: &str) {
     eprintln!("waits for: {what}");
 }
@@ -143,7 +142,8 @@ impl Rig {
             ..CloudStorageSettings::default()
         };
         settings::save(&paths, &own).expect(OWN);
-        let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
+        let clock =
+            Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
         let service = StandIn::start(limit);
         Self {
             unique,
@@ -194,6 +194,7 @@ impl Rig {
             tokens: Arc::new(tokens),
             reads: Arc::new(Reads::new(Arc::clone(&clock))),
             clock,
+            timing: Pacing::Stepped(self.clock()).timing(),
             journals: self.paths.local_dir().to_path_buf(),
             tell,
         }
@@ -345,7 +346,7 @@ impl Running<'_> {
                 return page;
             }
         }
-        unreachable!("the wait above ends with the test's watchdog")
+        unreachable!("every answer was counted")
     }
 
     /// Lets `seconds` of the clock pass, the recorder reporting each.

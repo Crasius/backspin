@@ -165,6 +165,7 @@ pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
     let (facts, gamer) = (Arc::clone(&site.facts), Arc::clone(&site.facts));
     StreamEnv {
         clock: Arc::clone(&site.clock),
+        timing: site.timing.clone(),
         placement: Arc::new(move || facts.threads.place_current()),
         // Unknown counts as a game: the recorder is not there to say (`Facts::no_game`).
         game: Arc::new(move || !gamer.no_game()),
@@ -198,9 +199,10 @@ mod tests {
         use bsp_cloud::source::{Cache, StreamEnv};
         use bsp_cloud::target::fake::{Call, FakeTarget};
         use bsp_cloud::target::{Problem, Target, TargetError};
+        use bsp_cloud::wait::Timing;
         use bsp_cloud::{CloudCopy, TargetId};
         use bsp_model::ids::ClipId;
-        use bsp_model::time::{QpcClock, WallTime};
+        use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
         let dir = std::env::temp_dir().join(format!("bsp-s3-refused-{}", std::process::id()));
         let _absent = std::fs::remove_dir_all(&dir);
@@ -220,10 +222,13 @@ mod tests {
             uploaded: WallTime::from_unix_millis(1),
             verified: true,
         };
-        let clock: Arc<dyn bsp_model::time::Clock> = Arc::new(QpcClock);
+        let wall = WallTime::from_unix_millis(1);
+        let clock: Arc<dyn bsp_model::time::Clock> =
+            Arc::new(ManualClock::new(Timestamp::from_hns(1), wall));
         let cache = Cache::open(dir.join("cache"), ByteSize::from_mib(8), Arc::clone(&clock));
         let env = StreamEnv {
             clock,
+            timing: Timing::real(),
             placement: Arc::new(|| {}),
             game: Arc::new(|| false),
             setup: StreamSetup { block: 1024, lanes: 2, ..StreamSetup::default() },

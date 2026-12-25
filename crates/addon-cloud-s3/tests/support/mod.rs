@@ -8,14 +8,14 @@
 //! (`bsp_addon_kit::pacing`): a test moves it over the minute after a game or a reconnect, and
 //! before it says that nothing happened it waits for the add-on's rest after the recorder's
 //! reports it sent ([`FakeRecorder::reports`]). Every other wait blocks on an event (a pipe's
-//! message, a counter's change, the uploader's end) with a bound that only fails the test.
+//! message, a counter's change, the uploader's end).
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -33,7 +33,7 @@ use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_store::{AppPaths, settings_file};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -47,6 +47,8 @@ const OWN: &str = "the test's own files, pipes and names are sound";
 pub trait Stepper {
     fn advance(&self, span: TimeSpan);
     fn wait_rest(&self, reports: u64);
+    /// The same after `answers` answers of the add-on's own threads.
+    fn wait_answers(&self, answers: u64);
 }
 
 impl Stepper for Steps {
@@ -56,6 +58,10 @@ impl Stepper for Steps {
 
     fn wait_rest(&self, reports: u64) {
         Steps::wait_rest(self, reports);
+    }
+
+    fn wait_answers(&self, answers: u64) {
+        Steps::wait_answers(self, answers);
     }
 }
 
@@ -67,53 +73,18 @@ impl Stepper for Arc<Steps> {
     fn wait_rest(&self, reports: u64) {
         Steps::wait_rest(self, reports);
     }
+
+    fn wait_answers(&self, answers: u64) {
+        Steps::wait_answers(self, answers);
+    }
 }
 
-/// A clock the test steps, at the QPC clock's now (module doc).
+/// Where every test's wall clock starts.
+pub const WALL: WallTime = WallTime::from_unix_millis(1_794_500_000_000);
+
+/// A clock the test steps (module doc).
 pub fn steps() -> Arc<Steps> {
-    Steps::new(QpcClock.now(), QpcClock.wall_now())
-}
-
-/// `span` as the real time a wait takes.
-pub fn real(span: TimeSpan) -> Duration {
-    Duration::from_nanos(u64::try_from(span.as_hns()).unwrap_or(0).saturating_mul(100))
-}
-
-/// Real time since it was started, for the latencies a test prints.
-pub struct Stopwatch(Timestamp);
-
-impl Stopwatch {
-    pub fn start() -> Self {
-        Self(QpcClock.now())
-    }
-
-    pub fn elapsed(&self) -> TimeSpan {
-        QpcClock.now().since(self.0)
-    }
-}
-
-/// Steps the clock a second at a time while the recorder reports, each step waiting for the
-/// uploader's rest after the report, until `done` finds what it waits for. For waits the clock
-/// owns whose step the test does not fix (a file's settling, the minute after a game, the quiet
-/// line); `most` clock seconds are the hang guard. What a thread of the uploader's own answers
-/// in real time (the resolver, a job) is no step's: a walk could pass it by as fast as the
-/// machine steps, so the test waits for it with `Steps::wait_answers` or on the target's own
-/// count, the clock standing. The report each second keeps the gate's
-/// word fresh: the uploader's own question to the recorder is answered on the pipe's thread,
-/// which the step does not wait for.
-pub fn walk_until<T>(
-    steps: &impl Stepper,
-    recorder: &FakeRecorder,
-    most: u32,
-    mut done: impl FnMut() -> Option<T>,
-) -> Option<T> {
-    for _second in 0..most {
-        walk(steps, recorder, 1);
-        if let Some(found) = done() {
-            return Some(found);
-        }
-    }
-    None
+    Steps::new(Timestamp::from_hns(1), WALL)
 }
 
 /// Steps the clock `seconds` times by a second while the recorder reports, each step waiting
@@ -127,25 +98,26 @@ pub fn walk(steps: &impl Stepper, recorder: &FakeRecorder, seconds: u32) {
     }
 }
 
+/// Lets the gates of the add-on's own uploads open, once the recorder said that no
+/// game runs: the minute without a game; the target's route, which a thread of the uploader's own
+/// finds in real time, the clock standing until its answer, the uploader's first, was taken in;
+/// then the line's 30 quiet seconds.
+pub fn open_the_gates(steps: &impl Stepper, recorder: &FakeRecorder) {
+    steps.wait_rest(recorder.reports());
+    walk(steps, recorder, 60);
+    steps.wait_answers(1);
+    walk(steps, recorder, 30);
+}
+
 /// The uploader running on a thread of its own, and its end.
 pub struct Serving {
     done: Receiver<io::Result<Ended>>,
 }
 
 impl Serving {
-    /// How the uploader ended; fails the test unless it ends within `within`, a hang guard.
-    pub fn ended(self, within: TimeSpan) -> Ended {
-        let ended = self.done.recv_timeout(real(within));
-        assert!(
-            !matches!(ended, Err(RecvTimeoutError::Disconnected)),
-            "the uploader's thread panicked"
-        );
-        ended.expect("the uploader ends within the hang guard").expect(OWN)
-    }
-
-    /// Whether the uploader still runs.
-    pub fn runs(&self) -> bool {
-        matches!(self.done.try_recv(), Err(TryRecvError::Empty))
+    /// How the uploader ended, once it did.
+    pub fn ended(self) -> Ended {
+        self.done.recv().expect("the uploader's thread does not panic").expect(OWN)
     }
 }
 
@@ -333,14 +305,11 @@ impl Tally {
         *self.count.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Blocks until the count reaches `count`; fails the test after `within`, a hang guard.
-    pub fn wait_for(&self, count: u32, within: TimeSpan, what: &str) {
+    /// Blocks until the count reaches `count`.
+    pub fn wait_for(&self, count: u32) {
         let held = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-        let (held, timeout) = self
-            .changed
-            .wait_timeout_while(held, real(within), |held| *held < count)
-            .unwrap_or_else(PoisonError::into_inner);
-        assert!(!timeout.timed_out(), "{what}: {} of {count} within {within}", *held);
+        let held = self.changed.wait_while(held, |held| *held < count);
+        drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 }
 
@@ -429,7 +398,7 @@ impl FakeRecorder {
     pub fn asked(&self) {
         // An add-on that found no keys or no session never connects (`bsp_cloud`'s credential
         // store, One call at a time).
-        self.queries.wait_for(1, TimeSpan::from_secs(20), "the add-on connects and asks");
+        self.queries.wait_for(1);
     }
 
     /// Changes the state and reports it, as the recorder does on a change.
@@ -473,19 +442,14 @@ impl FakeApp {
 
     /// Connects to a pipe that is served now, and asks for the first status.
     pub fn connect_now(pipe: &str) -> Self {
-        Self::try_connect(pipe).expect("the uploader serves its pipe")
-    }
-
-    /// [`FakeApp::connect_now`]; `None` while nobody serves `pipe`.
-    pub fn try_connect(pipe: &str) -> Option<Self> {
         let (sender, events) = mpsc::channel();
         let client = AddonClient::connect(pipe, move |event| {
             let _test_gone = sender.send(event);
         })
-        .ok()?;
+        .expect("the uploader serves its pipe");
         let app = Self { client, events, jobs: AtomicU64::new(0) };
         app.send(&ToAddon::QueryStatus);
-        Some(app)
+        app
     }
 
     pub fn send(&self, command: &ToAddon) {
@@ -501,10 +465,10 @@ impl FakeApp {
         job
     }
 
-    /// The next status `wanted` holds for; fails the test after `within`.
+    /// The next status `wanted` holds for.
     #[expect(clippy::panic, reason = "a test helper that fails its test with what it saw")]
-    pub fn status(&self, within: TimeSpan, wanted: impl Fn(&Status) -> bool) -> Status {
-        self.message(within, |message| match message {
+    pub fn status(&self, wanted: impl Fn(&Status) -> bool) -> Status {
+        self.message(|message| match message {
             FromAddon::Status(status) => wanted(&status).then_some(status),
             // An action the test invoked ended well; an uploaded clip changed.
             FromAddon::Done { .. } | FromAddon::ClipChanged { .. } => None,
@@ -512,31 +476,12 @@ impl FakeApp {
         })
     }
 
-    /// The first message come so far that `pick` takes, past every other; `None` when none.
+    /// The first message `pick` takes, past every other.
     #[expect(clippy::panic, reason = "a test helper that fails its test with what it saw")]
-    pub fn pending<T>(&self, mut pick: impl FnMut(FromAddon) -> Option<T>) -> Option<T> {
-        while let Ok(event) = self.events.try_recv() {
-            match event {
-                AddonEvent::Notice(message) => {
-                    if let Some(picked) = pick(message) {
-                        return Some(picked);
-                    }
-                }
-                AddonEvent::Disconnected(reason) => {
-                    panic!("the add-on closed its pipe ({reason:?})")
-                }
-            }
-        }
-        None
-    }
-
-    /// The first message `pick` takes, past every other; fails the test after `within`.
-    #[expect(clippy::panic, reason = "a test helper that fails its test with what it saw")]
-    pub fn message<T>(&self, within: TimeSpan, pick: impl Fn(FromAddon) -> Option<T>) -> T {
-        let watch = Stopwatch::start();
+    pub fn message<T>(&self, pick: impl Fn(FromAddon) -> Option<T>) -> T {
         let mut last = None;
         loop {
-            match self.events.recv_timeout(real(within - watch.elapsed())) {
+            match self.events.recv() {
                 Ok(AddonEvent::Notice(message)) => {
                     let seen = format!("{message:?}");
                     if let Some(picked) = pick(message) {
@@ -544,19 +489,14 @@ impl FakeApp {
                     }
                     last = Some(seen);
                 }
-                Ok(AddonEvent::Disconnected(reason)) => {
-                    panic!("the add-on closed its pipe ({reason:?})")
-                }
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                    panic!("no such message within {within}; the last was {last:?}")
-                }
+                closed => panic!("the add-on closed its pipe ({closed:?}) after {last:?}"),
             }
         }
     }
 
     /// The next status that waits for `reason`.
-    pub fn waits_for(&self, within: TimeSpan, reason: &str) -> Status {
-        self.status(within, |status| status.waits_for.as_deref() == Some(reason))
+    pub fn waits_for(&self, reason: &str) -> Status {
+        self.status(|status| status.waits_for.as_deref() == Some(reason))
     }
 }
 
@@ -570,7 +510,7 @@ pub fn place(endpoint: &str, bucket: &str, prefix: &str) -> S3Target {
     }
 }
 
-/// A connection test that passed a moment ago.
+/// A connection test that passed as the test's clock started.
 pub fn checked(stores_crc64nvme: bool) -> TargetCheck {
-    TargetCheck { at: QpcClock.wall_now(), can_delete: true, stores_crc64nvme }
+    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme }
 }

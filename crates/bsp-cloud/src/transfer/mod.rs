@@ -184,7 +184,7 @@ impl<'a> Transfer<'a> {
             };
             tracing::warn!("{what} failed, trying again in {wait}: {error}");
             self.progress.set_problem(Some(error.what));
-            if self.pace.wait.wait(wait) {
+            if self.pace.wait.wait(self.pace.clock.now(), wait) {
                 return Err(TransferError::Stopped);
             }
         }
@@ -230,6 +230,6 @@ mod download_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
-mod throughput_tests;
+mod throughput_measure;
 #[cfg(test)]
 mod upload_tests;

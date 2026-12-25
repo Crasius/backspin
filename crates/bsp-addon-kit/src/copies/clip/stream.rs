@@ -164,6 +164,7 @@ pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
     let (facts, gamer) = (Arc::clone(&site.facts), Arc::clone(&site.facts));
     StreamEnv {
         clock: Arc::clone(&site.clock),
+        timing: site.timing.clone(),
         placement: Arc::new(move || facts.threads.place_current()),
         // Unknown counts as a game: the recorder is not there to say (`Facts::no_game`).
         game: Arc::new(move || !gamer.no_game()),

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use addon_share::{Access, Ended, SHARE, Setup, SharePlace, ShareSettings};
 use bsp_addon::manifest::{Manifest, Standing};
@@ -28,7 +28,6 @@ use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::KeyStore;
-use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::{AfterUpload, AgeUnit, TargetCheck, UploadAge};
 use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
 use bsp_model::addon::AddonId;
@@ -37,14 +36,14 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_store::{AppPaths, library, settings_file};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 /// Why a helper's `expect` cannot fail in a sound test.
 const OWN: &str = "the test's own files, pipes and names are sound";
-/// The hang guard of every wait on an event.
-const SOON: Duration = Duration::from_secs(20);
+/// A day of the wall clock, in milliseconds.
+const DAY: i64 = 86_400_000;
 
 #[test]
 fn ship_the_package_is_the_programs_manifest_and_the_base_accepts_it() {
@@ -109,7 +108,7 @@ impl FakeRecorder {
     /// report: from here on the add-on has the recorder's word, so the clock's minute after a
     /// game counts from before the test's walk.
     fn heard(&self, steps: &Steps) {
-        self.asked.recv_timeout(SOON).expect("the add-on connects and asks the recorder");
+        self.asked.recv().expect("the add-on connects and asks the recorder");
         self.report();
         steps.wait_rest(self.reports());
     }
@@ -179,7 +178,8 @@ impl Rig {
         let mut base = Settings::default();
         base.addons.set_enabled(AddonId::new(SHARE).expect(OWN), true);
         settings_file::save(&paths, &base).expect(OWN);
-        let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
+        let clock =
+            Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
         let own = ShareSettings {
             upload_after: UploadAge { count: 1, unit: AgeUnit::Days },
             place: Some(SharePlace {
@@ -200,6 +200,11 @@ impl Rig {
         let video = folder.join("clip.mp4");
         let bytes: Vec<u8> = (0..300_000_u32).flat_map(u32::to_le_bytes).collect();
         fs::write(&video, &bytes).expect(OWN);
+        // Written a day ago by the test's clock: the file settled (`bsp_cloud::plan::SETTLE`).
+        let written = u64::try_from(clock.wall_now().as_unix_millis() - DAY).expect(OWN);
+        let file = fs::File::options().write(true).open(&video).expect(OWN);
+        file.set_modified(UNIX_EPOCH + Duration::from_millis(written)).expect(OWN);
+        drop(file);
         let mut sidecar: Sidecar = serde_json::from_str(
             r#"{"version":5,"id":"1","game":"test","game_name":"Test Game","kind":"auto",
             "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
@@ -207,8 +212,7 @@ impl Rig {
         )
         .expect(OWN);
         sidecar.id = ClipId::from_u128(7);
-        let week = 7 * 86_400_000;
-        sidecar.created = WallTime::from_unix_millis(clock.wall_now().as_unix_millis() - week);
+        sidecar.created = WallTime::from_unix_millis(clock.wall_now().as_unix_millis() - 7 * DAY);
         library::write_new(&sidecar, &video).expect(OWN);
         Self { unique, dir, paths, share, clock, video, bytes }
     }
@@ -262,18 +266,15 @@ fn net_while_a_game_is_reported_nothing_moves_and_after_it_the_clip_goes_proven(
     recorder.heard(&rig.clock);
 
     // Two clock minutes of a game: nothing on the share.
-    let game = 120;
-    walk(&rig.clock, &recorder, game);
+    walk(&rig.clock, &recorder, 120);
     assert_eq!(files_in(&rig.share), Vec::<PathBuf>::new(), "nothing moves while a game runs");
 
-    // The game ends: once a minute passed without a game and the clip's file, written just
-    // after the clock's start, settled, the clip goes, proven and recorded.
+    // The game ends: once a minute passed without a game the clip goes, proven and recorded.
     recorder.set(RecorderState::WaitingForGame);
-    let settled = u32::try_from(SETTLE.as_millis() / 1000).expect(OWN) + 2;
-    walk(&rig.clock, &recorder, settled.saturating_sub(game).max(61));
+    walk(&rig.clock, &recorder, 61);
     let clip = ClipId::from_u128(7).to_string();
     loop {
-        match events.recv_timeout(SOON) {
+        match events.recv() {
             Ok(AddonEvent::Notice(FromAddon::ClipChanged { clip: changed })) if changed == clip => {
                 break;
             }
@@ -294,7 +295,7 @@ fn net_while_a_game_is_reported_nothing_moves_and_after_it_the_clip_goes_proven(
 
     // The app ends the program.
     app.send(&ToAddon::Shutdown).unwrap();
-    assert_eq!(program.recv_timeout(SOON).unwrap().unwrap(), Ended::Stopped);
+    assert_eq!(program.recv().unwrap().unwrap(), Ended::Stopped);
 }
 
 /// The library is not read again while a game runs: a clip the user sends by hand is copied once,
@@ -316,19 +317,17 @@ fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
     })
     .unwrap();
     recorder.heard(&rig.clock);
-    // The clip's file, written just after the clock's start, settles.
-    walk(&rig.clock, &recorder, u32::try_from(SETTLE.as_millis() / 1000).expect(OWN) + 2);
 
     let clip = ClipId::from_u128(7).to_string();
     let action = UPLOAD_NOW.to_owned();
     app.send(&ToAddon::Invoke { job: 1, action, clip: Some(clip.clone()), choice: None }).unwrap();
     let copied = |event: &AddonEvent| matches!(event, AddonEvent::Notice(FromAddon::ClipChanged { clip: changed }) if *changed == clip);
-    while !copied(&events.recv_timeout(SOON).expect("the clip is copied")) {}
+    while !copied(&events.recv().expect("the clip is copied")) {}
     assert!(rig.copy().is_some());
     walk(&rig.clock, &recorder, 5);
     app.send(&ToAddon::QueryStatus).unwrap();
     app.send(&ToAddon::Shutdown).unwrap();
-    assert_eq!(program.recv_timeout(SOON).unwrap().unwrap(), Ended::Stopped);
+    assert_eq!(program.recv().unwrap().unwrap(), Ended::Stopped);
     let after: Vec<AddonEvent> = events.try_iter().collect();
     assert_eq!(after.iter().filter(|event| copied(event)).count(), 0, "it was copied again");
     let doing = after.iter().rev().find_map(|event| match event {

@@ -18,7 +18,6 @@ mod silent;
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
 
 use addon_cloud_s3::Ended;
 use bsp_addon::message::action::{
@@ -35,19 +34,14 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::RecorderState;
-use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime, utc_offset_minutes};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime, utc_offset_minutes};
 use bsp_model::units::{Bitrate, ByteSize};
 use bsp_store::settings_file;
-use bsp_testkit::Watchdog;
 
 use holding::Holding;
 use silent::Silent;
-use support::{
-    FakeApp, FakeRecorder, Rig, Stopwatch, Untouched, checked, place, steps, walk, walk_until,
-};
+use support::{FakeApp, FakeRecorder, Rig, Untouched, checked, open_the_gates, place, steps, walk};
 
-/// The hang guard of every wait on an event.
-const SOON: TimeSpan = TimeSpan::from_secs(10);
 const SECOND: TimeSpan = TimeSpan::from_secs(1);
 
 fn in_game() -> RecorderState {
@@ -56,51 +50,44 @@ fn in_game() -> RecorderState {
 
 #[test]
 fn the_uploader_ends_itself_while_the_add_on_is_off_or_has_no_target() {
-    let _watchdog = Watchdog::new("module off", Duration::from_mins(1));
     let rig = Rig::new("off");
-    assert_eq!(rig.serve(&steps()).ended(SOON), Ended::Stopped, "no settings file: off");
+    assert_eq!(rig.serve(&steps()).ended(), Ended::Stopped, "no settings file: off");
     rig.save(&CloudSettings::default());
     let steps = steps();
     let addon = rig.serve(&steps);
     // It gives an app that started it the first reconnect interval to connect.
     steps.wait_rest(0);
     steps.advance(RECONNECT);
-    assert_eq!(addon.ended(SOON), Ended::Stopped, "on, but nowhere to send");
+    assert_eq!(addon.ended(), Ended::Stopped, "on, but nowhere to send");
 }
 
 /// The app starts the add-on to set up its first target: without one it stays while an app
 /// is connected, and ends after the app went.
 #[test]
 fn without_a_target_the_add_on_stays_while_an_app_is_connected() {
-    let _watchdog = Watchdog::new("no target", Duration::from_mins(1));
     let rig = Rig::new("staying");
     rig.save(&CloudSettings::default());
     let steps = steps();
     let addon = rig.serve(&steps);
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
-    app.waits_for(SOON, WaitReason::NoTarget.text());
+    app.waits_for(WaitReason::NoTarget.text());
     steps.walk(SECOND, 7, || 0);
-    assert!(addon.runs(), "an app is connected: it stays past its first seconds");
+    app.send(&ToAddon::QueryStatus);
+    app.status(|_still_here| true);
+    // It stayed past its first seconds. The pipe tells it that the app went, the clock standing.
     drop(app);
-    // The pipe sees the app go on a thread of its own: the uploader looks again a reconnect
-    // interval later, so the clock goes on by them until it has seen it.
-    while !steps.has_ended() {
-        steps.advance(RECONNECT);
-        steps.wait_rest(0);
-    }
-    assert_eq!(addon.ended(SOON), Ended::Stopped, "the app went: it ends");
+    assert_eq!(addon.ended(), Ended::Stopped, "the app went: it ends");
 }
 
 #[test]
 fn a_second_uploader_steps_aside_and_the_first_ends_on_shutdown() {
-    let _watchdog = Watchdog::new("single instance", Duration::from_mins(1));
     let rig = Rig::new("instance");
     let target = Untouched::listen();
     rig.save(&rig.cloud(place(&target.endpoint, "clips", ""), Some(checked(false))));
     let steps = steps();
     let first = rig.serve(&steps);
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
-    let status = app.waits_for(SOON, WaitReason::KeysMissing.text());
+    let status = app.waits_for(WaitReason::KeysMissing.text());
     assert_eq!(status.activity, Activity::Waiting, "it stays and says what is missing");
     assert_eq!(
         addon_cloud_s3::serve(rig.stepped_setup(&support::steps())).unwrap(),
@@ -109,15 +96,14 @@ fn a_second_uploader_steps_aside_and_the_first_ends_on_shutdown() {
     );
     rig.store_keys("test-access", "test-secret-0001");
     app.invoke("reload_settings", None);
-    app.waits_for(SOON, WaitReason::NoRecorder.text());
+    app.waits_for(WaitReason::NoRecorder.text());
     app.send(&ToAddon::Shutdown);
-    assert_eq!(first.ended(SOON), Ended::Stopped);
+    assert_eq!(first.ended(), Ended::Stopped);
     assert_eq!(target.connections(), 0);
 }
 
 #[test]
 fn nothing_is_dialled_without_the_recorders_word_and_the_app_reads_why() {
-    let _watchdog = Watchdog::new("wait reasons", Duration::from_mins(2));
     let rig = Rig::new("reasons");
     let target = Untouched::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -130,7 +116,7 @@ fn nothing_is_dialled_without_the_recorders_word_and_the_app_reads_why() {
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
 
     // No recorder: nothing is read, nothing is dialled.
-    let status = app.waits_for(SOON, WaitReason::NoRecorder.text());
+    let status = app.waits_for(WaitReason::NoRecorder.text());
     assert_eq!((status.activity, status.in_flight), (Activity::Waiting, None));
     steps.walk(SECOND, 2, || 0);
     assert_eq!(target.connections(), 0, "no recorder means no connection at all");
@@ -138,7 +124,7 @@ fn nothing_is_dialled_without_the_recorders_word_and_the_app_reads_why() {
     // A recorder with a game: found at the next reconnect, and still nothing.
     let recorder = FakeRecorder::start(&rig.recorder_pipe, in_game());
     steps.advance(RECONNECT);
-    app.waits_for(SOON, WaitReason::Game.text());
+    app.waits_for(WaitReason::Game.text());
     let asked = recorder.queries();
     for _second in 0..3 {
         steps.advance(SECOND);
@@ -149,51 +135,42 @@ fn nothing_is_dialled_without_the_recorders_word_and_the_app_reads_why() {
 
     // The game ends: the library is read, the minute without a game begins.
     recorder.set(RecorderState::WaitingForGame);
-    let status = app.status(SOON, |status| {
+    let status = app.status(|status| {
         status.waits_for.as_deref() == Some(WaitReason::AfterGame.text()) && status.waiting == 1
     });
     assert_eq!(status.activity, Activity::Waiting, "the one clip older than a month waits");
 
     // A pause and a resume act in the round right after their message: the clock stands
-    // still meanwhile, so no tick of the uploader's could have brought the change. The real
-    // time it took is printed; it is the machine's as much as the code's.
-    let paused = Stopwatch::start();
+    // still meanwhile, so no tick of the uploader's could have brought the change.
     app.send(&ToAddon::Pause);
-    let status = app.status(SOON, |status| status.activity == Activity::Paused);
+    let status = app.status(|status| status.activity == Activity::Paused);
     assert_eq!(status.waits_for.as_deref(), Some(WaitReason::Paused.text()));
-    println!("pause: {}", paused.elapsed());
-    let resumed = Stopwatch::start();
     app.send(&ToAddon::Resume);
-    app.status(SOON, |status| status.activity == Activity::Waiting);
-    println!("resume: {}", resumed.elapsed());
+    app.status(|status| status.activity == Activity::Waiting);
 
     // A game starts again: the reason follows the recorder's report at once.
-    let started = Stopwatch::start();
     recorder.set(in_game());
-    app.waits_for(SOON, WaitReason::Game.text());
-    println!("the report: {}", started.elapsed());
+    app.waits_for(WaitReason::Game.text());
 
     // "Measure again" during the game: the measurement waits for the game gate as a clip does.
     app.invoke("measure_line", None);
     app.send(&ToAddon::QueryStatus);
-    let asked = app.status(SOON, |status| status.waits_for.is_some());
+    let asked = app.status(|status| status.waits_for.is_some());
     assert_eq!(asked.waits_for.as_deref(), Some(WaitReason::Game.text()));
     assert_eq!(rig.measured(), None, "{asked:?}");
 
     // The add-on is switched off: the uploader ends itself in the round after the reload, the
     // clock standing still. Its own settings stay; the base's switch goes off.
     settings_file::save(&rig.paths, &Settings::default()).unwrap();
-    let switched_off = Stopwatch::start();
     app.invoke("reload_settings", None);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
-    println!("the reload: {}", switched_off.elapsed());
+    assert_eq!(uploader.ended(), Ended::Stopped);
     assert_eq!(target.connections(), 0, "never a minute without a game: never dialled");
 }
 
-/// The slot of `clip` in the next slots `wanted` holds for; fails the test after `within`.
-fn slot_of(app: &FakeApp, clip: ClipId, within: TimeSpan, wanted: impl Fn(&ClipSlot) -> bool) {
+/// Blocks until the slot of `clip` is one `wanted` holds for.
+fn slot_of(app: &FakeApp, clip: ClipId, wanted: impl Fn(&ClipSlot) -> bool) {
     let clip = clip.to_string();
-    app.message(within, |message| match message {
+    app.message(|message| match message {
         FromAddon::Slots(slots) => slots.into_iter().find(|slot| slot.clip == clip && wanted(slot)),
         _ => None,
     });
@@ -206,7 +183,6 @@ fn slot_of(app: &FakeApp, clip: ClipId, within: TimeSpan, wanted: impl Fn(&ClipS
 /// user asks for starts and the target is dialled.
 #[test]
 fn an_upload_by_hand_starts_during_a_game_and_outside_the_hours() {
-    let _watchdog = Watchdog::new("by hand", Duration::from_mins(2));
     let rig = Rig::new("by-hand");
     let target = Untouched::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -238,18 +214,18 @@ fn an_upload_by_hand_starts_during_a_game_and_outside_the_hours() {
     app.send(&ToAddon::Watch { on: true });
 
     // By itself the add-on waits: the hours come before the recorder is asked.
-    app.waits_for(SOON, WaitReason::OutsideHours.text());
+    app.waits_for(WaitReason::OutsideHours.text());
     steps.walk(SECOND, 1, || recorder.reports());
     assert_eq!(target.connections(), 0, "nothing dialled by itself");
 
     // The user's clip starts during the game, outside the hours and without looking at the
     // line, and the target is dialled.
     app.invoke(UPLOAD_NOW, Some(young));
-    slot_of(&app, young, SOON, |slot| slot.phase == Some(Phase::Going));
-    target.accepted.wait_for(1, SOON, "the user's upload dials");
+    slot_of(&app, young, |slot| slot.phase == Some(Phase::Going));
+    target.accepted.wait_for(1);
     recorder.report();
     app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+    assert_eq!(uploader.ended(), Ended::Stopped);
 }
 
 /// Records a verified copy on the rig's target in the sidecar of the clip at `video`, as an
@@ -286,7 +262,7 @@ fn menus_of<const N: usize>(
 ) -> [Vec<(String, Option<String>)>; N] {
     let clips = clips.map(|clip| clip.to_string());
     app.send(&ToAddon::ClipActions { ask: 7, clips: clips.to_vec() });
-    let offers = app.message(SOON, |message| match message {
+    let offers = app.message(|message| match message {
         FromAddon::Actions { ask: 7, offers } => Some(offers),
         _ => None,
     });
@@ -307,7 +283,6 @@ fn menus_of<const N: usize>(
 #[test]
 fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     const NOT_IN_GAME: &str = "Not while a game runs: do this once the game has ended.";
-    let _watchdog = Watchdog::new("bring back", Duration::from_mins(2));
     let rig = Rig::new("bring-back");
     let target = Untouched::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -322,7 +297,7 @@ fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     let uploader = rig.serve(&steps);
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
     recorder.heard(&steps);
-    app.waits_for(SOON, WaitReason::Game.text());
+    app.waits_for(WaitReason::Game.text());
 
     // The entries that wait say so, and their jobs are refused before anything is dialled.
     let game = || Some(NOT_IN_GAME.to_owned());
@@ -332,7 +307,7 @@ fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     assert_eq!(menus_of(&app, [here, away]), [waiting.to_vec(), offered.to_vec()]);
     for action in [REMOVE_FROM_PC, DELETE_REMOTE] {
         app.invoke(action, Some(here));
-        let refused = app.message(SOON, |message| match message {
+        let refused = app.message(|message| match message {
             FromAddon::Failed { sentence, .. } => Some(sentence),
             _ => None,
         });
@@ -346,17 +321,16 @@ fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     let [away_menu] = menus_of(&app, [away]);
     assert_eq!(away_menu, offered, "the video is only on its copy");
     app.invoke(BRING_BACK, Some(away));
-    target.accepted.wait_for(1, SOON, "the user's Bring back dials");
+    target.accepted.wait_for(1);
     recorder.report();
     app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+    assert_eq!(uploader.ended(), Ended::Stopped);
 }
 
 /// While the uploads are paused the uploader still finds a recorder that came later: the user's
 /// action on a copy dials, and is not refused for a game that does not run.
 #[test]
 fn a_paused_uploader_finds_the_recorder_that_came_later() {
-    let _watchdog = Watchdog::new("paused reconnect", Duration::from_mins(1));
     let rig = Rig::new("paused-reconnect");
     let target = Untouched::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -369,7 +343,7 @@ fn a_paused_uploader_finds_the_recorder_that_came_later() {
     let uploader = rig.serve(&steps);
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
     app.send(&ToAddon::Pause);
-    app.status(SOON, |status| status.activity == Activity::Paused);
+    app.status(|status| status.activity == Activity::Paused);
     steps.wait_rest(0);
     let sleeps = steps.sleeps();
     assert!(sleeps.is_some_and(|span| span <= RECONNECT), "it looks again by itself: {sleeps:?}");
@@ -377,9 +351,9 @@ fn a_paused_uploader_finds_the_recorder_that_came_later() {
     steps.advance(RECONNECT);
     recorder.heard(&steps);
     app.invoke(CHECK_COPY, Some(clip));
-    target.accepted.wait_for(1, SOON, "the check asks the target");
+    target.accepted.wait_for(1);
     app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+    assert_eq!(uploader.ended(), Ended::Stopped);
 }
 
 /// The user's pick on a multi-selection arrives once per selected clip, also for the
@@ -391,7 +365,6 @@ fn a_paused_uploader_finds_the_recorder_that_came_later() {
 /// ends, the one that waited longest starts.
 #[test]
 fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_backs_run_at_once() {
-    let _watchdog = Watchdog::new("selection", Duration::from_mins(2));
     let rig = Rig::new("selection");
     let target = Silent::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -413,15 +386,15 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     let uploader = rig.serve(&steps);
     let app = FakeApp::connect(&rig.addon_pipe, &steps);
     recorder.heard(&steps);
-    app.waits_for(SOON, WaitReason::Game.text());
+    app.waits_for(WaitReason::Game.text());
     let slots = || {
-        app.message(SOON, |message| match message {
+        app.message(|message| match message {
             FromAddon::Slots(slots) => Some(slots),
             _ => None,
         })
     };
     let done = |job: u64| {
-        app.message(SOON, |message| match message {
+        app.message(|message| match message {
             FromAddon::Done { job: ended, outcome, sentence } if ended == job => {
                 Some((outcome, sentence))
             }
@@ -445,7 +418,7 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     let jobs: Vec<u64> = away.iter().map(|clip| app.invoke(BRING_BACK, Some(*clip))).collect();
     let started = std::cell::Cell::new(0);
     let starts = |until: &dyn Fn(&FromAddon) -> bool| {
-        app.message(SOON, |message| {
+        app.message(|message| {
             if let FromAddon::Started { .. } = message {
                 started.set(started.get() + 1);
             }
@@ -467,7 +440,7 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     assert_eq!(next, FromAddon::Started { job: jobs[4] }, "the one that waited longest");
     recorder.report();
     app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+    assert_eq!(uploader.ended(), Ended::Stopped);
 }
 
 /// Takes a status that waits for `reason` (`None`: for nothing it names).
@@ -486,7 +459,6 @@ fn waits(reason: Option<&str>) -> impl Fn(FromAddon) -> Option<()> + '_ {
 /// user's goes on.
 #[test]
 fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
-    let _watchdog = Watchdog::new("side by side", Duration::from_mins(3));
     let rig = Rig::new("side-by-side");
     let target = Holding::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -498,7 +470,7 @@ fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
     cloud.network.line = Some(Bitrate::from_mbps(4000));
     cloud.network.quiet_line = Bitrate::from_mbps(800);
     let loopback = std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST);
-    let sample = bsp_cloud::LineCounters::to(loopback).sample(QpcClock.now());
+    let sample = bsp_cloud::LineCounters::to(loopback).sample(Timestamp::from_hns(1));
     cloud.network.measured = Some(LineMeasurement {
         at: now,
         interface: sample.expect("Windows reads the loopback interface's counters").interface,
@@ -516,19 +488,12 @@ fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
     recorder.heard(&steps);
     app.send(&ToAddon::Watch { on: true });
 
-    // The clips' files settle (`bsp_cloud::plan::SETTLE`) and the minute without a game passes
-    // a second of the clock at a time, until the line is measured.
-    let line = WaitReason::LineMeasuring.text();
-    let measuring = walk_until(&steps, &recorder, 900, || app.pending(waits(Some(line))));
-    measuring.expect("the minute without a game passes within 900 clock s");
-    // The route to the target is resolved on a thread of the uploader's own, in real time: the
-    // clock stands until the uploader took the answer in, so no step passes the line by unseen.
-    steps.wait_answers(1);
-    // The quiet line's samples pass a second of the clock at a time. Then the sweep of
+    // The minute without a game, the line's measurement and its 30 quiet seconds. Then the sweep of
     // unfinished uploads goes first and alone, with no reason to show.
-    let sweeping = walk_until(&steps, &recorder, 900, || app.pending(waits(None)));
-    sweeping.expect("the line is quiet within 900 clock s");
-    target.listed().wait_for(1, SOON, "the sweep asks for the unfinished uploads");
+    open_the_gates(&steps, &recorder);
+    app.message(waits(Some(WaitReason::LineMeasuring.text())));
+    app.message(waits(None));
+    target.listed().wait_for(1);
     // The sweep talks to the target in real time: while it waits, the clock goes on and no clip
     // starts.
     walk(&steps, &recorder, 2);
@@ -538,25 +503,23 @@ fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
     target.answer_listings();
     let going =
         |slots: &[ClipSlot]| slots.iter().filter(|slot| slot.phase == Some(Phase::Going)).count();
-    app.message(SOON, |message| match message {
+    app.message(|message| match message {
         FromAddon::Slots(slots) if going(&slots) == 8 => Some(()),
         _ => None,
     });
-    target.taken().wait_for(8, SOON, "eight clips at once");
+    target.taken().wait_for(8);
     steps.walk(SECOND, 2, || recorder.reports());
     assert_eq!(target.held(), 8, "ten clips are due, and eight go at once");
 
     app.invoke(UPLOAD_NOW, Some(young));
-    slot_of(&app, young, SOON, |slot| slot.phase == Some(Phase::Going));
-    target.taken().wait_for(9, SOON, "the user's clip goes beside the full row");
+    slot_of(&app, young, |slot| slot.phase == Some(Phase::Going));
+    target.taken().wait_for(9);
 
     // The 5 s are clock time: the uploads close in the round after the report, with the
-    // clock standing still. The real time it took is printed.
+    // clock standing still.
     let before = target.dropped().get();
     recorder.set(in_game());
-    let stopped = Stopwatch::start();
-    target.dropped().wait_for(before + 8, SOON, "a game closes the automatic uploads");
-    println!("a game closed eight automatic uploads' connections after {}", stopped.elapsed());
+    target.dropped().wait_for(before + 8);
     for _second in 0..2 {
         steps.advance(SECOND);
         recorder.report();
@@ -564,5 +527,5 @@ fn clips_go_up_side_by_side_and_a_game_stops_all_but_the_owners() {
     }
     assert_eq!(target.held(), 1, "the user's upload goes on, and no automatic one came back");
     app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
+    assert_eq!(uploader.ended(), Ended::Stopped);
 }

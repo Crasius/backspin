@@ -1,5 +1,5 @@
 //! One test's folder on this PC and in the bucket ([`Rig`]), and what the tests share to make
-//! files, uploads and rates.
+//! files and uploads.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,8 +14,8 @@ use bsp_cloud::transfer::{FileUpload, Transfer, TransferError, Uploaded};
 use bsp_cloud::verify::{Md5, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock as _, QpcClock, Timestamp};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::units::ByteSize;
 
 use super::{Live, Metered, ROOT, live};
 
@@ -27,7 +27,8 @@ pub struct Rig {
     pub live: &'static Live,
     pub dir: PathBuf,
     pub prefix: String,
-    pub clock: QpcClock,
+    /// Stands still: the transfers stamp their journals with it.
+    pub clock: ManualClock,
     pub stop: StopSignal,
     pub progress: Progress,
     pub owns_dir: bool,
@@ -43,16 +44,13 @@ impl Rig {
 
     pub fn at(dir: PathBuf, prefix: String, owns_dir: bool) -> Self {
         let (stop, progress) = (StopSignal::new(), Progress::new());
-        Self { live: live(), dir, prefix, clock: QpcClock, stop, progress, owns_dir }
+        let wall = WallTime::from_unix_millis(1_794_500_000_000);
+        let clock = ManualClock::new(Timestamp::from_hns(1), wall);
+        Self { live: live(), dir, prefix, clock, stop, progress, owns_dir }
     }
 
     pub fn say(&self, line: impl AsRef<str>) {
         self.live.say(line);
-    }
-
-    /// Seconds since `began`.
-    pub fn since(&self, began: Timestamp) -> f64 {
-        self.clock.now().since(began).as_secs_f64()
     }
 
     /// What the connection test found (path addressing, the endpoint's region).
@@ -94,11 +92,10 @@ impl Rig {
     pub fn transfer<T>(
         &self,
         target: &dyn Target,
-        rate: Option<Bitrate>,
         part_size: u64,
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
-        let pace = Pace::new(&self.clock, &self.stop, rate);
+        let pace = Pace::free(&self.clock, &self.stop);
         let mut transfer = Transfer::new(target, &pace, &self.progress);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
@@ -108,7 +105,6 @@ impl Rig {
         &self,
         target: &dyn Target,
         video: &Path,
-        rate: Option<Bitrate>,
         part_size: u64,
     ) -> Result<Uploaded, TransferError> {
         let text = |name: Option<&std::ffi::OsStr>| {
@@ -118,7 +114,7 @@ impl Rig {
         };
         let (id, journal) = (target_id(), self.journal(&text(video.file_stem())));
         let name = format!("cs2/{}", text(video.file_name()));
-        self.transfer(target, rate, part_size, |transfer| {
+        self.transfer(target, part_size, |transfer| {
             transfer.upload_file(&FileUpload {
                 clip: ClipId::from_u128(7),
                 target: &id,
@@ -168,14 +164,4 @@ pub fn etag_of(bytes: &[u8], part_size: u64) -> String {
 
 pub fn ids(uploads: &[Session]) -> BTreeSet<String> {
     uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
-}
-
-/// `megabytes` in `seconds` as a rate.
-pub fn rate_of(bytes: usize, seconds: f64) -> String {
-    let megabytes = f64::from(u32::try_from(bytes).unwrap_or(u32::MAX)) / 1e6;
-    format!(
-        "{megabytes:.1} MB in {seconds:.2} s = {:.1} MB/s = {:.0} Mbit/s",
-        megabytes / seconds,
-        megabytes * 8.0 / seconds
-    )
 }

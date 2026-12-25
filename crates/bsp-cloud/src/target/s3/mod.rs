@@ -75,7 +75,7 @@ use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
     Resume, Session, Target, TargetError, TargetTraits,
 };
-use crate::http::Timeouts;
+use crate::http::{Line, Timeouts};
 use crate::secret::S3Keys;
 use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
 
@@ -112,22 +112,12 @@ impl S3Target {
         keys: &S3Keys,
         stores_crc64nvme: bool,
     ) -> Result<Self, TargetError> {
-        Self::bounded(place, keys, stores_crc64nvme, Timeouts::PRODUCT)
-    }
-
-    /// [`Self::new`] whose calls are bounded by `timeouts` (`crate::http`, Timeouts).
-    pub fn bounded(
-        place: &S3Settings,
-        keys: &S3Keys,
-        stores_crc64nvme: bool,
-        timeouts: Timeouts,
-    ) -> Result<Self, TargetError> {
         let bucket = place::bucket_of(place)?;
         let https_only = bucket.base_url().scheme() == "https";
         Ok(Self {
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
-            wire: Wire::new(keys, https_only, timeouts),
+            wire: Wire::new(keys, Line::new(https_only, Timeouts::PRODUCT)),
             checksum: AtomicBool::new(stores_crc64nvme),
         })
     }

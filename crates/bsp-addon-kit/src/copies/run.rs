@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use bsp_addon::manifest::Manifest;
 use bsp_cloud::KeyStore;
+use bsp_cloud::wait::Timing;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -57,7 +58,7 @@ pub struct Setup {
     /// The single-instance marker's name.
     pub instance: String,
     pub keys: KeyStore,
-    /// How the control thread's sleeps follow `clock` (`crate::pacing`): real time with the QPC
+    /// How the program's waits follow `clock` (`crate::pacing`): real time with the QPC
     /// clock, or a test's clock it steps.
     pub pacing: Pacing,
     /// The program runs in its own process: it opens its log and lowers its thread.
@@ -94,6 +95,8 @@ pub enum Ended {
 pub struct Ground<M> {
     pub paths: AppPaths,
     pub clock: Arc<dyn Clock>,
+    /// How the waits of the add-on's own work follow `clock`.
+    pub timing: Timing,
     pub keys: KeyStore,
     pub post: Post<M>,
     pub facts: Arc<Facts>,
@@ -129,20 +132,23 @@ pub fn serve<D: Desk>(
     if let Some(note) = &base.note {
         warn!("settings.json: {note:?}");
     }
+    let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
     let facts = Arc::new(Facts::default());
     let Parts { desk, place, pages } = build(Ground {
         paths: paths.clone(),
         clock: Arc::clone(&clock),
+        timing: timing.clone(),
         keys,
         post: post.clone(),
         facts: Arc::clone(&facts),
     });
     let words = place.words();
-    let site = Site::new(paths.clone(), Arc::clone(&clock), place, Arc::clone(&facts));
+    let time = (Arc::clone(&clock), timing.clone());
+    let site = Site::new(paths.clone(), time, place, Arc::clone(&facts));
     let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), pages));
     let serving = Arc::clone(&front);
-    let on = move |client, command| serving.on(client, command);
+    let on = move |client, heard| serving.hear(client, heard);
     let server = program::serve(&setup.addon_pipe, on);
     if let Some(server) = &server {
         front.connect(server.notices().clone());
@@ -151,6 +157,7 @@ pub fn serve<D: Desk>(
     Control::new(ControlSetup {
         paths,
         clock,
+        timing,
         enabled: base.settings.addons.enabled(package.id.as_str()),
         manifest: package.manifest,
         addon: package.id,

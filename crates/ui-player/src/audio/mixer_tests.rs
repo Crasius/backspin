@@ -34,7 +34,7 @@ fn push(ring: &mut Producer<f32>, frames: usize, (left, right): (f32, f32)) {
 
 fn fill(rig: &mut Rig, frames: usize) -> Vec<(f32, f32)> {
     let mut out = vec![9.0; frames * 2];
-    rig.feed.fill(&mut out, TimeSpan::from_millis(20));
+    let _decode_wanted = rig.feed.fill(&mut out, TimeSpan::from_millis(20));
     out.chunks(2).map(|frame| (frame[0], frame[1])).collect()
 }
 
@@ -135,6 +135,29 @@ fn an_ended_track_adds_silence_an_empty_ring_starves_and_a_seek_drops_old_frames
     let reading = rig.shared.reading().unwrap();
     let expected = (epoch, TimeSpan::from_secs(2), 240, 100);
     assert_eq!((reading.epoch, reading.base, reading.handed, reading.buffer), expected);
+}
+
+/// The decode thread sleeps until the output says that it has work: a ring that nobody tops up
+/// starves, and a new segment that nobody hears of stays silent.
+#[test]
+fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_and_for_a_short_ring() {
+    let mut rig = rig(1);
+    let wants =
+        |rig: &mut Rig, frames: usize| rig.feed.fill(&mut vec![0.0; frames * 2], TimeSpan::ZERO);
+    assert!(!wants(&mut rig, 480), "nothing plays");
+    rig.shared.begin_segment(1, TimeSpan::ZERO, &[0], &[false]);
+    assert!(wants(&mut rig, 0), "an empty buffer takes the segment on, also while paused");
+    push(&mut rig.rings[0], 2000, (0.5, 0.5));
+    assert!(!wants(&mut rig, 480), "paused, nothing is taken");
+    rig.shared.play(1);
+    // 10 ms a buffer.
+    let taken: Vec<bool> = (0..4).map(|_| wants(&mut rig, 480)).collect();
+    assert_eq!(taken, [false, true, false, true]);
+    // 80 frames are left of 2000.
+    assert!(wants(&mut rig, 480), "the ring ran short");
+    assert!(wants(&mut rig, 480), "and stays short until it is topped up");
+    rig.shared.set_finished(0, true);
+    assert!(!wants(&mut rig, 480), "an ended track needs no more");
 }
 
 #[test]

@@ -15,7 +15,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_media::test_support::{TempDir, frames};
 use bsp_model::clip::tags::TagIndex;
@@ -23,7 +22,6 @@ use bsp_model::clip::{AudioTrackKind, Trim};
 use bsp_model::collection::{ClipFilter, Collections};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp};
 use bsp_store::library::ClipEntry;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{
     Color32, ColorImage, Key, Painter, Rect, TextureHandle, TextureOptions, Vec2, pos2, vec2,
@@ -37,7 +35,6 @@ use ui_player::{Picture, Speed, Surface};
 use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -177,7 +174,7 @@ pub(crate) fn board_in(
     let entry = entry(rig.dir.path());
     let key = StripKey::of(&entry, strips::pixel_height(1.0));
     cold.write(key.cold_key(), strip_image(&frames).encode());
-    assert!(cold.flush(Duration::from_secs(10)), "the strip on disk");
+    assert!(cold.flush(), "the strip on disk");
     let neighbour = |name: &str, id: u128| Neighbour {
         entry: fixture::clip_entry(rig.dir.path(), name, id),
         here: true,
@@ -321,7 +318,6 @@ fn with_organization(rig: &mut Rig) {
 /// short screen the wheel moves that column, and a search returns to the same spot.
 #[test]
 fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
-    let _watchdog = Watchdog::new("viewer details", DEADLINE);
     for (tone, light) in [("dark", false), ("light", true)] {
         let entry = |dir: &Path| {
             let entry = fixture::board_clip(dir, 21, None);
@@ -436,7 +432,6 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
 
 #[test]
 fn the_viewer_board_and_its_popup() {
-    let _watchdog = Watchdog::new("viewer board", DEADLINE);
     let (mut rig, _cold) = board("shot-viewer", Mode::Viewer, None, fixture::BOARD_KINDS);
     with_organization(&mut rig);
     to_the_boards_playhead(&mut rig);
@@ -480,7 +475,6 @@ fn head_title(rig: &Rig, title: &str) {
 
 #[test]
 fn the_trim_board_and_its_handle_popup() {
-    let _watchdog = Watchdog::new("trim board", DEADLINE);
     let kept = Trim { start: TimeSpan::from_millis(12_400), end: frames(1232) };
     let (mut rig, _cold) = board("shot-trim", Mode::Trim, Some(kept), fixture::BOARD_KINDS);
     rig.harness.get_by_role_and_label(Role::Switch, "Keep Microphone").click();

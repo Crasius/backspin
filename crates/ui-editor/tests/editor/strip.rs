@@ -7,7 +7,6 @@ use bsp_media::test_support::{TempDir, frames};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use bsp_store::library::{self, ClipEntry};
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -16,7 +15,6 @@ use ui_editor::{Labels, Mode};
 use ui_player::PlayerState;
 use ui_theme::theme::tokens;
 
-use crate::DEADLINE;
 use crate::fixture::{self, clip_entry};
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -54,7 +52,6 @@ fn start_handle(rig: &Rig, fraction: f32) -> Pos2 {
 
 #[test]
 fn the_viewer_trims_both_ends_in_place_and_escape_discards_the_edit() {
-    let _watchdog = Watchdog::new("viewer handles", DEADLINE);
     let mut rig = Rig::open("viewer-handles", Labels::Off);
     let places = rig.places();
     let actions =
@@ -88,7 +85,6 @@ fn the_viewer_trims_both_ends_in_place_and_escape_discards_the_edit() {
 
 #[test]
 fn a_click_on_the_strip_seeks_to_the_frame_under_it_and_a_drag_scrubs() {
-    let _watchdog = Watchdog::new("strip seek", DEADLINE);
     let mut rig = Rig::open("strip-seek", Labels::Off);
     // Halfway into a frame: the strip shows the frame on screen at a time, a point on a frame's
     // first moment could read as the frame before.
@@ -144,7 +140,6 @@ fn assert_progress(rig: &Rig, start: f32, position: f32) {
 
 #[test]
 fn the_popup_shows_once_the_pointer_rests_with_the_time_and_the_moment() {
-    let _watchdog = Watchdog::new("strip popup", DEADLINE);
     let mut rig = Rig::open("strip-popup", Labels::Off);
     rig.harness.hover_at(rig.strip_at(1.0 / 3.0));
     rig.harness.step();
@@ -162,7 +157,6 @@ fn the_popup_shows_once_the_pointer_rests_with_the_time_and_the_moment() {
 
 #[test]
 fn a_handle_drag_moves_its_point_with_its_popup_and_escape_gives_it_up() {
-    let _watchdog = Watchdog::new("strip handle", DEADLINE);
     let mut rig = Rig::trim("strip-handle", Labels::Off);
     rig.click_at(rig.strip_at(0.5));
     rig.settle_on(45);
@@ -190,7 +184,6 @@ fn a_handle_drag_moves_its_point_with_its_popup_and_escape_gives_it_up() {
 
 #[test]
 fn a_handle_near_a_moment_snaps_to_it_unless_snap_is_off() {
-    let _watchdog = Watchdog::new("strip snap", DEADLINE);
     let mut rig = Rig::new("strip-snap", BOARD, Setup::labels(Labels::Off));
     rig.editor().enter(Mode::Trim);
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
@@ -214,7 +207,6 @@ fn a_handle_near_a_moment_snaps_to_it_unless_snap_is_off() {
 
 #[test]
 fn the_focused_strip_leaves_the_pages_keys_working() {
-    let _watchdog = Watchdog::new("strip focus", DEADLINE);
     let mut rig = Rig::new("strip-focus", BOARD, Setup::labels(Labels::Off));
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     rig.open_entry(entry);

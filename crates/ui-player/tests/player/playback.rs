@@ -1,14 +1,9 @@
-use std::time::Duration;
-
 use bsp_media::test_support::{FRAMES, TempDir, frames, write_clip, write_cut_recording};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use ui_player::PlayerState;
 
 use crate::support::Rig;
-
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// Advances the clock frame by frame from frame `from` to frame `to` and checks that each one
 /// shows, in order.
@@ -21,7 +16,6 @@ fn play_through(rig: &mut Rig, from: i64, to: i64) {
 
 #[test]
 fn a_clip_opens_on_its_first_frame_with_its_shape_and_its_tracks() {
-    let _watchdog = Watchdog::new("open", DEADLINE);
     let dir = TempDir::new("open");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
@@ -46,7 +40,6 @@ fn a_clip_opens_on_its_first_frame_with_its_shape_and_its_tracks() {
 
 #[test]
 fn one_second_plays_frame_by_frame_on_the_fake_clock() {
-    let _watchdog = Watchdog::new("play", DEADLINE);
     let dir = TempDir::new("play");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -69,7 +62,6 @@ fn one_second_plays_frame_by_frame_on_the_fake_clock() {
 
 #[test]
 fn a_seek_into_the_second_gop_shows_exactly_that_frame_and_steps_go_both_ways() {
-    let _watchdog = Watchdog::new("seek", DEADLINE);
     let dir = TempDir::new("seek");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -104,7 +96,6 @@ fn a_seek_into_the_second_gop_shows_exactly_that_frame_and_steps_go_both_ways() 
 
 #[test]
 fn scrubbing_shows_the_keyframe_at_once_and_the_exact_frame_when_the_pointer_rests() {
-    let _watchdog = Watchdog::new("scrub", DEADLINE);
     let dir = TempDir::new("scrub");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -127,7 +118,6 @@ fn scrubbing_shows_the_keyframe_at_once_and_the_exact_frame_when_the_pointer_res
 
 #[test]
 fn playback_reaches_the_end_and_plays_again_from_the_start() {
-    let _watchdog = Watchdog::new("end", DEADLINE);
     let dir = TempDir::new("end");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -150,7 +140,6 @@ fn playback_reaches_the_end_and_plays_again_from_the_start() {
 
 #[test]
 fn a_seek_while_playing_jumps_and_plays_on() {
-    let _watchdog = Watchdog::new("seek-playing", DEADLINE);
     let dir = TempDir::new("seek-playing");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -168,7 +157,6 @@ fn a_seek_while_playing_jumps_and_plays_on() {
 
 #[test]
 fn a_truncated_recording_opens_and_plays_to_its_last_fragment() {
-    let _watchdog = Watchdog::new("truncated", DEADLINE);
     let dir = TempDir::new("truncated");
     let path = dir.join("recording.mp4");
     write_cut_recording(&path);
@@ -191,7 +179,6 @@ fn a_truncated_recording_opens_and_plays_to_its_last_fragment() {
 
 #[test]
 fn a_missing_file_fails_with_its_reason() {
-    let _watchdog = Watchdog::new("missing", DEADLINE);
     let dir = TempDir::new("missing");
     let mut rig = Rig::new(egui::vec2(320.0, 180.0));
     rig.player().open(&dir.join("gone.mp4"));

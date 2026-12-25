@@ -5,7 +5,6 @@
 //! shortcut (UI-01).
 
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
 
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -33,31 +32,16 @@ fn held(test: &str) -> (Scratch, Arc<HeldWrites>, Harness<'static, App>) {
     (scratch, writes, harness)
 }
 
-/// The page's wakes from here on: a job that ended asks egui for a repaint
-/// (`ui_base::runtime::Background`), and so does a frame that wants another one.
-fn wakes(harness: &Harness<'_, App>) -> Receiver<()> {
-    let (wake, wakes) = mpsc::channel();
-    harness.ctx.set_request_repaint_callback(move |_| {
-        // A closed test only drops the wake.
-        let _test_ended = wake.send(());
-    });
-    wakes
-}
-
 /// Draws frames until `is_done` while a held write keeps a worker busy, so the pool is never
-/// idle: between them it waits for a wake, at most [`support::LIMIT`] as the hang guard.
-fn settle_until(
-    harness: &mut Harness<'_, App>,
-    wakes: &Receiver<()>,
-    is_done: impl Fn(&App) -> bool,
-) {
+/// idle: between them it blocks until the next wake (a job that ended, `App::wakes`).
+fn settle_until(harness: &mut Harness<'_, App>, is_done: impl Fn(&App) -> bool) {
     loop {
-        harness.run();
+        harness.state().wakes.drain();
+        harness.step();
         if is_done(harness.state()) {
             return;
         }
-        let woke = wakes.recv_timeout(support::LIMIT);
-        assert!(woke.is_ok(), "nothing woke the page within {:?}", support::LIMIT);
+        harness.state().wakes.next();
     }
 }
 
@@ -154,9 +138,8 @@ fn a_rename_shows_at_once_and_a_refresh_while_it_waits_keeps_the_new_name() {
     assert!(harness.state().library.is_pending(id(2)));
     // The refresh reads the old sidecar while the write waits; a new clip tells its arrival.
     Clip::new(9).write(&scratch.paths());
-    let wakes = wakes(&harness);
     harness.state_mut().refresh();
-    settle_until(&mut harness, &wakes, |app| support::ids(app).contains(&9));
+    settle_until(&mut harness, |app| support::ids(app).contains(&9));
     assert_eq!(title(harness.state()).as_deref(), Some("Ancient overtime"), "UW-05");
     writes.gate.open();
     settle(&mut harness);

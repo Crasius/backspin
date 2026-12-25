@@ -9,7 +9,9 @@
 //!   plans its packets (`seek::plan_audio`), the thread marks the frames written so far as stale,
 //!   and writes nothing until the callback has dropped them. So a step, a seek or a resume is
 //!   always heard from exactly where the picture stands.
-//! - **Refill.** Each round decodes packets until every ring holds the headroom target. A packet's
+//! - **Refill.** Each round decodes packets until every ring holds the headroom target. The output
+//!   wakes the thread for it: once it took on the segment, after each 20 ms of sound it played and
+//!   when a ring ran short (`audio::mixer`, The decode thread's wake). A packet's
 //!   output first drops what lies before the segment's start (the pre-roll packet whole, then
 //!   `skip` frames), and output stops at the presented end (`track::keep`). A gap between two packets
 //!   becomes silence and an overlap is dropped, so every track stays on the clip's timeline. Mono
@@ -21,7 +23,6 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Thread;
-use std::time::Duration;
 
 use bsp_media::{AudioDecoder, AudioSpec, Mp4File};
 use bsp_model::time::{Clock, HNS_PER_SEC, TimeSpan};
@@ -35,13 +36,6 @@ use crate::audio::headroom::{CAP, Headroom, LOW_WATER};
 use crate::audio::mixer::MixFeed;
 use crate::audio::shared::{Device, MAX_TRACKS, Shared};
 use crate::seek::{Timing, plan_audio};
-
-/// How often the thread tops up the rings while sound plays. Our budget: a fortieth of the
-/// smallest headroom.
-pub(super) const REFILL: Duration = Duration::from_millis(20);
-/// How often it looks for the callback's acknowledgement of a new segment. Our budget: half a
-/// shared-mode device period.
-const ACK_POLL: Duration = Duration::from_millis(5);
 
 /// The output rate and, per audio track in file order, its file index and mixer slot.
 pub(super) fn mix_slots(file: &Mp4File) -> (u32, Vec<(usize, Option<usize>)>) {
@@ -93,7 +87,7 @@ pub(super) struct SoundPart {
     headroom: Headroom,
     segment: Option<Segment>,
     starved: u64,
-    /// The decode thread, unparked by the stream's error handler.
+    /// The decode thread, unparked by the output and the stream's error handler.
     thread: Thread,
 }
 
@@ -195,8 +189,9 @@ impl SoundPart {
         self.starved = self.shared.starved();
     }
 
-    /// Reopens a lost stream and tops up the rings; returns when it wants to run again.
-    pub(super) fn service(&mut self, file: &Mp4File) -> Option<Duration> {
+    /// Reopens a lost stream and tops up the rings; the output wakes the thread for the next round
+    /// (module doc, Refill).
+    pub(super) fn service(&mut self, file: &Mp4File) {
         if self.shared.take_lost() {
             // Dropping the stream sends the feed home through its lease.
             self.stream = None;
@@ -206,12 +201,12 @@ impl SoundPart {
             }
         }
         if self.shared.device() != Device::Live {
-            return None;
+            return;
         }
-        let segment = self.segment.as_mut()?;
+        let Some(segment) = &mut self.segment else { return };
         if !segment.acked {
             if !self.shared.is_acked(segment.epoch) {
-                return Some(ACK_POLL);
+                return;
             }
             segment.acked = true;
         }
@@ -221,7 +216,6 @@ impl SoundPart {
         for track in &mut self.tracks {
             track.fill(file, target, &self.shared);
         }
-        playing.then_some(REFILL)
     }
 
     /// Feeds the headroom its signs of load (`audio::headroom`).
@@ -247,7 +241,7 @@ impl SoundPart {
             self.shared.set_device(Device::Failed);
             return;
         };
-        let lease = FeedLease::new(feed, self.home_sender.clone());
+        let lease = FeedLease::new(feed, self.home_sender.clone(), self.thread.clone());
         let (shared, thread) = (Arc::clone(&self.shared), self.thread.clone());
         let lost = move || {
             shared.report_lost();

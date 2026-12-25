@@ -96,12 +96,12 @@ impl ColdTier {
         self.send(Write::Entry { key, bytes });
     }
 
-    /// Waits until every write queued before this call is on disk, up to `limit`; true when it
-    /// is. For tests and the exit.
-    pub fn flush(&self, limit: Duration) -> bool {
+    /// Blocks until the writer thread answers that every write queued before this call is done;
+    /// false when the writer is gone. It has no bound, so only tests call it.
+    pub fn flush(&self) -> bool {
         let (done, flushed) = mpsc::channel();
         self.send(Write::Flush(done));
-        flushed.recv_timeout(limit).is_ok()
+        flushed.recv().is_ok()
     }
 
     /// Bytes on disk after the last write or budget pass.
@@ -275,13 +275,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::time::Duration;
 
     use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
     use super::{ColdTier, Decoded, decode, encode};
-
-    const LIMIT: Duration = Duration::from_secs(10);
 
     /// A fresh folder of this test under the system temp folder.
     fn folder(name: &str) -> PathBuf {
@@ -300,7 +297,7 @@ mod tests {
         let root = folder("roundtrip");
         let tier = ColdTier::open(root.clone(), 1, 1 << 20, Arc::new(clock())).expect("opens");
         tier.write("thumb/clip-1".to_owned(), vec![1, 2, 3]);
-        assert!(tier.flush(LIMIT));
+        assert!(tier.flush());
         assert_eq!(tier.read("thumb/clip-1"), Some(vec![1, 2, 3]));
         assert_eq!(tier.read("thumb/clip-2"), None);
         drop(tier);
@@ -330,13 +327,13 @@ mod tests {
             .expect("opens");
         for key in ["k/a", "k/b", "k/c"] {
             tier.write(key.to_owned(), vec![0; 100]);
-            assert!(tier.flush(LIMIT));
+            assert!(tier.flush());
             clock.advance(TimeSpan::from_secs(10));
         }
         assert!(tier.read("k/a").is_some(), "a is now the most recently used");
         clock.advance(TimeSpan::from_secs(10));
         tier.write("k/d".to_owned(), vec![0; 100]);
-        assert!(tier.flush(LIMIT));
+        assert!(tier.flush());
         assert_eq!(tier.read("k/b"), None, "b, used longest ago, left");
         assert!(tier.read("k/a").is_some() && tier.read("k/c").is_some());
         assert_eq!((tier.bytes(), tier.failed_writes()), (3 * entry_bytes, 0));

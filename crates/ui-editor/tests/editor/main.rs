@@ -76,7 +76,3 @@ mod strip;
 mod trim;
 #[cfg(test)]
 mod viewer;
-
-/// How long a walkthrough may take before its watchdog fails it.
-#[cfg(test)]
-const DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);

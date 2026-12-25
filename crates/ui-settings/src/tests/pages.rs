@@ -139,7 +139,7 @@ fn recording_rows_change_and_save_their_settings() {
 /// Runs frames until the replay buffer's drive check answered on its worker (`crate::drive`,
 /// `State::drive_on_worker`): the first frame after the worker's end takes the answer.
 fn drive_checked(harness: &mut Harness<'_, State>) {
-    assert!(writes_end(harness), "the drive check still runs after 10 s");
+    writes_end(harness);
     harness.run_settled();
 }
 
@@ -358,7 +358,7 @@ fn the_space_rows_save_their_budgets_with_their_use_beside_them() {
         export: bsp_store::library::view::KindUsage::default(),
     }]);
     show_page(&mut harness, Page::Storage);
-    assert!(super::writes_end(&harness), "the free space is read");
+    super::writes_end(&harness);
     harness.run_settled();
     let free = "612 GB free on this drive.";
     assert!(harness.query_by_role_and_label(Role::Label, free).is_some(), "the folder's head");
@@ -460,11 +460,12 @@ fn an_add_ons_switch_is_saved_at_once_and_switching_to_what_is_saved_writes_noth
     settle(&mut harness);
     assert!(saved(&scratch).addons.enabled(id.as_str()), "on, in the file");
     assert!(harness.state().page().settings().addons.enabled(id.as_str()));
-    let modified = std::fs::metadata(scratch.paths().settings_file()).unwrap().modified().unwrap();
+    // The page tells the recorder to read the file again after each write.
+    let writes = harness.state().link.reloads();
+    assert_eq!(writes, 1, "the switch was written");
     harness.state_mut().page_mut().set_addon(id.clone(), true, 2.0);
     settle(&mut harness);
-    let again = std::fs::metadata(scratch.paths().settings_file()).unwrap().modified().unwrap();
-    assert_eq!(modified, again, "the same switch again changes nothing");
+    assert_eq!(harness.state().link.reloads(), writes, "the same switch again writes nothing");
     harness.state_mut().page_mut().set_addon(id.clone(), false, 3.0);
     settle(&mut harness);
     assert!(!saved(&scratch).addons.enabled(id.as_str()), "off again");

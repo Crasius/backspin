@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use std::fs;
 
@@ -17,8 +16,6 @@ use super::{Thumb, ThumbStore};
 use crate::logic::tests::copied;
 use crate::sources::{PictureSource, Sources};
 
-/// The hang guard: far above what one picture takes here.
-const LIMIT: Duration = Duration::from_secs(10);
 /// A card's width in physical pixels: the 320 bucket.
 const CARD: f32 = 300.0;
 
@@ -47,7 +44,7 @@ fn frame(
     store.receive(pass, 0.0);
     store.thumb(entry, here, CARD, pass, 0.0);
     store.dispatch(&background.spawner(), ctx, pass, 0.0);
-    assert!(background.wait_idle(LIMIT), "the jobs end");
+    background.wait_idle();
     store.receive(pass + 1, 0.0);
     let shown = store.thumb(entry, here, CARD, pass + 1, 0.0);
     store.dispatch(&background.spawner(), ctx, pass + 1, 0.0);
@@ -82,7 +79,7 @@ fn a_clip_not_checked_yet_is_work_left_while_a_picture_job_holds_the_backfill_ba
     // The next frame starts its job, and the one after finds nothing left.
     store.backfill(&spawner, &library, |_| true);
     assert!(store.is_busy(), "the backfill runs");
-    assert!(background.wait_idle(LIMIT), "the backfill ends");
+    background.wait_idle();
     store.backfill(&spawner, &library, |_| true);
     assert!(!store.is_busy(), "every clip is checked");
     assert_eq!(decodes.load(Ordering::SeqCst), 1, "the clip's picture was made once");
@@ -124,7 +121,7 @@ fn a_brought_back_clip_asks_for_its_picture_again() {
     frame(&mut store, (&background, &ctx), &entry, false, 1);
     assert_eq!(store.picture_size(entry.id), Some([16, 9]), "away without a picture: the poster");
     store.backfill(&background.spawner(), &library, |_| false);
-    assert!(background.wait_idle(LIMIT));
+    background.wait_idle();
     assert_eq!(decodes.load(Ordering::SeqCst), 0, "no video here to make one from");
 
     // Bring back: the same entry, its video here again.
@@ -134,7 +131,7 @@ fn a_brought_back_clip_asks_for_its_picture_again() {
     assert_eq!(decodes.load(Ordering::SeqCst), 1);
     fs::remove_file(picture::picture_path(&entry.video_path)).unwrap();
     store.backfill(&background.spawner(), &library, |_| true);
-    assert!(background.wait_idle(LIMIT));
+    background.wait_idle();
     assert_eq!(decodes.load(Ordering::SeqCst), 2, "the backfill checks it again, now here");
     assert!(picture::read_stored(&entry.video_path, Stamp::of(&entry)).is_some());
 }

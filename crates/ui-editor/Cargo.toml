@@ -38,7 +38,6 @@ test-support = []
 # The real-MP4 fixture clips of the walkthroughs.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-testkit.workspace = true
 # The player decodes on bsp-decode's pattern backend in the walkthroughs.
 ui-player = { workspace = true, features = ["test-support"] }
 # The synthetic input tracks of the overlay walkthroughs.

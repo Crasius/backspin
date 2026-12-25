@@ -37,7 +37,6 @@ test-support = ["bsp-decode/test-support"]
 # The real-MP4 fixture clips and recordings of the tests.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-testkit.workspace = true
 # The integration tests read pictures back (`Picture::samples`).
 ui-player = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }

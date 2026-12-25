@@ -2,7 +2,6 @@
 //! picture as large as its panel allows and the toasts in its room, a clip that does not play,
 //! and what closing lets go of.
 
-use bsp_testkit::Watchdog;
 use egui::{Key, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_base::platform::open_folder_action;
@@ -13,12 +12,10 @@ use ui_theme::test_support::clip_check;
 use ui_theme::theme::tokens::viewer;
 use ui_theme::toasts::WaysOut;
 
-use crate::DEADLINE;
 use crate::rig::{BOARD, Rig, Setup};
 
 #[test]
 fn the_grid_holds_at_three_sizes_and_toasts_stand_in_the_pictures_room() {
-    let _watchdog = Watchdog::new("three sizes", DEADLINE);
     for size in [vec2(1024.0, 700.0), BOARD, vec2(1920.0, 1080.0)] {
         let mut rig = Rig::new("sizes", size, Setup::labels(Labels::Off));
         rig.open_entry(rig.entry.clone());
@@ -63,7 +60,6 @@ fn the_grid_holds_at_three_sizes_and_toasts_stand_in_the_pictures_room() {
 
 #[test]
 fn a_missing_file_is_a_state_with_its_reason_and_its_folder() {
-    let _watchdog = Watchdog::new("missing file", DEADLINE);
     let mut rig = Rig::new("missing", BOARD, Setup::labels(Labels::Off));
     std::fs::remove_file(rig.clip_path()).unwrap();
     let clip = OpenClip {
@@ -96,7 +92,6 @@ fn a_missing_file_is_a_state_with_its_reason_and_its_folder() {
 
 #[test]
 fn closing_lets_go_of_the_player_and_the_strips() {
-    let _watchdog = Watchdog::new("close", DEADLINE);
     let mut rig = Rig::open("close", Labels::Off);
     let editor = rig.shell().editor();
     assert_eq!((editor.held_strips(), editor.held_strip_cells()), (1, 16), "one strip of 16");

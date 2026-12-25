@@ -29,16 +29,23 @@
 //! hold ends a number of packets after the new holder's buffer runs, and a moment is the last
 //! packet's own time. So a gap's first part begins at the last frame before the focus moved.
 //!
-//! **GPU memory.** The run reads the process's dedicated GPU memory in the holds [`GPU_HOLDS`]
-//! names and bounds its growth from hold 2 to hold 20 by [`GPU_BOUND`], our own. A session
-//! started and stopped at every switch grew it at every switch, by 71 MB over the 18; with the
-//! session kept, nine runs grew it by 0 to 9 MB, in one or two steps at no fixed hold.
-//! What the steps are is not known
-//! \[untested: the driver keeping freed allocations of the conversion and the encoder that every
-//! resume makes anew\]; the bound of 8 MB is the acceptance bound and catches a leak of 1 MB
-//! per switch, the size of a 640x360 window session's. One of the nine runs stepped by 9 MB, so
-//! a run can fail on such a step without a leak; a failure is read against the holds' readings,
-//! which tell a step from growth per switch.
+//! **GPU memory.** The run reads the process's dedicated GPU memory at the end of the holds
+//! [`GPU_HOLDS`] names and bounds its growth from hold 10 to hold 20 by [`GPU_BOUND`], our own.
+//! Both ends matter \[measured on an RTX 5090: three runs read at every hold's end and every 2 ms
+//! inside it, and one of 60 switches\]:
+//! - **At the end of a hold.** A park frees the conversion's and the encoder's memory, about
+//!   47 MB, and the resume takes it again about a second later. A reading started with the
+//!   switch fell into that gap or beside it by chance: hold 2 read 149 MB where its end had 212.
+//! - **From hold 10.** The first holds fill what the driver keeps for reuse, 5 to 27 MB from
+//!   hold 2 to hold 10. After that the level stands, apart from single steps of 1 to 4 MB: 0 to
+//!   6 MB from hold 10 to hold 20, and over 60 switches at most 4.3 MB in any ten, with 22
+//!   switches in a row unchanged. An encoder opened and closed 60 times on one device levels off
+//!   the same way, so nothing is lost per switch.
+//!
+//! With the bound, the check passes three times out of three (0, 2 and 6 MB) and fails on the
+//! leaks it is for: a capture session started and stopped at every switch grew by 42 MB from
+//! hold 10 to hold 20, the conversion's output pool kept at every park by 56 MB \[measured\].
+//! Textures of 1 MB that nothing ever draws to did not show in the counter.
 //!
 //! It needs a display, a GPU and NVENC, so the default test run skips it; run it when no game
 //! runs, once per storage mode: `BSP_E2E_RING=memory cargo test -p bsp-engine e2e_multi --
@@ -49,7 +56,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::thread::JoinHandle;
 
 use bsp_media::Av1Config;
 use bsp_media::codec::VideoConfig;
@@ -85,10 +91,10 @@ const GAME_B: &str = "bsp-e2e-multi-b";
 /// The file name of the binary's copy that runs window B (module doc).
 const B_EXE: &str = "bsp-e2e-multi-b.exe";
 const SWITCHES: usize = 20;
-/// The holds whose dedicated GPU memory the run reads: the second, the middle and the last
-/// (module doc, GPU memory).
+/// The holds at whose end the run reads its dedicated GPU memory: the second, for the warm-up it
+/// prints, the middle, where the bound begins, and the last (module doc, GPU memory).
 const GPU_HOLDS: [usize; 3] = [2, SWITCHES / 2, SWITCHES];
-/// Our own bound on the growth from hold 2 to the last hold (module doc, GPU memory).
+/// Our own bound on the growth from the middle to the last hold (module doc, GPU memory).
 const GPU_BOUND: u64 = 8_000_000;
 /// The seconds of packets of a hold's stretch before the counters outside the gap begin, above
 /// the second a stage takes to publish its counters, and those until the hold ends.
@@ -123,13 +129,12 @@ fn with_rate(mut settings: Settings, game: &GameId, rate: Bitrate) -> Settings {
     settings
 }
 
-/// The dedicated GPU memory of process `pid` on every adapter, read by a thread of the test
-/// (`bsp_testkit::gpu::dedicated_counter`, the `Get-Counter` reading that showed the capture
-/// leak); `None`, with the cause printed, when the counter gave no number.
-fn dedicated_gpu(pid: u32) -> JoinHandle<Option<u64>> {
-    std::thread::spawn(move || {
-        dedicated_counter(pid).inspect_err(|error| println!("dedicated GPU memory: {error}")).ok()
-    })
+/// This process's dedicated GPU memory on every adapter (`bsp_testkit::gpu::dedicated_counter`,
+/// the `Get-Counter` reading that showed the capture leak); `None`, with the cause printed, when
+/// the counter gave no number. It starts a `pwsh`, so a hold calls it after its counters are read.
+fn dedicated_gpu() -> Option<u64> {
+    let read = dedicated_counter(std::process::id());
+    read.inspect_err(|error| println!("dedicated GPU memory: {error}")).ok()
 }
 
 /// The engine of the run and what it told.
@@ -311,19 +316,17 @@ struct FirstHold {
 /// A's first hold, one buffer: its bitrate goes from 20 to 5 Mbit/s two seconds in (module doc).
 fn first_hold(multi: &mut Multi) -> FirstHold {
     let from = seam::await_packets(1);
-    let gpu = dedicated_gpu(std::process::id());
     seam::await_packets(frames(2));
     let settings = two_game_settings(&multi.games[0], &multi.games[1]);
     let changed = with_rate(settings, &multi.games[0], Bitrate::from_mbps(5));
     multi.engine.apply_settings(&changed);
     let end = seam::await_packets(frames(2));
     let private = process_memory().0;
-    FirstHold { from, end, private, gpu: gpu.join().unwrap() }
+    FirstHold { from, end, private, gpu: dedicated_gpu() }
 }
 
 /// The 20 scripted switches, each hold ending with a manual clip (module doc); the dedicated GPU
-/// memory read in the holds [`GPU_HOLDS`] names. Only those: a reading starts a `pwsh` while the
-/// hold is measured.
+/// memory read at the end of the holds [`GPU_HOLDS`] names.
 fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3]) {
     let mut holds = Vec::with_capacity(SWITCHES);
     let mut gpu = [None; 3];
@@ -331,8 +334,6 @@ fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3]) {
         let game = (index + 1) % 2;
         let set = seam::last_pts();
         multi.focus.set(Some(&multi.games[game]));
-        let slot = GPU_HOLDS.iter().position(|&hold| hold == index + 1);
-        let reading = slot.map(|slot| (slot, dedicated_gpu(std::process::id())));
         multi.holds(game);
         seam::await_packets(frames(SETTLED));
         let settled = multi.stats();
@@ -340,8 +341,8 @@ fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3]) {
         let end = multi.stats();
         multi.engine.command(PipelineCommand::SaveClip { length: Some(HOLD_CLIP), at });
         let private = process_memory().0;
-        if let Some((slot, reading)) = reading {
-            gpu[slot] = reading.join().unwrap();
+        if let Some(slot) = GPU_HOLDS.iter().position(|&hold| hold == index + 1) {
+            gpu[slot] = dedicated_gpu();
         }
         holds.push(Hold { game, set, at, settled, end, private });
     }
@@ -541,11 +542,11 @@ fn e2e_multi_two_games_switch_twenty_times_and_keep_each_replay_buffer() {
     outside_gaps(&holds);
     assert_eq!(saves.len(), SWITCHES + 2, "every clip and the recording: {saves:?}");
     check_files(&saves, &paths, &games);
-    // Last, so every other check ran: dedicated GPU memory stays level across the switches
-    // (module doc, GPU memory).
-    let [Some(hold_2), _, Some(last)] = gpu else {
+    // Last, so every other check ran: dedicated GPU memory stays level across the switches after
+    // the warm-up (module doc, GPU memory).
+    let [_, Some(warm), Some(last)] = gpu else {
         panic!("no dedicated GPU memory reading: {gpu:?}")
     };
-    let grew = last.saturating_sub(hold_2);
-    assert!(grew <= GPU_BOUND, "dedicated GPU memory grew {} MB over 18 switches", mb(grew));
+    let grew = last.saturating_sub(warm);
+    assert!(grew <= GPU_BOUND, "dedicated GPU memory grew {} MB over 10 switches", mb(grew));
 }

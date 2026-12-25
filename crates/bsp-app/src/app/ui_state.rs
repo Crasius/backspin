@@ -143,6 +143,11 @@ impl WindowWatch {
         Self { window, seen: None, changed_at: None }
     }
 
+    /// Whether the window is on screen as it was restored ([`PlacedWindow::is_up`]).
+    pub fn is_up(&self) -> bool {
+        self.window.as_ref().is_none_or(PlacedWindow::is_up)
+    }
+
     /// Once per drawn pass: the restore's last step while it is due, then the placement to keep,
     /// when it is due.
     pub fn watch(&mut self, ctx: &egui::Context) -> Option<WindowPlacement> {

@@ -64,6 +64,7 @@ use self::retention::Retention;
 use self::stage::Stage;
 use self::ui_state::{StateFile, UiState, WindowWatch};
 use self::words::Words;
+use crate::second_start::WindowUp;
 
 /// The smallest window, in points (the clip audit's minimum window, UT-02).
 pub const MINIMUM_WINDOW: [f32; 2] = [720.0, 480.0];
@@ -159,6 +160,8 @@ pub struct App {
     was_focused: bool,
     /// The number of clips the settings' storage figures were counted from.
     usage_of: Option<usize>,
+    /// What tells a second start that the window is up, until it did.
+    window_up: Option<WindowUp>,
 }
 
 impl App {
@@ -236,6 +239,7 @@ impl App {
             quick: quick::Quick::default(),
             was_focused: true,
             usage_of: None,
+            window_up: parts.window_up,
         }
     }
 
@@ -243,6 +247,19 @@ impl App {
     #[cfg(test)]
     pub fn integrate_for_test(&mut self) {
         self.is_caption = true;
+    }
+
+    /// Says once that the window is up ([`crate::second_start`]). eframe shows it after its first
+    /// painted frame and a maximized one needs a few more, so the passes until then ask for the
+    /// one that finds it up.
+    fn announce_window(&mut self, ctx: &egui::Context) {
+        let Some(up) = &self.window_up else { return };
+        if self.window.is_up() {
+            up.announce();
+            self.window_up = None;
+        } else {
+            ctx.request_repaint();
+        }
     }
 
     /// The logic of every pass, also while the window is minimized: the news, the clips of the
@@ -542,6 +559,7 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.announce_window(ctx);
         self.every_pass(ctx);
     }
 

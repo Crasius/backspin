@@ -29,8 +29,8 @@ use windows_sys::Win32::System::Memory::{
 #[cfg(test)]
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
 
-use super::super::platform::{Reset, event, owned, set, wait, wide};
 use super::Transport;
+use crate::platform::event::{Reset, event, owned, set, wait, wide};
 
 /// The name of the event that says the app closed the section `section` (module doc, The view's
 /// side in the tests).

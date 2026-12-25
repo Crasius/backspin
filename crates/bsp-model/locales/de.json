@@ -113,8 +113,8 @@
       "left_hand": "Linke Hand"
     },
     "trail": {
-      "wrap": "Umlaufend",
-      "pan": "Mitlaufend",
+      "wrap": "Umlauf",
+      "pan": "Mitlauf",
       "spring": "Feder"
     },
     "speed": {
@@ -127,7 +127,7 @@
       "plate": "Platte",
       "grid": "Raster",
       "solid": "Einfarbig",
-      "blurred": "Unscharf"
+      "blurred": "Blur"
     },
     "pad": {
       "plate": "Platte",

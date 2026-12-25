@@ -543,7 +543,7 @@ mod tests {
         let ctx = Context::default();
         fonts::install(&ctx);
         let (mut value, mut name, mut widest) = (0.0_f32, 0.0_f32, String::new());
-        let mut segment = 0.0_f32;
+        let mut segments: Vec<(f32, String)> = Vec::new();
         // Each language takes its turn, after a frame that loads the font.
         let turns = std::iter::once(None).chain(LANGUAGES.iter().map(Some));
         for turn in turns {
@@ -596,10 +596,9 @@ mod tests {
                     .chain([(state, keys::STATE_WIDTH)]);
                 for (labels, room) in sets {
                     let cell = part(room, labels.len());
-                    for label in labels {
-                        let needed = measure(label, TypeRole::Chip.font()) + 2.0 * VALUE_PAD;
-                        segment = segment.max(needed - cell);
-                    }
+                    let widths = labels.iter().map(|label| measure(label, TypeRole::Chip.font()));
+                    let lacks = widths.map(|width| width + 2.0 * VALUE_PAD - cell);
+                    segments.extend(lacks.zip(labels.iter().map(|label| (*label).to_owned())));
                 }
                 let names = [arrange::WIDE, arrange::HIGH];
                 for label in mouse::LABELS.iter().chain(keys::LABELS).chain(&names) {
@@ -618,7 +617,8 @@ mod tests {
         assert!(value > 0.0 && value <= VALUE - 2.0 * VALUE_PAD, "the widest value: {value}");
         // One width for every row: no wider than the widest value needs, to a whole 4 points.
         assert!(VALUE - 2.0 * VALUE_PAD - value < 4.0, "the widest value {value} in {VALUE}");
-        assert!(segment <= 0.0, "a segment's label lacks {segment} of its room");
+        segments.retain(|(lack, _)| *lack > 0.0);
+        assert!(segments.is_empty(), "labels of segments lack room: {segments:?}");
         assert!(name <= LABEL - GAP, "the longest name, {widest}: {name}");
     }
 

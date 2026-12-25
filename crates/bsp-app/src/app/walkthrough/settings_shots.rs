@@ -265,7 +265,7 @@ fn controls_at_the_boards_rows(stage: &Stage, section: Section) {
         }
         Section::General => {
             let dark = rect(stage, Role::RadioButton, "Dark");
-            top_at(dark, 179.0, "Theme, a second row");
+            top_at(dark, 234.5, "Theme, the row under Language");
             assert!((dark.left() - 651.0).abs() <= 0.5, "Dark: {dark:?}");
         }
         _ => {}

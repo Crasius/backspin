@@ -2,9 +2,13 @@
 //! there, and a running program can be neither deleted nor replaced, so a start of that copy
 //! hands over at once: it copies itself into `%TEMP%\BackspinSetup\<pid>\`, starts the copy
 //! with the same arguments and [`FROM_ARG`] naming itself, and exits. The copy waits until the
-//! program it came from has let go of its file ([`wait_for_release`]) and then runs as any
-//! downloaded setup does. A rename of the running program out of the folder was the first idea;
-//! it fails whenever the temp folder lies on another drive than the install.
+//! program it came from has ended and let go of its file ([`wait_for_release`]) and then runs as
+//! any downloaded setup does. The end is an event: the process keeps the writing end of the copy's
+//! stdin open for as long as it lives, so the copy reads the end of the pipe when it is gone, with
+//! no bound and with no handle to a process (rule `anticheat`, RL016). Windows tells nobody when
+//! the ended program's file is free, which it is a moment later, so that much is polled. A rename
+//! of the running program out of the folder was the first idea; it fails whenever the temp folder
+//! lies on another drive than the install.
 //!
 //! The copies stay in the temp folder while they run; the next start of any setup removes those
 //! whose process has ended ([`sweep`]). Windows offers no per-user way to delete a file once a
@@ -23,7 +27,7 @@ use crate::swap::remove_tree;
 pub const FROM_ARG: &str = "--handed-over-from";
 /// The folder under `%TEMP%` that holds the copies.
 const FOLDER: &str = "BackspinSetup";
-/// How long the copy waits for the program it came from, in polling intervals: 10 s.
+/// How long the copy waits for the file of the ended program, in polling intervals: 10 s.
 const RELEASE_ROUNDS: u32 = 50;
 
 /// Whether the setup `exe` runs from an install folder (the app's program beside it).
@@ -33,7 +37,7 @@ pub fn runs_from_install(exe: &Path) -> bool {
 
 /// Copies `exe` into the temp folder and starts the copy with `args` and [`FROM_ARG`]; the
 /// caller exits next.
-pub fn hand_over(exe: &Path, args: &[OsString], host: &dyn Host) -> io::Result<()> {
+pub fn hand_over(exe: &Path, args: &[OsString]) -> io::Result<()> {
     let folder = std::env::temp_dir().join(FOLDER).join(std::process::id().to_string());
     fs::create_dir_all(&folder)?;
     let copy = folder.join(SETUP_EXE);
@@ -41,11 +45,13 @@ pub fn hand_over(exe: &Path, args: &[OsString], host: &dyn Host) -> io::Result<(
     let mut handed: Vec<OsString> = args.to_vec();
     handed.push(OsString::from(FROM_ARG));
     handed.push(exe.as_os_str().to_owned());
-    host.start(&copy, &handed)
+    crate::platform::start_until_we_end(&copy, &handed)
 }
 
-/// Waits until no process holds `from`, the program this copy was handed over from.
+/// Waits until the process this copy was handed over from has ended, then until no process holds
+/// its program `from` (module doc).
 pub fn wait_for_release(from: &Path, host: &dyn Host) -> io::Result<()> {
+    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
     for _ in 0..RELEASE_ROUNDS {
         if host.holders(from)?.is_empty() {
             return Ok(());
@@ -54,7 +60,7 @@ pub fn wait_for_release(from: &Path, host: &dyn Host) -> io::Result<()> {
     }
     Err(io::Error::new(
         io::ErrorKind::ResourceBusy,
-        format!("{} did not end after it handed over", from.display()),
+        format!("{} is still in use after it handed over", from.display()),
     ))
 }
 

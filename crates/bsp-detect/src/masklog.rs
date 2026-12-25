@@ -3,7 +3,7 @@
 //!
 //! `tools/detect-eval` writes one per decoded clip, so a rule change re-runs on the recorded masks
 //! in seconds instead of decoding the clips again (the colour classes and the regions are part of
-//! the file's cache key there), and the tick benchmark (`bench_tick_cost`) replays them. The
+//! the file's cache key there), and the tick's measurement (`tick_cost`) replays them. The
 //! files hold masks, not frames, and stay in the dataset folder outside the repository (DT-09).
 //!
 //! Layout, little endian: the magic `BSPMASK2`, `regions: u8`, `classes: u8`, two zero bytes,

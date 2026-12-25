@@ -199,7 +199,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
-    ("bsp-setup", &["bsp-model", "bsp-addon", "ui-theme", "ui-widgets"], &[]),
+    ("bsp-setup", &["bsp-model", "bsp-addon", "bsp-store", "ui-theme", "ui-widgets"], &[]),
     ("repo-lint", &[], &[]),
     ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games"], &[]),
     ("render-icon", &[], &[]),

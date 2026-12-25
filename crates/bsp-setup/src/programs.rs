@@ -11,6 +11,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
+
 use crate::host::Host;
 
 /// One polling interval while a program closes, in ms (our own number).
@@ -46,7 +48,7 @@ pub fn stop(host: &dyn Host, dir: &Path, addons: &[PathBuf]) -> io::Result<Stopp
         if !host.holders(program)?.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::ResourceBusy,
-                format!("{} is still running and could not be stopped", program.display()),
+                t!("failed.still_running", program = program.display().to_string()),
             ));
         }
     }

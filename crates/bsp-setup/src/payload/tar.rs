@@ -11,6 +11,8 @@
 
 use std::io::{self, Read, Write};
 
+use bsp_i18n::t;
+
 /// The size of a header and the unit of a body.
 const BLOCK: usize = 512;
 
@@ -56,10 +58,10 @@ impl<R: Read> Entries<R> {
                 b'0' | 0 => return Ok(Some(header)),
                 b'5' => {}
                 other => {
-                    return Err(invalid(format!(
-                        "{} has the entry type {:?}, which the setup does not write",
-                        header.path,
-                        char::from(other)
+                    return Err(invalid(t!(
+                        "archive.entry_type",
+                        path = &header.path,
+                        kind = format!("{:?}", char::from(other))
                     )));
                 }
             }
@@ -70,7 +72,7 @@ impl<R: Read> Entries<R> {
     pub fn copy_body(&mut self, out: &mut impl Write) -> io::Result<u64> {
         let copied = io::copy(&mut (&mut self.reader).take(self.body_left), out)?;
         if copied != self.body_left {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the archive ends in a file"));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, t!("archive.ends")));
         }
         self.body_left = 0;
         Ok(copied)
@@ -79,7 +81,7 @@ impl<R: Read> Entries<R> {
     /// The current file's body as bytes (a manifest; [`Self::copy_body`] for a program).
     pub fn read_body(&mut self, limit: u64) -> io::Result<Vec<u8>> {
         if self.body_left > limit {
-            return Err(invalid(format!("a file of {} bytes, more than {limit}", self.body_left)));
+            return Err(invalid(t!("archive.too_long", bytes = self.body_left, limit)));
         }
         let mut bytes = Vec::new();
         self.copy_body(&mut bytes)?;
@@ -98,7 +100,7 @@ impl<R: Read> Entries<R> {
         let left = self.body_left + self.padding;
         let skipped = io::copy(&mut (&mut self.reader).take(left), &mut io::sink())?;
         if skipped != left {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the archive ends in a file"));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, t!("archive.ends")));
         }
         self.body_left = 0;
         self.padding = 0;
@@ -109,23 +111,23 @@ impl<R: Read> Entries<R> {
 /// The header block's path, size and entry type.
 fn parse(block: &[u8; BLOCK]) -> io::Result<(Header, u8)> {
     let field = |start: usize, len: usize| block.get(start..start + len).unwrap_or_default();
-    let stored = octal(field(148, 8)).ok_or_else(|| invalid("a header checksum is not octal"))?;
+    let stored = octal(field(148, 8)).ok_or_else(|| invalid(t!("archive.checksum_unread")))?;
     let sum: u64 = block
         .iter()
         .enumerate()
         .map(|(at, &byte)| if (148..156).contains(&at) { u64::from(b' ') } else { u64::from(byte) })
         .sum();
     if sum != stored {
-        return Err(invalid("a header's checksum does not match; the payload is damaged"));
+        return Err(invalid(t!("archive.damaged")));
     }
     if !field(257, 5).starts_with(b"ustar") {
-        return Err(invalid("an entry is not in the ustar format"));
+        return Err(invalid(t!("archive.not_ustar")));
     }
     let name = text(field(0, 100))?;
     let prefix = text(field(345, 155))?;
     let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
     let size =
-        octal(field(124, 12)).ok_or_else(|| invalid(format!("{path}: its size is not octal")))?;
+        octal(field(124, 12)).ok_or_else(|| invalid(t!("archive.size_unread", path = &path)))?;
     let kind = block.get(156).copied().unwrap_or_default();
     Ok((Header { path: path.trim_end_matches('/').to_owned(), size }, kind))
 }
@@ -134,7 +136,7 @@ fn parse(block: &[u8; BLOCK]) -> io::Result<(Header, u8)> {
 fn text(field: &[u8]) -> io::Result<String> {
     let end = field.iter().position(|&byte| byte == 0).unwrap_or(field.len());
     let bytes = field.get(..end).unwrap_or_default();
-    String::from_utf8(bytes.to_vec()).map_err(|_| invalid("a path in the archive is not UTF-8"))
+    String::from_utf8(bytes.to_vec()).map_err(|_| invalid(t!("archive.not_utf8")))
 }
 
 /// An octal number field, padded with spaces or NULs.

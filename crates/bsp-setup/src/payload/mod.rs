@@ -26,7 +26,8 @@ use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
 
-use bsp_addon::manifest::{Capability, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
+use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
+use bsp_i18n::{language, t};
 use flate2::read::GzDecoder;
 
 pub mod tar;
@@ -53,17 +54,18 @@ impl Place {
     pub fn of(path: &str) -> io::Result<Self> {
         let parts: Vec<&str> = path.split('/').collect();
         let bad = |why: &str| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("payload path {path:?}: {why}"))
+            let words = t!("payload.path", path = format!("{path:?}"), why);
+            io::Error::new(io::ErrorKind::InvalidData, words)
         };
         if parts.iter().any(|part| !is_plain_name(part)) {
-            return Err(bad("each part must be a plain file or folder name"));
+            return Err(bad(t!("payload.plain_names")));
         }
         match parts.as_slice() {
             [file] if *file != ADDONS_DIR => Ok(Self::Base((*file).to_owned())),
             [ADDONS_DIR, id, file] if bsp_addon::is_id(id) => {
                 Ok(Self::Addon { id: (*id).to_owned(), file: (*file).to_owned() })
             }
-            _ => Err(bad("only base files and files of addons/<id>/ may stand in it")),
+            _ => Err(bad(t!("payload.other_files"))),
         }
     }
 
@@ -130,9 +132,11 @@ impl Payload {
         let len = std::str::from_utf8(digits)
             .ok()
             .and_then(|digits| u64::from_str_radix(digits, 16).ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the trailer's length"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, t!("payload.trailer_length"))
+            })?;
         let offset = start.checked_sub(len).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "the trailer names more bytes than the file")
+            io::Error::new(io::ErrorKind::InvalidData, t!("payload.trailer_too_long"))
         })?;
         Ok(Some(Self { file: file.to_owned(), offset, len }))
     }
@@ -176,7 +180,7 @@ impl Payload {
             let Some(package) = contents.addons.get_mut(&id) else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("addons/{id}/ has no {MANIFEST_FILE}"),
+                    t!("payload.no_manifest", id = &id, file = MANIFEST_FILE),
                 ));
             };
             package.bytes = bytes;
@@ -187,22 +191,29 @@ impl Payload {
 
 /// The add-on `id` from its manifest's `bytes`: checked as the base checks it
 /// (`Manifest::problem`), named by its `name` and described by its optional `description`, a
-/// field the base ignores; without one, by the targets it offers.
+/// field the base ignores; without one, by the targets it offers. Its words are the ones of the language
+/// in use, where the manifest brings them.
 pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
-    let invalid = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
-    let manifest: Manifest = serde_json::from_slice(bytes)
-        .map_err(|error| invalid(format!("addons/{id}/{MANIFEST_FILE}: {error}")))?;
+    let invalid = |why: String| {
+        let words = t!("payload.manifest", id, file = MANIFEST_FILE, why);
+        io::Error::new(io::ErrorKind::InvalidData, words)
+    };
+    let manifest: Manifest =
+        serde_json::from_slice(bytes).map_err(|error| invalid(error.to_string()))?;
     if let Some(problem) = manifest.problem(id) {
-        return Err(invalid(format!("addons/{id}/{MANIFEST_FILE}: {problem:?}")));
+        return Err(invalid(format!("{problem:?}")));
     }
-    let description = serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|value| value.get("description")?.as_str().map(str::to_owned))
-        .filter(|line| !line.trim().is_empty());
+    let tag = language().tag;
+    let translated = manifest.translations.get(tag).and_then(|words| words.description.clone());
+    let own = || {
+        let value = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
+        value.get("description")?.as_str().map(str::to_owned)
+    };
+    let description = translated.or_else(own).filter(|line| !line.trim().is_empty());
     let line = description.unwrap_or_else(|| targets_line(&manifest));
     Ok(AddonPackage {
         id: id.to_owned(),
-        name: manifest.name,
+        name: manifest.name_in(tag).to_owned(),
         line,
         version: manifest.version,
         bytes: 0,
@@ -211,23 +222,21 @@ pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
 
 /// "Keeps copies of your clips on S3-compatible storage." from the targets a manifest offers.
 fn targets_line(manifest: &Manifest) -> String {
-    let labels: Vec<&str> = manifest
-        .capabilities
-        .iter()
-        .flat_map(|capability| match capability {
-            Capability::Target { targets } => targets.iter().map(|t| t.label.as_str()).collect(),
-            Capability::Unknown => Vec::new(),
-        })
-        .collect();
-    if labels.is_empty() {
-        format!("Adds {} to Backspin.", manifest.name)
-    } else {
-        format!("Keeps copies of your clips on {}.", labels.join(" and "))
+    let tag = language().tag;
+    let labels = manifest
+        .targets()
+        .filter_map(|target| manifest.label_in(&target.id, tag))
+        .map(str::to_owned);
+    match labels.reduce(|first, second| t!("payload.and", first, second)) {
+        Some(places) => t!("payload.keeps", places),
+        None => t!("payload.adds", name = manifest.name_in(tag)),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bsp_i18n::{LANGUAGES, set_language};
+
     use super::*;
 
     #[test]
@@ -262,6 +271,22 @@ mod tests {
         let package = describe("cloud-s3", without).unwrap();
         assert_eq!(package.name, "Cloud storage (S3)");
         assert_eq!(package.line, "Keeps copies of your clips on S3-compatible storage.");
+    }
+
+    #[test]
+    fn an_add_on_is_described_in_the_language_in_use_where_its_manifest_brings_it() {
+        let with = br#"{"id":"share","name":"Network share (NAS)","version":"0.1.0","contract":1,
+            "exe":"Backspin Share.exe","description":"Moves old clips to your NAS.",
+            "translations":{"de":{"name":"Netzwerkfreigabe (NAS)",
+            "description":"Verschiebt alte Clips auf dein NAS."}}}"#;
+        let told = || describe("share", with).map(|package| (package.name, package.line)).unwrap();
+        let [english, german] = &LANGUAGES;
+        set_language(german);
+        let translated = told();
+        set_language(english);
+        let of = |name: &str, line: &str| (name.to_owned(), line.to_owned());
+        assert_eq!(translated, of("Netzwerkfreigabe (NAS)", "Verschiebt alte Clips auf dein NAS."));
+        assert_eq!(told(), of("Network share (NAS)", "Moves old clips to your NAS."));
     }
 
     #[test]

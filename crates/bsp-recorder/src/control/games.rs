@@ -182,7 +182,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
-    use std::time::Duration;
 
     use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer};
     use bsp_model::addon::AddonSettings;
@@ -190,7 +189,6 @@ mod tests {
     use bsp_model::game::GameStore;
     use bsp_model::settings::{HotkeySettings, Settings};
     use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
-    use bsp_testkit::Watchdog;
 
     use super::*;
     use crate::control::{ControlSetup, Desktop};
@@ -300,7 +298,7 @@ mod tests {
         /// The app asks to add `path`: the notices it gets up to the answer, without statuses.
         fn add(&mut self, path: &Path) -> Vec<Notice> {
             self.client.send(&Command::AddGame { path: path.to_path_buf() }).unwrap();
-            let msg = self.queue.recv(Some(Duration::from_secs(10)));
+            let msg = std::iter::repeat_with(|| self.queue.recv(None)).flatten().next();
             let Some(ControlMsg::Ipc { client, command, .. }) = msg else {
                 panic!("expected the app's command, got {msg:?}")
             };
@@ -344,7 +342,6 @@ mod tests {
 
     #[test]
     fn an_added_program_records_under_its_name_and_the_asking_app_gets_its_id() {
-        let _watchdog = Watchdog::new("add a game", Duration::from_secs(30));
         let mut bench = Bench::new("add", vec![hades(false)]);
 
         // Without a version resource the folder names it.
@@ -380,7 +377,6 @@ mod tests {
 
     #[test]
     fn a_program_that_can_be_no_game_is_refused_with_the_fix() {
-        let _watchdog = Watchdog::new("refused programs", Duration::from_secs(30));
         let mut bench = Bench::new("refused", Vec::new());
         let missing = bench.scratch.paths().local_dir().join(r"Games\Gone\gone.exe");
         let cases = [

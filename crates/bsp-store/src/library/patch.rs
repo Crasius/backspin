@@ -20,6 +20,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
@@ -27,7 +28,7 @@ use bsp_model::clip::copy::read_copies;
 use bsp_model::ids::ClipId;
 use serde_json::{Map, Value};
 
-use super::lock::ClipLock;
+use super::lock::{self, ClipLock};
 use crate::{at_path, atomic};
 
 /// The sidecar version that has `copies` (module doc, The version).
@@ -55,7 +56,17 @@ impl CopyPatch {
 /// whether the file changed. Fails when the file is gone, holds another clip or is not a JSON
 /// object, and when another writer holds the clip longer than the lock's wait.
 pub fn patch_copy(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -> io::Result<bool> {
-    let _lock = ClipLock::take(clip)?;
+    patch_copy_within(sidecar_path, clip, patch, Some(lock::WAIT))
+}
+
+/// [`patch_copy`] with the bound of its wait for the lock ([`ClipLock::take_within`]).
+pub(super) fn patch_copy_within(
+    sidecar_path: &Path,
+    clip: ClipId,
+    patch: &CopyPatch,
+    wait: Option<Duration>,
+) -> io::Result<bool> {
+    let _lock = ClipLock::take_within(clip, wait)?;
     patch_file(sidecar_path, clip, patch)
 }
 

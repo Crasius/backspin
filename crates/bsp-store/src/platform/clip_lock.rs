@@ -9,8 +9,8 @@
 //! A mutex belongs to the thread that took it and must be released by that thread
 //! \[docs: `ReleaseMutex`\], so [`HeldMutex`] is not `Send`.
 //!
-//! The wait's bound is a deadline on the QPC clock (`bsp_model::time::QpcClock`), the clock the
-//! rest of the app measures with. `WaitForSingleObject` times its timeout on the system's timer
+//! The wait's bound, when the caller gives one, is a deadline on the QPC clock
+//! (`bsp_model::time::QpcClock`), the clock the rest of the app measures with. `WaitForSingleObject` times its timeout on the system's timer
 //! ticks and may return up to a tick before it \[docs: `Sleep`, "the thread may sleep for less
 //! than the specified length"\]: a writer measured 1.9990 s of a 2 s bound. A wait
 //! that ends early on the QPC clock waits again for what is left, so a writer never gives up
@@ -25,7 +25,9 @@ use bsp_model::time::{Clock, HNS_PER_MILLI, QpcClock, TimeSpan};
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexW, INFINITE, ReleaseMutex, WaitForSingleObject,
+};
 use windows::core::HSTRING;
 
 use super::to_io;
@@ -40,20 +42,23 @@ pub(crate) struct HeldMutex {
 
 impl HeldMutex {
     /// Takes the mutex `name`, creating it when no process holds a handle to it, and waits up
-    /// to `wait` for another holder to release it. `TimedOut` when it stays held.
-    pub(crate) fn take(name: &str, wait: Duration) -> io::Result<Self> {
+    /// to `wait` for another holder to release it, without a bound when there is none.
+    /// `TimedOut` when it stays held.
+    pub(crate) fn take(name: &str, wait: Option<Duration>) -> io::Result<Self> {
         let name = HSTRING::from(name);
         // SAFETY: the name is a valid null-terminated wide string that outlives the call;
         // default security, not owned at creation.
         let handle = unsafe { CreateMutexW(None, false, &name) }.map_err(|e| to_io(&e))?;
-        let bound = TimeSpan::from_hns(i64::try_from(wait.as_nanos() / 100).unwrap_or(i64::MAX));
-        let deadline = QpcClock.now() + bound;
+        let deadline = wait.map(|wait| {
+            let bound = i64::try_from(wait.as_nanos() / 100).unwrap_or(i64::MAX);
+            QpcClock.now() + TimeSpan::from_hns(bound)
+        });
         let waited = loop {
-            let left = deadline.since(QpcClock.now());
+            let left = deadline.map_or(INFINITE, |end| millis_up(end.since(QpcClock.now())));
             // SAFETY: the handle is the live mutex this call just opened.
-            let waited = unsafe { WaitForSingleObject(handle, millis_up(left)) };
+            let waited = unsafe { WaitForSingleObject(handle, left) };
             // The wait's own timer counts in clock ticks and may end a tick early (module doc).
-            if waited != WAIT_TIMEOUT || QpcClock.now() >= deadline {
+            if waited != WAIT_TIMEOUT || deadline.is_none_or(|end| QpcClock.now() >= end) {
                 break waited;
             }
         };

@@ -42,14 +42,7 @@ use crate::{at_path, atomic};
 
 /// How long a writer waits for another one to finish with the clip (our own bound: a holder
 /// reads and writes one small file).
-#[cfg(not(test))]
 pub(crate) const WAIT: Duration = Duration::from_secs(2);
-/// In this crate's tests longer than any pause. Two processes race for one lock there, and the
-/// resource guard suspends both for minutes on a loaded machine, which the product's bound counts
-/// as waiting. The race's `Watchdog` is its hang guard, and the bound itself is tested with a
-/// short one (`take_within`).
-#[cfg(test)]
-pub(crate) const WAIT: Duration = Duration::from_secs(3600);
 
 /// The clip's lock, held until dropped. Bound to the thread that took it.
 #[derive(Debug)]
@@ -60,12 +53,12 @@ pub(crate) struct ClipLock {
 impl ClipLock {
     /// Takes the lock of `clip`, waiting up to [`WAIT`] for another writer.
     pub(crate) fn take(clip: ClipId) -> io::Result<Self> {
-        Self::take_within(clip, WAIT)
+        Self::take_within(clip, Some(WAIT))
     }
 
-    /// Takes the lock of `clip`, waiting up to `wait` for another writer: [`Self::take`] with
-    /// its bound, a test with a short one.
-    fn take_within(clip: ClipId, wait: Duration) -> io::Result<Self> {
+    /// [`Self::take`] with its bound; without one it waits until the lock is free, as the race
+    /// of two processes does.
+    pub(super) fn take_within(clip: ClipId, wait: Option<Duration>) -> io::Result<Self> {
         HeldMutex::take(&name(clip), wait).map(|held| Self { _held: held })
     }
 }

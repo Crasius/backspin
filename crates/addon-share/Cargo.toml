@@ -36,7 +36,6 @@ ui-widgets.workspace = true
 [dev-dependencies]
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
-bsp-testkit.workspace = true
 # The settings page's walkthrough and shots (src/ui/tests.rs).
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

@@ -49,7 +49,6 @@ windows-sys = { workspace = true, features = [
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-ipc.workspace = true
-bsp-testkit.workspace = true
 # The log the secrets test reads.
 tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

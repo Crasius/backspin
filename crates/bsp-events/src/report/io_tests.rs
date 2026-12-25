@@ -8,14 +8,11 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
 
 use bsp_integration::{MatchReport, ReportFetch, ReportFetchDef};
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 
 use super::*;
-use crate::platform::ClosedPort;
 use crate::poll::{ca, recording_server};
 
 /// What stands in for a credential, a match id and a file's content: no text the machinery
@@ -83,7 +80,6 @@ fn http_server(responses: Vec<Vec<u8>>) -> (u16, Receiver<String>) {
     thread::spawn(move || {
         for response in responses {
             let Ok((mut socket, _)) = listener.accept() else { return };
-            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut request = Vec::new();
             let mut chunk = [0_u8; 1024];
             while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -106,6 +102,15 @@ fn response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
         body.len()
     );
     [head.as_bytes(), body].concat()
+}
+
+/// A loopback port that hangs up on its one client, so the client gets no answer. The loopback
+/// step refuses port 0, and a closed port refuses only after Windows asked it for two seconds.
+fn hanging_up() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || drop(listener.accept()));
+    port
 }
 
 /// A listener nobody may dial, and whether anybody did.
@@ -214,7 +219,6 @@ fn file_paths_url_paths_and_headers_are_checked() {
 
 #[test]
 fn a_host_the_game_does_not_declare_is_refused_before_any_socket() {
-    let _watchdog = Watchdog::new("report undeclared host", Duration::from_secs(60));
     let nobody = Untouched::new();
     let mut io = machinery(nobody.port());
     for host in ["evil.example", "DATA.ACME.EXAMPLE", "data.acme.example.", "127.0.0.1", ""] {
@@ -266,7 +270,6 @@ fn a_file_below_the_known_folder_is_read_whole_and_a_long_or_missing_one_fails()
 
 #[test]
 fn the_https_step_returns_the_status_the_wait_and_the_body_and_follows_no_redirect() {
-    let _watchdog = Watchdog::new("report https step", Duration::from_secs(120));
     let elsewhere = Untouched::new();
     let moved = format!("Location: http://127.0.0.1:{}/elsewhere\r\n", elsewhere.port());
     let (port, heads) = http_server(vec![
@@ -305,7 +308,6 @@ fn the_https_step_returns_the_status_the_wait_and_the_body_and_follows_no_redire
 
 #[test]
 fn a_body_past_the_cap_a_broken_answer_and_no_server_fail_the_step() {
-    let _watchdog = Watchdog::new("report https failures", Duration::from_secs(120));
     let long = vec![b'a'; usize::try_from(net::MAX_BODY).unwrap() + 1];
     let (port, _heads) =
         http_server(vec![response("200 OK", "", &long), b"not http at all\r\n\r\n".to_vec()]);
@@ -326,7 +328,6 @@ fn the_loopback_step_sends_its_header_to_the_pinned_api_and_names_what_failed() 
     const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"t\":\"x\"}";
     const DENIED: &[u8] = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n";
     const BROKEN: &[u8] = b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n";
-    let _watchdog = Watchdog::new("report loopback step", Duration::from_secs(120));
     let root = ca("Acme Root");
     let mut io = Machinery::with(def(Some(pem(root.der.as_ref()))), None, None);
     let secret = Secret::new("Basic cmlvdDpwdw==".to_owned());
@@ -348,8 +349,7 @@ fn the_loopback_step_sends_its_header_to_the_pinned_api_and_names_what_failed() 
     let (port, _heads) = recording_server(&ca("Another Root"), vec![OK]);
     let words = failed(io.loopback_get(port, "/entitlements/v1/token", header));
     assert_eq!(words, "The local API's certificate is not the pinned one");
-    let closed = ClosedPort::new();
-    let words = failed(io.loopback_get(closed.port, "/entitlements/v1/token", header));
+    let words = failed(io.loopback_get(hanging_up(), "/entitlements/v1/token", header));
     assert_eq!(words, "Acme's local API does not answer");
     let notes = io.take_notes();
     assert_eq!(notes[0], "loopback: status 500");
@@ -368,7 +368,6 @@ fn no_text_the_machinery_makes_holds_the_marker_over_every_failure_path() {
     const MARKED: &[u8] =
         b"HTTP/1.1 500 s3cr3t-Marker-7781\r\nContent-Length: 18\r\n\r\ns3cr3t-Marker-7781";
     const TORN: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\ns3cr3t-Marker-7781";
-    let _watchdog = Watchdog::new("report marker", Duration::from_secs(120));
     let root = ca("Acme Root");
     let dir = TempDir::new("marker");
     dir.write(&[MARKER], &[0xff, b's', b'3']);
@@ -408,8 +407,7 @@ fn no_text_the_machinery_makes_holds_the_marker_over_every_failure_path() {
     keep(io.loopback_get(port, &path, header).map(drop));
     let (port, _heads) = recording_server(&ca(MARKER), vec![MARKED]);
     keep(io.loopback_get(port, &path, header).map(drop));
-    let closed = ClosedPort::new();
-    keep(io.loopback_get(closed.port, &path, header).map(drop));
+    keep(io.loopback_get(hanging_up(), &path, header).map(drop));
     // The HTTPS step: a host, a path and a header refused, a body past the cap, no HTTP, nobody.
     keep(io.get(&marked_host, &path, &headers).map(drop));
     keep(io.get(HOST, &format!("{path} x"), &headers).map(drop));

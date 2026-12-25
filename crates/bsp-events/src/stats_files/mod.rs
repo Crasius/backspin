@@ -252,7 +252,7 @@ mod tests {
     /// written at once, the one whose name sorts last.
     #[test]
     fn the_player_who_last_finished_a_run_is_the_root() {
-        let at = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        let at = |secs| std::time::UNIX_EPOCH + Duration::from_secs(secs);
         let player = |name: &str, secs| (PathBuf::from(name), at(secs));
         let players = vec![player("A1", 30), player("B2", 50), player("C3", 40)];
         assert_eq!(last_written(players), Some(PathBuf::from("B2")));

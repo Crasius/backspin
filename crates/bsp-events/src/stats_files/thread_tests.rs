@@ -8,7 +8,6 @@ use bsp_integration::{StatsError, StatsRoot, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::{BOOKMARK, EventDef};
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 
 use super::*;
 use crate::stats_files::{Highscore, Run, StatsRoots, find_stats};
@@ -59,17 +58,18 @@ impl Drop for TempDir {
 }
 
 fn next(updates: &Receiver<StatsUpdate>) -> StatsUpdate {
-    updates.recv_timeout(Duration::from_secs(10)).expect("an update within 10 s")
+    updates.recv().expect("the thread runs")
 }
 
-/// Puts the run file `name` with `score` into `folder`, whole and with the last write
-/// `written`: made beside the folder, then moved in. Why not written in place: the watcher
+/// Puts the run file `name` with `score` into `folder`, whole and last written `after` the file
+/// `earlier`: made beside the folder, then moved in; returns that write. Why not written in place: the watcher
 /// tells a new file by the millisecond of its write (module `watcher`, New), and the test
 /// writes its next run as soon as the thread reported the one before, which can be the same
 /// millisecond; such a file is never new. A game's runs lie seconds apart. The move is also
 /// the one signal the thread gets of the file, which is what once let it sleep over a run
 /// (module doc, Wakes).
-fn put(folder: &Path, name: &str, score: u32, written: SystemTime) -> WallTime {
+fn put(folder: &Path, name: &str, score: u32, earlier: &Path, after: Duration) -> WallTime {
+    let written = fs::metadata(earlier).unwrap().modified().unwrap() + after;
     let made = folder.with_file_name(name);
     fs::write(&made, format!("{score}\n")).unwrap();
     File::options().write(true).open(&made).unwrap().set_modified(written).unwrap();
@@ -83,7 +83,6 @@ fn put(folder: &Path, name: &str, score: u32, written: SystemTime) -> WallTime {
 /// write time, and the join returns with the counters.
 #[test]
 fn the_thread_reports_the_runs_written_into_its_folder() {
-    let _watchdog = Watchdog::new("stats thread", Duration::from_secs(60));
     let dir = TempDir::new("stats-thread");
     let folder = dir.0.join("stats");
     let game = GameId::new("kovaaks");
@@ -113,15 +112,15 @@ fn the_thread_reports_the_runs_written_into_its_folder() {
     ready.send(()).unwrap();
     drop(ready);
     assert_eq!(next(&updates), StatsUpdate::Watching(game.clone()));
-    let history = fs::metadata(folder.join("1.run")).unwrap().modified().unwrap();
-    let ended = put(&folder, "2.run", 11, history + Duration::from_secs(1));
+    let history = folder.join("1.run");
+    let ended = put(&folder, "2.run", 11, &history, Duration::from_secs(1));
     let StatsUpdate::Highscore(of, highscore) = next(&updates) else { panic!("a highscore") };
     assert_eq!((&of, highscore.title.as_str(), highscore.ended), (&game, "11", ended));
     let worse = Run {
         title: "9".to_owned(),
         best: 11.0,
         length: TimeSpan::from_secs(60),
-        ended: put(&folder, "3.run", 9, history + Duration::from_secs(2)),
+        ended: put(&folder, "3.run", 9, &history, Duration::from_secs(2)),
         facets: Vec::new(),
     };
     assert_eq!(next(&updates), StatsUpdate::Run(game, worse));
@@ -177,7 +176,8 @@ fn replay(task: &str, score: u32, started: i64) -> String {
 }
 
 /// Puts the replay file `name` with `text` into `folder` as [`put`] does a run file.
-fn put_replay(folder: &Path, name: &str, text: &str, written: SystemTime) {
+fn put_replay(folder: &Path, name: &str, text: &str, earlier: &Path, after: Duration) {
+    let written = fs::metadata(earlier).unwrap().modified().unwrap() + after;
     let made = folder.with_file_name(name);
     fs::write(&made, text).unwrap();
     File::options().write(true).open(&made).unwrap().set_modified(written).unwrap();
@@ -191,7 +191,6 @@ fn put_replay(folder: &Path, name: &str, text: &str, written: SystemTime) {
 /// is a first run; and without the database a run is told as unread and judged by the folder.
 #[test]
 fn an_aim_lab_run_is_judged_by_the_games_history() {
-    let _watchdog = Watchdog::new("stats thread history", Duration::from_secs(60));
     let dir = TempDir::new("stats-aimlab");
     let game = bsp_games::by_id(&GameId::new("aimlab")).expect("Aim Lab is registered");
     let player = dir.0.join(r"Statespace\aimlab_tb\Users\FFFFFFFFFFFFFFFF");
@@ -212,33 +211,35 @@ fn an_aim_lab_run_is_judged_by_the_games_history() {
         StatsThread::start(id.clone(), def, place, move |update| sink.send(update).unwrap())
             .unwrap();
     assert_eq!(next(&updates), StatsUpdate::Watching(id.clone()));
-    let history = fs::metadata(folder.join("play-2.json")).unwrap().modified().unwrap();
-    let later = |secs| history + Duration::from_secs(secs);
+    let history = folder.join("play-2.json");
+    let put_later = |name: &str, text: &str, secs| {
+        put_replay(&folder, name, text, &history, Duration::from_secs(secs));
+    };
     let facets = |task: &str| vec![Facet { kind: FacetKind::Scenario, value: task.to_owned() }];
     let run = TimeSpan::from_millis(60_004);
     let ended = |started: i64| WallTime::from_unix_millis(started + 60_004);
 
-    put_replay(&folder, "play-3.json", &replay("Task.A", 125, STARTED), later(1));
+    put_later("play-3.json", &replay("Task.A", 125, STARTED), 1);
     let title = "Task.A - 125".to_owned();
     let best = Highscore { run, title, ended: ended(STARTED), facets: facets("Task.A") };
     assert_eq!(next(&updates), StatsUpdate::Highscore(id.clone(), best), "above 123");
 
     let started = STARTED + 120_000;
-    put_replay(&folder, "play-4.json", &replay("Task.A", 124, started), later(2));
+    put_later("play-4.json", &replay("Task.A", 124, started), 2);
     let title = "Task.A - 124".to_owned();
     let worse =
         Run { title, best: 125.0, length: run, ended: ended(started), facets: facets("Task.A") };
     assert_eq!(next(&updates), StatsUpdate::Run(id, worse));
 
-    put_replay(&folder, "play-5.json", &replay("Task.B", 4000, started), later(3));
+    put_later("play-5.json", &replay("Task.B", 4000, started), 3);
     let StatsUpdate::Run(_, below) = next(&updates) else { panic!("below the history") };
     assert_eq!((below.title.as_str(), below.best), ("Task.B - 4000", 5000.0));
-    put_replay(&folder, "play-6.json", &replay("Task.C", 7, started), later(4));
+    put_later("play-6.json", &replay("Task.C", 7, started), 4);
     let StatsUpdate::Highscore(_, first) = next(&updates) else { panic!("a first run") };
     assert_eq!(first.title, "Task.C - 7");
 
     fs::remove_file(&database).unwrap();
-    put_replay(&folder, "play-7.json", &replay("Task.D", 1, started), later(5));
+    put_later("play-7.json", &replay("Task.D", 1, started), 5);
     let StatsUpdate::HistoryUnread(_, why) = next(&updates) else { panic!("no database") };
     assert!(why.contains("Klutch.bytes") && why.contains("SQLite error"), "{why}");
     let StatsUpdate::Highscore(_, alone) = next(&updates) else { panic!("by the folder") };

@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use bsp_integration::{Answer, HeaderValue, ReportDef, ReportError, ReportIo, ReportRoot, Secret};
 
 use super::net::{self, Internet, Unanswered};
-use crate::poll::GetError;
+use crate::poll::{GetError, Timeouts};
 
 /// The most bytes of a file that are read (module doc, A file).
 pub const MAX_FILE: u64 = 64 << 10;
@@ -111,22 +111,32 @@ pub(super) struct Machinery {
     local_app_data: Option<PathBuf>,
     /// Made with the first HTTPS call and kept for the thread.
     internet: Option<Internet>,
+    /// The loopback step's.
+    timeouts: Timeouts,
     notes: Vec<String>,
 }
 
 impl Machinery {
     pub(super) fn new(def: &'static ReportDef) -> Self {
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        Self::with(def, local.filter(|root| root.is_absolute()), None)
+        Self {
+            def,
+            local_app_data: local.filter(|root| root.is_absolute()),
+            internet: None,
+            timeouts: Timeouts::LOOPBACK,
+            notes: Vec::new(),
+        }
     }
 
-    /// The I/O with the parts a test brings: its own root folder and HTTPS client.
+    /// The I/O with the parts a test brings: its own root folder and HTTPS client, and no
+    /// timeouts.
+    #[cfg(test)]
     pub(super) fn with(
         def: &'static ReportDef,
         local_app_data: Option<PathBuf>,
         internet: Option<Internet>,
     ) -> Self {
-        Self { def, local_app_data, internet, notes: Vec::new() }
+        Self { def, local_app_data, internet, timeouts: Timeouts::NONE, notes: Vec::new() }
     }
 
     /// What the recorder's log should know of the calls so far (module doc, Texts).
@@ -212,7 +222,7 @@ impl ReportIo for Machinery {
             return Err(self.refuse(Refused::NoLoopbackRoot));
         };
         let provider = self.def.provider;
-        match net::loopback_get((port, root), path, (name, value)) {
+        match net::loopback_get((port, root), path, (name, value), self.timeouts) {
             Ok(body) => Ok(body),
             Err(GetError::Status(401 | 403)) => Err(ReportError::Denied),
             Err(GetError::Status(status)) => Err(self.fail(

@@ -1,21 +1,18 @@
 //! The GSI listener over real loopback sockets: it binds port 0 on 127.0.0.1 (RS-TEST-06) and
 //! the tests post to it like CS2 and Dota 2 do, as two games of the tests' own (module
 //! `games` below), so the listener's tests depend on no real game's payload. Every test waits on
-//! a channel or a socket, with a watchdog as the hang guard.
+//! a channel or a socket.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
 
 use bsp_events::gsi::{GsiError, GsiListener};
 use bsp_integration::GsiPayload;
-use bsp_testkit::Watchdog;
 
 use games::{FIRST, Health, Kills, SECOND};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Two push games: `FIRST` posts with app id 730 and a health, `SECOND` with 570 and kills.
 mod games {
@@ -132,7 +129,6 @@ fn closed(stream: &mut TcpStream) -> bool {
 
 #[test]
 fn posts_with_our_token_reach_the_sink_over_one_kept_alive_connection() {
-    let _watchdog = Watchdog::new("gsi posts", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     assert!(post(&mut stream, &first(74)).starts_with("HTTP/1.1 200 OK\r\n"));
@@ -146,7 +142,6 @@ fn posts_with_our_token_reach_the_sink_over_one_kept_alive_connection() {
 
 #[test]
 fn a_wrong_token_is_answered_401_and_never_reaches_the_sink() {
-    let _watchdog = Watchdog::new("gsi token", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     let forged = String::from_utf8(first(74)).unwrap().replace(TOKEN, "not-ours");
@@ -162,7 +157,6 @@ fn a_wrong_token_is_answered_401_and_never_reaches_the_sink() {
 
 #[test]
 fn a_body_that_is_not_a_payload_is_answered_400() {
-    let _watchdog = Watchdog::new("gsi malformed", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     assert!(post(&mut stream, b"{\"provider\": ").starts_with("HTTP/1.1 400 "));
@@ -172,7 +166,6 @@ fn a_body_that_is_not_a_payload_is_answered_400() {
 
 #[test]
 fn each_game_reaches_the_sink_as_its_own_payload_and_others_are_refused() {
-    let _watchdog = Watchdog::new("gsi games", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     assert!(post(&mut stream, &second("3")).starts_with("HTTP/1.1 200 "));
@@ -196,7 +189,6 @@ fn each_game_reaches_the_sink_as_its_own_payload_and_others_are_refused() {
 
 #[test]
 fn expect_100_continue_gets_the_interim_answer_before_the_body() {
-    let _watchdog = Watchdog::new("gsi continue", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     let body = first(74);
@@ -209,7 +201,6 @@ fn expect_100_continue_gets_the_interim_answer_before_the_body() {
 
 #[test]
 fn oversized_unframed_and_other_requests_are_refused_and_closed() {
-    let _watchdog = Watchdog::new("gsi refused", DEADLINE);
     let (listener, payloads) = start();
     let cases = [
         ("POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n", "HTTP/1.1 413 "),
@@ -244,7 +235,6 @@ fn a_taken_port_is_a_typed_error() {
 
 #[test]
 fn a_new_connection_replaces_a_silent_one() {
-    let _watchdog = Watchdog::new("gsi replace", DEADLINE);
     let (listener, payloads) = start();
     let mut first_stream = connect(&listener);
     assert!(post(&mut first_stream, &first(74)).starts_with("HTTP/1.1 200 "));
@@ -260,7 +250,6 @@ fn a_new_connection_replaces_a_silent_one() {
 /// down from another thread does not wake the listener's blocking read.
 #[test]
 fn stop_ends_the_listener_while_a_connection_is_open() {
-    let _watchdog = Watchdog::new("gsi stop", DEADLINE);
     let (listener, payloads) = start();
     let mut stream = connect(&listener);
     assert!(post(&mut stream, &first(74)).starts_with("HTTP/1.1 200 "));

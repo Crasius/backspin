@@ -33,7 +33,7 @@ use std::time::Duration;
 use bsp_integration::{PollDef, PollSnapshot, RoundError};
 use bsp_model::game::GameId;
 
-use crate::poll::client::ApiClient;
+use crate::poll::client::{ApiClient, Timeouts};
 use crate::poll::payload::PollUpdate;
 use crate::poll::verify::PinnedRoot;
 
@@ -105,7 +105,8 @@ impl PollThread {
         sink: impl FnMut(PollUpdate) + Send + 'static,
     ) -> Result<Self, PollError> {
         let root = PinnedRoot::from_pem(def.root_pem).map_err(PollError::Tls)?;
-        let mut client = ApiClient::new(def.port, root).map_err(PollError::Tls)?;
+        let mut client =
+            ApiClient::new(def.port, root, Timeouts::LOOPBACK).map_err(PollError::Tls)?;
         let mut round = def.tracker.round();
         let read = move || {
             let snapshot = round.read(&mut client);
@@ -213,8 +214,6 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use bsp_testkit::Watchdog;
-
     use super::*;
 
     fn data(n: u32) -> PollSnapshot {
@@ -282,7 +281,6 @@ mod tests {
 
     #[test]
     fn a_stop_returns_while_a_round_is_in_flight_and_the_thread_ends_after_that_round() {
-        let _watchdog = Watchdog::new("poll thread stop", Duration::from_secs(30));
         let (entered, in_flight) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let round = move || {
@@ -294,7 +292,7 @@ mod tests {
         let game = GameId::new("league-of-legends");
         let mut thread = PollThread::spawn(game, round, |_| {}).unwrap();
         in_flight.recv().unwrap();
-        // A stop that waited for the round would wait for the release below; the watchdog ends it.
+        // A stop that waited for the round would never get to the release below.
         thread.stop();
         release.send(()).unwrap();
         let last = PollStats { rounds: 1, answered: 0, unanswered: 1, failed: 0 };

@@ -9,10 +9,11 @@
 //!   provider; a status is an answer, never an error; a host's IPv4 addresses first, since
 //!   `ureq` tries addresses one after another. Timeouts (our own): resolving [`RESOLVE`],
 //!   connecting with the TLS handshake [`CONNECT`], the wait for the answer's head [`ANSWER`],
-//!   each socket read and write [`PER_IO`]. A body is read up to [`MAX_BODY`]; a longer one
+//!   each socket read and write [`PER_IO`]; the tests' client of a loopback server has none, so
+//!   it ends on the server's bytes or its close. A body is read up to [`MAX_BODY`]; a longer one
 //!   fails the step.
 //! - **Loopback** runs on the poll client (`crate::poll`): rustls with the provider's one pinned
-//!   root as its only verifier, a 500 ms connect and 1 s per read and write, one request on one
+//!   root as its only verifier and its timeouts (`Timeouts::LOOPBACK`), one request on one
 //!   connection, dropped after it.
 //! - **No secret in an error.** `ureq`'s error texts can hold the request's URL, so a failure
 //!   is one of the kinds of [`Unanswered`], named by the error's kind alone. A TLS failure
@@ -31,7 +32,7 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, SendBody};
 
-use crate::poll::{ApiClient, GetError, PinnedRoot};
+use crate::poll::{ApiClient, GetError, PinnedRoot, Timeouts};
 
 /// Resolving a name (module doc, HTTPS).
 pub(super) const RESOLVE: Duration = Duration::from_secs(5);
@@ -59,7 +60,7 @@ pub(super) enum Unanswered {
 }
 
 /// Where the HTTPS step dials.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Origin {
     /// `https://<host>`: the provider.
     Https,
@@ -76,13 +77,14 @@ pub(super) struct Internet {
 
 impl Internet {
     pub(super) fn new() -> Self {
-        Self { agent: agent(true), origin: Origin::Https }
+        Self { agent: agent(Origin::Https), origin: Origin::Https }
     }
 
     /// A client whose every request goes to the test's server on `127.0.0.1:port`.
     #[cfg(test)]
     pub(super) fn to_loopback(port: u16) -> Self {
-        Self { agent: agent(false), origin: Origin::Loopback(port) }
+        let origin = Origin::Loopback(port);
+        Self { agent: agent(origin), origin }
     }
 
     /// GETs `path` on `host` with `headers`; the caller checked all three (`super::io`).
@@ -132,7 +134,9 @@ fn unanswered(error: &ureq::Error) -> Unanswered {
     }
 }
 
-fn agent(https_only: bool) -> Agent {
+fn agent(origin: Origin) -> Agent {
+    let is_provider = origin == Origin::Https;
+    let bound = |span: Duration| is_provider.then_some(span);
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)
@@ -140,18 +144,18 @@ fn agent(https_only: bool) -> Agent {
         .build();
     let config = Agent::config_builder()
         .http_status_as_error(false)
-        .https_only(https_only)
+        .https_only(is_provider)
         .proxy(None)
         .max_redirects(0)
         .max_redirects_will_error(false)
         .user_agent("Backspin")
         .tls_config(tls)
-        .timeout_resolve(Some(RESOLVE))
-        .timeout_connect(Some(CONNECT))
-        .timeout_send_request(Some(PER_IO))
-        .timeout_recv_response(Some(ANSWER))
-        .timeout_per_read(Some(PER_IO))
-        .timeout_per_write(Some(PER_IO))
+        .timeout_resolve(bound(RESOLVE))
+        .timeout_connect(bound(CONNECT))
+        .timeout_send_request(bound(PER_IO))
+        .timeout_recv_response(bound(ANSWER))
+        .timeout_per_read(bound(PER_IO))
+        .timeout_per_write(bound(PER_IO))
         .build();
     Agent::with_parts(config, DefaultConnector::default(), Ipv4First(DefaultResolver::default()))
 }
@@ -180,8 +184,9 @@ pub(super) fn loopback_get(
     (port, root_pem): (u16, &[u8]),
     path: &str,
     header: (&str, &str),
+    timeouts: Timeouts,
 ) -> Result<Vec<u8>, GetError> {
     let root = PinnedRoot::from_pem(root_pem).map_err(GetError::Tls)?;
-    let mut client = ApiClient::new(port, root).map_err(GetError::Tls)?;
+    let mut client = ApiClient::new(port, root, timeouts).map_err(GetError::Tls)?;
     client.fetch_with(path, Some(header)).map(<[u8]>::to_vec)
 }

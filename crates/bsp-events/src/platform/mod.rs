@@ -2,16 +2,13 @@
 //! listener's wait on its two sockets. Steam's folder comes from the caller
 //! (`gsi_config::find_config_dir`). The stats thread's wait on its folder is module `changes`,
 //! its question to a game's history database module `sqlite`, and the folder Unity games keep
-//! their data below module `folders`. The poll client's tests hold a closed port with module
-//! `closed_port`.
+//! their data below module `folders`.
 #![expect(
     unsafe_code,
     reason = "Win32 calls for the RNG and the socket wait; each block is one documented call"
 )]
 
 mod changes;
-#[cfg(test)]
-mod closed_port;
 mod folders;
 mod sqlite;
 
@@ -29,8 +26,6 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 pub(crate) use changes::{FolderChanges, StopSignal, Wake, wait};
-#[cfg(test)]
-pub(crate) use closed_port::ClosedPort;
 pub(crate) use folders::local_low;
 pub(crate) use sqlite::first_number;
 #[cfg(test)]

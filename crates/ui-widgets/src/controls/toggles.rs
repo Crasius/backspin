@@ -9,6 +9,7 @@
 //! the knob white in both, 3 px from the track's edge. A setting that cannot change shows its
 //! switch at half strength ([`switch_disabled`]: "Game sound, Always recorded").
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -175,9 +176,9 @@ pub fn star(ui: &mut Ui, is_favourite: &mut bool) -> Response {
         response.mark_changed();
     }
     let is_set = *is_favourite;
-    let name = if is_set { "Remove from favourites" } else { "Add to favourites" };
+    let name = if is_set { t!("favourite.remove") } else { t!("favourite.add") };
     response.widget_info(|| {
-        WidgetInfo::selected(Role::Button, response.enabled(), is_set, "Favourite")
+        WidgetInfo::selected(Role::Button, response.enabled(), is_set, t!("favourite.name"))
     });
     if ui.is_rect_visible(rect) {
         let fill = row::state_fill(ui, &response, egui::Color32::TRANSPARENT);

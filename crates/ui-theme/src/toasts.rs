@@ -9,10 +9,14 @@
 //!   `ui_base::platform::open_folder_action` is the app's Open folder.
 //! - The same text replaces the toast that shows it instead of stacking a copy, and at most
 //!   [`MAX_VISIBLE`] stand at once; a newer one pushes out the oldest.
+//! - A toast says what happened in the words of that moment. [`Words`] from a message without
+//!   values (a text, an action's label) follow the language instead, also while the toast stands.
 //! - Time is the input time (`ctx.input(|i| i.time)`), so tests drive it without a clock.
 
 use std::collections::VecDeque;
 use std::io;
+
+use bsp_i18n::{Text, text};
 
 use crate::theme::icons::{self, Icon};
 
@@ -33,10 +37,44 @@ pub enum Severity {
     Error,
 }
 
+/// What a toast or its action says: a message that follows the language, or finished words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Words {
+    Message(Text),
+    Said(String),
+}
+
+impl Words {
+    fn get(&self) -> &str {
+        match self {
+            Self::Message(text) => text.get(),
+            Self::Said(words) => words,
+        }
+    }
+}
+
+impl From<Text> for Words {
+    fn from(text: Text) -> Self {
+        Self::Message(text)
+    }
+}
+
+impl From<String> for Words {
+    fn from(words: String) -> Self {
+        Self::Said(words)
+    }
+}
+
+impl From<&str> for Words {
+    fn from(words: &str) -> Self {
+        Self::Said(words.to_owned())
+    }
+}
+
 /// One action a toast offers.
 pub struct ToastAction {
     icon: Icon,
-    label: String,
+    label: Words,
     run: Run,
 }
 
@@ -55,7 +93,7 @@ struct RetryAsked;
 impl ToastAction {
     pub fn new(
         icon: Icon,
-        label: impl Into<String>,
+        label: impl Into<Words>,
         run: impl FnOnce(&egui::Context) + 'static,
     ) -> Self {
         Self::fallible(icon, label, move |ctx| {
@@ -68,7 +106,7 @@ impl ToastAction {
     /// reason in a toast of its own.
     pub fn fallible(
         icon: Icon,
-        label: impl Into<String>,
+        label: impl Into<Words>,
         run: impl FnOnce(&egui::Context) -> io::Result<()> + 'static,
     ) -> Self {
         Self { icon, label: label.into(), run: Run::Context(Box::new(run)) }
@@ -77,11 +115,15 @@ impl ToastAction {
     /// Asks the view behind `id` to try again; it finds the request with [`take_retry`] and
     /// retries with the input it holds now (UW-06).
     pub fn retry(id: egui::Id) -> Self {
-        Self { icon: icons::ARROW_CLOCKWISE, label: "Retry".to_owned(), run: Run::Retry(id) }
+        Self {
+            icon: icons::ARROW_CLOCKWISE,
+            label: text!("toast.retry").into(),
+            run: Run::Retry(id),
+        }
     }
 
     /// Copies `text` to the clipboard under `label` ("Copy path", "Copy details").
-    pub fn copy(label: impl Into<String>, text: impl Into<String>) -> Self {
+    pub fn copy(label: impl Into<Words>, text: impl Into<String>) -> Self {
         Self { icon: icons::COPY, label: label.into(), run: Run::Copy(text.into()) }
     }
 
@@ -90,7 +132,7 @@ impl ToastAction {
     }
 
     pub fn label(&self) -> &str {
-        &self.label
+        self.label.get()
     }
 
     /// Runs the action; only a [`fallible`](Self::fallible) one can fail, with its own reason.
@@ -144,7 +186,7 @@ impl From<ToastAction> for WaysOut {
 pub struct Toast {
     id: u64,
     severity: Severity,
-    text: String,
+    text: Words,
     actions: Vec<ToastAction>,
     shown_at: f64,
     /// Input time it leaves; `None` stands until dismissed.
@@ -162,7 +204,7 @@ impl Toast {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.get()
     }
 
     pub fn actions(&self) -> &[ToastAction] {
@@ -188,26 +230,26 @@ pub struct Toasts {
 }
 
 impl Toasts {
-    pub fn info(&mut self, now: f64, text: impl Into<String>) {
+    pub fn info(&mut self, now: f64, text: impl Into<Words>) {
         self.show(now, Severity::Info, text.into(), Vec::new());
     }
 
     /// A confirmation of the user's action, with an Undo when the action has one.
-    pub fn success(&mut self, now: f64, text: impl Into<String>, undo: Option<ToastAction>) {
+    pub fn success(&mut self, now: f64, text: impl Into<Words>, undo: Option<ToastAction>) {
         self.show(now, Severity::Success, text.into(), undo.into_iter().collect());
     }
 
-    pub fn warning(&mut self, now: f64, text: impl Into<String>, ways_out: Option<WaysOut>) {
+    pub fn warning(&mut self, now: f64, text: impl Into<Words>, ways_out: Option<WaysOut>) {
         let actions = ways_out.map(|ways_out| ways_out.0).unwrap_or_default();
         self.show(now, Severity::Warning, text.into(), actions);
     }
 
     /// An error in a plain sentence that names the reason (UW-03), with its ways out.
-    pub fn error(&mut self, now: f64, text: impl Into<String>, ways_out: WaysOut) {
+    pub fn error(&mut self, now: f64, text: impl Into<Words>, ways_out: WaysOut) {
         self.show(now, Severity::Error, text.into(), ways_out.0);
     }
 
-    fn show(&mut self, now: f64, severity: Severity, text: String, actions: Vec<ToastAction>) {
+    fn show(&mut self, now: f64, severity: Severity, text: Words, actions: Vec<ToastAction>) {
         let leaves_at = match (severity, actions.is_empty()) {
             (Severity::Error, _) => None,
             (_, true) => Some(now + SHOW_FOR),

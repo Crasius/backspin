@@ -19,6 +19,8 @@ pub mod markers;
 pub mod picture;
 pub mod time_text;
 
+bsp_i18n::catalog!("en", "de");
+
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]

@@ -10,6 +10,7 @@
 //! the window procedure ([`super::caption::pointer`]). Screen readers still get three buttons
 //! whose default action runs the same command.
 
+use bsp_i18n::t;
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, ViewportCommand, pos2, vec2};
 
 use super::caption;
@@ -58,10 +59,10 @@ pub(super) fn show(ui: &mut Ui, bar: Rect) -> [Rect; 3] {
     });
     for (button, rect) in CaptionButton::ALL.into_iter().zip(rects) {
         let label = match button {
-            CaptionButton::Minimize => "Minimize",
-            CaptionButton::Maximize if is_maximized => "Restore",
-            CaptionButton::Maximize => "Maximize",
-            CaptionButton::Close => "Close",
+            CaptionButton::Minimize => t!("caption.minimize"),
+            CaptionButton::Maximize if is_maximized => t!("caption.restore"),
+            CaptionButton::Maximize => t!("caption.maximize"),
+            CaptionButton::Close => t!("caption.close"),
         };
         // Click without focus: native caption buttons are not in the Tab order (Alt+Space is).
         let response = ui.interact(

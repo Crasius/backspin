@@ -1,0 +1,74 @@
+{
+  "busy": "{name} in progress",
+  "chip": {
+    "copy": "Copy {what}",
+    "remove_tag": "Remove tag {tag}"
+  },
+  "date": "{year}-{month}-{day} {hour}:{minute}",
+  "dialog": {
+    "cancel": "Cancel"
+  },
+  "favourite": {
+    "name": "Favourite",
+    "add": "Add to favourites",
+    "remove": "Remove from favourites",
+    "add_key": "Add to favourites (F)",
+    "remove_key": "Remove from favourites (F)"
+  },
+  "hotkey": {
+    "listening": "Press a key…",
+    "unset": "Not set",
+    "change": "Click, then press the new key"
+  },
+  "job": {
+    "name": "Exports",
+    "progress": "Progress",
+    "act": {
+      "show_in_folder": "Show in folder",
+      "copy_file": "Copy file",
+      "copy_files": "Copy files",
+      "open_in_trim": "Open in Trim",
+      "edit_preset": "Edit preset",
+      "try_again": "Try again",
+      "open_folder": "Open folder",
+      "change_folder": "Change folder",
+      "cancel_all": "Cancel all",
+      "cancel": "Cancel export",
+      "close": "Close",
+      "show_queue": "Show the queue",
+      "hide_queue": "Hide the queue"
+    },
+    "paused": {
+      "title": "Waits while you play",
+      "until": "Goes on when {game} is not in front"
+    },
+    "done": "Exported",
+    "failed": "Not exported",
+    "took": "took {took}",
+    "running": {
+      "one": "Exporting",
+      "batch": "Exporting {at} of {of}",
+      "left": "{percent}, about {left} left"
+    },
+    "batch": {
+      "done": "{count} clips exported",
+      "some": "{made} of {count} clips exported",
+      "total": "{preset}, {total} together"
+    },
+    "row": {
+      "waiting": "Waiting",
+      "failed": "Failed"
+    }
+  },
+  "rate": {
+    "unit": "{name} unit"
+  },
+  "refresh": {
+    "retry": "Retry"
+  },
+  "toast": {
+    "copy_details": "Copy details",
+    "dismiss": "Dismiss",
+    "failed": "{label} did not work: {reason}."
+  }
+}

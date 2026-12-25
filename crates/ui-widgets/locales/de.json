@@ -1,0 +1,74 @@
+{
+  "busy": "{name} läuft",
+  "chip": {
+    "copy": "{what} kopieren",
+    "remove_tag": "Tag {tag} entfernen"
+  },
+  "date": "{day}.{month}.{year} {hour}:{minute}",
+  "dialog": {
+    "cancel": "Abbrechen"
+  },
+  "favourite": {
+    "name": "Favorit",
+    "add": "Zu Favoriten hinzufügen",
+    "remove": "Aus Favoriten entfernen",
+    "add_key": "Zu Favoriten hinzufügen (F)",
+    "remove_key": "Aus Favoriten entfernen (F)"
+  },
+  "hotkey": {
+    "listening": "Taste drücken …",
+    "unset": "Nicht belegt",
+    "change": "Klicken und die neue Taste drücken"
+  },
+  "job": {
+    "name": "Exporte",
+    "progress": "Fortschritt",
+    "act": {
+      "show_in_folder": "Anzeigen",
+      "copy_file": "Datei kopieren",
+      "copy_files": "Dateien kopieren",
+      "open_in_trim": "Zuschneiden",
+      "edit_preset": "Vorlage ändern",
+      "try_again": "Erneut versuchen",
+      "open_folder": "Ordner öffnen",
+      "change_folder": "Ordner ändern",
+      "cancel_all": "Alle abbrechen",
+      "cancel": "Export abbrechen",
+      "close": "Schließen",
+      "show_queue": "Warteschlange anzeigen",
+      "hide_queue": "Warteschlange ausblenden"
+    },
+    "paused": {
+      "title": "Wartet, solange du spielst",
+      "until": "Weiter, sobald {game} im Hintergrund ist"
+    },
+    "done": "Exportiert",
+    "failed": "Nicht exportiert",
+    "took": "Dauer {took}",
+    "running": {
+      "one": "Export läuft",
+      "batch": "Export {at} von {of} läuft",
+      "left": "{percent}, noch etwa {left}"
+    },
+    "batch": {
+      "done": "{count} Clips exportiert",
+      "some": "{made} von {count} Clips exportiert",
+      "total": "{preset}, zusammen {total}"
+    },
+    "row": {
+      "waiting": "Wartet",
+      "failed": "Fehlgeschlagen"
+    }
+  },
+  "rate": {
+    "unit": "{name}, Einheit"
+  },
+  "refresh": {
+    "retry": "Erneut versuchen"
+  },
+  "toast": {
+    "copy_details": "Details kopieren",
+    "dismiss": "Schließen",
+    "failed": "„{label}“ hat nicht geklappt: {reason}."
+  }
+}

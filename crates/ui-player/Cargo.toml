@@ -14,6 +14,7 @@ workspace = true
 doctest = false
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-media.workspace = true
 ui-theme.workspace = true
@@ -34,6 +35,7 @@ bsp-decode.workspace = true
 test-support = ["bsp-decode/test-support"]
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # The real-MP4 fixture clips and recordings of the tests.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

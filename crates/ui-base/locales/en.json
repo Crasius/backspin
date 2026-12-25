@@ -1,0 +1,29 @@
+{
+  "caption": {
+    "minimize": "Minimize",
+    "restore": "Restore",
+    "maximize": "Maximize",
+    "close": "Close"
+  },
+  "explorer": {
+    "not_https": "not an https:// address",
+    "no_browser": "no default browser is set",
+    "no_files": "none of the files is in the folder"
+  },
+  "load": {
+    "lost": "The background work stopped unexpectedly."
+  },
+  "open_folder": "Open folder",
+  "picker": {
+    "program": {
+      "files": "Programs (*.exe)",
+      "title": "Add a game",
+      "take": "Add"
+    },
+    "picture": {
+      "files": "Pictures (*.jpg, *.jpeg, *.png)",
+      "title": "Choose a picture",
+      "take": "Choose"
+    }
+  }
+}

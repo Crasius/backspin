@@ -3,9 +3,11 @@
 //!
 //! - [`clock`]: a duration or position, `m:ss` below an hour and `h:mm:ss` above
 //!   (`bsp_model::time::TimeSpan`'s own form).
-//! - [`date`]: a wall time in the user's time zone, `2026-11-06 21:30`.
+//! - [`date`]: a wall time in the user's time zone, `2026-11-06 21:30` (`06.11.2026 21:30` in
+//!   German).
 //! - [`show`]: one of them painted as a label.
 
+use bsp_i18n::t;
 use bsp_model::time::{TimeSpan, WallTime};
 use egui::{Color32, Response, Ui};
 use ui_theme::theme::tokens::TypeRole;
@@ -19,9 +21,14 @@ pub fn clock(span: TimeSpan) -> String {
 /// (`ui_base::platform::utc_offset_minutes`).
 pub fn date(moment: WallTime, offset_minutes: i32) -> String {
     let civil = moment.with_offset_minutes(offset_minutes).to_civil();
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        civil.year, civil.month, civil.day, civil.hour, civil.minute
+    let two = |part: u8| format!("{part:02}");
+    t!(
+        "date",
+        year = format!("{:04}", civil.year),
+        month = two(civil.month),
+        day = two(civil.day),
+        hour = two(civil.hour),
+        minute = two(civil.minute),
     )
 }
 

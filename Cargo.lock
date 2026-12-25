@@ -4970,6 +4970,7 @@ dependencies = [
 name = "ui-base"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "eframe",
  "egui",
@@ -5006,6 +5007,7 @@ name = "ui-library"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-store",
@@ -5036,6 +5038,7 @@ name = "ui-player"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "cpal",
@@ -5073,6 +5076,7 @@ dependencies = [
 name = "ui-theme"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "egui",
  "egui_kittest",
@@ -5083,6 +5087,7 @@ dependencies = [
 name = "ui-widgets"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "egui",
  "egui_kittest",

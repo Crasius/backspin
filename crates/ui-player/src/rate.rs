@@ -12,6 +12,8 @@
 //!   its pitch by the mixer's time-stretch (`audio::stretch`); slower than half speed a
 //!   time-stretch smears words into an echo, so it is silent, and the transport says so.
 
+use bsp_i18n::t;
+
 /// How fast and in which direction the clip plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Rate {
@@ -126,11 +128,11 @@ impl Speed {
     /// How the transport writes it: "0.25×" to "2×".
     pub fn label(self) -> &'static str {
         match self.0 {
-            25 => "0.25\u{d7}",
-            50 => "0.5\u{d7}",
-            75 => "0.75\u{d7}",
-            125 => "1.25\u{d7}",
-            150 => "1.5\u{d7}",
+            25 => t!("speed.quarter"),
+            50 => t!("speed.half"),
+            75 => t!("speed.three_quarters"),
+            125 => t!("speed.five_quarters"),
+            150 => t!("speed.one_and_a_half"),
             200 => "2\u{d7}",
             _ => "1\u{d7}",
         }

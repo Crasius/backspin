@@ -3,7 +3,8 @@
 //!
 //! - a message that does not read, or an amount that lacks a form its language has;
 //! - a key one language has and another lacks, or one whose values differ between them;
-//! - a `t!` or `text!` in the sources whose key no file has, or whose values are not the message's;
+//! - a `t!`, `kept!` or `text!` in the sources whose key no file has, or whose values are not the
+//!   message's;
 //! - a key no source names, so words go with the code that showed them.
 //!
 //! **A key built at run time** cannot be read from the sources; there is no such call: a choice
@@ -20,7 +21,8 @@ use crate::message::Message;
 /// One language's messages by key.
 type File = BTreeMap<String, Message>;
 
-/// A `t!` or `text!` in the sources: its key and, for a `t!`, the names of its values.
+/// A `t!`, `kept!` or `text!` in the sources: its key and, but for a `text!`, the names of its
+/// values.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Call {
     pub key: String,
@@ -124,7 +126,8 @@ pub(crate) fn calls_in(source: &str) -> Vec<Call> {
     let calls = code.match_indices("t!(").filter_map(|(at, found)| {
         let before = code.get(..at)?;
         let is_text = before.ends_with("tex");
-        let start = if is_text { before.strip_suffix("tex")? } else { before };
+        let start = ["tex", "kep"].iter().find_map(|name| before.strip_suffix(name));
+        let start = start.unwrap_or(before);
         // `format!(` and `assert!(` end in the same letters; `bsp_i18n::t!(` is a call.
         if start.ends_with(|last: char| last.is_alphanumeric() || last == '_') {
             return None;

@@ -45,9 +45,10 @@ bsp_i18n::catalog!("en", "de");          // once, in the crate root
 ui.label(t!("delete.title"));            // &'static str, no allocation
 t!("delete.done", count, folder = name)  // String
 const TITLE: Text = text!("delete.title"); // for a table; TITLE.get() says it
+kept!("delete.done", count, folder = name) // Kept: said() later, source() for the log
 ```
 
-- Say words where they are drawn. A state that is kept holds a `Text`, an enum or the values, never finished words; a cache of words carries the language it was built in and is built again after a switch.
+- Say words where they are drawn. A state that is kept holds a `Text`, a `Kept`, an enum or the values, never finished words; a cache of words carries the language it was built in and is built again after a switch.
 - Never compare words or branch on them, and never build a key at run time: `match` over `t!`.
 - Numbers, sizes and dates go through `bsp_i18n::{integer, decimal}` or a message.
 - What a file keeps (a sidecar, the settings, a log) stays in English or is an id.

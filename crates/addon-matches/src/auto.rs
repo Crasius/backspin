@@ -3,13 +3,17 @@
 //! match is over. Nothing here goes past this PC.
 
 use std::sync::PoisonError;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use bsp_ipc::default_pipe_name;
+use bsp_model::time::{Clock, QpcClock, TimeSpan};
 
 use crate::cs2::{self, Report};
 use crate::jobs::Work;
 use crate::page::Ask;
 use crate::prefs::{self, Prefs};
+use crate::told::Known;
 use crate::{Desk, Mail, clips, discord, now, tagging};
 
 /// How long after a match its last clips may still be written, in milliseconds (our own).
@@ -17,6 +21,8 @@ const SETTLES: i64 = 60_000;
 /// How long the game may post nothing before its match counts as left, in milliseconds: it posts
 /// every 30 s at least.
 const SILENT: i64 = 90_000;
+/// How long the program's end waits for the recorder to stop (our own).
+const STOPS: TimeSpan = TimeSpan::from_secs(3);
 
 impl Desk {
     /// Whether a match of any game runs.
@@ -84,13 +90,22 @@ impl Desk {
         self.turned(cs2::GAME.id, was_playing, self.known.cs2.is_running());
     }
 
+    /// When the last match of `game` was over. Counter-Strike 2's is noticed late when the game
+    /// just closed.
+    fn ended(&self, game: &str) -> i64 {
+        let last = (game == cs2::GAME.id).then(|| self.known.cs2.last_ended()).flatten();
+        last.unwrap_or_else(now)
+    }
+
     /// A match of `game` ran before and runs now, as said: at its start and its end there is
     /// something to do.
     pub fn turned(&mut self, game: &'static str, was_playing: bool, is_playing: bool) {
         if was_playing == is_playing {
             return;
         }
-        self.over = (!is_playing).then(|| (game, now()));
+        if !is_playing {
+            self.over.push((game, self.ended(game)));
+        }
         self.is_untagged |= !is_playing;
         self.record();
         if !is_playing {
@@ -110,6 +125,28 @@ impl Desk {
         }
     }
 
+    /// Stops a recording the add-on started, before the program ends: nobody else would. Waits
+    /// [`STOPS`] at most for the recorder's answer.
+    pub fn stop_recording(&mut self, mail: &Receiver<Mail>) {
+        if !self.whole.is_busy() {
+            return;
+        }
+        self.prefs.whole = false;
+        self.record();
+        let until = QpcClock.now() + STOPS;
+        while self.whole.is_busy() {
+            let left = u64::try_from((until - QpcClock.now()).as_millis()).unwrap_or(0);
+            match mail.recv_timeout(Duration::from_millis(left)) {
+                Ok(Mail::Recorder(heard)) => self.whole.hear(&heard),
+                Ok(_) => {}
+                Err(_) => {
+                    tracing::warn!("The recorder did not say that the recording stopped.");
+                    return;
+                }
+            }
+        }
+    }
+
     /// Between matches: tags the clips and makes the last match's video, once its clips are
     /// written.
     pub fn settle(&mut self) {
@@ -119,7 +156,7 @@ impl Desk {
         }
         // A recorder that was not there yet, or went away.
         self.record();
-        let is_settled = self.over.is_none_or(|(_, at)| now() - at >= SETTLES);
+        let is_settled = self.over.iter().all(|(_, at)| now() - at >= SETTLES);
         if self.is_playing() || !is_settled {
             return;
         }
@@ -134,15 +171,59 @@ impl Desk {
         if self.working.is_some() {
             return;
         }
-        if let Some((game, at)) = self.over.take().filter(|_| highlights) {
+        if !highlights {
+            self.over.clear();
+        }
+        // One a round: the next waits until this one's video is made.
+        if let Some(id) = next_over(&mut self.over, &self.known) {
             self.clips = clips::scan(&self.paths);
-            let told = self.known.at(game, at);
-            let video =
-                told.and_then(|told| clips::highlights(&told.group.id, &self.clips, &self.known));
+            let video = clips::highlights(&id, &self.clips, &self.known);
             let Some((title, sources)) = video else { return };
             if let Err(error) = self.start(None, Work::Highlights { title, sources }) {
                 tracing::warn!("{error}");
             }
         }
+    }
+}
+
+/// Takes the first match that is over out of `over`, with every other end noted for the same one
+/// (its game's API was silent for a moment); its id.
+fn next_over(over: &mut Vec<(&'static str, i64)>, known: &Known) -> Option<String> {
+    let id = |(game, at): (&str, i64)| known.at(game, at).map(|told| told.group.id);
+    while !over.is_empty() {
+        if let Some(first) = id(over.remove(0)) {
+            over.retain(|other| id(*other).as_ref() != Some(&first));
+            return Some(first);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_match_that_is_over_gets_its_turn_once() {
+        let root = std::env::temp_dir().join(format!("bsp-auto-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let mut known = Known::open(&root);
+        let found = |started: i64| {
+            serde_json::from_value(serde_json::json!({
+                "started": started, "ended": started + 600_000, "champion": "Ahri", "kills": 5,
+                "deaths": 1, "assists": 7, "mode": "KIWI"
+            }))
+            .unwrap()
+        };
+        known.league.join(vec![found(1_000_000), found(9_000_000)]).unwrap();
+        let game = game_league::GAME.id;
+        // The first one's API was silent once before its end; a match nobody knows is skipped.
+        let mut over = vec![(game, 5), (game, 1_200_000), (game, 1_600_000), (game, 9_600_000)];
+        let first = next_over(&mut over, &known).unwrap();
+        assert_eq!(over.len(), 1);
+        let second = next_over(&mut over, &known).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(next_over(&mut over, &known), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

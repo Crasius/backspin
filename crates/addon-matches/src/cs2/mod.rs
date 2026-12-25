@@ -164,6 +164,11 @@ impl Games {
         self.is_running && self.list.last().is_some_and(|last| now - last.ended > longest)
     }
 
+    /// When the last match was last heard of.
+    pub fn last_ended(&self) -> Option<i64> {
+        self.list.last().map(|last| last.ended)
+    }
+
     /// The match a clip saved at `created` is from.
     pub fn of_clip(&self, created: i64) -> Option<&Played> {
         self.list.iter().rev().find(|played| played.holds(created))

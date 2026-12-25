@@ -1,7 +1,8 @@
 //! Tags a match's clips with its words: champion or map, mode, result and the best run of kills.
 //!
 //! A tag is given once: what was given to a clip is kept in a file of the add-on, so one the user
-//! took away never comes back, and none of the user's own is touched.
+//! took away never comes back, also not on a copy of the clip, and none of the user's own is
+//! touched.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,35 +26,61 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
         Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
         Err(error) => return Err(error),
     };
-    let mut changed = Vec::new();
+    let mut due = Vec::new();
     for clip in clips {
         let Some(told) = clip.told(known) else { continue };
         let run = told::best_run(&clip.sidecar).map(str::to_owned);
         let tags = told.tags.into_iter().chain(run).filter_map(|tag| normalize_tag(&tag));
+        if !given.contains_key(&clip.id) {
+            given.insert(clip.id.clone(), taken_off(clip, clips, &given));
+        }
         let had = given.entry(clip.id.clone()).or_default();
         let new: Vec<String> = tags.filter(|tag| !had.contains(tag)).collect();
         if new.is_empty() {
             continue;
         }
+        had.extend(new.iter().cloned());
+        due.push((clip, new));
+    }
+    if due.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Before the clips: a tag given but not kept here would come back after the user took it off.
+    let keep = |given: &mut BTreeMap<String, Vec<String>>| {
+        given.retain(|_, tags| !tags.is_empty());
+        write_json(&folder.join(FILE), given)
+    };
+    fs::create_dir_all(folder)?;
+    keep(&mut given)?;
+    let (mut changed, mut is_short) = (Vec::new(), false);
+    for (clip, new) in due {
         let give = |sidecar: &mut Sidecar| {
             let tags = std::mem::take(&mut sidecar.tags);
             sidecar.tags = new.iter().fold(tags, |tags, tag| with_tag(tags, tag));
         };
         let written = read_entry(&clip.video).and_then(|entry| update_sidecar(&entry, give));
         match written {
-            Ok(_) => {
-                had.extend(new);
-                changed.push(clip.id.clone());
+            Ok(_) => changed.push(clip.id.clone()),
+            Err(error) => {
+                tracing::warn!("A clip was not tagged: {error}");
+                given.entry(clip.id.clone()).or_default().retain(|tag| !new.contains(tag));
+                is_short = true;
             }
-            Err(error) => tracing::warn!("A clip was not tagged: {error}"),
         }
     }
-    given.retain(|_, tags| !tags.is_empty());
-    if !changed.is_empty() {
-        fs::create_dir_all(folder)?;
-        write_json(&folder.join(FILE), &given)?;
+    if is_short && let Err(error) = keep(&mut given) {
+        tracing::warn!("Clips that were not tagged stay without: {error}");
     }
     Ok(changed)
+}
+
+/// The tags the user took off the clip that `clip` was made from.
+fn taken_off(clip: &Clip, clips: &[Clip], given: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let source = clip.sidecar.source_clip.map(|id| id.to_string());
+    let source = source.and_then(|id| clips.iter().find(|clip| clip.id == id));
+    let Some(source) = source else { return Vec::new() };
+    let had = given.get(&source.id).into_iter().flatten();
+    had.filter(|tag| !source.sidecar.tags.contains(tag)).cloned().collect()
 }
 
 #[cfg(test)]
@@ -102,6 +129,14 @@ mod tests {
         let left = tags();
         assert_eq!(left.len(), 2, "{left:?}");
         assert!(left.iter().any(|tag| tag.eq_ignore_ascii_case("victory")));
+        let copy = root.join("clips").join("lol").join("copy.mp4");
+        fs::write(&copy, "").unwrap();
+        let source = read_entry(&video).unwrap().sidecar;
+        let mut made = sessions::tests::clip("league-of-legends", None, 101, &kills);
+        (made.source_clip, made.tags) = (Some(source.id), source.tags);
+        bsp_store::library::write_new(&made, &copy).unwrap();
+        run(&known);
+        assert_eq!(read_entry(&copy).unwrap().sidecar.tags, left, "nor on a copy");
         fs::write(own.join(FILE), "{").unwrap();
         assert!(tag(&own, &clips::scan(&paths), &known).is_err());
         fs::remove_dir_all(root).unwrap();

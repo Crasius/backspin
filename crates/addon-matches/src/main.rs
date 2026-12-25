@@ -103,16 +103,18 @@ fn run() -> io::Result<()> {
         return Ok(());
     };
     let paths = paths()?;
+    let id: AddonId = AddonId::new(ID).ok_or_else(|| io::Error::other("no add-on id"))?;
     program.open_log(&paths, "addon-matches.log", Arc::new(QpcClock));
     if !settings_file::load(&paths).settings.addons.enabled(ID) {
         tracing::info!("The add-on is switched off.");
+        // It may have been switched off while it did not run: the game's folder is left clean.
+        cs2::feed::remove(Known::open(&paths.addon_dir(&id)).cs2.folder())?;
         return Ok(());
     }
     if let Err(error) = threads::lower_thread_priority() {
         tracing::warn!("The thread keeps normal priority: {error}");
     }
     let manifest: Manifest = serde_json::from_str(include_str!("../addon.json"))?;
-    let id: AddonId = AddonId::new(ID).ok_or_else(|| io::Error::other("no add-on id"))?;
 
     let (post, mail) = mpsc::channel();
     let (app, made) = (post.clone(), post.clone());
@@ -163,6 +165,7 @@ fn run() -> io::Result<()> {
         }
     }
     poll.join();
+    desk.stop_recording(&mail);
     desk.keep(|known| known.league.close().and(known.cs2.close()));
     if desk.is_off() {
         // Nothing listens any more: the game's folder is left as it was.
@@ -213,8 +216,8 @@ struct Desk {
     feed: Option<GsiListener>,
     cs2_problem: Option<String>,
     whole: Whole,
-    /// The game and the time of the last match's end, until its video is seen to.
-    over: Option<(&'static str, i64)>,
+    /// The game and the time of every match's end, until its video is seen to.
+    over: Vec<(&'static str, i64)>,
     /// Clips may have a match by now that they are not tagged with.
     is_untagged: bool,
 }
@@ -242,7 +245,7 @@ impl Desk {
             feed: None,
             cs2_problem: None,
             whole: Whole::default(),
-            over: None,
+            over: Vec::new(),
             is_untagged: true,
             folder,
         }

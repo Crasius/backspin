@@ -2,6 +2,7 @@
 //! head, the notice's alerts and the game names they use, rebuilt by [`rebuild`] only
 //! when what they are built from changed.
 
+use bsp_i18n::{Language, language};
 use bsp_model::game::GameCatalog;
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
@@ -9,8 +10,8 @@ use super::notice::{self, Alert};
 use super::{App, status};
 
 /// The words the window shows about the recorder, rebuilt when the link, the settings or the
-/// recorder's lists of detected games and integrations change; first built in the first pass,
-/// before any draws.
+/// recorder's lists of detected games and integrations or the language change; first built in the
+/// first pass, before any draws.
 pub(super) struct Words {
     /// The games the state and the notice name: the built-in, the user's and the detected ones.
     pub(super) games: GameCatalog,
@@ -22,6 +23,8 @@ pub(super) struct Words {
     /// What the words were built from: the link's revision, the settings' revision, the count of
     /// detected-games lists and the integrations' revision.
     pub(super) built_from: Option<(u64, u64, u64, u64)>,
+    /// The language they are in.
+    language: &'static Language,
 }
 
 impl Words {
@@ -32,6 +35,7 @@ impl Words {
             alerts: Vec::new(),
             hidden: None,
             built_from: None,
+            language: language(),
         }
     }
 }
@@ -42,7 +46,8 @@ pub(super) fn rebuild(app: &mut App) {
     let (detected, lists) = app.settings.detected_games();
     let (integrations, integrations_revision) = app.settings.integrations();
     let from = (app.link.revision(), app.settings.revision(), lists, integrations_revision);
-    if app.words.built_from == Some(from) {
+    let is_same = app.words.built_from == Some(from);
+    if is_same && app.words.language == language() {
         return;
     }
     let games_changed = app.words.built_from.is_none_or(|(_, _, lists, _)| lists != from.2);
@@ -60,8 +65,13 @@ pub(super) fn rebuild(app: &mut App) {
         games: &app.words.games,
     };
     app.words.alerts = notice::alerts(&facts);
+    if is_same && app.words.hidden.is_some() {
+        // The same problems in another language stay hidden.
+        app.words.hidden = Some(app.words.alerts.clone());
+    }
     if app.words.hidden.as_ref().is_some_and(|hidden| *hidden != app.words.alerts) {
         app.words.hidden = None;
     }
     app.words.built_from = Some(from);
+    app.words.language = language();
 }

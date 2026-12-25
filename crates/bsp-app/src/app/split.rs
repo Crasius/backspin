@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::{Kept, t};
 use bsp_model::clip::Sidecar;
 use bsp_model::event::{Event, EventDef};
 use bsp_model::ids::ClipId;
@@ -45,7 +46,7 @@ use super::App;
 /// What a split's thread tells.
 enum Heard {
     Made(Box<ClipEntry>),
-    Ended(Result<(), String>),
+    Ended(Result<(), Kept>),
 }
 
 /// A split that runs.
@@ -160,18 +161,17 @@ pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId) {
     let plans = match planned {
         Ok(plans) => plans,
         Err(Nothing::NoRules) => {
-            let text = format!("Backspin has no auto clip rules for {game}, so nothing was cut.");
+            let text = t!("split.no_rules", game);
             app.toasts.info(now, text);
             return;
         }
         Err(Nothing::Off) => {
-            let text =
-                format!("Auto clips are off for {game}. Turn them on to split this recording.");
+            let text = t!("split.off", game);
             app.toasts.warning(now, text, Some(open_games()));
             return;
         }
         Err(Nothing::NoMoment) => {
-            let text = format!("No moment in this recording meets {game}'s auto clip rules.");
+            let text = t!("split.no_moment", game);
             app.toasts.warning(now, text, Some(open_games()));
             return;
         }
@@ -182,18 +182,17 @@ pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId) {
     let source = entry.video_path;
     if let Err(error) = spawn(files, (plans, source), (to, ctx.clone())) {
         tracing::warn!(%error, "split: no thread for the split");
-        let ways = WaysOut::new(ToastAction::copy("Copy message", error.to_string()));
-        app.toasts.error(now, "The split did not start. Try again.".to_owned(), ways);
+        let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), error.to_string()));
+        app.toasts.error(now, t!("split.no_start").to_owned(), ways);
         return;
     }
     app.splits.runs.push(Run { recording: clip, made: 0, from });
-    let clips = if count == 1 { "1 clip".to_owned() } else { format!("{count} clips") };
-    app.toasts.info(now, format!("Cutting {clips} from the recording."));
+    app.toasts.info(now, t!("split.cutting", count));
 }
 
 /// The way to the game's rules: the Games page, opened by [`follow`].
 fn open_games() -> WaysOut {
-    WaysOut::new(ToastAction::new(icons::GEAR, "Open Games", |ctx| {
+    WaysOut::new(ToastAction::new(icons::GEAR, t!("split.open_games"), |ctx| {
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(OPEN_GAMES), OpenGames));
     }))
 }
@@ -246,14 +245,13 @@ pub fn follow(app: &mut App, ctx: &egui::Context) {
                     app.library.put(*entry);
                 }
                 Heard::Ended(Ok(())) => {
-                    let made = run.made;
-                    let clips =
-                        if made == 1 { "1 clip".to_owned() } else { format!("{made} clips") };
-                    app.toasts.success(now, format!("Cut {clips} from the recording."), None);
+                    app.toasts.success(now, t!("split.cut", count = run.made), None);
                     return false;
                 }
                 Heard::Ended(Err(sentence)) => {
-                    let ways = WaysOut::new(ToastAction::copy("Copy message", sentence.clone()));
+                    let sentence = sentence.said();
+                    let ways =
+                        WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
                     app.toasts.error(now, sentence, ways);
                     return false;
                 }

@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_i18n::t;
 use bsp_model::collection::CollectionId;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
@@ -230,14 +231,10 @@ fn write(path: &Path, state: &UiState, (number, written): (u64, &Mutex<u64>)) {
 pub fn state_note(note: &json_file::LoadNote) -> String {
     match note {
         json_file::LoadNote::Unreadable { error, .. } => {
-            format!("The window's saved layout could not be read ({error}); it starts as new.")
+            t!("layout.unread", error)
         }
-        json_file::LoadNote::Corrupt { .. } => {
-            "The window's saved layout was damaged; it starts as new.".to_owned()
-        }
-        json_file::LoadNote::Repaired { .. } => {
-            "Parts of the window's saved layout were damaged and start as new.".to_owned()
-        }
+        json_file::LoadNote::Corrupt { .. } => t!("layout.damaged").to_owned(),
+        json_file::LoadNote::Repaired { .. } => t!("layout.repaired").to_owned(),
     }
 }
 

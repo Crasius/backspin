@@ -58,6 +58,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, Text, text};
 use bsp_media::ByteSource;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::ids::ClipId;
@@ -88,19 +89,19 @@ pub struct Remote {
 
 /// Opens a clip's copy for the preview (module doc, A clip only on a copy); it blocks, so the
 /// preview calls it on a thread of its own.
-pub type RemoteOpen = Arc<dyn Fn(&ClipEntry) -> Result<Remote, String> + Send + Sync>;
+pub type RemoteOpen = Arc<dyn Fn(&ClipEntry) -> Result<Remote, Kept> + Send + Sync>;
 
 /// What the plate says of a copy that did not open without a sentence of its own.
-const NOT_OPENED: &str = "The copy did not open.";
+const NOT_OPENED: Text = text!("preview.not_opened");
 /// What it says of a copy whose stream fares well and whose video the player cannot play.
-const UNPLAYABLE: &str = "The copy could not be played.";
+const UNPLAYABLE: Text = text!("preview.unplayable");
 
 /// The copy of the clip held open, while its video is not on this PC.
 enum Copy {
-    Opening(Receiver<Result<Remote, String>>),
+    Opening(Receiver<Result<Remote, Kept>>),
     Playing(Box<Streamed>),
     /// It did not open, or its stream was lost: the slides stay, under the sentence why.
-    Still(Option<String>),
+    Still(Option<Kept>),
 }
 
 /// An open copy and what gates its play (module doc, Buffering).
@@ -143,7 +144,7 @@ fn open_on_thread(
     open: RemoteOpen,
     entry: ClipEntry,
     ctx: egui::Context,
-) -> std::io::Result<Receiver<Result<Remote, String>>> {
+) -> std::io::Result<Receiver<Result<Remote, Kept>>> {
     let (answer, waiting) = mpsc::channel();
     std::thread::Builder::new().name("hover-open".to_owned()).spawn(move || {
         if let Err(mpsc::SendError(Ok(remote))) = answer.send(open(&entry)) {
@@ -175,6 +176,9 @@ pub struct PlayerPreview {
     /// What the plate said in the last frame, for the walkthroughs.
     #[cfg(test)]
     said: Option<String>,
+    /// Whether that was a wait for bytes.
+    #[cfg(test)]
+    buffers: bool,
     /// The shots' preview: it shows this moment of every clip and plays nothing.
     #[cfg(test)]
     fixed: Option<TimeSpan>,
@@ -193,6 +197,8 @@ impl PlayerPreview {
             remote: None,
             #[cfg(test)]
             said: None,
+            #[cfg(test)]
+            buffers: false,
             #[cfg(test)]
             fixed: None,
         }
@@ -257,8 +263,7 @@ impl PlayerPreview {
             PlayerState::Loading => false,
             _ => self.player.shown().is_some() && !self.player.waits_for_picture(),
         };
-        let holds = self.said.as_ref().is_some_and(|said| said.starts_with("Buffering"));
-        !plays || holds
+        !plays || self.buffers
     }
 
     /// How often the play of the copy held open had to hold for its bytes.
@@ -277,7 +282,7 @@ impl PlayerPreview {
             Ok(waiting) => Copy::Opening(waiting),
             Err(error) => {
                 tracing::info!("hover preview: no thread to open the copy: {error}");
-                Copy::Still(Some(NOT_OPENED.to_owned()))
+                Copy::Still(Some(NOT_OPENED.into()))
             }
         }
     }
@@ -295,17 +300,17 @@ impl PlayerPreview {
                     Copy::Playing(Box::new(streamed))
                 }
                 Ok(Err(sentence)) => {
-                    tracing::info!("hover preview: the copy did not open: {sentence}");
+                    tracing::info!("hover preview: the copy did not open: {}", sentence.source());
                     Copy::Still(Some(sentence))
                 }
                 Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => Copy::Still(Some(NOT_OPENED.to_owned())),
+                Err(TryRecvError::Disconnected) => Copy::Still(Some(NOT_OPENED.into())),
             },
             Some(Copy::Playing(streamed)) => match (streamed.stream.fare(), self.player.state()) {
                 (Fare::Lost(sentence), _) => Copy::Still(Some(sentence)),
                 (_, PlayerState::Failed(reason)) => {
                     tracing::info!("hover preview: the copy does not play: {reason:?}");
-                    Copy::Still(Some(UNPLAYABLE.to_owned()))
+                    Copy::Still(Some(UNPLAYABLE.into()))
                 }
                 _ => return,
             },
@@ -388,6 +393,7 @@ impl PlayerPreview {
         #[cfg(test)]
         {
             self.said = sign.as_ref().map(Sign::words);
+            self.buffers = matches!(sign, Some(Sign::Buffering(_)));
         }
         if let Some(sign) = sign {
             sign::paint(ui, frame, sign);
@@ -402,7 +408,7 @@ impl PlayerPreview {
             self.say(ui, frame, Some(Sign::Connecting));
             return at;
         };
-        let why = why.clone();
+        let why = why.as_ref().map(Kept::said);
         self.say(ui, frame, why.as_deref().map(Sign::Failed));
         at
     }
@@ -470,6 +476,7 @@ impl HoverPreview for PlayerPreview {
         #[cfg(test)]
         {
             self.said = None;
+            self.buffers = false;
         }
     }
 }

@@ -49,6 +49,7 @@ use std::time::Duration;
 
 use super::addons::stream::strip::Viewed;
 
+use bsp_i18n::{Kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use egui::{Id, ViewportCommand};
@@ -304,7 +305,8 @@ impl Stage {
     /// The opener of `entry`'s copy (`ui_editor::RemoteClip`), through the add-on that serves it.
     fn copy_of(&self, entry: &bsp_store::library::ClipEntry) -> RemoteClip {
         let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
-        let label = standing.map_or("its copy", |copy| place::short(&copy.label)).to_owned();
+        let label = standing
+            .map_or_else(|| text!("its_copy").into(), |copy| Kept::from(place::short(&copy.label)));
         let viewed =
             Arc::new(Viewed::new(self.streamer.clone(), entry.clone(), Arc::clone(&self.game)));
         let played = Arc::clone(&viewed);
@@ -316,6 +318,11 @@ impl Stage {
         // the player's stream, on a strip job, and never beside a game.
         let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
         RemoteClip { label, open, strip: Some(strip) }
+    }
+
+    /// Names the open clip and its neighbours again, in the language in use now.
+    pub fn retitle(&mut self) {
+        self.editor.retitle(|entry| ui_library::logic::words::title(&entry.sidecar));
     }
 
     /// Closes the stage and a prefetched clip on the way to another page; the next card opens
@@ -418,7 +425,7 @@ impl Stage {
             Order::None => {}
             Order::Cancel => {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                toasts.info(shown_at, "Backspin closes once the editor has saved.");
+                toasts.info(shown_at, t!("closes_later"));
             }
             Order::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
         }

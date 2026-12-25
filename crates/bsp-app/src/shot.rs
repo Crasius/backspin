@@ -25,6 +25,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
 use bsp_model::collection::{Collections, Edit};
 use bsp_store::AppPaths;
@@ -134,8 +135,8 @@ impl ClipFiles for NoWrites {
         Err(refused())
     }
 
-    fn save_trimmed(&self, _plan: ExportPlan, _source: &Path) -> Result<ClipEntry, String> {
-        Err(REFUSED.to_owned())
+    fn save_trimmed(&self, _plan: ExportPlan, _source: &Path) -> Result<ClipEntry, Kept> {
+        Err(REFUSED.into())
     }
 
     fn save_parts(
@@ -143,12 +144,12 @@ impl ClipFiles for NoWrites {
         _plans: Vec<ExportPlan>,
         _source: &Path,
         _made: &mut dyn FnMut(ClipEntry),
-    ) -> Result<(), String> {
-        Err(REFUSED.to_owned())
+    ) -> Result<(), Kept> {
+        Err(REFUSED.into())
     }
 
-    fn cut(&self, _entry: &ClipEntry, _plan: &CutPlan) -> Result<ClipEntry, String> {
-        Err(REFUSED.to_owned())
+    fn cut(&self, _entry: &ClipEntry, _plan: &CutPlan) -> Result<ClipEntry, Kept> {
+        Err(REFUSED.into())
     }
 
     fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {

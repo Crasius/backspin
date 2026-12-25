@@ -413,7 +413,7 @@ fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_i
     // The object was replaced: the add-on says why, and nothing opens.
     *replaced.lock().unwrap() = Some("The clip in Backblaze B2 was replaced.".to_owned());
     let failed = streamer.open(&entry).err().unwrap();
-    assert_eq!(failed, "The clip in Backblaze B2 was replaced.");
+    assert_eq!(failed.said(), "The clip in Backblaze B2 was replaced.");
 }
 
 /// Regression: the storage refused every read of a cloud clip (HTTP 403), and the picture said only
@@ -444,13 +444,13 @@ fn a_stream_its_addon_lost_says_the_addons_reason() {
     dial.push(FromAddon::StreamState { stream: opened.unwrap(), state: lost });
     let stream = Streaming::new(prepared.stream);
     until("the add-on's word", || matches!(stream.fare(), Fare::Lost(_)));
-    assert_eq!(stream.fare(), Fare::Lost(refused.to_owned()));
+    assert_eq!(stream.fare(), Fare::Lost(refused.into()));
     Box::new(stream).close();
 
     let prepared = streamer.open(&entry).unwrap();
     dial.kill();
     let stream = Streaming::new(prepared.stream);
-    assert_eq!(stream.fare(), Fare::Lost(LOST.to_owned()), "an add-on that went gave no reason");
+    assert_eq!(stream.fare(), Fare::Lost(LOST.into()), "an add-on that went gave no reason");
 }
 
 /// Regression: a copy whose add-on was removed from the product (its id names no add-on found here)
@@ -465,8 +465,8 @@ fn a_copy_of_a_removed_addon_says_its_addon_is_not_installed() {
     let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
     let addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
     let said = "Only on Video site · its add-on isn't installed";
-    assert_eq!(addons.serves(&entry).err().as_deref(), Some(said));
-    assert_eq!(addons.streamer().open(&entry).err().as_deref(), Some(said));
+    assert_eq!(addons.serves(&entry).err().unwrap().said(), said);
+    assert_eq!(addons.streamer().open(&entry).err().unwrap().said(), said);
     assert!(!said.contains("gone-site"));
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled");
 }
@@ -485,7 +485,7 @@ fn a_clip_whose_addon_is_missing_says_which_addon_it_needs_and_dials_nothing() {
     let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
     addons.follow(&AddonSettings::default());
     let failed = addons.streamer().open(&entry).err().unwrap();
-    assert_eq!(failed, "Only on Backblaze B2 · backspin · needs the add-on Cloud S3");
+    assert_eq!(failed.said(), "Only on Backblaze B2 · backspin · needs the add-on Cloud S3");
     assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string()), None).ok(), None);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing deleted remotely");
 }

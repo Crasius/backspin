@@ -14,8 +14,7 @@
 //!   changes no count. A line too long for the page is cut with an ellipsis and says the whole
 //!   as its tooltip.
 
-use std::fmt::Write as _;
-
+use bsp_i18n::{Text, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::library::view::{KindUsage, TargetUsage, storage_by_target};
 use egui::accesskit::Role;
@@ -26,7 +25,7 @@ use ui_theme::theme::{self, tokens::TypeRole};
 use ui_widgets::layout::page as frame;
 
 /// What the page says when the add-on holds no copy.
-pub const NONE_YET: &str = "No clips stored here yet.";
+pub const NONE_YET: Text = text!("stored.none");
 /// Between two targets' lines.
 const LINE_GAP: f32 = ui_theme::theme::tokens::SPACE_XS;
 /// Between a line's label and its figures.
@@ -70,6 +69,11 @@ impl Figures {
         self.lines = lines(usage);
     }
 
+    /// In another language the figures are written again with the next [`Self::follow`].
+    pub fn say_again(&mut self) {
+        self.count = None;
+    }
+
     pub fn lines(&self) -> &[Stored] {
         &self.lines
     }
@@ -89,14 +93,12 @@ fn lines(usage: Vec<TargetUsage>) -> Vec<Stored> {
 
 /// "42 clips, 12.4 GB", and "; 18 only there, saving 6.1 GB on this PC" where some are.
 fn figures(stored: KindUsage, only_there: KindUsage) -> String {
-    let clips = if stored.count == 1 { "clip" } else { "clips" };
-    let mut words = format!("{} {clips}, {}", stored.count, stored.bytes);
-    if only_there.count > 0 {
-        let (count, bytes) = (only_there.count, only_there.bytes);
-        // Writing into a `String` does not fail.
-        let _infallible = write!(words, "; {count} only there, saving {bytes} on this PC");
+    let (count, size) = (stored.count, stored.bytes.to_string());
+    if only_there.count == 0 {
+        return t!("stored.clips", count, size);
     }
-    words
+    let (alone, saved) = (only_there.count, only_there.bytes.to_string());
+    t!("stored.clips_alone", count, size, alone, saved)
 }
 
 /// Draws the lines of `addon` from `stored` at the top of `rect`, the page's body, in the
@@ -109,7 +111,8 @@ pub fn show(ui: &mut Ui, rect: Rect, stored: &[Stored], addon: &str) -> Rect {
     let height = text::normal_line_height(ui.ctx(), &TypeRole::Label.font());
     let mut top = rect.top() + f32::from(frame::PAD_TOP);
     let mut any = false;
-    for line in stored.iter().filter(|line| line.addon.as_str() == addon) {
+    let here = stored.iter().filter(|line| line.addon.as_str() == addon);
+    for (index, line) in here.enumerate() {
         if any {
             top += LINE_GAP;
         }
@@ -121,7 +124,7 @@ pub fn show(ui: &mut Ui, rect: Rect, stored: &[Stored], addon: &str) -> Rect {
         let after_label = (room - label.size().x - LABEL_GAP).max(0.0);
         let figures = text::line(ui, &line.figures, TypeRole::Body.font(), secondary, after_label);
         let is_cut = label.elided || figures.elided;
-        let response = ui.interact(band, Id::unique("stored").with(&line.said), Sense::hover());
+        let response = ui.interact(band, Id::unique("stored").with((addon, index)), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &line.said));
         let middle = band.center().y;
         let figures_at =
@@ -135,9 +138,10 @@ pub fn show(ui: &mut Ui, rect: Rect, stored: &[Stored], addon: &str) -> Rect {
     }
     if !any {
         let band = Rect::from_min_size(pos2(left, top), vec2(room, height));
-        let words = text::line(ui, NONE_YET, TypeRole::Body.font(), palette.text_secondary, room);
+        let words =
+            text::line(ui, NONE_YET.get(), TypeRole::Body.font(), palette.text_secondary, room);
         let response = ui.interact(band, Id::unique("stored none"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, NONE_YET));
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, NONE_YET.get()));
         let at = pos2(band.left(), band.center().y - words.size().y / 2.0);
         ui.painter().galley(at, words, palette.text_secondary);
         top += height;

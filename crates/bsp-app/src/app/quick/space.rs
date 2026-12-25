@@ -6,6 +6,7 @@
 //! under the pointer moves.
 
 use bsp_addon::message::status::Space;
+use bsp_i18n::{Text, language, text};
 
 use crate::app::App;
 use crate::app::addons::link::LinkState;
@@ -13,10 +14,10 @@ use crate::app::addons::ui::places::used_of;
 use crate::app::addons::ui::settings_pages;
 
 /// The words of a full storage.
-pub const FULL: &str = "Full. Clips stay on this PC.";
+pub const FULL: Text = text!("quick.space_full");
 /// The words of a storage whose add-on ended, or stopped saying its space, while the popover
 /// stands open.
-const UNKNOWN: &str = "Not known now";
+const UNKNOWN: Text = text!("quick.space_unknown");
 
 /// One storage's row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,14 +38,17 @@ pub fn at_opening(app: &App) -> Vec<usize> {
 
 /// The rows of this frame for the add-ons taken at the opening.
 pub fn rows(app: &App) -> Vec<SpaceRow> {
-    let named = |at: usize| Some(app.addons.listed().get(at)?.manifest.as_ref().ok()?.name.clone());
+    let named = |at: usize| {
+        let manifest = app.addons.listed().get(at)?.manifest.as_ref().ok()?;
+        Some(manifest.name_in(language().tag).to_owned())
+    };
     let row = |at: usize| {
         let space = space(app, at);
         let is_full = space.is_some_and(|space| space.full);
         let words = match &space {
-            _ if is_full => FULL.to_owned(),
+            _ if is_full => FULL.to_string(),
             Some(space) => used_of(space),
-            None => UNKNOWN.to_owned(),
+            None => UNKNOWN.to_string(),
         };
         Some(SpaceRow { at, name: named(at)?, words, is_full })
     };

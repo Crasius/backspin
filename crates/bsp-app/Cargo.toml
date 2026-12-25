@@ -59,6 +59,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic thumbnails and the real fixture clip of the walkthroughs.
 bsp-media = { workspace = true, features = ["test-support"] }

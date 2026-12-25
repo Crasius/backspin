@@ -16,6 +16,7 @@ use std::io;
 use std::time::Duration;
 
 use bsp_addon::message::ToAddon;
+use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::{AddonClient, DisconnectReason, IpcError, PipeEvent, addon_pipe_name};
 
 use super::link::{Addon, Deliver, Dial, Incoming, Wire};
@@ -61,7 +62,7 @@ fn not_there(error: &IpcError) -> bool {
 }
 
 impl Dial for PipeDial {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
+    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, Kept> {
         let name = (self.pipe)(&addon.id).map_err(|error| error.to_string())?;
         let ready = Ready::of(&name).map_err(|error| error.to_string())?;
         let deliver = std::sync::Arc::new(std::sync::Mutex::new(deliver));
@@ -78,7 +79,8 @@ impl Dial for PipeDial {
         };
         let mut reached = connect();
         if reached.as_ref().is_err_and(not_there) {
-            (self.start)(addon).map_err(|error| format!("Its program did not start: {error}."))?;
+            (self.start)(addon)
+                .map_err(|error| kept!("dial.no_start", error = error.to_string()))?;
             ready.wait(self.start_wait);
             reached = connect();
         }
@@ -90,15 +92,15 @@ impl Dial for PipeDial {
         }
         match reached {
             Ok(client) => Ok(Box::new(client)),
-            Err(error) => Err(format!("It could not be reached: {error}.")),
+            Err(error) => Err(kept!("dial.unreached", error = error.to_string())),
         }
     }
 }
 
-fn gone(reason: &DisconnectReason) -> String {
+fn gone(reason: &DisconnectReason) -> Kept {
     match reason {
-        DisconnectReason::Closed | DisconnectReason::Stopped => "its pipe closed.".to_owned(),
-        DisconnectReason::Protocol(error) => format!("it broke the protocol: {error}."),
-        DisconnectReason::Io(error) => format!("{error}."),
+        DisconnectReason::Closed | DisconnectReason::Stopped => text!("dial.closed").into(),
+        DisconnectReason::Protocol(error) => kept!("dial.protocol", error = error.to_string()),
+        DisconnectReason::Io(error) => format!("{error}.").into(),
     }
 }

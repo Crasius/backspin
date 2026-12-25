@@ -33,6 +33,7 @@ mod head_room_tests;
 mod mark;
 pub mod sidebar;
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{Context, Id, Rect, Response, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_base::platform::title_bar;
@@ -55,7 +56,7 @@ const STATE_MIN: f32 = 96.0;
 /// The state button's room beside its words, which its hover fill takes (our own number).
 const STATE_PAD: f32 = tokens::SPACE_S;
 /// The state button's name: what it opens (`quick`).
-pub const QUICK_SETTINGS: &str = "Quick settings";
+pub const QUICK_SETTINGS: Text = text!("quick.name");
 
 /// What the user did in the library head this frame.
 pub struct Head {
@@ -89,7 +90,11 @@ pub fn library_head(
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         ends.spacing_mut().item_spacing.x = tokens::HEAD_GAP;
-        let gear = dropdown::head_button(&mut ends, icons::GEAR, ("Settings", "Settings (Ctrl+,)"));
+        let gear = dropdown::head_button(
+            &mut ends,
+            icons::GEAR,
+            (t!("settings.name"), t!("settings.tip")),
+        );
         let free_right = ends.min_rect().left() - tokens::HEAD_GAP;
         let middle = Rect::from_min_max(row.min, pos2(free_right.max(row.left()), row.bottom()));
         let mut controls = ui.new_child(
@@ -128,7 +133,7 @@ pub fn library_head(
 /// the focus ring.
 fn state_button(ui: &Ui, response: &Response, (line, is_open): (&str, bool)) {
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::Button, true, QUICK_SETTINGS);
+        let mut info = WidgetInfo::labeled(Role::Button, true, QUICK_SETTINGS.get());
         info.current_text_value = Some(line.to_owned());
         info
     });

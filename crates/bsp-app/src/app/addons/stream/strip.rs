@@ -18,6 +18,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use bsp_i18n::{Kept, text};
 use bsp_store::library::ClipEntry;
 use ui_player::stills::RgbaImage;
 
@@ -28,7 +29,7 @@ use super::open::{Again, Prepared};
 enum Stream {
     Opening,
     Open(Again),
-    Failed(String),
+    Failed(Kept),
 }
 
 /// One clip only on a copy, opened through `streamer` (module doc).
@@ -54,9 +55,9 @@ impl Viewed {
     }
 
     /// Opens the clip's copy for the player. It blocks: call it on a worker.
-    pub fn open(&self) -> Result<Prepared, String> {
+    pub fn open(&self) -> Result<Prepared, Kept> {
         self.set(Stream::Opening);
-        let streamer = self.streamer.as_ref().ok_or_else(|| "No add-on runs here.".to_owned());
+        let streamer = self.streamer.as_ref().ok_or_else(|| text!("stream.no_addon").into());
         let opened = streamer.and_then(|streamer| streamer.open(&self.entry));
         self.set(match &opened {
             Ok(prepared) => Stream::Open(prepared.again.clone()),
@@ -80,7 +81,7 @@ impl Viewed {
         let stream = self.opened.wait_while(stream, opening);
         let again = match &*stream.unwrap_or_else(PoisonError::into_inner) {
             Stream::Open(again) => again.clone(),
-            Stream::Failed(sentence) => return Err(sentence.clone()),
+            Stream::Failed(sentence) => return Err(sentence.said()),
             Stream::Opening => return Err("the clip is still opening".to_owned()),
         };
         again.wait_held()?;

@@ -338,6 +338,7 @@ fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
         }];
         parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     });
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });

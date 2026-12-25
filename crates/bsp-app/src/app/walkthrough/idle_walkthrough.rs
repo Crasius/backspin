@@ -6,7 +6,7 @@ use bsp_model::stats::RecorderState;
 use egui::{RawInput, ViewportId, ViewportInfo};
 use ui_theme::test_support::repaint_sources;
 
-use super::{Stage, WATCHDOG, Watchdog, World, clips};
+use super::{Stage, World, clips};
 use crate::app::App;
 use crate::app::nav::{Page, Section};
 
@@ -59,10 +59,9 @@ fn a_minimized_window_takes_the_news_without_asking_for_a_frame() {
     let idle = RecorderState::Idle { game: GameId::new("cs2") };
     stage.world.recorder.set_status(idle.clone(), Vec::new());
     // The link wakes the app with news it shows: a logic pass follows each wake.
-    let mut watchdog = Watchdog::new(WATCHDOG);
     let shows = |app: &App| app.link.status().is_some_and(|status| status.state == idle);
     while !shows(stage.harness.state()) {
-        stage.wait("the status", &mut watchdog);
+        stage.wait();
         stage.wakes.drain();
         logic_pass(&mut stage);
     }

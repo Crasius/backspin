@@ -99,6 +99,7 @@ pub enum Field {
     ClipSound,
     Gpu,
     Theme,
+    Language,
     BestClipBig,
     HoverPreview,
     LibrarySort,

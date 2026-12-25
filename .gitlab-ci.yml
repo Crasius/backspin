@@ -50,10 +50,10 @@ include:
 
 # ---------------- image ----------------
 # The CI image (ci/image.sh). From the base image when what it is made
-# from changed (.image-inputs); on main after any other push from the last image, so only the
-# changed crates build and the next merge request finds them fresh. A dependency, a manifest or a
-# profile is such an other push: the update runs in `latest`, whose tools are the same, and cargo
-# builds again what the change touched.
+# from changed (.image-inputs); on main after any other push that changes a file a cargo pass can
+# read (.rust-inputs) from the last image, so only the changed crates build and the next merge
+# request finds them fresh. A dependency, a manifest or a profile is such an other push: the update
+# runs in `latest`, whose tools are the same, and cargo builds again what the change touched.
 .ci-image:
   stage: image
   extends: .rust-env
@@ -85,7 +85,12 @@ ci-image-update:
       changes:
         paths: !reference [.image-inputs]
       when: never
+    # Not after a push that changes no file a cargo pass can read, a docs-only one: the image would
+    # hold the same builds. It then names an older commit, which stays correct, since cargo builds
+    # what changed since (ci/restore-mtimes.sh).
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        paths: !reference [.rust-inputs]
 
 # The merge request images no longer needed: those of requests that are no longer open (merged
 # or closed), and the older ones of an open request (ci/prune-images.py). In every merge request

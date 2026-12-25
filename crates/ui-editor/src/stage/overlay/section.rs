@@ -132,7 +132,7 @@ fn whose(ui: &mut Ui, stage: &Stage<'_>, look: Look) {
     let words = match look.whose {
         Whose::Game => overlay.words.follows_game.as_str(),
         Whose::All => "Follows All games",
-        Whose::Clip => ui_overlay::whose::OWN,
+        Whose::Clip => ui_overlay::whose::OWN.get(),
     };
     let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
     let ink = palette.text_secondary;
@@ -215,7 +215,7 @@ fn part_row(ui: &mut Ui, stage: &mut Stage<'_>, row: &PartRow<'_>) -> Asked {
 /// The Mouse row (module doc).
 fn mouse(ui: &mut Ui, stage: &mut Stage<'_>, look: Look) {
     let presets = MousePreset::ALL.map(MousePreset::label);
-    let options = [presets[0], presets[1], presets[2], rules::CUSTOM];
+    let options = [presets[0], presets[1], presets[2], rules::CUSTOM.get()];
     let chosen = rules::preset_index(&look.mouse.style);
     // "Custom" is listed only while the look is one: it names a state, it cannot be chosen.
     let listed = if chosen < presets.len() { &options[..presets.len()] } else { &options[..] };
@@ -239,7 +239,7 @@ fn mouse(ui: &mut Ui, stage: &mut Stage<'_>, look: Look) {
 /// The Keys row (module doc).
 fn keys(ui: &mut Ui, stage: &mut Stage<'_>, look: Look) {
     let presets = KeysPreset::ALL.map(KeysPreset::label);
-    let options = [presets[0], presets[1], presets[2], rules::CUSTOM];
+    let options = [presets[0], presets[1], presets[2], rules::CUSTOM.get()];
     let chosen = rules::keys_preset_index(&look.keys.style);
     let listed = if chosen < presets.len() { &options[..presets.len()] } else { &options[..] };
     let ready = stage.session.overlay.as_ref().and_then(|overlay| overlay.layer.ready());

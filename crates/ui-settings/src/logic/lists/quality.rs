@@ -15,6 +15,7 @@
 //!   not a size anyone records, so the row does not name it. AMF and oneVPL hold a fixed
 //!   quantizer with no number measured.
 
+use bsp_i18n::t;
 use bsp_model::control::EncoderBackend;
 use bsp_model::settings::{RateControl, RatePreset, RecordingSettings, Settings};
 use bsp_model::time::TimeSpan;
@@ -51,8 +52,8 @@ impl Quality {
     pub fn words(self) -> &'static str {
         match self {
             Self::Preset(preset) => preset.label(),
-            Self::Bitrate => "Custom bitrate",
-            Self::Level => "Constant quality",
+            Self::Bitrate => t!("quality.bitrate"),
+            Self::Level => t!("quality.level"),
         }
     }
 
@@ -93,16 +94,16 @@ impl Hour {
     /// The short words of the quick settings' row: "About 27 GB".
     pub fn short(&self) -> String {
         match self {
-            Self::About(gb) => format!("About {gb} GB"),
-            Self::FollowsPicture => "Follows the picture".to_owned(),
+            Self::About(gb) => t!("hour.about", gb = *gb),
+            Self::FollowsPicture => t!("hour.follows").to_owned(),
         }
     }
 
     /// The rate row's hint: "About 27 GB per hour."
     pub fn sentence(&self) -> String {
         match self {
-            Self::About(gb) => format!("About {gb} GB per hour."),
-            Self::FollowsPicture => "Size per hour follows the picture.".to_owned(),
+            Self::About(gb) => t!("hour.sentence", gb = *gb),
+            Self::FollowsPicture => t!("hour.follows_sentence").to_owned(),
         }
     }
 }

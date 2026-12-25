@@ -126,9 +126,9 @@ fn decoded(harness: &mut Harness<'_, State>) {
 }
 
 fn open_editor(harness: &mut Harness<'_, State>) {
-    press(harness, Role::Button, EDIT);
+    press(harness, Role::Button, EDIT.get());
     harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::Image, PICTURE).is_some(), "the page");
+    assert!(harness.query_by_role_and_label(Role::Image, PICTURE.get()).is_some(), "the page");
 }
 
 /// Opens the Background stage by its tab.
@@ -152,7 +152,7 @@ fn is_on(harness: &Harness<'_, State>, name: &str) -> bool {
 
 fn is_list_open(harness: &Harness<'_, State>) -> bool {
     let open = harness.state().page().view.overlay.is_list_open();
-    let heading = harness.query_by_role_and_label(Role::Heading, picker::TITLE).is_some();
+    let heading = harness.query_by_role_and_label(Role::Heading, picker::TITLE.get()).is_some();
     assert_eq!(open, heading, "the list shows while it is open");
     open
 }
@@ -204,22 +204,25 @@ fn walk(size: Vec2, tag: &str) {
     let mut harness = on_cs2(&scratch, size);
     assert_eq!(shown(&harness, Some(&cs2())).0, Shown::Newest, "a game's page: its newest still");
     shot(&mut harness, &format!("a-f0-layout-{tag}"));
-    press(&mut harness, Role::ComboBox, OVERLAY_FOR);
+    press(&mut harness, Role::ComboBox, OVERLAY_FOR.get());
     harness.run_settled();
     shot(&mut harness, &format!("a-f1-scope-{tag}"));
     harness.key_press(Key::Escape);
     harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::Image, PICTURE).is_some(), "the list closed");
+    assert!(
+        harness.query_by_role_and_label(Role::Image, PICTURE.get()).is_some(),
+        "the list closed"
+    );
     harness.get_by_role_and_label(Role::RadioButton, "Keys").click();
     harness.run_settled();
     shot(&mut harness, &format!("a-f2-keys-{tag}"));
 
     // The sources: the default is the newest clip and is on.
     background(&mut harness);
-    assert!(is_on(&harness, NEWEST), "the default is on");
+    assert!(is_on(&harness, NEWEST.get()), "the default is on");
 
     // "A frame of a clip" opens the list with the game's clips, newest first.
-    source(&mut harness, FRAME);
+    source(&mut harness, FRAME.get());
     assert!(is_list_open(&harness));
     decoded(&mut harness);
     assert_eq!(cards(&harness), ["Clutch on Nuke", "Ace on Mirage"]);
@@ -233,13 +236,13 @@ fn walk(size: Vec2, tag: &str) {
     pick(&mut harness, "Clutch on Nuke");
     let id = ClipId::from_u128(3);
     assert!(!is_list_open(&harness), "a pick closes the list");
-    assert!(is_on(&harness, FRAME));
+    assert!(is_on(&harness, FRAME.get()));
     assert_eq!(kept(&harness, Some(&cs2())), Some((id, TimeSpan::from_secs(10))));
 
     // A click on the strip's middle and a step right move the frame, kept without a Done.
-    let bar = harness.get_by_role_and_label(Role::Slider, strip::STRIP).rect();
+    let bar = harness.get_by_role_and_label(Role::Slider, strip::STRIP.get()).rect();
     assert!(bar.width() > 400.0, "the strip spans the tray: {bar:?}");
-    harness.get_by_role_and_label(Role::Slider, strip::STRIP).click();
+    harness.get_by_role_and_label(Role::Slider, strip::STRIP.get()).click();
     harness.run_settled();
     let middle = backdrop::at_of(0.5, TimeSpan::from_secs(30));
     assert_eq!(kept(&harness, Some(&cs2())), Some((id, middle)), "kept when the press ends");
@@ -262,10 +265,10 @@ fn walk(size: Vec2, tag: &str) {
 
     // "Sample scene" puts the drawn scene there; "Newest clip" brings the default back.
     background(&mut harness);
-    source(&mut harness, SCENE);
+    source(&mut harness, SCENE.get());
     assert_eq!(shown(&harness, Some(&cs2())).0, Shown::Scene);
-    assert!(is_on(&harness, SCENE));
-    source(&mut harness, NEWEST);
+    assert!(is_on(&harness, SCENE.get()));
+    source(&mut harness, NEWEST.get());
     assert_eq!(shown(&harness, Some(&cs2())).0, Shown::Newest, "the default is back");
     assert!(harness.state().page().backdrops().get(Some(&cs2())).is_none(), "no entry");
     // Once every picture the walk asked for is in, the page asks for no frame.
@@ -292,28 +295,31 @@ fn the_clip_list_closes_on_escape_and_changes_nothing() {
     open_tab(&mut harness, CS2, "Recording");
     open_editor(&mut harness);
     background(&mut harness);
-    source(&mut harness, FRAME);
+    source(&mut harness, FRAME.get());
     assert!(is_list_open(&harness));
     assert_eq!(cards(&harness), Vec::<String>::new());
     assert!(super::shows(&harness, "No clips of Counter-Strike 2 on this PC yet."));
-    harness.get_by_role_and_label(Role::Button, picker::SHOW_ALL).click();
+    harness.get_by_role_and_label(Role::Button, picker::SHOW_ALL.get()).click();
     harness.run_settled();
     assert_eq!(cards(&harness), ["Cashout steal"]);
     harness.key_press(Key::Escape);
     harness.run_settled();
     assert!(!is_list_open(&harness), "Escape closes the list");
-    assert!(harness.query_by_role_and_label(Role::Image, PICTURE).is_some(), "the page stays");
-    assert!(is_on(&harness, NEWEST), "nothing changed");
+    assert!(
+        harness.query_by_role_and_label(Role::Image, PICTURE.get()).is_some(),
+        "the page stays"
+    );
+    assert!(is_on(&harness, NEWEST.get()), "nothing changed");
     assert!(harness.state().page().backdrops().get(Some(&cs2())).is_none());
 
     // A press beside the list closes it too, and changes nothing.
-    source(&mut harness, FRAME);
+    source(&mut harness, FRAME.get());
     assert!(is_list_open(&harness));
-    let corner =
-        harness.get_by_role_and_label(Role::Image, PICTURE).rect().left_top() + vec2(4.0, 4.0);
+    let corner = harness.get_by_role_and_label(Role::Image, PICTURE.get()).rect().left_top()
+        + vec2(4.0, 4.0);
     click_at(&mut harness, corner);
     assert!(!is_list_open(&harness), "a press beside closes it");
-    assert!(is_on(&harness, NEWEST), "nothing changed");
+    assert!(is_on(&harness, NEWEST.get()), "nothing changed");
 
     // The page of all games: no chip on, every clip; a chip narrows to its game.
     harness.get_by_role_and_label(Role::Link, BACK).click();
@@ -323,8 +329,8 @@ fn the_clip_list_closes_on_escape_and_changes_nothing() {
     open_editor(&mut harness);
     assert_eq!(shown(&harness, None).0, Shown::Scene, "all games: the sample scene");
     background(&mut harness);
-    assert!(is_on(&harness, SCENE), "all games: the sample scene is the default");
-    source(&mut harness, FRAME);
+    assert!(is_on(&harness, SCENE.get()), "all games: the sample scene is the default");
+    source(&mut harness, FRAME.get());
     assert_eq!(cards(&harness), ["Clutch on Nuke", "Cashout steal", "Ace on Mirage"]);
     harness.get_by_role_and_label(Role::Button, FINALS).click();
     harness.run_settled();
@@ -391,7 +397,7 @@ fn undo_takes_back_a_key_move_and_a_background() {
     assert_ne!(moved, before, "the keys moved");
 
     background(&mut harness);
-    source(&mut harness, FRAME);
+    source(&mut harness, FRAME.get());
     pick(&mut harness, "Cashout steal");
     let id = ClipId::from_u128(2);
     assert_eq!(kept(&harness, None).map(|(clip, _)| clip), Some(id), "the frame is the backdrop");
@@ -399,7 +405,7 @@ fn undo_takes_back_a_key_move_and_a_background() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run_settled();
     assert_eq!(kept(&harness, None), None, "the background is taken back");
-    assert!(is_on(&harness, SCENE));
+    assert!(is_on(&harness, SCENE.get()));
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run_settled();
     settle(&mut harness);

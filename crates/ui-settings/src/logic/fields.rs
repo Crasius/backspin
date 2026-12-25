@@ -13,11 +13,17 @@
 //!    A silent integration (`IntegrationSilent`) goes on its game's row; its fix, a restart of the
 //!    game, is the user's to do, so it carries no button.
 //!
+//! A message is kept finished, as every frame draws it; a switch of the language says each one
+//! again from what it was made of ([`Messages::say_again`]).
+//!
 //! Every message names its fix, and most carry a button that applies it (rule `ui`, no dead
 //! ends).
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::control::{
     DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
@@ -28,7 +34,7 @@ use bsp_model::stats::{FullChromaBlock, HealthIssue};
 
 use super::hotkeys::{self, Refusal};
 use super::limits::next_port;
-use super::summary::span_words;
+use super::words::{one_of, size, span_words};
 
 /// A control of the pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -168,11 +174,37 @@ impl FieldMessage {
     }
 }
 
+/// A message with what says it, for another language.
+#[derive(Clone)]
+struct Said {
+    now: FieldMessage,
+    say: Arc<dyn Fn() -> FieldMessage + Send + Sync>,
+}
+
+impl Said {
+    fn new(say: impl Fn() -> FieldMessage + Send + Sync + 'static) -> Self {
+        Self { now: say(), say: Arc::new(say) }
+    }
+
+    /// The message of a failed save or apply: `text`, and the button that tries again.
+    fn retry(text: Kept) -> Self {
+        Self::new(move || {
+            FieldMessage::error(text.said()).with(t!("message.try_again"), Fix::Retry)
+        })
+    }
+}
+
+impl fmt::Debug for Said {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.now.fmt(f)
+    }
+}
+
 /// The messages beside the page's controls, by source (module doc).
 #[derive(Clone, Debug, Default)]
 pub struct Messages {
-    input: BTreeMap<Field, FieldMessage>,
-    apply: BTreeMap<Field, FieldMessage>,
+    input: BTreeMap<Field, Said>,
+    apply: BTreeMap<Field, Said>,
     derived: BTreeMap<Field, FieldMessage>,
     health: BTreeMap<Field, FieldMessage>,
     /// The issues of the last status, to log only the new ones.
@@ -181,20 +213,21 @@ pub struct Messages {
 
 impl Messages {
     pub fn get(&self, field: Field) -> Option<&FieldMessage> {
-        [&self.input, &self.apply, &self.derived, &self.health]
-            .into_iter()
-            .find_map(|messages| messages.get(&field))
+        let said = self.input.get(&field).or_else(|| self.apply.get(&field));
+        said.map(|said| &said.now)
+            .or_else(|| self.derived.get(&field))
+            .or_else(|| self.health.get(&field))
     }
 
     /// The failed save or apply beside `field` alone (source 2): what a game's own row shows,
     /// whose other messages speak of the values of all games.
     pub fn failed(&self, field: Field) -> Option<&FieldMessage> {
-        self.apply.get(&field)
+        self.apply.get(&field).map(|said| &said.now)
     }
 
-    /// The page refused what the user entered in `field`.
-    pub fn refuse(&mut self, field: Field, message: FieldMessage) {
-        self.input.insert(field, message);
+    /// The page refused what the user entered in `field`; `say` words it.
+    pub fn refuse(&mut self, field: Field, say: impl Fn() -> FieldMessage + Send + Sync + 'static) {
+        self.input.insert(field, Said::new(say));
     }
 
     /// The user entered the value `field` holds already: the refusal of what they typed before
@@ -211,16 +244,36 @@ impl Messages {
         self.health.remove(&field);
     }
 
-    /// Saving failed; the message goes on the control changed last.
-    pub fn save_failed(&mut self, field: Field, error: &str) {
-        let text = format!("The settings could not be saved: {error}.");
-        self.apply.insert(field, FieldMessage::error(text).with("Try again", Fix::Retry));
+    /// Saving failed for `reason`; the message goes on the control changed last.
+    pub fn save_failed(&mut self, field: Field, reason: Kept) {
+        self.apply.insert(field, Said::retry(kept!("save.failed", reason)));
     }
 
     /// The recorder could not apply the settings; the message goes on the control changed last.
     pub fn apply_failed(&mut self, field: Field, reason: &str) {
-        let text = format!("The recorder could not apply this: {reason}");
-        self.apply.insert(field, FieldMessage::error(text).with("Try again", Fix::Retry));
+        self.apply.insert(field, Said::retry(kept!("message.apply_failed", reason)));
+    }
+
+    /// The recorder did not take the settings in time; the message goes on the control changed
+    /// last.
+    pub fn unanswered(&mut self, field: Field) {
+        self.apply.insert(field, Said::retry(text!("message.unanswered").into()));
+    }
+
+    /// Says the messages in the language in use, but for the derived ones, which
+    /// [`Self::derive`] builds again.
+    pub(crate) fn say_again(&mut self, settings: &Settings) {
+        for said in self.input.values_mut().chain(self.apply.values_mut()) {
+            said.now = (said.say)();
+        }
+        for issue in &self.seen {
+            // A message whose control the user set since stays away until the next status.
+            if let Some((field, message)) = health_message(issue, settings)
+                && let Some(shown) = self.health.get_mut(&field)
+            {
+                *shown = message;
+            }
+        }
     }
 
     /// Rebuilds the messages that follow from the settings and the recorder's lists (`None`:
@@ -233,55 +286,52 @@ impl Messages {
     ) {
         self.derived.clear();
         for (action, other) in hotkeys::conflicts(&settings.hotkeys) {
-            let other = hotkeys::name(other);
-            let text = format!("{other} uses the same key. Choose another one here.");
-            let message = FieldMessage::warning(text).with("Clear this key", Fix::ClearKey(action));
+            let text = t!("message.same_key", other = hotkeys::name(other));
+            let message =
+                FieldMessage::warning(text).with(t!("message.clear_key"), Fix::ClearKey(action));
             self.derived.insert(Field::Hotkey(action), message);
         }
         if let (Some(id), Some(devices)) = (&settings.audio.microphone_device, devices)
             && !devices.iter().any(|device| &device.id == id)
         {
-            let message = FieldMessage::warning(
-                "This microphone is not connected, so the microphone track stays silent.",
-            )
-            .with("Use the default microphone", Fix::DefaultMicrophone);
+            let message = FieldMessage::warning(t!("message.microphone_gone"))
+                .with(t!("message.use_default_microphone"), Fix::DefaultMicrophone);
             self.derived.insert(Field::MicrophoneDevice, message);
         }
         if let (Some(chosen), Some(gpus)) = (&settings.general.gpu, gpus) {
             let message = match chosen_gpu(chosen, gpus) {
-                None => Some(FieldMessage::warning(
-                    "This GPU was not found, so Backspin uses the game's GPU.",
-                )),
+                None => Some(FieldMessage::warning(t!("message.gpu_gone"))),
                 Some(gpu) if gpu.encode.offered().next().is_none() => {
-                    Some(FieldMessage::warning("This GPU has no encoder Backspin can record with."))
+                    Some(FieldMessage::warning(t!("message.gpu_without_encoder")))
                 }
                 Some(_) => None,
             };
             if let Some(message) = message {
-                let message = message.with("Use the game's GPU", Fix::DefaultGpu);
+                let message = message.with(t!("message.use_game_gpu"), Fix::DefaultGpu);
                 self.derived.insert(Field::Gpu, message);
             }
         }
         let wanted = settings.recording.codec;
         let used = gpus.and_then(|gpus| encoder_of(settings, gpus)).and_then(|e| e.resolve(wanted));
         if let Some(used) = used.filter(|used| *used != wanted) {
-            self.derived.insert(Field::Codec, FieldMessage::warning(fallback_words(wanted, used)));
+            self.derived
+                .insert(Field::Codec, FieldMessage::warning(fallback_words(wanted, used).said()));
         }
     }
 
-    /// Takes the issues of a recorder status; the sentences of the issues that are new since
-    /// the last status, for the activity log.
-    pub fn set_health(&mut self, issues: &[HealthIssue], settings: &Settings) -> Vec<String> {
+    /// Takes the issues of a recorder status; what the issues say that are new since the last
+    /// status, for the activity log.
+    pub fn set_health(&mut self, issues: &[HealthIssue], settings: &Settings) -> Vec<Kept> {
         self.health.clear();
         for issue in issues {
             if let Some((field, message)) = health_message(issue, settings) {
                 self.health.insert(field, message);
             }
         }
-        let new = issues.iter().filter(|issue| !self.seen.contains(issue)).map(issue_sentence);
-        let sentences = new.collect();
+        let new = issues.iter().filter(|issue| !self.seen.contains(issue)).map(issue_words);
+        let new = new.collect();
         issues.clone_into(&mut self.seen);
-        sentences
+        new
     }
 }
 
@@ -292,12 +342,10 @@ pub fn refusal(hotkey: Hotkey, refusal: Refusal) -> FieldMessage {
     match refusal {
         Refusal::Taken { holder } => {
             let name = hotkeys::name(holder);
-            FieldMessage::warning(format!("{name} already uses {key}."))
-                .with(format!("Move {key} here"), Fix::TakeKey { from: holder, hotkey })
+            FieldMessage::warning(t!("message.key_taken", name, key = &key))
+                .with(t!("message.move_key", key), Fix::TakeKey { from: holder, hotkey })
         }
-        Refusal::Typing => FieldMessage::warning(format!(
-            "{key} alone would fire while you type in a chat. Hold Ctrl or Alt with it."
-        )),
+        Refusal::Typing => FieldMessage::warning(t!("message.key_types", key)),
     }
 }
 
@@ -307,75 +355,67 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
     match issue {
         HealthIssue::GsiPortInUse { port } => {
             let other = next_port(*port);
-            let text = format!(
-                "Another program uses port {port}, so your games' integrations cannot reach \
-                 Backspin."
-            );
+            // As text: a port is a name, so no language parts its digits.
+            let text = t!("message.port_in_use", port = port.to_string());
             Some((
                 Field::GsiPort,
-                FieldMessage::error(text).with(format!("Use port {other}"), Fix::UsePort(other)),
+                FieldMessage::error(text)
+                    .with(t!("message.use_port", port = other.to_string()), Fix::UsePort(other)),
             ))
         }
         HealthIssue::HotkeyTaken { action } => {
             let action = *action;
             let key = settings.hotkeys.binding(action).map(Hotkey::label)?;
-            let text = format!("Another program already holds {key}, so it does nothing here.");
+            let text = t!("message.key_held", key);
             let message =
-                FieldMessage::error(text).with("Choose another key", Fix::ChooseKey(action));
+                FieldMessage::error(text).with(t!("message.choose_key"), Fix::ChooseKey(action));
             Some((Field::Hotkey(action), message))
         }
         HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone } => {
-            let message = FieldMessage::error("The microphone stopped working (unplugged?).")
-                .with("Use the default microphone", Fix::DefaultMicrophone);
+            let message = FieldMessage::error(t!("message.microphone_lost"))
+                .with(t!("message.use_default_microphone"), Fix::DefaultMicrophone);
             Some((Field::MicrophoneDevice, message))
         }
         HealthIssue::DiskLow { free } => {
-            let text = format!(
-                "Only {free} is free on the drive of the clips folder. Free up room or choose a \
-                 folder on another drive."
-            );
+            let text = t!("message.disk_low", free = size(*free));
             Some((
                 Field::ClipsFolder,
-                FieldMessage::error(text).with("Open the clips folder", Fix::OpenClipsFolder),
+                FieldMessage::error(text)
+                    .with(t!("message.open_clips_folder"), Fix::OpenClipsFolder),
             ))
         }
         HealthIssue::EncoderFailed { detail } => {
-            let text = format!("The encoder of this GPU failed: {detail}");
+            let text = t!("message.encoder_failed", detail);
             let message = FieldMessage::error(text);
             // Without a chosen GPU the recorder already runs on the default one.
             let message = match settings.general.gpu {
-                Some(_) => message.with("Use the game's GPU", Fix::DefaultGpu),
+                Some(_) => message.with(t!("message.use_game_gpu"), Fix::DefaultGpu),
                 None => message,
             };
             Some((Field::Gpu, message))
         }
         // A note: the recording runs, in the next codec the GPU has.
         HealthIssue::CodecFallback { wanted, used } => {
-            Some((Field::Codec, FieldMessage::warning(fallback_words(*wanted, *used))))
+            Some((Field::Codec, FieldMessage::warning(fallback_words(*wanted, *used).said())))
         }
         // A note: the recording runs, evenly.
         HealthIssue::SharpRegionsOff { codec } => {
-            Some((Field::SharpRegions, FieldMessage::warning(regions_off_words(*codec))))
+            Some((Field::SharpRegions, FieldMessage::warning(regions_off_words(*codec).said())))
         }
         // A note: the recording runs, in 4:2:0.
         HealthIssue::FullChromaOff { why } => {
-            Some((Field::FullChroma, FieldMessage::warning(full_chroma_off_words(*why))))
+            Some((Field::FullChroma, FieldMessage::warning(full_chroma_off_words(*why).said())))
         }
         // A note: the recording runs, with every app's sound on the Game track.
         HealthIssue::GameAudioWholeSystem => {
             Some((Field::SystemAudio, FieldMessage::warning(issue_sentence(issue))))
         }
         // A warning: the integration is in place, the game only has to read it.
-        HealthIssue::IntegrationSilent { game } => {
-            integration_field(game).map(|field| (field, FieldMessage::warning(silent_words(game))))
-        }
+        HealthIssue::IntegrationSilent { game } => integration_field(game)
+            .map(|field| (field, FieldMessage::warning(silent_words(game).said()))),
         // A warning: the clips are safe in the fallback folder, the user only has to act.
         HealthIssue::ClipsFolderUnavailable { fallback, .. } => {
-            let text = format!(
-                "This folder cannot be reached, so new clips go to {}. Connect its drive or \
-                 choose another folder.",
-                fallback.display()
-            );
+            let text = t!("message.folder_gone", folder = fallback.display().to_string());
             Some((Field::ClipsFolder, FieldMessage::warning(text)))
         }
         _ => None,
@@ -390,20 +430,14 @@ pub fn integration_field(game: &GameId) -> Option<Field> {
 
 /// What a silent push integration means and how to fix it: the game reads its file only when
 /// it starts, so it restarts; with the launch option it needs, if any.
-fn silent_words(id: &GameId) -> String {
+fn silent_words(id: &GameId) -> Kept {
     let integration = bsp_games::by_id(id);
     let game = integration.map_or(id.as_str(), |game| game.name);
     let option = integration.and_then(|game| game.gsi.as_ref()).and_then(|gsi| gsi.launch_option);
-    let launch = option.map_or_else(String::new, |option| {
-        format!(
-            " It also needs the launch option {option}: set it in Steam under {game}, \
-             Properties, General, Launch options."
-        )
-    });
-    format!(
-        "{game} sends no game events, so it makes no auto clips. It reads the integration only \
-         when it starts: restart {game}.{launch}"
-    )
+    match option {
+        Some(option) => kept!("message.silent_option", game, option),
+        None => kept!("message.silent", game),
+    }
 }
 
 /// What the GPU's encoder offers, as far as the app knows it: the chosen GPU's, else that of the
@@ -438,11 +472,11 @@ fn recording_gpu<'a>(settings: &Settings, gpus: &'a [GpuInfo]) -> Option<&'a Gpu
 pub fn backend_words(settings: &Settings, gpus: &[GpuInfo]) -> String {
     // One short line: the row's hint has no second (our own words, sized to the card).
     if let Some(gpu) = gpu_of(settings, gpus) {
-        return format!("Records through {}.", gpu.encode.backend.label());
+        return t!("gpu.records_through", encoder = gpu.encode.backend.label());
     }
     match recording_gpu(settings, gpus).map(|gpu| gpu.encode.native) {
-        Some(NativeRuntime::TooOld) => "No encoder: update the graphics driver.".to_owned(),
-        Some(_) => "No hardware encoder on this graphics card.".to_owned(),
+        Some(NativeRuntime::TooOld) => t!("gpu.old_driver").to_owned(),
+        Some(_) => t!("gpu.no_encoder").to_owned(),
         None => String::new(),
     }
 }
@@ -452,7 +486,7 @@ pub fn backend_words(settings: &Settings, gpus: &[GpuInfo]) -> String {
 /// codec does ([`codec_choices`]).
 pub fn regions_block(encoder: Option<EncodeSupport>) -> Option<String> {
     let encoder = encoder.filter(|encoder| !encoder.regions)?;
-    Some(format!("Not with {} on this graphics card.", encoder.backend.label()))
+    Some(t!("gpu.no_regions", encoder = encoder.backend.label()))
 }
 
 /// The 4:4:4 the page offers: per codec, what the GPU that records both encodes and plays back in
@@ -481,7 +515,7 @@ pub fn full_chroma_block(
         .filter(|codec| offer.has(*codec))
         .map(VideoCodec::label)
         .collect();
-    Some(format!("Only with {} on this graphics card.", with.join(" or ")))
+    Some(t!("gpu.full_chroma_only", codecs = one_of(&with)))
 }
 
 /// The codecs the Codec row offers: the ones `encoder` has, and all three while the app does not
@@ -496,84 +530,61 @@ pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
 pub fn hdr_block(codec: VideoCodec, encoder: Option<EncodeSupport>) -> Option<String> {
     let used = encoder.and_then(|e| e.resolve(codec)).unwrap_or(codec);
     if used == VideoCodec::H264 {
-        return Some("H.264 has no HDR here. Choose AV1 or HEVC.".to_owned());
+        return Some(t!("gpu.h264_hdr").to_owned());
     }
     let lacks = encoder.is_some_and(|e| e.encodes(used) && !e.ten_bit(used));
-    lacks.then(|| format!("This GPU records {} in 8 bits only, without HDR.", used.label()))
+    lacks.then(|| t!("gpu.eight_bits", codec = used.label()))
 }
 
 /// The Codec row and the activity log on a codec the GPU lacks.
-fn fallback_words(wanted: VideoCodec, used: VideoCodec) -> String {
-    format!(
-        "This GPU has no {} encoder, so Backspin records {}. Choose a codec from the list.",
-        wanted.label(),
-        used.label()
-    )
+fn fallback_words(wanted: VideoCodec, used: VideoCodec) -> Kept {
+    kept!("gpu.codec_fallback", wanted = wanted.label(), used = used.label())
 }
 
 /// The Sharper regions row and the activity log on an encoder that takes no regions.
-fn regions_off_words(codec: VideoCodec) -> String {
-    format!(
-        "This GPU sharpens no regions in {}, so the picture is recorded evenly. Choose another \
-         codec.",
-        codec.label()
-    )
+fn regions_off_words(codec: VideoCodec) -> Kept {
+    kept!("gpu.regions_off", codec = codec.label())
 }
 
 /// The 4:4:4 row and the activity log on a session that records 4:2:0 instead.
-fn full_chroma_off_words(why: FullChromaBlock) -> String {
+fn full_chroma_off_words(why: FullChromaBlock) -> Kept {
     match why {
-        FullChromaBlock::Codec(codec) => format!(
-            "{} has no 4:4:4 that this GPU records and plays back, so the picture is recorded \
-             in 4:2:0.",
-            codec.label()
-        ),
-        FullChromaBlock::PlaybackUnknown => {
-            "Backspin has not checked this GPU's 4:4:4 playback with this driver yet, so the \
-             picture is recorded in 4:2:0. The next game start records 4:4:4."
-                .to_owned()
-        }
-        FullChromaBlock::Conversion => {
-            "This GPU cannot convert the picture to 4:4:4, so it is recorded in 4:2:0.".to_owned()
-        }
+        FullChromaBlock::Codec(codec) => kept!("gpu.full_chroma_codec", codec = codec.label()),
+        FullChromaBlock::PlaybackUnknown => kept!("gpu.full_chroma_unchecked"),
+        FullChromaBlock::Conversion => kept!("gpu.full_chroma_conversion"),
     }
 }
 
-/// One issue as a sentence for the activity log.
+/// One issue as a sentence in the language in use.
 pub fn issue_sentence(issue: &HealthIssue) -> String {
+    issue_words(issue).said()
+}
+
+/// One issue as a sentence for the activity log.
+fn issue_words(issue: &HealthIssue) -> Kept {
     match issue {
         HealthIssue::StuckCapture { for_span } => {
-            format!("No new frame came from the game for {}.", span_words(*for_span))
+            kept!("issue.stuck", span = span_words(*for_span))
         }
-        HealthIssue::BlackCapture => "The capture shows only black.".to_owned(),
-        HealthIssue::GameElevated => {
-            "The game runs as administrator, so hotkeys and capture cannot reach it.".to_owned()
-        }
-        HealthIssue::ExclusiveFullscreen => {
-            "The game runs in exclusive fullscreen, which Windows capture cannot see. Switch it \
-             to borderless."
-                .to_owned()
-        }
-        HealthIssue::EncoderFailed { detail } => format!("The encoder failed: {detail}"),
-        HealthIssue::AudioDeviceLost { track } => {
-            format!("The {} track lost its device.", track.label())
-        }
-        HealthIssue::GameAudioWholeSystem => "This Windows can't record the game on its own, so the Game track has all of your PC's sound.".to_owned(),
-        HealthIssue::DiskLow { free } => format!("Only {free} is free on the clips drive."),
+        HealthIssue::BlackCapture => kept!("issue.black"),
+        HealthIssue::GameElevated => kept!("issue.elevated"),
+        HealthIssue::ExclusiveFullscreen => kept!("issue.exclusive"),
+        HealthIssue::EncoderFailed { detail } => kept!("issue.encoder_failed", detail),
+        HealthIssue::AudioDeviceLost { track } => kept!("issue.device_lost", track = track.label()),
+        HealthIssue::GameAudioWholeSystem => kept!("issue.whole_system"),
+        HealthIssue::DiskLow { free } => kept!("issue.disk_low", free = size(*free)),
         HealthIssue::GsiPortInUse { port } => {
-            format!("Another program uses port {port}, which the game integrations report to.")
+            kept!("issue.port_in_use", port = port.to_string())
         }
         HealthIssue::IntegrationSilent { game } => silent_words(game),
         HealthIssue::CodecFallback { wanted, used } => fallback_words(*wanted, *used),
         HealthIssue::SharpRegionsOff { codec } => regions_off_words(*codec),
         HealthIssue::FullChromaOff { why } => full_chroma_off_words(*why),
-        HealthIssue::HotkeyTaken { action } => {
-            format!("Another program holds the hotkey of {}.", action.label())
-        }
-        HealthIssue::ClipsFolderUnavailable { folder, fallback } => format!(
-            "The clips folder {} cannot be written, so new clips go to {}.",
-            folder.display(),
-            fallback.display()
+        HealthIssue::HotkeyTaken { action } => kept!("issue.key_held", action = action.text()),
+        HealthIssue::ClipsFolderUnavailable { folder, fallback } => kept!(
+            "issue.folder_gone",
+            folder = folder.display().to_string(),
+            fallback = fallback.display().to_string()
         ),
     }
 }
@@ -654,9 +665,9 @@ mod tests {
         assert_eq!(messages.set_health(&issues, &settings).len(), 1, "a new issue is logged");
         assert!(messages.set_health(&issues, &settings).is_empty(), "a known one is not");
         messages.apply_failed(Field::GsiPort, "the port is reserved.");
-        messages.refuse(Field::GsiPort, FieldMessage::warning("Enter a number."));
+        messages.refuse(Field::GsiPort, || FieldMessage::warning("Enter a number."));
         assert_eq!(messages.get(Field::GsiPort).unwrap().text, "Enter a number.");
-        messages.refuse(Field::Cooldown, FieldMessage::warning("Too long."));
+        messages.refuse(Field::Cooldown, || FieldMessage::warning("Too long."));
         messages.changed(Field::Cooldown);
         assert!(
             messages.get(Field::GsiPort).unwrap().text.starts_with("Enter"),

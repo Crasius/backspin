@@ -19,7 +19,6 @@
 //! - A key the board has no place for (the numpad, the navigation block) is not drawn: the
 //!   capture set offers only the board's keys (`ui_widgets::controls::keyboard::board_keys`).
 
-use bsp_i18n::t;
 pub use bsp_model::clip::overlay::CapCell;
 use bsp_model::clip::overlay::{Cap, CapKey, CapPlace, KeyPos, MouseCap};
 
@@ -125,12 +124,19 @@ pub fn home(key: CapKey) -> Option<CapCell> {
     }
 }
 
+/// Which of the two keys of one name a key is ([`side`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// The side of a key the board has twice (Shift, Ctrl, Alt, Win), for a name that tells the two
-/// apart ("Left", "Right"); `None` for every other key.
-pub fn side(key: KeyPos) -> Option<&'static str> {
+/// apart; `None` for every other key.
+pub fn side(key: KeyPos) -> Option<Side> {
     match (key.make_code(), key.is_extended()) {
-        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some(t!("side.left")),
-        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some(t!("side.right")),
+        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some(Side::Left),
+        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some(Side::Right),
         _ => None,
     }
 }
@@ -442,9 +448,9 @@ mod tests {
         assert_eq!(every.len(), 78 + MouseCap::ALL.len(), "the board's keys and the mouse's");
         assert_eq!(
             (side(KeyPos::LEFT_SHIFT), side(KeyPos::RIGHT_SHIFT)),
-            (Some("Left"), Some("Right"))
+            (Some(Side::Left), Some(Side::Right))
         );
-        assert_eq!((side(KeyPos::new(0x1D, true)), side(KeyPos::W)), (Some("Right"), None));
+        assert_eq!((side(KeyPos::new(0x1D, true)), side(KeyPos::W)), (Some(Side::Right), None));
         let board =
             arrange(&every.into_iter().map(Cap::of).collect::<Vec<_>>(), &[], &KeyNames::default());
         assert_eq!((board.width, board.height), (88, 24), "the whole board");

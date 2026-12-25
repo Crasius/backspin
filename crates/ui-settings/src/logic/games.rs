@@ -15,9 +15,14 @@
 //! rules (`AutoClipSettings::has_own_rules`; `crate::texts`). A game without auto clips that
 //! neither runs nor has an own value "Follows the defaults".
 
+use std::borrow::Cow;
+
+use bsp_i18n::t;
 use bsp_ipc::RunningProgram;
 use bsp_model::game::{DetectedGame, GameId};
 use bsp_model::settings::{GameField, PerGameSettings};
+
+use super::words::lower;
 
 /// The fields a game page offers a row for: every recording and audio field but where the replay
 /// buffer is kept, which is a choice per drive and not per game.
@@ -90,29 +95,22 @@ pub fn listed(
 /// A tile's line (module doc): `base` is what a game with auto clips says of them, `own`
 /// whether the game has settings of its own.
 pub fn status(base: Option<&str>, running: bool, own: bool) -> String {
-    let mut parts: Vec<String> = Vec::new();
+    // One sentence: only its first part keeps its capital.
+    let mut parts: Vec<Cow<'_, str>> = Vec::new();
     if running {
-        parts.push("Running now".to_owned());
+        parts.push(t!("list.running").into());
     }
     if let Some(base) = base {
-        parts.push(base.to_owned());
+        parts.push(if running { lower(base).into() } else { base.into() });
     }
     if own {
-        parts.push("Own settings".to_owned());
+        let words = if parts.is_empty() { t!("list.own") } else { t!("list.own_inside") };
+        parts.push(words.into());
     }
     if parts.is_empty() {
-        return "Follows the defaults".to_owned();
-    }
-    // One sentence: only its first part keeps its capital.
-    for part in parts.iter_mut().skip(1) {
-        *part = lower_first(part);
+        return t!("list.defaults").to_owned();
     }
     parts.join(", ")
-}
-
-fn lower_first(words: &str) -> String {
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| first.to_lowercase().chain(chars).collect())
 }
 
 /// The games the Add a game dialog offers: those the recorder has seen that are not on the

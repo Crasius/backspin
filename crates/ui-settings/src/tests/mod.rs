@@ -9,6 +9,7 @@ mod chroma;
 mod codec;
 mod export;
 mod games;
+mod german;
 mod input;
 mod languages;
 mod overlay;

@@ -4,13 +4,15 @@
 //!
 //! The log holds at most [`ACTIVITY_BOUND`] entries (our own number: enough for a long session,
 //! small enough to draw and copy at once). The oldest entry goes first, and the copied text says
-//! how many went. Each entry keeps its time as text from when it came, so drawing it formats
-//! nothing.
+//! how many went. Each entry keeps its time and its words as text, so drawing it formats nothing;
+//! a switch of the language says the words again ([`ActivityLog::say_again`]), but for those that
+//! came finished.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::time::{Clock, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::json_file::LoadNote;
@@ -26,11 +28,11 @@ pub enum Level {
 }
 
 impl Level {
-    pub(crate) const fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
-            Self::Info => "Info",
-            Self::Warning => "Warning",
-            Self::Error => "Error",
+            Self::Info => t!("activity.info"),
+            Self::Warning => t!("activity.warning"),
+            Self::Error => t!("activity.error"),
         }
     }
 }
@@ -42,6 +44,8 @@ pub struct Entry {
     /// The local time of day, "14:03:12".
     pub time: String,
     pub text: String,
+    /// What `text` says, for another language.
+    said: Kept,
 }
 
 pub struct ActivityLog {
@@ -56,7 +60,7 @@ impl ActivityLog {
         Self { entries: VecDeque::new(), dropped: 0, clock, offset_minutes }
     }
 
-    pub fn push(&mut self, level: Level, text: impl Into<String>) {
+    pub fn push(&mut self, level: Level, said: impl Into<Kept>) {
         if self.entries.len() >= ACTIVITY_BOUND {
             self.entries.pop_front();
             self.dropped = self.dropped.saturating_add(1);
@@ -64,7 +68,15 @@ impl ActivityLog {
         let at = self.clock.wall_now();
         let civil = at.with_offset_minutes(self.offset_minutes).to_civil();
         let time = format!("{:02}:{:02}:{:02}", civil.hour, civil.minute, civil.second);
-        self.entries.push_back(Entry { level, at, time, text: text.into() });
+        let said = said.into();
+        self.entries.push_back(Entry { level, at, time, text: said.said(), said });
+    }
+
+    /// Says every entry in the language in use.
+    pub(crate) fn say_again(&mut self) {
+        for entry in &mut self.entries {
+            entry.text = entry.said.said();
+        }
     }
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Entry> {
@@ -88,7 +100,7 @@ impl ActivityLog {
     pub fn to_text(&self) -> String {
         let mut text = String::new();
         if self.dropped > 0 {
-            let _infallible = writeln!(text, "{} older entries were dropped.", self.dropped);
+            let _infallible = writeln!(text, "{}", t!("activity.dropped", count = self.dropped));
         }
         for entry in self.newest_first() {
             let civil = entry.at.with_offset_minutes(self.offset_minutes).to_civil();
@@ -108,29 +120,24 @@ impl ActivityLog {
 }
 
 /// Why the settings are not exactly the file's content, for the activity log.
-pub(crate) fn load_note(note: &LoadNote, paths: &AppPaths) -> String {
-    let file = paths.settings_file();
-    let file = file.display();
+pub(crate) fn load_note(note: &LoadNote, paths: &AppPaths) -> Kept {
+    let file = paths.settings_file().display().to_string();
     match note {
-        LoadNote::Unreadable { .. } => format!(
-            "The settings file {file} could not be read, so the defaults are in use. The next \
-             change writes the file anew."
-        ),
-        LoadNote::Corrupt { backup: Some(backup), .. } => format!(
-            "The settings file was damaged and moved to {}; the defaults are in use.",
-            backup.display()
-        ),
-        LoadNote::Corrupt { backup: None, .. } => {
-            format!("The settings file {file} was damaged; the defaults are in use.")
+        LoadNote::Unreadable { .. } => kept!("settings_file.unreadable", file),
+        LoadNote::Corrupt { backup: Some(backup), .. } => {
+            kept!("settings_file.moved", backup = backup.display().to_string())
         }
+        LoadNote::Corrupt { backup: None, .. } => kept!("settings_file.damaged", file),
         LoadNote::Repaired { backup, sections } => {
-            let kept = backup.as_ref().map_or_else(String::new, |backup| {
-                format!(" The original is at {}.", backup.display())
-            });
-            format!(
-                "Parts of the settings file were damaged and went back to their defaults: {}.{kept}",
-                sections.join(", ")
-            )
+            let parts = sections.join(", ");
+            match backup {
+                Some(backup) => kept!(
+                    "settings_file.repaired_kept",
+                    parts,
+                    backup = backup.display().to_string()
+                ),
+                None => kept!("settings_file.repaired", parts),
+            }
         }
     }
 }

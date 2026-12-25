@@ -46,6 +46,7 @@ mod controls;
 mod grid;
 mod picker;
 
+use bsp_i18n::{Language, Text, language, t, text};
 use bsp_input::keys::{self, KeyNames, Layout, layout};
 use bsp_model::clip::overlay::{Cap, CapCell, CapKey, KeysPart};
 use egui::accesskit::Role;
@@ -86,12 +87,14 @@ const HANDLE_SHARE: f32 = 0.5;
 const HANDLE: f32 = 4.0;
 const HANDLE_REACH: f32 = 10.0;
 const HANDLE_START: f32 = 0.25;
-const TAKEN: &str = "That room is taken: drop the cap on free room.";
-const REFUSED: &str = "That room was taken, so the cap stayed where it was.";
+const TAKEN: Text = text!("cap.taken");
+const REFUSED: Text = text!("cap.refused");
 
 /// Every cap of the board with what it reads and what screen readers call it, made once
-/// (module doc, The shown caps).
+/// (module doc, The shown caps) and again after a switch of the language.
 pub struct Board {
+    /// The language of its words.
+    language: &'static Language,
     keys: Vec<CapKey>,
     labels: Vec<String>,
     names: Vec<String>,
@@ -102,8 +105,10 @@ pub struct Board {
     chips: Vec<String>,
     /// The picker's groups: a name and the caps in it, in the reading order of their homes.
     groups: Vec<picker::Group>,
-    /// "7 of 104": how many caps show, of the board's (the tray's head).
+    /// "7 of 104": how many caps show, of the board's (the editor's section head).
     shown_text: crate::panel::Memo<u32>,
+    /// The same with what a click does (the tray's head).
+    shown_line: crate::panel::Memo<u32>,
     /// The picked cap's tag: its name and size, for the cap and size it was written for.
     tag: (Option<(CapKey, u8, u8)>, String),
 }
@@ -113,7 +118,7 @@ pub struct Board {
 fn name_of(key: CapKey, label: &str) -> &str {
     match key {
         CapKey::Mouse(cap) if label.is_empty() => cap.name(),
-        CapKey::Key(_) if label.is_empty() => "Space",
+        CapKey::Key(_) if label.is_empty() => t!("cap.space"),
         CapKey::Mouse(_) | CapKey::Key(_) => label,
     }
 }
@@ -128,18 +133,24 @@ impl Board {
                 CapKey::Key(key) => keys::side(key),
                 CapKey::Mouse(_) => None,
             };
-            match side {
-                Some(side) if short => format!("{} {word}", &side[..1]),
-                Some(side) => format!("{side} {word}"),
-                None => word.to_owned(),
+            let side = match side {
+                Some(keys::Side::Left) => "left",
+                Some(keys::Side::Right) => "right",
+                None => return word.to_owned(),
+            };
+            if short {
+                t!("cap.sided_short", side, key = word)
+            } else {
+                t!("cap.sided", side, key = word)
             }
         };
         let names: Vec<String> = placed.iter().map(|cap| spoken(cap, false)).collect();
         let chips = placed.iter().map(|cap| spoken(cap, true)).collect();
-        let unrecorded = names.iter().map(|name| format!("{name}, not recorded")).collect();
+        let unrecorded = names.iter().map(|name| t!("cap.unrecorded", name)).collect();
         let homes: Vec<CapCell> = placed.iter().map(|cap| cap.cell).collect();
         let keys: Vec<CapKey> = placed.iter().map(|cap| cap.key).collect();
         Self {
+            language: language(),
             groups: picker::groups(&keys, &homes),
             keys,
             labels: placed.into_iter().map(|cap| cap.label).collect(),
@@ -147,12 +158,14 @@ impl Board {
             unrecorded,
             chips,
             shown_text: crate::panel::Memo::default(),
+            shown_line: crate::panel::Memo::default(),
             tag: (None, String::new()),
         }
     }
 
-    /// The board of `names`, made once into `slot`.
+    /// The board of `names`, made into `slot` once per language in use.
     pub(crate) fn made<'a>(slot: &'a mut Option<Self>, names: &KeyNames) -> &'a mut Self {
+        slot.take_if(|board| board.language != language());
         slot.get_or_insert_with(|| Self::new(names))
     }
 
@@ -160,7 +173,14 @@ impl Board {
     pub(crate) fn shown_text(&mut self, shown: usize) -> &str {
         let total = self.keys.len();
         let shown = u32::try_from(shown).unwrap_or(u32::MAX);
-        self.shown_text.of(shown, |shown| format!("{shown} of {total}"))
+        self.shown_text.of(shown, |shown| t!("cap.shown", shown, total))
+    }
+
+    /// [`Self::shown_text`] with what a click on a chip does.
+    pub(crate) fn shown_line(&mut self, shown: usize) -> &str {
+        let total = self.keys.len();
+        let shown = u32::try_from(shown).unwrap_or(u32::MAX);
+        self.shown_line.of(shown, |shown| t!("cap.shown_line", shown, total))
     }
 
     /// The picked cap's tag, "Left Shift  1.5 × 1".
@@ -331,9 +351,9 @@ pub(crate) fn stage<T: Target>(
         guides.paint(ui, picture);
     }
     if landing.is_some_and(|landing| !landing.3) {
-        crate::canvas::message(ui, room, TAKEN, PICTURE.danger);
+        crate::canvas::message(ui, room, TAKEN.get(), PICTURE.danger);
     } else if ctx.edit.refused {
-        crate::canvas::message(ui, room, REFUSED, white(0.85));
+        crate::canvas::message(ui, room, REFUSED.get(), white(0.85));
     }
     let held = ctx.edit.cap_drag.map(|drag| drag.grip);
     cursor(ui, held.or(asked.grip), asked.hovered.is_some());
@@ -436,7 +456,7 @@ fn grips<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, grid: Grid, part: &KeysPart, 
         for (grip, rect, name, salt) in handles(grid.rect(cell).shrink(GAP)) {
             let id = Id::unique(("overlay stage handle", salt, key));
             let response = ui.interact(rect, id, Sense::drag());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.get()));
             if response.hovered() || response.dragged() {
                 asked.grip = Some(grip);
                 asked.hovered = Some(key);
@@ -516,7 +536,7 @@ fn step(ui: &Ui, response: &Response) -> Option<Step> {
 
 /// The two handles of a cap drawn at `rect`: their grip, their room for the pointer, their name
 /// and their id's salt.
-fn handles(rect: Rect) -> [(CapGrip, Rect, &'static str, &'static str); 2] {
+fn handles(rect: Rect) -> [(CapGrip, Rect, Text, &'static str); 2] {
     // Inside the cap, so a handle never reaches over a neighbour, and apart from each other: the
     // right one ends where the bottom one's row begins.
     let reach = HANDLE_REACH.min(rect.width() / 2.0).min(rect.height() / 2.0);
@@ -529,8 +549,8 @@ fn handles(rect: Rect) -> [(CapGrip, Rect, &'static str, &'static str); 2] {
         rect.bottom() - reach..=rect.bottom(),
     );
     [
-        (CapGrip::Width(0.0), right, "Size the cap's width", "width"),
-        (CapGrip::Height(0.0), bottom, "Size the cap's height", "height"),
+        (CapGrip::Width(0.0), right, text!("cap.size_width"), "width"),
+        (CapGrip::Height(0.0), bottom, text!("cap.size_height"), "height"),
     ]
 }
 

@@ -20,6 +20,7 @@
 //!   ([`Corner::of`]), which is never cut by the picture's edge. The keys size it in steps of
 //!   [`SIZE_STEP`] percent of the default size around its centre ([`resized`]).
 
+use bsp_i18n::{Text, text};
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{
     KeysPart, KeysPreset, KeysStyle, MousePart, MousePreset, MouseStyle, PLACE_UNIT, Place, Rgb,
@@ -34,24 +35,32 @@ use crate::snap::{self, Guides, Snap};
 /// One arrow press with Shift, in percent of the default size (ours).
 pub const SIZE_STEP: i16 = 5;
 /// The dropdown's word for a look of the user's own values.
-pub const CUSTOM: &str = "Custom";
+pub const CUSTOM: Text = text!("custom");
 
 /// The line colours the inspector offers, with their names; the first three are the overlay's own
 /// (`bsp_model::clip::overlay::Rgb`), the others ours.
-pub const LINE_COLOURS: [(Rgb, &str); 6] = [
-    (Rgb::WHITE, "White"),
-    (Rgb::BLUE, "Blue"),
-    (Rgb::AMBER, "Amber"),
-    (Rgb(0x62, 0xd6, 0x8a), "Green"),
-    (Rgb(0xff, 0x6b, 0x6b), "Red"),
-    (Rgb(0xb2, 0x8c, 0xff), "Violet"),
+pub const LINE_COLOURS: [(Rgb, Text); 6] = [
+    (Rgb::WHITE, text!("colour.white")),
+    (Rgb::BLUE, text!("colour.blue")),
+    (Rgb::AMBER, text!("colour.amber")),
+    (Rgb(0x62, 0xd6, 0x8a), text!("colour.green")),
+    (Rgb(0xff, 0x6b, 0x6b), text!("colour.red")),
+    (Rgb(0xb2, 0x8c, 0xff), text!("colour.violet")),
 ];
 /// The plate colours the inspector offers, with their names; a cap's key colour takes the same.
-pub const PLATE_COLOURS: [(Rgb, &str); 4] =
-    [(Rgb::BLACK, "Black"), (Rgb::CAP, "Graphite"), (Rgb::WHITE, "White"), (Rgb::BLUE, "Blue")];
+pub const PLATE_COLOURS: [(Rgb, Text); 4] = [
+    (Rgb::BLACK, text!("colour.black")),
+    (Rgb::CAP, text!("colour.graphite")),
+    (Rgb::WHITE, text!("colour.white")),
+    (Rgb::BLUE, text!("colour.blue")),
+];
 /// The colours the inspector offers for a cap's outline, text and glow, with their names.
-pub const CAP_INKS: [(Rgb, &str); 4] =
-    [(Rgb::WHITE, "White"), (Rgb::INK, "Dark"), (Rgb::BLUE, "Blue"), (Rgb::AMBER, "Amber")];
+pub const CAP_INKS: [(Rgb, Text); 4] = [
+    (Rgb::WHITE, text!("colour.white")),
+    (Rgb::INK, text!("colour.dark")),
+    (Rgb::BLUE, text!("colour.blue")),
+    (Rgb::AMBER, text!("colour.amber")),
+];
 
 /// Whose overlay a clip shows (module doc, Whose).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

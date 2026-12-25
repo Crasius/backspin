@@ -3,6 +3,7 @@
 //! on the head's middle line. Where the window leaves the tabs no room beside the way back and the
 //! widest actions, they stand at the top of the page under the head ([`tabs_below`]).
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
 use egui::{Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use ui_theme::text;
@@ -21,10 +22,10 @@ use crate::texts::Tile;
 use crate::ui::controls;
 
 /// "Use the defaults again" and what it reads for a game only its entry keeps on the gallery.
-pub(crate) const USE_DEFAULTS: &str = "Use the defaults again";
-pub(crate) const REMOVE: &str = "Remove from Games";
-const COPY_RULES: &str = "Copy rules from";
-const RESET_RULES: &str = "Reset to defaults";
+pub(crate) const USE_DEFAULTS: Text = text!("game.use_defaults");
+pub(crate) const REMOVE: Text = text!("game.remove_from_list");
+const COPY_RULES: Text = text!("row.copy_rules");
+const RESET_RULES: Text = text!("row.reset_rules");
 /// Between the way back, the tabs and the actions (our own number).
 const GAP: f32 = tokens::SPACE_XL;
 
@@ -75,16 +76,17 @@ pub(crate) fn tabs_below(ui: &mut Ui, page: &mut SettingsPage, (tabs, tab): (&[T
 
 /// The room the widest actions of `tabs` take at the head's right end.
 fn actions_width(ui: &Ui, page: &SettingsPage, tile: &Tile, tabs: &[Tab]) -> f32 {
-    let own = width_of(ui, USE_DEFAULTS, false).max(width_of(ui, REMOVE, false));
+    let own = width_of(ui, USE_DEFAULTS.get(), false).max(width_of(ui, REMOVE.get(), false));
     if !tabs.contains(&Tab::AutoClips) {
         return own;
     }
     let palette = theme::palette(ui.ctx());
     let font = TypeRole::Body.font();
-    let label = text::line(ui, COPY_RULES, font, palette.text_secondary, f32::INFINITY).size().x;
+    let label =
+        text::line(ui, COPY_RULES.get(), font, palette.text_secondary, f32::INFINITY).size().x;
     let first = others(page, &tile.game.id).into_iter().next().map(|(_, name)| name);
     let list = dropdown::header_width(ui, first.as_deref().unwrap_or_default());
-    let rules = width_of(ui, RESET_RULES, false)
+    let rules = width_of(ui, RESET_RULES.get(), false)
         + tokens::SPACE_S
         + list
         + tokens::SPACE_S
@@ -110,8 +112,11 @@ fn tab_row(ui: &mut Ui, page: &mut SettingsPage, tabs: &[Tab], tab: Tab) {
 fn own_actions(row: &mut Ui, page: &mut SettingsPage, tile: &Tile, now: f64) {
     let game = &tile.game.id;
     let has_own = page.draft.per_game.get(game).is_some_and(|own| !own.is_empty());
-    let (label, enabled) =
-        if tile.game.is_kept_by_entry() { (REMOVE, true) } else { (USE_DEFAULTS, has_own) };
+    let (label, enabled) = if tile.game.is_kept_by_entry() {
+        (REMOVE.get(), true)
+    } else {
+        (USE_DEFAULTS.get(), has_own)
+    };
     let pressed =
         row.add_enabled_ui(enabled, |ui| Button::secondary(label).head().show(ui).clicked()).inner;
     if pressed {
@@ -122,7 +127,7 @@ fn own_actions(row: &mut Ui, page: &mut SettingsPage, tile: &Tile, now: f64) {
 
 /// "Games" with its chevron at the left of the head `rect`; its place.
 fn back_link(ui: &Ui, page: &mut SettingsPage, rect: Rect) -> Rect {
-    let response = controls::back_link(ui, rect, "Games", "ui-settings game back");
+    let response = controls::back_link(ui, rect, t!("page.games"), "ui-settings game back");
     if response.clicked() {
         page.view.game = None;
     }
@@ -145,7 +150,7 @@ fn rule_actions(row: &mut Ui, page: &mut SettingsPage, game: &GameId, width: f32
     let palette = theme::palette(row.ctx());
     let own = page.draft.auto_clips.has_own_rules(game);
     let reset = row
-        .add_enabled_ui(own, |ui| Button::secondary(RESET_RULES).head().show(ui).clicked())
+        .add_enabled_ui(own, |ui| Button::secondary(RESET_RULES.get()).head().show(ui).clicked())
         .inner;
     let others = others(page, game);
     let choices = Choices {
@@ -153,12 +158,17 @@ fn rule_actions(row: &mut Ui, page: &mut SettingsPage, game: &GameId, width: f32
         entries: others.iter().map(|(_, name)| (name.clone(), "")).collect(),
         selected: None,
     };
-    let response = dropdown::header_dropdown(row, &choices.current, COPY_RULES);
+    let response = dropdown::header_dropdown(row, &choices.current, COPY_RULES.get());
     row.add_space(tokens::SPACE_XS);
-    let galley = text::line(row, COPY_RULES, TypeRole::Body.font(), palette.text_secondary, width);
+    let galley =
+        text::line(row, COPY_RULES.get(), TypeRole::Body.font(), palette.text_secondary, width);
     let (slot, _) = row.allocate_exact_size(galley.size(), Sense::hover());
-    let label =
-        controls::words(row, COPY_RULES, slot.min, (TypeRole::Body.font(), palette.text_secondary));
+    let label = controls::words(
+        row,
+        ("copy rules", COPY_RULES.get()),
+        slot.min,
+        (TypeRole::Body.font(), palette.text_secondary),
+    );
     let copy = copy_list(row, &response.labelled_by(label), &choices);
     if reset {
         page.draft.auto_clips.reset_rules(game);

@@ -12,6 +12,7 @@
 //!   entry is checked then without a place that is on, so "Only on this PC" can be picked and
 //!   switches the missing one off.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::addon::AddonId;
 use egui::Ui;
 use ui_theme::theme::tokens;
@@ -25,7 +26,7 @@ use crate::page::{
     Action, Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, SettingsPage, Standing,
 };
 
-const ONLY_HERE: &str = "Only on this PC";
+const ONLY_HERE: Text = text!("place.only_here");
 
 /// The places the list offers.
 fn entries(places: &[Place]) -> impl Iterator<Item = &Place> {
@@ -43,7 +44,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     let on: Vec<&str> =
         page.places.all.iter().filter(is_on).map(|place| place.name.as_str()).collect();
     let choices = choices(&page.places.all, &on);
-    let names = (on.len() > 1).then(|| on.join(" and "));
+    let names = (on.len() > 1).then(|| on.join(&format!(" {} ", t!("list.join"))));
     let label = def.label.text(page);
     let words = Words::new(&label, names.as_deref());
     let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, id| {
@@ -73,13 +74,14 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
 
 /// The list and what the row shows of it, with the names `on` picked.
 fn choices(places: &[Place], on: &[&str]) -> Choices {
-    let names = std::iter::once(ONLY_HERE).chain(entries(places).map(|place| place.name.as_str()));
+    let names =
+        std::iter::once(ONLY_HERE.get()).chain(entries(places).map(|place| place.name.as_str()));
     let entries: Vec<(String, &'static str)> = names.map(|name| (name.to_owned(), "")).collect();
     let none_is_missing = entries.len() == places.len() + 1;
     let (current, selected) = match on {
-        [] => (ONLY_HERE.to_owned(), none_is_missing.then_some(0)),
+        [] => (ONLY_HERE.get().to_owned(), none_is_missing.then_some(0)),
         [one] => ((*one).to_owned(), entries.iter().position(|(name, _)| name == one)),
-        several => (format!("{} places", several.len()), None),
+        several => (t!("place.several", count = several.len()), None),
     };
     Choices { current, entries, selected }
 }
@@ -98,10 +100,15 @@ fn line(
         PlaceTone::Quiet => Tone::Neutral,
         PlaceTone::Warning => Tone::Warning,
     };
-    let (label, asked) = match state.fix {
-        PlaceFix::Open => ("Open", PlaceAsked::Open(id.clone())),
-        PlaceFix::StartAgain => ("Start again", PlaceAsked::StartAgain(id.clone())),
+    let (label, button, asked) = match state.fix {
+        PlaceFix::Open => {
+            (t!("button.open"), t!("button.open_name", name), PlaceAsked::Open(id.clone()))
+        }
+        PlaceFix::StartAgain => (
+            t!("place.start_again"),
+            t!("place.start_again_name", name),
+            PlaceAsked::StartAgain(id.clone()),
+        ),
     };
-    let button = format!("{label} {name}");
     card.line(ui, &words, tone, Some((label, Some(&button)))).then_some(asked)
 }

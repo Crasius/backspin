@@ -23,6 +23,9 @@
 //!   third-party software, in a searchable dialog, module `about`) and For bug reports (log files,
 //!   the settings file, the activity log).
 //!
+//! Every word lives in the crate's `locales`; a switch of the language shows at once (module
+//! `page::language`).
+//!
 //! Every row comes from one table (module `ui::table`) that the pages draw and the sidebar's
 //! search filters, so a search finds a row with the words its page shows.
 //!
@@ -133,12 +136,15 @@
 //!   user picks another.
 #![forbid(unsafe_code)]
 
+bsp_i18n::catalog!("en", "de");
+
 mod about;
 mod activity;
 mod drive;
 mod export_folder;
 mod free;
 mod game_settings;
+mod language;
 mod link;
 pub mod logic;
 mod page;

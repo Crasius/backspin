@@ -104,7 +104,7 @@ fn head(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: &Look) {
         Whose::Game if has_game => Line::Own { reset: RESET_ALL, name: RESET_ALL },
         Whose::Game => Line::Follows(FOLLOWS_ALL),
         Whose::All if defaults.defaults != InputOverlay::default() => {
-            Line::Own { reset: whose::RESET_BUILT_IN, name: whose::RESET_BUILT_IN }
+            Line::Own { reset: whose::RESET_BUILT_IN.get(), name: whose::RESET_BUILT_IN.get() }
         }
         Whose::All => Line::BuiltIn,
     };

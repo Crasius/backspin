@@ -3,6 +3,7 @@
 //! primary ink, the size at the right in the secondary one). A rough or refused result takes the
 //! warning ink beside its word.
 
+use bsp_i18n::t;
 use bsp_model::settings::ExportPreset;
 use egui::accesskit::Role;
 use egui::{Sense, Ui, WidgetInfo, pos2};
@@ -24,8 +25,8 @@ const PAD_X: f32 = tokens::SPACE_L;
 
 /// The card of `preset`.
 pub(super) fn show(ui: &mut Ui, preset: &ExportPreset) {
-    title(ui, "What you get");
-    card::card(ui, Some(SAMPLE_HEAD), |ui, _| {
+    title(ui, t!("export.get"));
+    card::card(ui, Some(SAMPLE_HEAD.get()), |ui, _| {
         let palette = theme::palette(ui.ctx());
         for (index, outcome) in logic::what_you_get(preset).into_iter().enumerate() {
             let rect = if index == 0 {

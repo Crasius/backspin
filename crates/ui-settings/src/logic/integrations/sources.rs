@@ -20,9 +20,12 @@
 //!   only the match report states, while its switch is off) names the source it needs, so its
 //!   row says why it never makes a clip.
 
+use bsp_i18n::t;
 use bsp_integration::{ElementRole, Game, HudElement, SourceAbout};
 use bsp_model::event::{EventDef, Role};
 use bsp_model::game::GameSource;
+
+use crate::logic::words::{all_of, capital, lower};
 
 /// The state of one source (module doc, The states).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,11 +37,20 @@ pub enum State {
 
 impl State {
     /// Its word: the chip's and the list's.
-    pub const fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
-            Self::On => "On",
-            Self::Paused => "Paused",
-            Self::Off => "Off",
+            Self::On => t!("source.on"),
+            Self::Paused => t!("source.paused"),
+            Self::Off => t!("source.off"),
+        }
+    }
+
+    /// Its word after the source's name: "HUD, paused".
+    pub fn word_inside(self) -> &'static str {
+        match self {
+            Self::On => t!("source.inside.on"),
+            Self::Paused => t!("source.inside.paused"),
+            Self::Off => t!("source.inside.off"),
         }
     }
 }
@@ -105,25 +117,20 @@ impl Sources {
         list.sort_by_key(|source| (source.state, rank(source.kind)));
         let active: Vec<&Source> = list.iter().filter(|s| s.state == State::On).collect();
         let online = active.iter().filter(|s| s.kind == GameSource::MatchReport).count();
-        let place = match online {
-            0 => "on this PC",
-            all if all == active.len() => "online",
-            _ => "partly online",
-        };
         let (lead, summary) = if inputs.on && !active.is_empty() {
+            let (lead, place) = match online {
+                0 => (t!("source.where.local"), "local"),
+                all if all == active.len() => (t!("source.where.online"), "online"),
+                _ => (t!("source.where.partly"), "partly"),
+            };
             let names: Vec<String> =
                 active.iter().map(|source| in_sentence(source.kind, &source.name)).collect();
-            (capital(place), capital(&format!("{}, {place}", joined(&names))))
+            let summary = t!("source.summary", names = all_of(&names), place);
+            (lead.to_owned(), capital(&summary))
         } else {
-            ("Auto clips off".to_owned(), "Auto clips off".to_owned())
+            (t!("game.off").to_owned(), t!("game.off").to_owned())
         };
-        Self {
-            lead,
-            summary,
-            title: format!("How clips are made in {}", game.name),
-            list,
-            on: inputs.on,
-        }
+        Self { lead, summary, title: t!("source.title", game = game.name), list, on: inputs.on }
     }
 
     /// The name of the source that the game's kind `def` needs while every source that fires
@@ -157,55 +164,55 @@ fn source(inputs: &Inputs<'_>, about: &SourceAbout, report_runs: bool) -> Source
         _ => State::On,
     };
     let name = match about.source {
-        GameSource::LocalApiPush => "Game events".to_owned(),
-        GameSource::LocalApiPoll => "Live game data".to_owned(),
-        GameSource::StatsFiles => "Run stats".to_owned(),
-        GameSource::LogFile => "Game log".to_owned(),
-        GameSource::MatchReport => format!("{provider} match data"),
-        GameSource::ScreenRules => "HUD".to_owned(),
+        GameSource::LocalApiPush => t!("source.push").to_owned(),
+        GameSource::LocalApiPoll => t!("source.poll").to_owned(),
+        GameSource::StatsFiles => t!("source.stats").to_owned(),
+        GameSource::LogFile => t!("source.log").to_owned(),
+        GameSource::MatchReport => t!("source.report", provider),
+        GameSource::ScreenRules => t!("source.hud").to_owned(),
     };
     let when = match about.source {
-        GameSource::StatsFiles => "after each run",
-        GameSource::MatchReport => "after each match",
+        GameSource::StatsFiles => "run",
+        GameSource::MatchReport => "match",
         _ => "live",
     };
-    let place = match about.source {
-        GameSource::MatchReport => format!("online from {provider}"),
-        _ => "on this PC".to_owned(),
-    };
+    let online = about.source == GameSource::MatchReport;
     let elements: Vec<Element> = match about.source {
         GameSource::ScreenRules => game.hud_elements.iter().map(|e| element(game, e)).collect(),
         _ => Vec::new(),
     };
     let reads = match about.source {
-        GameSource::LocalApiPush => format!("{} sends its events to Backspin", game.name),
-        GameSource::LocalApiPoll => format!("Reads the live data {} offers", game.name),
-        GameSource::StatsFiles => format!("Reads the stats {} saves after a run", game.name),
-        GameSource::LogFile => format!("Reads the log {} writes", game.name),
-        GameSource::MatchReport => format!("Asks {provider} for each finished match"),
+        GameSource::LocalApiPush => t!("source.reads.push", game = game.name),
+        GameSource::LocalApiPoll => t!("source.reads.poll", game = game.name),
+        GameSource::StatsFiles => t!("source.reads.stats", game = game.name),
+        GameSource::LogFile => t!("source.reads.log", game = game.name),
+        GameSource::MatchReport => t!("source.reads.report", provider),
         GameSource::ScreenRules => {
-            let parts: Vec<String> = game
-                .hud_elements
-                .iter()
-                .map(|element| format!("the {} ({})", lower(element.name.get()), element.place))
-                .collect();
-            format!("Reads {}", joined(&parts))
+            let part = |element: &HudElement| {
+                t!("source.reads.element", element = lower(element.name.get()), place = element.place.get())
+            };
+            let elements: Vec<String> = game.hud_elements.iter().map(part).collect();
+            t!("source.reads.hud", elements = all_of(&elements))
         }
     };
     let delivers = about.delivers.get();
     let after = match (about.source, state) {
         (GameSource::LocalApiPush, _) => match (inputs.installed, inputs.on) {
-            (true, _) => " Its file is installed.".to_owned(),
-            (false, true) => " Its file installs when the recorder runs.".to_owned(),
-            (false, false) => " Not set up: auto clips on install its file.".to_owned(),
+            (true, _) => t!("source.file.installed").to_owned(),
+            (false, true) => t!("source.file.pending").to_owned(),
+            (false, false) => t!("source.file.missing").to_owned(),
         },
-        (_, State::Paused) => format!(" Paused while {provider} match data is on."),
+        (_, State::Paused) => t!("source.paused_by", provider),
         _ => String::new(),
     };
-    let tip = format!("{reads}: {}, {when}, {place}.{after}", lower(delivers));
+    let mut tip = t!("source.tip", reads, delivers = lower(delivers), when, online, provider);
+    if !after.is_empty() {
+        tip.push(' ');
+        tip.push_str(&after);
+    }
     Source {
         kind: about.source,
-        line: format!("{delivers}, {when}. {}.", capital(&place)),
+        line: t!("source.line", delivers, when, online, provider),
         name,
         state,
         tip,
@@ -224,9 +231,9 @@ fn element(game: &Game, element: &HudElement) -> Element {
         }
         ElementRole::Times(id) => {
             let one = game.event(id).map_or(id, |def| def.words.one.get());
-            format!("When a {} landed", lower(one))
+            t!("source.times", kind = lower(one))
         }
-        ElementRole::Pauses => "Pauses while you are out".to_owned(),
+        ElementRole::Pauses => t!("source.pauses").to_owned(),
     };
     Element { name: element.name.get(), place: element.place.get(), gives }
 }
@@ -246,32 +253,6 @@ fn in_sentence(source: GameSource, name: &str) -> String {
         GameSource::ScreenRules | GameSource::MatchReport => name.to_owned(),
         _ => lower(name),
     }
-}
-
-/// "a", "a and b", "a, b and c".
-fn joined(parts: &[String]) -> String {
-    match parts {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// `words` with a lower-case first letter, unless its first word is all capitals ("HUD").
-fn lower(words: &str) -> String {
-    let first = words.split(' ').next().unwrap_or_default();
-    let acronym = first.len() > 1 && first.chars().all(|c| !c.is_lowercase());
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(c) if !acronym => c.to_lowercase().chain(chars).collect(),
-        _ => words.to_owned(),
-    }
-}
-
-/// `words` with a capital first letter.
-fn capital(words: &str) -> String {
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 #[cfg(test)]

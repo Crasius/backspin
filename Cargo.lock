@@ -5056,6 +5056,7 @@ dependencies = [
 name = "ui-overlay"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-input",
  "bsp-model",
  "egui",

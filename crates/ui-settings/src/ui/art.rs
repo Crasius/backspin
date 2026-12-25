@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_games::{builtin_art, steam_app_id};
+use bsp_i18n::{Kept, kept};
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 use bsp_store::AppPaths;
@@ -94,7 +95,7 @@ enum Change {
     /// It is done: the game's pictures are read anew.
     Done(GameId),
     /// It failed, in a sentence for the activity log.
-    Failed(GameId, String),
+    Failed(GameId, Kept),
 }
 
 /// The pictures read so far (module doc).
@@ -120,7 +121,7 @@ pub(crate) struct Art {
     changed: Receiver<Change>,
     send_change: Sender<Change>,
     /// The failures not taken yet ([`Self::take_failures`]).
-    failures: Vec<String>,
+    failures: Vec<Kept>,
     /// Each running program's icon asked for (module doc): its texture once decoded; `None` while
     /// it loads or when the file holds none.
     icons: HashMap<PathBuf, Option<TextureHandle>>,
@@ -207,7 +208,11 @@ impl Art {
         let paths = self.paths.clone();
         self.change(ctx, game, move |game| {
             game_picture::set_own(&paths, game, &file).map_err(|error| {
-                format!("{} was not taken as its picture: {error}", file.display())
+                kept!(
+                    "picture.not_taken",
+                    file = file.display().to_string(),
+                    error = error.to_string()
+                )
             })
         });
         self.owns.insert(game.clone(), true);
@@ -218,7 +223,7 @@ impl Art {
         let paths = self.paths.clone();
         self.change(ctx, game, move |game| {
             game_picture::remove_own(&paths, game)
-                .map_err(|error| format!("its picture was not removed: {error}"))
+                .map_err(|error| kept!("picture.not_removed", error = error.to_string()))
         });
         self.owns.insert(game.clone(), false);
     }
@@ -236,7 +241,8 @@ impl Art {
             let change = match game_picture::remember_program(&paths, &game, &exe) {
                 Ok(()) => Change::Done(game),
                 Err(error) => {
-                    Change::Failed(game, format!("its program file was not remembered: {error}"))
+                    let why = kept!("picture.not_remembered", error = error.to_string());
+                    Change::Failed(game, why)
                 }
             };
             let _gone = send.send(change);
@@ -252,7 +258,7 @@ impl Art {
     }
 
     /// The sentences of the changes that failed since the last call, each naming its game.
-    pub(crate) fn take_failures(&mut self, ctx: &Context) -> Vec<String> {
+    pub(crate) fn take_failures(&mut self, ctx: &Context) -> Vec<Kept> {
         self.take(ctx);
         std::mem::take(&mut self.failures)
     }
@@ -262,7 +268,7 @@ impl Art {
         &mut self,
         ctx: &Context,
         game: &GameId,
-        work: impl FnOnce(&GameId) -> Result<(), String> + Send + 'static,
+        work: impl FnOnce(&GameId) -> Result<(), Kept> + Send + 'static,
     ) {
         let send = self.send_change.clone();
         let (ctx, game) = (ctx.clone(), game.clone());
@@ -368,7 +374,11 @@ impl Art {
                 Change::Done(game) => game,
                 Change::Failed(game, why) => {
                     self.owns.remove(&game);
-                    self.failures.push(format!("{}: {why}", game.as_str()));
+                    self.failures.push(kept!(
+                        "picture.failure",
+                        game = game.as_str(),
+                        failure = why
+                    ));
                     game
                 }
             };

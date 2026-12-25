@@ -9,9 +9,5 @@
     "insert": "Einfg",
     "delete": "Entf",
     "menu": "Menü"
-  },
-  "side": {
-    "left": "Links",
-    "right": "Rechts"
   }
 }

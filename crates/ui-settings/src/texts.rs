@@ -27,6 +27,7 @@
 //! **A game's own page** shows the Recording and Audio rows bound to the game ([`Sheet`]): the
 //! settings the game runs on, with the words that follow them.
 
+use bsp_i18n::{Language, Text, language, t, text};
 use bsp_model::control::{CodecSupport, DeviceInfo, EncodeSupport, EncoderBackend, GpuInfo};
 use bsp_model::game::{
     DetectedGame, GameId, GameIntegration, GameProfile, GameSource, ModeDef, auto_clips_on,
@@ -44,8 +45,8 @@ use crate::logic::lists::quality::Hour;
 use crate::logic::lists::{self, Choices};
 use crate::logic::rules;
 
-const DEFAULT_MICROPHONE: &str = "Windows default";
-const GAME_GPU: &str = "The one running the game";
+const DEFAULT_MICROPHONE: Text = text!("texts.default_microphone");
+const GAME_GPU: Text = text!("texts.game_gpu");
 
 /// What the texts are built from.
 pub(crate) struct Inputs<'a> {
@@ -87,7 +88,7 @@ pub(crate) struct GameText {
     /// in place of where the sources run.
     pub problem: Option<String>,
     /// The banner's button of a push game: "Remove" or "Set up".
-    pub banner_button: Option<&'static str>,
+    pub banner_button: Option<Text>,
     /// Its match modes with a switch (`integrations::modes`; CS2's, none for most games).
     pub modes: Vec<&'static ModeDef>,
     /// The words of its match report (`logic::integrations::report`; `None` for a game without one).
@@ -145,6 +146,8 @@ impl Sheet {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Texts {
+    /// The language they were built in (`page::language`).
+    pub language: &'static Language,
     /// The rate row's label and hint: the bitrate's or the quality level's, with an hour of
     /// play's size.
     pub rate_label: &'static str,
@@ -172,8 +175,8 @@ pub(crate) fn rate_words(
     screen: FrameSize,
 ) -> (&'static str, String) {
     let label = match settings.recording.rate_control {
-        RateControl::Preset(_) | RateControl::Bitrate(_) => "Bitrate",
-        RateControl::Quality(_) => "Quality level",
+        RateControl::Preset(_) | RateControl::Bitrate(_) => t!("rate.bitrate"),
+        RateControl::Quality(_) => t!("rate.quality"),
     };
     (label, Hour::of(settings, backend(settings, gpus), screen).sentence())
 }
@@ -193,14 +196,15 @@ impl Texts {
         let games = games(inputs);
         let tiles = tiles(inputs, &games);
         Self {
+            language: language(),
             rate_label,
             rate_hint,
             buffer_key: key(HotkeyAction::ToggleReplayBuffer).map_or_else(
-                || "Otherwise turn it on in the tray.".to_owned(),
-                |key| format!("Otherwise turn it on with {key}."),
+                || t!("texts.buffer_tray").to_owned(),
+                |key| t!("texts.buffer_key", key),
             ),
-            save_hint: keeps(&lists::span_words(recording.clip_length)),
-            short_hint: keeps(&lists::span_words(recording.short_clip_length)),
+            save_hint: t!("texts.keeps", span = lists::span_words(recording.clip_length)),
+            short_hint: t!("texts.keeps", span = lists::span_words(recording.short_clip_length)),
             gpus: gpus(settings, inputs.gpus),
             microphones: microphones(settings, inputs.devices),
             folder: inputs.paths.clips_dir().display().to_string(),
@@ -250,11 +254,6 @@ fn tiles(inputs: &Inputs<'_>, games: &[GameText]) -> Vec<Tile> {
         .collect()
 }
 
-/// "The last 2 minutes."
-fn keeps(span: &str) -> String {
-    format!("The last {span}.")
-}
-
 /// The recorder's status of `game`, if it sent one that names it.
 fn entry<'a>(inputs: &Inputs<'a>, game: &GameProfile) -> Option<&'a GameIntegration> {
     inputs.integrations?.iter().find(|entry| entry.game == game.id)
@@ -282,9 +281,9 @@ fn text(inputs: &Inputs<'_>, game: &GameProfile) -> GameText {
         .filter(|status| status.tone == Tone::Problem)
         .map(|status| (status.words, Dot::Problem));
     let status = problem.clone().unwrap_or_else(|| match (on, needs_setup) {
-        (true, _) => (format!("Auto clips on, {count} {}", plural(count)), Dot::On),
-        (false, true) => ("Needs a one-time setup".to_owned(), Dot::Off),
-        (false, false) => ("Auto clips off".to_owned(), Dot::Off),
+        (true, _) => (t!("game.on", count), Dot::On),
+        (false, true) => (t!("game.needs_setup").to_owned(), Dot::Off),
+        (false, false) => (t!("game.off").to_owned(), Dot::Off),
     });
     let integration = bsp_games::by_id(&game.id);
     let report = report::def(&game.id)
@@ -310,16 +309,12 @@ fn text(inputs: &Inputs<'_>, game: &GameProfile) -> GameText {
     }
 }
 
-const fn plural(count: usize) -> &'static str {
-    if count == 1 { "target" } else { "targets" }
-}
-
 /// The banner's button of a push game (`bsp_model::game::enable_auto_clips`): Remove while its
 /// file is installed, Set up while it is off and not installed; none for any other game.
-const fn banner_button(push: bool, on: bool, installed: bool) -> Option<&'static str> {
+const fn banner_button(push: bool, on: bool, installed: bool) -> Option<Text> {
     match (push, on, installed) {
-        (true, _, true) => Some("Remove"),
-        (true, false, false) => Some("Set up"),
+        (true, _, true) => Some(text!("game.remove")),
+        (true, false, false) => Some(text!("game.set_up")),
         _ => None,
     }
 }
@@ -330,8 +325,8 @@ pub(crate) fn microphones(settings: &Settings, devices: Option<&[DeviceInfo]>) -
     let chosen = settings.audio.microphone_device.as_deref();
     let list = devices.unwrap_or_default();
     let default = list.iter().find(|device| device.is_default).map_or_else(
-        || DEFAULT_MICROPHONE.to_owned(),
-        |device| format!("{} (default)", device.name),
+        || DEFAULT_MICROPHONE.get().to_owned(),
+        |device| t!("texts.default_device", name = &device.name),
     );
     let mut entries = vec![(default.clone(), "")];
     entries.extend(
@@ -347,17 +342,17 @@ pub(crate) fn microphones(settings: &Settings, devices: Option<&[DeviceInfo]>) -
         (Some(_), Some(at), _) => {
             others.get(at).map(|device| device.name.clone()).unwrap_or_default()
         }
-        (Some(_), None, None) => "The microphone you chose".to_owned(),
-        (Some(_), None, Some(_)) => "A microphone that is not connected".to_owned(),
+        (Some(_), None, None) => t!("texts.microphone_chosen").to_owned(),
+        (Some(_), None, Some(_)) => t!("texts.microphone_gone").to_owned(),
     };
     let selected = if chosen.is_none() || is_default { Some(0) } else { at.map(|at| at + 1) };
     Choices { current, entries, selected }
 }
 
 /// The codecs a GPU's encoder offers, as the GPU list marks them.
-const fn codecs_mark(encode: EncodeSupport) -> &'static str {
+fn codecs_mark(encode: EncodeSupport) -> &'static str {
     match (encode.av1, encode.hevc, encode.h264) {
-        (CodecSupport::No, CodecSupport::No, CodecSupport::No) => "No encoder",
+        (CodecSupport::No, CodecSupport::No, CodecSupport::No) => t!("texts.no_encoder"),
         (CodecSupport::No, CodecSupport::No, _) => "H.264",
         (CodecSupport::No, _, CodecSupport::No) => "HEVC",
         (CodecSupport::No, _, _) => "HEVC, H.264",
@@ -372,15 +367,15 @@ const fn codecs_mark(encode: EncodeSupport) -> &'static str {
 fn gpus(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Choices {
     let chosen = settings.general.gpu.as_ref();
     let list = gpus.unwrap_or_default();
-    let mut entries = vec![(GAME_GPU.to_owned(), "")];
+    let mut entries = vec![(GAME_GPU.get().to_owned(), "")];
     entries.extend(list.iter().map(|gpu| (gpu.name.clone(), codecs_mark(gpu.encode))));
     let at = chosen
         .and_then(|choice| choice.position(list.iter().map(|gpu| (gpu.luid, gpu.name.as_str()))));
     let current = match (chosen, at, gpus) {
-        (None, ..) => GAME_GPU.to_owned(),
+        (None, ..) => GAME_GPU.get().to_owned(),
         (Some(_), Some(at), _) => list.get(at).map(|gpu| gpu.name.clone()).unwrap_or_default(),
-        (Some(_), None, None) => "The GPU you chose".to_owned(),
-        (Some(_), None, Some(_)) => "GPU not found".to_owned(),
+        (Some(_), None, None) => t!("texts.gpu_chosen").to_owned(),
+        (Some(_), None, Some(_)) => t!("texts.gpu_gone").to_owned(),
     };
     let selected = if chosen.is_none() { Some(0) } else { at.map(|at| at + 1) };
     Choices { current, entries, selected }
@@ -433,7 +428,7 @@ mod tests {
             },
         ];
         let texts = build(&settings, Some(&gpus), None);
-        assert_eq!((texts.gpus.current.as_str(), texts.gpus.selected), (GAME_GPU, Some(0)));
+        assert_eq!((texts.gpus.current.as_str(), texts.gpus.selected), (GAME_GPU.get(), Some(0)));
         assert_eq!(texts.gpus.entries.get(2), Some(&("RTX".to_owned(), "HEVC")));
         settings.general.gpu = Some(2.into());
         let texts = build(&settings, Some(&gpus), None);
@@ -467,7 +462,7 @@ mod tests {
         let texts = build(&settings, None, None);
         let dota = texts.game(&dota).unwrap();
         assert_eq!((dota.status.0.as_str(), dota.status.1), ("Needs a one-time setup", Dot::Off));
-        assert_eq!(dota.banner_button, Some("Set up"));
+        assert_eq!(dota.banner_button.map(Text::get), Some("Set up"));
         let problem = GameIntegration {
             game: cs2.clone(),
             auto_clips: true,

@@ -7,9 +7,10 @@ use crate::page::{SettingsPage, encoder};
 use crate::ui::bind::input;
 use crate::ui::card::Ink;
 use crate::ui::table::{self, RowDef, RowId};
+use bsp_i18n::{Text, text};
 
 /// A game's own row with a value of its own.
-pub(crate) const OWN: &str = "Set for this game";
+pub(crate) const OWN: Text = text!("game.own");
 
 /// What a row says under its label and how it is marked (module doc).
 pub(crate) struct Second {
@@ -45,14 +46,14 @@ pub(crate) fn second_line(page: &SettingsPage, def: &RowDef) -> Second {
         // A GPU whose encoder takes no regions has no board, and the row says why.
         RowId::SharpRegions => encoder::regions_block(page),
         // The press depth is the keys': off with them, and the row says so.
-        RowId::InputDepth if !page.recording().input => Some(input::DEPTH_OFF.to_owned()),
+        RowId::InputDepth if !page.recording().input => Some(input::DEPTH_OFF.get().to_owned()),
         _ => None,
     };
     if let Some(game) = page.scope() {
         let field = def.id.game_field();
         let is_own = field.is_some_and(|field| page.draft.per_game.is_overridden(game, field));
         // A row that follows the defaults says nothing: only what differs speaks.
-        let words = note.map(Note::label).or(is_own.then_some(OWN)).map(str::to_owned);
+        let words = note.map(Note::label).or(is_own.then_some(OWN.get())).map(str::to_owned);
         return Second { words: blocked.or(words), ink, is_own };
     }
     let hint = def.hint.map(|hint| hint.text(page).into_owned()).filter(|hint| !hint.is_empty());

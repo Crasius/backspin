@@ -74,9 +74,9 @@ pub(super) fn row(ui: &mut Ui, badges: &[&Badge]) {
     }
     let height = at.y + HEIGHT;
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    for ((badge, words, size), place) in laid.into_iter().zip(places) {
+    for (index, ((badge, words, size), place)) in laid.into_iter().zip(places).enumerate() {
         let rect = Rect::from_min_size(area.min + place, size);
-        let id = ui.make_persistent_id(("ui-settings game badge", &*badge.label));
+        let id = ui.make_persistent_id(("ui-settings game badge", index));
         let response = ui.interact(rect, id, Sense::hover());
         let is_set = badge.mark == Mark::Set;
         response.widget_info(|| WidgetInfo::selected(Role::Label, true, is_set, &*badge.label));

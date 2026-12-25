@@ -2,6 +2,7 @@
 //! line under "Record press depth", and the input overlay's defaults the editor's "Applies to"
 //! changed.
 
+use bsp_i18n::{Text, text};
 use bsp_ipc::Command;
 use bsp_model::control::{AnalogKeyboard, AnalogState};
 use bsp_model::settings::OverlaySettings;
@@ -11,7 +12,7 @@ use crate::logic::fields::Field;
 use crate::save::When;
 
 /// The line under "Record press depth" until the recorder told what it found.
-pub(crate) const NOT_TOLD: &str = "For keyboards with analog keys.";
+pub(crate) const NOT_TOLD: Text = text!("keyboards.not_told");
 
 /// What the recorder told of the keyboards with analog keys.
 #[derive(Default)]
@@ -37,7 +38,7 @@ impl Keyboards {
     /// then with each one it does not read.
     pub(crate) fn line(&self) -> String {
         let Some(found) = &self.found else {
-            return NOT_TOLD.to_owned();
+            return NOT_TOLD.get().to_owned();
         };
         if found.is_empty() {
             return format!("{}.", AnalogKeyboard::NONE_FOUND.get());

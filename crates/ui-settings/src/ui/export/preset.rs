@@ -1,6 +1,7 @@
 //! The chosen preset's card (`super` module doc): its five rows, More and its four, and the
 //! actions. The card's title is the preset's name.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::settings::{BITRATE_RANGE, ExportPreset, Limit, SIZE_RANGE, SOUND_BITRATES, Sound};
 use egui::accesskit::Role;
 use egui::{Align, Layout, Sense, Ui, UiBuilder, WidgetInfo, pos2};
@@ -24,8 +25,8 @@ use crate::ui::controls;
 /// More's row (`min-height: 44px`) and the actions' row (`min-height: 48px`).
 const MORE_ROW: f32 = 44.0;
 const ACTIONS_ROW: f32 = 48.0;
-const LIMITS: [&str; 2] = ["File size", "Bitrate"];
-const SOUNDS: [&str; 2] = ["One mixed track", "Separate tracks"];
+const LIMITS: [Text; 2] = [text!("export.file_size"), text!("rate.bitrate")];
+const SOUNDS: [Text; 2] = [text!("export.one_track"), text!("export.separate_tracks")];
 
 /// The card of the preset at `at`.
 pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, at: usize, now: f64) {
@@ -55,12 +56,9 @@ pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, at: usize, now: f64) {
 
 /// The right column while the list is empty.
 pub(super) fn none(ui: &mut Ui) {
-    title(ui, "Preset");
+    title(ui, t!("export.preset"));
     card::card(ui, None, |ui, card| {
-        let words = Words::new(
-            "No preset chosen",
-            Some("Make one with New preset, or restore the shipped ones."),
-        );
+        let words = Words::new(t!("export.none_chosen"), Some(t!("export.none_chosen_hint")));
         card.row(ui, words, tokens::SETTINGS_ROW, |_, _| ());
     });
 }
@@ -79,15 +77,17 @@ fn name_row(
         _ => preset.label().to_owned(),
     };
     let focus = std::mem::take(&mut page.view.export.focus_name);
-    let response = card.row(ui, Words::new("Name", None), tokens::SETTINGS_ROW, |ui, label| {
-        let response =
-            field::row_text_field(ui, &mut text, ("Preset name", "Name")).labelled_by(label);
-        if focus {
-            response.request_focus();
-            ui_widgets::focus::use_keyboard(ui.ctx());
-        }
-        response
-    });
+    let response =
+        card.row(ui, Words::new(t!("export.name"), None), tokens::SETTINGS_ROW, |ui, label| {
+            let response =
+                field::row_text_field(ui, &mut text, (t!("export.name_name"), t!("export.name")))
+                    .labelled_by(label);
+            if focus {
+                response.request_focus();
+                ui_widgets::focus::use_keyboard(ui.ctx());
+            }
+            response
+        });
     if response.changed()
         && let Some(name) = logic::name_of(&text)
         && name != preset.name
@@ -111,9 +111,9 @@ fn limit_row(
     preset: &ExportPreset,
 ) -> Option<ExportPreset> {
     let is_size = matches!(preset.limit, Limit::Size(_));
-    let words = Words::new("Limit", Some("A file size, or a bitrate."));
+    let words = Words::new(t!("export.limit"), Some(t!("export.limit_hint")));
     let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-        controls::segments(ui, &LIMITS, usize::from(!is_size))
+        controls::segments(ui, &LIMITS.map(Text::get), usize::from(!is_size))
     })?;
     let parked =
         page.view.export.parked.take().filter(|(id, _)| *id == preset.id).map(|(_, kept)| kept);
@@ -124,17 +124,15 @@ fn limit_row(
 /// "Fits in" (MB) or "Bitrate" (Mbit/s): a number the user steps or types, its unit beside it.
 fn value_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<ExportPreset> {
     let (label, hint, unit, step, decimals) = match preset.limit {
-        Limit::Size(_) => ("Fits in", "The file is never larger.", "MB", 5.0, 0),
-        Limit::Bitrate(_) => {
-            ("Bitrate", "For the largest picture; a smaller one gets its share.", "Mbit/s", 1.0, 1)
-        }
+        Limit::Size(_) => (t!("export.fits_in"), t!("export.fits_in_hint"), "MB", 5.0, 0),
+        Limit::Bitrate(_) => (t!("rate.bitrate"), t!("export.bitrate_hint"), "Mbit/s", 1.0, 1),
     };
     let (low, high) = match preset.limit {
         Limit::Size(_) => (Limit::Size(SIZE_RANGE.0), Limit::Size(SIZE_RANGE.1)),
         Limit::Bitrate(_) => (Limit::Bitrate(BITRATE_RANGE.0), Limit::Bitrate(BITRATE_RANGE.1)),
     };
     let (low, high) = (logic::limit_value(low), logic::limit_value(high));
-    let signs = (format!("Lower {label}"), format!("Higher {label}"));
+    let signs = (t!("export.lower", label), t!("export.higher", label));
     let typed = card.row(ui, Words::new(label, Some(hint)), tokens::SETTINGS_ROW, |ui, row| {
         unit_words(ui, unit);
         let shown = number::Number {
@@ -169,14 +167,23 @@ fn picture_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<Ex
     let values = logic::pictures(preset.limit);
     let choices = Choices::of(&values, &preset.picture, |picture| picture.label().to_owned());
     let hint = if preset.picture == bsp_model::settings::Picture::AsItFits {
-        "As it fits: the largest that still looks clean."
+        t!("export.as_it_fits")
     } else {
-        "Never larger than the clip."
+        t!("export.never_larger")
     };
-    let picked =
-        card.row(ui, Words::new("Picture", Some(hint)), tokens::SETTINGS_ROW, |ui, label| {
-            controls::dropdown(ui, &choices, ("Picture", label), tokens::PANEL_DROPDOWN_WIDTH)
-        })?;
+    let picked = card.row(
+        ui,
+        Words::new(t!("export.picture"), Some(hint)),
+        tokens::SETTINGS_ROW,
+        |ui, label| {
+            controls::dropdown(
+                ui,
+                &choices,
+                (t!("export.picture"), label),
+                tokens::PANEL_DROPDOWN_WIDTH,
+            )
+        },
+    )?;
     Some(ExportPreset { picture: *values.get(picked)?, ..preset.clone() })
 }
 
@@ -185,8 +192,13 @@ fn rate_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<Expor
     let values = logic::rates(preset.limit);
     let choices = Choices::of(&values, &preset.frame_rate, |rate| rate.label().to_owned());
     let picked =
-        card.row(ui, Words::new("Frame rate", None), tokens::SETTINGS_ROW, |ui, label| {
-            controls::dropdown(ui, &choices, ("Frame rate", label), tokens::PANEL_DROPDOWN_WIDTH)
+        card.row(ui, Words::new(t!("row.frame_rate"), None), tokens::SETTINGS_ROW, |ui, label| {
+            controls::dropdown(
+                ui,
+                &choices,
+                (t!("row.frame_rate"), label),
+                tokens::PANEL_DROPDOWN_WIDTH,
+            )
         })?;
     Some(ExportPreset { frame_rate: *values.get(picked)?, ..preset.clone() })
 }
@@ -198,14 +210,20 @@ fn more_row(ui: &mut Ui, page: &mut SettingsPage, preset: &ExportPreset) {
     let (rect, _) = plain_row(ui, MORE_ROW, Sense::hover());
     let is_open = page.view.export.more;
     let inner = panel::row_inner(rect, true);
-    let words = text::line(ui, "More", TypeRole::Body.font(), palette.text_strong, f32::INFINITY);
+    let words = text::line(
+        ui,
+        t!("export.more"),
+        TypeRole::Body.font(),
+        palette.text_strong,
+        f32::INFINITY,
+    );
     let width = tokens::ICON + tokens::GAP_6 + words.size().x;
     let hit = egui::Rect::from_min_size(
         pos2(inner.left(), inner.center().y - tokens::ROW_CONTROL / 2.0),
         egui::vec2(width, tokens::ROW_CONTROL),
     );
     let response = ui.interact(hit, ui.make_persistent_id("export more"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "More"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("export.more")));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
     let ink = if response.hovered() { palette.text_primary } else { palette.text_strong };
     let icon = if is_open { icons::CARET_DOWN } else { icons::CARET_RIGHT };
@@ -245,41 +263,49 @@ fn more_rows(
     let mut edited = None;
     let codecs = encoder::codecs(page);
     let choices = Choices::of(&codecs, &preset.codec, |codec| codec.label().to_owned());
-    let words = Words::new("Codec", Some("H.264 plays everywhere."));
+    let words = Words::new(t!("row.codec"), Some(t!("export.codec_hint")));
     if let Some(picked) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
-        controls::dropdown(ui, &choices, ("Codec", label), tokens::PANEL_DROPDOWN_WIDTH)
+        controls::dropdown(ui, &choices, (t!("row.codec"), label), tokens::PANEL_DROPDOWN_WIDTH)
     }) && let Some(codec) = codecs.get(picked)
     {
         edited = Some(ExportPreset { codec: *codec, ..preset.clone() });
     }
-    let words = Words::new("Sound", Some("Most players play only the first track."));
+    let words = Words::new(t!("export.sound"), Some(t!("export.sound_hint")));
     let at = Sound::ALL.iter().position(|sound| *sound == preset.sound).unwrap_or(0);
-    if let Some(picked) =
-        card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| controls::segments(ui, &SOUNDS, at))
-        && let Some(sound) = Sound::ALL.get(picked)
+    if let Some(picked) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
+        controls::segments(ui, &SOUNDS.map(Text::get), at)
+    }) && let Some(sound) = Sound::ALL.get(picked)
     {
         edited = Some(ExportPreset { sound: *sound, ..preset.clone() });
     }
     let is_mixed = preset.sound == Sound::Mixed;
-    let hint = (!is_mixed).then_some("Only for one mixed track.");
+    let hint = (!is_mixed).then_some(t!("export.mixed_only"));
     let choices = Choices::of(&SOUND_BITRATES, &preset.sound_bitrate, |rate| {
         format!("{} kbit/s", rate.as_bps() / 1_000)
     });
-    if let Some(picked) =
-        card.row(ui, Words::new("Sound quality", hint), tokens::SETTINGS_ROW, |ui, label| {
+    if let Some(picked) = card.row(
+        ui,
+        Words::new(t!("export.sound_quality"), hint),
+        tokens::SETTINGS_ROW,
+        |ui, label| {
             if !is_mixed {
                 ui.disable();
             }
-            controls::dropdown(ui, &choices, ("Sound quality", label), tokens::PANEL_DROPDOWN_WIDTH)
-        })
-        && let Some(rate) = SOUND_BITRATES.get(picked)
+            controls::dropdown(
+                ui,
+                &choices,
+                (t!("export.sound_quality"), label),
+                tokens::PANEL_DROPDOWN_WIDTH,
+            )
+        },
+    ) && let Some(rate) = SOUND_BITRATES.get(picked)
     {
         edited = Some(ExportPreset { sound_bitrate: *rate, ..preset.clone() });
     }
-    let words = Words::new("Input overlay", Some("Burnt into the picture when the clip shows it."));
+    let words = Words::new(t!("group.overlay"), Some(t!("export.overlay_hint")));
     let mut overlay = preset.overlay;
     if card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
-        controls::switch(ui, &mut overlay, ("Input overlay", label))
+        controls::switch(ui, &mut overlay, (t!("group.overlay"), label))
     }) {
         edited = Some(ExportPreset { overlay, ..preset.clone() });
     }
@@ -297,19 +323,20 @@ fn actions(ui: &mut Ui, page: &mut SettingsPage, at: usize, now: f64) {
         ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
     left.spacing_mut().item_spacing.x = tokens::SPACE_XS;
     let duplicate = enabled(&mut left, offers.add, |ui| {
-        Button::subtle("Duplicate").named(&format!("Duplicate {name}")).show(ui)
+        Button::subtle(t!("export.duplicate"))
+            .named(&t!("export.duplicate_name", name = &name))
+            .show(ui)
     });
     let reset = enabled(&mut left, offers.reset, |ui| {
-        Button::subtle("Reset").named(&format!("Reset {name}")).show(ui)
+        Button::subtle(t!("button.reset")).named(&t!("button.reset_name", name = &name)).show(ui)
     });
     let mut right =
         ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
-    let delete = Button::subtle("Delete").named(&format!("Delete {name}")).show(&mut right);
-    let reset = if offers.reset {
-        reset
-    } else {
-        reset.on_disabled_hover_text("Only a shipped preset you changed goes back.")
-    };
+    let delete = Button::subtle(t!("button.delete"))
+        .named(&t!("button.delete_name", name = &name))
+        .show(&mut right);
+    let reset =
+        if offers.reset { reset } else { reset.on_disabled_hover_text(t!("export.reset_hint")) };
     if duplicate.clicked() {
         let copy = page.draft.export.duplicate(at);
         choose(page, copy);

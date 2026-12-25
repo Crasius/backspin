@@ -9,9 +9,5 @@
     "insert": "Ins",
     "delete": "Del",
     "menu": "Menu"
-  },
-  "side": {
-    "left": "Left",
-    "right": "Right"
   }
 }

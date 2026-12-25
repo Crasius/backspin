@@ -23,6 +23,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use bsp_games::builtin_art;
+use bsp_i18n::{Text, kept, t, text};
 use bsp_model::game::GameId;
 use egui::accesskit::Role;
 use egui::{Context, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, vec2};
@@ -37,11 +38,7 @@ use crate::activity::Level;
 use crate::logic::games::Listed;
 use crate::page::SettingsPage;
 
-pub(crate) const CHOOSE: &str = "Choose picture";
-pub(crate) const CHANGE: &str = "Change picture";
-pub(crate) const REMOVE: &str = "Remove picture";
-/// The credit sign's name, before its game's.
-pub(crate) const CREDIT: &str = "Art credit";
+pub(crate) const REMOVE: Text = text!("picture.remove");
 /// A corner chip's side and the credit sign's target around its 16 px sign (our own number: the
 /// banner's 28 px buttons would crowd the pill below them).
 const CHIP: f32 = 24.0;
@@ -56,14 +53,17 @@ pub(crate) struct Choosing {
 /// right edge is the pill's, so the two controls on the right share one edge; the rect they take.
 pub(crate) fn controls(ui: &mut Ui, page: &mut SettingsPage, game: &Listed, content: Rect) -> Rect {
     let has_own = page.art.has_own(&game.id);
-    let words = if has_own { CHANGE } else { CHOOSE };
     let corner = content.right_top() + vec2(0.0, tokens::SPACE_S);
     let choose = Rect::from_min_max(corner - vec2(CHIP, 0.0), corner + vec2(0.0, CHIP));
     let is_busy = page.view.picture.picking.is_some();
-    let name = format!("{words} of {}", game.name);
     // It opens a dialog, as Add a game's "Choose a program file…" does.
-    let tip = format!("{words}\u{2026} A JPEG or PNG for this game's tile and banner");
-    let response = ui.add_enabled_ui(!is_busy, |ui| chip(ui, icons::IMAGE, &name, choose)).inner;
+    let (name, tip) = if has_own {
+        (t!("picture.change_name", game = &game.name), t!("picture.change_tip"))
+    } else {
+        (t!("picture.choose_name", game = &game.name), t!("picture.choose_tip"))
+    };
+    let response =
+        ui.add_enabled_ui(!is_busy, |ui| chip(ui, icons::IMAGE, ("choose", &name), choose)).inner;
     if response.on_hover_text(tip).clicked() {
         page.view.picture.picking = Some((game.id.clone(), (page.pick_picture)(ui.ctx())));
     }
@@ -71,8 +71,8 @@ pub(crate) fn controls(ui: &mut Ui, page: &mut SettingsPage, game: &Listed, cont
         return choose;
     }
     let remove = choose.translate(vec2(-(CHIP + tokens::SPACE_S), 0.0));
-    let name = format!("{REMOVE} of {}", game.name);
-    if chip(ui, icons::X, &name, remove).on_hover_text(REMOVE).clicked() {
+    let name = t!("picture.remove_name", game = &game.name);
+    if chip(ui, icons::X, ("remove", &name), remove).on_hover_text(REMOVE.get()).clicked() {
         page.art.remove_own(ui.ctx(), &game.id);
     }
     remove.union(choose)
@@ -80,9 +80,9 @@ pub(crate) fn controls(ui: &mut Ui, page: &mut SettingsPage, game: &Listed, cont
 
 /// One corner chip (module doc): `icon` on the pill's dimmed fill, quiet until the pointer or
 /// the keyboard is on it.
-fn chip(ui: &mut Ui, icon: icons::Icon, name: &str, rect: Rect) -> Response {
+fn chip(ui: &mut Ui, icon: icons::Icon, (salt, name): (&str, &str), rect: Rect) -> Response {
     let palette = theme::palette(ui.ctx());
-    let id = ui.make_persistent_id(("ui-settings banner chip", name));
+    let id = ui.make_persistent_id(("ui-settings banner chip", salt));
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
     let resting = palette.frame.gamma_multiply(0.7);
@@ -112,7 +112,7 @@ pub(crate) fn credit(ui: &Ui, game: &Listed, from: Option<GamePicture>, chips: R
     let rect = Rect::from_min_size(left_top, Vec2::splat(CHIP));
     let id = ui.make_persistent_id(("ui-settings banner credit", game.id.as_str()));
     let response = ui.interact(rect, id, Sense::focusable_noninteractive());
-    let name = format!("{CREDIT} of {}", game.name);
+    let name = t!("picture.credit_name", game = &game.name);
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, &name));
     let by_keyboard = response.has_focus() && focus::is_visible(ui.ctx());
     let is_lit = by_keyboard || response.hovered();
@@ -132,7 +132,7 @@ pub(crate) fn credit(ui: &Ui, game: &Listed, from: Option<GamePicture>, chips: R
 /// were not taken.
 pub(crate) fn take_picked(page: &mut SettingsPage, ctx: &Context) {
     for failure in page.art.take_failures(ctx) {
-        page.activity.push(Level::Error, format!("Game picture: {failure}"));
+        page.activity.push(Level::Error, failure);
     }
     let Some((game, picking)) = &page.view.picture.picking else {
         return;
@@ -140,9 +140,7 @@ pub(crate) fn take_picked(page: &mut SettingsPage, ctx: &Context) {
     let answer = match picking.try_recv() {
         Ok(answer) => answer,
         Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => {
-            PickedPicture::Failed("the picker stopped without an answer".to_owned())
-        }
+        Err(TryRecvError::Disconnected) => PickedPicture::Failed(t!("picker.stopped").to_owned()),
     };
     let game = game.clone();
     page.view.picture.picking = None;
@@ -150,7 +148,7 @@ pub(crate) fn take_picked(page: &mut SettingsPage, ctx: &Context) {
         PickedPicture::Chosen(file) => page.art.set_own(ctx, &game, file),
         PickedPicture::Cancelled => {}
         PickedPicture::Failed(why) => {
-            page.activity.push(Level::Error, format!("The picture picker did not open: {why}."));
+            page.activity.push(Level::Error, kept!("picture.no_picker", why));
         }
     }
 }

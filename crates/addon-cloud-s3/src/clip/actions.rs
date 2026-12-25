@@ -87,6 +87,7 @@ use bsp_cloud::source::{
 use bsp_cloud::target::{Problem, RemoteRef, Target, TargetError};
 use bsp_cloud::transfer::{Transfer, TransferError, release_video};
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::library::{ClipEntry, CopyPatch};
 
@@ -94,14 +95,14 @@ use super::{Site, stream};
 use crate::addon::OnCopy;
 
 /// What a Bring back that moved the clip says (module doc).
-const MOVED_BACK: &str = "The clip is on this PC again and gone from the cloud storage.";
+const MOVED_BACK: Text = text!("clip.moved_back");
 
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
-pub(crate) const STOPPED: &str = "The download was stopped; nothing changed on this PC.";
+pub(crate) const STOPPED: Text = text!("clip.stopped");
 
 /// Why an action that waits for the game ([`OnCopy::waits_for_game`]) is refused while the
 /// recorder reports a game, or has not answered.
-pub(crate) const NOT_IN_GAME: &str = "Not while a game runs: do this once the game has ended.";
+pub(crate) const NOT_IN_GAME: Text = text!("clip.not_in_game");
 
 impl OnCopy {
     /// Whether the action is refused while a game runs or the recorder has not answered (module
@@ -121,9 +122,9 @@ fn upload_entry(
     (uploading, entry): (bool, Option<&ClipEntry>),
 ) -> Option<Action> {
     let (id, label, icon) = if uploading {
-        (STOP_UPLOAD, "Stop upload".to_owned(), "stop")
+        (STOP_UPLOAD, t!("menu.stop").to_owned(), "stop")
     } else {
-        (UPLOAD_NOW, format!("Upload to {}", upload_place(settings, entry?)?), "cloud")
+        (UPLOAD_NOW, t!("menu.upload", place = upload_place(settings, entry?)?), "cloud")
     };
     let icon = Some(bsp_addon::message::action::Icon::App { name: icon.to_owned() });
     Some(Action { id: id.to_owned(), label, icon, disabled: None, does: Does::Runs })
@@ -152,7 +153,7 @@ pub(crate) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer> {
         site.facts.page().flights.iter().map(|flight| flight.clip.clone()).collect();
     let in_game = !site.facts.no_game();
     let found = site.entries(clips.iter().map(String::as_str));
-    let offer = |(clip, entry): (&String, Result<ClipEntry, String>)| {
+    let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
         let upload = upload_entry(&settings, (flights.contains(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
@@ -169,7 +170,7 @@ pub(crate) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer> {
 fn on_copy(settings: &CloudSettings, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = Site::copy_of(settings, entry) else { return Vec::new() };
     let can_delete = may_delete(settings, &copy);
-    let why = |held: bool, sentence: &str| held.then(|| sentence.to_owned());
+    let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
     let entry_of = |(id, does): (&str, OnCopy), label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -178,15 +179,15 @@ fn on_copy(settings: &CloudSettings, in_game: bool, entry: &ClipEntry) -> Vec<Ac
         does: Does::Runs,
     };
     let here = entry.video_path.exists();
-    let unverified = why(!copy.verified, "The copy in the cloud storage is not verified yet.");
+    let unverified = why(!copy.verified, text!("clip.not_verified"));
     let mut actions = vec![if here {
-        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), "Remove from this PC", unverified)
+        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), t!("menu.remove_from_pc"), unverified)
     } else {
         entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete), None)
     }];
-    let no_right = why(!can_delete, "The key of this cloud storage may not delete.");
+    let no_right = why(!can_delete, text!("clip.no_right"));
     let delete = (DELETE_REMOTE, OnCopy::DeleteRemote);
-    actions.push(entry_of(delete, "Delete in the cloud storage", no_right));
+    actions.push(entry_of(delete, t!("menu.delete"), no_right));
     actions
 }
 
@@ -198,8 +199,8 @@ fn may_delete(settings: &CloudSettings, copy: &CloudCopy) -> bool {
 
 /// The words of the Bring back entry (module doc): a move where the copy will go after the
 /// download, which a verified copy and a key that may delete allow.
-const fn back_label(copy: &CloudCopy, can_delete: bool) -> &'static str {
-    if copy.verified && can_delete { "Move back to this PC" } else { "Bring back to this PC" }
+fn back_label(copy: &CloudCopy, can_delete: bool) -> &'static str {
+    if copy.verified && can_delete { t!("menu.move_back") } else { t!("menu.bring_back") }
 }
 
 /// Deletes the objects of `copy` on `line`: sidecar, picture, layout, then the video, so a
@@ -244,34 +245,30 @@ fn bring_back(
     let transfer = Transfer::new(line, &pace, &progress);
     let proven = match transfer.download_told(copy, &entry.video_path, told) {
         Ok(downloaded) => downloaded.proven,
-        Err(TransferError::Stopped) => return Err(STOPPED.to_owned()),
-        Err(error) => return Err(format!("The clip was not brought back: {error}.")),
+        Err(TransferError::Stopped) => return Err(STOPPED.into()),
+        Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
     };
     site.cache(settings).forget(entry.id);
     let changed = Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
     // Marked whether the copy goes or stays: the user wanted this clip here.
     let marked = mark_brought_back(&entry.sidecar_path, entry.id, true);
-    let kept = if !proven {
-        Some("the download could not be checked against it".to_owned())
+    let stays = if !proven {
+        Some(kept!("stays.not_proven"))
     } else if !may_delete(settings, copy) {
-        Some("the key of this cloud storage may not delete".to_owned())
+        Some(kept!("stays.no_right"))
     } else if let Err(error) = marked {
-        Some(format!("the clip could not be marked as brought back ({error})"))
+        Some(kept!("stays.not_marked", error = error.to_string()))
     } else {
         let refused = delete_copy(line, copy).err();
-        refused.map(|error| format!("the cloud storage did not delete it ({error})"))
+        refused.map(|error| kept!("stays.refused", error = error.what))
     };
-    if let Some(why) = kept {
-        let sentence =
-            format!("The clip is on this PC again. Its copy stays in the cloud storage: {why}.");
+    if let Some(why) = stays {
+        let sentence = kept!("clip.back_copy_stays", why);
         return Ok((Outcome::ChangedInPart, Some(sentence), changed));
     }
     let sentence = match forget_copy(site, settings, (entry, copy)) {
-        Ok(_) => MOVED_BACK.to_owned(),
-        Err(error) => format!(
-            "The clip is on this PC again and gone from the cloud storage, but its sidecar \
-             still names the copy: {error}."
-        ),
+        Ok(_) => MOVED_BACK.into(),
+        Err(error) => kept!("clip.moved_back_still_named", error = error.to_string()),
     };
     Ok((Outcome::Changed, Some(sentence), changed))
 }
@@ -284,20 +281,19 @@ fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &d
     crate::upload::work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
     release_video(line, &copy.target, AfterUpload::Remove, entry, why)
-        .map_err(|kept| format!("The video stays on this PC: {kept}."))?;
+        .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
     if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
         tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
     }
-    let sentence = "The video left this PC; the clip plays from the cloud storage.";
     let changed = Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
-    Ok((Outcome::Changed, Some(sentence.to_owned()), changed))
+    Ok((Outcome::Changed, Some(kept!("clip.video_left")), changed))
 }
 
 /// What a job answers: what it did, the sentence for the toast (none where it had nothing to
 /// do; module doc, A selection) and the `ClipChanged` for the app when the clip changed; or why
 /// not, in the user's words.
-pub(crate) type Ran = Result<(Outcome, Option<String>, Option<FromAddon>), String>;
+pub(crate) type Ran = Result<(Outcome, Option<Kept>, Option<FromAddon>), Kept>;
 
 /// Whether the video of `clip` is on this PC, as far as the control thread's last library read
 /// and a look at the file tell without a scan: a Bring back of it has nothing to do (module
@@ -314,7 +310,7 @@ fn fetch(
     (settings, entry, copy): (&CloudSettings, &ClipEntry, &CloudCopy),
     line: Arc<dyn Target>,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
-) -> Result<(), String> {
+) -> Result<(), Kept> {
     let streamed = StreamedClip {
         clip: entry.id,
         copy,
@@ -323,21 +319,21 @@ fn fetch(
     };
     let env = stream::env(site, StreamSetup::default());
     let (source, handle) = RemoteSource::open(line, site.cache(settings), &streamed, env)
-        .map_err(|error| format!("The clip could not be fetched: {error}."))?;
+        .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;
     let fetched = fetch_whole((&source, &handle), copy, &entry.video_path, stop, told);
     handle.close();
     fetched.map_err(|error| match error {
-        FetchError::Stopped => STOPPED.to_owned(),
+        FetchError::Stopped => STOPPED.into(),
         // The stream's sentence is whole as it is.
         FetchError::Read(sentence) => sentence,
-        error => format!("The clip was not fetched: {error}."),
+        error => kept!("clip.not_fetched", error = error.words()),
     })
 }
 
 /// Whether the bucket the uploads go to now holds its copy of `entry` (module doc, Check the copy).
 fn check_copy(site: &Site, settings: &CloudSettings, entry: &ClipEntry) -> Ran {
     let target = settings.targets.first();
-    let target = target.ok_or_else(|| "No cloud storage is set up.".to_owned())?;
+    let target = target.ok_or_else(|| kept!("clip.no_storage"))?;
     let Some(copy) = CloudCopy::on(&entry.sidecar, &target.id) else {
         return Ok((Outcome::NotThere, None, None));
     };
@@ -354,7 +350,7 @@ pub(crate) fn run(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     if on_copy.waits_for_game() && !site.facts.no_game() {
-        return Err(NOT_IN_GAME.to_owned());
+        return Err(NOT_IN_GAME.into());
     }
     let settings = site.settings();
     let entry = site.entry(clip)?;
@@ -365,8 +361,7 @@ pub(crate) fn run(
     if on_copy == OnCopy::Check {
         return check_copy(site, &settings, &entry);
     }
-    let copy = Site::copy_of(&settings, &entry)
-        .ok_or_else(|| "This clip has no copy in the cloud storage of the settings.".to_owned())?;
+    let copy = Site::copy_of(&settings, &entry).ok_or_else(|| kept!("clip.no_copy"))?;
     let line = site.target(&settings, &copy.target)?;
     let changed = || Some(FromAddon::ClipChanged { clip: entry.id.to_string() });
     match on_copy {
@@ -376,7 +371,7 @@ pub(crate) fn run(
             bring_back(site, (&settings, &entry, &copy), line.as_ref(), (stop, told))
         }
         OnCopy::Fetch => {
-            let here = "The clip's video is on this PC.".to_owned();
+            let here = kept!("clip.is_here");
             if entry.video_path.exists() {
                 return Ok((Outcome::Nothing, Some(here), None));
             }
@@ -388,19 +383,13 @@ pub(crate) fn run(
         OnCopy::Check => check_copy(site, &settings, &entry),
         OnCopy::DeleteRemote => {
             if !may_delete(&settings, &copy) {
-                return Err(
-                    "The key of this cloud storage may not delete. Nothing was deleted.".to_owned()
-                );
+                return Err(kept!("clip.nothing_deleted"));
             }
             delete_copy(line.as_ref(), &copy)
-                .map_err(|error| format!("The cloud storage did not do it: {error}."))?;
-            let message = forget_copy(site, &settings, (&entry, &copy)).map_err(|error| {
-                format!(
-                    "The clip was deleted in the cloud storage, but its sidecar still names \
-                     the copy: {error}."
-                )
-            })?;
-            let sentence = "The clip was deleted in the cloud storage.".to_owned();
+                .map_err(|error| kept!("clip.not_deleted", error = error.what))?;
+            let message = forget_copy(site, &settings, (&entry, &copy))
+                .map_err(|error| kept!("clip.deleted_still_named", error = error.to_string()))?;
+            let sentence = kept!("clip.deleted");
             Ok((Outcome::Changed, Some(sentence), message))
         }
     }
@@ -623,7 +612,7 @@ mod tests {
         assert_eq!(away.state(), (false, 1, 3, false));
         let (ran, heard) = away.bring_back();
         let changed = Some(FromAddon::ClipChanged { clip });
-        assert_eq!(ran, Ok((Outcome::Changed, Some(MOVED_BACK.to_owned()), changed)));
+        assert_eq!(ran, Ok((Outcome::Changed, Some(MOVED_BACK.into()), changed)));
         assert_eq!((heard.first(), heard.last()), (Some(&(0, 5)), Some(&(5, 5))), "{heard:?}");
         assert_eq!(std::fs::read(&away.entry.video_path).unwrap(), b"video");
         assert_eq!(away.state(), (true, 0, 0, true), "here, no copy named, none there, marked");
@@ -638,7 +627,9 @@ mod tests {
         let away = Away::new("check", true);
         let clip = away.entry.id.to_string();
         let ask = |bucket: &FakeTarget| {
-            check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy)).map(|ran| ran.0)
+            check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy))
+                .map(|ran| ran.0)
+                .map_err(|why| why.source())
         };
         let stands = || {
             let read = std::fs::read(&away.entry.sidecar_path).unwrap();
@@ -653,7 +644,7 @@ mod tests {
         away.site.facts.set_no_game(true);
         let stop = StopSignal::new();
         let run = || run(&away.site, OnCopy::Check, &clip, (&stop, &|_, _| {})).map(|ran| ran.0);
-        assert!(run().expect_err("the test's store holds no keys").contains("keys"));
+        assert!(run().expect_err("the test's store holds no keys").source().contains("keys"));
         let mut settings = away.site.settings();
         let held = settings.targets.clone();
         settings.targets[0].id = TargetId::new("another").unwrap();
@@ -675,7 +666,7 @@ mod tests {
         let away = Away::new("back-failed", true);
         away.bucket.put_object(OBJECT, b"other");
         let (ran, _) = away.bring_back();
-        let failed = ran.expect_err("the object is not the copy's");
+        let failed = ran.expect_err("the object is not the copy's").source();
         assert!(failed.starts_with("The clip was not brought back"), "{failed}");
         assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 3, false), 0));
 
@@ -684,7 +675,7 @@ mod tests {
         stop.stop();
         let of = (&away.site.settings(), &away.entry, &away.copy);
         let ran = bring_back(&away.site, of, &away.bucket, (&stop, &|_, _| {}));
-        assert_eq!(ran, Err(STOPPED.to_owned()));
+        assert_eq!(ran, Err(STOPPED.into()));
         assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 3, false), 0));
     }
 
@@ -696,7 +687,7 @@ mod tests {
     fn a_copy_that_cannot_be_deleted_stays_with_its_entry_and_the_toast_says_why() {
         let stays = |ran: Ran, why: &str| {
             let (outcome, sentence, changed) = ran.expect("the video came back");
-            let sentence = sentence.expect("a sentence says what stayed");
+            let sentence = sentence.expect("a sentence says what stayed").source();
             let said = "The clip is on this PC again. Its copy stays in the cloud storage: ";
             assert!(sentence.starts_with(said) && sentence.contains(why), "{sentence}");
             assert_eq!((outcome, changed.is_some()), (Outcome::ChangedInPart, true), "a warning");

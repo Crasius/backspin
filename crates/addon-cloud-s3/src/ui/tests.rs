@@ -8,6 +8,7 @@ use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{
     AfterUpload, CloudTarget, LineMeasurement, S3Provider, S3Target, TargetCheck, TargetKind,
 };
+use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
@@ -15,6 +16,7 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
@@ -197,7 +199,7 @@ fn the_test_says_the_keys_rights_and_runs_again_on_ask() {
     harness.run();
     harness.get_by_label_contains("Testing the connection");
     shot(&mut harness, "testing");
-    harness.state_mut().1.test = Some(Test::Failed("The bucket refused the keys.".to_owned()));
+    harness.state_mut().1.test = Some(Test::Failed("The bucket refused the keys.".into()));
     harness.run();
     harness.get_by_label_contains("The test failed: The bucket refused the keys.");
     shot(&mut harness, "test-failed");
@@ -350,4 +352,27 @@ fn the_page_fills_the_window_and_shows_the_endpoint_hint_whole() {
             shot(&mut harness, &format!("width-{window}-{name}"));
         }
     }
+}
+
+/// The German words are longer and still fit wherever the English ones do (the line speed's hint is
+/// cut in both beside its field at 1280).
+#[test]
+fn the_page_holds_its_german_words() {
+    let mut removes = set_up();
+    removes.cloud.targets[0].after_upload = AfterUpload::Remove;
+    removes.test = Some(Test::Passed { can_delete: false });
+    let states = [("off", Model::default()), ("set up", set_up()), ("removes", removes)];
+    let found_in = |language| {
+        set_language(language);
+        let audited = states.iter().flat_map(|(name, model)| {
+            let mut page = harness(model.clone());
+            page.run();
+            audit(&mut page, name, &WINDOWS)
+        });
+        audited.collect::<Vec<_>>()
+    };
+    let [english, german] = &LANGUAGES;
+    let translated = found_in(german);
+    let source = found_in(english);
+    assert!(translated.len() <= source.len(), "{}", translated.join("\n"));
 }

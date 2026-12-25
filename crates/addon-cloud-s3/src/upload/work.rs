@@ -63,6 +63,7 @@ use bsp_cloud::transfer::{
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_decode::stills::{RgbaImage, StillError};
+use bsp_i18n::{Kept, kept};
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
@@ -154,9 +155,9 @@ pub(crate) struct Stored {
 pub(crate) enum Failure {
     Stopped,
     /// The target refuses the keys or is not where the settings say.
-    Refused(String),
+    Refused(Kept),
     Skipped {
-        reason: String,
+        reason: Kept,
         retry_in: TimeSpan,
     },
 }
@@ -204,7 +205,7 @@ fn upload(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
     {
-        return Err(file_failure("The upload's journal folder could not be made", &error));
+        return Err(file_failure(kept!("work.no_journal", error = error.to_string())));
     }
     keep_picture(&*bench.clock, entry, "the upload");
     let picture = picture::picture_path(&entry.video_path);
@@ -222,7 +223,7 @@ fn upload(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
     let recorded = record(entry, copy, &bench.config.name)
-        .map_err(|error| file_failure("The copy could not be written into the sidecar", &error))?;
+        .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
@@ -322,9 +323,9 @@ fn failure_of(error: &TransferError) -> Failure {
         _ => None,
     };
     if class == Some(ErrorClass::Refused) {
-        return Failure::Refused(error.to_string());
+        return Failure::Refused(error.words());
     }
-    Failure::Skipped { reason: sentence(&error.to_string()), retry_in: skip_for(error) }
+    Failure::Skipped { reason: error.words().sentence(), retry_in: skip_for(error) }
 }
 
 /// How long a clip that failed with `error` is left alone.
@@ -341,21 +342,8 @@ fn skip_for(error: &TransferError) -> TimeSpan {
     }
 }
 
-fn file_failure(what: &str, error: &io::Error) -> Failure {
-    Failure::Skipped { reason: format!("{what}: {error}."), retry_in: FILE_SKIP }
-}
-
-/// `text` as a sentence for the status: a capital first, a full stop last.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-    let mut sentence: String = first.to_uppercase().chain(chars).collect();
-    if !sentence.ends_with(['.', '!', '?']) {
-        sentence.push('.');
-    }
-    sentence
+const fn file_failure(reason: Kept) -> Failure {
+    Failure::Skipped { reason, retry_in: FILE_SKIP }
 }
 
 #[cfg(test)]
@@ -378,12 +366,12 @@ mod tests {
         for refused in [Problem::KeysRefused, Problem::NoBucket, Problem::BadSetup] {
             assert_eq!(
                 failure_of(&target(refused)),
-                Failure::Refused("the bucket said no".to_owned()),
+                Failure::Refused("the bucket said no".into()),
                 "{refused:?}"
             );
         }
         let skipped = |error: &TransferError| match failure_of(error) {
-            Failure::Skipped { reason, retry_in } => (reason, retry_in),
+            Failure::Skipped { reason, retry_in } => (reason.said(), retry_in),
             other => panic!("{other:?}"),
         };
         assert_eq!(
@@ -395,7 +383,7 @@ mod tests {
         assert_eq!(skipped(&TransferError::WrongCopy(Mismatch::Size)).1, CLIP_SKIP);
         assert_eq!(skipped(&TransferError::FileChanged).1, SETTLE, "as long as the plan waits");
         let locked = TransferError::File {
-            what: "open the file",
+            what: "open the file".into(),
             source: io::Error::from(io::ErrorKind::PermissionDenied),
         };
         assert_eq!(skipped(&locked).1, FILE_SKIP);
@@ -453,10 +441,5 @@ mod tests {
         keep_picture_with(&clock, &stale, "the upload", still);
         assert_eq!(made.get(), 1, "a stale one is");
         assert!(picture::read_stored(&stale.video_path, Stamp::of(&stale)).is_some());
-    }
-
-    #[test]
-    fn a_reason_that_ends_with_a_full_stop_gets_no_second_one() {
-        assert_eq!(sentence("Done."), "Done.");
     }
 }

@@ -74,6 +74,8 @@
 //! only (rule `desktop`, Network); this crate opens no socket and resolves no name itself.
 //! While a game runs it connects only to serve a stream the app opened.
 
+bsp_i18n::catalog!("en", "de");
+
 mod addon;
 mod clip;
 mod front;

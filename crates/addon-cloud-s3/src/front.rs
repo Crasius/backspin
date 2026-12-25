@@ -44,6 +44,7 @@ use bsp_addon_kit::view::OpenView;
 use bsp_cloud::KeyStore;
 use bsp_cloud::source::StreamSetup;
 use bsp_cloud::wait::{StopSignal, Timing};
+use bsp_i18n::t;
 use bsp_ipc::{AddonPipe, ClientId, FromClient, PipeSender};
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
@@ -163,6 +164,11 @@ impl Front {
         }
     }
 
+    /// Has every open view drawn again (`bsp_addon_kit::language`).
+    pub(crate) fn draw_again(&self) {
+        lock(&self.open).views.values().for_each(OpenView::draw_again);
+    }
+
     /// What the pipe hands over from `client`: a message, or that it left.
     pub(crate) fn hear(self: &Arc<Self>, client: ClientId, heard: FromClient<ToAddon>) {
         match heard {
@@ -185,6 +191,7 @@ impl Front {
 
     /// One message of `client` (module doc).
     fn on(self: &Arc<Self>, client: ClientId, command: ToAddon) {
+        bsp_addon_kit::language::heard(&command);
         match command {
             ToAddon::OpenStream { stream, clip, near } => {
                 self.open_stream(client, (stream, near), clip);
@@ -233,9 +240,9 @@ impl Front {
             let setup = if near { StreamSetup::near() } else { StreamSetup::default() };
             // Weak: the stream it is kept in is held by the front.
             let teller = Arc::downgrade(&front);
-            let lost: stream::Lost = Arc::new(move |sentence| {
-                tracing::info!("Stream {number} ended: {sentence}");
-                let state = StreamState::Lost { sentence: sentence.to_owned() };
+            let lost: stream::Lost = Arc::new(move |why| {
+                tracing::info!("Stream {number} ended: {}", why.source());
+                let state = StreamState::Lost { sentence: why.get().to_owned() };
                 if let Some(front) = teller.upgrade() {
                     front.send(client, &FromAddon::StreamState { stream: number, state });
                 }
@@ -248,8 +255,9 @@ impl Front {
                     lock(&front.open).streams.insert((client, number), opened);
                     front.send(client, &FromAddon::Opened { stream: number, tracks });
                 }
-                Err((sentence, retry)) => {
-                    tracing::info!("Clip {clip} did not open: {sentence}");
+                Err((why, retry)) => {
+                    tracing::info!("Clip {clip} did not open: {}", why.source());
+                    let sentence = why.said();
                     let failed = FromAddon::StreamFailed { stream: number, sentence, retry };
                     front.send(client, &failed);
                 }
@@ -259,7 +267,7 @@ impl Front {
 
     fn open_view(&self, client: ClientId, open: u32, view: &str, section: &str) {
         if view != SETTINGS_VIEW {
-            let sentence = format!("The S3 add-on has no view {view:?}.");
+            let sentence = t!("view.unknown", view = format!("{view:?}"));
             return self.send(client, &FromAddon::ViewFailed { open, sentence });
         }
         let draw = ui::page(self.facts(), self.post.clone());
@@ -269,7 +277,7 @@ impl Front {
                 self.send(client, &FromAddon::ViewOpened { open });
             }
             Err(error) => {
-                let sentence = format!("The settings page did not open: {error}.");
+                let sentence = t!("view.not_opened", error = error.to_string());
                 self.send(client, &FromAddon::ViewFailed { open, sentence });
             }
         }
@@ -333,9 +341,10 @@ impl Front {
                 {
                     tracing::warn!("The apps were not told of the change: {error}");
                 }
+                let sentence = sentence.map(|sentence| sentence.said());
                 FromAddon::Done { job: number, outcome, sentence, copies: None }
             }
-            Err(sentence) => FromAddon::Failed { job: number, sentence },
+            Err(why) => FromAddon::Failed { job: number, sentence: why.said() },
         };
         self.end(job, &answer);
     }
@@ -358,7 +367,7 @@ impl Front {
             return;
         };
         drop(open);
-        let sentence = actions::STOPPED.to_owned();
+        let sentence = actions::STOPPED.get().to_owned();
         self.end(&waiting, &FromAddon::Failed { job, sentence });
     }
 

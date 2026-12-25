@@ -17,6 +17,7 @@
 //!   start and its end hour and a remove button.
 
 use bsp_cloud::settings::{CloudSettings, MAX_TIME_WINDOWS, NetworkLimits, TimeWindow, Weekdays};
+use bsp_i18n::t;
 use bsp_model::units::Bitrate;
 use egui::Ui;
 use ui_theme::theme::{icons, tokens};
@@ -37,9 +38,9 @@ const LIMIT_START: Bitrate = Bitrate::from_mbps(50);
 /// The day sets a window offers.
 fn day_sets() -> [(Weekdays, &'static str); 3] {
     [
-        (Weekdays::ALL, "Every day"),
-        (Weekdays::WORKDAYS, "Weekdays"),
-        (Weekdays::of(&[5, 6]), "Weekends"),
+        (Weekdays::ALL, t!("hours.every_day")),
+        (Weekdays::WORKDAYS, t!("hours.weekdays")),
+        (Weekdays::of(&[5, 6]), t!("hours.weekends")),
     ]
 }
 
@@ -47,14 +48,17 @@ fn day_sets() -> [(Weekdays, &'static str); 3] {
 pub(super) fn show(ui: &mut Ui, speed: &mut Row, model: &Model, asks: &mut Vec<Ask>) {
     let mut cloud = model.cloud.clone();
     let mut changed = false;
-    group_title(ui, "Network");
+    group_title(ui, t!("network.title"));
     card(ui, None, |ui, rows| {
         let net = &mut cloud.network;
         changed |= speed_limit(ui, rows, net);
         let hint = words::line(net.line.is_some());
-        rows.setting(ui, ("Your upload speed", Some(&hint)), |ui| {
-            let spec =
-                Rate { name: "Line speed", range: NetworkLimits::LINE, signs: ("Lower", "Higher") };
+        rows.setting(ui, (t!("network.speed"), Some(&hint)), |ui| {
+            let spec = Rate {
+                name: t!("network.line"),
+                range: NetworkLimits::LINE,
+                signs: (t!("network.lower"), t!("network.higher")),
+            };
             let mut line = net.capacity();
             if number::rate(ui, &mut line, &spec) {
                 net.line = Some(line);
@@ -63,15 +67,15 @@ pub(super) fn show(ui: &mut Ui, speed: &mut Row, model: &Model, asks: &mut Vec<A
             }
         });
         speed.show(ui, rows, model, asks);
-        rows.setting(ui, ("Upload on metered connections", None), |ui| {
-            changed |= switch(ui, &mut net.metered, "Upload on metered connections").changed();
+        rows.setting(ui, (t!("network.metered"), None), |ui| {
+            changed |= switch(ui, &mut net.metered, t!("network.metered")).changed();
         });
     });
     if model.paused {
-        message(ui, "Uploads are paused; switch them on under Status.", Tone::Neutral, None);
+        message(ui, t!("network.paused"), Tone::Neutral, None);
     }
     ui.add_space(GROUP_GAP);
-    group_title(ui, "Upload hours");
+    group_title(ui, t!("hours.title"));
     card(ui, None, |ui, rows| changed |= hours(ui, rows, &mut cloud.network));
     if changed {
         asks.push(Ask::Rules(Box::new(CloudSettings::normalized(cloud))));
@@ -82,19 +86,19 @@ pub(super) fn show(ui: &mut Ui, speed: &mut Row, model: &Model, asks: &mut Vec<A
 fn speed_limit(ui: &mut Ui, rows: &mut Rows, net: &mut NetworkLimits) -> bool {
     let mut changed = false;
     let mut limited = net.rate_limit.is_some();
-    rows.setting(ui, ("Limit upload speed", None), |ui| {
-        if switch(ui, &mut limited, "Limit upload speed").changed() {
+    rows.setting(ui, (t!("network.limit"), None), |ui| {
+        if switch(ui, &mut limited, t!("network.limit")).changed() {
             net.rate_limit = limited.then_some(LIMIT_START);
             net.by_hand.rate_limit = true;
             changed = true;
         }
     });
     if let Some(mut rate) = net.rate_limit {
-        rows.setting(ui, ("Upload at most", None), |ui| {
+        rows.setting(ui, (t!("network.at_most"), None), |ui| {
             let spec = Rate {
-                name: "Upload speed limit",
+                name: t!("network.limit_name"),
                 range: NetworkLimits::RATE_LIMIT,
-                signs: ("Slower", "Faster"),
+                signs: (t!("network.slower"), t!("network.faster")),
             };
             if number::rate(ui, &mut rate, &spec) {
                 net.rate_limit = Some(rate);
@@ -111,8 +115,8 @@ fn hours(ui: &mut Ui, rows: &mut Rows, net: &mut NetworkLimits) -> bool {
     let mut changed = false;
     let mut remove = None;
     if net.hours.is_empty() {
-        rows.setting(ui, ("Upload at any time", Some(words::HOURS)), |ui| {
-            if Button::secondary("Set hours").show(ui).clicked() {
+        rows.setting(ui, (t!("hours.any"), Some(t!("hours.any_note"))), |ui| {
+            if Button::secondary(t!("hours.set")).show(ui).clicked() {
                 net.hours.push(TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 7 * 60 });
                 changed = true;
             }
@@ -120,14 +124,15 @@ fn hours(ui: &mut Ui, rows: &mut Rows, net: &mut NetworkLimits) -> bool {
         return changed;
     }
     for (index, window) in net.hours.iter_mut().enumerate() {
-        let name = format!("Upload hours {}", index + 1);
-        let label = if index == 0 { "Upload between" } else { "" };
+        let name = t!("hours.name", number = index + 1);
+        let label = if index == 0 { t!("hours.between") } else { "" };
         rows.setting(ui, (label, None), |ui| {
-            if Button::icon_small(icons::X, "Remove these hours").show(ui).clicked() {
+            if Button::icon_small(icons::X, t!("hours.remove")).show(ui).clicked() {
                 remove = Some(index);
             }
-            changed |= hour(ui, &mut window.end, ("Earlier end", "Later end"));
-            changed |= hour(ui, &mut window.start, ("Earlier start", "Later start"));
+            changed |= hour(ui, &mut window.end, (t!("hours.earlier_end"), t!("hours.later_end")));
+            changed |=
+                hour(ui, &mut window.start, (t!("hours.earlier_start"), t!("hours.later_start")));
             let sets = day_sets();
             let mut at = sets.iter().position(|(days, _)| *days == window.days).unwrap_or(0);
             let labels = sets.map(|(_, label)| label);
@@ -145,7 +150,7 @@ fn hours(ui: &mut Ui, rows: &mut Rows, net: &mut NetworkLimits) -> bool {
     }
     if net.hours.len() < MAX_TIME_WINDOWS {
         rows.setting(ui, ("", None), |ui| {
-            if Button::subtle("Add hours").with_icon(icons::PLUS).show(ui).clicked() {
+            if Button::subtle(t!("hours.add")).with_icon(icons::PLUS).show(ui).clicked() {
                 net.hours.push(TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 7 * 60 });
                 changed = true;
             }

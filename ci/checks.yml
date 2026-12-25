@@ -74,15 +74,11 @@ lint:
   stage: check
   extends: .rust
   rules:
-    - !reference [.checks-not-on-main-push]
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: !reference [.image-inputs]
-      variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
-    - when: on_success
+    - !reference [.check-rules, rules]
+    # repo-lint also reads Rust files and module budgets outside the workspace folders.
+    - changes: ["**/*.rs", "**/.module-budget"]
   script:
     - cargo fmt --all --check
-    - sh .agents/hooks/repo-check.sh
     - sh ci/repo-lint-base.sh
     - cargo test --locked -p repo-lint
 
@@ -135,3 +131,5 @@ secret-scan:
       variables: {GIT_DEPTH: "0"}
   script:
     - sh ci/secret-scan.sh
+    # These checks need only git and the shell tools here. A docs-only request skips the Rust image.
+    - sh .agents/hooks/repo-check.sh

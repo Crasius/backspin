@@ -57,12 +57,12 @@ dist/windows-x64/
 
 The merge request pipeline checks every change before it reaches `main`; the local check is `scripts/rust-check.sh`. The jobs are in `ci/checks.yml`:
 
-- `lint`: the format, `sh .agents/hooks/repo-check.sh` with repo-lint, and repo-lint's own tests.
+- `lint`: formatting, repo-lint and its own tests.
 - `notices`: `sh scripts/notices.sh --check` (Third-party notices), when one of its inputs changed.
 - `clippy-tests`, `clippy`, `doc` (`ci/rust-check.sh`): the two clippy passes and the doc build against the Windows target, for the whole workspace. `--all-targets` type-checks every test; the plain pass lints the shipped variant (rule `rust`, Check).
-- `secret-scan` (Secret scan).
+- `secret-scan` runs the secret scan and `sh .agents/hooks/repo-check.sh` for repository hygiene.
 
-A change without a file that a cargo pass reads runs only `lint` and `secret-scan`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
+A documentation-only merge request outside the Rust inputs runs just `secret-scan` in the check stage. Rust files and module budgets outside the workspace also trigger `lint`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
 
 ### Tests
 

@@ -80,7 +80,9 @@ impl Target {
                 }
                 (codec, Recode { codec, rate, lines, fps }.plan(&facts), None)
             }
-            Video::AsSource => (clip.spec.config.codec(), as_source(sound, &facts), None),
+            Video::AsSource | Video::Keep => {
+                (clip.spec.config.codec(), as_source(sound, &facts), None)
+            }
             Video::Preset { codec, limit, picture, frame_rate } => {
                 let (mixed, sound_bitrate) = match sound {
                     Sound::Copy { .. } => (PresetSound::Separate, Bitrate::default()),

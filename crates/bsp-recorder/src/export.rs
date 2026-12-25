@@ -107,6 +107,7 @@ fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
             Video::Preset { codec, limit, picture, frame_rate }
         }
         VideoAsk::Recode { codec, rate, lines, fps } => Video::Recode { codec, rate, lines, fps },
+        VideoAsk::Keep => Video::Keep,
     };
     let sound = match sound {
         SoundAsk::Copy { keep } => Sound::Copy { keep },

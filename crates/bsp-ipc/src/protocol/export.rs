@@ -1,8 +1,9 @@
 //! The messages between the app and an export worker: the recorder's binary
 //! started with [`EXPORT_ARG`] and a job file, one process per export. It makes "Save with
 //! overlay" (a library clip as its source, the overlay burnt in), every export preset (a
-//! re-encoded copy for sharing) and a re-encode in place (a smaller video for the same
-//! library clip, which the app puts in the clip's place).
+//! re-encoded copy for sharing), a re-encode in place (a smaller video for the same
+//! library clip, which the app puts in the clip's place) and a copy with the clip's own picture
+//! and its tracks mixed into one (an add-on's file for a link).
 //!
 //! This is not the recorder's pipe. The worker is a process of its own, so a fault in an export
 //! never ends the replay buffer, and it talks over its standard streams:
@@ -84,6 +85,9 @@ pub enum VideoAsk {
         #[serde(default)]
         fps: Option<u32>,
     },
+    /// The clip's picture as bytes, whatever its codec: only the sound becomes another one.
+    /// No overlay is burnt in, and the graphics card is not asked.
+    Keep,
 }
 
 /// The sound an export makes.
@@ -207,7 +211,8 @@ pub enum ExportNotice {
         elapsed: TimeSpan,
         /// The new file's size.
         bytes: ByteSize,
-        /// The encode passes it took: 1, or more for a size that the first did not fit.
+        /// The encode passes it took: 1, more for a size that the first did not fit, 0 for a
+        /// kept picture.
         passes: u8,
     },
     Failed {

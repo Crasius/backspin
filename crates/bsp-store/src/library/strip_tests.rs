@@ -41,7 +41,7 @@ fn a_kept_strip_is_read_back_as_its_cells_and_only_for_its_own_video() {
 }
 
 #[test]
-fn a_strip_over_the_budget_is_kept_at_half_the_size_or_not_at_all() {
+fn a_strip_over_the_budget_is_kept_at_half_the_size() {
     let scratch = Scratch::new("kept-strip-budget");
     let clip = ClipId::from_u128(9);
     // 16 cells of 384 by 216 of noise: far over the budget as they are.
@@ -52,12 +52,8 @@ fn a_strip_over_the_budget_is_kept_at_half_the_size_or_not_at_all() {
     let half = strip.halved().expect("halves");
     assert_eq!((half.cell_width, half.height, half.cells), (192, 108, 16));
     assert_eq!(half.pixels.len(), 192 * 108 * 16 * 4);
-    match write(scratch.path(), clip, 5, &strip) {
-        Ok(written) => {
-            assert!(written <= KEPT_BUDGET);
-            let back = read(scratch.path(), clip, 5, 16).expect("reads");
-            assert_eq!((back.cell_width, back.height), (192, 108));
-        }
-        Err(_) => assert!(read(scratch.path(), clip, 5, 16).is_none(), "nothing is left"),
-    }
+    let written = write(scratch.path(), clip, 5, &strip).expect("the half fits");
+    assert!(written <= KEPT_BUDGET);
+    let back = read(scratch.path(), clip, 5, 16).expect("reads");
+    assert_eq!((back.cell_width, back.height), (192, 108));
 }

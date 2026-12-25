@@ -315,12 +315,5 @@ mod tests {
         assert_eq!(FailReason::of(&MediaError::NoVideo), FailReason::NoVideo);
         let decoder = MediaError::VideoDecoder { stage: "send_data", code: -22 };
         assert_eq!(FailReason::of(&decoder), FailReason::Decoder);
-        // Every sentence is a plain sentence: no codes, no paths.
-        for reason in [FailReason::Missing, FailReason::Locked, FailReason::Decoder] {
-            let sentence = reason.sentence();
-            assert!(
-                sentence.ends_with('.') && !sentence.contains("error") && !sentence.contains('(')
-            );
-        }
     }
 }

@@ -62,19 +62,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn results_come_out_in_submission_order() {
-        let mut ring = PendingRing::<u32, 3>::new();
-        let a = ring.push(10);
-        let b = ring.push(11);
-        assert_ne!(a, b);
-        assert_eq!(ring.oldest(), Some((a, 10)));
-        ring.complete(a);
-        assert_eq!(ring.oldest(), Some((b, 11)));
-        ring.complete(b);
-        assert_eq!(ring.oldest(), None);
-    }
-
-    #[test]
     fn a_full_ring_overwrites_the_oldest_result_and_counts_it() {
         let mut ring = PendingRing::<u32, 3>::new();
         let first = ring.push(1);

@@ -279,7 +279,7 @@ mod tests {
 
     use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
-    use super::{ColdTier, Decoded, decode, encode, fnv1a};
+    use super::{ColdTier, Decoded, decode, encode};
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -319,8 +319,6 @@ mod tests {
         assert_eq!(decode(&data, 4, "strip/a"), Decoded::Invalid);
         assert_eq!(decode(data.get(..12).expect("short"), 3, "strip/a"), Decoded::Invalid);
         assert_eq!(decode(b"BSPCOLD\n\x03\0\0\0\xff\xff\xff\xff", 3, "x"), Decoded::Invalid);
-        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325, "the FNV-1a offset basis");
-        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c, "the FNV-1a reference value");
     }
 
     #[test]

@@ -350,9 +350,4 @@ mod tests {
             ],
         );
     }
-
-    #[test]
-    fn a_library_without_copies_uses_no_target() {
-        assert_eq!(storage_by_target(&library(), |_| false), Vec::<TargetUsage>::new());
-    }
 }

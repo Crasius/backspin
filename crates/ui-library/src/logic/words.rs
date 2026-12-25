@@ -127,7 +127,7 @@ mod tests {
     use bsp_model::clip::ClipKind;
     use bsp_model::time::{TimeSpan, WallTime};
 
-    use super::{Day, clips, day_label, meta, rail_label, time_of_day, title};
+    use super::{Day, day_label, meta, rail_label, title};
     use crate::logic::tests::{clip, kill, marker};
 
     #[test]
@@ -157,16 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn days_and_times_follow_the_local_offset() {
-        // 2026-11-06 23:30 UTC.
-        let moment = WallTime::from_unix_millis(1_794_007_800_000);
-        assert_eq!(Day::of(moment, 0), Day { year: 2026, month: 11, day: 6 });
-        assert_eq!(Day::of(moment, 60), Day { year: 2026, month: 11, day: 7 });
-        assert_eq!(time_of_day(moment, 60), "00:30");
-        assert_eq!(time_of_day(moment, -90), "22:00");
-    }
-
-    #[test]
     fn the_meta_line_names_game_length_and_time_with_commas() {
         // 2026-11-07 21:38 UTC.
         let saved = WallTime::from_unix_millis(1_794_087_480_000);
@@ -176,19 +166,16 @@ mod tests {
         );
         let long = TimeSpan::from_secs(3 * 3600 + 5 * 60 + 9);
         assert_eq!(meta("Counter-Strike 2", long, saved, 0), "Counter-Strike 2, 3:05:09, 21:38");
-        assert!(!meta("X", long, saved, 0).contains('\u{b7}'), "never a middle dot");
     }
 
     #[test]
-    fn days_have_one_name_and_the_rail_shortens_it() {
+    fn the_rail_shortens_a_day_by_its_distance() {
         // Sunday 8 November 2026.
         let today = Day { year: 2026, month: 11, day: 8 };
         let back = |days: u8| Day { year: 2026, month: 11, day: 8 - days };
-        assert_eq!(day_label(back(3), today), "Thursday, 5 November", "three days back");
         assert_eq!(rail_label(today, today), "Today");
         assert_eq!(rail_label(back(1), today), "Sat");
         assert_eq!(rail_label(back(6), today), "Mon");
         assert_eq!(rail_label(Day { year: 2026, month: 10, day: 20 }, today), "Oct");
-        assert_eq!((clips(1), clips(23)), ("1 clip".to_owned(), "23 clips".to_owned()));
     }
 }

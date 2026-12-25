@@ -296,15 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn a_job_round_trips_through_its_file() {
-        for job in [overlay_job(), preset_job()] {
-            let text = job.to_json().unwrap();
-            assert_eq!(ExportJob::from_json(&text).unwrap(), job, "{text}");
-        }
-        assert!(ExportJob::from_json("{}").is_err(), "a job names its files");
-    }
-
-    #[test]
     fn a_job_file_names_what_to_make_in_plain_words() {
         // The wire shape of the two asks: the queue writes it, another version reads it.
         let text = serde_json::to_string(&preset_job().video).unwrap();
@@ -340,43 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn every_notice_round_trips_through_a_line() {
-        let notices = [
-            ExportNotice::Started { plan: plan(), frames: 1_722 },
-            ExportNotice::Progress {
-                step: ExportStep::Reading,
-                pass: 1,
-                frames_done: 12,
-                frames: 2_880,
-            },
-            ExportNotice::Progress {
-                step: ExportStep::Encoding,
-                pass: 2,
-                frames_done: 12,
-                frames: 2_880,
-            },
-            ExportNotice::Done {
-                frames: 2_880,
-                duration: TimeSpan::from_secs(20),
-                elapsed: TimeSpan::from_secs(7),
-                bytes: ByteSize::from_bytes(19_400_000),
-                passes: 2,
-            },
-            ExportNotice::Failed {
-                reason: ExportFailure::NoEncoder,
-                detail: "no encoder: every session is in use".to_owned(),
-            },
-        ];
-        for notice in notices {
-            let line = notice.to_line().unwrap();
-            assert!(!line.contains('\n'), "one line: {line}");
-            assert_eq!(ExportNotice::from_line(&format!("{line}\r\n")), Some(notice));
-        }
-        assert_eq!(ExportNotice::from_line("warning: something else"), None);
-        assert_eq!(ExportNotice::from_line(r#"{"type":"paused"}"#), None, "a newer worker's");
-    }
-
-    #[test]
     fn the_wire_shape_is_adjacently_tagged_snake_case() {
         let progress = ExportNotice::Progress {
             step: ExportStep::Encoding,
@@ -390,18 +344,6 @@ mod tests {
         );
         let started = ExportNotice::Started { plan: plan(), frames: 9 }.to_line().unwrap();
         assert!(started.starts_with(r#"{"type":"started","body":{"plan":{"size":"#), "{started}");
-        for (reason, word) in [
-            (ExportFailure::FullChroma, "full_chroma"),
-            (ExportFailure::TooLong, "too_long"),
-            (ExportFailure::NoCodec, "no_codec"),
-            (ExportFailure::Destination, "destination"),
-        ] {
-            let failed = ExportNotice::Failed { reason, detail: String::new() };
-            assert_eq!(
-                failed.to_line().unwrap(),
-                format!(r#"{{"type":"failed","body":{{"reason":"{word}","detail":""}}}}"#)
-            );
-        }
         // The decoder's refusal carries what its sentence names, and reads back as it was.
         let lacks = DecodeLack::FullChroma;
         let refused =

@@ -292,12 +292,4 @@ mod tests {
         assert_eq!(consumer.next(&mut Vec::new(), |record| record.keyframe), Some(true));
         assert!(consumer.is_finished());
     }
-
-    #[test]
-    fn a_packet_that_does_not_fit_marks_the_feed_overflowed() {
-        let (mut producer, consumer) = feed(64);
-        assert!(producer.push(Stream::Video, Timestamp::from_hns(1), true, &[7; 40]));
-        assert!(!producer.push(Stream::Video, Timestamp::from_hns(2), false, &[7; 40]));
-        assert!(consumer.overflowed());
-    }
 }

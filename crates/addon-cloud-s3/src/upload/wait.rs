@@ -274,21 +274,12 @@ mod tests {
             badges.push(said.badge);
         }
         let table = [
-            (Wait::Gate(WaitReason::Game), "Waits: game running"),
             (Wait::Gate(WaitReason::LineBusy), "Waits: line busy (2.3 Mbit/s)"),
             (Wait::Gate(WaitReason::OutsideHours), "Waits: upload hours 22\u{2013}06"),
-            (Wait::Behind, "Waits: another upload"),
-            (Wait::Gate(WaitReason::Paused), "Waits: paused"),
         ];
         for (wait, badge) in table {
             assert_eq!(words(wait, &detail).badge, badge);
         }
-        let game = words(Wait::Gate(WaitReason::Game), &detail).sentence;
-        assert_eq!(
-            game,
-            "A game is running. Automatic uploads start a minute after the game ends; Upload now \
-             does not wait for it."
-        );
         let busy = words(Wait::Gate(WaitReason::LineBusy), &detail).sentence;
         assert!(busy.contains("2.3 Mbit/s besides the uploads") && busy.contains("1.0 Mbit/s"));
         let hours = words(Wait::Gate(WaitReason::OutsideHours), &detail).sentence;

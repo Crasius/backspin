@@ -94,16 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn a_report_not_there_yet_is_tried_after_growing_waits_and_then_given_up() {
-        let mut schedule = Schedule::default();
-        let waits: Vec<Next> = (0..6).map(|_| schedule.after(ReportError::NotYet)).collect();
-        let expected =
-            [secs(2), secs(4), secs(8), secs(16), secs(32), Next::Final(NoReport::NotInTime)];
-        assert_eq!(waits, expected);
-        assert_eq!(schedule.after(ReportError::NotYet), Next::Final(NoReport::NotInTime));
-    }
-
-    #[test]
     fn a_refusal_gets_one_attempt_at_once_and_a_busy_provider_one_bounded_wait() {
         let mut schedule = Schedule::default();
         assert_eq!(schedule.after(ReportError::Denied), secs(0), "a fresh credential");

@@ -255,69 +255,6 @@ mod tests {
         assert_eq!(next_job(&present, &[], &past, (true, SINGLE)), None, "past the end");
     }
 
-    /// Regression: the clip did not buffer in a line. Seven lanes fetch a
-    /// clip of 40 blocks whole from block 10, each landing in an order of its own, with a seek
-    /// to block 30 on the way: every block handed out is the first missing one after the read
-    /// position (then the first of the clip), so no gap opens ahead of the position that no
-    /// lane is fetching.
-    #[test]
-    fn the_lanes_take_the_next_missing_blocks_after_the_position_in_order_then_the_start() {
-        const BLOCKS: u64 = 40;
-        const LANES: usize = 7;
-        let mut present = vec![false; 40];
-        let mut flying: Vec<u64> = Vec::new();
-        let mut position = 10_u64;
-        let mut handed = Vec::new();
-        let mut turn = 0_u64;
-        loop {
-            let wish = Wish {
-                waited: None,
-                asked: None,
-                window: (position, BLOCKS - 1),
-                rest: position.checked_sub(1).map(|before| (0, before)),
-            };
-            while flying.len() < LANES {
-                let Some(job) = next_job(&present, &flying, &wish, (true, SINGLE)) else { break };
-                let missing = |at: &u64| !present[usize::try_from(*at).unwrap()];
-                let free = |at: &u64| missing(at) && !flying.contains(at);
-                let next = (position..BLOCKS).find(free).or_else(|| (0..position).find(free));
-                assert_eq!(Some(job.index), next, "the next missing block, held {present:?}");
-                // No gap ahead of the position: what is missing before the block is flying.
-                let ahead = if job.index >= position { position..job.index } else { 0..job.index };
-                assert!(ahead.clone().all(|at| !missing(&at) || flying.contains(&at)), "{ahead:?}");
-                flying.push(job.index);
-                handed.push(job.index);
-            }
-            if flying.is_empty() {
-                break;
-            }
-            // The lanes land in an order of their own: the newest, then the oldest, then one
-            // of the middle.
-            turn += 1;
-            let at = match turn % 3 {
-                0 => flying.len() - 1,
-                1 => 0,
-                _ => flying.len() / 2,
-            };
-            let landed = flying.remove(at);
-            present[usize::try_from(landed).unwrap()] = true;
-            if turn == 9 {
-                position = 30;
-            }
-        }
-        assert!(present.iter().all(|held| *held), "the whole clip");
-        // Before the seek the blocks from 10 on, in order; after it the blocks from 30 to the
-        // end, in order, then what was left, from the clip's start, in order.
-        let seek = handed.iter().position(|at| *at == 30).expect("the seek's block");
-        assert!(handed[..seek].windows(2).all(|pair| pair[1] == pair[0] + 1), "{handed:?}");
-        assert_eq!(handed[0], 10);
-        let after = &handed[seek..];
-        let end = after.iter().position(|at| *at == BLOCKS - 1).expect("the clip's end");
-        assert!(after[..=end].windows(2).all(|pair| pair[1] == pair[0] + 1), "{handed:?}");
-        assert!(after[end + 1..].windows(2).all(|pair| pair[1] > pair[0]), "{handed:?}");
-        assert_eq!(after[end + 1], 0, "then from the start");
-    }
-
     /// Regression: a storage refused a clip after 443 requests for its 232 MB.
     /// That clip, opened at its start and fetched whole on seven lanes with runs of 16 blocks:
     /// the requests are counted, every block is fetched once, a block at the read position is

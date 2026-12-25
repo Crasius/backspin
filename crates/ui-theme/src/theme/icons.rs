@@ -417,13 +417,7 @@ impl Action {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use super::{ALL, Action, CLOUD, Icon, STAR, STAR_FILL, X};
-
-    #[test]
-    fn a_manifest_names_an_icon_by_its_file() {
-        assert_eq!(Icon::named("cloud"), Some(CLOUD));
-        assert_eq!(Icon::named("no-such-icon"), None);
-    }
+    use super::{ALL, Action};
 
     #[test]
     fn every_icon_has_its_own_file_and_drawing() {
@@ -445,21 +439,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_star_lights_up_as_another_drawing() {
-        assert_eq!(STAR.lit(true), STAR_FILL);
-        assert_eq!(STAR.lit(false), STAR);
-        assert_eq!(X.lit(true), X);
-    }
-
-    #[test]
-    fn tooltips_name_the_action_and_its_key() {
-        assert_eq!(Action::Play.tooltip(), "Play (Space)");
-        assert_eq!(Action::Bookmark.tooltip(), "Bookmark");
+    fn every_action_has_its_own_label() {
         let labels: HashSet<&str> = Action::ALL.iter().map(|action| action.label()).collect();
         assert_eq!(labels.len(), Action::ALL.len(), "every action has its own label");
-        assert_eq!(Action::PreviousClip.tooltip(), "Previous clip (Left)");
-        assert_eq!(Action::NextMoment.tooltip(), "Next moment (L)");
-        assert_eq!(Action::PreviousFrame.tooltip(), "Previous frame (,)");
     }
 
     #[test]

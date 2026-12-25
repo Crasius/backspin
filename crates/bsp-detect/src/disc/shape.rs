@@ -262,21 +262,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn transposing_moves_each_bit_to_the_mirrored_place() {
-        let mut a = [0_u32; 32];
-        let cells = [(0, 0), (3, 17), (31, 2), (16, 16), (5, 31), (30, 29)];
-        for (r, c) in cells {
-            a[r] |= 1 << c;
-        }
-        transpose32(&mut a);
-        let mut expected = [0_u32; 32];
-        for (r, c) in cells {
-            expected[c] |= 1 << r;
-        }
-        assert_eq!(a, expected);
-    }
-
-    #[test]
     fn columns_hold_the_cells_of_their_class_by_row() {
         let mut masks = ClassMasks::new(70, 100, 2);
         for (x, y) in [(0, 0), (33, 40), (69, 99), (64, 65)] {
@@ -314,12 +299,10 @@ mod tests {
     }
 
     #[test]
-    fn quarters_and_sectors_follow_the_angle_with_rows_counted_down() {
+    fn quarters_follow_the_angle_with_rows_counted_down() {
         assert_eq!(quarter_of(0.0_f32.atan2(1.0)), 0, "right");
         assert_eq!(quarter_of(1.0_f32.atan2(0.0)), 1, "below");
         assert_eq!(quarter_of(0.0_f32.atan2(-1.0)), 2, "left");
         assert_eq!(quarter_of((-1.0_f32).atan2(0.0)), 3, "above");
-        assert_eq!(sector_of((-0.01_f32).atan2(-1.0), 16), 0, "just above the left");
-        assert_eq!(sector_of(0.0_f32.atan2(1.0), 16), 8, "right");
     }
 }

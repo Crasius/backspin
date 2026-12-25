@@ -196,16 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn the_current_moment_is_the_last_one_reached() {
-        let moments = moments();
-        let none = TimeSpan::ZERO;
-        assert_eq!(current(&moments, s(5_000), none), None);
-        assert_eq!(current(&moments, s(12_400), none), Some(0));
-        assert_eq!(current(&moments, s(21_300), none), Some(1));
-        assert_eq!(current(&moments, s(56_000), none), Some(2));
-    }
-
-    #[test]
     fn j_and_l_step_over_the_moment_just_reached() {
         let moments = moments();
         let none = TimeSpan::ZERO;

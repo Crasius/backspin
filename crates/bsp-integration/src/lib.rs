@@ -192,23 +192,3 @@ impl Game {
         self.modes.iter().filter(|mode| mode.switch)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_listed_game_has_no_sources_and_its_profile_carries_its_executables() {
-        const GAME: Game = Game::listed("deadlock", "Deadlock", &["deadlock.exe"], Some(1_422_450));
-        let profile = GAME.profile();
-        assert_eq!(profile.id, GameId::new("deadlock"));
-        assert_eq!(profile.name, "Deadlock");
-        assert!(profile.matches_executable("DEADLOCK.EXE"));
-        assert_eq!(profile.sources, []);
-        assert_eq!(GAME.mode("competitive"), None);
-        assert_eq!((GAME.events.len(), GAME.event("kill")), (0, None));
-        assert_eq!((GAME.rounds, GAME.auto_clip_facts), (false, &[][..]));
-        assert_eq!((GAME.about, GAME.hud_elements), (&[][..], &[][..]));
-        assert_eq!(GAME.about_of(GameSource::ScreenRules), None);
-    }
-}

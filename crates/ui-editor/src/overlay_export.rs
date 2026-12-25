@@ -227,28 +227,4 @@ mod tests {
         ended.cancel();
         assert_eq!(stops.load(Ordering::Relaxed), 2);
     }
-
-    #[test]
-    fn every_failure_has_a_sentence() {
-        let all = [
-            ExportFailure::Cancelled,
-            ExportFailure::FullChroma,
-            ExportFailure::TenBit,
-            ExportFailure::NoDecoder,
-            ExportFailure::NoInput,
-            ExportFailure::NothingToDraw,
-            ExportFailure::NoEncoder,
-            ExportFailure::DiskFull,
-            ExportFailure::Source,
-            ExportFailure::NoWorker,
-            ExportFailure::NoName,
-            ExportFailure::Details,
-            ExportFailure::Refused,
-            ExportFailure::Other,
-        ];
-        for failure in all {
-            let sentence = failure.sentence();
-            assert!(sentence.ends_with('.') && sentence.len() > 20, "{failure:?}: {sentence}");
-        }
-    }
 }

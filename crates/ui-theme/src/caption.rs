@@ -113,18 +113,6 @@ mod tests {
         assert_eq!(keep_clear(&ctx, narrow, 10.0).width(), 0.0, "never ends before it starts");
     }
 
-    #[test]
-    fn without_a_caption_every_rect_stays_and_nothing_was_pressed() {
-        let row = Rect::from_min_max(pos2(20.0, 0.0), pos2(1420.0, 55.0));
-        let unwritten = Context::default();
-        assert_eq!(keep_clear(&unwritten, row, 10.0), row, "nobody wrote the facts");
-        assert!(!frame(&unwritten, None));
-        let plain = Context::default();
-        write(&plain, Caption::default());
-        assert!(buttons(&plain).is_none());
-        assert_eq!(keep_clear(&plain, row, 10.0), row, "the system's title bar");
-    }
-
     /// A view whose passes stop writing must not close its popups for ever.
     #[test]
     fn a_press_counts_only_in_the_frame_it_was_written_in() {

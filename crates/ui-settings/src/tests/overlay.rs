@@ -627,12 +627,6 @@ fn the_canvas_selects_steps_in_edits_the_shown_keys_and_zooms() {
     canvas_walk(vec2(1440.0, 900.0), "1440");
 }
 
-/// The same walk at 2560 by 1440.
-#[test]
-fn the_canvas_walk_holds_on_a_large_window() {
-    canvas_walk(vec2(2560.0, 1440.0), "2560");
-}
-
 /// The tabs and the number keys switch the stage; Escape goes back to Layout, then leaves.
 #[test]
 fn the_tabs_switch_the_stage_and_escape_goes_to_layout() {

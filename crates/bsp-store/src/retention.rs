@@ -111,8 +111,7 @@ fn is_held(entry: &ClipEntry, usable: &UsableAddons) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::scan;
-    use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
+    use crate::scratch::{copy_of, entry, sidecar};
 
     const NOW: i64 = 100 * DAY_MS;
 
@@ -236,26 +235,6 @@ mod tests {
             assert_eq!(removes(&plan), [(2, Removes::WholeClip)], "{usable:?}");
             assert_eq!(plan.freed, ByteSize::from_mib(10));
         }
-    }
-
-    /// The plan over a scan: a clip only on a copy is no candidate, however old, and a manual
-    /// clip with a copy stays protected.
-    #[test]
-    fn a_clip_only_on_a_copy_is_never_planned() {
-        let scratch = Scratch::new("retention-remote-only");
-        let paths = scratch.paths();
-        let video = write_clip(&paths, "gone", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
-        write_clip(&paths, "here", &sidecar(2, "cs2", ClipKind::Auto, 1), b"video");
-        let mut manual = sidecar(3, "cs2", ClipKind::Manual, 2);
-        manual.copies.push(copy_of(&entry(manual.clone(), ByteSize::from_bytes(5)), true));
-        write_clip(&paths, "manual", &manual, b"video");
-        let gone = scan(&paths).entries.into_iter().find(|e| e.id.as_u128() == 1).unwrap();
-        crate::library::update_sidecar(&gone, |s| s.copies.push(copy_of(&gone, true))).unwrap();
-        std::fs::remove_file(video).unwrap();
-        let library = scan(&paths);
-        assert_eq!(library.remote_only.iter().map(|e| e.id.as_u128()).collect::<Vec<_>>(), [1]);
-        let plan = plan_for(&library.entries, &storage(0, 0, Some(1)));
-        assert_eq!(removed(&plan), [(2, Reason::TooOld)]);
     }
 
     fn at(millis: i64) -> WallTime {

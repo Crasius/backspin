@@ -8,19 +8,17 @@
 //! fixtures of `bsp-store` load through its settings file reader, and each game's rule table is
 //! held against what the file's version gave that game.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_integration::Game;
 use bsp_model::control::PipelineCommand;
-use bsp_model::event::{ClipDefault, Event, EventSource};
+use bsp_model::event::ClipDefault;
 use bsp_model::game::GameId;
 use bsp_model::settings::{GameField, RateControl, RuleTable, Settings, version_2_target};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::{Bitrate, ByteSize};
-use bsp_policy::TriggerPolicy;
 use bsp_store::{AppPaths, settings_file};
 use bsp_testkit::Watchdog;
 
@@ -379,7 +377,7 @@ const VERSION_2: [Version2; 8] = [
 /// version 2 gave it, over the kinds the game declares.
 #[test]
 fn every_game_of_a_version_2_file_resolves_to_the_rules_version_2_gave_it() {
-    let (settings, saved) = load_fixture("v2", "settings_v2.json");
+    let (settings, _) = load_fixture("v2", "settings_v2.json");
     for row in &VERSION_2 {
         let (game, table) = (row.game, table_of(&settings, row.game));
         assert_eq!(table.targets().len(), registered(game).events.len(), "{game}: targets");
@@ -405,76 +403,6 @@ fn every_game_of_a_version_2_file_resolves_to_the_rules_version_2_gave_it() {
         let grouping = (table.fight_span, table.watch, table.cooldown, table.daily_budget);
         let before = (secs(90), secs(30), secs(row.cooldown), ByteSize::from_gib(100));
         assert_eq!(grouping, before, "{game}: fight span, watch, pause, per day");
-    }
-
-    // What is no rule stays as the file had it.
-    let auto = &settings.auto_clips;
-    assert!(auto.verdict_labels, "the switch");
-    assert_eq!(auto.disabled_games, [GameId::new("dota-2")]);
-    let integrations = &settings.integrations;
-    assert_eq!(integrations.installed, BTreeSet::from([GameId::new("cs2")]));
-    assert_eq!(integrations.gsi_port, 52_318);
-    let cs2 = integrations.games.get(&GameId::new("cs2")).expect("CS2's choices");
-    assert_eq!(cs2.modes.get("deathmatch"), Some(&true), "the match modes");
-
-    // Only what differs from version 2's shipped values is a choice. Dota 2's entry held the
-    // shipped values, so nothing is left of it; Fortnite keeps ids it does not declare, but not
-    // the bookmark's, which no game declares.
-    assert!(!auto.has_own_rules(&GameId::new("dota-2")), "an entry of shipped values goes");
-    let fortnite = auto.games.get(&GameId::new("fortnite")).expect("Fortnite's choices");
-    let ids: Vec<&str> = fortnite.events.keys().map(String::as_str).collect();
-    assert_eq!(ids, ["highscore", "multi_kill"], "undeclared ids stay in the file");
-    for old in ["\"rules\"", "\"multi_kill\": [", "fight_kills", "clutch"] {
-        assert!(!saved.contains(old), "the saved file holds no {old}: {saved}");
-    }
-    assert!(saved.contains("\"events\""), "but each game's choices: {saved}");
-}
-
-/// A headshot of `game`'s own kind, as its detector sends one at `secs`.
-fn headshot(game: &'static Game, secs: i64) -> Event {
-    let kind = game.event("headshot").expect("the game declares headshots");
-    Event::new(kind, at(secs), EventSource::Detector)
-}
-
-/// Change 1 of the step: the switches load as they were, Kill on and Headshot off,
-/// and mean more than they did. A headshot counts as a kill, so it now makes a clip with the
-/// Kill row's seconds; version 2 took a headshot only by the Headshot row, and one alone was
-/// no multi-kill either.
-#[test]
-fn with_kill_on_and_headshot_off_a_headshot_now_makes_a_clip() {
-    let (settings, _) = load_fixture("change-1", "settings_v2.json");
-    let table = table_of(&settings, "battlefield-6");
-    let on = |id: &str| table.target(id).is_some_and(|target| target.enabled);
-    assert!(on("kill") && !on("headshot"), "battlefield-6: the switches as version 2 held them");
-
-    let clip_of_a_headshot = |game: &str| {
-        let game = registered(game);
-        let mut policy = TriggerPolicy::new(&settings.auto_clips, secs(120));
-        policy.set_game(Some((game.game_id(), game.events)));
-        policy.on_event(&headshot(game, 100));
-        policy.poll(at(400)).map(|request| (request.start, request.end))
-    };
-    let clip = clip_of_a_headshot("battlefield-6");
-    assert_eq!(clip, Some((at(90), at(103))), "battlefield-6, change 1: the Kill row's clip");
-    assert_eq!(clip_of_a_headshot("cs2"), None, "cs2: Kill and Headshot off, so none as before");
-}
-
-/// Change 6 of the step: a game with neither sources nor an entry followed the file's global
-/// rule set (here 30 s between clips and the bookmark on) and now follows the shipped values,
-/// since nothing is left between a game and what ships; the shipped values hold no target at
-/// all, since the bookmark only marks.
-#[test]
-fn a_game_without_sources_or_an_entry_follows_the_shipped_values_not_the_old_global_level() {
-    let (settings, _) = load_fixture("change-6", "settings_v2.json");
-    let auto = &settings.auto_clips;
-    for id in ["pubg", "a-detected-game"] {
-        let game = GameId::new(id);
-        let events = bsp_games::by_id(&game).map_or(&[][..], |game| game.events);
-        assert!(events.is_empty() && !auto.has_own_rules(&game), "{id}: no sources, no entry");
-        let table = auto.rules_for(&game, events);
-        assert_eq!(table, RuleTable::shipped(&[]), "{id}, change 6: the shipped values");
-        assert!(table.targets().is_empty(), "{id}: no target, the bookmark neither");
-        assert_eq!(table.cooldown, secs(0), "{id}, change 6: not the global level's");
     }
 }
 

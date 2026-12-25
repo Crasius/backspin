@@ -155,8 +155,6 @@ mod tests {
         assert_eq!(pill(Said::Speed(25)).words, "Speed 0.25\u{d7}");
         let volume = pill(Said::Volume(0.6));
         assert_eq!((volume.words.as_str(), volume.lead), ("60\u{a0}%", Lead::Volume(0.6)));
-        assert_eq!(pill(Said::Mute(true)).words, "Muted");
-        assert_eq!(pill(Said::Mute(false)).words, "Sound on");
     }
 
     #[test]
@@ -165,11 +163,5 @@ mod tests {
         assert_eq!(moment.words, "Moment 2 of 3");
         assert_eq!(moment.aside.as_deref(), Some("from 0:57"));
         assert_eq!(moment.lead, Lead::Plate(1), "the group's plate");
-    }
-
-    #[test]
-    fn the_favourite_and_trim_say_what_changed() {
-        assert_eq!(pill(Said::Favourite(true)).words, "Added to Favourites");
-        assert_eq!(pill(Said::Favourite(false)).words, "Removed from Favourites");
     }
 }

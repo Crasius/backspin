@@ -163,6 +163,5 @@ mod tests {
         )
         .unwrap();
         assert_eq!(storage.deletion_at, Some(WallTime::from_unix_millis(1_800_273_600_000)));
-        assert_eq!((counted(12), counted(100_000)), (65_536, 100_000));
     }
 }

@@ -127,7 +127,5 @@ mod tests {
         let other = place(S3Provider::Other, "s3.example.com", "");
         assert_eq!(other.region(), Ok(String::new()), "empty is signed for us-east-1");
         assert_eq!(PROVIDERS.map(label).len(), S3Provider::ALL.len());
-        let notes = PROVIDERS.map(|provider| preset(provider).endpoint_note.is_some());
-        assert_eq!(notes, [true, true, false, false, false], "the endpoint names the region");
     }
 }

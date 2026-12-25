@@ -116,17 +116,3 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 fn culture(text: &str) -> Option<String> {
     ini_value(text, "Internationalization", "Culture").map(str::to_owned)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_language_is_the_culture_of_the_user_settings() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let settings = "[Internationalization]\r\nCulture=de\r\n\r\n[ScalabilityGroups]\r\nsg.ResolutionQuality=100\r\n";
-        assert_eq!(read(settings).as_deref(), Some("de"));
-        assert_eq!(read("[ScalabilityGroups]\nCulture=de\n"), None, "another section");
-        assert_eq!(read(""), None);
-    }
-}

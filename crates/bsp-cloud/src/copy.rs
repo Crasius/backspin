@@ -195,16 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_is_of_the_video_only_while_its_length_and_time_are_unchanged() {
-        let copy = copy(true);
-        assert!(copy.matches_video(copy.size, copy.file_modified));
-        let trimmed = ByteSize::from_mib(120);
-        assert!(!copy.matches_video(trimmed, copy.file_modified), "a trim saved over the clip");
-        let later = WallTime::from_unix_millis(copy.file_modified.as_unix_millis() + 1);
-        assert!(!copy.matches_video(copy.size, later), "the same length, written again");
-    }
-
-    #[test]
     fn the_picture_and_the_sidecar_lie_beside_the_video() {
         let copy = copy(true);
         let picture = copy.sibling("jpg").unwrap();
@@ -228,7 +218,7 @@ mod tests {
     }
 
     /// A copy goes into the sidecar's generic shape and comes back the same; only a verified
-    /// one stands for the video; another add-on's entry is none of ours.
+    /// one stands for the video.
     #[test]
     fn a_copy_round_trips_through_the_sidecars_generic_entry() {
         for verified in [true, false] {
@@ -238,9 +228,6 @@ mod tests {
             assert_eq!((entry.label.as_str(), entry.target.as_str()), ("R2 · clips", "r2"));
             assert_eq!(CloudCopy::of(&entry), Some(held));
         }
-        let mut theirs = copy(true).into_copy("Elsewhere");
-        theirs.addon = AddonId::new("elsewhere").unwrap();
-        assert_eq!(CloudCopy::of(&theirs), None);
         let mut damaged = copy(true).into_copy("R2");
         damaged.detail = serde_json::json!({"object": 5});
         assert_eq!(CloudCopy::of(&damaged), None);

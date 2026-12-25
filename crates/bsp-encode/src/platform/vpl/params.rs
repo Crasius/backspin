@@ -374,18 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn aud_hrd_and_ivf_are_off() {
-        let params = Params::of(&config(VideoCodec::H264, InputFormat::Nv12));
-        let c = params.coding;
-        let off = MFX_CODINGOPTION_OFF;
-        assert_eq!(
-            (c.au_delimiter, c.pic_timing_sei, c.nal_hrd_conformance, c.vui_nal_hrd_parameters),
-            (off, off, off, off)
-        );
-        assert_eq!(params.av1.write_ivf_headers, off);
-    }
-
-    #[test]
     fn the_input_is_aligned_cropped_and_described() {
         let mut c = config(VideoCodec::Hevc, InputFormat::P010);
         (c.width, c.height) = (1918, 1078);

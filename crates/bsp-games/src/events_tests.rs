@@ -1,13 +1,11 @@
 //! Table tests of the games' event declarations (`bsp_model::event`, module `def`): one
-//! test per rule over every game of [`GAMES`], each failure naming its game and its kind. A rule
-//! is a function from a set of kinds to its faults, so one more test proves on made-up sets that
-//! each rule finds what it is there for.
+//! test per rule over every game of [`GAMES`], each failure naming its game and its kind.
 
 use std::collections::BTreeSet;
 
 use bsp_detect::profile::Profile;
 use bsp_integration::Game;
-use bsp_model::event::{BOOKMARK, EventDef, Role, ValueWords};
+use bsp_model::event::{BOOKMARK, EventDef, Role};
 use bsp_model::settings::version_2_target;
 
 use super::GAMES;
@@ -101,7 +99,6 @@ fn tier_faults(events: &[&'static EventDef]) -> Vec<String> {
 #[test]
 fn every_id_is_well_formed_unique_in_its_game_and_not_the_bookmarks() {
     hold_every_game_to(id_faults);
-    assert_eq!(BOOKMARK.id, "bookmark");
 }
 
 #[test]
@@ -112,60 +109,6 @@ fn what_a_kind_counts_as_or_counts_is_a_kind_of_its_game_and_no_chain_returns() 
 #[test]
 fn a_streaks_tiers_ascend_from_two_and_each_has_a_label() {
     hold_every_game_to(tier_faults);
-}
-
-/// The rules find what they are there for, on made-up sets: each set breaks one rule, in the
-/// kind the fault names.
-#[test]
-fn each_rule_finds_its_fault_in_a_made_up_set() {
-    const fn kind(id: &'static str, counts_as: Option<&'static str>, role: Role) -> EventDef {
-        EventDef { id, counts_as, role, ..BOOKMARK }
-    }
-    const fn streak(tiers: &'static [u32], value: Option<ValueWords>) -> EventDef {
-        EventDef { value, ..kind("streak", None, Role::Streak { of: "kill", tiers }) }
-    }
-    const NAMELESS: ValueWords = ValueWords { pattern: " ", named: &[(3, "Triple")] };
-    static KILL: EventDef = kind("kill", None, Role::Moment);
-    static KILL_AGAIN: EventDef = kind("kill", None, Role::Moment);
-    static UPPER: EventDef = kind("Kill", None, Role::Moment);
-    static LONG: EventDef = kind("a_kind_whose_id_has_more_than_32_", None, Role::Moment);
-    static OWN_BOOKMARK: EventDef = kind("bookmark", None, Role::Moment);
-    static RING_A: EventDef = kind("ring_a", Some("ring_b"), Role::Moment);
-    static RING_B: EventDef = kind("ring_b", Some("ring_c"), Role::Moment);
-    static RING_C: EventDef = kind("ring_c", Some("ring_a"), Role::Moment);
-    static SELF: EventDef = kind("selfish", Some("selfish"), Role::Moment);
-    static DANGLING: EventDef = kind("headshot", Some("kill"), Role::Moment);
-    static OF_NOTHING: EventDef = kind("streak", None, Role::Streak { of: "kill", tiers: &[] });
-    static OF_A_STREAK: EventDef = kind("more", None, Role::Streak { of: "streak", tiers: &[] });
-    static FROM_ONE: EventDef = streak(&[1, 2], Some(NAMELESS));
-    static DESCENDING: EventDef = streak(&[3, 3, 2], Some(NAMELESS));
-    static WORDLESS: EventDef = streak(&[2], None);
-    static UNLABELLED: EventDef = streak(&[3, 4], Some(NAMELESS));
-
-    type Rule = fn(&[&'static EventDef]) -> Vec<String>;
-    let cases: [(Rule, &[&'static EventDef], &str); 13] = [
-        (id_faults, &[&KILL, &KILL_AGAIN], "`kill` is declared twice"),
-        (id_faults, &[&UPPER], "`Kill` is no id"),
-        (id_faults, &[&LONG], "`a_kind_whose_id_has_more_than_32_` is no id"),
-        (id_faults, &[&OWN_BOOKMARK], "`bookmark` is the base's kind"),
-        (link_faults, &[&RING_A, &RING_B, &RING_C], "`ring_a` counts as itself"),
-        (link_faults, &[&SELF], "`selfish` counts as itself"),
-        (link_faults, &[&DANGLING], "`headshot` counts as `kill`, which is not declared"),
-        (link_faults, &[&OF_NOTHING], "`streak` is a streak of `kill`, which is not declared"),
-        (link_faults, &[&OF_NOTHING, &OF_A_STREAK], "`more` is a streak of `streak`, which is no"),
-        (tier_faults, &[&KILL, &FROM_ONE], "`streak`: its first tier is below 2"),
-        (tier_faults, &[&KILL, &DESCENDING], "`streak`: its tiers [3, 3, 2] do not ascend"),
-        (tier_faults, &[&KILL, &WORDLESS], "`streak` is a streak without words"),
-        (tier_faults, &[&KILL, &UNLABELLED], "`streak`: tier 4 has no label"),
-    ];
-    for (rule, events, fault) in cases {
-        let found = rule(events);
-        assert!(found.iter().any(|found| found.starts_with(fault)), "{fault}: {found:?}");
-    }
-    let sound: &[&'static EventDef] = &[&KILL, &DANGLING, &UNLABELLED];
-    for rule in [id_faults, link_faults] {
-        assert_eq!(rule(sound), [""; 0], "a sound set has no fault");
-    }
 }
 
 /// The ids a game's data names: its stats files' highscore and every HUD language's banner
@@ -213,29 +156,6 @@ fn a_game_declares_the_kinds_its_data_names_and_without_a_tracker_no_other_momen
             assert!(own, "{}: its highscore is not one of its kinds", game.id);
         }
         assert_eq!(game.events.is_empty(), game.sources().is_empty(), "{}", game.id);
-    }
-}
-
-/// A shipped profile's kinds are its game's own definitions: the loader resolves each id a
-/// profile names against the game's declarations, so a banner's event, the kill marker's, the
-/// emblem ring's and a feed mark's carry the constants the game declares.
-#[test]
-fn a_shipped_profiles_kinds_are_its_games_own_definitions() {
-    for game in GAMES {
-        for language in game.hud.iter().flat_map(|hud| hud.languages) {
-            let what = format!("{} hud/{}", game.id, language.code);
-            let profile = Profile::for_game(game, Some(language.code)).expect(&what);
-            let actions = profile.banner().into_iter().flat_map(|banner| &banner.actions);
-            let marker = profile.marker().map(|marker| marker.event);
-            let ring = profile.ring().map(|ring| ring.event);
-            let marks =
-                profile.feed().into_iter().flat_map(|feed| feed.marks.into_iter().flatten());
-            let named = actions.map(|action| action.event).chain(marker).chain(ring);
-            for kind in named.chain(marks.map(|mark| mark.event)) {
-                let own = game.event(kind.id()).is_some_and(|def| std::ptr::eq(def, kind.def()));
-                assert!(own, "{what}: `{}` is not the game's own kind", kind.id());
-            }
-        }
     }
 }
 

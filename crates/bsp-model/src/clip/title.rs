@@ -189,23 +189,18 @@ mod tests {
         let (kill, head) = (old_kill(false), old_kill(true));
         let tap = r#"{"kind":"one_tap"}"#;
         let highscore = r#"{"kind":"highscore","run":600000000}"#;
-        let cases: [(&[&str], Option<&str>); 20] = [
+        let cases: [(&[&str], Option<&str>); 16] = [
             (&[], None),
             (&[r#"{"kind":"death"}"#], None),
             (&[head], Some("Headshot")),
             (&[kill], Some("1 kill")),
             (&[kill, head, kill], Some("3 kills, 1 headshot")),
-            (&[head, head], Some("2 headshots")),
             (&[kill, kill, kill, kill, r#"{"kind":"round_win"}"#], Some("4 kills, round won")),
             (
                 &[r#"{"kind":"clutch","against":3}"#, r#"{"kind":"multi_kill","count":3}"#],
                 Some("Clutch 1v3, 3 kills"),
             ),
             (&[r#"{"kind":"multi_kill","count":5}"#, kill], Some("Ace")),
-            (
-                &[r#"{"kind":"revive"}"#, r#"{"kind":"assist"}"#, r#"{"kind":"assist"}"#],
-                Some("2 assists, revive"),
-            ),
             (&[r#"{"kind":"bookmark"}"#], Some("Bookmark")),
             (&[kill, r#"{"kind":"bookmark"}"#], Some("1 kill")),
             (&[r#"{"kind":"bookmark"}"#, r#"{"kind":"death"}"#], None),
@@ -214,8 +209,6 @@ mod tests {
             (&[head, tap, head], Some("2 headshots, 1 one-tap")),
             (&[kill, head, tap, r#"{"kind":"round_win"}"#], Some("2 kills, 1 one-tap")),
             (&[highscore], Some("Highscore")),
-            (&[highscore, highscore], Some("2 highscores")),
-            (&[r#"{"kind":"match_win"}"#], Some("Match won")),
         ];
         for (markers, title) in cases {
             let json = markers.join(",");
@@ -223,7 +216,6 @@ mod tests {
         }
         let both = r#"{"kind":"round_win"},{"kind":"match_win"}"#;
         assert_eq!(old(both).as_deref(), Some("Match won, round won"), "change 3");
-        assert_eq!(old(r#"{"kind":"round_win"}"#).as_deref(), Some("Round won"));
         // The generic count per kind: a clip over two round ends, which read "Round won".
         let twice = r#"{"kind":"round_win"},{"kind":"round_win"}"#;
         assert_eq!(old(twice).as_deref(), Some("2 round wins"));

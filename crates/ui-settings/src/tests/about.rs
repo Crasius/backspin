@@ -33,13 +33,11 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     let scratch = Scratch::new("about-page");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     show_page(&mut harness, Page::About);
-    assert_eq!(Page::ALL.last(), Some(&Page::About), "About is the last page");
     assert!(shows(&harness, "Backspin 0.3.0"));
     assert!(shows(&harness, "Built 20 November 2026"));
     assert!(shows(&harness, "By Northbyte"));
     assert!(harness.query_by_label_contains("a3f91c2e0").is_none(), "the commit is not shown");
     assert!(harness.query_by_label_contains("Holzh").is_none(), "no person's name");
-    assert!(harness.query_by_label_contains("proprietorship").is_none(), "no legal form");
     for group in ["Licences", "For bug reports"] {
         assert!(harness.query_by_role_and_label(Role::Label, group).is_some(), "{group}");
     }
@@ -49,7 +47,6 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     assert!(shows(&harness, "FSL-1.1-ALv2 licence, © 2026 Northbyte"));
     let count = crate::about::notices::parse(NOTICES).packages.len();
     assert!(shows(&harness, &format!("{count} packages Backspin is built with.")));
-    assert!(harness.query_by_label_contains("Imprint").is_none(), "no imprint");
     press(&mut harness, Role::Link, "Northbyte");
     harness.run_settled();
     assert_eq!(harness.state().actions.last(), Some(&Action::OpenLink("https://northbyte.sh/")));

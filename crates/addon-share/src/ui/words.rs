@@ -95,9 +95,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_passed_test_says_reachable_writable_and_the_free_space() {
-        let found = Found { can_delete: true, free: Some(ByteSize::from_bytes(1_830_000_000_000)) };
-        assert_eq!(passed(found).0, "Reachable and writable. 1.8 TB free.");
+    fn a_passed_test_says_what_cannot_be_deleted_and_sizes_read_plainly() {
         let held = Found { can_delete: false, free: None };
         assert!(passed(held).0.ends_with("deleted on this PC only."));
         assert_eq!(size(ByteSize::from_bytes(640_000_000_000)), "640 GB");

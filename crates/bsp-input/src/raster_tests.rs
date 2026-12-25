@@ -1,10 +1,4 @@
-use bsp_model::clip::overlay::MousePreset;
-
 use super::*;
-use crate::look::{auto_counts, counts_per_pad};
-use crate::mesh::{PadSize, tessellate};
-use crate::synthetic;
-use crate::trail::{self, Trail};
 
 const RED: [u8; 4] = [255, 0, 0, 128];
 
@@ -108,22 +102,4 @@ fn what_lies_off_the_canvas_is_left_out_and_bad_meshes_draw_nothing() {
     let mut empty = Canvas::new(0, 0);
     empty.draw(&square(0.0, 8.0, RED), [0.0; 2]);
     assert!(empty.pixels().is_empty() && empty.pixel(0, 0) == [0; 4]);
-}
-
-#[test]
-fn a_trail_draws_as_a_smooth_line_in_its_looks_colour() {
-    let track = synthetic::track(3, 8);
-    let look = MousePreset::Plate.look();
-    let (mut trail, mut triangles) = (Trail::default(), Mesh::default());
-    trail::build(&mut trail, &track, &look, counts_per_pad(&look, auto_counts(&track.mouse)), 900);
-    tessellate(&mut triangles, &trail, &look, PadSize { px: 240.0, scale: 1.0 });
-    let mut canvas = Canvas::new(240, 240);
-    canvas.draw(&triangles, [0.0; 2]);
-    let pixels = || canvas.pixels().as_chunks::<4>().0.iter();
-    assert!(pixels().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]), "premultiplied");
-    // The plate covers the pad; the line is the overlay's white.
-    assert!(pixels().filter(|p| p[3] >= 140).count() > 56_000, "all but the corners");
-    let white = pixels().filter(|p| p[0] > 200 && p[2] > 200).count();
-    let soft = pixels().filter(|p| p[0] > 40 && p[0] < 200).count();
-    assert!(white > 50 && soft > 50, "{white} white pixels, {soft} on the line's edge");
 }

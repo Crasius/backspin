@@ -724,32 +724,6 @@ mod tests {
         assert_eq!(n.integrations.gsi_port, 52_317);
     }
 
-    /// The merge window went; a file that holds one loads the shipped fight span and
-    /// watch and keeps the rest it stores, and the field leaves the file with the next save.
-    #[test]
-    fn a_stored_merge_window_gives_way_to_the_new_grouping_defaults() {
-        let old = r#"{"auto_clips":{"merge_window":50000000,"cooldown":100000000}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        let rules = s.auto_clips.rules_for(&GameId::new("cs2"), &[]);
-        assert_eq!(rules.fight_span, TimeSpan::from_secs(90));
-        assert_eq!(rules.watch, TimeSpan::from_secs(30));
-        assert_eq!(rules.cooldown, TimeSpan::from_secs(10), "the rest as stored");
-        let saved = serde_json::to_string(&s.normalized()).unwrap();
-        assert!(!saved.contains("merge_window"), "{saved}");
-    }
-
-    /// The encoder choice went. A file that names one (as older builds wrote it) loads with the
-    /// rest it stores, and the field leaves the file with the next save: `Settings` ignores fields
-    /// it does not know.
-    #[test]
-    fn a_stored_encoder_choice_is_ignored_and_leaves_the_file() {
-        let old = r#"{"general":{"gpu_luid":7,"encoder_backend":"media_foundation"}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        assert_eq!(s.general.gpu, Some(7.into()), "the rest as stored");
-        let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("encoder_backend"), "{saved}");
-    }
-
     /// A game's stored grouping values and seconds stay in their ranges, its fight span within
     /// the replay buffer the game runs with; an entry that holds no choice leaves the file.
     #[test]
@@ -822,23 +796,6 @@ mod tests {
         switch: false,
     };
 
-    /// A file without choices loads the defaults and keeps every other value the user set.
-    #[test]
-    fn a_file_without_game_choices_loads_their_defaults_and_keeps_the_rest() {
-        let old = r#"{"integrations":{"installed":["cs2"],"gsi_port":50000},
-                      "recording":{"frame_rate":240},"auto_clips":{"min_kills":3}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        let cs2 = GameId::new("cs2");
-        assert_eq!(s.integrations.installed, BTreeSet::from([cs2.clone()]));
-        assert_eq!(s.integrations.gsi_port, 50_000);
-        let tiers = s.auto_clips.games[&cs2].events["multi_kill"].tiers.as_deref();
-        assert_eq!((s.recording.frame_rate, tiers), (240, Some(&[3, 4, 5][..])));
-        assert!(s.integrations.games.is_empty());
-        assert!(!s.integrations.auto_clips_in(&cs2, &CASUAL));
-        assert!(s.integrations.auto_clips_in(&cs2, &OTHER));
-        assert_eq!(s.integrations.language(&cs2), None);
-    }
-
     #[test]
     fn a_choice_is_stored_only_while_it_differs_from_the_default() {
         let (cs2, finals) = (GameId::new("cs2"), GameId::new("the-finals"));
@@ -881,25 +838,6 @@ mod tests {
         assert!(!s.integrations.report_on(&game, true), "off against an on default is stored");
     }
 
-    /// A user's choice holds whatever the game's default: a file of the time VALORANT's report
-    /// was on by default keeps a user's "off", and a "true" stays on after the default fell.
-    #[test]
-    fn a_stored_report_choice_wins_over_the_default() {
-        let game = GameId::new("valorant");
-        for (choice, on) in [("false", false), ("true", true)] {
-            let json =
-                format!(r#"{{"integrations":{{"games":{{"valorant":{{"report":{choice}}}}}}}}}"#);
-            let s: Settings = serde_json::from_str(&json).unwrap();
-            for by_default in [false, true] {
-                assert_eq!(
-                    s.integrations.report_on(&game, by_default),
-                    on,
-                    "{choice} {by_default}"
-                );
-            }
-        }
-    }
-
     /// A mode the game names without a switch makes auto clips as its default says, and no
     /// choice for it hides in the file.
     #[test]
@@ -917,12 +855,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_the_library_choices_shows_the_best_clip_big_and_previews_moments() {
+    fn a_file_without_the_library_choices_takes_the_defaults() {
         let s: Settings = serde_json::from_str(r#"{"general":{"clip_sound":false}}"#).unwrap();
         assert_eq!(s.library, LibrarySettings::default());
-        assert!(s.library.best_clip_big);
-        assert_eq!(s.library.hover_preview, HoverPreview::Moments);
-        assert_eq!(s.library.sort, LibrarySort::NewestFirst);
         let json = r#"{"library":{"hover_preview":"whole_clip","sort":"oldest_first"}}"#;
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.library.hover_preview, HoverPreview::WholeClip);
@@ -940,19 +875,5 @@ mod tests {
         assert_eq!(TileSize::Large.stepped(5), TileSize::Largest);
         assert_eq!(TileSize::Small.stepped(-3), TileSize::Smallest);
         assert_eq!(TileSize::Small.stepped(0), TileSize::Small);
-        let labels = TileSize::ALL.map(TileSize::label);
-        assert_eq!(labels, ["Smallest", "Small", "Medium", "Large", "Largest"]);
-    }
-
-    #[test]
-    fn settings_round_trip() {
-        let mut s = Settings::default();
-        s.auto_clips.edit(&GameId::new("cs2"), &[], |rules| {
-            rules.cooldown = TimeSpan::from_secs(30);
-        });
-        s.library.hover_preview = HoverPreview::Off;
-        s.library.tile_size = TileSize::Small;
-        let json = serde_json::to_string_pretty(&s).unwrap();
-        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
     }
 }

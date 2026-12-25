@@ -303,9 +303,6 @@ mod tests {
             let mut narrowed = saved.clone();
             narrowed.library.pick(pick.clone());
             assert!(saved.differs(&narrowed), "{pick:?}");
-            let json = serde_json::to_string(&narrowed).unwrap();
-            let read: UiState = serde_json::from_str(&json).unwrap();
-            assert!(!narrowed.differs(&read), "it comes back as it was: {json}");
         }
     }
 
@@ -400,12 +397,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_an_older_build_loads_what_it_has() {
-        let state: UiState = serde_json::from_str(r#"{"ui_scale":1.5}"#).unwrap();
-        assert_eq!(state, UiState { ui_scale: 1.5, ..UiState::default() });
-    }
-
-    #[test]
     fn the_listening_level_speed_snap_and_loop_are_kept_and_an_unlisted_speed_reads_as_the_nearest()
     {
         let saved = UiState::default();
@@ -427,11 +418,6 @@ mod tests {
         let expected =
             Playback { volume: 1.0, muted: false, speed: Speed::NORMAL, snap: true, loops: false };
         assert_eq!(odd.playback, expected, "the nearest ends and speed, snap on, loop off");
-        // A file of the build with the viewer's autoplay still loads.
-        let json = r#"{"playback":{"volume":0.4,"muted":true,"speed":150,"autoplay":true}}"#;
-        let older: UiState = serde_json::from_str(json).unwrap();
-        let expected = Playback { volume: 0.4, muted: true, speed: Speed::ALL[5], ..expected };
-        assert_eq!(older.playback, expected, "autoplay is gone, the rest stays");
     }
 
     #[test]

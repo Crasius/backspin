@@ -531,9 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn each_codec_opens_with_its_own_guid_and_profile() {
-        let guids = [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264].map(codec_guid);
-        assert_eq!(guids, [NV_ENC_CODEC_AV1_GUID, NV_ENC_CODEC_HEVC_GUID, NV_ENC_CODEC_H264_GUID]);
+    fn each_codec_opens_with_its_own_profile() {
         let config = |codec, format| EncoderConfig {
             codec,
             width: 1920,

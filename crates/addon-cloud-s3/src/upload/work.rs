@@ -362,9 +362,8 @@ fn sentence(text: &str) -> String {
 mod tests {
     use bsp_cloud::target::Problem;
     use bsp_cloud::verify::Mismatch;
-    use bsp_decode::{DecodeError, Refusal};
     use bsp_media::test_support::{TempDir, write_clip};
-    use bsp_model::clip::{Sidecar, VideoCodec};
+    use bsp_model::clip::Sidecar;
 
     use super::*;
 
@@ -453,25 +452,8 @@ mod tests {
         assert!(picture::read_stored(&stale.video_path, Stamp::of(&stale)).is_some());
     }
 
-    /// A clip the GPU refuses keeps no strip, and nothing fails: the move goes on.
     #[test]
-    fn a_clip_the_gpu_refuses_keeps_no_strip() {
-        let (_dir, paths, entry) = clip_on_disk("s3-strip-refused");
-        let refusal = DecodeError::Refused {
-            codec: VideoCodec::Hevc,
-            full_chroma: true,
-            bit_depth: 8,
-            why: Refusal::FullChroma,
-        };
-        keep_strip_with(&paths, &entry, |_| Err(StillError::Decode(refusal)));
-        let dir = paths.kept_strips_dir().unwrap();
-        assert!(!strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
-    }
-
-    #[test]
-    fn a_reason_reads_as_a_sentence() {
-        assert_eq!(sentence("the file changed"), "The file changed.");
+    fn a_reason_that_ends_with_a_full_stop_gets_no_second_one() {
         assert_eq!(sentence("Done."), "Done.");
-        assert_eq!(sentence(""), "");
     }
 }

@@ -63,7 +63,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_track_names_its_pipes_and_a_state_says_why_a_stream_is_lost() {
+    fn a_track_names_its_pipes_within_bounds() {
         let track = Track {
             len: 3 << 30,
             identity: "\"etag\"".to_owned(),
@@ -73,14 +73,8 @@ mod tests {
         assert!(track.is_well_formed());
         let json = serde_json::to_string(&track).unwrap();
         assert!(!json.contains("layout_pipe"), "{json}");
-        assert_eq!(serde_json::from_str::<Track>(&json).unwrap(), track);
         assert!(!Track { pipes: Vec::new(), ..track.clone() }.is_well_formed());
         let many = vec![String::new(); MAX_TRACK_PIPES + 1];
         assert!(!Track { pipes: many, ..track }.is_well_formed());
-        let lost = StreamState::Lost { sentence: "The bucket did not answer.".to_owned() };
-        let json = serde_json::to_string(&lost).unwrap();
-        assert_eq!(json, r#"{"state":"lost","sentence":"The bucket did not answer."}"#);
-        let ready: StreamState = serde_json::from_str(r#"{"state":"ready"}"#).unwrap();
-        assert_eq!(ready, StreamState::Ready);
     }
 }

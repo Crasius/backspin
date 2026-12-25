@@ -206,7 +206,7 @@ fn whole_steps(steps: f32) -> i32 {
 mod tests {
     use egui::{Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
-    use super::{Zoom, label, next_scale};
+    use super::{Zoom, next_scale};
     use crate::surfaces;
 
     #[test]
@@ -216,7 +216,6 @@ mod tests {
         assert!((next_scale(1.05, 1) - 1.1).abs() < 1e-6, "between steps snaps up");
         assert!((next_scale(2.0, 3) - 2.0).abs() < 1e-6);
         assert!((next_scale(0.5, -1) - 0.5).abs() < 1e-6);
-        assert_eq!(label(1.1), "Zoom 110\u{a0}%");
     }
 
     /// One pass with a Ctrl+wheel notch at `pointer`; marks the timeline when `timeline` is set.

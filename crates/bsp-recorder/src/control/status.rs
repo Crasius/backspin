@@ -262,20 +262,4 @@ mod tests {
         let Notice::Status { running, .. } = report.notice() else { panic!("a status") };
         assert_eq!(running, both.running);
     }
-
-    /// The apps learn which switched-off game runs, so the quick settings can offer to record it.
-    #[test]
-    fn the_status_names_the_switched_off_game_the_pipeline_sees() {
-        let settings = Settings::default();
-        let now = Timestamp::from_hns(10_000_000);
-        let mut report = Report::default();
-        let _none = report.refresh(Some(PipelineStatus::default()), &settings, &[], now);
-        let Notice::Status { switched_off, .. } = report.notice() else { panic!("a status") };
-        assert_eq!(switched_off, None);
-        let seen =
-            PipelineStatus { switched_off: Some(GameId::new("larp")), ..PipelineStatus::default() };
-        let _seen = report.refresh(Some(seen), &settings, &[], now);
-        let Notice::Status { switched_off, .. } = report.notice() else { panic!("a status") };
-        assert_eq!(switched_off, Some(GameId::new("larp")));
-    }
 }

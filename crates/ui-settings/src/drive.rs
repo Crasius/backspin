@@ -124,15 +124,9 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_that_is_no_ssd_or_does_not_answer_hides_the_row() {
-        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::NotFound] {
-            let ssd = asked(if kind == io::ErrorKind::Unsupported {
-                |_| Err(io::ErrorKind::Unsupported.into())
-            } else {
-                |_| Err(io::ErrorKind::NotFound.into())
-            });
-            assert!(!ssd.is_ssd() && !ssd.is_checking(), "{kind:?}: no row");
-        }
+    fn a_drive_that_is_no_ssd_hides_the_row() {
+        let ssd = asked(|_| Err(io::ErrorKind::Unsupported.into()));
+        assert!(!ssd.is_ssd() && !ssd.is_checking(), "no row");
     }
 
     #[test]

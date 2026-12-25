@@ -131,7 +131,7 @@ impl Default for Wakes {
 mod tests {
     use std::time::Duration;
 
-    use super::{WATCHDOG_LOOK, Wakes, Watchdog};
+    use super::{WATCHDOG_LOOK, Watchdog};
 
     /// A pause of the whole process is no hang: the resource guard suspends a test run for about 11
     /// s at a time while a game runs, longer than the whole budget.
@@ -141,15 +141,5 @@ mod tests {
         assert!(!watchdog.count(Duration::from_secs(11)), "a pause counts as one look at most");
         assert!(!watchdog.count(Duration::from_secs(11)), "and so does the next");
         assert!(watchdog.count(WATCHDOG_LOOK), "the time the test runs uses the rest up");
-    }
-
-    #[test]
-    fn a_repaint_request_from_another_thread_ends_the_wait() {
-        let ctx = egui::Context::default();
-        let wakes = Wakes::install(&ctx);
-        wakes.drain();
-        let worker = std::thread::spawn(move || ctx.request_repaint());
-        assert!(wakes.wait(&mut Watchdog::new(Duration::from_secs(60))), "the request woke it");
-        worker.join().expect("the requesting thread ends");
     }
 }

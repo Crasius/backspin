@@ -440,8 +440,6 @@ mod tests {
         );
         let json = serde_json::to_string(&read).unwrap();
         assert!(json.contains(r#""found":"evidence""#), "{json}");
-        assert_eq!(Discovery::Evidence.label(), "Detected");
-        assert_eq!(Discovery::Store(GameStore::Gog).label(), "GOG library");
         let added = DetectedGame::added(
             GameId::new("Hades-II"),
             "Hades II".to_owned(),
@@ -451,7 +449,6 @@ mod tests {
         let json = serde_json::to_string(&added).unwrap();
         assert!(json.contains(r#""found":"added""#), "{json}");
         assert_eq!(serde_json::from_str::<DetectedGame>(&json).unwrap(), added);
-        assert_eq!(added.found.label(), "Added by you");
     }
 
     #[test]

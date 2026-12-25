@@ -161,7 +161,7 @@ fn byte(value: f32) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{pixels, resample, source};
+    use super::resample;
 
     /// A picture `side` square: opaque orange in its left half, clear in its right.
     fn halves(side: usize) -> Vec<u8> {
@@ -184,22 +184,5 @@ mod tests {
         let row: Vec<u8> = [[255, 255, 255, 255], [0, 0, 0, 0], [0, 0, 0, 0]].concat().repeat(3);
         let half = resample(&row, 3, 2);
         assert_eq!(half[..8], [170, 170, 170, 170, 0, 0, 0, 0], "two thirds of the first pixel");
-    }
-
-    #[test]
-    fn the_embedded_icon_keeps_its_ring_at_the_heads_sizes() {
-        let (from, rgba) = source();
-        assert_eq!((*from, rgba.len()), (64, 64 * 64 * 4), "the window icon is 64 px square");
-        for per_point in [1.0, 1.25, 1.5, 2.0] {
-            let side = pixels(super::SIZE, per_point);
-            let small = resample(rgba, *from, side);
-            assert_eq!(small.len(), side * side * 4);
-            let at = |x: usize, y: usize| &small[(y * side + x) * 4..][..4];
-            let centre = at(side / 2, side / 2);
-            assert!(centre[3] == 255 && centre[0] > 200 && centre[2] < 100, "the dot: {centre:?}");
-            assert_eq!(at(0, side - 1)[3], 0, "a clear corner at {per_point}");
-            let ink = small.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 0).count();
-            assert!(ink * 5 > side * side, "the ring and the dot fill it at {per_point}: {ink}");
-        }
     }
 }

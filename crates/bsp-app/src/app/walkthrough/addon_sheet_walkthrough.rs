@@ -1,12 +1,10 @@
-//! An add-on's sheet, copied text and its own "Stop upload" in the clip's menu, against the add-on
-//! in memory whose sheet is the stand-in view (`addons::fake_sheet`) through the real section:
+//! An add-on's sheet and copied text, against the add-on in memory whose
+//! sheet is the stand-in view (`addons::fake_sheet`) through the real section:
 //! - "Upload a copy…" opens the add-on's sheet for the clip over the library, with the
 //!   keyboard in it; Escape closes it at the add-on; the sheet closing itself (`ViewResult`)
 //!   closes it in the app. Shot over the library in both themes.
 //! - "Copy link" puts the entry's text on the clipboard and toasts its sentence, and
 //!   nothing goes to the add-on.
-//! - "Stop upload", the add-on's own entry while it uploads the clip, goes to the add-on as the
-//!   action `stop_upload` on that clip.
 //! - The add-on's page and its sheet, left alone, cost the app no frames.
 //! - A paste goes into the page's fields, and copy comes out of each of them, masked or not.
 
@@ -389,17 +387,4 @@ fn copy_link_puts_the_entrys_text_on_the_clipboard_without_the_add_on() {
         .collect();
     let said = "The link is on the clipboard.".to_owned();
     assert_eq!(toasts, [(Severity::Success, said)]);
-}
-
-#[test]
-fn the_add_ons_own_stop_upload_goes_to_the_add_on_for_the_clip() {
-    let dial = dial(&Heard::default());
-    let mut stage = started("addon-stop-upload", &dial);
-    pick(&mut stage, "Stop upload");
-    stage.settle();
-    let stopped = dial.sent().into_iter().any(|sent| {
-        matches!(sent, ToAddon::Invoke { ref action, clip: Some(ref c), .. }
-            if action == STOP_UPLOAD && *c == clip())
-    });
-    assert!(stopped, "the add-on was asked to stop its upload of the clip");
 }

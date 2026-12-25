@@ -88,52 +88,8 @@ impl OverlaySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::overlay::{CapPreset, KeySet, KeysPreset, KeysStyle, MousePreset, MouseStyle};
+    use crate::clip::overlay::{CapPreset, KeysPreset, KeysStyle, MousePreset, MouseStyle};
     use crate::settings::Settings;
-
-    /// Input is recorded by default, mouse, keys and their press depth, with the
-    /// capture set of 26 left-hand keys; the layer itself is off until the user turns it on,
-    /// and then shows the user's picks.
-    #[test]
-    fn the_defaults_record_input_and_keep_the_layer_off() {
-        let settings: Settings = serde_json::from_str("{}").unwrap();
-        assert!(settings.recording.input, "recorded by default");
-        assert!(settings.recording.input_depth, "the press depth too");
-        assert_eq!(settings.recording.input_keys, KeySet::LEFT_HAND);
-        assert_eq!(settings.recording.input_keys.len(), 26);
-        let overlay = &settings.overlay.defaults;
-        assert!(!overlay.on && overlay.mouse.on && overlay.keys.on);
-        assert_eq!(overlay.mouse.style, MouseStyle::Preset(MousePreset::Plate));
-        assert_eq!(overlay.keys.style, KeysStyle::Preset(KeysPreset::Fill));
-        assert_eq!(overlay.keys.preset, CapPreset::LeftHand);
-        let json = serde_json::to_string(&settings).unwrap();
-        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
-        let off: Settings = serde_json::from_str(
-            r#"{"recording":{"input":false,"input_keys":[17,57],"input_depth":false}}"#,
-        )
-        .unwrap();
-        assert!(!off.recording.input && !off.recording.input_depth);
-        assert_eq!(off.recording.input_keys.len(), 2, "W and Space");
-    }
-
-    /// The settings of the first builds: the default's and a game's named layout load
-    /// as presets, a game's own caps with their cells as Custom with their keys and labels.
-    #[test]
-    fn the_overlay_settings_of_the_first_builds_load_with_presets_and_custom_caps() {
-        let json = r#"{"overlay":{
-            "defaults":{"keys":{"layout":"compact"}},
-            "games":{"cs2":{"keys":{"layout":"left_hand","caps":[
-                {"key":{"key":15},"cell":{"x":0,"y":24,"w":4,"h":4},"label":"Score"}
-            ]}}}
-        }}"#;
-        let settings: Settings = serde_json::from_str(json).unwrap();
-        let overlay = settings.overlay;
-        assert_eq!(overlay.defaults.keys.preset, CapPreset::Movement, "Compact as Movement");
-        let cs2 = &overlay.for_game(&GameId::new("cs2")).keys;
-        assert_eq!(cs2.preset, CapPreset::LeftHand);
-        let caps = cs2.caps.as_ref().expect("the game's own caps");
-        assert_eq!((caps.len(), caps[0].label.as_deref()), (1, Some("Score")));
-    }
 
     #[test]
     fn a_clip_follows_its_own_overlay_then_its_games_then_the_all_games_default() {

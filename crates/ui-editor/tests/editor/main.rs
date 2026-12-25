@@ -19,7 +19,7 @@
 //!   holds it, a key's pill instead of the chrome, the Moments popup and Escape's order, the keys
 //!   sheet, Trim in full screen, the end card's countdown, idle frames, merged plates.
 //! - [`moments`]: a kill's count is no moment of its own: the Viewer's list, the plates, J and L,
-//!   the full-screen popup and pill on a streak clip, its sidecar untouched; its shots.
+//!   the full-screen popup and pill on a streak clip, its sidecar untouched.
 //! - [`overlay`]: the input overlay on a clip with an input track: the lane and the section only
 //!   with input data, T and the switches, the pad's drag, corner and keys, a click on it that
 //!   plays, the look through a reopen, both saves carrying the track, idle frames; its dark shots,

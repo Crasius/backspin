@@ -28,7 +28,7 @@ const FAILURES: [Failure<'static>; 1] = [Failure {
 }];
 
 /// Every state of the card, in its order, with its name.
-pub(crate) fn board_states() -> [(&'static str, JobCard<'static>); 9] {
+fn board_states() -> [(&'static str, JobCard<'static>); 9] {
     let running = Running {
         at: 2,
         of: 5,

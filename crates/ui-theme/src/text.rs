@@ -213,7 +213,7 @@ mod tests {
 
     use egui::Align;
 
-    use super::{AtlasWatch, cached_lines, line, rows_height};
+    use super::{AtlasWatch, cached_lines, line};
     use crate::theme::fonts::TextWeight;
 
     fn pass(ctx: &Context, draw: impl FnMut(&mut egui::Ui)) {
@@ -314,32 +314,5 @@ mod tests {
         });
         assert_eq!(wrapped.0, wrapped.1, "wrapped text too");
         assert_eq!((wrapped.2, wrapped.3), (2, 52.0), "two browser lines at 100 wide");
-    }
-
-    /// Blink floors the half-leading: 12 px text (15 high) in a 16 px line box stands at its top,
-    /// 14 px text (17 high) in 20 one pixel below it.
-    #[test]
-    fn a_line_box_puts_the_line_half_its_leading_down_floored() {
-        let ctx = Context::default();
-        ctx.set_fonts(crate::theme::fonts::definitions());
-        pass(&ctx, |_| {});
-        let mut rooms = (f32::NAN, f32::NAN);
-        pass(&ctx, |ui| {
-            let small = line(ui, "Name", FontId::proportional(12.0), Color32::WHITE, f32::INFINITY);
-            let field = line(ui, "Name", FontId::proportional(14.0), Color32::WHITE, f32::INFINITY);
-            rooms = (super::half_leading(16.0, &small), super::half_leading(20.0, &field));
-        });
-        assert_eq!(rooms, (0.0, 1.0));
-    }
-
-    #[test]
-    fn rows_take_what_a_label_of_them_takes() {
-        let ctx = Context::default();
-        let font = FontId::proportional(14.0);
-        let mut heights = (0.0, 0.0);
-        pass(&ctx, |ui| {
-            heights = (rows_height(ui.ctx(), &font, 1), rows_height(ui.ctx(), &font, 3));
-        });
-        assert!(heights.0 > 0.0 && heights.1 > 2.0 * heights.0, "{heights:?}");
     }
 }

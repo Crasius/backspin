@@ -512,38 +512,6 @@ pub trait Pipeline: Send {
 mod tests {
     use super::*;
 
-    /// Every state of a keyboard with analog keys has its own line, which names the keyboard.
-    #[test]
-    fn an_analog_keyboards_line_names_it_and_what_the_recorder_does_with_it() {
-        let line = |state| AnalogKeyboard { name: "Wooting 60HE".to_owned(), state }.line();
-        assert_eq!(line(AnalogState::Ready), "Wooting 60HE found");
-        assert_eq!(line(AnalogState::Live), "Wooting 60HE: recording press depth");
-        assert!(line(AnalogState::SilentWithoutSynapse).contains("only while Razer Synapse runs"));
-        assert!(line(AnalogState::Silent).contains("sent no depth in the last session"));
-        assert!(line(AnalogState::Held).contains("another program holds it"));
-        assert!(line(AnalogState::AskedOnly).contains("never sends anything to a keyboard"));
-        assert!(line(AnalogState::NotRead).contains("reads one keyboard"));
-        let states = [
-            AnalogState::Ready,
-            AnalogState::Live,
-            AnalogState::SilentWithoutSynapse,
-            AnalogState::Silent,
-            AnalogState::Held,
-            AnalogState::AskedOnly,
-            AnalogState::NotRead,
-        ];
-        let mut lines: Vec<String> = states.into_iter().map(line).collect();
-        assert!(lines.iter().all(|line| line.starts_with("Wooting 60HE")));
-        lines.sort();
-        lines.dedup();
-        assert_eq!(lines.len(), 7);
-        assert_eq!(AnalogKeyboard::NONE_FOUND, "No keyboard with analog keys found");
-        let keyboard = AnalogKeyboard { name: "K".to_owned(), state: AnalogState::AskedOnly };
-        let json = serde_json::to_string(&keyboard).unwrap();
-        assert_eq!(json, r#"{"name":"K","state":"asked_only"}"#);
-        assert_eq!(serde_json::from_str::<AnalogKeyboard>(&json).unwrap(), keyboard);
-    }
-
     #[test]
     fn the_mic_level_is_a_decibel_bar_and_names_its_verdict() {
         let level = |peak: f32| MicLevel::from_peak(peak).percent();

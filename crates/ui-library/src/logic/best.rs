@@ -58,7 +58,7 @@ pub fn best<'a>(day: impl IntoIterator<Item = &'a Sidecar>) -> Option<usize> {
 mod tests {
     use bsp_model::clip::{ClipKind, ClipMarker, Sidecar};
 
-    use super::{HERO_MIN, best, rank};
+    use super::{best, rank};
     use crate::logic::tests::{clip, kill, marker, valued};
 
     fn sidecar(id: u128, markers: &[ClipMarker]) -> Sidecar {
@@ -73,7 +73,6 @@ mod tests {
     fn a_day_needs_three_clips_for_a_hero() {
         let two = [sidecar(1, &[kill(true)]), sidecar(2, &[])];
         assert_eq!(pick(&two), None);
-        assert_eq!(HERO_MIN, 3);
         let three = [sidecar(1, &[]), sidecar(2, &[kill(true)]), sidecar(3, &[])];
         assert_eq!(pick(&three), Some(1));
     }

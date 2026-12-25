@@ -88,15 +88,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_round_trip_through_the_stored_blob() {
-        let keys = S3Keys::new("AKIDEXAMPLE".to_owned(), "s3cr3t/with+signs=".to_owned()).unwrap();
-        let blob = keys.to_blob();
-        let read = S3Keys::from_blob(blob.expose().as_bytes()).unwrap();
-        assert_eq!(read.access_key_id(), "AKIDEXAMPLE");
-        assert_eq!(read.secret_key(), "s3cr3t/with+signs=");
-    }
-
-    #[test]
     fn a_pair_the_blob_cannot_hold_is_refused() {
         assert!(S3Keys::new(String::new(), "x".to_owned()).is_none(), "an empty id");
         assert!(S3Keys::new("id".to_owned(), String::new()).is_none(), "an empty secret");

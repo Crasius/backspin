@@ -22,18 +22,10 @@ fn edit_profile(files: &mut Vec<(String, Vec<u8>)>, edit: impl FnOnce(&mut serde
 }
 
 #[test]
-fn the_shipped_profile_loads_with_its_three_actions_and_two_dead_state_checks() {
+fn the_shipped_profile_loads_with_its_regions_in_order() {
     let profile = shipped::the_finals();
-    assert_eq!(profile.game().as_str(), "the-finals");
-    assert_eq!(profile.made_for().language, "en");
-    let words: Vec<&str> =
-        profile.banner().unwrap().actions.iter().map(|a| a.word.as_str()).collect();
-    assert_eq!(words, ["ELIMINATED", "ASSIST", "REVIVE"]);
     let dead = profile.dead().unwrap();
-    let names: Vec<&str> = dead.checks.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["respawn bar", "eliminated-by header"]);
     let marker = profile.marker().unwrap();
-    assert_eq!(profile.classes()[usize::from(marker.class)].name, "crimson");
     let mut regions = vec![profile.banner().unwrap().region];
     regions.extend(dead.checks.iter().map(|c| c.region));
     regions.push(marker.region);

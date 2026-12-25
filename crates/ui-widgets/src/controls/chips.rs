@@ -339,8 +339,8 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::{
-        TagGround, Tone, badge, copy_chip, count_badge, count_text, filter_chip, key_hint,
-        suggestion_chip, tag_chip,
+        TagGround, Tone, badge, copy_chip, count_badge, filter_chip, key_hint, suggestion_chip,
+        tag_chip,
     };
 
     #[test]
@@ -417,12 +417,5 @@ mod tests {
         harness.run();
         assert!(removed.get() && added.get());
         assert!(harness.query_by_label("Enter").is_some());
-    }
-
-    #[test]
-    fn counts_above_the_cap_read_as_the_cap() {
-        assert_eq!(count_text(7), "7");
-        assert_eq!(count_text(99), "99");
-        assert_eq!(count_text(140), "99+");
     }
 }

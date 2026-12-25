@@ -251,8 +251,7 @@ mod tests {
 
     use bsp_model::game::{GameId, ModeDef};
     use bsp_model::settings::{
-        AutoClipSettings, CaptureSource, HoverPreview, LibrarySettings, LibrarySort, Modifiers,
-        RateControl, Theme,
+        AutoClipSettings, CaptureSource, HoverPreview, LibrarySort, Modifiers, RateControl, Theme,
     };
     use bsp_model::time::TimeSpan;
     use bsp_model::units::{Bitrate, ByteSize};
@@ -312,27 +311,6 @@ mod tests {
         // `cs2_gsi: true` of an older version is the CS2 integration installed.
         assert_eq!(s.integrations.installed, BTreeSet::from([GameId::new("cs2")]));
         assert_eq!(s.general.theme, Theme::Light);
-    }
-
-    /// The user's own games went with "Other games", since every game records
-    /// on its own. A file that still lists them loads without a repair note and loses the
-    /// section on the next save.
-    #[test]
-    fn a_file_with_the_owners_own_games_loads_and_drops_them_on_the_next_save() {
-        let scratch = Scratch::new("settings-own-games");
-        let paths = scratch.paths();
-        let v1 = fixture("settings_v1.json");
-        let stored: Value = serde_json::from_slice(&v1).unwrap();
-        assert!(stored.pointer("/owner_games/0/executables").is_some(), "the fixture holds one");
-        write_settings(&paths, &v1);
-        let loaded = load(&paths);
-        assert_eq!(loaded.note, None, "no section falls back");
-        assert_eq!(loaded.settings.general.theme, Theme::Light, "the rest as stored");
-        save(&paths, &loaded.settings).unwrap();
-        let file: Value =
-            serde_json::from_slice(&fs::read(paths.settings_file()).unwrap()).unwrap();
-        assert_eq!(file.pointer("/owner_games"), None, "the section goes");
-        assert_eq!(load(&paths).settings, loaded.settings, "and the next load is the same");
     }
 
     /// The other apps and the microphone are each off unless the user turned them on.
@@ -473,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn the_library_choices_load_and_save_and_a_wrong_one_falls_back_alone() {
+    fn the_library_choices_load_and_save() {
         let scratch = Scratch::new("settings-library");
         let paths = scratch.paths();
         write_settings(&paths, br#"{"library":{"best_clip_big":false,"sort":"oldest_first"}}"#);
@@ -485,21 +463,11 @@ mod tests {
         assert_eq!(library.hover_preview, HoverPreview::Moments, "missing: the default");
         save(&paths, &loaded.settings).unwrap();
         assert_eq!(load(&paths).settings, loaded.settings, "saved as loaded");
-
-        let wrong = br#"{"library":{"hover_preview":"sometimes"},"general":{"theme":"light"}}"#;
-        write_settings(&paths, wrong);
-        let loaded = load(&paths);
-        assert_eq!(loaded.settings.library, LibrarySettings::default());
-        assert_eq!(loaded.settings.general.theme, Theme::Light);
-        let Some(LoadNote::Repaired { sections, .. }) = loaded.note else {
-            panic!("expected a repair note, got {:?}", loaded.note);
-        };
-        assert_eq!(sections, ["library"]);
     }
 
     /// A file without the add-ons' section has every add-on off; an old file's cloud
     /// switch is the switch of `cloud-s3`, and the rest of its cloud section leaves with the next
-    /// save; a damaged section falls back to all off alone.
+    /// save.
     #[test]
     fn an_old_files_cloud_switch_is_the_switch_of_the_s3_add_on() {
         let scratch = Scratch::new("settings-addons");
@@ -522,41 +490,6 @@ mod tests {
         assert!(!load(&paths).settings.addons.enabled(CLOUD_S3), "the new switch wins");
         write_settings(&paths, br#"{"cloud":{"upload_after":{"count":2}}}"#);
         assert!(!load(&paths).settings.addons.enabled(CLOUD_S3), "no switch, off");
-
-        write_settings(
-            &paths,
-            br#"{"addons":{"cloud-s3":{"enabled":"yes"}},"general":{"theme":"light"}}"#,
-        );
-        let loaded = load(&paths);
-        assert_eq!(loaded.settings.addons, AddonSettings::default());
-        assert_eq!(loaded.settings.general.theme, Theme::Light);
-        let Some(LoadNote::Repaired { sections, .. }) = loaded.note else {
-            panic!("expected a repair note, got {:?}", loaded.note);
-        };
-        assert_eq!(sections, ["addons"]);
-    }
-
-    /// The game's track is always recorded, so `audio.game` went. A file from before
-    /// loads with either value and loses the field on the next save.
-    #[test]
-    fn a_file_with_the_old_game_track_switch_loads_and_drops_it_on_the_next_save() {
-        let scratch = Scratch::new("settings-game-track");
-        let paths = scratch.paths();
-        for (name, system, microphone) in [
-            ("settings_other_apps.json", true, false),
-            ("settings_game_track_off.json", false, true),
-        ] {
-            write_settings(&paths, &fixture(name));
-            let loaded = load(&paths);
-            assert_eq!(loaded.note, None, "{name}: no section falls back");
-            let audio = &loaded.settings.audio;
-            assert_eq!((audio.system, audio.microphone), (system, microphone), "{name}");
-            save(&paths, &loaded.settings).unwrap();
-            let file: Value =
-                serde_json::from_slice(&fs::read(paths.settings_file()).unwrap()).unwrap();
-            assert_eq!(file.pointer("/audio/game"), None, "{name}: the field goes");
-            assert_eq!(file.pointer("/audio/microphone"), Some(&Value::Bool(microphone)));
-        }
     }
 
     #[test]

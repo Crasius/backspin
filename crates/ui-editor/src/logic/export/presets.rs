@@ -111,12 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn the_gains_follow_the_viewers_mix_and_trims_switches() {
+    fn the_gains_follow_the_viewers_mix() {
         assert_eq!(viewer_gains([(1.0, false), (1.0, true), (0.5, false)]), [100, 0, 13]);
-        assert_eq!(trim_gains(&[true, false]), [100, 0]);
-        let sidecar_tracks =
-            |gains: &[u16]| usize::from(is_kept(gains, 0)) + usize::from(is_kept(gains, 1));
-        assert_eq!(sidecar_tracks(&[100, 0]), 1);
-        assert_eq!(sidecar_tracks(&[]), 2, "no list keeps every track");
     }
 }

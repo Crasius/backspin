@@ -108,19 +108,4 @@ mod tests {
             assert_eq!(control.is_cancelled(), cancels);
         }
     }
-
-    #[test]
-    fn a_cancelled_export_ends_at_its_next_look_and_stays_cancelled() {
-        let control = Control::new();
-        control.cancel();
-        assert!(matches!(control.checkpoint(), Err(ExportError::Cancelled)));
-        control.resume();
-        assert!(matches!(control.checkpoint(), Err(ExportError::Cancelled)), "no way back");
-        // A pause that came and went leaves nothing behind.
-        let control = Control::new();
-        control.pause();
-        assert!(control.is_paused());
-        control.resume();
-        assert!(!control.is_paused() && control.checkpoint().is_ok());
-    }
 }

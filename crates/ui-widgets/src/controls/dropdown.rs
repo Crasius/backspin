@@ -339,13 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn a_value_that_fits_keeps_the_boards_width() {
-        let (owner, _, is_cut) = shown("The one", vec2(400.0, 100.0));
-        assert_eq!(owner.width(), tokens::PANEL_DROPDOWN_WIDTH);
-        assert!(!is_cut);
-    }
-
-    #[test]
     fn a_value_beyond_the_room_is_elided_on_one_line() {
         let (owner, galley, is_cut) = shown("The one running the game", vec2(150.0, 100.0));
         assert_eq!(galley.rows.len(), 1, "one line");

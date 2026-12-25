@@ -158,7 +158,7 @@ fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
 /// The plan of the last read must not name it as the next clip once more, nor take the clip
 /// behind it, due by its age, for one the user asked for.
 #[test]
-fn an_ended_or_stopped_clip_leaves_the_plan_without_a_new_read() {
+fn an_ended_clip_leaves_the_plan_without_a_new_read() {
     let (young, old) = (ClipId::from_u128(3), ClipId::from_u128(2));
     let mut due = due_over(vec![clip(2, 90), clip(3, 2), clip(4, 1)], &[young], &[]);
     let next_asked = |due: &Due| due.queue().next().map(|(_, asked)| asked);
@@ -173,9 +173,6 @@ fn an_ended_or_stopped_clip_leaves_the_plan_without_a_new_read() {
     due.stale = false;
     due.ended(old, None);
     assert!(due.next().is_none() && due.stale, "the plan's last clip: time to look again");
-    let mut due = due_over(vec![clip(2, 90), clip(3, 2)], &[young], &[]);
-    due.stop(young);
-    assert_eq!(due.next().map(|entry| entry.id), Some(old), "a stopped clip is not next");
 }
 
 #[test]

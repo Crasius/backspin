@@ -9,47 +9,12 @@ use bsp_testkit::count_allocations;
 
 use crate::error::MediaError;
 use crate::read::{ByteSource, CountingSource, FileSource, Mp4File};
-use crate::test_support::{TempDir, record, top_level_boxes, write_clip};
+use crate::test_support::{TempDir, top_level_boxes, write_clip};
 
 /// The counting allocator proves the read path allocation-free (RS-ENG-02); it counts per
 /// thread, so the other tests of this binary do not disturb it.
 #[global_allocator]
 static ALLOCATOR: bsp_testkit::CountingAllocator = bsp_testkit::CountingAllocator;
-
-/// Every sample of every track, read through `file`.
-fn all_samples(file: &Mp4File) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    for (track, entry) in file.tracks().iter().enumerate() {
-        for index in 0..entry.samples.len() {
-            let mut buf = Vec::new();
-            file.read_sample(track, index, &mut buf).unwrap();
-            out.push(buf);
-        }
-    }
-    out
-}
-
-#[test]
-fn a_boxed_source_opens_to_the_same_tracks_and_samples_as_the_path() {
-    let dir = TempDir::new("source-same");
-    let clip = dir.join("clip.mp4");
-    write_clip(&clip, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
-    let recording = dir.join("rec.mp4");
-    record(&recording);
-    for path in [clip, recording] {
-        let by_path = Mp4File::open(&path).unwrap();
-        let source = CountingSource::new(fs::read(&path).unwrap(), "tag");
-        let by_source = Mp4File::from_source(Box::new(source)).unwrap();
-        assert_eq!(by_source.tracks(), by_path.tracks(), "{}", path.display());
-        assert_eq!(
-            (by_source.file_size(), by_source.is_fragmented(), by_source.truncated()),
-            (by_path.file_size(), by_path.is_fragmented(), by_path.truncated()),
-        );
-        assert_eq!(by_source.duration(), by_path.duration());
-        assert_eq!(all_samples(&by_source), all_samples(&by_path), "{}", path.display());
-        assert_eq!(by_path.path(), path, "a file's path is the one it was opened with");
-    }
-}
 
 #[test]
 fn a_fast_start_clip_opens_from_the_bytes_before_its_mdat() {

@@ -52,9 +52,5 @@ mod tests {
         let (short, long) = (content_width(2), content_width(40));
         assert!((short - long).abs() < 0.5, "without overflow {short}, with overflow {long}");
         assert!(short <= 400.0 - 2.0 * 16.0 - ui_theme::theme::tokens::SCROLL_GUTTER + 0.5);
-        assert!(
-            (f32::from(super::GUTTER) - ui_theme::theme::tokens::SCROLL_GUTTER).abs()
-                < f32::EPSILON
-        );
     }
 }

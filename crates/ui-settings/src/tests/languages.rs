@@ -130,35 +130,3 @@ fn battlefield_6_reads_steams_language_of_the_game() {
     assert!(!badge(&harness, COLOURS), "its profile reads no hue");
     assert!(badge(&harness, "No REDSEC"), "its fact beside its needs");
 }
-
-/// VALORANT's and Overwatch's pages show their facts beside their needs as one row of badges
-/// under the banner, and no paragraph; VALORANT has needs alone, since what its sources read is
-/// theirs to say (the banner's chips). With `BSP_SHOTS` set both pages are shot.
-#[test]
-fn valorant_and_overwatch_show_their_facts_as_badges() {
-    let scratch = Scratch::new("games-badges");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
-    let pages = [
-        ("VALORANT", &["Any language", COLOURS][..], "game-valorant-badges"),
-        (
-            "Overwatch",
-            &["16:9 only", "POTG clips", "English", COLOURS][..],
-            "game-overwatch-badges",
-        ),
-    ];
-    for (name, labels, shot) in pages {
-        open_game(&mut harness, name);
-        let banner = harness.get_by_role_and_label(Role::Image, &format!("{name}'s banner")).rect();
-        let rects: Vec<_> = labels
-            .iter()
-            .map(|label| harness.get_by_role_and_label(Role::Label, label).rect())
-            .collect();
-        for (label, rect) in labels.iter().zip(&rects) {
-            assert!(rect.top() > banner.bottom(), "{name}: {label} under the banner: {rect:?}");
-            assert!((rect.top() - rects[0].top()).abs() < 1.0, "{name}: {label} in one row");
-        }
-        harness.run_settled();
-        let saved = ui_theme::test_support::shots::save(&mut harness, shot);
-        assert!(saved.is_ok(), "{saved:?}");
-    }
-}

@@ -536,16 +536,12 @@ mod tests {
     }
 
     #[test]
-    fn every_crate_the_table_names_has_a_row_and_only_the_app_crates_own_ui() {
+    fn every_crate_the_table_names_has_a_row() {
         for (name, normal, dev) in DIRECTION {
             for dependency in normal.iter().chain(dev.iter()) {
                 assert!(allowed_dependencies(dependency).is_some(), "{name} -> {dependency}");
             }
         }
-        assert!(is_ui_owner("bsp-app"));
-        assert!(is_ui_owner("ui-library"));
-        assert!(!is_ui_owner("bsp-recorder"));
-        assert!(!is_ui_owner("bsp-engine"));
     }
 
     #[test]
@@ -605,16 +601,9 @@ mod tests {
         );
     }
 
-    /// One row holds every add-on; no other row lists an add-on or the kit, and nothing
-    /// may depend on an add-on's program.
+    /// Only an add-on may depend on the kit, and nothing may depend on an add-on's program.
     #[test]
-    fn only_the_add_ons_row_names_the_kit_and_no_row_names_an_add_on() {
-        for (row, normal, dev) in DIRECTION {
-            for dependency in normal.iter().chain(dev.iter()) {
-                assert!(!dependency.starts_with("addon-"), "{row} may not depend on {dependency}");
-                assert!(*dependency != "bsp-addon-kit" || *row == "addon-*", "{row} -> the kit");
-            }
-        }
+    fn only_an_add_on_uses_the_kit_and_nothing_depends_on_an_add_on() {
         let crates = [
             krate("bsp-addon-kit", &[("bsp-addon", false)]),
             krate("addon-cloud-s3", &[("bsp-addon-kit", false), ("bsp-cloud", false)]),

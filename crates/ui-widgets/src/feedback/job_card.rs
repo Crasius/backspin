@@ -654,4 +654,4 @@ fn mini_button(ui: &mut Ui, (rect, card): (Rect, Id), icon: icons::Icon, name: &
 
 #[cfg(test)]
 #[path = "job_card_tests.rs"]
-pub(crate) mod tests;
+mod tests;

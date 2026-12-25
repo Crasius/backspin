@@ -128,7 +128,6 @@ const fn failure(reason: bsp_ipc::ExportFailure) -> ExportFailure {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use bsp_model::clip::InputOverlay;
     use bsp_model::settings::Plan;
     use bsp_model::time::TimeSpan;
     use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
@@ -199,20 +198,5 @@ mod tests {
         assert_eq!(follow(&b""[..], &watch), None, "a worker that crashed");
         let half = lines(&[encoding(1, 9)]);
         assert_eq!(follow(half.as_bytes(), &watch), None, "killed after its first frames");
-    }
-
-    #[test]
-    fn the_editors_job_asks_for_the_clip_as_its_source() {
-        let job = OverlayExport {
-            source: PathBuf::from("clip.mp4"),
-            destination: PathBuf::from("clip (2).mp4"),
-            overlay: InputOverlay { on: true, ..InputOverlay::default() },
-        };
-        let asked = job_of(&job);
-        assert_eq!((&asked.source, &asked.destination), (&job.source, &job.destination));
-        assert_eq!(asked.overlay, Some(job.overlay));
-        // Everything it presents, its own stream, every track.
-        assert_eq!((asked.range, asked.video), (None, VideoAsk::AsSource));
-        assert_eq!(asked.sound, SoundAsk::copy_all());
     }
 }

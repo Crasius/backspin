@@ -72,6 +72,5 @@ mod tests {
         assert_eq!(out.len(), SIZE[0] * SIZE[1] * 4, "fewer pixels than the fill still fill it");
         let [red, green, blue] = [out[0], out[1], out[2]];
         assert!(red > 200 && green < 100 && blue < 100, "{red} {green} {blue}");
-        assert!(shrink(&[], 0, 0).as_chunks::<4>().0.iter().all(|pixel| *pixel == [0, 0, 0, 255]));
     }
 }

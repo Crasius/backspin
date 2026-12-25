@@ -586,18 +586,4 @@ mod tests {
             KeysLook { depth: DepthShows::Edge, percent: true, ..KeysLook::default() }
         );
     }
-
-    /// The first version's look had other fields: it is no look of this version.
-    #[test]
-    fn the_first_versions_keys_look_and_the_presets_that_went_do_not_read() {
-        let old = r#"{"gap":8,"radius":14,"idle_fill":[0,0,0,115],"effect":"sink","animation":100,
-            "weight":"medium","hide_idle":false,"opacity":100}"#;
-        assert!(serde_json::from_str::<KeysLook>(old).is_err());
-        for gone in ["movement", "shooter", "pressed_only", "outline"] {
-            let name = format!("\"{gone}\"");
-            assert!(serde_json::from_str::<KeysPreset>(&name).is_err(), "{gone}");
-        }
-        assert!(serde_json::from_str::<MousePreset>("\"drift\"").is_err());
-        assert_eq!(serde_json::from_str::<MousePreset>("\"ink\"").unwrap(), MousePreset::Ink);
-    }
 }

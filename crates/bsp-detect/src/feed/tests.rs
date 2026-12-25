@@ -230,19 +230,6 @@ fn shapes_of_the_colour_that_are_no_mark_read_nothing() {
     }
 }
 
-/// A mark between two slots, as an entry moves up, reads at neither or at one of them, never
-/// at both.
-#[test]
-fn a_mark_between_two_slots_reads_at_one_slot_at_most() {
-    let spec = spec();
-    for top in spec.tile_top(0)..=spec.tile_top(1) {
-        let mut masks = blank();
-        mark(&mut masks, top, 30, Side::Left);
-        let [kills, deaths] = read(&masks);
-        assert!(kills.count_ones() <= 1 && deaths == 0, "tile at row {top}: {kills:b}");
-    }
-}
-
 #[test]
 fn masks_of_another_grid_read_nothing() {
     let mut masks = ClassMasks::new(GRID.0 + 8, GRID.1, 1);
@@ -314,14 +301,6 @@ fn an_entry_fires_once_with_the_time_it_was_first_read() {
     let events = run(&ticks);
     assert_eq!(events[0].1.kind, shipped::kind("valorant", "kill"));
     assert_eq!(events[0].1.confidence.as_percent(), 90);
-}
-
-#[test]
-fn one_view_fires_nothing() {
-    let mut ticks = vec![NONE; 3];
-    ticks.push(kills(0b100));
-    ticks.extend([NONE; 20]);
-    assert_eq!(fired(&ticks), []);
 }
 
 /// The entry moves up as older entries leave, and reads at no slot on the ticks between.

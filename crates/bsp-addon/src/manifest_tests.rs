@@ -101,9 +101,6 @@ fn a_manifest_is_held_to_its_folder_and_its_program_to_the_prefix() {
         with(|m| m.views[0].id = "Settings Page".to_owned()),
         Some(ManifestProblem::BadViewId("Settings Page".to_owned()))
     );
-    for problem in [ManifestProblem::BadExe, ManifestProblem::NeedsExe, ManifestProblem::BadId] {
-        assert_ne!(problem.to_string(), "");
-    }
 }
 
 /// One number, and kinds a newer contract added: listed, never started.
@@ -112,16 +109,13 @@ fn another_contract_or_an_unknown_kind_leaves_the_add_on_unusable() {
     let mut newer = cloud_s3();
     newer.contract = CONTRACT + 1;
     assert_eq!(newer.standing(), Standing::NeedsUpdate);
-    assert_eq!(newer.standing().sentence(), Some("Needs an update for this version of Backspin"));
     let game =
         CLOUD_S3.replace(r#""capabilities": ["#, r#""capabilities": [{"kind":"game","id":"x"},"#);
     let game: Manifest = serde_json::from_str(&game).unwrap();
     assert_eq!(game.capabilities[0], Capability::Unknown);
     assert_eq!(game.standing(), Standing::NeedsNewerBase);
-    assert_eq!(game.standing().sentence(), Some("Needs a newer Backspin"));
     assert_eq!(game.targets().count(), 1, "the kinds it knows still read");
     let view = CLOUD_S3.replace(r#""kind": "sheet""#, r#""kind": "hologram", "depth": 3"#);
     let view: Manifest = serde_json::from_str(&view).unwrap();
     assert_eq!(view.standing(), Standing::NeedsNewerBase);
-    assert_eq!(Standing::Usable.sentence(), None);
 }

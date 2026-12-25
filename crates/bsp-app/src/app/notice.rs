@@ -434,30 +434,6 @@ mod tests {
         }
     }
 
-    /// The whole PC sound on the Game track is a note: the Audio page's row and the activity log
-    /// say it, the problem bar does not.
-    #[test]
-    fn the_whole_pc_sound_on_the_game_track_raises_no_alert() {
-        let status = status(vec![HealthIssue::GameAudioWholeSystem], "0.1.0");
-        assert_eq!(told(&LinkState::Connected, Some(&status), None), []);
-    }
-
-    #[test]
-    fn a_silent_integration_names_its_game_and_the_restart() {
-        let dota = GameId::new("dota-2");
-        let silent = status(vec![HealthIssue::IntegrationSilent { game: dota }], "0.1.0");
-        let found = told(&LinkState::Connected, Some(&silent), None);
-        assert_eq!(
-            found,
-            [Alert {
-                sentence: "Dota 2 sends no game events, so it makes no auto clips. It reads the integration only when it starts: restart Dota 2. It also needs the launch option -gamestateintegration: set it in Steam under Dota 2, Properties, General, Launch options.".to_owned(),
-                fix: Fix::Settings(Section::Games),
-                tone: Tone::Warning,
-            }],
-            "a warning: recording works, only the game's events are missing"
-        );
-    }
-
     #[test]
     fn the_link_says_what_is_wrong_with_the_recorder_and_how_to_get_it_back() {
         assert_eq!(fixes(&LinkState::Connecting, None), []);

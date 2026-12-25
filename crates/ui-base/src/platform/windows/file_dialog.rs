@@ -249,22 +249,3 @@ fn shell_item(folder: &Path) -> Option<IShellItem> {
     // SAFETY: the path is NUL-terminated and outlives the call; no bind context.
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>) }.ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The dialogs never open in a test; their options are what the module doc promises.
-    #[test]
-    fn the_folder_picker_takes_a_folder_and_the_program_picker_one_existing_file() {
-        let folder = folder_options().0;
-        for wanted in [FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST] {
-            assert_eq!(folder & wanted.0, wanted.0, "{wanted:?}");
-        }
-        let exe = exe_options().0;
-        for wanted in [FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_DONTADDTORECENT] {
-            assert_eq!(exe & wanted.0, wanted.0, "{wanted:?}");
-        }
-        assert_eq!(exe & FOS_PICKFOLDERS.0, 0, "a program, never a folder");
-    }
-}

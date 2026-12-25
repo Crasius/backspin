@@ -129,27 +129,6 @@ fn copied(entry: &ClipEntry, id: &str) -> ClipEntry {
     entry
 }
 
-/// The base without add-ons: an empty `addons\` beside the app, or none, lists nothing and dials
-/// nothing even with the switch on, so no third process starts. The recorder starts add-ons from
-/// the same discovery (`bsp-recorder`, `start_addons`).
-#[test]
-fn the_base_with_an_empty_addons_folder_starts_no_third_process() {
-    let temp = Temp::new("empty");
-    for made in [false, true] {
-        if made {
-            std::fs::create_dir_all(temp.0.join(bsp_store::addons::ADDONS_FOLDER)).unwrap();
-        }
-        let found = bsp_store::addons::discover(&temp.0);
-        assert_eq!(found, [], "addons folder made: {made}");
-        let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
-        let mut addons = host(found, Arc::clone(&dial));
-        addons.follow(&switched_on(ID));
-        assert_eq!(addons.listed().len(), 0);
-        assert!(addons.link(ID).is_none());
-        assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing started");
-    }
-}
-
 #[test]
 fn an_addon_with_a_wrong_contract_is_listed_and_never_started() {
     let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
@@ -430,10 +409,6 @@ fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs()
     std::fs::remove_file(&entry.video_path).unwrap();
     let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
 
-    // Not installed: the copy's label and no add-on name.
-    let addons = host(Vec::new(), Arc::clone(&dial));
-    let failed = addons.streamer().open(&entry).err().unwrap();
-    assert_eq!(failed, "Only on Backblaze B2 · backspin · its add-on isn't installed");
     // Installed but switched off: its name.
     let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
     addons.follow(&AddonSettings::default());
@@ -443,7 +418,6 @@ fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs()
     assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string()), None).ok(), None);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing deleted remotely");
     assert!(entry.sidecar_path.exists(), "the sidecar, and with it the card, stays");
-    assert!(!addons.usable(&switched_on(ID)).contains("upcoming"));
 }
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.

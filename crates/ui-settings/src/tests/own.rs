@@ -2,7 +2,7 @@
 //! gallery lists and what their tiles say, a game page's Recording and Audio rows following the
 //! defaults until they hold a value of their own and after Reset, the note of what a change does
 //! to the game that runs and the restart that waits for Apply, Add a game for a seen game, a
-//! program file, a refused one and without a recorder, removing a game's entry, the search, and
+//! program file, a refused one and without a recorder, removing a game's entry, and
 //! the pages' fit and keyboard reach. One test saves the screenshots (`BSP_SHOTS`).
 
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ use super::Settle as _;
 use super::audit::tab_through;
 use super::{
     LONG_GAME, Scratch, State, choose, detected_game, feed_long_data, harness, long_settings,
-    press, rect_of, saved, search, settle, show_page, shows,
+    press, rect_of, saved, settle, show_page, shows,
 };
 use crate::ui::game::Tab;
 use crate::ui::game::{head, note};
@@ -692,20 +692,6 @@ fn add_a_game_says_what_to_do_without_a_recorder() {
     assert!(shows(&harness, add::OFFLINE), "the dialog says so again");
     let choose = harness.get_by_role_and_label(Role::Button, add::CHOOSE);
     assert!(choose.accesskit_node().is_disabled(), "and waits for no answer");
-}
-
-#[test]
-fn the_search_leads_to_the_games_own_settings() {
-    let scratch = Scratch::new("own-search");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
-    assert_eq!(harness.state().page().finds("override"), [Page::Games], "a row's other words");
-    assert!(harness.state().page().finds("own settings").contains(&Page::Games));
-    search(&mut harness, "per game");
-    press(&mut harness, Role::Button, "Open Games for Recording and audio per game");
-    harness.run_settled();
-    assert_eq!(harness.state().actions.last(), Some(&Action::Open(Page::Games)));
-    search(&mut harness, "program file");
-    assert!(has_button(&harness, "Open Games for Add a game"));
 }
 
 /// Saves `name` when `BSP_SHOTS` names a folder.

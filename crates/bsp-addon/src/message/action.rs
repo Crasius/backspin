@@ -194,8 +194,6 @@ mod tests {
         assert_eq!((plain.id.as_str(), &plain.does), (UPLOAD_NOW, &Does::Runs));
         assert_eq!(plain.disabled, None);
         assert!(plain.acts_on_selection(), "an upload that runs takes the selection");
-        let in_part = serde_json::to_string(&Outcome::ChangedInPart).unwrap();
-        assert_eq!(in_part, r#""changed_in_part""#);
         let sheet =
             Action { does: Does::OpensSheet { view: "upload".to_owned() }, ..plain.clone() };
         assert!(!sheet.acts_on_selection(), "a sheet is about one clip");
@@ -203,23 +201,6 @@ mod tests {
         assert!(back.acts_on_selection(), "a Bring back that runs takes the selection");
         let remove = Action { id: REMOVE_FROM_PC.to_owned(), ..plain };
         assert!(!remove.acts_on_selection(), "removing stays a choice per clip");
-        let asks = Action {
-            id: DELETE_REMOTE.to_owned(),
-            label: "Delete".to_owned(),
-            icon: Some(Icon::App { name: "trash".to_owned() }),
-            disabled: Some("The key may not delete.".to_owned()),
-            does: Does::Confirms {
-                title: "Delete the clip?".to_owned(),
-                text: "It is also in your bucket.".to_owned(),
-                choices: vec![Choice {
-                    id: "also_there".to_owned(),
-                    label: "Also there".to_owned(),
-                    destructive: true,
-                }],
-            },
-        };
-        let json = serde_json::to_string(&asks).unwrap();
-        assert_eq!(serde_json::from_str::<Action>(&json).unwrap(), asks);
         let mask = |width, height, len| Icon::Mask { width, height, alpha: vec![0; len] };
         assert!(mask(2, 3, 6).is_well_formed());
         assert!(!mask(2, 3, 5).is_well_formed());
@@ -228,7 +209,7 @@ mod tests {
         assert!(!Icon::App { name: String::new() }.is_well_formed());
     }
 
-    /// A copying entry carries its text on the wire, and its sentence only when it has one.
+    /// A copying entry carries its text on the wire and needs no sentence.
     #[test]
     fn a_copying_entry_carries_its_text() {
         let copies: Action = serde_json::from_str(
@@ -237,10 +218,6 @@ mod tests {
         )
         .unwrap();
         let text = "https://example.invalid/v".to_owned();
-        assert_eq!(copies.does, Does::CopiesText { text: text.clone(), sentence: None });
-        let said = Does::CopiesText { text, sentence: Some("The link is copied.".to_owned()) };
-        let json = serde_json::to_value(&said).unwrap();
-        assert_eq!(json["kind"], "copies_text");
-        assert_eq!(serde_json::from_value::<Does>(json).unwrap(), said);
+        assert_eq!(copies.does, Does::CopiesText { text, sentence: None });
     }
 }

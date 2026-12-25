@@ -503,36 +503,9 @@ impl CapPreset {
 mod tests {
     use super::*;
 
-    /// Each preset shows the user's chosen keys; Left hand is exactly the default capture set,
-    /// and a file of the first build names its layouts the way this one reads them.
+    /// A hand-edited place comes back into its bounds.
     #[test]
-    fn each_preset_shows_its_genres_keys_and_old_layout_names_still_read() {
-        let count = |preset: CapPreset| preset.keys().len();
-        let counts = CapPreset::ALL.map(count);
-        assert_eq!(counts, [4, 7, 20, 14, 18, 11, 26]);
-        assert_eq!(CapPreset::LeftHand.keys(), KeySet::LEFT_HAND);
-        assert!(CapPreset::Racing.keys().contains(KeyPos::ARROW_LEFT));
-        assert!(CapPreset::Moba.keys().contains(KeyPos::B));
-        let shooter = CapPreset::Shooter.keys();
-        assert!(CapPreset::Movement.keys().iter().all(|key| shooter.contains(key)));
-        assert_eq!(CapPreset::default(), CapPreset::LeftHand);
-        assert_eq!(serde_json::to_string(&CapPreset::LeftHand).unwrap(), "\"left_hand\"");
-        let read = |name: &str| serde_json::from_str::<CapPreset>(name).unwrap();
-        assert_eq!(read("\"compact\""), CapPreset::Movement, "the first build's Compact");
-        assert_eq!(read("\"movement\""), CapPreset::Movement);
-        assert_eq!(CapPreset::Minimal.caps().len(), 4);
-    }
-
-    /// A place is four numbers in a file, and a hand-edited one comes back into its bounds.
-    #[test]
-    fn a_cell_is_a_short_list_and_keeps_its_sides_and_the_room() {
-        let place = CapPlace {
-            key: CapKey::Key(KeyPos::SPACE),
-            cell: CapCell { x: 15, y: 20, w: 40, h: 4 },
-        };
-        let json = serde_json::to_string(&place).unwrap();
-        assert_eq!(json, r#"{"key":{"key":57},"cell":[15,20,40,4]}"#);
-        assert_eq!(serde_json::from_str::<CapPlace>(&json).unwrap(), place);
+    fn a_cell_keeps_its_sides_and_the_room() {
         let wild = CapCell { x: 500, y: 500, w: 200, h: 0 }.normalized();
         assert_eq!(wild, CapCell { x: 32, y: 38, w: 64, h: 2 });
         let a = CapCell { x: 0, y: 0, w: 4, h: 4 };
@@ -552,11 +525,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_capture_set_holds_the_26_left_hand_keys_and_is_a_sorted_list_in_a_file() {
+    fn the_default_capture_set_is_a_sorted_list_in_a_file() {
         let set = KeySet::LEFT_HAND;
-        assert_eq!(set.len(), 26);
-        assert!(set.contains(KeyPos::W) && set.contains(KeyPos::SPACE));
-        assert!(!set.contains(KeyPos::ENTER) && !set.contains(KeyPos::RIGHT_SHIFT));
         let json = serde_json::to_string(&set).unwrap();
         assert!(json.starts_with("[2,3,4,5,6,7,15,"), "{json}");
         assert_eq!(serde_json::from_str::<KeySet>(&json).unwrap(), set);

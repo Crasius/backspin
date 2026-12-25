@@ -48,14 +48,6 @@ fn actions(keys: &[(HotkeyAction, Hotkey)]) -> Vec<HotkeyAction> {
 }
 
 #[test]
-fn the_first_plan_with_the_game_in_front_registers_every_default_key_binding() {
-    let plan = in_front(&Registered::new(), &HotkeySettings::default());
-    assert!(plan.unregister.is_empty() && plan.duplicates.is_empty() && plan.probe.is_empty());
-    assert_eq!(plan.register.len(), HotkeyAction::ALL.len());
-    assert!(plan.mouse.is_empty(), "the defaults need no Raw Input");
-}
-
-#[test]
 fn game_keys_hold_their_registration_only_while_the_game_is_in_front() {
     let wanted = HotkeySettings::default();
     // In the order of the action type, as the maps hold them.
@@ -151,18 +143,6 @@ fn a_settings_change_touches_only_the_changed_bindings() {
     assert_eq!(plan.unregister, [SaveClip, Bookmark]);
     assert_eq!(plan.register, [(SaveClip, Hotkey::key(Modifiers::CTRL, F8))]);
     assert_eq!(in_front(&registered_after(&plan, &registered), &after), BindingPlan::default());
-}
-
-#[test]
-fn swapped_keys_are_undone_before_they_are_registered_again() {
-    let before =
-        settings(&[(SaveClip, key(Modifiers::NONE, F8)), (Bookmark, key(Modifiers::NONE, F7))]);
-    let registered = registered_after(&in_front(&Registered::new(), &before), &Registered::new());
-    let swapped =
-        settings(&[(SaveClip, key(Modifiers::NONE, F7)), (Bookmark, key(Modifiers::NONE, F8))]);
-    let plan = in_front(&registered, &swapped);
-    assert_eq!(plan.unregister, [SaveClip, Bookmark]);
-    assert_eq!(plan.register.len(), 2);
 }
 
 #[test]

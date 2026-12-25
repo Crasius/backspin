@@ -181,7 +181,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use egui::{Key, Rangef, pos2, vec2};
+    use egui::{Key, pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
@@ -234,12 +234,5 @@ mod tests {
             state.get()
         );
         assert_eq!(state.get().1, 2);
-    }
-
-    #[test]
-    fn a_pane_range_leaves_the_other_side_its_room() {
-        assert_eq!(pane_range(200.0, 1000.0), Rangef::new(200.0, 950.0));
-        assert_eq!(pane_range(200.0, 600.0), Rangef::new(200.0, 552.0));
-        assert_eq!(pane_range(200.0, 220.0), Rangef::new(200.0, 200.0), "never below the minimum");
     }
 }

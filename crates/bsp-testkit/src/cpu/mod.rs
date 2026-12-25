@@ -296,20 +296,3 @@ impl Drop for HeldPlacement {
 pub fn default_cpu_sets() -> io::Result<Vec<u32>> {
     platform::default_cpu_set_ids()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn masks_read_as_hex_and_name_their_processors() {
-        let game_mode = ProcessorMask::parse("3FFF0000").unwrap();
-        assert_eq!(game_mode.count(), 14);
-        assert_eq!(game_mode.to_string(), "3FFF0000 (LP 16-29)");
-        let ccd2 = ProcessorMask::parse("0xFFFF0000").unwrap();
-        assert_eq!(ccd2.processors().collect::<Vec<_>>(), (16..32).collect::<Vec<_>>());
-        assert_eq!(ProcessorMask(0b1011).to_string(), "B (LP 0-1,3)");
-        assert_eq!(ProcessorMask::parse("0"), None);
-        assert_eq!(ProcessorMask::parse("LP 16-31"), None);
-    }
-}

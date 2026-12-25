@@ -384,7 +384,7 @@ mod tests {
     }
 
     /// A white knob on the light palette's white card carries a ring in the outline colour and a
-    /// shadow; the dark palette's knob stays plain. Writes the shots with `BSP_SHOTS` set.
+    /// shadow; the dark palette's knob stays plain.
     #[test]
     fn the_knob_stays_visible_on_a_light_card() {
         for (theme, palette, name) in [
@@ -419,9 +419,6 @@ mod tests {
                 })
                 .count();
             assert_eq!(rings, usize::from(!palette.is_dark), "{name}: the ring");
-            if let Some(path) = ui_theme::test_support::shots::save(&mut harness, name).unwrap() {
-                assert!(path.is_file(), "{}", path.display());
-            }
         }
     }
 

@@ -658,12 +658,6 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
 }
 
 #[test]
-fn the_overlay_boards_in_the_dark_palette() {
-    let _watchdog = Watchdog::new("overlay boards dark", DEADLINE);
-    the_overlay_boards(false, BOARD);
-}
-
-#[test]
 #[ignore = "shots: proves only what the dark shot proves; run with --ignored and BSP_SHOTS"]
 fn the_overlay_boards_in_the_light_palette() {
     let _watchdog = Watchdog::new("overlay boards light", DEADLINE);

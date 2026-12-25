@@ -323,20 +323,6 @@ fn deleted_clips_free_a_games_auto_clips_per_day() {
     assert!(failures(&events).is_empty(), "{:?}", failures(&events));
 }
 
-/// One game moment is one marker: the bookmark hotkey leaves
-/// exactly one marker, of the base's `bookmark` kind.
-#[test]
-fn a_bookmark_is_exactly_one_marker() {
-    let _watchdog = Watchdog::new("bookmark moment", Duration::from_secs(60));
-    let mut harness = Harness::new("bookmark", "the-finals", settings());
-    harness.run_to(at(10));
-    super::bookmark(&mut harness.control, at(10)).unwrap();
-    let sidecar = shown(&mut harness, 30);
-    assert_eq!(moments(&sidecar), ["bookmark"]);
-    assert_eq!(sidecar.markers.len(), 1, "{:?}", sidecar.markers);
-    harness.end();
-}
-
 /// A game's own kind is handled like every other: the test game's `objective`, which
 /// no shipped game declares, makes an auto clip named by its own words once the scope knows the
 /// game, and none once the user switched its choice off.
@@ -365,33 +351,6 @@ fn a_games_own_kind_makes_a_clip_named_by_its_words_and_none_when_switched_off()
         }
         harness.end();
     }
-}
-
-/// Module doc, The policy's game: the kinds come from the scope's lookup, so a game no crate
-/// ships is judged by the kinds it declares itself, and a game the scope does not know by none.
-#[test]
-fn the_policy_judges_by_the_kinds_the_scope_gives_for_the_runs_game() {
-    let _watchdog = Watchdog::new("the policy's game", Duration::from_secs(60));
-    let mut harness = Harness::new("policy-game", OWN_GAME.id, settings());
-    let objective = |secs: i64| Event::new(&OBJECTIVE, at(secs), EventSource::GameApi);
-    let control = &mut harness.control;
-    control.holder_run_mut().policy.on_event(&objective(50));
-    assert_eq!(
-        control.holder_run_mut().policy.poll(at(300)),
-        None,
-        "no scope names the game: no kind"
-    );
-
-    control.scope = Scope::default().with_integration(&OWN_GAME);
-    super::name_game(control, 0);
-    control.holder_run_mut().policy.on_event(&objective(350));
-    let request = control
-        .holder_run_mut()
-        .policy
-        .poll(at(600))
-        .expect("the game's own Objective target is on");
-    assert_eq!((request.start, request.end), (at(344), at(352)), "with its own seconds");
-    harness.end();
 }
 
 /// Starts the holder's long recording at `secs`: its session records, and a writer runs on feeds

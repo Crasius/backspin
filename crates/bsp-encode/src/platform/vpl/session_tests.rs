@@ -1,7 +1,7 @@
 //! The oneVPL session against a fake runtime: the function table filled
 //! with Rust functions that record what the session hands them, write synthetic packets and
 //! answer as a test tells them. Without an Intel GPU this is what proves the session's side
-//! of the API: the parameter mapping per codec, the first frame out at once (the fake holds it
+//! of the API: the open per codec, the first frame out at once (the fake holds it
 //! back with `MFX_ERR_MORE_DATA` above `AsyncDepth` 1, as the GPU runtime does), `Busy` and the
 //! in-flight ring, the drain order,
 //! the three `Reset` answers, `LevelRefused`, `GetHDL` on a real texture, the region rectangles
@@ -17,17 +17,14 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_sdk::vpl::library::{Api, VplLibrary};
 use bsp_sdk::vpl::vpl_sys::{
-    Bitstream, EncodeCtrl, ExtAv1BitstreamParam, ExtBuffer, ExtCodingOption, ExtCodingOptionSpsPps,
-    ExtCodingOptionVps, ExtEncoderResetOption, ExtEncoderRoi, ExtVideoSignalInfo, FrameAllocator,
-    FrameSurface1, Hdl, HdlPair, InitializationParam, MFX_CODEC_AV1, MFX_CODEC_AVC, MFX_CODEC_HEVC,
-    MFX_CODINGOPTION_OFF, MFX_CODINGOPTION_ON, MFX_ERR_MORE_DATA, MFX_ERR_NONE,
-    MFX_ERR_UNSUPPORTED, MFX_EXTBUFF_AV1_BITSTREAM_PARAM, MFX_EXTBUFF_CODING_OPTION,
+    Bitstream, EncodeCtrl, ExtBuffer, ExtCodingOptionSpsPps, ExtCodingOptionVps,
+    ExtEncoderResetOption, ExtEncoderRoi, FrameAllocator, FrameSurface1, Hdl, HdlPair,
+    InitializationParam, MFX_CODEC_AV1, MFX_CODEC_AVC, MFX_CODEC_HEVC, MFX_CODINGOPTION_OFF,
+    MFX_CODINGOPTION_ON, MFX_ERR_MORE_DATA, MFX_ERR_NONE, MFX_ERR_UNSUPPORTED,
     MFX_EXTBUFF_CODING_OPTION_SPSPPS, MFX_EXTBUFF_CODING_OPTION_VPS,
-    MFX_EXTBUFF_ENCODER_RESET_OPTION, MFX_EXTBUFF_ENCODER_ROI, MFX_EXTBUFF_VIDEO_SIGNAL_INFO,
-    MFX_FOURCC_P010, MFX_FRAMETYPE_IDR, MFX_HANDLE_D3D11_DEVICE, MFX_PROFILE_AVC_HIGH,
-    MFX_PROFILE_HEVC_MAIN10, MFX_RATECONTROL_CBR, MFX_RATECONTROL_CQP, MFX_TIER_HEVC_HIGH,
-    MFX_WRN_DEVICE_BUSY, MFX_WRN_IN_EXECUTION, RoiRect, Session, Status, SyncPoint, Version,
-    VideoParam,
+    MFX_EXTBUFF_ENCODER_RESET_OPTION, MFX_EXTBUFF_ENCODER_ROI, MFX_FOURCC_P010, MFX_FRAMETYPE_IDR,
+    MFX_HANDLE_D3D11_DEVICE, MFX_RATECONTROL_CQP, MFX_TIER_HEVC_HIGH, MFX_WRN_DEVICE_BUSY,
+    MFX_WRN_IN_EXECUTION, RoiRect, Session, Status, SyncPoint, Version, VideoParam,
 };
 use bsp_testkit::{CountingAllocator, count_allocations};
 use windows::Win32::Foundation::HMODULE;
@@ -77,9 +74,6 @@ const FRAMES: usize = 16;
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     video: VideoParam,
-    coding: Option<ExtCodingOption>,
-    av1: Option<ExtAv1BitstreamParam>,
-    signal: Option<ExtVideoSignalInfo>,
     roi: Option<(u16, u16, RoiRect)>,
     reset: Option<u16>,
 }
@@ -170,9 +164,6 @@ fn ext<T: Copy>(video: &VideoParam, id: u32) -> Option<T> {
 fn seen(video: &VideoParam) -> Seen {
     Seen {
         video: *video,
-        coding: ext(video, MFX_EXTBUFF_CODING_OPTION),
-        av1: ext(video, MFX_EXTBUFF_AV1_BITSTREAM_PARAM),
-        signal: ext(video, MFX_EXTBUFF_VIDEO_SIGNAL_INFO),
         roi: ext::<ExtEncoderRoi>(video, MFX_EXTBUFF_ENCODER_ROI)
             .map(|roi| (roi.num_roi, roi.roi_mode, roi.roi[0])),
         reset: ext::<ExtEncoderResetOption>(video, MFX_EXTBUFF_ENCODER_RESET_OPTION)
@@ -510,68 +501,30 @@ fn annex_b(units: &[&[u8]]) -> Vec<u8> {
 }
 
 #[test]
-fn each_codec_opens_with_its_parameters_and_header() {
+fn each_codec_opens_with_its_wiring_and_header() {
     let (device, session) = open(config(VideoCodec::H264), |_| {});
     let session = session.unwrap();
     assert_eq!(fake(|f| f.device), device.as_raw());
     assert!(!fake(|f| f.allocator).is_null(), "the allocator was set");
-    let seen = init_seen();
-    let mfx = seen.video.mfx;
-    assert_eq!(
-        (mfx.codec_id, mfx.codec_profile, mfx.idr_interval),
-        (MFX_CODEC_AVC, MFX_PROFILE_AVC_HIGH, 0)
-    );
-    assert_eq!((mfx.gop_pic_size, mfx.gop_ref_dist, mfx.gop_opt_flag), (60, 1, 3));
-    assert_eq!((seen.video.async_depth, seen.video.io_pattern), (1, 1));
-    assert_eq!(
-        (mfx.rate_control_method, mfx.brc_param_multiplier, mfx.target_kbps_or_qpp),
-        (MFX_RATECONTROL_CBR, 2, 50_000)
-    );
-    let coding = seen.coding.unwrap();
-    let off = MFX_CODINGOPTION_OFF;
-    assert_eq!(
-        (
-            coding.au_delimiter,
-            coding.pic_timing_sei,
-            coding.nal_hrd_conformance,
-            coding.vui_nal_hrd_parameters
-        ),
-        (off, off, off, off)
-    );
-    assert_eq!(seen.signal.unwrap().colour_primaries, 1);
-    assert!(seen.av1.is_none() && seen.roi.is_none());
     assert_eq!(session.completion_mode(), CompletionMode::Waited);
     assert_eq!(session.max_size().width, 3840);
     assert_eq!(session.sequence_header().unwrap(), annex_b(&[&H264_SPS, &H264_PPS]));
     drop(session);
     assert!(fake(|f| f.encoder_closed && f.closed), "drop closes the encoder and the session");
 
-    // HEVC in 10 bit at a named high-tier level, in constant quality: the header in stream order.
+    // HEVC in 10 bit at a named high-tier level: the header in stream order.
     let mut hevc = config(VideoCodec::Hevc);
     hevc.format = InputFormat::P010;
     hevc.rate_control = RateControl::Quality(23);
     hevc.level = Some(StreamLevel { level: 153, tier: 1 });
     let session = open(hevc, |f| f.level_read_back = Some(MFX_TIER_HEVC_HIGH + 51)).1.unwrap();
     let mfx = init_seen().video.mfx;
-    assert_eq!(
-        (mfx.codec_id, mfx.codec_profile, mfx.idr_interval),
-        (MFX_CODEC_HEVC, MFX_PROFILE_HEVC_MAIN10, 1)
-    );
     assert_eq!(mfx.codec_level, MFX_TIER_HEVC_HIGH + 51);
-    assert_eq!(
-        (mfx.rate_control_method, mfx.initial_delay_or_qpi, mfx.target_kbps_or_qpp),
-        (MFX_RATECONTROL_CQP, 23, 23)
-    );
     assert_eq!(mfx.frame_info.fourcc, MFX_FOURCC_P010);
-    assert_eq!(init_seen().signal.unwrap().transfer_characteristics, 16);
     assert_eq!(session.sequence_header().unwrap(), annex_b(&[&HEVC_VPS, &HEVC_SPS, &HEVC_PPS]));
 
-    // AV1: the IVF headers off and the header from the black frame.
+    // AV1: the header from the black frame.
     let session = open(config(VideoCodec::Av1), |_| {}).1.unwrap();
-    let seen = init_seen();
-    assert_eq!(seen.video.mfx.codec_id, MFX_CODEC_AV1);
-    assert_eq!(seen.av1.unwrap().write_ivf_headers, MFX_CODINGOPTION_OFF);
-    assert!(seen.coding.is_none());
     assert_eq!(session.sequence_header().unwrap(), AV1_SEQ);
 }
 

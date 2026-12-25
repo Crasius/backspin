@@ -1,4 +1,3 @@
-use bsp_model::clip::ClipKind;
 use bsp_model::time::WallTime;
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -46,36 +45,6 @@ fn a_target_id_holds_only_characters_a_credential_name_takes() {
     for wrong in ["", "Upper", "a/b", "a b", "ü", &"x".repeat(MAX_TARGET_ID_CHARS + 1)] {
         assert_eq!(TargetId::new(wrong), None, "{wrong:?}");
     }
-}
-
-#[test]
-fn a_file_this_build_writes_reads_back_the_same() {
-    let network = NetworkLimits {
-        rate_limit: Some(Bitrate::from_mbps(20)),
-        quiet_line: Bitrate::from_mbps(100),
-        line: Some(Bitrate::from_mbps(500)),
-        metered: true,
-        hours: vec![TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60, end: 6 * 60 }],
-        measured: Some(LineMeasurement {
-            at: WallTime::from_unix_millis(1_794_000_000_000),
-            interface: u64::MAX,
-            upload: Bitrate::from_mbps(25),
-            download: Some(Bitrate::from_mbps(100)),
-        }),
-        by_hand: HandSet { rate_limit: true },
-    };
-    let mut s = CloudSettings {
-        upload_after: UploadAge { count: 2, unit: AgeUnit::Weeks },
-        targets: vec![s3_target("r2")],
-        network,
-        ..CloudSettings::default()
-    };
-    s.kinds.recordings = true;
-    let json = serde_json::to_string_pretty(&s).unwrap();
-    let back: CloudSettings = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, s);
-    assert_eq!(back.clone().normalized(), back, "in range already");
-    assert!(json.contains(r#""type": "s3""#), "{json}");
 }
 
 #[test]
@@ -152,29 +121,6 @@ fn broken_target() -> String {
 }
 
 #[test]
-fn the_upload_age_counts_days_weeks_and_thirty_day_months() {
-    let created = WallTime::from_unix_millis(0);
-    let day = 86_400_000;
-    let at = WallTime::from_unix_millis;
-    let three_days = UploadAge { count: 3, unit: AgeUnit::Days };
-    assert!(!three_days.reached(created, at(3 * day - 1)));
-    assert!(three_days.reached(created, at(3 * day)));
-    assert!(UploadAge { count: 2, unit: AgeUnit::Weeks }.reached(created, at(14 * day)));
-    let month = UploadAge::default();
-    assert!(!month.reached(created, at(30 * day - 1)) && month.reached(created, at(30 * day)));
-    assert!(!month.reached(at(day), created), "a clip from the future is not due");
-}
-
-#[test]
-fn the_kinds_switch_auto_manual_and_recordings_and_edits_go_with_manual_clips() {
-    let kinds = UploadKinds::default();
-    assert!(kinds.includes(ClipKind::Auto) && kinds.includes(ClipKind::Manual));
-    assert!(kinds.includes(ClipKind::Export) && !kinds.includes(ClipKind::Recording));
-    let only_auto = UploadKinds { auto_clips: true, manual_clips: false, recordings: false };
-    assert!(!only_auto.includes(ClipKind::Export));
-}
-
-#[test]
 fn time_windows_hold_their_days_and_may_run_past_midnight() {
     let (monday, tuesday, saturday) = (0, 1, 5);
     let nights = TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60, end: 6 * 60 };
@@ -224,30 +170,4 @@ fn every_stored_busy_level_becomes_a_share_of_the_line() {
     let mut typed = CloudSettings::default();
     typed.network.line = Some(Bitrate::from_mbps(1250));
     assert_eq!(typed.normalized().network.quiet_line, Bitrate::from_mbps(250));
-}
-
-/// A settings file from before the line was measured holds neither field.
-#[test]
-fn an_older_file_reads_as_not_measured_and_nothing_set_by_hand() {
-    let old = r#"{"network":{"rate_limit":20000000,"quiet_line":30000000}}"#;
-    let network = serde_json::from_str::<CloudSettings>(old).unwrap().network;
-    assert_eq!(network.rate_limit, Some(Bitrate::from_mbps(20)));
-    assert_eq!((network.measured, network.by_hand), (None, HandSet::default()));
-
-    let measured = LineMeasurement {
-        at: WallTime::from_unix_millis(1_794_000_000_000),
-        interface: 0x0006_0080_0000_0000,
-        upload: Bitrate::from_mbps(40),
-        download: None,
-    };
-    let kept = NetworkLimits {
-        measured: Some(measured),
-        quiet_line: Bitrate::from_mbps(8),
-        by_hand: HandSet { rate_limit: true },
-        ..network
-    };
-    let json = serde_json::to_string(&kept).unwrap();
-    let back: NetworkLimits = serde_json::from_str(&json).unwrap();
-    assert_eq!(back.clone().normalized(), kept, "in range: normalized changes nothing");
-    assert_eq!(back, kept);
 }

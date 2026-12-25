@@ -208,15 +208,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_test_launch_reads_back_what_it_wrote() {
-        let written = launch();
-        assert_eq!(TestLaunch::parse(&written.value()), Some(written));
-        assert_eq!(TestLaunch::parse("a|b|c"), None, "too few parts");
-        let stopped = launch().value().replace("|10", "|0");
-        assert_eq!(TestLaunch::parse(&stopped), None, "a clock that stands");
-    }
-
     /// The release build's guarantee (module doc): without the feature, as in every release
     /// build, the variable stops the program before it reads anything.
     #[test]

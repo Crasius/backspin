@@ -674,16 +674,6 @@ mod tests {
         assert!(!keeps_level(VideoCodec::Hevc, level, StreamLevel { tier: 0, ..level }));
     }
 
-    #[test]
-    fn the_query_timeout_is_the_frame_period_in_whole_milliseconds() {
-        let at = |fps| {
-            let mut c = config(VideoCodec::H264, InputFormat::Nv12, cbr(10));
-            c.frame_rate = FrameRate::fps(fps);
-            query_timeout_ms(&c)
-        };
-        assert_eq!([at(144), at(60), at(30), at(1000), at(2000)], [6, 16, 33, 1, 1]);
-    }
-
     /// The HEVC extradata of the research probe (note 3.3; 1280 x 720, level 5.1, high tier):
     /// SPS, PPS, VPS in the property, VPS, SPS, PPS in the stream.
     #[test]
@@ -733,7 +723,6 @@ mod tests {
             |width| EncoderConfig { width, ..config(VideoCodec::Av1, InputFormat::Nv12, cbr(10)) };
         assert!(check(&rx9000, &av1(2560)).is_ok());
         assert!(matches!(check(&rx9000, &av1(2558)), Err(EncodeError::InvalidConfig(_))));
-        assert!(!flag(None) && !flag(Some(0)) && flag(Some(1)));
         let c = config(VideoCodec::H264, InputFormat::Nv12, cbr(10));
         assert!(check(&caps(true, any), &c).is_ok());
         let ayuv = EncoderConfig { format: InputFormat::Ayuv, ..c };

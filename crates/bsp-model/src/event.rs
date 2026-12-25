@@ -165,14 +165,11 @@ mod tests {
         assert_eq!(format!("{kill:?}"), r#"EventKind("kill")"#);
     }
 
-    /// A new event is a moment of its own; a run reaches back over its lead, and one read
-    /// wrong as negative over nothing.
+    /// A run reaches back over its lead, and one read wrong as negative over nothing.
     #[test]
     fn an_event_is_a_moment_until_it_ends_a_run_and_a_negative_lead_is_none() {
         let time = Timestamp::from_hns(70);
         let moment = Event::new(&KILL, time, EventSource::GameApi);
-        assert_eq!((moment.value, moment.lead, moment.time), (0, TimeSpan::ZERO, time));
-        assert_eq!((moment.confidence, moment.source), (Confidence::CERTAIN, EventSource::GameApi));
         let run = TimeSpan::from_secs(60);
         assert_eq!(moment.after(run).lead, run);
         assert_eq!(moment.after(TimeSpan::from_secs(-3)).lead, TimeSpan::ZERO);

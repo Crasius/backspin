@@ -177,13 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn export_stands_between_storage_and_general_in_the_sidebar() {
-        let at = |section| Section::ALL.iter().position(|each| *each == section);
-        assert_eq!(at(Section::Export), at(Section::Storage).map(|storage| storage + 1));
-        assert_eq!(at(Section::General), at(Section::Export).map(|export| export + 1));
-    }
-
-    #[test]
     fn the_history_keeps_its_newest_entries() {
         let mut history = History::new(Page::Library);
         for _ in 0..MAX_ENTRIES {

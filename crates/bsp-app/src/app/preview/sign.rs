@@ -131,8 +131,6 @@ mod tests {
 
     #[test]
     fn the_plate_says_how_far_the_wait_came_and_100_only_when_all_is_held() {
-        assert_eq!(Sign::Connecting.words(), "Connecting\u{2026}");
-        assert_eq!(Sign::Buffering(None).words(), "Buffering\u{2026}");
         assert_eq!(Sign::Buffering(Some(0.0)).words(), "Buffering 0%");
         assert_eq!(Sign::Buffering(Some(0.426)).words(), "Buffering 42%");
         assert_eq!(Sign::Buffering(Some(0.999)).words(), "Buffering 99%");

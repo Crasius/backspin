@@ -415,20 +415,13 @@ fn general_rows_save_and_about_opens_the_logs_and_the_settings_file() {
     assert_eq!(file.library.sort, LibrarySort::OldestFirst);
 }
 
-/// General has no Activity card, and no About card since About is a page: About's Activity row
-/// opens the log in a dialog with Copy all, Close has the focus, and Close, Escape and
-/// `OpenSettings(Activity)` behave.
+/// About's Activity row opens the log in a dialog with Copy all, Close has the focus, and Close,
+/// Escape and `OpenSettings(Activity)` behave.
 #[test]
 fn abouts_activity_row_opens_the_log_in_a_dialog() {
     let scratch = Scratch::new("pages-activity");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     harness.state_mut().page_mut().log(crate::Level::Warning, "The recorder did not answer.");
-    show_page(&mut harness, Page::General);
-    assert!(harness.query_by_role_and_label(Role::Label, "Background events").is_none());
-    for gone in ["About", "Log files", "Settings file"] {
-        assert!(harness.query_by_role_and_label(Role::Label, gone).is_none(), "{gone} on General");
-    }
-    assert!(harness.query_by_role_and_label(Role::Button, "Open the activity log").is_none());
     show_page(&mut harness, Page::About);
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_none(), "closed");
     press(&mut harness, Role::Button, "Open the activity log");

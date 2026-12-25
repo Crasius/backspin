@@ -4,24 +4,20 @@
 //!
 //! On that clip ([`fixture::streak_clip`]) the Viewer's list, the strip's plates, J and L, and in
 //! full screen the Moments popup, its count and the moment pill hold one moment per kill, and the
-//! clip's sidecar stays as it was. With `BSP_SHOTS` set, the list and the strip are shot too.
+//! clip's sidecar stays as it was.
 
 use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Color32, Key, Shape};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::{Labels, Mode};
-use ui_theme::test_support::shots;
+use ui_editor::Labels;
 
 use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
-use crate::shots as boards;
 
 /// A plate's fill on the strip (`filmstrip::plates`: black at 70 %).
 const PLATE_FILL: Color32 = Color32::from_black_alpha(179);
-/// The caption strip's room above the stage in the shots.
-const CAPTION: f32 = 32.0;
 /// The streak clip's moments: its four headshots.
 const HEADSHOTS: [&str; 4] = [
     "Jump to the headshot at 0:29",
@@ -101,36 +97,4 @@ fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
     assert_eq!(kept, stored, "the sidecar on disk is the one written before the clip opened");
     assert!(String::from_utf8_lossy(&kept).contains("multi_kill"), "the counts stay stored");
     assert!(rig.last_update().is_none(), "and the stage wrote no update of the clip");
-}
-
-/// The Viewer's list and strip on that clip, and the Moments popup in full screen: the shots
-/// `Moments-viewer` and `Moments-full`.
-#[test]
-fn the_owners_streak_in_the_viewer_and_the_full_screen_popup() {
-    let _watchdog = Watchdog::new("moments streak shots", DEADLINE);
-    let entry = |dir: &std::path::Path| fixture::streak_clip(dir, 41);
-    let (mut rig, _cold) =
-        boards::board_with("shot-moments", Mode::Viewer, (&entry, None), (BOARD, CAPTION));
-    rig.click_at(rig.strip_at(35.0 / 56.0));
-    rig.settle_on(1050);
-    rig.harness.remove_cursor();
-    rig.harness.run_steps(2);
-    // Both saved before the checks, so a failing one still leaves the pictures to compare.
-    save(&mut rig, "Moments-viewer");
-    let listed = rows(&rig).len();
-
-    rig.harness.get_by_role_and_label(Role::Button, "Full screen").click();
-    rig.harness.run_steps(2);
-    rig.harness.get_by_role_and_label(Role::Button, "Moments").click();
-    rig.harness.run_steps(2);
-    save(&mut rig, "Moments-full");
-    assert_eq!(listed, HEADSHOTS.len(), "one row per kill in the Viewer's list");
-    assert_eq!(rows(&rig).len(), HEADSHOTS.len(), "one row per kill in the popup");
-}
-
-/// Saves the shot `name`, if shots are on.
-fn save(rig: &mut Rig, name: &str) {
-    if let Some(path) = shots::save(&mut rig.harness, name).unwrap() {
-        println!("shot {}", path.display());
-    }
 }

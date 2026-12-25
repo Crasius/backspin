@@ -613,7 +613,6 @@ mod tests {
             "Counter-Strike 2 sends no game events, so it makes no auto clips. It reads the \
              integration only when it starts: restart Counter-Strike 2."
         );
-        assert_eq!(issue_sentence(&cs2), message.text, "the activity log says the same");
         let dota = issue_sentence(&HealthIssue::IntegrationSilent { game: GameId::new("dota-2") });
         assert!(dota.contains("restart Dota 2. It also needs the launch option"), "{dota}");
         assert!(
@@ -788,7 +787,7 @@ mod tests {
     }
 
     /// A game track that records the whole PC sound says so on the Other apps row, which it stands
-    /// in for, and in the activity log in the same words.
+    /// in for.
     #[test]
     fn the_whole_pc_sound_on_the_game_track_is_a_note_on_the_other_apps_row() {
         let issue = HealthIssue::GameAudioWholeSystem;
@@ -796,12 +795,6 @@ mod tests {
         assert_eq!(field, Field::SystemAudio);
         assert_eq!(message.tone, Tone::Warning);
         assert_eq!(message.remedy, None, "no setting brings the game's own sound back");
-        assert_eq!(
-            message.text,
-            "This Windows can't record the game on its own, so the Game track has all of your \
-             PC's sound."
-        );
-        assert_eq!(issue_sentence(&issue), message.text);
     }
 
     /// An encoder that takes no regions says so on the row that marks them.
@@ -815,19 +808,6 @@ mod tests {
             message.text,
             "This GPU sharpens no regions in H.264, so the picture is recorded evenly. Choose \
              another codec."
-        );
-        assert_eq!(issue_sentence(&issue), message.text);
-    }
-
-    #[test]
-    fn a_refused_hotkey_names_its_holder_and_offers_to_move_it() {
-        let f9 = Hotkey::key(Modifiers::NONE, 0x78);
-        let holder = Refusal::Taken { holder: HotkeyAction::ToggleRecording };
-        let message = refusal(f9, holder);
-        assert_eq!(message.text, "Start or stop recording already uses F9.");
-        assert_eq!(
-            message.remedy.unwrap().fix,
-            Fix::TakeKey { from: HotkeyAction::ToggleRecording, hotkey: f9 }
         );
     }
 

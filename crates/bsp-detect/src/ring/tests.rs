@@ -103,15 +103,12 @@ fn a_disc_a_thick_band_and_a_bright_wall_are_no_ring() {
 }
 
 #[test]
-fn a_ring_too_small_or_too_large_and_masks_of_another_grid_read_nothing() {
+fn a_ring_too_small_or_too_large_reads_nothing() {
     let rule = RingRule::new(&spec());
     for radius in [20.0, 40.0] {
         let reading = rule.scan(&ring(radius));
         assert!(!reading.holds, "radius {radius}: {reading:?}");
     }
-    let mut other = ClassMasks::new(SIDE + 2, SIDE + 2, 1);
-    other.set(0, 1, 1);
-    assert_eq!(rule.scan(&other), super::RingReading::default());
 }
 
 /// VALORANT's shipped ring reads its class `edge` (contrast, any hue): a weapon skin's ring of

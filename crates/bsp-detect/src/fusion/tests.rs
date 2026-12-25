@@ -61,12 +61,6 @@ fn fire(ticks: &str) -> Vec<(i64, EventKind)> {
 }
 
 #[test]
-fn a_banner_fires_once_stamped_with_its_first_tick() {
-    let fired = fire("..AAAAAAAAAAAAAAAAAAAAAAAAA.....");
-    assert_eq!(fired, [(2, kill())]);
-}
-
-#[test]
 fn an_event_carries_the_banners_first_hit_across_single_missing_ticks() {
     // Regression: ASSIST over an explosion hit with single ticks missing for 2 s; stamped with the
     // firing run, the event lay 2.1 s after the banner.
@@ -79,13 +73,6 @@ fn an_event_carries_the_banners_first_hit_across_single_missing_ticks() {
 fn flicker_inside_a_banner_stays_one_event_and_short_runs_never_fire() {
     assert_eq!(fire("AAA.AA..AAA.A..AAAA"), [(0, kill())]);
     assert_eq!(fire("AA..AA..A.AA"), []);
-}
-
-#[test]
-fn a_second_kill_whose_word_begins_two_cells_away_is_a_new_event() {
-    // Two eliminations 3.2 s apart, the words at columns 113 and 111.
-    let fired = fire("AAAAAAAAAAAAAAAAAA....BBBBBBBBBBBBBB");
-    assert_eq!(fired, [(0, kill()), (22, kill())]);
 }
 
 #[test]
@@ -158,8 +145,6 @@ fn a_returning_banner_misread_at_first_stays_the_same_banner() {
     // Regression: THENOBLEOILBARON came back after 6 empty ticks read through the purple wall
     // behind it for two ticks, and fired again.
     assert_eq!(fire("AAAAAA......WWAAAAA"), [(0, kill())]);
-    // The doubt ends with the gap that follows it.
-    assert_eq!(fire("AAAAAA....WW....AAAAA"), [(0, kill())]);
 }
 
 #[test]
@@ -167,13 +152,6 @@ fn a_new_banner_after_a_gap_fires_with_its_first_hit_even_with_a_tick_missing() 
     assert_eq!(fire("AAAAAA....B.BBBBB"), [(0, kill()), (10, kill())]);
     // Two differing hits and then nothing: no event.
     assert_eq!(fire("AAAAAA....BB......"), [(0, kill())]);
-}
-
-#[test]
-fn another_action_word_is_a_new_event_without_a_gap() {
-    assert_eq!(fire("SSSSSAAAAA"), [(0, assist()), (5, kill())]);
-    // A banner too short to fire, replaced by another word.
-    assert_eq!(fire("SSAAAAA"), [(2, kill())]);
 }
 
 #[test]

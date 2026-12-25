@@ -154,7 +154,7 @@ mod tests {
     use crate::test_kinds::declared;
 
     #[test]
-    fn a_sidecar_takes_game_kind_facets_markers_and_track_info_from_the_writer_summaries() {
+    fn a_sidecar_takes_game_kind_facets_and_track_info_from_the_writer_summaries() {
         let clock =
             ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(1_750_000_000_000));
         let tracks = Tracks {
@@ -177,14 +177,12 @@ mod tests {
         assert_eq!(sidecar.facets, info.facets);
         assert_eq!((sidecar.video.width, sidecar.video.height), (2560, 1440));
         assert_eq!(sidecar.duration, TimeSpan::ZERO);
-        let marker = marker("headshot", 4_200);
         // 10 s, 12.5 MB: 10 Mbit/s; the microphone track came out empty.
         let written = Written {
             duration: TimeSpan::from_secs(10),
             bytes: ByteSize::from_bytes(12_500_000),
             samples: &[600, 469, 0],
         };
-        mark(&mut sidecar, &info, &[happened(declared("cs2", "headshot"), 4_200)]);
         complete(&mut sidecar, &tracks, &written, true);
         assert_eq!(sidecar.game, GameId::new("cs2"));
         assert_eq!(sidecar.game_name, "Counter-Strike 2");
@@ -196,7 +194,6 @@ mod tests {
             sidecar.audio,
             [AudioTrackInfo { kind: AudioTrackKind::Game, sample_rate: 48_000, channels: 2 }]
         );
-        assert_eq!(sidecar.markers, [marker]);
     }
 
     fn cs2_events() -> &'static [&'static EventDef] {

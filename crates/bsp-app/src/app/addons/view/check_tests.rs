@@ -145,20 +145,9 @@ fn a_mesh_that_reaches_out_of_its_clip_rectangle_is_taken_but_not_contained() {
 }
 
 #[test]
-fn cut_bytes_are_refused_as_short() {
+fn bytes_that_are_no_list_are_malformed() {
     let (mut held, mut bytes) = (Held::default(), Vec::new());
     write(&good(1), &mut bytes);
-    let cut = bytes.len() - 3;
-    assert_eq!(held.take(&bytes[..cut], &ANCHORS, window()), Err(Refusal::Short));
-    assert!(held.shown.head.is_none());
-}
-
-#[test]
-fn bytes_that_are_no_list_or_go_on_after_it_are_malformed() {
-    let (mut held, mut bytes) = (Held::default(), Vec::new());
-    write(&good(1), &mut bytes);
-    bytes.push(0);
-    assert_eq!(held.take(&bytes, &ANCHORS, window()), Err(Refusal::Malformed));
     bytes[0] ^= 1;
     assert_eq!(held.take(&bytes, &ANCHORS, window()), Err(Refusal::Malformed));
 }

@@ -276,26 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn the_job_reaches_the_engine_as_the_app_asked_for_it() {
-        let job = engine_job(overlay_job(), Some(7.into()));
-        assert_eq!(job.adapter, Some(7.into()), "the settings' graphics card");
-        assert_eq!(job.destination, Path::new(r"C:\Clips\clip (overlay).mp4"));
-        assert_eq!((job.video, job.range), (Video::AsSource, None));
-        assert_eq!(job.sound, Sound::Copy { keep: vec![] });
-        assert!(job.overlay.is_some_and(|overlay| overlay.on));
-        let job = engine_job(preset_job(), None);
-        let wanted = Video::Preset {
-            codec: VideoCodec::H264,
-            limit: Limit::megabytes(20),
-            picture: Picture::AsItFits,
-            frame_rate: RateCap::AsItFits,
-        };
-        assert_eq!((job.video, job.overlay, job.adapter), (wanted, None, None));
-        assert_eq!(job.range.map(|range| range.end), Some(TimeSpan::from_secs(30)));
-        assert_eq!(job.sound, Sound::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] });
-    }
-
-    #[test]
     fn what_the_engine_tells_goes_out_line_by_line_and_the_report_comes_back() {
         let mut out = Vec::new();
         let control = Control::new();

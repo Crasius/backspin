@@ -51,7 +51,6 @@ fn a_kovaaks_session_wants_its_stats_folder_until_the_owner_switches_the_game_of
     let mut off = on;
     off.disabled_games = vec![kovaaks_id()];
     assert_eq!(wanted(Some(&profile("kovaaks")), &off).map(|g| g.id), None);
-    assert_eq!(label(&kovaaks_id()), "KovaaK's integration");
 }
 
 /// A run's end on the wall clock maps back from the arrival; a file time after the arrival (a

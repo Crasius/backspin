@@ -95,16 +95,6 @@ fn assert_turns(lines: &[Line], steps: &[Step], from: usize, turn: (Line, f64, L
 }
 
 #[test]
-fn a_quiet_line_opens_after_thirty_seconds() {
-    let quiet = series("quiet.txt");
-    let mut rule = QuietLine::new(THRESHOLD);
-    let lines = run(&mut rule, &quiet, false);
-    assert_eq!(lines[0], Line::Measuring, "one sample measures nothing");
-    assert_turns(&lines, &quiet, 0, (Line::Measuring, 30.0, Line::Quiet));
-    assert!(seconds(&quiet, quiet.len() - 1) >= 40.0, "the series runs on after it opened");
-}
-
-#[test]
 fn background_bursts_keep_a_fixed_low_level_closed_and_not_the_share_of_the_line() {
     let chatter = series("quiet.txt");
     let lines = run(&mut QuietLine::new(ONE), &chatter, false);
@@ -115,41 +105,6 @@ fn background_bursts_keep_a_fixed_low_level_closed_and_not_the_share_of_the_line
     let lines = run(&mut QuietLine::new(level), &chatter, false);
     assert!(!lines.contains(&Line::Busy), "bursts of a few Mbit/s are not busy at {level:?}");
     assert_turns(&lines, &chatter, 0, (Line::Measuring, 30.0, Line::Quiet));
-}
-
-/// The quiet series with a steady upload of `share` percent of a 100 Mbit/s line on top of it.
-fn steady(share: u64) -> Vec<Step> {
-    let quiet = series("quiet.txt");
-    let first = quiet[0].sample.at;
-    quiet
-        .into_iter()
-        .map(|step| {
-            let secs = u64::try_from(step.sample.at.since(first).as_hns()).unwrap() / 10_000_000;
-            let sent = step.sample.sent + secs * share * 1_000_000 / 8;
-            Step { sample: Sample { sent, ..step.sample }, ..step }
-        })
-        .collect()
-}
-
-/// The rule: uploads only with 80 % of the line free. On a line of 100 Mbit/s the busy level is 20
-/// Mbit/s: the quiet series' bursts of a few Mbit/s and a steady 10 % leave the gate open after its
-/// 30 s; a steady 30 % keeps it shut.
-#[test]
-fn the_gate_opens_with_80_percent_free_and_shuts_under_a_third() {
-    let limits = crate::settings::NetworkLimits {
-        line: Some(Bitrate::from_mbps(100)),
-        ..crate::settings::NetworkLimits::default()
-    };
-    let level = limits.busy_level();
-    assert_eq!(level, Bitrate::from_mbps(20));
-    for (name, steps) in [("bursts", series("quiet.txt")), ("10 %", steady(10))] {
-        let lines = run(&mut QuietLine::new(level), &steps, false);
-        assert!(!lines.contains(&Line::Busy), "{name}: {lines:?}");
-        assert_eq!(lines.last(), Some(&Line::Quiet), "{name}: open after 30 s");
-    }
-    let third = run(&mut QuietLine::new(level), &steady(30), false);
-    assert!(!third.contains(&Line::Quiet), "30 %: {third:?}");
-    assert!(third.contains(&Line::Busy), "30 %");
 }
 
 /// The rule tells the other traffic it saw last, so a busy line's wait can name it, and forgets

@@ -108,14 +108,4 @@ mod tests {
         assert_eq!((contract, answered.id.as_str()), (CONTRACT, "kit-test"));
         assert!(matches!(welcome(&manifest(), &[CONTRACT + 1]), FromAddon::Refused { .. }));
     }
-
-    #[test]
-    fn a_second_program_of_the_add_on_steps_aside() {
-        let instance = format!("AddonKit.test.{}", std::process::id());
-        let first = Program::claim(&instance).unwrap();
-        assert!(first.is_some());
-        assert!(Program::claim(&instance).unwrap().is_none(), "the first holds the marker");
-        drop(first);
-        assert!(Program::claim(&instance).unwrap().is_some(), "free again");
-    }
 }

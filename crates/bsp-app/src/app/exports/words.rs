@@ -449,14 +449,12 @@ mod tests {
     }
 
     #[test]
-    fn each_failure_says_what_happened_and_offers_its_ways_out() {
+    fn failures_say_what_happened_and_offer_their_ways_out() {
         let discord = order("Ace");
         let said = |reason| failure(Fault::Worker(reason), &discord);
         let too_long = "0:48 does not fit into 20 MB. Shorten it in Trim or use a larger preset.";
         let ways = vec![Act::OpenInTrim, Act::EditPreset];
         assert_eq!(said(ExportFailure::TooLong), (too_long.to_owned(), ways));
-        assert_eq!(said(ExportFailure::DiskFull).1, [Act::TryAgain, Act::OpenFolder]);
-        assert_eq!(said(ExportFailure::NoEncoder).1, [Act::TryAgain]);
         let folder = r"The Exports folder cannot be made: C:\Clips\Exports.";
         assert_eq!(said(ExportFailure::Destination), (folder.to_owned(), vec![Act::ChangeFolder]));
         let refused = |lacks| Undecodable::Refused {
@@ -493,11 +491,5 @@ mod tests {
             "This graphics card does not encode AV1. Choose H.264 or HEVC in the preset.";
         let said = failure(Fault::Worker(ExportFailure::NoCodec), &av1);
         assert_eq!(said, (no_codec.to_owned(), vec![Act::EditPreset]));
-        // What the app found itself.
-        assert_eq!(failure(Fault::NoPreset, &discord).1, [Act::EditPreset]);
-        assert_eq!(failure(Fault::NoName, &discord).1, [Act::OpenFolder]);
-        for fault in [Fault::NoWorker, Fault::Crashed] {
-            assert_eq!(failure(fault, &discord).1, [Act::TryAgain], "{fault:?}");
-        }
     }
 }

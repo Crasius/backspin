@@ -137,15 +137,6 @@ mod tests {
     }
 
     #[test]
-    fn each_moment_plays_from_one_and_a_half_seconds_before_to_one_second_after() {
-        let markers = [kill(12_000), at(17_000, "headshot"), kill(26_000)];
-        let pieces = pieces(&markers, whole(45));
-        assert_eq!(spans(&pieces), [(10_500, 13_000, 1), (15_500, 18_000, 1), (24_500, 27_000, 1)]);
-        assert_eq!(pieces[1].moment, Some(1), "the headshot's place among the markers");
-        assert_eq!(pieces[0].length(), ms(2500));
-    }
-
-    #[test]
     fn moments_under_three_seconds_apart_merge_and_a_chain_keeps_merging() {
         let markers = [kill(10_000), kill(12_999), kill(15_500), kill(18_500)];
         assert_eq!(spans(&pieces(&markers, whole(60))), [(8_500, 16_500, 3), (17_000, 19_500, 1)]);

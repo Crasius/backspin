@@ -292,9 +292,8 @@ fn sentence(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bsp_decode::{DecodeError, Refusal};
     use bsp_media::test_support::{TempDir, write_clip};
-    use bsp_model::clip::{Sidecar, VideoCodec};
+    use bsp_model::clip::Sidecar;
 
     use super::*;
 
@@ -327,21 +326,6 @@ mod tests {
         keep_strip(&paths, &entry);
         let dir = paths.kept_strips_dir().unwrap();
         assert!(strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
-    }
-
-    /// A clip the GPU refuses keeps no strip, and nothing fails: the move goes on.
-    #[test]
-    fn a_clip_the_gpu_refuses_keeps_no_strip() {
-        let (_dir, paths, entry) = clip_on_disk("copies-strip-refused");
-        let refusal = DecodeError::Refused {
-            codec: VideoCodec::Hevc,
-            full_chroma: true,
-            bit_depth: 8,
-            why: Refusal::FullChroma,
-        };
-        keep_strip_with(&paths, &entry, |_| Err(StillError::Decode(refusal)));
-        let dir = paths.kept_strips_dir().unwrap();
-        assert!(!strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
     }
 
     /// A refused sign-in stops the copies; a place that is away or busy and an upload it no

@@ -3,7 +3,7 @@
 
 use bsp_model::time::WallTime;
 use chrono::DateTime;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// What the smallest object counts, in the service's own accounting.
 pub(crate) const LEAST_COUNTED: u64 = 65_536;
@@ -14,7 +14,7 @@ pub(crate) fn counted(size: u64) -> u64 {
 }
 
 /// Who is signed in, and the plan.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Account {
     pub(crate) email: String,
@@ -37,7 +37,7 @@ impl Account {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Plan {
     pub(crate) gigabytes: u64,
@@ -72,7 +72,7 @@ pub(crate) struct ShareList {
     pub(crate) shares: Vec<ShareRow>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum PlanStatus {
     Active,
     /// The last payment failed; the plan still runs.
@@ -81,7 +81,7 @@ pub(crate) enum PlanStatus {
 }
 
 /// The space.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Storage {
     /// What counts against the limit: the stored objects and the unfinished uploads.
@@ -89,7 +89,7 @@ pub(crate) struct Storage {
     /// `None` without a running plan.
     pub(crate) limit_bytes: Option<u64>,
     /// When the clips are deleted because the plan ended.
-    #[serde(deserialize_with = "moment")]
+    #[serde(deserialize_with = "moment", serialize_with = "spelt")]
     pub(crate) deletion_at: Option<WallTime>,
 }
 
@@ -102,6 +102,14 @@ fn moment<'de, D: Deserializer<'de>>(from: D) -> Result<Option<WallTime>, D::Err
             .map_err(serde::de::Error::custom)
     })
     .transpose()
+}
+
+/// The same as the service spells it.
+#[expect(clippy::ref_option, reason = "serde hands it so")]
+fn spelt<S: Serializer>(at: &Option<WallTime>, to: S) -> Result<S::Ok, S::Error> {
+    at.and_then(|at| DateTime::from_timestamp_millis(at.as_unix_millis()))
+        .map(|at| at.to_rfc3339())
+        .serialize(to)
 }
 
 /// An upload that began.

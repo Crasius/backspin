@@ -3,13 +3,14 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 
-use bsp_addon::message::ToAddon;
 use bsp_addon::message::action::DELETE_REMOTE;
+use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_model::stats::RecorderState;
 
 use super::move_tests::upload;
 use super::rig::{OWN, Rig, Running, in_game};
 use super::service::problem;
+use crate::addon::addon_id;
 use crate::purge;
 use crate::settings::account_id;
 use crate::target::CloudTarget;
@@ -68,6 +69,41 @@ fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
     rig.service.set(|state| state.plan = Some("Active"));
     running.ask(Ask::Back);
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    running.stop();
+}
+
+/// Regression: after each start the page said "Your plan shows here within a minute, or after your
+/// game ends", and no clip could be shared. What was read last holds from the first round, also
+/// while a game runs and with nothing asked of the service, and goes with the sign-out.
+#[test]
+fn net_the_plan_stands_on_the_page_from_the_start() {
+    let rig = Rig::signed_in(250 * GB);
+    rig.service.set(|state| state.can_share = Some(true));
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    running.open_the_gate();
+    let read = running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    // The look for unfinished uploads at the start is over first.
+    rig.service.until("the start is over", |state| {
+        state.called("GET /api/v1/storage/uploads") && state.open == 0
+    });
+    running.stop();
+
+    let calls = rig.service.calls("/api/v1/account");
+    let running = rig.run(Some(in_game()));
+    let page = running.page();
+    assert_eq!((page.stand, page.email), (read.stand, read.email));
+    running.send(&ToAddon::Watch { on: true });
+    let can_share = running.message("the links", |message| match message {
+        FromAddon::Links(links) => Some(links.can_share),
+        _ => None,
+    });
+    assert!(can_share, "the first word on the links");
+    assert_eq!(rig.service.calls("/api/v1/account"), calls, "nothing was asked");
+    let kept = rig.paths.addon_dir(&addon_id()).join("account.json");
+    assert!(kept.is_file());
+    running.ask(Ask::SignOut);
+    running.until(|page| page.stand == Stand::Out && rig.stored_token().is_none());
+    assert!(!kept.exists(), "no address stays behind");
     running.stop();
 }
 

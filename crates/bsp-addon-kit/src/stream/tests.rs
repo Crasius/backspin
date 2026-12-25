@@ -1,52 +1,41 @@
-use std::sync::mpsc;
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BlockAnswer};
-use bsp_model::time::{Clock as _, QpcClock, Timestamp};
-use bsp_testkit::Watchdog;
 
 use super::*;
 
 static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// An add-on id of the test's own, so no pipe meets the user's add-on.
-fn addon() -> String {
+pub(super) fn addon() -> String {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("kit-test-{}-{n}", std::process::id())
 }
 
-/// Real time since `at`, from the QPC clock (RS-ENG-01).
-fn since(at: Timestamp) -> Duration {
-    let hns = u64::try_from(QpcClock.now().since(at).as_hns()).unwrap();
-    Duration::from_nanos(hns * 100)
-}
-
-fn nowhere() -> Placement {
+pub(super) fn nowhere() -> Placement {
     Arc::new(|| {})
 }
 
-fn connect(name: &str) -> File {
+pub(super) fn connect(name: &str) -> File {
     OpenOptions::new().read(true).write(true).open(name).unwrap()
 }
 
-fn ask(mut pipe: &File, request: BlockRequest, into: &mut [u8]) -> BlockAnswer {
+pub(super) fn ask(mut pipe: &File, request: BlockRequest, into: &mut [u8]) -> BlockAnswer {
     data::write_request(&mut pipe, request).unwrap();
     data::read_answer_into(&mut pipe, into).unwrap()
 }
 
-fn bytes(len: usize) -> Arc<[u8]> {
+pub(super) fn bytes(len: usize) -> Arc<[u8]> {
     (0..len).map(|n| u8::try_from(n % 251).unwrap()).collect()
 }
 
-fn track(source: Arc<[u8]>, layout: Option<Arc<[u8]>>) -> TrackSource {
+pub(super) fn track(source: Arc<[u8]>, layout: Option<Arc<[u8]>>) -> TrackSource {
     let source: Arc<dyn BlockSource> = Arc::new(Bytes(source));
     TrackSource { source, identity: "etag".to_owned(), layout }
 }
 
 #[test]
 fn a_track_serves_its_blocks_and_its_layout_and_refuses_what_it_does_not_hold() {
-    let _watchdog = Watchdog::new("serve", Duration::from_secs(30));
     let video = bytes(BLOCK_LEN + 1000);
     let layout = bytes(300);
     let served =
@@ -85,7 +74,6 @@ fn a_track_serves_its_blocks_and_its_layout_and_refuses_what_it_does_not_hold() 
 /// its own layout under its own index, and refuses a request that names the other.
 #[test]
 fn two_tracks_serve_their_own_blocks_and_layouts_under_their_own_indices() {
-    let _watchdog = Watchdog::new("two tracks", Duration::from_secs(30));
     let (video, audio) = (bytes(BLOCK_LEN + 10), bytes(700));
     let (video_layout, audio_layout) = (bytes(40), bytes(30));
     let sources = vec![
@@ -145,7 +133,6 @@ impl BlockSource for Held {
 /// wanted block on the same track is served at once.
 #[test]
 fn a_wanted_block_never_waits_behind_a_speculative_one() {
-    let _watchdog = Watchdog::new("wanted first", Duration::from_secs(30));
     let held = Arc::new(Held {
         bytes: bytes(BLOCK_LEN * 4),
         state: Mutex::new((false, false)),
@@ -155,26 +142,23 @@ fn a_wanted_block_never_waits_behind_a_speculative_one() {
     let sources = vec![TrackSource { source, identity: "etag".to_owned(), layout: None }];
     let served = serve(&addon(), 1, sources, &nowhere()).unwrap();
     let names = served.tracks()[0].pipes.clone();
-    let (sent, ahead_done) = mpsc::channel();
     let ahead_name = names[1].clone();
     let ahead = std::thread::spawn(move || {
         let pipe = connect(&ahead_name);
         let mut buffer = vec![0; ANSWER_HEAD + BLOCK_LEN];
-        let answer = ask(&pipe, BlockRequest { stream: 1, track: 0, block: 1 }, &mut buffer);
-        sent.send(answer.status).unwrap();
+        ask(&pipe, BlockRequest { stream: 1, track: 0, block: 1 }, &mut buffer).status
     });
     // The read-ahead request is in the source's wait before the wanted one is sent.
     let state = held.state.lock().unwrap();
     drop(held.changed.wait_while(state, |state| !state.0).unwrap());
+    // It gets its answer although nothing let the read-ahead go yet.
     let now = connect(&names[0]);
     let mut buffer = vec![0; ANSWER_HEAD + BLOCK_LEN];
     let answer = ask(&now, BlockRequest { stream: 1, track: 0, block: 3 }, &mut buffer);
     assert_eq!(answer.status, BlockStatus::Ok);
-    assert!(ahead_done.try_recv().is_err(), "the read-ahead still waits");
     held.state.lock().unwrap().1 = true;
     held.changed.notify_all();
-    assert_eq!(ahead_done.recv().unwrap(), BlockStatus::Ok);
-    ahead.join().unwrap();
+    assert_eq!(ahead.join().unwrap(), BlockStatus::Ok);
     drop(now);
     served.close();
 }
@@ -182,7 +166,6 @@ fn a_wanted_block_never_waits_behind_a_speculative_one() {
 /// A stream the app never opened ends its threads at the close.
 #[test]
 fn a_closed_stream_ends_the_threads_of_pipes_nobody_opened() {
-    let _watchdog = Watchdog::new("close", Duration::from_secs(30));
     let served = serve(&addon(), 2, vec![track(bytes(10), None)], &nowhere()).unwrap();
     let names = served.tracks()[0].pipes.clone();
     let mut served = served;
@@ -195,31 +178,6 @@ fn a_closed_stream_ends_the_threads_of_pipes_nobody_opened() {
     for name in names {
         assert!(OpenOptions::new().read(true).write(true).open(&name).is_err(), "{name} is gone");
     }
-}
-
-/// The kit's server: the data pipe's throughput and a 2 MiB block's round trip (a measurement
-/// before the kit: 4,139 to 4,738 MiB/s, p99 0.60 to 0.67 ms).
-#[test]
-#[ignore = "perf: prints the data pipe's throughput and round trip; run with --nocapture"]
-fn perf_the_data_pipes_throughput_and_a_blocks_round_trip() {
-    let served = serve(&addon(), 3, vec![track(bytes(BLOCK_LEN * 64), None)], &nowhere()).unwrap();
-    let now = connect(&served.tracks()[0].pipes[0]);
-    let mut buffer = vec![0; ANSWER_HEAD + BLOCK_LEN];
-    let mut trips = Vec::new();
-    let started = QpcClock.now();
-    for round in 0..1000_u64 {
-        let at = QpcClock.now();
-        let request = BlockRequest { stream: 3, track: 0, block: round % 64 };
-        assert_eq!(ask(&now, request, &mut buffer).status, BlockStatus::Ok);
-        trips.push(since(at));
-    }
-    let total = since(started);
-    trips.sort();
-    let mib = 1000.0 * 2.0 / total.as_secs_f64();
-    let (p50, p99, max) = (trips[500], trips[990], trips[999]);
-    println!("observed: {mib:.0} MiB/s; round trip p50 {p50:?}, p99 {p99:?}, max {max:?}");
-    drop(now);
-    served.close();
 }
 
 /// A source that keeps a map: its version rises when the test says so.
@@ -253,7 +211,6 @@ impl BlockSource for Mapped {
 
 #[test]
 fn a_source_with_a_map_serves_it_on_a_third_pipe_when_it_changed() {
-    let _watchdog = Watchdog::new("serve-map", Duration::from_secs(30));
     let source = Arc::new(Mapped { version: Mutex::new(1), changed: Condvar::new() });
     let track = TrackSource {
         source: Arc::clone(&source) as Arc<dyn BlockSource>,

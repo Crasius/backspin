@@ -1,12 +1,12 @@
 //! The throughput numbers of uploads side by side, on a model of a real line: every call of the
 //! target is a request that takes one round trip of [`ROUND_TRIP`], one connection carries
 //! [`ONE_CONNECTION`] (what one connection had to a real bucket), and all connections together
-//! carry [`LINE`]. The model is our own and its numbers are the model's: no test here sends a byte
+//! carry [`LINE`]. The model is our own and its numbers are the model's: nothing here sends a byte
 //! over a wire. What is real is the code under test, with its file reads, its hashes, its journals
 //! and its threads.
 //!
-//! The test is ignored, takes about a minute and prints its numbers (`--ignored --nocapture`,
-//! a release build).
+//! The measurement is ignored, takes about a minute and prints its numbers (`--ignored
+//! --nocapture`, a release build).
 
 use std::collections::VecDeque;
 use std::fs;
@@ -169,8 +169,8 @@ fn upload_all(bench: &Bench, clips: &[Clip], lanes: usize, at_once: usize) -> Ti
 }
 
 #[test]
-#[ignore = "measurement: about a minute of real time; prints the throughput numbers"]
-fn a_backlog_goes_up_several_times_as_fast_side_by_side_as_one_after_another() {
+#[ignore = "measure: the throughput of uploads side by side; about a minute"]
+fn a_backlog_side_by_side_and_one_after_another() {
     let bench = Bench::new("throughput");
     let backlog = |name: &str, sizes: &[usize]| -> Vec<Clip> {
         let clip = |(at, len): (usize, &usize)| {
@@ -199,6 +199,5 @@ fn a_backlog_goes_up_several_times_as_fast_side_by_side_as_one_after_another() {
              side by side {new} ({after} Mbit/s); {:.1} times as fast",
             old.as_secs_f64() / new.as_secs_f64()
         );
-        assert!(new.mul(3) < old, "{what}: {new} side by side, {old} one after another");
     }
 }

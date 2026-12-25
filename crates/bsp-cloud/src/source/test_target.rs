@@ -1,17 +1,16 @@
-//! Test doubles of the streaming tests: [`Slow`], a target whose reads wait like a ranged
-//! request over a line, are counted and can be held at a gate; and the clips the tests stream.
+//! Test doubles of the streaming tests: [`Slow`], a target whose reads are counted and can be
+//! held at a gate; and the clips the tests stream.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use crate::{CloudCopy, TargetId};
 use bsp_media::test_support::{AAC_FRAME, PRIMING, fixture};
 use bsp_media::{ClipTrack, ClipWriter, Mp4File, Sample};
 use bsp_model::ids::ClipId;
-use bsp_model::time::{QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::{Cache, Placement, RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip};
@@ -20,15 +19,14 @@ use crate::target::{
     Session, Target, TargetError, TargetTraits,
 };
 use crate::verify::Md5;
+use crate::wait::StepClock;
 
 /// The block size of the tests: the 2-minute clip is about 30 of them.
 pub const BLOCK: u64 = 256 << 10;
 
-/// A target that counts and gates the reads of the target it wraps, and delays them when it
-/// models a line ([`Slow::with_latency`], the measuring runs against the local S3 server only).
+/// A target that counts and gates the reads of the target it wraps.
 pub struct Slow<T> {
     pub inner: T,
-    delay: Duration,
     reads: AtomicU64,
     gate: Mutex<Gate>,
     opened: Condvar,
@@ -44,14 +42,8 @@ struct Gate {
 
 impl<T: Target> Slow<T> {
     pub fn new(inner: T) -> Self {
-        Self::with_latency(inner, Duration::ZERO)
-    }
-
-    /// A target whose every read waits `delay` first, as a ranged request over a line does.
-    pub fn with_latency(inner: T, delay: Duration) -> Self {
         Self {
             inner,
-            delay,
             reads: AtomicU64::new(0),
             gate: Mutex::new(Gate { left: None, hang_ups: 0 }),
             opened: Condvar::new(),
@@ -145,13 +137,6 @@ impl<T: Target> Target for Slow<T> {
         if let Some(problem) = *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
             return Err(TargetError::new(problem, "the test target fails its reads"));
         }
-        if !self.delay.is_zero() {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the measuring runs model a line's latency per request; no test                           waits on it"
-            )]
-            std::thread::sleep(self.delay);
-        }
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.read(remote, range, into)
     }
@@ -176,6 +161,8 @@ impl TestDir {
         let dir = std::env::temp_dir()
             .join("bsp-cloud-tests")
             .join(format!("stream-{name}-{}-{unique}", std::process::id()));
+        // A process before with the same id may have left it.
+        let _absent = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
@@ -236,12 +223,20 @@ pub fn copy_of(object: &str, bytes: &[u8]) -> CloudCopy {
     }
 }
 
-/// What a stream of the tests runs on: the real clock, small blocks, a request a block, a
-/// short patience, one lane (so a test counts its requests) and no game.
+/// [`env_on`] a clock that stands still.
 pub fn env(placement: Option<Placement>) -> StreamEnv {
+    let mut env = env_on(&StepClock::new());
+    env.placement = placement.unwrap_or(env.placement);
+    env
+}
+
+/// What a stream of the tests runs on: the test's clock, small blocks, a request a block, a
+/// short patience, one lane (so a test counts its requests) and no game.
+pub fn env_on(clock: &StepClock) -> StreamEnv {
     StreamEnv {
-        clock: Arc::new(QpcClock),
-        placement: placement.unwrap_or_else(|| Arc::new(|| {})),
+        clock: Arc::new(clock.clone()),
+        timing: clock.timing(),
+        placement: Arc::new(|| {}),
         game: Arc::new(|| false),
         setup: StreamSetup {
             block: BLOCK,

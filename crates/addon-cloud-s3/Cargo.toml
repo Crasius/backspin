@@ -44,7 +44,6 @@ bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 # The rig's data folders are scratch (`bsp_model::scratch`).
 bsp-store = { workspace = true, features = ["test-support"] }
-bsp-testkit.workspace = true
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }

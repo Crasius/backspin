@@ -3,8 +3,7 @@
 //!
 //! No helper waits a time. The clock is the test's (`bsp_addon_kit::pacing`); what a thread of the
 //! add-on answers in real time is waited for as the answer it is ([`Running::until`]). No wait has
-//! a bound of its own: the test's [`bsp_testkit::Watchdog`] is the one hang guard, because it alone
-//! knows a suspended run from a hang.
+//! a bound.
 
 use std::cell::RefCell;
 use std::fs;
@@ -28,7 +27,7 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_store::{AppPaths, library, settings_file};
 
 use super::service::StandIn;
@@ -47,7 +46,7 @@ use crate::{Ended, Setup};
 /// Why a helper's `expect` cannot fail in a sound test.
 pub const OWN: &str = "the test's own files, pipes and names are sound";
 
-/// Names the event a test waits for next, so a test its watchdog ends says what never came.
+/// Names the event a test waits for next, so a test that hangs says what never came.
 pub fn waits_for(what: &str) {
     eprintln!("waits for: {what}");
 }
@@ -111,6 +110,12 @@ impl FakeRecorder {
     }
 }
 
+/// The id of clip `number` in this test process: the clip's lock is named by its id and shared by
+/// the whole session, so another process's clip of the same number would hold it.
+pub fn clip_id(number: u128) -> ClipId {
+    ClipId::from_u128(u128::from(std::process::id()) << 64 | number)
+}
+
 /// One test's folders, names, keys and service (module doc).
 pub struct Rig {
     unique: String,
@@ -143,7 +148,8 @@ impl Rig {
             ..CloudStorageSettings::default()
         };
         settings::save(&paths, &own).expect(OWN);
-        let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
+        let clock =
+            Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
         let service = StandIn::start(limit);
         Self {
             unique,
@@ -194,6 +200,7 @@ impl Rig {
             tokens: Arc::new(tokens),
             reads: Arc::new(Reads::new(Arc::clone(&clock))),
             clock,
+            timing: Pacing::Stepped(self.clock()).timing(),
             journals: self.paths.local_dir().to_path_buf(),
             tell,
         }
@@ -224,7 +231,7 @@ impl Rig {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .expect(OWN);
-        sidecar.id = ClipId::from_u128(id);
+        sidecar.id = clip_id(id);
         sidecar.created = WallTime::from_unix_millis(created);
         library::write_new(&sidecar, &video).expect(OWN);
         video
@@ -345,7 +352,7 @@ impl Running<'_> {
                 return page;
             }
         }
-        unreachable!("the wait above ends with the test's watchdog")
+        unreachable!("every answer was counted")
     }
 
     /// Lets `seconds` of the clock pass, the recorder reporting each.
@@ -383,7 +390,7 @@ impl Running<'_> {
     /// Runs the add-on's action `action` on `clip`; its job's number.
     pub fn invoke(&self, action: &str, clip: u128) -> u64 {
         let job = self.jobs.fetch_add(1, Ordering::Relaxed);
-        let clip = Some(ClipId::from_u128(clip).to_string());
+        let clip = Some(clip_id(clip).to_string());
         self.send(&ToAddon::Invoke { job, action: action.to_owned(), clip, choice: None });
         job
     }
@@ -411,7 +418,7 @@ impl Running<'_> {
 
     /// Blocks until the add-on said that the sidecar of `clip` changed.
     pub fn changed(&self, clip: u128) {
-        let clip = ClipId::from_u128(clip).to_string();
+        let clip = clip_id(clip).to_string();
         self.message("the clip changes", |message| {
             matches!(message, FromAddon::ClipChanged { clip: changed } if *changed == clip)
                 .then_some(())

@@ -2,11 +2,9 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::time::Duration;
 
 use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
-use bsp_testkit::Watchdog;
 
 use super::move_tests::upload;
 use super::rig::{OWN, Rig, Running, in_game};
@@ -17,10 +15,6 @@ use crate::target::CloudTarget;
 use crate::ui::{Ask, Stand};
 
 const GB: u64 = 1_000_000_000;
-
-fn guard(name: &'static str) -> Watchdog {
-    Watchdog::new(name, Duration::from_secs(60))
-}
 
 /// Sends the browser to `address` on this PC; the whole answer, or `None` when nobody listens.
 fn visit(address: &str) -> Option<String> {
@@ -45,7 +39,6 @@ fn start(running: &Running<'_>, rig: &Rig) -> String {
 /// is the user's own doing. What is not this sign-in's redirect changes nothing.
 #[test]
 fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
-    let _watchdog = guard("sign-in");
     let rig = Rig::new(250 * GB);
     rig.service.set(|state| state.plan = None);
     let running = rig.run(Some(in_game()));
@@ -81,7 +74,6 @@ fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
 /// out with a word on why, and nothing listens after.
 #[test]
 fn net_a_sign_in_ends_with_a_page_with_cancel_or_after_half_an_hour() {
-    let _watchdog = guard("sign-in ends");
     let rig = Rig::new(250 * GB);
     let running = rig.run(Some(in_game()));
     let back = start(&running, &rig);
@@ -114,13 +106,15 @@ fn net_a_sign_in_ends_with_a_page_with_cancel_or_after_half_an_hour() {
 /// the user asks of them and whatever the new one's list holds.
 #[test]
 fn net_another_account_never_takes_the_copies_of_the_one_before() {
-    let _watchdog = guard("another account");
     let rig = Rig::by_hand(250 * GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
     upload(&running);
+    // The read that follows an upload is over first: a late one would take an answer meant for the
+    // next account.
+    running.until(|page| matches!(page.stand, Stand::Running { used, .. } if used > 0));
     running.ask(Ask::SignOut);
     running.until(|page| page.stand == Stand::Out);
 
@@ -154,7 +148,6 @@ fn net_another_account_never_takes_the_copies_of_the_one_before() {
 /// service ended signs out here, says so, and nothing asks again by itself.
 #[test]
 fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
-    let _watchdog = guard("tokens");
     let rig = Rig::signed_in(250 * GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
@@ -190,7 +183,6 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
 /// test that a suspension met there hung. The spent token is asked with once more.
 #[test]
 fn net_a_lost_answer_to_a_refresh_keeps_the_sign_in() {
-    let _watchdog = guard("lost answer");
     let rig = Rig::signed_in(250 * GB);
     rig.service.set(|state| state.loses_refreshes = 1);
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -205,7 +197,6 @@ fn net_a_lost_answer_to_a_refresh_keeps_the_sign_in() {
 /// of the one takes neither the line nor the tokens of the other.
 #[test]
 fn net_a_sign_in_starts_after_the_sign_out_before_it() {
-    let _watchdog = guard("out and in");
     let rig = Rig::signed_in(250 * GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
@@ -233,7 +224,6 @@ fn net_a_sign_in_starts_after_the_sign_out_before_it() {
 /// Signing out ends the refresh token at the service and deletes it here.
 #[test]
 fn net_signing_out_ends_the_sign_in_on_both_sides() {
-    let _watchdog = guard("sign-out");
     let rig = Rig::signed_in(250 * GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();

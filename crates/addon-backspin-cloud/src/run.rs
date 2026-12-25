@@ -85,6 +85,7 @@ pub(crate) fn serve_with(
             tokens: Arc::new(tokens),
             reads: Arc::new(Reads::new(Arc::clone(&clock))),
             clock,
+            timing: ground.timing,
             journals: Files::new(&ground.paths, &addon_id()).journals_dir(),
             tell,
         };

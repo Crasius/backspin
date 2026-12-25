@@ -313,7 +313,8 @@ mod tests {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .unwrap();
-        sidecar.id = ClipId::from_u128(7);
+        // An id of this process: the clip's lock is named by it and shared by the whole session.
+        sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
         library::write_new(&sidecar, &video).unwrap();
         let entry = library::read_entry(&video).unwrap();
         (dir, paths, entry)

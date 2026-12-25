@@ -44,7 +44,7 @@ use bsp_cloud::target::{
     Resume, Session, Target, TargetError, TargetTraits,
 };
 use bsp_cloud::verify::bare_etag;
-use bsp_cloud::wait::{StopSignal, Wait as _};
+use bsp_cloud::wait::{StopSignal, Timing, Wait as _};
 use bsp_model::time::{Clock, TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use serde_json::json;
@@ -75,6 +75,8 @@ pub(crate) struct Ways {
     pub(crate) tokens: Arc<Tokens>,
     pub(crate) reads: Arc<Reads>,
     pub(crate) clock: Arc<dyn Clock>,
+    /// How the waits follow `clock`.
+    pub(crate) timing: Timing,
     /// The journals of the uploads on their way (`bsp_addon_kit::copies::Files`).
     pub(crate) journals: PathBuf,
     pub(crate) tell: Tell,
@@ -104,7 +106,7 @@ impl CloudTarget {
             parts: Parts::new(Arc::clone(&ways.clock)),
             finished: Mutex::new(None),
             asked: Mutex::new(None),
-            stop: StopSignal::new(),
+            stop: StopSignal::on(ways.timing.clone()),
             ways,
         }
     }
@@ -188,7 +190,7 @@ impl CloudTarget {
             cleared => return cleared.map_err(TargetError::from),
         };
         let pause = busy.retry_after.unwrap_or(TimeSpan::from_secs(1)).min(LONGEST_PAUSE);
-        if self.stop.wait(pause) {
+        if self.stop.wait(self.ways.clock.now(), pause) {
             return Err(TargetError::new(Problem::Stopped, "stopped"));
         }
         self.api.ask(&ask).map_err(TargetError::from)

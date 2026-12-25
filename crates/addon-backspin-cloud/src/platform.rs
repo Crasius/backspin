@@ -33,7 +33,7 @@ pub(crate) fn open_in_browser(address: &str) -> io::Result<()> {
 }
 
 /// Blocks until `holds`, looking at once and after each change of a file in `folder`, which must
-/// be there. The test's watchdog is the hang guard.
+/// be there.
 #[cfg(test)]
 pub(crate) fn await_files(folder: &std::path::Path, holds: impl Fn() -> bool) {
     use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
@@ -57,24 +57,4 @@ pub(crate) fn await_files(folder: &std::path::Path, holds: impl Fn() -> bool) {
     }
     // SAFETY: as above; closed once.
     assert_ne!(unsafe { FindCloseChangeNotification(change) }, 0);
-}
-
-/// The CPU time this process used so far, for the test that holds the waiting add-on to its budget.
-#[cfg(test)]
-pub(crate) fn cpu_time() -> std::time::Duration {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-
-    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-    let (mut created, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
-    // SAFETY: it takes nothing and gives a pseudo handle that needs no close.
-    let process = unsafe { GetCurrentProcess() };
-    // SAFETY: the pseudo handle is always valid; the four times are writable.
-    let read = unsafe {
-        GetProcessTimes(process, &raw mut created, &raw mut ended, &raw mut kernel, &raw mut user)
-    };
-    assert_ne!(read, 0, "Windows tells a process its own times");
-    let ticks =
-        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
 }

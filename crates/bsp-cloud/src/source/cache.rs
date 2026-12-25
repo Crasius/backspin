@@ -23,7 +23,7 @@
 //! preview's stream closes in the moment the viewer's opens when the user clicks the tile,
 //! in either order, and the viewer's stream takes over what the preview fetched instead of
 //! fetching it again. A view within that time finds the blocks; without one a thread of its
-//! own deletes the folder when the time is up.
+//! own deletes the folder when the time is up on the cache's clock.
 //!
 //! # The budget
 //! The user's cache budget (`CloudPlayback::cache_budget`) bounds the bytes of all block
@@ -42,16 +42,16 @@ use std::fs::{self, File};
 use std::io;
 use std::os::windows::fs::FileExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use bsp_model::ids::ClipId;
-use bsp_model::time::Clock;
+use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::ByteSize;
 
 use super::blocks::Cut;
+use crate::wait::{StopSignal, Timing, Wait as _};
 
 /// The file that says which object a clip's blocks are of.
 const TAG_FILE: &str = "object.json";
@@ -62,7 +62,7 @@ const PART_EXTENSION: &str = "part";
 const HANDLES: usize = 8;
 
 /// How long a clip's folder outlives its last source in the product (module doc; our own).
-pub const LINGER: Duration = Duration::from_secs(2);
+pub const LINGER: TimeSpan = TimeSpan::from_secs(2);
 
 /// The object a clip's blocks are of, and when the clip was viewed last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,39 +95,17 @@ struct State {
     budget: u64,
     total: u64,
     clips: BTreeMap<ClipId, Held>,
+    /// Closes acted on, each once its linger was over.
+    #[cfg(test)]
+    lingered: u64,
 }
 
 /// How a closed clip's folder outlives its last source (module doc).
 enum Linger {
     /// It goes at once.
     Now,
-    /// A thread of its own deletes it when the time is up.
-    For(Duration),
-    /// The test fires the deletes ([`Cache::open_held`]).
-    #[cfg(test)]
-    Held(HeldLingers),
-}
-
-/// A linger's removal, waiting for [`HeldLingers::fire`].
-#[cfg(test)]
-type Removal = Box<dyn FnOnce() + Send>;
-
-/// The deletes of closed clips' folders a test holds and fires ([`Cache::open_held`]).
-#[cfg(test)]
-#[derive(Clone, Default)]
-pub(super) struct HeldLingers(Arc<Mutex<Vec<Removal>>>);
-
-#[cfg(test)]
-impl HeldLingers {
-    /// Runs every delete held so far, as their lingers ending; how many there were.
-    pub fn fire(&self) -> usize {
-        let held = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
-        let count = held.len();
-        for delete in held {
-            delete();
-        }
-        count
-    }
+    /// A thread of its own waits the time out and deletes it. Nobody stops the wait.
+    For(TimeSpan, Arc<StopSignal>),
 }
 
 /// The cache of every clip read from a bucket (module doc).
@@ -136,8 +114,9 @@ pub struct Cache {
     clock: Arc<dyn Clock>,
     linger: Linger,
     state: Mutex<State>,
-    /// Notified whenever a clip's folder went.
-    removed: Condvar,
+    /// Notified whenever a clip's folder went or a linger ended.
+    #[cfg(test)]
+    changed: std::sync::Condvar,
 }
 
 impl Cache {
@@ -147,27 +126,16 @@ impl Cache {
         Self::open_with(root, budget, clock, Linger::Now)
     }
 
-    /// [`Cache::open`], with a clip's folder outliving its last source by `linger` (module
-    /// doc).
+    /// [`Cache::open`], with a clip's folder outliving its last source by [`LINGER`] of `clock`,
+    /// which the wait follows by `timing` (module doc).
     pub fn open_lingering(
         root: PathBuf,
         budget: ByteSize,
         clock: Arc<dyn Clock>,
-        linger: Duration,
+        timing: Timing,
     ) -> Arc<Self> {
-        let linger = if linger.is_zero() { Linger::Now } else { Linger::For(linger) };
+        let linger = Linger::For(LINGER, Arc::new(StopSignal::on(timing)));
         Self::open_with(root, budget, clock, linger)
-    }
-
-    /// [`Cache::open_lingering`] whose lingers end when the test fires them.
-    #[cfg(test)]
-    pub(super) fn open_held(
-        root: PathBuf,
-        budget: ByteSize,
-        clock: Arc<dyn Clock>,
-    ) -> (Arc<Self>, HeldLingers) {
-        let held = HeldLingers::default();
-        (Self::open_with(root, budget, clock, Linger::Held(held.clone())), held)
     }
 
     fn open_with(
@@ -179,8 +147,21 @@ impl Cache {
         for (_, dir) in clip_dirs(&root) {
             remove_dir(&dir);
         }
-        let state = State { budget: budget.as_bytes(), total: 0, clips: BTreeMap::new() };
-        Arc::new(Self { root, clock, linger, state: Mutex::new(state), removed: Condvar::new() })
+        let state = State {
+            budget: budget.as_bytes(),
+            total: 0,
+            clips: BTreeMap::new(),
+            #[cfg(test)]
+            lingered: 0,
+        };
+        Arc::new(Self {
+            root,
+            clock,
+            linger,
+            state: Mutex::new(state),
+            #[cfg(test)]
+            changed: std::sync::Condvar::new(),
+        })
     }
 
     /// The last source of `clip` closed after its view `views`: its folder goes, at once or
@@ -194,23 +175,20 @@ impl Cache {
             if unviewed {
                 cache.remove_clip(&mut state, clip);
             }
-        };
-        let linger = match &self.linger {
-            Linger::Now => return drop_it(),
-            Linger::For(linger) => *linger,
             #[cfg(test)]
-            Linger::Held(held) => {
-                held.0.lock().unwrap_or_else(PoisonError::into_inner).push(Box::new(drop_it));
-                return;
+            {
+                state.lingered += 1;
+                cache.changed.notify_all();
             }
         };
+        let (linger, wait) = match &self.linger {
+            Linger::Now => return drop_it(),
+            Linger::For(linger, wait) => (*linger, Arc::clone(wait)),
+        };
+        let closed = self.clock.now();
         let lingering =
             std::thread::Builder::new().name("cloud-cache-drop".to_owned()).spawn(move || {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "a thread of its own that only waits out the folder's linger"
-                )]
-                std::thread::sleep(linger);
+                let _never_stopped = wait.wait(closed, linger);
                 drop_it();
             });
         if lingering.is_err() {
@@ -316,17 +294,23 @@ impl Cache {
         if let Some(held) = state.clips.remove(&clip) {
             state.total = state.total.saturating_sub(held.bytes);
         }
-        self.removed.notify_all();
+        #[cfg(test)]
+        self.changed.notify_all();
     }
 
     /// Blocks until no clip has a folder here: the last source of each closed and its folder
-    /// went. The test's `Watchdog` is the hang guard.
+    /// went.
     #[cfg(test)]
     pub(super) fn wait_until_empty(&self) {
-        let mut state = self.state();
-        while !state.clips.is_empty() {
-            state = self.removed.wait(state).unwrap_or_else(PoisonError::into_inner);
-        }
+        let held = self.changed.wait_while(self.state(), |state| !state.clips.is_empty());
+        drop(held.unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// Blocks until `count` closes were acted on, each once its linger was over.
+    #[cfg(test)]
+    pub(super) fn wait_until_lingered(&self, count: u64) {
+        let held = self.changed.wait_while(self.state(), |state| state.lingered < count);
+        drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 }
 

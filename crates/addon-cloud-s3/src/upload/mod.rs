@@ -69,6 +69,7 @@ use bsp_addon::message::Status;
 use bsp_cloud::KeyStore;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
+use bsp_cloud::wait::Timing;
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
@@ -95,6 +96,7 @@ pub(crate) const SWEEP_RETRY: TimeSpan = TimeSpan::from_secs(3600);
 pub(crate) struct ControlSetup {
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) timing: Timing,
     pub(crate) keys: KeyStore,
     /// The base's settings: the add-on's switch and the library's folders.
     pub(crate) settings: Settings,
@@ -118,6 +120,8 @@ enum Flow {
 pub(crate) struct Control {
     paths: AppPaths,
     clock: Arc<dyn Clock>,
+    /// How a job's waits follow `clock`.
+    timing: Timing,
     keys: KeyStore,
     /// The add-on's switch in the base's settings.
     enabled: bool,
@@ -166,6 +170,7 @@ impl Control {
         let ControlSetup {
             paths,
             clock,
+            timing,
             keys,
             settings,
             cloud,
@@ -180,6 +185,7 @@ impl Control {
         let mut control = Self {
             paths,
             clock,
+            timing,
             keys,
             enabled: false,
             cloud: CloudSettings::default(),
@@ -240,12 +246,14 @@ impl Control {
         let module = self.gates.module(&asked);
         let ends = matches!(module, Err(WaitReason::ModuleOff | WaitReason::NoTarget));
         let no_target = matches!(module, Err(WaitReason::NoTarget));
-        let new = self.clock.now().since(self.started) < RECONNECT;
-        if no_target && !self.quit && (new || self.board.has_apps()) {
-            // An app is connected and may set a target up on the settings page.
+        let age = self.clock.now().since(self.started);
+        let new = (age < RECONNECT).then(|| RECONNECT - age);
+        if no_target && !self.quit && (new.is_some() || self.board.has_apps()) {
+            // An app is connected and may set a target up on the settings page. Its leaving is mail
+            // (`Mail::Gone`), and the pipe names it no more by then.
             jobs::stop(self, Which::All);
             status::publish(self, module.err());
-            return Flow::Wait(Some(RECONNECT));
+            return Flow::Wait(new);
         }
         if self.quit || ends {
             if !self.running.is_empty() {
@@ -464,6 +472,7 @@ impl Control {
             // The round after it looks at the stepped clock (`crate::mailbox`).
             Mail::Tick => {}
             Mail::Command { client, command } => asks::on_command(self, client, &command),
+            Mail::Gone { client } => self.board.gone(client),
             Mail::Recorder(state) => {
                 self.gates.recorder.report(&state, self.clock.now());
                 self.facts.set_no_game(self.gates.recorder.no_game());

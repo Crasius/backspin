@@ -23,8 +23,15 @@
 //! automatic uploads beside it.
 //!
 //! # Stopping
-//! [`Lanes::take`] gives up when the taker's [`Wait`] says stop. A waiting taker looks at its
-//! stop every 200 ms (`LOOK`); whoever stops transfers calls [`Lanes::wake`] so they look at once.
+//! [`Lanes::take`] gives up when the taker's [`Wait`] says stop. A waiting taker sleeps until it is
+//! woken, by a lane that comes free or by [`Lanes::wake`]:
+//! - Lanes that uploads share: whoever stops one of them calls [`Lanes::wake`] after the stop,
+//!   since the lanes may all be held by the others.
+//! - Lanes of one transfer alone: every lane its taker waits for is held by a part of the same
+//!   transfer, which the same stop ends, and a part's end frees its lane.
+//!
+//! The count of free lanes changes under the lanes' lock, and [`Lanes::wake`] takes that lock after
+//! the stop was set, so a taker between its look and its sleep misses neither.
 //!
 //! # Threads
 //! Each part in flight has a thread of its own for the length of its send. A process that
@@ -32,14 +39,11 @@
 //! first.
 
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use crate::wait::Wait;
 
 /// Calls of uploads that are open at once (module doc, The numbers).
 pub const CONNECTIONS: usize = 16;
-/// How often a waiting taker looks at its stop without being woken (our own).
-const LOOK: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
 struct State {
@@ -55,7 +59,12 @@ type Enter = Box<dyn Fn() + Send + Sync>;
 pub struct Lanes {
     cap: usize,
     state: Mutex<State>,
+    /// Notified under the lock when a lane comes free, when the last taker that said `first` is
+    /// served, and by [`Lanes::wake`].
     freed: Condvar,
+    /// Notified when a taker that said `first` was counted.
+    #[cfg(test)]
+    first_counted: Condvar,
     enter: Option<Enter>,
 }
 
@@ -80,6 +89,8 @@ impl Lanes {
             cap,
             state: Mutex::new(State { free: cap, first_waiting: 0 }),
             freed: Condvar::new(),
+            #[cfg(test)]
+            first_counted: Condvar::new(),
             enter: None,
         }
     }
@@ -112,6 +123,8 @@ impl Lanes {
     pub fn take(&self, wait: &dyn Wait, first: bool) -> Option<Lane<'_>> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.first_waiting += usize::from(first);
+        #[cfg(test)]
+        self.first_counted.notify_all();
         let taken = loop {
             if wait.stopped() {
                 break false;
@@ -122,8 +135,7 @@ impl Lanes {
             }
             // A poisoned lock means a taker panicked between two counts it had not begun to
             // change; the counts are whole.
-            (state, _) =
-                self.freed.wait_timeout(state, LOOK).unwrap_or_else(PoisonError::into_inner);
+            state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
         };
         state.first_waiting -= usize::from(first);
         if first && state.free > 0 {
@@ -135,8 +147,10 @@ impl Lanes {
         taken.then(|| Lane { lanes: self })
     }
 
-    /// Makes every waiting taker look at its stop now (module doc, Stopping).
+    /// Makes every waiting taker look at its stop now; called after the stop was set (module doc,
+    /// Stopping).
     pub fn wake(&self) {
+        let _held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.freed.notify_all();
     }
 }
@@ -165,7 +179,6 @@ mod tests {
 
     #[test]
     fn a_first_taker_gets_the_next_free_lane_before_the_ones_that_waited_longer() {
-        let _watchdog = bsp_testkit::Watchdog::new("lanes-first", Duration::from_secs(30));
         let lanes = Arc::new(Lanes::new(1));
         let stop = Arc::new(StopSignal::new());
         let held = lanes.take(&*stop, false).unwrap();
@@ -178,13 +191,13 @@ mod tests {
                 drop(lane);
             })
         };
-        let waiting = |first: usize| lanes.state.lock().unwrap().first_waiting == first;
         let automatic = [taker("automatic", false), taker("automatic", false)];
         let by_hand = taker("by hand", true);
         // The user's taker is counted before the lane comes free, so no other can pass it.
-        while !waiting(1) {
-            std::thread::yield_now();
-        }
+        let counted = lanes
+            .first_counted
+            .wait_while(lanes.state.lock().unwrap(), |state| state.first_waiting == 0);
+        drop(counted.unwrap());
         drop(held);
         assert_eq!(got.recv().unwrap(), "by hand");
         by_hand.join().unwrap();
@@ -196,7 +209,6 @@ mod tests {
 
     #[test]
     fn a_stop_ends_the_wait_for_a_lane() {
-        let _watchdog = bsp_testkit::Watchdog::new("lanes-stop", Duration::from_secs(30));
         let lanes = Arc::new(Lanes::new(1));
         let (holder, stop) = (StopSignal::new(), Arc::new(StopSignal::new()));
         let held = lanes.take(&holder, false).unwrap();

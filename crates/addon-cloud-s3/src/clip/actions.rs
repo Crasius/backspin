@@ -413,14 +413,17 @@ mod tests {
     use bsp_addon::message::status::InFlight;
     use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetCheck};
     use bsp_cloud::target::fake::{Call, FakeTarget};
+    use bsp_cloud::wait::Timing;
     use bsp_cloud::{TargetId, files};
     use bsp_model::ids::ClipId;
-    use bsp_model::time::{Clock as _, QpcClock, WallTime};
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
     use bsp_store::library::{self, ClipEntry};
 
     use super::*;
     use crate::front::Facts;
+
+    const WALL: WallTime = WallTime::from_unix_millis(1_794_500_000_000);
 
     /// A library of one clip whose video is here, and a B2 target; `tested` gives it a passed
     /// connection test.
@@ -431,12 +434,14 @@ mod tests {
         std::fs::create_dir_all(paths.clips_dir()).unwrap();
         let video = paths.clips_dir().join("clip.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
+        let mut sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
             r#"{"version":5,"id":"1","game":"test","game_name":"Test Game","kind":"auto",
             "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .unwrap();
+        // An id of this process: the clip's lock is named by it and shared by the whole session.
+        sidecar.id = bsp_model::ids::ClipId::from_u128(u128::from(std::process::id()) << 64);
         let entry = library::write_new(&sidecar, &video).unwrap();
         let check = TargetCheck {
             at: WallTime::from_unix_millis(1),
@@ -459,7 +464,7 @@ mod tests {
         files::save_settings(&paths, &cloud).unwrap();
         let site = Site::new(
             paths,
-            Arc::new(QpcClock),
+            (Arc::new(ManualClock::new(Timestamp::from_hns(1), WALL)), Timing::real()),
             bsp_cloud::KeyStore::for_tests("BackspinTest/menu"),
             Arc::new(Facts::default()),
         );
@@ -537,7 +542,7 @@ mod tests {
             file_modified: entry.modified,
             etag: etag.to_owned(),
             crc64nvme: None,
-            uploaded: QpcClock.wall_now(),
+            uploaded: WALL,
             verified,
         };
         library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()

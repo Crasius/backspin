@@ -180,8 +180,8 @@ mod fast {
         }
 
         fn wall_now(&self) -> WallTime {
-            let elapsed = self.now().since(self.start);
-            WallTime::from_unix_millis(self.wall.as_unix_millis() + elapsed.as_millis())
+            let passed = self.now().since(self.start);
+            WallTime::from_unix_millis(self.wall.as_unix_millis() + passed.as_millis())
         }
     }
 }

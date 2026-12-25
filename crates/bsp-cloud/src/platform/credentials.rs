@@ -483,8 +483,6 @@ mod tests {
             }
             Err(_) => {}
         }
-        let _watchdog =
-            bsp_testkit::Watchdog::new("the turn at the store", std::time::Duration::from_secs(60));
         let held = turn().unwrap();
         assert_eq!(child_finds("look"), "taken", "another process finds it held");
         drop(held);

@@ -1,21 +1,18 @@
 //! The block cache: a clip held while it is read, the budget, what a start deletes.
 
 use std::fs;
-use std::sync::{Arc, Barrier, OnceLock};
+use std::sync::{Arc, Barrier, OnceLock, Weak};
 
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 
-use super::cache::{Cache, ClipCache, HeldLingers, ObjectTag};
+use super::cache::{Cache, ClipCache, LINGER, ObjectTag};
 use super::test_target::TestDir;
+use crate::wait::StepClock;
 
 /// The block size of these tests.
 const BLOCK: u64 = 1000;
-
-fn clock() -> ManualClock {
-    ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000))
-}
 
 fn clip(id: u128) -> ClipId {
     ClipId::from_u128(id)
@@ -57,18 +54,22 @@ fn held_clips(cache: &Cache) -> Vec<(u128, u64)> {
 #[test]
 fn a_view_within_the_linger_takes_over_the_closed_views_blocks_and_else_they_go() {
     let dir = TestDir::new("cache-linger");
-    let (cache, lingers) =
-        Cache::open_held(dir.join("cache"), ByteSize::from_bytes(8 * BLOCK), Arc::new(clock()));
+    let (clock, budget) = (StepClock::new(), ByteSize::from_bytes(8 * BLOCK));
+    let time = Arc::new(clock.clone());
+    let cache = Cache::open_lingering(dir.join("cache"), budget, time, clock.timing());
+    let moment = TimeSpan::from_millis(1);
     drop(view_and_store(&cache, 1, "a", 3, 8 * BLOCK));
+    clock.advance(LINGER - moment);
     assert_eq!(held_clips(&cache), [(1, 3)], "the folder lingers");
     let (again, present) = cache.view(clip(1), &tag("a", 8)).unwrap();
     assert_eq!(present.iter().filter(|held| **held).count(), 3, "the next view takes them over");
-    assert_eq!(lingers.fire(), 1, "the first close's linger ends");
+    clock.advance(moment);
+    cache.wait_until_lingered(1);
     assert_eq!(held_clips(&cache), [(1, 3)], "a folder that is viewed again stays");
     drop(again);
     assert_eq!(held_clips(&cache), [(1, 3)], "it lingers after its last close too");
-    assert_eq!(lingers.fire(), 1, "the second close's linger ends");
-    assert_eq!(held_clips(&cache), [], "the unviewed folder went");
+    clock.advance(LINGER);
+    cache.wait_until_empty();
     assert_eq!(cache.size().as_bytes(), 0);
 }
 
@@ -76,7 +77,8 @@ fn a_view_within_the_linger_takes_over_the_closed_views_blocks_and_else_they_go(
 fn a_clips_blocks_are_held_while_it_is_read_and_go_when_its_last_source_closes() {
     let dir = TestDir::new("cache-close");
     let budget = 5 * BLOCK;
-    let cache = Cache::open(dir.join("cache"), ByteSize::from_bytes(budget), Arc::new(clock()));
+    let cache =
+        Cache::open(dir.join("cache"), ByteSize::from_bytes(budget), Arc::new(StepClock::new()));
     let first = view_and_store(&cache, 1, "a", 2, budget);
     let folder = dir.join("cache").join(clip(1).to_string());
     assert_eq!(held_clips(&cache), [(1, 2)]);
@@ -102,7 +104,8 @@ fn a_clips_blocks_are_held_while_it_is_read_and_go_when_its_last_source_closes()
 fn a_clip_larger_than_the_budget_keeps_the_blocks_nearest_the_last_one_stored() {
     let dir = TestDir::new("cache-window");
     let budget = 3 * BLOCK;
-    let cache = Cache::open(dir.join("cache"), ByteSize::from_bytes(budget), Arc::new(clock()));
+    let cache =
+        Cache::open(dir.join("cache"), ByteSize::from_bytes(budget), Arc::new(StepClock::new()));
     let (held, present) = cache.view(clip(1), &tag("a", 8)).unwrap();
     assert_eq!(present, [false; 8]);
     let mut gone = Vec::new();
@@ -130,7 +133,7 @@ fn a_start_deletes_what_a_crash_left_and_a_replaced_object_takes_its_blocks() {
     let dir = TestDir::new("cache-restart");
     let root = dir.join("cache");
     let big = ByteSize::from_bytes(100 * BLOCK);
-    let cache = Cache::open(root.clone(), big, Arc::new(clock()));
+    let cache = Cache::open(root.clone(), big, Arc::new(StepClock::new()));
     // A crash: the source never closed, so its folder stayed, with a part beside the blocks.
     let _never_closed = std::mem::ManuallyDrop::new(view_and_store(&cache, 1, "a", 3, u64::MAX));
     drop(cache);
@@ -139,7 +142,7 @@ fn a_start_deletes_what_a_crash_left_and_a_replaced_object_takes_its_blocks() {
     fs::create_dir_all(root.join(clip(9).to_string())).unwrap();
     assert!(folder.join("0.blk").exists());
 
-    let cache = Cache::open(root.clone(), big, Arc::new(clock()));
+    let cache = Cache::open(root.clone(), big, Arc::new(StepClock::new()));
     assert!(!folder.exists() && !root.join(clip(9).to_string()).exists(), "the leftovers go");
     assert_eq!(cache.size().as_bytes(), 0);
     let (held, present) = cache.view(clip(1), &tag("a", 8)).unwrap();
@@ -168,7 +171,7 @@ fn two_sources_that_store_the_same_block_at_once_both_succeed() {
     const BLOCKS: u64 = 400;
     let dir = TestDir::new("cache-two-stores");
     let big = ByteSize::from_bytes(10 * BLOCKS * BLOCK);
-    let cache = Cache::open(dir.join("cache"), big, Arc::new(clock()));
+    let cache = Cache::open(dir.join("cache"), big, Arc::new(StepClock::new()));
     let open = || cache.view(clip(1), &tag("a", BLOCKS)).unwrap().0;
     let (first, second) = (open(), open());
     let together = Barrier::new(2);
@@ -196,8 +199,8 @@ fn two_sources_that_store_the_same_block_at_once_both_succeed() {
     });
 }
 
-/// A clock whose reading, in the middle of a view, ends every linger held so far.
-struct EndsLingers(ManualClock, OnceLock<HeldLingers>);
+/// A clock whose reading, in the middle of a view, ends the linger of the cache it is given.
+struct EndsLingers(StepClock, OnceLock<Weak<Cache>>);
 
 impl Clock for EndsLingers {
     fn now(&self) -> Timestamp {
@@ -205,7 +208,10 @@ impl Clock for EndsLingers {
     }
 
     fn wall_now(&self) -> WallTime {
-        self.1.get().map(HeldLingers::fire);
+        if let Some(cache) = self.1.get().and_then(Weak::upgrade) {
+            self.0.advance(LINGER);
+            cache.wait_until_lingered(1);
+        }
         self.0.wall_now()
     }
 }
@@ -214,12 +220,12 @@ impl Clock for EndsLingers {
 #[test]
 fn a_linger_that_ends_while_the_clip_is_opened_again_leaves_the_folder() {
     let dir = TestDir::new("cache-linger-race");
-    let ends = Arc::new(EndsLingers(clock(), OnceLock::new()));
+    let ends = Arc::new(EndsLingers(StepClock::new(), OnceLock::new()));
     let time = Arc::clone(&ends) as Arc<dyn Clock>;
     let big = ByteSize::from_bytes(100 * BLOCK);
-    let (cache, lingers) = Cache::open_held(dir.join("cache"), big, time);
+    let cache = Cache::open_lingering(dir.join("cache"), big, time, ends.0.timing());
     drop(view_and_store(&cache, 1, "a", 3, u64::MAX));
-    assert!(ends.1.set(lingers).is_ok());
+    assert!(ends.1.set(Arc::downgrade(&cache)).is_ok());
     let (again, present) = cache.view(clip(1), &tag("a", 8)).unwrap();
     assert_eq!(present.iter().filter(|held| **held).count(), 3, "the blocks are still there");
     again.store(3, &block(3)).unwrap();

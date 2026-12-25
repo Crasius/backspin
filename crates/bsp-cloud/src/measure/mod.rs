@@ -67,5 +67,5 @@ pub fn apply(limits: &mut NetworkLimits, measured: LineMeasurement) {
 }
 
 #[cfg(test)]
-#[path = "measure_tests.rs"]
+#[path = "speed_test_tests.rs"]
 mod tests;

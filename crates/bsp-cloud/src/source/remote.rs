@@ -305,12 +305,14 @@ impl Shared {
         self.changed.wait(inner).unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// [`Shared::wait`] for at most `timeout`.
-    pub fn wait_timeout<'a>(
+    /// [`Shared::wait`] for at most `span`, counted from a look at the clock under the lock; on a
+    /// stepped clock until its next step, whose wake takes the same lock.
+    pub fn wait_for_time<'a>(
         &self,
         inner: MutexGuard<'a, Inner>,
-        timeout: std::time::Duration,
+        span: TimeSpan,
     ) -> MutexGuard<'a, Inner> {
+        let Some(timeout) = self.env.timing.real_wait(span) else { return self.wait(inner) };
         let (inner, _timed_out) =
             self.changed.wait_timeout(inner, timeout).unwrap_or_else(PoisonError::into_inner);
         inner
@@ -417,6 +419,7 @@ impl RemoteSource {
             observed: Condvar::new(),
             counts: Counts::default(),
         });
+        shared.env.timing.on_step(&shared, |shared| shared.wake(&mut shared.inner()));
         for _ in 0..lanes {
             let fetching = Arc::clone(&shared);
             let spawned = std::thread::Builder::new()
@@ -658,8 +661,7 @@ impl Seen {
 
 #[cfg(test)]
 impl Stream {
-    /// Blocks until `done` holds for what the stream shows, looked at again on every change of
-    /// it; the test's `Watchdog` is the hang guard.
+    /// Blocks until `done` holds for what the stream shows, looked at again on every change of it.
     pub(super) fn wait_for(&self, mut done: impl FnMut(&Seen) -> bool) -> Seen {
         let lanes = self.shared.env.setup.lanes.max(1);
         let mut inner = self.shared.inner();
@@ -680,10 +682,5 @@ impl Stream {
     /// Blocks until every lane rests ([`Seen::at_rest`]).
     pub(super) fn wait_at_rest(&self) -> Seen {
         self.wait_for(Seen::at_rest)
-    }
-
-    /// Wakes every lane, as a change of the stream does: after a test moved its clock.
-    pub(super) fn nudge(&self) {
-        self.shared.wake(&mut self.shared.inner());
     }
 }

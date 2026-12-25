@@ -59,7 +59,7 @@ pub struct Setup {
     /// The single-instance marker's name (`bsp_ipc::addon_instance`).
     pub instance: String,
     pub keys: KeyStore,
-    /// How the control thread's sleeps follow `clock` (`bsp_addon_kit::pacing`): real time with
+    /// How the program's waits follow `clock` (`bsp_addon_kit::pacing`): real time with
     /// the QPC clock; a test's child program on a faster clock, or a test's clock it steps.
     pub pacing: Pacing,
     /// This is the add-on's program itself: it opens its log and lowers its control thread. A
@@ -137,10 +137,12 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     if let Some(note) = &own.note {
         warn!("the add-on's settings: {note:?}");
     }
+    let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
-    let front = Arc::new(Front::new(&paths, &clock, &keys, data_pipes, post.clone()));
+    let time = (&clock, timing.clone());
+    let front = Arc::new(Front::new(&paths, time, &keys, data_pipes, post.clone()));
     let serving = Arc::clone(&front);
-    let server = program::serve(&addon_pipe, move |client, command| serving.on(client, command));
+    let server = program::serve(&addon_pipe, move |client, heard| serving.hear(client, heard));
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
@@ -148,6 +150,7 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
     Control::new(ControlSetup {
         paths,
         clock: Arc::clone(&clock),
+        timing,
         keys,
         settings: loaded.settings,
         cloud: own.settings,

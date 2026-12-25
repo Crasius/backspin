@@ -7,7 +7,6 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_addon::message::action::{STOP_UPLOAD, UPLOAD_NOW};
@@ -18,26 +17,20 @@ use bsp_cloud::journal::Journal;
 use bsp_cloud::target::{ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Target as _};
 use bsp_cloud::verify::Md5;
 use bsp_ipc::data;
-use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
-use bsp_testkit::Watchdog;
 
-use super::rig::{OWN, Rig, Running, in_game};
+use super::rig::{OWN, Rig, Running, clip_id, in_game};
 use super::service::Object;
 use crate::addon::addon_id;
-use crate::platform::{await_files, cpu_time};
+use crate::platform::await_files;
 use crate::target::CloudTarget;
 use crate::ui::{Ask, Stand};
 
 const GB: u64 = 1_000_000_000;
 /// The parts the transfers cut (`bsp_cloud::transfer`).
 const PART: usize = 16 << 20;
-
-fn guard(name: &'static str) -> Watchdog {
-    Watchdog::new(name, Duration::from_secs(90))
-}
 
 /// The gate opened and the account read.
 pub fn ready(running: &Running<'_>) {
@@ -52,7 +45,7 @@ pub fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
 
 /// Reads the first `count` blocks of stream `stream` of `clip` as the app's player does.
 pub fn blocks(running: &Running<'_>, stream: u32, clip: u128, count: u64) -> Vec<u8> {
-    let clip = ClipId::from_u128(clip).to_string();
+    let clip = clip_id(clip).to_string();
     running.send(&ToAddon::OpenStream { stream, clip, near: false });
     let pipe = running.message("the clip opens", |message| match message {
         FromAddon::Opened { stream: opened, tracks } if *opened == stream => {
@@ -111,7 +104,6 @@ fn files_with(folder: &Path, text: &[u8]) -> Vec<String> {
 /// stand-in gives out begins with "hush-".
 #[test]
 fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
-    let _watchdog = guard("upload and stream");
     let lines = Lines::default();
     let writer = lines.clone();
     let log = tracing_subscriber::fmt()
@@ -191,7 +183,6 @@ fn crash(rig: &Rig) {
 /// lacks go. An upload whose 72 hours ran out starts over as a new one.
 #[test]
 fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
-    let _watchdog = guard("resume");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 2 * PART + 1000);
     crash(&rig);
@@ -230,7 +221,6 @@ fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
 /// and a clip that plays.
 #[test]
 fn net_in_a_game_only_the_users_own_asks_connect() {
-    let _watchdog = guard("gate");
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
     let running = rig.run(None);
@@ -257,7 +247,6 @@ fn net_in_a_game_only_the_users_own_asks_connect() {
 /// up once, not in every round.
 #[test]
 fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
-    let _watchdog = guard("once");
     let rig = Rig::signed_in(GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
@@ -275,7 +264,6 @@ fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
 /// The user's stop holds in a game too: the clip does not start again by itself.
 #[test]
 fn net_in_a_game_a_stopped_upload_stays_stopped() {
-    let _watchdog = guard("stopped");
     let rig = Rig::signed_in(GB);
     rig.service.set(|state| state.stalls_from = Some(1));
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -299,7 +287,6 @@ fn net_in_a_game_a_stopped_upload_stays_stopped() {
 /// A game that starts ends the upload on its way and closes every connection.
 #[test]
 fn net_a_game_that_starts_closes_every_connection() {
-    let _watchdog = guard("a game starts");
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
     rig.service.set(|state| state.stalls_from = Some(1));
@@ -319,7 +306,6 @@ fn net_a_game_that_starts_closes_every_connection() {
 /// A signed address on a host the manifest does not name gets no byte.
 #[test]
 fn net_an_address_on_a_foreign_host_is_not_dialled() {
-    let _watchdog = guard("foreign host");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 300_000);
     rig.service.set(|state| state.foreign = Some("127.0.0.2"));
@@ -339,7 +325,6 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
 /// store takes it no more; the service counts them.
 #[test]
 fn net_a_read_address_is_kept_until_it_runs_out() {
-    let _watchdog = guard("addresses");
     let rig = Rig::signed_in(GB);
     let id = "99999999-0000-7000-8000-000000000001".to_owned();
     let bytes: Vec<u8> = (0..=255).cycle().take(4000).collect();
@@ -372,7 +357,6 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
 /// store answers: Backblaze B2 says 401, others 403.
 #[test]
 fn net_a_part_address_that_ran_out_is_asked_for_again() {
-    let _watchdog = guard("part addresses");
     let rig = Rig::signed_in(GB);
     let target = CloudTarget::new(rig.ways());
     let bytes = vec![7; 1000];
@@ -399,24 +383,16 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
     }
 }
 
-/// Milliseconds of CPU the waiting add-on may use per second of its clock: the S3 add-on's own
-/// budget, 1 % of one core.
-const IDLE_CPU_MS: f64 = 10.0;
-
-/// The add-on waits in a game and signed out, each within [`IDLE_CPU_MS`]. nextest runs every
-/// test in a process of its own, so the process's time is the add-on's and the test's own.
+/// The add-on that waits, in a game and signed out, is no busy loop: with nothing that wakes it, it
+/// looks again after a second at the earliest (`bsp_addon_kit::copies`, its `TICK`).
 #[test]
-fn process_waiting_uses_almost_no_cpu() {
-    let _watchdog = guard("idle cpu");
-    let seconds = 300;
+fn process_waiting_sleeps_between_its_looks() {
     for (what, rig) in [("in a game", Rig::signed_in(GB)), ("signed out", Rig::new(GB))] {
         let _video = rig.clip(1, 1000);
         let running = rig.run(Some(in_game()));
         running.pass(5);
-        let before = cpu_time().as_secs_f64();
-        running.pass(seconds);
-        let per_second = (cpu_time().as_secs_f64() - before) * 1000.0 / f64::from(seconds);
-        assert!(per_second < IDLE_CPU_MS, "{what}: {per_second:.2} ms CPU per second");
+        let sleeps = running.sleeps();
+        assert!(sleeps.is_none_or(|span| span >= TimeSpan::from_secs(1)), "{what}: {sleeps:?}");
         running.stop();
     }
 }

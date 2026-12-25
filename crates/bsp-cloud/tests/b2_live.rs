@@ -34,10 +34,9 @@ use bsp_cloud::target::{
 use bsp_cloud::transfer::{ClipUpload, PART_SIZE, TransferError, abort_leftovers};
 use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
 use bsp_model::ids::ClipId;
-use bsp_model::time::Clock as _;
 use bsp_model::units::ByteSize;
 
-use live::rig::{PROBE, Rig, etag_of, ids, rate_of, target_id};
+use live::rig::{PROBE, Rig, etag_of, ids, target_id};
 use live::{Metered, ROOT, live};
 
 /// The smallest part Amazon S3 takes.
@@ -89,10 +88,9 @@ fn net_b2_1_the_key_the_endpoint_and_the_connection_test() {
     for (name, addressing, region) in tries {
         let place = live.place(&rig.prefix, addressing, region);
         let target = live.hold("setting up the target", S3Target::new(&place, &live.keys, false));
-        let began = rig.clock.now();
         let probe = live.seen(&format!("connection test, {name}"), Metered::new(&target).check());
         if let Some(probe) = probe {
-            rig.say(format!("connection test, {name}: {probe:?} in {:.2} s", rig.since(began)));
+            rig.say(format!("connection test, {name}: {probe:?}"));
         }
         passed.push(probe.is_some());
     }
@@ -157,8 +155,7 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
     fs::write(&sidecar, SIDECAR).expect("the test's own files and names are sound");
     let (id, journal) = (target_id(), rig.journal(name));
     let checksum = rig.probe().stores_crc64nvme;
-    let began = rig.clock.now();
-    let copy = rig.transfer(target, None, PART_SIZE, |transfer| {
+    let copy = rig.transfer(target, PART_SIZE, |transfer| {
         transfer.upload_clip(&ClipUpload {
             clip: ClipId::from_u128(7),
             target: &id,
@@ -171,14 +168,12 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
         })
     });
     let copy = live.hold(&format!("upload_clip of {name}"), copy);
-    let seconds = rig.since(began);
     journal::remove(&journal).expect("the test's own files and names are sound");
     let bytes = fs::read(&video).expect("the test's own files and names are sound");
     let as_expected = bare_etag(&copy.etag) == etag_of(&bytes, PART_SIZE);
     rig.say(format!(
-        "clip {name} with picture and sidecar: {}; verified: {}, the ETag is the expected one: \
-         {as_expected}, CRC64NVME recorded: {}",
-        rate_of(len, seconds),
+        "clip {name} of {len} B with picture and sidecar: verified: {}, the ETag is the expected \
+         one: {as_expected}, CRC64NVME recorded: {}",
         copy.verified,
         copy.crc64nvme.is_some()
     ));
@@ -203,12 +198,10 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
 
     // The whole video comes back as it was.
     let back = rig.dir.join(format!("back/cs2/{name}.mp4"));
-    let began = rig.clock.now();
-    let downloaded = rig.transfer(target, None, PART_SIZE, |t| t.download(&copy, &back));
+    let downloaded = rig.transfer(target, PART_SIZE, |t| t.download(&copy, &back));
     let downloaded = live.hold(&format!("download of {name}"), downloaded);
     rig.say(format!(
-        "clip {name} back: {}; ranged reads with If-Match, proven by the ETag: {}",
-        rate_of(len, rig.since(began)),
+        "clip {name} back: ranged reads with If-Match, proven by the ETag: {}",
         downloaded.proven
     ));
     assert!(
@@ -233,7 +226,7 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
 
     // The small video is replaced in the bucket: a read with the copy's ETag must fail.
     let other = rig.file("cs2/small.mp4", 200 * 1024);
-    rig.live.hold("replacing the small video", rig.upload(&target, &other, None, PART_SIZE));
+    rig.live.hold("replacing the small video", rig.upload(&target, &other, PART_SIZE));
     let mut into = vec![0_u8; 1000];
     let replaced =
         target.read(&RemoteRef::of_copy(&old), ByteRange { start: 0, len: 1000 }, &mut into);
@@ -244,7 +237,7 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
         }
     }
     let back = rig.dir.join("back/cs2/replaced.mp4");
-    let failed = rig.transfer(&target, None, PART_SIZE, |t| t.download(&old, &back));
+    let failed = rig.transfer(&target, PART_SIZE, |t| t.download(&old, &back));
     rig.say(format!(
         "download of the replaced copy: refused: {}, no file left: {}",
         matches!(failed, Err(TransferError::Target(_))),
@@ -313,20 +306,17 @@ fn net_b2_7_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
         listed.contains(&upload_id)
     ));
 
-    let began = rig.clock.now();
-    let uploaded =
-        rig.live.hold("the resumed upload", rig.upload(&target, &video, None, SMALL_PART));
+    let uploaded = rig.live.hold("the resumed upload", rig.upload(&target, &video, SMALL_PART));
     let sends = target.sends.load(Ordering::SeqCst);
     let bytes = fs::read(&video).unwrap();
     let etag = bare_etag(&uploaded.remote.etag.clone().unwrap());
     let left = rig.live.hold("ListMultipartUploads", target.unfinished(of_video));
     rig.say(format!(
         "resume (ListParts agrees with the journal): {sends} parts sent, {} kept, {:?}, the ETag \
-         is the expected one: {}, in {:.2} s; unfinished uploads of the object after: {}",
+         is the expected one: {}; unfinished uploads of the object after: {}",
         uploaded.parts_kept,
         uploaded.verdict,
         etag == etag_of(&bytes, SMALL_PART),
-        rig.since(began),
         left.len()
     ));
     rig.end();
@@ -348,7 +338,7 @@ fn net_b2_child_upload_that_dies() {
     let rig = Rig::at(PathBuf::from(dir), prefix, false);
     let s3 = rig.target();
     let dying = Metered::dying_at(&s3, 3);
-    let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), None, SMALL_PART);
+    let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), SMALL_PART);
     panic!("the upload ended without the kill: {}", ended.is_ok());
 }
 
@@ -395,7 +385,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
 
     // An upload that starts fresh aborts what is unfinished of its object, and only that.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
-    let uploaded = live.hold("the fresh upload", rig.upload(&target, &video, None, SMALL_PART));
+    let uploaded = live.hold("the fresh upload", rig.upload(&target, &video, SMALL_PART));
     let (strays, others) = (listed(of_stray), listed(of_kept));
     live.hold("AbortMultipartUpload", target.abort(&kept));
     let last = listed(of_kept);

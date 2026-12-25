@@ -17,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::source::Cache;
+use bsp_cloud::wait::Timing;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -29,6 +30,8 @@ use crate::library;
 pub(crate) struct Site {
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
+    /// How the waits of the clip's threads follow `clock`.
+    pub(crate) timing: Timing,
     pub(crate) place: Arc<dyn Place>,
     pub(crate) facts: Arc<Facts>,
     files: Files,
@@ -38,12 +41,12 @@ pub(crate) struct Site {
 impl Site {
     pub(crate) fn new(
         paths: AppPaths,
-        clock: Arc<dyn Clock>,
+        (clock, timing): (Arc<dyn Clock>, Timing),
         place: Arc<dyn Place>,
         facts: Arc<Facts>,
     ) -> Self {
         let files = Files::new(&paths, &place.addon());
-        Self { paths, clock, place, facts, files, cache: OnceLock::new() }
+        Self { paths, clock, timing, place, facts, files, cache: OnceLock::new() }
     }
 
     /// The block cache, under the S3 add-on's default budget (our own);
@@ -52,7 +55,7 @@ impl Site {
         self.cache.get_or_init(|| {
             let (dir, clock) = (self.files.cache_dir(), Arc::clone(&self.clock));
             let budget = CloudPlayback::default().cache_budget;
-            Cache::open_lingering(dir, budget, clock, bsp_cloud::source::cache::LINGER)
+            Cache::open_lingering(dir, budget, clock, self.timing.clone())
         })
     }
 
@@ -75,9 +78,10 @@ impl Site {
 mod tests {
     use std::sync::Arc;
 
+    use bsp_cloud::wait::Timing;
     use bsp_model::addon::AddonId;
     use bsp_model::clip::ClipCopy;
-    use bsp_model::time::{Clock as _, QpcClock};
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
     use bsp_store::library;
 
@@ -98,12 +102,14 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         let video = elsewhere.join("clip.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
+        let mut sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
             r#"{"version":5,"id":"7","game":"test","game_name":"Test Game","kind":"auto",
             "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .unwrap();
+        // An id of this process: the clip's lock is named by it and shared by the whole session.
+        sidecar.id = bsp_model::ids::ClipId::from_u128(u128::from(std::process::id()) << 64);
         let entry = library::write_new(&sidecar, &video).unwrap();
         let copy = ClipCopy {
             addon: AddonId::new(SHELF).unwrap(),
@@ -111,7 +117,7 @@ mod tests {
             target: SHELF.to_owned(),
             size: entry.size,
             file_modified: entry.modified,
-            recorded: QpcClock.wall_now(),
+            recorded: WallTime::from_unix_millis(1),
             stands_for_video: true,
             plays: true,
             detail: serde_json::Value::Null,
@@ -120,7 +126,8 @@ mod tests {
         std::fs::remove_file(&video).unwrap();
         let facts = Arc::new(Facts::default());
         facts.set_clips([(entry.id, video.clone())].into());
-        let site = Site::new(paths, Arc::new(QpcClock), Arc::new(Shelf), facts);
+        let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
+        let site = Site::new(paths, (Arc::new(clock), Timing::real()), Arc::new(Shelf), facts);
         let found = site.entry(&entry.id.to_string()).expect("read by its known path");
         assert_eq!((found.id, found.video_path), (entry.id, video), "where its video was");
         assert_eq!((found.size, found.modified), (entry.size, entry.modified), "the copy's");

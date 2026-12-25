@@ -72,7 +72,7 @@ struct Until {
 }
 
 impl Wait for Until {
-    fn wait(&self, span: TimeSpan) -> bool {
+    fn wait(&self, _from: Timestamp, span: TimeSpan) -> bool {
         self.clock.advance(span);
         self.stopped()
     }
@@ -232,7 +232,7 @@ impl Bench {
         }
     }
 
-    fn elapsed(&self) -> TimeSpan {
+    fn passed(&self) -> TimeSpan {
         self.clock.now().since(START)
     }
 
@@ -294,7 +294,7 @@ fn a_test_takes_the_uploads_seconds_and_leaves_nothing_at_the_target() {
     assert!(near(found.upload, 20), "{found:?}");
     assert_eq!(found.download, None, "the upload alone");
     assert_eq!(found.at, bench.clock.wall_now());
-    let took = bench.elapsed().as_millis();
+    let took = bench.passed().as_millis();
     assert!((8_000..8_100).contains(&took), "{took} ms");
     // Two parts were confirmed in 6.7 s; the third was cut off when the time was up.
     assert_eq!(bench.line.target.sent_parts(), [1, 2]);
@@ -340,7 +340,7 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     let bench = Bench::new(20, 100).stopping_after(5);
     let stopped = measure_line(&bench.probe(), &mut Adapter::default());
     assert_eq!(stopped, Err(MeasureError::Stopped));
-    let overrun = bench.elapsed() - TimeSpan::from_secs(5);
+    let overrun = bench.passed() - TimeSpan::from_secs(5);
     assert!(overrun < TimeSpan::from_millis(100), "it went on for {overrun} after the stop");
     assert_eq!(bench.line.target.sent_parts(), [1], "the part in flight was dropped");
     assert_eq!(bench.unfinished(), 1, "nothing was sent after the stop, the abort neither");
@@ -407,7 +407,6 @@ fn a_failure_at_the_target_is_told_and_a_copy_that_is_gone_gives_no_download_rat
 /// connections send 64 MiB each at the same time, and the rate is the line's, not half of it.
 #[test]
 fn the_upload_runs_on_every_lane_at_once_and_rates_the_whole_line() {
-    let _watchdog = bsp_testkit::Watchdog::new("measure-lanes", std::time::Duration::from_secs(60));
     let bench = Bench::new(500, 500).on_lanes(2);
     let found = measure_line(&bench.probe(), &mut Adapter::default()).unwrap();
     assert!(found.upload.as_bps().abs_diff(500_000_000) < 10_000_000, "{found:?}");

@@ -10,13 +10,17 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use crate::settings::S3Target as S3Settings;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
+use ureq::Agent;
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+};
 
 use super::*;
+use crate::http::{PER_IO, config};
 use crate::pace::Pace;
 use crate::transfer::test_support::{Bench, bytes};
 use crate::transfer::{FileUpload, Lanes, Transfer, TransferError, Uploaded};
@@ -153,10 +157,15 @@ fn s3_error(status: &str, code: &str) -> Step {
 }
 
 fn target_at(endpoint: &str, checksum: bool) -> Result<S3Target, TargetError> {
-    bounded_at(endpoint, checksum, Timeouts::PRODUCT)
+    dialling(endpoint, checksum, None)
 }
 
-fn bounded_at(endpoint: &str, checksum: bool, timeouts: Timeouts) -> Result<S3Target, TargetError> {
+/// A target at `endpoint` over a [`Dial`] with `held`.
+fn dialling(
+    endpoint: &str,
+    checksum: bool,
+    held: Option<Receiver<()>>,
+) -> Result<S3Target, TargetError> {
     let place = S3Settings {
         endpoint: endpoint.to_owned(),
         bucket: "bucket".to_owned(),
@@ -164,7 +173,68 @@ fn bounded_at(endpoint: &str, checksum: bool, timeouts: Timeouts) -> Result<S3Ta
         ..S3Settings::default()
     };
     let keys = S3Keys::new(KEY_ID.to_owned(), SECRET.to_owned()).unwrap();
-    S3Target::bounded(&place, &keys, checksum, timeouts)
+    let mut target = S3Target::new(&place, &keys, checksum)?;
+    let agent = Agent::with_parts(
+        config(false, Timeouts::PRODUCT),
+        DefaultConnector::default().chain(Dial(Mutex::new(held))),
+        DefaultResolver::default(),
+    );
+    target.wire = Wire::new(&keys, Line::over(agent));
+    Ok(target)
+}
+
+/// `ureq`'s own connections, whose reads and writes no timeout ends: on a loaded machine a real
+/// one could. With a receiver, the first connection's wait for an answer runs into its timeout in
+/// the moment the responder says that it holds the request ([`Step::Hold`]).
+#[derive(Debug)]
+struct Dial(Mutex<Option<Receiver<()>>>);
+
+#[derive(Debug)]
+struct Connection {
+    inner: Box<dyn Transport>,
+    held: Mutex<Option<Receiver<()>>>,
+}
+
+impl Connector<Box<dyn Transport>> for Dial {
+    type Out = Connection;
+
+    fn connect(
+        &self,
+        _details: &ConnectionDetails<'_>,
+        chained: Option<Box<dyn Transport>>,
+    ) -> Result<Option<Connection>, ureq::Error> {
+        let held = || Mutex::new(self.0.lock().unwrap().take());
+        Ok(chained.map(|inner| Connection { inner, held: held() }))
+    }
+}
+
+/// `timeout` without its bounds.
+fn unbounded(timeout: NextTimeout) -> NextTimeout {
+    NextTimeout { reason: timeout.reason, ..NextTimeout::default() }
+}
+
+impl Transport for Connection {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.inner.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.inner.transmit_output(amount, unbounded(timeout))
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        let Some(held) = self.held.get_mut().ok().and_then(Option::take) else {
+            return self.inner.await_input(unbounded(timeout));
+        };
+        held.recv().map_err(|_responder_gone| ureq::Error::ConnectionFailed)?;
+        let read = timeout.for_read();
+        assert!(*read.after <= PER_IO, "the product bounds the read: {read:?}");
+        Err(ureq::Error::Timeout(read.reason))
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.inner.is_open()
+    }
 }
 
 fn target(canned: &Canned, checksum: bool) -> S3Target {
@@ -207,7 +277,6 @@ fn has_header(request: &str, header: &str) -> bool {
 
 #[test]
 fn a_piece_goes_out_signed_with_its_length_its_md5_and_its_bytes() {
-    let _watchdog = Watchdog::new("piece_goes_out", Duration::from_secs(30));
     let canned = serve(vec![
         answer("200 OK", &[("ETag", "\"one\"")], ""),
         answer("200 OK", &[("ETag", "\"two\"")], ""),
@@ -239,7 +308,6 @@ fn a_piece_goes_out_signed_with_its_length_its_md5_and_its_bytes() {
 
 #[test]
 fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
-    let _watchdog = Watchdog::new("reads_read", Duration::from_secs(30));
     let list = "<ListPartsResult><IsTruncated>false</IsTruncated>\
         <Part><PartNumber>1</PartNumber><ETag>&quot;p1&quot;</ETag><Size>1000</Size></Part>\
         <Part><PartNumber>2</PartNumber><ETag>&quot;p2&quot;</ETag><Size>500</Size></Part>\
@@ -300,7 +368,6 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
 
 #[test]
 fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object() {
-    let _watchdog = Watchdog::new("uploads_listed", Duration::from_secs(30));
     let uploads = |truncated: &str, extra: &str| {
         format!(
             "<ListMultipartUploadsResult><IsTruncated>{truncated}</IsTruncated>{extra}\
@@ -338,7 +405,6 @@ fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object(
 
 #[test]
 fn a_finish_and_every_failure_are_read_as_what_they_mean() {
-    let _watchdog = Watchdog::new("finish_read", Duration::from_secs(30));
     let done = "<CompleteMultipartUploadResult><ETag>&quot;abc-2&quot;</ETag>\
         </CompleteMultipartUploadResult>";
     let canned = serve(vec![
@@ -396,7 +462,6 @@ impl Write for Lines {
 
 #[test]
 fn no_key_reaches_an_error_a_debug_text_or_a_log_line() {
-    let _watchdog = Watchdog::new("no_key_leaks", Duration::from_secs(30));
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
@@ -478,9 +543,6 @@ fn only_https_and_loopback_http_are_places_to_connect_to() {
 
 #[test]
 fn hanging_up_fails_a_call_in_flight_at_once_and_later_calls_connect_anew() {
-    // The answer's timeout is 120 s and a socket read's 30 s: without the hang-up the
-    // watchdog ends the run.
-    let _watchdog = Watchdog::new("hang_up", Duration::from_secs(15));
     let canned = serve(vec![
         Step::Hold,
         answer("200 OK", &[("ETag", "\"x\""), ("Content-Length", "5")], ""),
@@ -514,7 +576,6 @@ fn versions(truncated: bool, entries: &[(&str, &str, &str)]) -> Step {
 
 #[test]
 fn a_delete_removes_every_version_and_marker_of_the_name_and_no_other() {
-    let _watchdog = Watchdog::new("delete_versions", Duration::from_secs(30));
     let canned = serve(vec![
         versions(
             true,
@@ -541,7 +602,6 @@ fn a_delete_removes_every_version_and_marker_of_the_name_and_no_other() {
 
 #[test]
 fn a_target_that_lists_no_versions_deletes_the_version_the_object_names_or_by_name() {
-    let _watchdog = Watchdog::new("delete_fallbacks", Duration::from_secs(30));
     let canned = serve(vec![
         // No such listing: the object names its version.
         s3_error("501 Not Implemented", "NotImplemented"),
@@ -575,7 +635,6 @@ fn a_target_that_lists_no_versions_deletes_the_version_the_object_names_or_by_na
 
 #[test]
 fn the_connection_test_deletes_every_version_of_its_object() {
-    let _watchdog = Watchdog::new("probe_versions", Duration::from_secs(30));
     let bytes = check::PROBE_BYTES;
     let etag = format!("\"{}\"", Md5::of(bytes));
     let crc = crate::verify::crc64_to_base64(crate::verify::Crc64Nvme::of(bytes));
@@ -612,7 +671,6 @@ fn the_connection_test_deletes_every_version_of_its_object() {
 
 #[test]
 fn a_read_answered_with_another_etag_is_a_replaced_object() {
-    let _watchdog = Watchdog::new("read_etag", Duration::from_secs(30));
     let canned = serve(vec![
         answer("206 Partial Content", &[("ETag", "\"new-4\"")], "0123456789"),
         answer("206 Partial Content", &[("ETag", "ABC-4")], "0123456789"),
@@ -632,7 +690,6 @@ fn a_read_answered_with_another_etag_is_a_replaced_object() {
 
 #[test]
 fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without() {
-    let _watchdog = Watchdog::new("begin_without", Duration::from_secs(30));
     let begun = "<InitiateMultipartUploadResult><UploadId>up-2</UploadId>\
         </InitiateMultipartUploadResult>";
     let canned = serve(vec![
@@ -666,36 +723,15 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
     }
 }
 
-/// Timeouts that never end a call in a test: the resource guard suspends a test run for minutes
-/// on a loaded machine, and each test's `Watchdog` is its hang guard.
-const PATIENT: Timeouts = Timeouts {
-    resolve: Duration::from_secs(3600),
-    connect: Duration::from_secs(3600),
-    send_head: Duration::from_secs(3600),
-    answer: Duration::from_secs(3600),
-    per_io: Duration::from_secs(3600),
-};
-
-/// [`PATIENT`] with a short wait for an answer: a part whose answer never comes, or whose bytes
-/// stop moving, fails within a fraction of a second (`crate::http`, Timeouts).
-const QUICK: Timeouts =
-    Timeouts { answer: Duration::from_millis(300), per_io: Duration::from_millis(300), ..PATIENT };
-
-/// Uploads `len` bench bytes as one piece through the transfer, to the S3 target at `canned`
-/// with `timeouts`, on the transfer bench's clock: its back-off waits move the
-/// clock, not the test. The outcome and how many back-off waits there were.
-fn upload_through(
-    canned: &Canned,
-    len: usize,
-    timeouts: Timeouts,
-) -> (Result<Uploaded, TransferError>, usize) {
-    let endpoint = format!("http://127.0.0.1:{}", canned.port);
-    let target = bounded_at(&endpoint, false, timeouts).unwrap();
+/// Uploads `len` bench bytes as one piece through `target`, on the transfer bench's clock: its
+/// back-off waits move the clock, not the test. The outcome and how many back-off waits there
+/// were.
+fn upload_through(target: &S3Target, len: usize) -> (Result<Uploaded, TransferError>, usize) {
     let bench = Bench::new("s3-wire");
     let video = bench.file("cs2/a.mp4", len);
     let pace = Pace::new(&bench.clock, &bench.wait, None);
     let transfer = Transfer {
-        target: &target,
+        target,
         pace: &pace,
         progress: &bench.progress,
         part_size: ByteSize::from_bytes(u64::try_from(len).unwrap()),
@@ -731,11 +767,9 @@ fn piece_taken(len: usize) -> [Step; 2] {
 fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
     // Larger than a socket's buffers, so the cut comes while the body is still being written.
     const LEN: usize = 8 << 20;
-    let _watchdog = Watchdog::new("cut-part", Duration::from_secs(60));
     let [taken, head] = piece_taken(LEN);
     let canned = serve(vec![Step::Cut, taken, head]);
-    // The cut ends the first part, no timeout does.
-    let (uploaded, waits) = upload_through(&canned, LEN, PATIENT);
+    let (uploaded, waits) = upload_through(&target(&canned, false), LEN);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the cut");
     let requests = canned.requests();
@@ -748,11 +782,12 @@ fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
 #[test]
 fn a_part_the_target_never_answers_times_out_goes_again_and_the_upload_completes() {
     const LEN: usize = 4000;
-    // Below the product's 30 s for a socket read: only the short timeouts end the held part.
-    let _watchdog = Watchdog::new("held-part", Duration::from_secs(10));
     let [taken, head] = piece_taken(LEN);
-    let canned = serve(vec![Step::Hold, taken, head]);
-    let (uploaded, waits) = upload_through(&canned, LEN, QUICK);
+    let mut canned = serve(vec![Step::Hold, taken, head]);
+    let holds = std::mem::replace(&mut canned.holding, mpsc::channel().1);
+    let endpoint = format!("http://127.0.0.1:{}", canned.port);
+    let target = dialling(&endpoint, false, Some(holds)).unwrap();
+    let (uploaded, waits) = upload_through(&target, LEN);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the timeout");
     assert_eq!(canned.requests().len(), 3);

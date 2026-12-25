@@ -1,10 +1,7 @@
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
-
 use bsp_addon::message::status::{Activity, InFlight};
 use bsp_addon::message::{Outcome, Status};
-use bsp_testkit::Watchdog;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver};
 
 use super::*;
 use crate::ClientId;
@@ -53,7 +50,6 @@ fn some_notices() -> [FromAddon; 2] {
 /// a message the server cannot read is answered in the contract's own words.
 #[test]
 fn the_addon_pipe_carries_the_contracts_messages() {
-    let _watchdog = Watchdog::new("add-on pipe", Duration::from_secs(20));
     let name = unique_name();
     let (commands, arrived) = mpsc::channel::<(ClientId, ToAddon)>();
     let server = AddonServer::start(&name, move |client, command| {

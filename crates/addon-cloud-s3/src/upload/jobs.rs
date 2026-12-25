@@ -162,7 +162,8 @@ pub(super) fn start(control: &mut Control, job: Job, by_hand: bool) {
         }
         Job::Clip(entry) => (Some((entry.id, entry.size)), false),
     };
-    let (stop, progress) = (Arc::new(StopSignal::new()), Arc::new(Progress::new()));
+    let stop = Arc::new(StopSignal::on(control.timing.clone()));
+    let progress = Arc::new(Progress::new());
     let steps = Arc::new(Steps::new());
     let id = control.shared.next;
     control.shared.next += 1;

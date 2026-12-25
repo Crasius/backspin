@@ -72,6 +72,9 @@ rm "$work/crane.tar.gz"
 # asks rustc for its version once more after a cold build.
 # The builds keep their modification times to the nanosecond, which cargo's freshness checks
 # compare, hence the POSIX format. Paths are relative to /, as the layers lay them over the base.
+# zstd, because every job unpacks what it pulls: against gzip -1 the layers are a third smaller and
+# unpack in a seventh of the time. The thread count is fixed so that every machine writes the same
+# bytes.
 pack() {
     name="$1"
     shift
@@ -79,7 +82,7 @@ pack() {
         tar --format=posix --sort=name --owner=0 --group=0 --numeric-owner \
             --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime -C / -cf - "$@" ||
             touch "$work/failed"
-    } | gzip -1n > "$work/$name.tar.gz"
+    } | "$BUILD_DEPS/usr/bin/zstd" -q -T4 -6 > "$work/$name.tar.zst"
 }
 pack tools --mtime=@946684800 "${XWIN_CACHE_DIR#/}" "${BUILD_DEPS#/}" \
     "${RUSTUP_HOME#/}/toolchains/$toolchain" "${RUSTUP_HOME#/}/update-hashes/$toolchain" &
@@ -94,7 +97,7 @@ wait "$tools"
 wait "$crates"
 wait "$dependencies"
 [ ! -e "$work/failed" ] || { echo "image: packing a layer failed" >&2; exit 1; }
-ls -l "$work"/*.tar.gz
+ls -l "$work"/*.tar.zst
 
 section push
 if [ "$tag" = latest ]; then
@@ -104,9 +107,9 @@ else
     user="${CI_REGISTRY_USER:?}" password="${CI_REGISTRY_PASSWORD:?}"
 fi
 printf '%s' "$password" | "$work/crane" auth login "${CI_REGISTRY:?}" --username "$user" --password-stdin
-"$work/crane" append --platform linux/amd64 --base "$base" --new_layer "$work/tools.tar.gz" \
-    --new_layer "$work/crates.tar.gz" --new_layer "$work/dependencies.tar.gz" \
-    --new_layer "$work/workspace.tar.gz" --new_tag "$image"
+"$work/crane" append --platform linux/amd64 --base "$base" --new_layer "$work/tools.tar.zst" \
+    --new_layer "$work/crates.tar.zst" --new_layer "$work/dependencies.tar.zst" \
+    --new_layer "$work/workspace.tar.zst" --new_tag "$image"
 "$work/crane" mutate --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" "$image" > /dev/null
 "$work/crane" digest "$image"
 rm -rf "$work"

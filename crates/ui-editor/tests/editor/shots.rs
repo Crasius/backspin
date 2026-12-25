@@ -578,15 +578,21 @@ fn the_viewer_strip_marks_each_moment_with_its_kind() {
     let ticks: Vec<filmstrip::Tick> = moments
         .into_iter()
         .zip(fractions)
-        .map(|((_, mark), at)| filmstrip::Tick::of(at, mark))
+        // The headshot is the round's second kill.
+        .map(|((kind, mark), at)| {
+            filmstrip::Tick::of(at, mark).tagged((kind == "headshot").then_some("2K"))
+        })
         .collect();
     let plates: Vec<filmstrip::Plate> = filmstrip::plates(strip, &ticks).collect();
     assert_eq!(plates.len(), moments.len(), "the moments stand apart: one plate each");
+    let plates_width = plates.iter().map(|plate| plate.width).fold(f32::MAX, f32::min);
     let Some(shot) = save(&mut rig, "Viewer-markers") else { return };
     for plate in plates {
         // The marker's middle: its colour on every kind's shape (the ring's dot, the cross's
         // crossing), the dark palette's on the dark plate.
-        let at = pixel_under(plate.center);
+        // A named plate is longer than a round one and carries its mark at the left end.
+        let left = (plate.width - plates_width) / 2.0;
+        let at = pixel_under(plate.center - egui::vec2(left, 0.0));
         let marker = plate.marker().expect("a marker");
         let want = markers::color(marker, &ui_theme::theme::DARK);
         let got = pixel(&shot, at);

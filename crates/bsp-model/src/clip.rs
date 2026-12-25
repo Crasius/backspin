@@ -55,6 +55,7 @@
 //! - [`facets`]: the facts of a clip's game session the library filters by.
 //! - [`overlay`]: the input overlay's switch, places and looks; the movement and the keys are in
 //!   the companion file `<stem>.bspinput` (`bsp-input`).
+//! - [`streaks`]: the names of kills in a row ("Triple kill", "Ace").
 //! - [`tags`]: the one spelling of a tag, a clip's tag list and the library's tag index.
 //! - [`preview`]: the pieces the library's hover preview plays.
 
@@ -66,6 +67,7 @@ mod legacy;
 pub mod marker;
 pub mod overlay;
 pub mod preview;
+pub mod streaks;
 pub mod tags;
 pub mod tally;
 #[cfg(test)]

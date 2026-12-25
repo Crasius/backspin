@@ -88,7 +88,7 @@ pub(crate) struct GameText {
     /// in place of where the sources run.
     pub problem: Option<String>,
     /// The banner's button of a push game: "Remove" or "Set up".
-    pub banner_button: Option<Text>,
+    pub banner_button: Option<BannerButton>,
     /// Its match modes with a switch (`integrations::modes`; CS2's, none for most games).
     pub modes: Vec<&'static ModeDef>,
     /// The words of its match report (`logic::integrations::report`; `None` for a game without one).
@@ -309,12 +309,36 @@ fn text(inputs: &Inputs<'_>, game: &GameProfile) -> GameText {
     }
 }
 
+/// What the banner's button of a push game says it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BannerButton {
+    Remove,
+    SetUp,
+}
+
+impl BannerButton {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Remove => t!("game.remove"),
+            Self::SetUp => t!("game.set_up"),
+        }
+    }
+
+    /// The label with the game `game`, for a screen reader.
+    pub(crate) fn name(self, game: &str) -> String {
+        match self {
+            Self::Remove => t!("game.remove_name", game),
+            Self::SetUp => t!("game.set_up_name", game),
+        }
+    }
+}
+
 /// The banner's button of a push game (`bsp_model::game::enable_auto_clips`): Remove while its
 /// file is installed, Set up while it is off and not installed; none for any other game.
-const fn banner_button(push: bool, on: bool, installed: bool) -> Option<Text> {
+const fn banner_button(push: bool, on: bool, installed: bool) -> Option<BannerButton> {
     match (push, on, installed) {
-        (true, _, true) => Some(text!("game.remove")),
-        (true, false, false) => Some(text!("game.set_up")),
+        (true, _, true) => Some(BannerButton::Remove),
+        (true, false, false) => Some(BannerButton::SetUp),
         _ => None,
     }
 }
@@ -462,7 +486,7 @@ mod tests {
         let texts = build(&settings, None, None);
         let dota = texts.game(&dota).unwrap();
         assert_eq!((dota.status.0.as_str(), dota.status.1), ("Needs a one-time setup", Dot::Off));
-        assert_eq!(dota.banner_button.map(Text::get), Some("Set up"));
+        assert_eq!(dota.banner_button, Some(BannerButton::SetUp));
         let problem = GameIntegration {
             game: cs2.clone(),
             auto_clips: true,

@@ -275,7 +275,7 @@ fn state_words(
 fn integration_width(ui: &Ui, text: &GameText) -> f32 {
     let words = text
         .banner_button
-        .map_or(0.0, |label| button_width(ui, Face::Words(label.get())) + tokens::SPACE_S);
+        .map_or(0.0, |button| button_width(ui, Face::Words(button.label())) + tokens::SPACE_S);
     tokens::SPACE_S + words + BANNER_BUTTON
 }
 
@@ -285,11 +285,9 @@ fn integration(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, after: Pos
     let middle = after.y;
     // The button's own 8 (`margin-left: 8px`).
     let mut left = after.x + tokens::SPACE_S;
-    if let Some(label) = text.banner_button {
-        let game = &text.game.name;
-        let name =
-            if text.on { t!("game.remove_name", game) } else { t!("game.set_up_name", game) };
-        let face = Face::Words(label.get());
+    if let Some(button) = text.banner_button {
+        let name = button.name(&text.game.name);
+        let face = Face::Words(button.label());
         let response = small_button(ui, face, ("integration", &name), pos2(left, middle));
         left = response.rect.right() + tokens::SPACE_S;
         if response.clicked() {

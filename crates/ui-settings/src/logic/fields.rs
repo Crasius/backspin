@@ -14,7 +14,7 @@
 //!    game, is the user's to do, so it carries no button.
 //!
 //! A message is kept finished, as every frame draws it; a switch of the language says each one
-//! again from what it was made of ([`Messages::say_again`]).
+//! again from what it was made of (`Messages::say_again`).
 //!
 //! Every message names its fix, and most carry a button that applies it (rule `ui`, no dead
 //! ends).

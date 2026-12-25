@@ -125,7 +125,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
         // Left of the control, which keeps its place.
         let reset = second.is_own
             && Button::subtle(t!("button.reset"))
-                .named(&format!("Reset {label}"))
+                .named(&t!("button.reset_name", name = &label))
                 .show(ui)
                 .clicked();
         (when, reset)

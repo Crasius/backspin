@@ -28,6 +28,7 @@ use std::ops::Range;
 
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
+use bsp_model::clip::words::facet as said;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -355,7 +356,7 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
             let game = filter.game.as_ref();
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
         }
-        Field::Facet(kind) => (field.label(), name(sub.facet(kind))),
+        Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
         Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
         Field::Tag => (field.label(), name(filter.tag.as_deref())),

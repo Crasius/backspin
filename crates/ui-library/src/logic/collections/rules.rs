@@ -18,6 +18,7 @@
 
 use bsp_i18n::{Value, inside, t};
 use bsp_model::clip::kinds::{self, MarkerKind};
+use bsp_model::clip::words::facet as said;
 use bsp_model::clip::{ClipKind, PlaceKind};
 use bsp_model::collection::ClipFilter;
 use bsp_model::collection::filter::{DateRule, EventRule, TagRule};
@@ -187,7 +188,9 @@ pub fn value(filter: &ClipFilter, rule: Rule, words: &Words<'_>) -> String {
         Rule::Places => {
             or_list(filter.places.iter().map(|place| Where::of_kind(*place).inside().to_owned()))
         }
-        Rule::Facets => or_list(filter.facets.iter().map(|facet| facet.value.clone())),
+        Rule::Facets => {
+            or_list(filter.facets.iter().map(|facet| said(facet.kind, &facet.value).to_owned()))
+        }
         Rule::Duration => duration(filter),
         Rule::Title => {
             filter.title.as_ref().map(|title| t!("rule.quoted", title)).unwrap_or_default()

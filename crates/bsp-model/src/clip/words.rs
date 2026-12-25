@@ -77,11 +77,12 @@ fn said(kept: &str, mut texts: impl Iterator<Item = Text>) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use bsp_i18n::{LANGUAGES, Language, set_language};
+    use bsp_i18n::{LANGUAGES, Language, set_language, text};
 
     use crate::clip::kinds::{self, MarkerKind, describe};
     use crate::clip::test_markers::{marker, valued};
-    use crate::clip::{ClipKind, event_title};
+    use crate::clip::{ClipKind, FacetKind, event_title};
+    use crate::game::ModeDef;
 
     /// The words follow the language, the kept ones stay: a title joins them with German nouns
     /// in capitals, a word nobody declares and one the file spells its own way read as kept.
@@ -94,7 +95,7 @@ mod tests {
         assert_eq!(title().as_deref(), Some("3 kills, 1 headshot"));
         set_language(Language::of_tag("de").unwrap());
         assert_eq!(title().as_deref(), Some("3 Kills, 1 Kopfschuss"));
-        assert_eq!([label("multi_kill", 5), label("multi_kill", 3)], ["Ass", "3K"]);
+        assert_eq!([label("multi_kill", 5), label("multi_kill", 3)], ["Ace", "3K"]);
         assert_eq!(label("round_win", 0), "Runde gewonnen");
         let own = MarkerKind { many: "Frags".to_owned(), ..kinds[0].clone() };
         assert_eq!((own.many(), own.one()), ("Frags", "Kopfschuss"));
@@ -104,5 +105,26 @@ mod tests {
         assert!(written.contains(r#""one":"Headshot""#), "{written}");
         set_language(&LANGUAGES[0]);
         assert_eq!(title().as_deref(), Some("3 kills, 1 headshot"));
+    }
+
+    /// The library's filters say a mode the app names in the language in use; a map and a mode
+    /// the game names read as kept.
+    #[test]
+    fn a_mode_the_app_names_is_said_in_the_language_in_use() {
+        const NAME: bsp_i18n::Text = text!("facet.mode.one");
+        static MODE: ModeDef = ModeDef {
+            key: "mode",
+            label: NAME,
+            in_a_match: NAME,
+            on_by_default: true,
+            switch: true,
+        };
+        super::know_games([], [&MODE]);
+        set_language(Language::of_tag("de").unwrap());
+        assert_eq!(super::facet(FacetKind::Mode, "Mode"), "Modus");
+        assert_eq!(super::facet(FacetKind::Map, "Mode"), "Mode");
+        assert_eq!(super::facet(FacetKind::Mode, "Ranked"), "Ranked");
+        set_language(&LANGUAGES[0]);
+        assert_eq!(super::facet(FacetKind::Mode, "Mode"), "Mode");
     }
 }

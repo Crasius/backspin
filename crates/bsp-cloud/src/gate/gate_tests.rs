@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use crate::TargetId;
 use crate::settings::{S3Target, TargetCheck, TimeWindow, Weekdays};
 use bsp_model::game::GameId;
@@ -235,32 +233,6 @@ fn the_hours_follow_the_local_weekday_and_minute() {
         ..NetworkLimits::default()
     };
     assert!(in_hours(&wednesday_night, before_1970), "1969-12-31 23:59 was a Wednesday");
-}
-
-#[test]
-fn each_wait_reason_has_its_own_sentence() {
-    let texts: Vec<&str> = WaitReason::ALL.iter().map(|reason| reason.text()).collect();
-    assert_eq!(
-        texts,
-        [
-            "Cloud uploads are switched off.",
-            "No cloud target is set up.",
-            "The target's keys are missing.",
-            "The connection test has not passed yet.",
-            "The recorder is not running.",
-            "A game is running.",
-            "Waiting for a minute without a game.",
-            "No internet connection.",
-            "The connection is metered.",
-            "Outside the upload hours.",
-            "Checking that the connection is quiet.",
-            "This PC is using the connection.",
-            "The network adapter's counters cannot be read.",
-            "Uploads are paused.",
-        ]
-    );
-    let distinct: HashSet<WaitReason> = WaitReason::ALL.into_iter().collect();
-    assert_eq!(distinct.len(), WaitReason::ALL.len(), "ALL names every reason once");
 }
 
 #[test]

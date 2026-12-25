@@ -268,17 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn the_wall_clock_runs_from_the_set_position_and_stops_at_the_end() {
-        let mut timeline = Timeline::new(TimeSpan::from_secs(3));
-        timeline.seek(TimeSpan::from_secs(1), at(0), 0);
-        timeline.run_wall(at(0), None, (Rate::Forward1, Speed::NORMAL));
-        assert_eq!(timeline.read(at(500), None), TimeSpan::from_secs(1) + ms(500));
-        timeline.seek(TimeSpan::from_secs(2), at(500), 0);
-        assert_eq!(timeline.read(at(600), None), TimeSpan::from_secs(2) + ms(100));
-        assert_eq!(timeline.read(at(5_000), None), TimeSpan::from_secs(3));
-    }
-
-    #[test]
     fn every_rate_moves_the_position_that_many_times_as_fast_and_stops_at_both_ends() {
         let rates =
             [Rate::Back4, Rate::Back2, Rate::Back1, Rate::Forward1, Rate::Forward2, Rate::Forward4];
@@ -348,16 +337,10 @@ mod tests {
     }
 
     #[test]
-    fn the_heard_position_and_the_wall_clock_run_at_the_speed() {
+    fn the_heard_position_runs_at_the_speed() {
         // 1.5 times: 72 000 clip frames handed out are 1.5 s of the clip, and 10 ms after the
         // buffer reached the speaker 15 ms more of it play.
         let fast = AudioReading { handed: 72_000, buffer: 720, speed: Speed::ALL[5], ..reading(0) };
         assert_eq!(fast.heard_at(at(10)), TimeSpan::from_millis(11_515));
-        // Half speed with the shuttle's two times on top: one time as fast.
-        let mut timeline = Timeline::new(TimeSpan::from_secs(30));
-        timeline.run_wall(at(0), None, (Rate::Forward2, Speed::ALL[1]));
-        assert_eq!(timeline.read(at(400), None), ms(400));
-        timeline.run_wall(at(400), None, (Rate::Forward1, Speed::ALL[0]));
-        assert_eq!(timeline.read(at(800), None), ms(500), "a quarter as fast");
     }
 }

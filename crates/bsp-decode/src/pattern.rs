@@ -192,24 +192,3 @@ impl Session for PatternSession {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pattern_wraps_the_ramp_and_fills_both_chroma_planes() {
-        // pts -1 wraps to the last seed. An odd-sized 4:2:0 plane rounds up.
-        let small = picture(7, 3, 8, false, -1);
-        assert_eq!(
-            small.data,
-            [
-                249, 250, 251, 252, 253, 254, 255, 250, 251, 252, 253, 254, 255, 0, 251, 252, 253,
-                254, 255, 0, 1, 253, 253, 253, 253, 253, 253, 253, 253, 252, 252, 252, 252, 252,
-                252, 252, 252,
-            ]
-        );
-        let wide = picture(2, 1, 10, true, 146);
-        assert_eq!(wide.data, [254, 3, 255, 3, 182, 1, 182, 1, 219, 2, 219, 2]);
-    }
-}

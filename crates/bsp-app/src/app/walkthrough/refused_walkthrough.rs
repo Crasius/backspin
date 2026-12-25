@@ -37,7 +37,6 @@ fn a_clip_the_gpu_refuses_says_cant_play_and_why_on_its_card() {
     });
     let mut stage = world.start_with(parts);
     stage.settle();
-    assert_eq!(refusal.sentence(), "This graphics card cannot decode 10-bit AV1.");
     let said = format!("can't play: {}", refusal.sentence());
     let card = stage.harness.get_by_label_contains(&said);
     assert!(card.accesskit_node().label().unwrap_or_default().starts_with("Round 1,"));

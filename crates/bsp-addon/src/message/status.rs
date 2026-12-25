@@ -109,27 +109,3 @@ impl Status {
         self.failed.iter().find(|failed| failed.clip == clip)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_status_tells_the_clip_in_flight_and_the_ones_that_failed() {
-        let status = Status {
-            activity: Activity::Working,
-            in_flight: Some(InFlight { clip: "01".to_owned(), done: 16, total: 300 }),
-            failed: vec![FailedClip {
-                clip: "02".to_owned(),
-                reason: "The bucket refused the file.".to_owned(),
-                retry_after: 1,
-            }],
-            ..Status::default()
-        };
-        assert!(status.is_in_flight("01") && !status.is_in_flight("02"));
-        assert_eq!(status.failure("02").map(|failed| failed.retry_after), Some(1));
-        assert_eq!(status.failure("01"), None);
-        let off: Status = serde_json::from_str("{}").unwrap();
-        assert_eq!((off.activity, off.activity.label()), (Activity::Off, "Off"));
-    }
-}

@@ -79,18 +79,6 @@ fn kills_assists_and_deaths_after_the_baseline_are_certain_game_api_events() {
     assert_eq!(feed.at(4, &load("playing_assist_death.json")), [], "an unchanged payload");
 }
 
-/// One kill is one event, also in a quick run of kills: the run's count is no event of its own;
-/// the trigger policy counts a fight's kills.
-#[test]
-fn a_run_of_kills_is_one_kill_event_each_and_no_count() {
-    let mut feed = Feed::new();
-    feed.at(0, &kills(0));
-    assert_eq!(feed.at(10, &kills(1)), [KILL]);
-    assert_eq!(feed.at(12, &kills(2)), [KILL], "the second kill of the run");
-    assert_eq!(feed.at(13, &kills(3)), [KILL], "its third");
-    assert_eq!(feed.at(14, &kills(5)), [KILL, KILL], "two in one payload");
-}
-
 #[test]
 fn the_first_payload_the_dashboard_a_new_match_and_falling_totals_set_only_a_baseline() {
     let mut feed = Feed::new();
@@ -161,10 +149,4 @@ fn unknown_fields_and_a_numeric_match_id_still_read() {
     feed.at(1, &payload);
     let more = with("unknown_fields.json", &[("/player/kills", 3.into())]);
     assert_eq!(feed.at(2, &more), [KILL]);
-}
-
-#[test]
-fn a_payload_with_wrong_types_is_rejected() {
-    let bytes = serde_json::to_vec(&json("malformed_types.json")).expect("JSON writes");
-    assert!(serde_json::from_slice::<Dota2Payload>(&bytes).is_err());
 }

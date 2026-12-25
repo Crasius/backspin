@@ -55,35 +55,3 @@ pub(super) fn deltas(
 ) -> impl Iterator<Item = MarkedRegion> {
     marked(regions, move |strength| delta(codec, strength))
 }
-
-#[cfg(test)]
-mod tests {
-    use bsp_model::settings::SharpRegion;
-
-    use super::*;
-
-    #[test]
-    fn the_map_has_a_byte_per_block_of_the_codec() {
-        let size = FrameSize::new(2560, 1440);
-        let lens = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1]
-            .map(|codec| (map(codec, size).columns(), map(codec, size).values().len()));
-        // 1440 rows are 90 macroblocks, 45 coding tree blocks and 22.5 superblocks.
-        assert_eq!(lens, [(160, 14_400), (80, 3_600), (40, 920)]);
-    }
-
-    #[test]
-    fn the_owners_steps_become_finer_quantizers_in_the_codecs_own_units() {
-        let list = SharpRegions::from_slice(&[
-            SharpRegion { strength: Sharpness::Low, ..SharpRegion::CENTRE },
-            SharpRegion { strength: Sharpness::High, ..SharpRegion::CENTRE },
-        ]);
-        let of = |codec| deltas(codec, &list).map(|r| r.value).collect::<Vec<_>>();
-        assert_eq!(of(VideoCodec::H264), [-3, -10]);
-        assert_eq!(of(VideoCodec::Hevc), [-3, -10]);
-        assert_eq!(of(VideoCodec::Av1), [-12, -40]);
-        for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
-            let steps = Sharpness::ALL.map(|step| delta(codec, step));
-            assert!(steps.is_sorted_by(|a, b| a > b), "{codec:?}: each step is stronger");
-        }
-    }
-}

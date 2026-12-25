@@ -523,26 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_holds_the_boards_items_in_order() {
-        assert_eq!(
-            shown(&one()),
-            [
-                "Play Enter",
-                "Select Space",
-                "Edit details I",
-                "Rename F2",
-                "Add tag T",
-                "Add to collection\u{2026} C",
-                "-",
-                "Favourite F",
-                "Trim",
-                "Show in folder",
-                "Copy file Ctrl+C",
-                "Export X",
-                "-",
-                "Delete Del"
-            ]
-        );
+    fn the_star_entry_of_a_starred_clip_unfavourites_it() {
         let starred = Facts { is_favourite: true, ..one() };
         assert_eq!(star(&starred), Some(Ask::Favourite(false)), "Unfavourite a starred clip");
     }

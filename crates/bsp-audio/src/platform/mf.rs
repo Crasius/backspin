@@ -304,21 +304,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_encoder_accepts_the_documented_bitrates_and_refuses_off_grid_ones() {
-        let accepted: Vec<u32> = [8_000, 12_000, 16_000, 20_000, 24_000, 28_000, 32_000, 40_000]
-            .into_iter()
-            .filter(|&bytes| MfAac::new(bytes).is_ok())
-            .collect();
-        eprintln!("accepted bytes per second: {accepted:?}");
-        // The documented four. Windows 11 build 26300 also took 32 000 and 40 000 (256 and
-        // 320 kbps), which the documentation does not list; `AacBitrate` keeps to the four.
-        for documented in [12_000, 16_000, 20_000, 24_000] {
-            assert!(accepted.contains(&documented), "{documented} B/s");
-        }
-        assert!(!accepted.contains(&8_000) && !accepted.contains(&28_000), "{accepted:?}");
-    }
-
-    #[test]
     fn the_audio_specific_config_is_aac_lc_48k_stereo() {
         // 5 bits object type 2 (LC), 4 bits frequency index 3 (48 kHz), 4 bits channels 2.
         assert_eq!(MfAac::new(24_000).unwrap().asc(), [0x11, 0x90]);

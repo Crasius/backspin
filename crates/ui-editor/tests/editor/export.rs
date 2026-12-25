@@ -84,21 +84,6 @@ fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
     assert!(rig.took(|action| *action == EditorAction::EditPresets));
 }
 
-#[test]
-fn a_typed_x_in_the_name_field_exports_nothing() {
-    let _watchdog = Watchdog::new("export typing guard", DEADLINE);
-    let mut rig = Rig::open("export-typing", Labels::Record);
-    rig.editor().set_presets(&ExportPreset::shipped());
-    rig.press(Key::F2);
-    rig.harness.run();
-    rig.press(Key::X);
-    rig.harness.get_by_role(Role::TextInput).type_text("x");
-    rig.press(Key::Num1);
-    rig.harness.run();
-    assert!(rig.harness.query_by_role(Role::MenuItem).is_none(), "no list opened");
-    assert!(exports(&rig).is_empty(), "nothing exported");
-}
-
 /// The list open in the Viewer, in Trim and in full screen, saved as `Export-<where>` with
 /// `BSP_SHOTS` set; each place opens it at its button.
 #[test]

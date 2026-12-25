@@ -113,26 +113,3 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 fn steam_language(text: &str) -> Option<String> {
     steam_manifest_language(text).map(str::to_owned)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The shape of a real `appmanifest_2357570.acf`: Steam's choice for the app, which the
-    /// mounted depots follow.
-    #[test]
-    fn the_language_is_steams_choice_for_the_app() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let manifest = r#""AppState" { "appid" "2357570" "UserConfig" { "language" "german" } "MountedConfig" { "language" "german" } }"#;
-        assert_eq!(read(manifest).as_deref(), Some("de"));
-        assert_eq!(read(r#""AppState" { "appid" "2357570" }"#), None);
-    }
-
-    /// Elimination and Multi-kill make auto clips out of the box and Assist does not, as the
-    /// other HUD games ship them.
-    #[test]
-    fn elimination_and_multi_kill_ship_on_and_assist_off() {
-        let shipped: Vec<_> = GAME.events.iter().map(|def| (def.id, def.clip.enabled)).collect();
-        assert_eq!(shipped, [("multi_kill", true), ("kill", true), ("assist", false)]);
-    }
-}

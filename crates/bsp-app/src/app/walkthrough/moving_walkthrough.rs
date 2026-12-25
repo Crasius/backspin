@@ -629,21 +629,6 @@ fn a_place_that_ends_is_waited_for() {
     assert_eq!(yard.asked(), DELETING[1..]);
 }
 
-/// A clip on its way is not trimmed or re-encoded meanwhile.
-#[test]
-fn the_clip_on_its_way_belongs_to_the_move() {
-    let (world, yard) = (world("moving-holds", &[S3, CLOUD]), Yard::new());
-    yard.clip(&world, 1, S3, false);
-    yard.clip(&world, 2, S3, false);
-    yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 2));
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    press(&mut stage, START);
-    stage.until_outside("the fetch", || yard.held.lock().unwrap().is_some());
-    let app = stage.harness.state();
-    let holds = |n| crate::app::addons::moving::holds(app, ClipId::from_u128(n));
-    assert_eq!((holds(1), holds(2)), (false, true));
-}
-
 const LOOKS: [(Theme, &str); 2] = [(Theme::Dark, "dark"), (Theme::Light, "light")];
 
 fn shoot(stage: &mut Stage, name: &str) {

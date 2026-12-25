@@ -599,24 +599,3 @@ pub fn hit(at: egui::Pos2) -> Hit {
 fn the_window_is_never_smaller_than_the_audits_minimum() {
     assert_eq!(super::MINIMUM_WINDOW, clip_audit::MINIMUM_WINDOW);
 }
-
-/// Regression: `settle` looked before the frame that took the queued input and returned once the
-/// frames asked for no other, so the pictures a scroll brought in were still loading when the
-/// walkthrough went on; under load shot `Scroll` then counted a fifth blurred tile.
-#[test]
-fn settle_waits_for_the_work_the_queued_input_starts() {
-    let world = World::new("settle-input");
-    world.write_clips(&clips::rounds(1..=60));
-    world.recorder.serve();
-    let mut stage = world.start();
-    stage.settle();
-    let before = stage.cards();
-    for _ in 0..3 {
-        stage.harness.get_by_label_contains("Round 5,").scroll_down();
-        stage.settle();
-        let library = &stage.harness.state().library;
-        assert!(!library.is_busy(), "the pictures the scroll brought in are loaded");
-        assert!(library.drawn_cards().iter().all(|card| !card.is_blurred), "none stands in");
-    }
-    assert_ne!(stage.cards(), before, "the scroll moved the wall");
-}

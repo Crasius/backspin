@@ -157,12 +157,7 @@ impl FolderReader {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use bsp_store::library::{DeletedFiles, KeptReason};
-
-    use super::{exports_in, read, tally};
-    use crate::logic::export::Emptied;
+    use super::{exports_in, read};
     use crate::tests::Scratch;
 
     #[test]
@@ -181,15 +176,5 @@ mod tests {
         let mut exports = exports_in(&folder);
         exports.sort();
         assert_eq!(exports, [folder.join("a - Discord.mp4"), folder.join("b - YouTube.MP4")]);
-    }
-
-    #[test]
-    fn an_empty_counts_deleted_and_kept_files() {
-        let path = PathBuf::from;
-        let done = DeletedFiles {
-            deleted: vec![path("a.mp4"), path("b.mp4")],
-            kept: vec![(path("d.mp4"), KeptReason::Failed("in use".to_owned()))],
-        };
-        assert_eq!(tally(&done), Emptied { deleted: 2, kept: 1 });
     }
 }

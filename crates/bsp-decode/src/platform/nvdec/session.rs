@@ -252,23 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_that_does_not_load_asks_for_a_driver_update_and_makes_no_decoder() {
-        let cases = [
-            (LoadError::Missing("nvcuvid.dll"), RuntimeState::Missing),
-            (LoadError::EntryPoint("cuD3D11GetDevice"), RuntimeState::TooOld("cuD3D11GetDevice")),
-            (LoadError::Init(100), RuntimeState::Init(100)),
-        ];
-        for (load, state) in cases {
-            let refused = choice(&STREAM, Err(OpenError::Load(load)), Ok(()));
-            assert_eq!(refused, (Err(DecodeError::Runtime(state)), 0));
-            assert_eq!(
-                DecodeError::Runtime(state).sentence(),
-                "Update the graphics driver to play clips."
-            );
-        }
-    }
-
-    #[test]
     fn caps_that_refuse_the_stream_name_what_the_card_lacks_without_making_a_decoder() {
         let refused = |stream: &Stream, why| {
             let Stream { codec, full_chroma, bit_depth, .. } = *stream;

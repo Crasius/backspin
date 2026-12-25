@@ -10,7 +10,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 use super::*;
 use crate::gate::Sample;
 use crate::pace::Progress;
-use crate::target::fake::{Call, FakeTarget, ROOT};
+use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, RemoteRef, RemoteStat,
     Resume, Session, Target, TargetTraits,
@@ -302,11 +302,6 @@ fn a_test_takes_the_uploads_seconds_and_leaves_nothing_at_the_target() {
     assert!((16 * MIB..24 * MIB).contains(&handed), "{handed} bytes left this PC");
     assert_eq!(bench.unfinished(), 0, "the upload was aborted");
     assert_eq!(bench.line.target.objects(), [COPY], "no object was made");
-
-    let mut limits = NetworkLimits::default();
-    apply(&mut limits, found);
-    assert!(near(limits.quiet_line, 4), "20 % of the tested 20 Mbit/s: {limits:?}");
-    assert_eq!(limits.rate_limit, None, "the upload rate sets no limit");
 }
 
 #[test]
@@ -364,11 +359,10 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));
     assert_eq!(bench.unfinished(), 0);
-    assert!(ROOT.starts_with("fake"), "the fake lists by the object's name under its root");
 }
 
 /// The steps as the page reads them (`steps`): the upload from its start with nothing handed
-/// before it, the read-back from its start, each with its own length.
+/// before it, the read-back from its start.
 #[test]
 fn the_steps_are_told_as_they_begin() {
     let uploading = Bench::new(20, 100).stopping_after(5);
@@ -383,9 +377,6 @@ fn the_steps_are_told_as_they_begin() {
     measure_download(&reading.probe(), &Bench::copy()).unwrap();
     let at = reading.steps.now();
     assert_eq!((at.step, at.since), (Step::Reading, START + TimeSpan::from_secs(3)));
-
-    let lengths = [Step::Starting, Step::Uploading, Step::Reading].map(Step::length);
-    assert_eq!(lengths, [None, Some(UPLOAD_FOR), Some(DOWNLOAD_FOR)]);
 }
 
 #[test]

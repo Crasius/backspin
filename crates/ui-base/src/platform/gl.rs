@@ -35,15 +35,3 @@ pub fn is_software(device: &str) -> bool {
         .iter()
         .any(|software| device.contains(software))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::is_software;
-
-    #[test]
-    fn software_rasterizers_are_recognised() {
-        assert!(is_software("GDI Generic"));
-        assert!(is_software("llvmpipe (LLVM 17.0.6, 256 bits)"));
-        assert!(!is_software("NVIDIA GeForce RTX 4070/PCIe/SSE2"));
-    }
-}

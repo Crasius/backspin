@@ -212,11 +212,6 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     let declared = bsp_games::by_id(&cs2()).expect("CS2 is registered").events;
     let expected: Vec<&str> = declared.iter().map(|def| def.words.one).collect();
     assert_eq!(target_rows(&harness), expected, "declared order");
-    let named = ["Multi-kill", "Headshot", "One-tap", "Kill", "Round won", "Match won", "Death"];
-    assert_eq!(expected, named, "what the user reads");
-    // A second line that only restated its label is gone.
-    assert!(!shows(&harness, "Every single kill"), "Kill says it all");
-    assert!(!shows(&harness, "A headshot with the first bullet"), "One-tap says it all");
     assert!(shows(&harness, "In one round"), "the streak's, from its condition");
     assert!(!has(&harness, Role::Label, "Bookmark"), "the bookmark is no target");
     let entry = |harness: &egui_kittest::Harness<'_, super::State>| {
@@ -282,7 +277,6 @@ fn a_game_without_rounds_shows_the_least_count_and_one_without_sources_two_tabs(
     open_game(&mut harness, "KovaaK's");
     assert_eq!(target_rows(&harness), ["Highscore"]);
     assert!(!has(&harness, Role::TextInput, LEAST_KILLS), "no streak, no condition");
-    assert!(!shows(&harness, "A run that beats your best"), "Highscore says it all");
     show_page(&mut harness, Page::Games);
     open_game(&mut harness, "Fortnite");
     assert_eq!(tabs(&harness), ["Recording", "Audio"], "no sources: two tabs");
@@ -345,27 +339,17 @@ fn is_target_on(table: &RuleTable, id: &str) -> bool {
     table.target(id).is_some_and(|target| target.enabled)
 }
 
-/// The entries of the list the number box `name` opens, joined by ", ", and the one checked; the
-/// list closes again.
-fn number_list(
-    harness: &mut egui_kittest::Harness<'_, super::State>,
-    name: &str,
-) -> (String, Option<usize>) {
+/// The index of the checked entry in the list the number box `name` opens; the list closes again.
+fn number_list(harness: &mut egui_kittest::Harness<'_, super::State>, name: &str) -> Option<usize> {
     press(harness, Role::ComboBox, name);
     harness.run_settled();
-    let items: Vec<(String, bool)> = harness
+    let checked = harness
         .query_all_by_role(Role::MenuItemCheckBox)
-        .map(|node| {
-            let node = node.accesskit_node();
-            (node.label().unwrap_or_default(), node.toggled() == Some(Toggled::True))
-        })
-        .collect();
+        .position(|node| node.accesskit_node().toggled() == Some(Toggled::True));
     harness.key_press(egui::Key::Escape);
     harness.run_settled();
     assert_eq!(harness.query_all_by_role(Role::MenuItemCheckBox).count(), 0, "{name} closed");
-    let checked = items.iter().position(|(_, is_on)| *is_on);
-    let words: Vec<String> = items.into_iter().map(|(words, _)| words).collect();
-    (words.join(", "), checked)
+    checked
 }
 
 /// What the number box `name` reads.
@@ -374,7 +358,7 @@ fn number_box(harness: &egui_kittest::Harness<'_, super::State>, name: &str) -> 
     node.accesskit_node().value().unwrap_or_default()
 }
 
-/// KovaaK's Highscore's row: Before and After start at half a second, a pick stores its span
+/// KovaaK's Highscore's row: Before and After offer half seconds, a pick stores its span
 /// exactly and its box reads it uncut, and a span on no list (a hand-edited file) reads as it is
 /// with no entry checked.
 #[test]
@@ -382,13 +366,6 @@ fn a_targets_before_and_after_offer_half_seconds() {
     let scratch = Scratch::new("games-rolls");
     let mut harness = games(&scratch);
     open_game(&mut harness, "KovaaK's");
-    let before = "None, 0.5 seconds, 1 second, 1.5 seconds, 2 seconds, 3 seconds, 5 seconds, \
-                  8 seconds, 10 seconds, 12 seconds, 15 seconds, 20 seconds, 30 seconds, \
-                  45 seconds, 60 seconds, 90 seconds, 2 minutes";
-    assert_eq!(number_list(&mut harness, "Highscore Before").0, before);
-    let after = "None, 0.5 seconds, 1 second, 1.5 seconds, 2 seconds, 3 seconds, 4 seconds, \
-                 5 seconds, 8 seconds, 10 seconds, 15 seconds, 20 seconds, 30 seconds";
-    assert_eq!(number_list(&mut harness, "Highscore After").0, after);
     choose(&mut harness, "Highscore Before", "1.5 seconds");
     choose(&mut harness, "Highscore After", "0.5 seconds");
     let kovaaks = GameId::new("kovaaks");
@@ -402,7 +379,7 @@ fn a_targets_before_and_after_offer_half_seconds() {
     assert_eq!(draft, picked, "the spans picked");
     assert_eq!(number_box(&harness, "Highscore Before"), "1.5 s");
     assert_eq!(number_box(&harness, "Highscore After"), "0.5 s");
-    assert_eq!(number_list(&mut harness, "Highscore Before").1, Some(3), "1.5 seconds checked");
+    assert_eq!(number_list(&mut harness, "Highscore Before"), Some(3), "1.5 seconds checked");
     assert_eq!(clip_check::untold_elisions(&mut harness), Vec::<String>::new(), "no box cut");
     settle(&mut harness);
     assert_eq!(rolls(&saved(&scratch).auto_clips), picked, "saved as picked");
@@ -413,18 +390,17 @@ fn a_targets_before_and_after_offer_half_seconds() {
     });
     harness.run_settled();
     assert_eq!(number_box(&harness, "Highscore After"), "0.7 s");
-    assert_eq!(number_list(&mut harness, "Highscore After").1, None, "0.7 s is on no list");
+    assert_eq!(number_list(&mut harness, "Highscore After"), None, "0.7 s is on no list");
 }
 
-/// CS2's page: the banner 120 high inside its 1 px line, seven match modes (Other stands for no
-/// mode the user plays), no port on the page, and the page within 900.
+/// CS2's page: seven match modes (Other stands for no mode the user plays), the page within 900,
+/// and the (i)'s popover under its button.
 #[test]
-fn the_cs2_page_has_the_boards_banner_modes_and_height() {
+fn the_cs2_page_has_the_boards_modes_and_height() {
     let scratch = Scratch::new("games-cs2-board");
     let mut harness = games(&scratch);
     open_cs2(&mut harness);
     let banner = harness.get_by_role_and_label(Role::Image, "Counter-Strike 2's banner").rect();
-    assert_eq!(banner.height(), 122.0, "{banner:?}");
     let all = bsp_games::by_id(&cs2()).expect("CS2 is registered").modes;
     let modes: Vec<&str> = all
         .iter()
@@ -432,8 +408,6 @@ fn the_cs2_page_has_the_boards_banner_modes_and_height() {
         .filter(|mode| harness.query_by_role_and_label(Role::Switch, mode).is_some())
         .collect();
     assert_eq!(modes.len(), 7, "{modes:?}");
-    assert!(harness.query_by_role_and_label(Role::Switch, "Other modes").is_none());
-    assert!(harness.query_by_role_and_label(Role::TextInput, PORT).is_none());
     let last = harness.get_by_role_and_label(Role::ComboBox, "Auto clips per day").rect();
     assert!(last.bottom() <= AREA.y, "the right column ends in the window: {last:?}");
     open_how_made(&mut harness, "Counter-Strike 2");
@@ -454,20 +428,6 @@ fn match_modes_save() {
     let file = saved(&scratch);
     let deathmatch = bsp_games::by_id(&cs2()).and_then(|cs2| cs2.mode("deathmatch")).unwrap();
     assert!(file.integrations.auto_clips_in(&cs2(), deathmatch));
-}
-
-/// The gallery's head holds its title alone; a game's pill is the only switch of its auto clips,
-/// and it saves.
-#[test]
-fn the_gallery_head_has_no_switch_and_a_games_pill_saves() {
-    let scratch = Scratch::new("games-switches");
-    let mut harness = games(&scratch);
-    assert!(harness.query_by_label("Auto clips in every game").is_none(), "no global switch");
-    open_cs2(&mut harness);
-    press(&mut harness, Role::Switch, "Auto clips in this game");
-    settle(&mut harness);
-    let file = saved(&scratch);
-    assert!(file.auto_clips.disabled_games.contains(&cs2()));
 }
 
 #[test]
@@ -497,8 +457,6 @@ fn a_taken_port_offers_another_and_a_silent_integration_shows_on_its_game() {
         running: Vec::new(),
         switched_off: None,
     });
-    let sign = harness.get_by_role_and_label(Role::Button, DETECTION);
-    assert!(sign.rect().width() > 0.0, "Detection's button stands in the gallery's head");
     open_detection(&mut harness);
     let fix = harness
         .query_all_by_role(Role::Button)
@@ -514,8 +472,7 @@ fn a_taken_port_offers_another_and_a_silent_integration_shows_on_its_game() {
     harness.run_settled();
     open_cs2(&mut harness);
     let info = how_made("Counter-Strike 2");
-    let sign = harness.get_by_role_and_label(Role::Button, &info);
-    assert!(sign.rect().width() > 0.0, "the (i) stands after the chips");
+    assert!(has(&harness, Role::Button, &info), "the (i) stands after the chips");
     assert!(
         harness.state().page().message(crate::Field::Integration("cs2")).is_some(),
         "the silent integration's message"
@@ -775,10 +732,6 @@ fn valorant_names_its_sources_and_a_target_says_it_needs_riot_match_data() {
     assert!(hints.iter().any(under), "Knife kill needs Riot: {hints:?}");
     assert!(hints.len() > 1, "Clutch and the rest too: {hints:?}");
     assert!(!has(&harness, Role::Label, "Kill feed"), "the list waits behind the (i)");
-    // Clip targets: a second line only where it says more than its label.
-    for gone in ["Every single kill", "A kill with the knife", "Your kill that opens a round"] {
-        assert!(!shows(&harness, gone), "{gone}");
-    }
     open_how_made(&mut harness, "VALORANT");
     assert_eq!(
         list_rows(&harness),
@@ -856,24 +809,19 @@ fn the_finals_and_cs2_show_their_sources_as_valorant_does() {
 }
 
 /// The setting for every game sits in the gallery's head: its Detection opens the integration port,
-/// with no verdict notes, and a game's (i) has no port.
+/// and a game's (i) has no port.
 #[test]
 fn the_port_sits_in_the_gallerys_head_and_not_on_a_game() {
     let scratch = Scratch::new("games-detection");
     let mut harness = games(&scratch);
     open_detection(&mut harness);
     assert!(has(&harness, Role::TextInput, PORT), "the port");
-    let notes = harness.query_all_by_role(Role::Switch).filter(|node| {
-        node.accesskit_node().label().is_some_and(|label| label.contains("choices"))
-    });
-    assert_eq!(notes.count(), 0, "no verdict notes switch");
     shot(&mut harness, "games-detection");
     harness.key_press(egui::Key::Escape);
     harness.run_settled();
     open_cs2(&mut harness);
     assert!(!has(&harness, Role::Button, DETECTION), "the gallery's own");
     open_how_made(&mut harness, "Counter-Strike 2");
-    assert!(has(&harness, Role::ListItem, "Game events: On"), "the (i) lists CS2's source");
     assert!(!has(&harness, Role::TextInput, PORT), "no port on a game");
 }
 

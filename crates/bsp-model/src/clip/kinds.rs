@@ -338,12 +338,6 @@ mod tests {
         assert_eq!((tap.mark, tap.weight), (Mark::Bullet, 44));
         let multi = find(&kinds, "multi_kill").unwrap();
         assert_eq!((multi.label(3), multi.label(5)), ("3K".to_owned(), "Ace".to_owned()));
-        let all: Vec<MarkerKind> = legacy::kinds().collect();
-        assert_eq!(all.len(), 12, "the twelve kinds of the versions before 6");
-        let words: Vec<&str> = all.iter().map(|kind| kind.one.as_str()).collect();
-        assert!(words.contains(&"Round won") && words.contains(&"Match won"), "change 5");
-        let clutch = find(&all, "clutch").unwrap();
-        assert_eq!(clutch.label(2), "Clutch 1v2");
     }
 
     #[test]

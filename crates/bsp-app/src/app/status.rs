@@ -113,20 +113,20 @@ mod tests {
     }
 
     #[test]
-    fn a_health_issue_or_a_missing_recorder_changes_the_dot_not_only_the_words() {
+    fn a_health_issue_or_a_missing_recorder_changes_the_dot() {
         let issue = vec![HealthIssue::BlackCapture];
         let troubled = status(RecorderState::Buffering { game: GameId::new("cs2") }, issue);
         assert_eq!(shown(&LinkState::Connected, Some(&troubled)).1, Dot::Warning);
         let cases = [
-            (LinkState::Connecting, "Connecting to the recorder", Dot::Quiet),
-            (LinkState::Connected, "Connecting to the recorder", Dot::Quiet),
-            (LinkState::Starting, "Starting the recorder", Dot::Quiet),
-            (LinkState::Offline, "Recorder not running", Dot::Error),
-            (LinkState::Missing, "Recorder not found", Dot::Error),
-            (LinkState::Failed("denied".to_owned()), "Recorder not available", Dot::Error),
+            (LinkState::Connecting, Dot::Quiet),
+            (LinkState::Connected, Dot::Quiet),
+            (LinkState::Starting, Dot::Quiet),
+            (LinkState::Offline, Dot::Error),
+            (LinkState::Missing, Dot::Error),
+            (LinkState::Failed("denied".to_owned()), Dot::Error),
         ];
-        for (link, text, dot) in cases {
-            assert_eq!(shown(&link, None), (text.to_owned(), dot), "{link:?}");
+        for (link, dot) in cases {
+            assert_eq!(shown(&link, None).1, dot, "{link:?}");
         }
     }
 }

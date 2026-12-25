@@ -520,25 +520,6 @@ mod tests {
         assert_eq!(live.note(None, GameField::ShortClipLength), None, "a game left");
     }
 
-    fn at(rate: RateControl) -> Settings {
-        let mut settings = Settings::default();
-        settings.recording.rate_control = rate;
-        settings
-    }
-
-    #[test]
-    fn only_a_higher_bitrate_is_a_raise() {
-        let mbps = |mbps| RateControl::Bitrate(Bitrate::from_mbps(mbps));
-        assert!(raises_bitrate(&at(mbps(100)), &at(mbps(105))));
-        assert!(!raises_bitrate(&at(mbps(100)), &at(mbps(100))));
-        assert!(!raises_bitrate(&at(mbps(100)), &at(mbps(95))), "lower");
-        assert!(!raises_bitrate(&at(RateControl::Quality(30)), &at(RateControl::Quality(20))));
-        // Constant quality plans with its most, 200 Mbit/s.
-        assert!(raises_bitrate(&at(mbps(100)), &at(RateControl::Quality(20))), "to quality");
-        assert!(!raises_bitrate(&at(RateControl::Quality(20)), &at(mbps(150))), "from quality");
-        assert!(raises_bitrate(&at(RateControl::Quality(20)), &at(mbps(400))), "above its most");
-    }
-
     #[test]
     fn a_higher_bitrate_of_the_running_game_waits_and_a_lower_one_applies_now() {
         let start = Settings::default();

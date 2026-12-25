@@ -118,18 +118,7 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
 }
 
 #[test]
-fn the_words_of_a_running_test_and_its_result() {
-    let left = 4;
-    let runs = [
-        (Run::Starting, "Starting the speed test…"),
-        (Run::Uploading { left, rate: None }, "Testing upload speed… 4 s left"),
-        (Run::Reading { left }, "Reading a clip back from your bucket… 4 s left"),
-    ];
-    for (run, said) in runs {
-        assert_eq!(words::running(&run), said);
-    }
-    // Uploads only with 80 % of the line free.
-    assert_eq!(words::line(true), "Uploads run only while 80 % of it is free.");
+fn the_result_of_a_test_reads_with_its_date_in_local_time() {
     let mut speed = super::Speed { local_now: AT, ..super::Speed::default() };
     let found =
         LineMeasurement { at: AT, interface: 7, upload: Bitrate::from_mbps(121), download: None };

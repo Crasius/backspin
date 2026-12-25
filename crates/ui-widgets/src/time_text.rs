@@ -55,12 +55,10 @@ pub fn show(ui: &mut Ui, text: &str, color: Color32) -> Response {
 mod tests {
     use bsp_model::time::{TimeSpan, WallTime};
 
-    use super::{clock, date, precise, relative};
+    use super::{date, precise, relative};
 
     #[test]
-    fn spans_read_as_clock_time_with_or_without_milliseconds() {
-        assert_eq!(clock(TimeSpan::from_secs(125)), "2:05");
-        assert_eq!(clock(TimeSpan::from_secs(3725)), "1:02:05");
+    fn precise_spans_read_with_milliseconds() {
         assert_eq!(precise(TimeSpan::from_millis(62_345)), "1:02.345");
         assert_eq!(precise(TimeSpan::from_millis(-250)), "-0:00.250");
     }

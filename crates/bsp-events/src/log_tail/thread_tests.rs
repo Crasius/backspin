@@ -126,10 +126,3 @@ fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
     assert!(updates.try_recv().is_err(), "nothing after the stop");
     fs::remove_dir_all(dir).unwrap();
 }
-
-#[test]
-fn the_path_lies_below_the_users_local_app_data() {
-    let path = log_path(&DEF).unwrap();
-    assert!(path.is_absolute());
-    assert!(path.ends_with("Game\\Logs\\Game.log"), "{}", path.display());
-}

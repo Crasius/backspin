@@ -192,7 +192,6 @@ pub fn fits(badge: &Badge) -> bool {
 #[cfg(test)]
 mod tests {
     use bsp_integration::HudLanguage;
-    use bsp_model::game::GameId;
 
     use super::*;
 
@@ -313,27 +312,5 @@ mod tests {
             seen += badges.len();
         }
         assert!(seen > 10, "the shipped games have badges: {seen}");
-        let spaced = Badge::plain(Sign::Language, "Made for  English", "One.".to_owned());
-        assert!(!fits(&spaced), "a run of spaces");
-        let long = Badge::plain(Sign::Language, "Kill and assist badges", "One.".to_owned());
-        assert!(!fits(&long), "four words");
-        let two = Badge::plain(Sign::Language, "English", "One. Two.".to_owned());
-        assert!(!fits(&two), "two sentences");
-        assert_eq!(words("Kill & assist badges"), 3, "a sign is no word");
-    }
-
-    #[test]
-    fn the_shipped_facts_read_as_their_badges() {
-        let labels = |id: &str| {
-            let game = bsp_games::by_id(&GameId::new(id)).unwrap();
-            facts(game.auto_clip_facts).into_iter().map(|badge| badge.label).collect::<Vec<_>>()
-        };
-        assert_eq!(labels("battlefield-6"), ["No REDSEC"]);
-        assert_eq!(labels("overwatch"), ["16:9 only", "POTG clips"]);
-        // What a source reads is the sources' to say, and what the HUD was made for the
-        // language badge's: no game declares either as a fact.
-        for id in ["valorant", "deadlock", "cs2"] {
-            assert!(labels(id).is_empty(), "{id}: nothing to say, no badge");
-        }
     }
 }

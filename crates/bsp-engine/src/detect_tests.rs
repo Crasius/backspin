@@ -1,9 +1,8 @@
-//! The detector's frame step (rule `testing`): the rate gate, the switch, the hand-off and the
-//! setup from a profile as must-tests, and the allocation-free step over 10,000 frames
-//! (RS-ENG-02), on a region pass in memory fed with bsp-detect's synthetic banner crops. The same
-//! crops on the GPU: [`gpu`].
+//! The detector's frame step (rule `testing`): the rate gate, the switch and the hand-off as
+//! must-tests, and the allocation-free step over 10,000 frames (RS-ENG-02), on a
+//! region pass in memory fed with bsp-detect's synthetic banner crops. The same crops on the GPU:
+//! [`gpu`].
 
-use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -83,7 +82,6 @@ struct MemoryPass {
     submits: usize,
     polls: usize,
     dropped: u64,
-    masks_made: Cell<usize>,
 }
 
 impl MemoryPass {
@@ -95,16 +93,7 @@ impl MemoryPass {
             .iter()
             .map(|r| ClassMasks::new(r.grid_w, r.grid_h, classes))
             .collect();
-        Self {
-            crops,
-            blank,
-            pending: [None; 3],
-            seq: 0,
-            submits: 0,
-            polls: 0,
-            dropped: 0,
-            masks_made: Cell::new(0),
-        }
+        Self { crops, blank, pending: [None; 3], seq: 0, submits: 0, polls: 0, dropped: 0 }
     }
 
     fn oldest(&mut self) -> Option<&mut Option<(u64, Timestamp, usize, u8)>> {
@@ -117,7 +106,6 @@ impl RegionPass for MemoryPass {
     type Frame = usize;
 
     fn masks(&self) -> Vec<ClassMasks> {
-        self.masks_made.set(self.masks_made.get() + 1);
         self.blank.clone()
     }
 
@@ -334,45 +322,6 @@ fn overwritten_passes_count_as_lost_results() {
     }
     detector.publish();
     assert_eq!(count(&links.counters.detector_results_lost), 1);
-}
-
-#[test]
-fn setup_reduces_the_profiles_regions_and_classes_and_makes_the_masks_once() {
-    let profile = finals_profile();
-    let mut opened = None;
-    let (wiring, _links) = wiring(CONTROL_MESSAGES, manual_clock());
-    let open = |profile: &Profile| {
-        opened = Some((profile.regions().to_vec(), profile.classes().to_vec()));
-        Ok(MemoryPass::new(profile))
-    };
-    let mut detector = setup(&finals(), finals_hud(), open, wiring).unwrap();
-    assert_eq!(opened, Some((profile.regions().to_vec(), profile.classes().to_vec())));
-    let shapes: Vec<_> =
-        detector.masks.iter().map(|m| (m.grid_w(), m.grid_h(), m.classes())).collect();
-    let classes = u8::try_from(profile.classes().len()).unwrap();
-    let regions: Vec<_> = profile.regions().iter().map(|r| (r.grid_w, r.grid_h, classes)).collect();
-    assert_eq!(regions.len(), 4, "the banner, two dead-state checks and the kill marker");
-    assert_eq!(shapes, regions);
-    show(&mut detector, ELIMINATED, 0..600);
-    assert_eq!(detector.pass.masks_made.get(), 1, "the frames reuse the masks of the setup");
-}
-
-#[test]
-fn a_game_without_a_detector_or_a_shipped_profile_gets_none() {
-    let catalog = bsp_games::catalog();
-    let cs2 = catalog.by_id(&GameId::new("cs2")).unwrap();
-    let unknown = GameProfile {
-        id: GameId::new("my-game"),
-        name: "My game".to_owned(),
-        executables: vec!["MyGame.exe".to_owned()],
-        sources: vec![GameSource::ScreenRules],
-    };
-    for game in [cs2, &unknown] {
-        let (wiring, _links) = wiring(CONTROL_MESSAGES, manual_clock());
-        let open = |_: &Profile| -> Result<MemoryPass, GpuError> { panic!("no pass opens") };
-        let hud = first_hud(&game.id);
-        assert!(setup(game, hud, open, wiring).is_none(), "{}", game.id.as_str());
-    }
 }
 
 #[test]

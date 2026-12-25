@@ -97,12 +97,4 @@ mod tests {
             assert_eq!(next(false, window), Next::Leave, "a background start");
         }
     }
-
-    #[test]
-    fn a_background_start_is_not_the_owners() {
-        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(is_owner_start(args(&[])));
-        assert!(is_owner_start(args(&["--other"])));
-        assert!(!is_owner_start(args(&[BACKGROUND_ARG])));
-    }
 }

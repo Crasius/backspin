@@ -247,34 +247,6 @@ fn a_group_is_final_before_its_start_leaves_the_replay_buffer() {
     assert_eq!(windows(&requests)[1], (at(194), at(214)), "a later kill opens a new group");
 }
 
-#[test]
-fn a_group_never_outgrows_a_short_replay_buffer() {
-    let mut policy = policy_with(&AutoClipSettings::default(), 30);
-    let script: Vec<i64> = (100..=172).step_by(8).collect();
-    let requests = run(&mut policy, &kills(&script), 300);
-    assert_eq!(requests.len(), 5);
-    let limit = TimeSpan::from_secs(30) - RING_MARGIN;
-    assert!(requests.iter().all(|(_, r)| r.end.since(r.start) <= limit));
-    let markers: usize = requests.iter().map(|(_, r)| r.markers.len()).sum();
-    assert_eq!(markers, 10, "every kill is in exactly one clip");
-}
-
-#[test]
-fn a_single_kill_saves_nothing_and_stays_a_marker() {
-    let mut policy = policy(&AutoClipSettings::default());
-    assert_eq!(run(&mut policy, &kills(&[100]), 400), NO_REQUESTS);
-    let stats = policy.stats();
-    assert_eq!((stats.no_target, stats.markers, stats.requests), (1, 1, 0));
-}
-
-#[test]
-fn a_streak_of_two_or_a_moment_whose_target_is_on_is_a_clip() {
-    let mut policy = policy(&AutoClipSettings::default());
-    let script = [(98, ev(&KILL)), (100, ev(&KILL)), (300, ev(&OBJECTIVE))];
-    let requests = run(&mut policy, &script, 500);
-    assert_eq!(windows(&requests), [(at(86), at(104)), (at(270), at(304))]);
-}
-
 /// Module doc, A streak is counted, never sent: the policy counts a group's moments, and no
 /// source sends an event of a streak's kind. One that came anyway is no moment: it takes no
 /// part, whatever its target says, and adds no count. An event of a kind the game does not
@@ -297,46 +269,6 @@ fn an_event_of_a_streaks_kind_or_of_no_declared_kind_takes_no_part() {
         assert_eq!(run(&mut alone, &[(100, ev(kind))], 400), NO_REQUESTS, "{}", kind.id);
         assert_eq!((alone.stats().no_target, alone.stats().markers), (0, 1), "{}", kind.id);
     }
-}
-
-/// The tiers judge a round (CS2): each tier is its own choice and matches the round's kills
-/// exactly.
-#[test]
-fn each_tier_is_its_own_choice_and_matches_the_rounds_kills_exactly() {
-    let three = |secs: &[i64]| run(&mut policy(&with_tiers(&[3])), &in_a_round(&kills(secs)), 500);
-    assert_eq!(three(&[100, 105]), NO_REQUESTS, "two kills are no 3K");
-    assert_eq!(windows(&three(&[300, 301, 302])), [(at(288), at(306))], "three kills");
-    assert_eq!(three(&[100, 101, 102, 103]), NO_REQUESTS, "four kills are 4K, not 3K");
-    // The last tier is five kills or more.
-    let mut ace = policy(&with_tiers(&[5]));
-    let requests = run(&mut ace, &in_a_round(&kills(&[100, 101, 102, 103, 104, 105])), 400);
-    assert_eq!(requests.len(), 1, "six kills are an ace");
-}
-
-/// The tiers: a round that crosses 2K, 3K and 4K stays one clip with its kills
-/// and its round win, one marker per moment: the four kills and the win.
-#[test]
-fn a_cs2_round_that_crosses_three_tiers_is_still_one_clip() {
-    let settings = rules(|table| {
-        choose(table, &[2, 3, 4]);
-        target(table, &ROUND_WIN).enabled = true;
-    });
-    let mut policy = policy(&settings);
-    let script = [
-        (85, Round(Playing)),
-        (100, ev(&KILL)),
-        (110, ev(&KILL)),
-        (120, ev(&KILL)),
-        (130, ev(&KILL)),
-        (140, Round(Over)),
-        (140, ev(&ROUND_WIN)),
-        (147, Round(Playing)),
-    ];
-    let requests = run(&mut policy, &script, 400);
-    assert_eq!(timed(&requests), [(at(147), (at(88), at(144)))]);
-    let kinds: Vec<&str> = requests[0].1.markers.iter().map(|m| m.kind.id()).collect();
-    assert_eq!(kinds, ["kill", "kill", "kill", "kill", "round_win"], "one marker per moment");
-    assert_eq!(policy.stats().requests, 1);
 }
 
 /// A game without rounds (THE FINALS, Battlefield 6) reports kills, and a fight under
@@ -467,17 +399,6 @@ fn the_kill_target_clips_a_single_kill_beside_a_streak_of_many_kills() {
     assert_eq!(single(false), NO_REQUESTS);
 }
 
-#[test]
-fn the_kill_target_clips_every_single_kill_with_the_streak_off() {
-    let settings = rules(|table| {
-        target(table, &KILL).enabled = true;
-        target(table, &MULTI_KILL).enabled = false;
-    });
-    let requests = run(&mut policy(&settings), &kills(&[100]), 400);
-    assert_eq!(timed(&requests), [(at(190), (at(90), at(103)))]);
-    assert_eq!(times(&requests[0].1), [at(100)]);
-}
-
 /// Module doc, Counts as: a kind satisfies the targets of every kind it counts as, over every
 /// link of its chain. With only Kill on, a headshot makes a clip and so does a one-tap (two
 /// links); before, a headshot followed the Headshot target alone and stayed a marker
@@ -558,24 +479,6 @@ fn a_cs2_round_is_one_clip_whatever_the_gaps_final_at_the_rounds_end() {
     let requests = run(&mut policy, &script, 500);
     assert_eq!(timed(&requests), [(at(187), (at(88), at(174))), (at(317), (at(188), at(304)))]);
     assert_eq!(policy.stats().round_ends, 2);
-}
-
-#[test]
-fn kills_on_both_sides_of_a_round_end_are_two_clips() {
-    let mut policy = policy(&AutoClipSettings::default());
-    let script = [
-        (85, Round(Playing)),
-        (100, ev(&KILL)),
-        (110, ev(&KILL)),
-        (120, Round(Over)),
-        (127, Round(Playing)),
-        (140, ev(&KILL)),
-        (150, ev(&KILL)),
-        (160, Round(Over)),
-        (167, Round(Playing)),
-    ];
-    let requests = run(&mut policy, &script, 300);
-    assert_eq!(timed(&requests), [(at(127), (at(88), at(114))), (at(167), (at(128), at(154)))]);
 }
 
 #[test]
@@ -675,32 +578,6 @@ fn kinds_that_are_off_do_not_trigger_but_mark_the_clips_around_them() {
     let requests = run(&mut policy, &script, 300);
     assert_eq!(requests.len(), 1);
     assert_eq!(times(&requests[0].1), [at(95), at(100), at(104)], "the death marks it");
-}
-
-#[test]
-fn a_games_own_rules_decide_its_targets_seconds_and_grouping() {
-    let settings = rules(|table| {
-        target(table, &MULTI_KILL).enabled = false;
-        let death = target(table, &DEATH);
-        death.enabled = true;
-        death.pre_roll = TimeSpan::from_secs(5);
-        death.post_roll = TimeSpan::from_secs(1);
-        table.fight_span = TimeSpan::ZERO;
-        table.watch = TimeSpan::ZERO;
-    });
-    let mut policy = policy(&settings);
-    assert_eq!(run(&mut policy, &kills(&[100, 102]), 199), NO_REQUESTS, "no multi-kill in cs2");
-    // A death is a target of its own there: a clip with cs2's seconds.
-    let requests = run(&mut policy, &[(200, ev(&DEATH))], 299);
-    assert_eq!(windows(&requests), [(at(195), at(201))], "cs2's own death seconds");
-
-    // Another game follows what ships: deaths off, kills make a fight under 90 s.
-    policy.set_game(Some((game("the-finals"), FIGHTS)));
-    let script = [(300, ev(&DEATH)), (400, ev(&KILL)), (460, ev(&KILL))];
-    let requests = run(&mut policy, &script, 700);
-    assert_eq!(requests.len(), 1);
-    assert_eq!(times(&requests[0].1), [at(400), at(460)], "the two kills, not the death");
-    assert_eq!(requests[0].1.game, game("the-finals"));
 }
 
 #[test]

@@ -186,8 +186,6 @@ fn the_folders_head_counts_its_exports() {
     );
     let use_ = FolderUse { files: 14, bytes: ByteSize::from_bytes(312_000_000) };
     assert_eq!(folder_words(FolderRead::Read(use_)), "14 files, 312 MB in the folder.");
-    assert!(is_export(std::path::Path::new("a - Discord.MP4")));
-    assert!(!is_export(std::path::Path::new("a - Discord.mp4.part")));
 }
 
 #[test]

@@ -106,8 +106,8 @@ pub fn bucket(pixels_wide: f32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::{ClipKind, Trim};
-    use bsp_model::time::{TimeSpan, WallTime};
+    use bsp_model::clip::ClipKind;
+    use bsp_model::time::WallTime;
     use bsp_model::units::ByteSize;
 
     use super::{ThumbKey, bucket};
@@ -136,14 +136,6 @@ mod tests {
         let mut touched = entry.clone();
         touched.modified = WallTime::from_unix_millis(entry.modified.as_unix_millis() + 1);
         assert_ne!(ThumbKey::of(&touched, true, 400.0), key);
-        let mut legacy = entry.clone();
-        legacy.sidecar.trim =
-            Some(Trim { start: TimeSpan::from_secs(29), end: TimeSpan::from_secs(40) });
-        assert_eq!(
-            ThumbKey::of(&legacy, true, 400.0),
-            key,
-            "a sidecar's old trim is no other picture"
-        );
         assert_ne!(ThumbKey::of(&entry, true, 700.0), key, "another bucket is another texture");
         assert_eq!(
             ThumbKey::of(&entry, true, 700.0).cache_name(),

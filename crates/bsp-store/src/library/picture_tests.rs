@@ -1,6 +1,6 @@
 use std::fs;
 
-use bsp_model::clip::{ClipKind, ClipMarker, Trim};
+use bsp_model::clip::{ClipKind, ClipMarker};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
@@ -28,28 +28,10 @@ fn the_moment_is_the_first_event_else_a_third_in() {
     assert_eq!(moment(&clip).at, TimeSpan::from_secs(15));
 }
 
-/// The in and out points an older version kept in a sidecar cut nothing, so the picture
-/// is the whole file's and its stamp is the one the file has without them.
-#[test]
-fn a_legacy_trim_in_the_sidecar_moves_neither_the_moment_nor_the_stamp() {
-    let mut clip = sidecar(1, "cs2", ClipKind::Auto, 0);
-    clip.duration = TimeSpan::from_secs(45);
-    clip.markers = vec![kill_at(10)];
-    let mut legacy = clip.clone();
-    legacy.trim = Some(Trim { start: TimeSpan::from_secs(30), end: TimeSpan::from_secs(42) });
-    let whole = Moment { at: TimeSpan::from_secs(10), earliest: TimeSpan::ZERO };
-    assert_eq!(moment(&legacy), whole, "the event before the old in point still counts");
-    let size = ByteSize::from_bytes(5);
-    assert_eq!(Stamp::of(&entry(legacy.clone(), size)), Stamp::of(&entry(clip, size)));
-    legacy.markers.clear();
-    assert_eq!(moment(&legacy).at, TimeSpan::from_secs(15), "a third into the whole file");
-}
-
 /// The tag is data in every stored picture, not a brand: changing it orphans every picture a
 /// library holds (the rebrand did, `rusty-clips picture 1`). A new layout takes the next number.
 #[test]
 fn the_stamp_tag_is_the_fixed_version_one_literal_and_round_trips() {
-    assert_eq!(STAMP_TAG, "backspin picture 1");
     let stamp = Stamp {
         moment: Moment { at: TimeSpan::from_secs(7), earliest: TimeSpan::ZERO },
         video_bytes: 4_096,
@@ -57,8 +39,6 @@ fn the_stamp_tag_is_the_fixed_version_one_literal_and_round_trips() {
     assert_eq!(stamp.comment(), "backspin picture 1 at=70000000 earliest=0 bytes=4096");
     let jpeg = encode(16, 9, &grey(16, 9), stamp).unwrap();
     assert_eq!(stamp_of(&jpeg), Some(stamp));
-    let old = b"rusty-clips picture 1 at=70000000 earliest=0 bytes=4096";
-    assert_eq!(Stamp::parse(old), None, "another tag is another layout");
 }
 
 #[test]

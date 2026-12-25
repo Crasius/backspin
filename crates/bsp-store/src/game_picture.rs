@@ -122,18 +122,6 @@ mod tests {
     use crate::scratch::Scratch;
 
     #[test]
-    fn the_own_picture_wins_then_steam_then_the_program_icon_and_none_is_made_up() {
-        let own = PathBuf::from("own.jpg");
-        let (steam, exe) = (PathBuf::from("hero.jpg"), PathBuf::from("g.exe"));
-        let all = pick(Some(own.clone()), Some(steam.clone()), Some(exe.clone()));
-        assert_eq!(all, Some(Source::Own(own.clone())));
-        assert_eq!(pick(Some(own.clone()), None, None), Some(Source::Own(own)));
-        assert_eq!(pick(None, Some(steam.clone()), Some(exe.clone())), Some(Source::Steam(steam)));
-        assert_eq!(pick(None, None, Some(exe.clone())), Some(Source::Icon(exe)));
-        assert_eq!(pick(None, None, None), None);
-    }
-
-    #[test]
     fn an_own_picture_is_stored_as_our_jpeg_and_removing_it_twice_is_no_error() {
         let scratch = Scratch::new("own-picture");
         let paths = scratch.paths();

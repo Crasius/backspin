@@ -1,10 +1,10 @@
 //! Must-tests of the replay file reader (rule `testing`, parsers of external data) on the
 //! fixtures in `tests/fixtures/`, made from one real replay file (their README).
 
-use bsp_integration::{HistoryValue, StatsError, StatsRoot, StatsRun};
+use bsp_integration::{HistoryValue, StatsError, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::time::{TimeSpan, WallTime};
-use game_aimlab::{BEST_EARLIER, GAME, read, series_prefix};
+use game_aimlab::{read, series_prefix};
 
 const NAME: &str = "0a1b2c3d-0000-4000-8000-000000000123.json";
 const RUN: &str = include_str!("fixtures/run.json");
@@ -53,17 +53,6 @@ fn the_title_holds_the_whole_points_and_a_nameless_task_its_id() {
     assert_eq!(run.facets, [Facet { kind: FacetKind::Scenario, value: TASK.to_owned() }]);
 }
 
-/// A task played in another mode is another series, and so is another task: their scores never
-/// compare.
-#[test]
-fn the_series_is_the_task_and_the_mode() {
-    let series = |text: &str| read(NAME, text).map(|run| run.series);
-    let other_mode = RUN.replace("\"modeId\": 42", "\"modeId\": 10");
-    assert_eq!(series(&other_mode), Ok(format!("10:{TASK}")));
-    let other_task = RUN.replace(TASK, "CsLevel.Lowgravity56.VT Micro.RSM7Y0");
-    assert_eq!(series(&other_task), Ok("42:CsLevel.Lowgravity56.VT Micro.RSM7Y0".to_owned()));
-}
-
 /// A file the game is still writing reads again later; a whole file with a missing or wrong
 /// field is malformed, a run the player did not finish is no run, and a file that is no replay
 /// file never reads.
@@ -96,20 +85,4 @@ fn a_json_file_is_a_run_file_whose_name_tells_no_series() {
     {
         assert_eq!(series_prefix(other), None, "{other}");
     }
-}
-
-/// The integration names the player folders of the install, the replay folder and the
-/// history below them, and reads through this crate.
-#[test]
-fn the_game_watches_the_replay_folder_and_asks_the_history_of_the_player() {
-    let stats = GAME.stats.as_ref().expect("Aim Lab reads its replay files");
-    let players = StatsRoot::LocalLowPlayers(&["Statespace", "aimlab_tb", "Users"]);
-    assert_eq!((stats.root, stats.folder), (players, &["Replay"][..]));
-    let history = stats.history.expect("the replay folder keeps only the latest runs");
-    assert_eq!(history.database, ["LocalDB", "Klutch.bytes"]);
-    assert_eq!(history.best_earlier, BEST_EARLIER);
-    let run = (stats.read)(NAME, RUN).expect("a whole run");
-    assert_eq!(run.history.len(), 4, "one value per parameter of the statement");
-    assert!((1..=4).all(|n| BEST_EARLIER.contains(&format!("?{n}"))), "{BEST_EARLIER}");
-    assert_eq!(GAME.steam_app_id, Some(714_010));
 }

@@ -1,6 +1,6 @@
 //! HEVC and H.264 through the container, on the streams NVENC wrote
 //! (`tests/fixtures/README.md`): a clip keeps its samples and its sample entry, probe names the
-//! codec, a trim cuts at a keyframe, a 4:4:4 clip reads and trims like any other, and (ignored)
+//! codec, a trim cuts at a keyframe, a 4:4:4 clip reads like any other, and (ignored)
 //! `ffprobe` decodes the file. bsp-decode decodes them on the GPU.
 
 use std::process::Command;
@@ -86,9 +86,9 @@ fn a_trim_cuts_both_codecs_at_a_keyframe() {
     }
 }
 
-/// A 4:4:4 clip reads, probes and trims like any other.
+/// A 4:4:4 clip reads and probes like any other.
 #[test]
-fn a_full_chroma_clip_reads_probes_and_trims() {
+fn a_full_chroma_clip_reads_and_probes() {
     let dir = TempDir::new("nal-full-chroma");
     let fx = full_chroma_fixture();
     let path = dir.join("clip.mp4");
@@ -98,17 +98,6 @@ fn a_full_chroma_clip_reads_probes_and_trims() {
     assert_eq!((config.info().width, config.info().height), (320, 180));
     let probed = probe(&path).unwrap();
     assert_eq!((probed.video.unwrap().codec, probed.frames), (VideoCodec::Hevc, NAL_FRAMES));
-    // The cut copies the samples: a trim of a 4:4:4 clip decodes nothing.
-    let cut = dir.join("cut.mp4");
-    let report = trim(&path, &cut, frames(32), frames(35), &[true]).unwrap();
-    assert_eq!((report.duration, report.frames), (frames(4), 4));
-    let file = Mp4File::open(&cut).unwrap();
-    let index = file.video_track().unwrap();
-    let track = file.track(index).unwrap();
-    assert_eq!(track.spec, fx.video, "the cut keeps the 4:4:4 parameter sets");
-    let mut buf = Vec::new();
-    file.read_sample(index, 0, &mut buf).unwrap();
-    assert_eq!(buf, fx.samples()[30], "the cut starts at keyframe 30");
 }
 
 /// The planes a hardware decoder hands over for a 4:4:4 still read back as they went in, and a

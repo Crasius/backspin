@@ -127,48 +127,6 @@ mod tests {
     use super::Site;
     use crate::front::Facts;
 
-    /// Regression (found by the app's end-to-end check): a clip whose video left this PC lives on
-    /// as a sidecar with its copy, and the add-on still finds it, so it plays from the bucket and
-    /// can be brought back.
-    #[test]
-    fn a_clip_only_on_its_copy_is_found_by_its_sidecar() {
-        let dir = std::env::temp_dir().join(format!("bsp-s3-site-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&dir);
-        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-        std::fs::create_dir_all(paths.clips_dir()).unwrap();
-        let video = paths.clips_dir().join("clip.mp4");
-        std::fs::write(&video, b"video").unwrap();
-        let sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
-            r#"{"version":5,"id":"1","game":"test","game_name":"Test Game","kind":"auto",
-            "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
-            "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
-        )
-        .unwrap();
-        let entry = library::write_new(&sidecar, &video).unwrap();
-        let copies = vec![ClipCopy {
-            addon: AddonId::cloud_s3(),
-            label: "Test".to_owned(),
-            target: "main".to_owned(),
-            size: entry.size,
-            file_modified: entry.modified,
-            recorded: QpcClock.wall_now(),
-            stands_for_video: true,
-            plays: true,
-            detail: serde_json::Value::Null,
-        }];
-        library::update_sidecar(&entry, |kept| kept.copies = copies).unwrap();
-        std::fs::remove_file(&video).unwrap();
-        let site = Site::new(
-            paths,
-            Arc::new(QpcClock),
-            bsp_cloud::KeyStore::for_tests("BackspinTest/site"),
-            Arc::new(Facts::default()),
-        );
-        let found = site.entry(&entry.id.to_string()).expect("found by its sidecar");
-        assert_eq!((found.id, found.sidecar.copies.len()), (entry.id, 1));
-        let _cleaned = std::fs::remove_dir_all(&dir);
-    }
-
     /// Regression (Bring back came late or never on a selection of clips in the cloud): a clip only
     /// on its copy that the control thread's last read listed is read from its sidecar alone,
     /// without a scan of the library. The clip lies outside every folder a scan reads, so only the

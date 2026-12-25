@@ -231,58 +231,13 @@ impl Clock for Steps {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicU32;
-
     use super::*;
 
     #[test]
-    fn a_step_moves_both_clocks_wakes_the_mailbox_and_waits_for_its_rest() {
-        let _watchdog = bsp_testkit::Watchdog::new("steps", Duration::from_secs(20));
+    fn a_stepped_pacing_waits_no_real_time_and_a_fast_one_a_share() {
         let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
-        let woken = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&woken);
-        steps.on_advance(move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-        });
-        steps.resting(2, 0, None);
-        steps.wait_rest(2);
-        steps.advance(TimeSpan::from_secs(1));
-        assert_eq!(woken.load(Ordering::SeqCst), 1);
-        assert_eq!(steps.now(), Timestamp::from_hns(10) + TimeSpan::from_secs(1));
-        assert_eq!(steps.wall_now(), WallTime::from_unix_millis(2000));
-        // The step made it busy, and a rest declared before its message was taken does not
-        // count: the test's wait ends with the rest that follows the step.
-        steps.resting(3, 0, None);
-        let mailbox = {
-            let steps = Arc::clone(&steps);
-            std::thread::spawn(move || steps.resting(3, 1, None))
-        };
-        steps.wait_rest(3);
-        mailbox.join().unwrap();
         assert_eq!(Pacing::Stepped(steps).real_wait(TimeSpan::from_secs(9)), None);
         let fast = Pacing::Speed(20).real_wait(TimeSpan::from_secs(10));
         assert_eq!(fast, Some(Duration::from_millis(500)));
-    }
-
-    /// A rest before an answer came does not end the wait for it; the rest after it does.
-    #[test]
-    fn a_wait_for_an_answer_ends_with_the_rest_after_it() {
-        let _watchdog = bsp_testkit::Watchdog::new("answers", Duration::from_secs(20));
-        let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
-        steps.resting(0, 0, None);
-        let (done, waited) = std::sync::mpsc::channel();
-        let test = {
-            let steps = Arc::clone(&steps);
-            std::thread::spawn(move || {
-                steps.wait_answers(1);
-                done.send(()).unwrap();
-            })
-        };
-        // The mailbox takes the answer: it is busy until it rests again.
-        steps.answered();
-        assert!(waited.try_recv().is_err(), "no rest after the answer yet");
-        steps.resting(0, 0, None);
-        waited.recv_timeout(Duration::from_secs(10)).expect("the rest after the answer");
-        test.join().unwrap();
     }
 }

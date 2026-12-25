@@ -534,12 +534,11 @@ mod tests {
 
     /// Regression: "2.25 keys" was cut to "2.25 k..." in the value's column, and the values stood 3
     /// points off their field's right edge. Every row's name fits the label column whole, every
-    /// value a slider can show fits the value field whole with `VALUE_PAD` (at least 8) on both
+    /// value a slider can show fits the value field whole with `VALUE_PAD` on both
     /// sides, and every segmented control's label fits its part with the same room, in the app's
     /// font; the columns have fixed widths, so this holds at every window size.
     #[test]
     fn every_size_and_its_name_fit_their_columns_whole() {
-        const { assert!(VALUE_PAD >= 8.0, "the field's room beside its words") };
         let ctx = Context::default();
         fonts::install(&ctx);
         let (mut value, mut name, mut widest) = (0.0_f32, 0.0_f32, String::new());

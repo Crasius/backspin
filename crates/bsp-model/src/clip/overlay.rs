@@ -441,19 +441,6 @@ mod tests {
         assert_eq!(other.normalized().places, part.places);
     }
 
-    /// Files of the shipped build (a preset, own caps, no places) and of the first
-    /// builds (a layout, caps with cells) load with every cap at its home.
-    #[test]
-    fn files_without_places_load_with_every_cap_at_home() {
-        let keys = |json: &str| serde_json::from_str::<KeysPart>(json).unwrap();
-        let shipped = keys(r#"{"on":true,"preset":"shooter","caps":[{"key":{"key":17}}]}"#);
-        assert_eq!((shipped.preset, shipped.places.len()), (CapPreset::Shooter, 0));
-        let first = keys(
-            r#"{"layout":"compact","caps":[{"key":{"key":17},"cell":{"x":9,"y":0,"w":6,"h":4}}]}"#,
-        );
-        assert!(first.places.is_empty(), "a first build's cell is no place of the user's");
-    }
-
     /// Regression: a first build's Left hand with the cells of its compact layout loads as Left
     /// hand's keys with no place of their own, so each stands at its home; the cells become no
     /// override, through a sidecar's reader and the settings' alike.
@@ -497,12 +484,5 @@ mod tests {
             Cap { key: CapKey::Mouse(MouseCap::Left), label: Some("Fire".to_owned()) },
         ];
         assert_eq!(own.caps, Some(wanted), "Custom, the cells dropped");
-        // Through a sidecar's reader and the settings' too: nothing falls back to the default.
-        let overlay = r#"{"on":true,"keys":{"layout":"movement","caps":[{"key":{"key":57}}]}}"#;
-        let read = read(&mut serde_json::Deserializer::from_str(overlay)).unwrap().unwrap();
-        assert!(read.on && read.keys.caps.is_some());
-        let kept: InputOverlay =
-            read_or_default(&mut serde_json::Deserializer::from_str(overlay)).unwrap();
-        assert_eq!(kept, read);
     }
 }

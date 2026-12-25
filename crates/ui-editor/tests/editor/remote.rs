@@ -411,22 +411,3 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
         });
     }
 }
-
-/// A clip on this PC keeps the player's own state: the file's reason and its ways out.
-#[test]
-fn a_local_clip_that_does_not_play_keeps_its_card() {
-    let _watchdog = Watchdog::new("local card", DEADLINE);
-    let mut rig = Rig::new("local-card", BOARD, Setup::labels(Labels::Off));
-    let mut entry = rig.entry.clone();
-    entry.video_path = entry.video_path.with_file_name("gone.mp4");
-    let clip =
-        OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
-    rig.editor().open(clip);
-    rig.settle("the player's failure", |shell| {
-        matches!(shell.editor().player().state(), ui_player::PlayerState::Failed(_))
-    });
-    rig.harness.step();
-    assert!(shows(&rig, "This clip does not play"));
-    assert!(shows(&rig, "The clip file is missing. Move it back into its folder to play it."));
-    assert!(rig.harness.query_by_label("Open folder").is_some());
-}

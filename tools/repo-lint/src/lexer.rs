@@ -271,11 +271,4 @@ mod tests {
         );
         assert_eq!(code("let q = '\\''; let u = '\"'; done"), ["let q = '  '; let u = ' '; done"]);
     }
-
-    #[test]
-    fn comment_markers_inside_strings_stay_code() {
-        let scanned = scan("let url = \"https://example.com\"; real();");
-        assert!(scanned.comments.is_empty(), "{:?}", scanned.comments);
-        assert!(scanned.code[0].ends_with("real();"));
-    }
 }

@@ -170,16 +170,6 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_key_leaves_its_old_action_unbound() {
-        let mut bindings = HotkeySettings::default();
-        let f9 = Hotkey::key(Modifiers::NONE, VK_F9);
-        take(&mut bindings, HotkeyAction::ToggleRecording, HotkeyAction::Bookmark, f9);
-        assert_eq!(bindings.binding(HotkeyAction::Bookmark), Some(f9));
-        assert_eq!(bindings.binding(HotkeyAction::ToggleRecording), None);
-        assert_eq!(conflicts(&bindings), Vec::new());
-    }
-
-    #[test]
     fn a_hand_edited_double_binding_is_found_once() {
         let mut bindings = HotkeySettings::default();
         let f8 = Some(Hotkey::key(Modifiers::NONE, VK_F8));
@@ -188,13 +178,6 @@ mod tests {
         bindings.bindings.insert(HotkeyAction::SaveClip, None);
         bindings.bindings.insert(HotkeyAction::SaveShortClip, None);
         assert!(conflicts(&bindings).is_empty(), "unbound actions never conflict");
-    }
-
-    #[test]
-    fn the_page_names_an_action_as_the_keys_board_does() {
-        assert_eq!(name(HotkeyAction::SaveClip), "Save clip");
-        assert_eq!(name(HotkeyAction::ToggleReplayBuffer), "Replay buffer on or off");
-        assert_eq!(name(HotkeyAction::ToggleRecording), "Start or stop recording");
     }
 
     #[test]

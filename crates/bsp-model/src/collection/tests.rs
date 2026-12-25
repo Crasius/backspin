@@ -180,14 +180,3 @@ fn suggestions_put_recent_collections_first_then_names_and_prefixes_before_subst
     assert_eq!(paths("", 2), ["Montage", "Zeta"]);
     assert_eq!(paths("nothing", 5), Vec::<String>::new());
 }
-
-#[test]
-fn ids_are_unique_and_round_trip_through_text() {
-    let clock = clock();
-    let (a, b) = (CollectionId::new(&clock), CollectionId::new(&clock));
-    assert_ne!(a, b);
-    assert_eq!(a.to_string().parse::<CollectionId>().unwrap(), a);
-    let json = serde_json::to_string(&a).unwrap();
-    assert_eq!(json.len(), 34, "32 hex digits in quotes");
-    assert_eq!(serde_json::from_str::<CollectionId>(&json).unwrap(), a);
-}

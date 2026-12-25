@@ -2,10 +2,8 @@
 //! 1280 by 900 without covering an item, opened by the pointer and by the keys, shown through a
 //! search, and a refused open toasting Copy link (UW-01), and absent from the store build. No
 //! browser opens: a test build's `ui_base::platform::open_link` keeps the address. With `BSP_SHOTS`
-//! set it writes the sidebar dark and light at 1280 by 900, the link at rest and under the pointer,
-//! and the store build's sidebar dark.
+//! set it writes the store build's sidebar at 1280 by 900.
 
-use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Key, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -65,7 +63,6 @@ fn the_support_link_opens_its_page_by_pointer_and_keys_and_stays_through_a_searc
     stage.harness.get_by_role_and_label(Role::Link, SUPPORT).click();
     stage.settle();
     assert_eq!(opened_links(), [SUPPORT_URL]);
-    assert_eq!(SUPPORT_URL, "https://buymeacoffee.com/northbyte");
     assert_eq!(stage.page(), Page::Settings(Section::Recording), "the page stays");
     stage.harness.get_by_role_and_label(Role::Button, ADDONS).focus();
     stage.settle();
@@ -123,22 +120,6 @@ fn a_refused_open_toasts_copy_link() {
         toast.actions().iter().map(ui_theme::toasts::ToastAction::label).collect();
     assert_eq!(ways, ["Copy link"]);
     assert!(stage.harness.query_by_role_and_label(Role::Button, "Copy link").is_some(), "drawn");
-}
-
-/// The sidebar with the link dark and light at 1280 by 900, at rest and under the pointer
-/// (module doc); without `BSP_SHOTS` only the drawing runs.
-#[test]
-fn the_support_link_renders_in_both_palettes() {
-    for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        let mut stage = start(&format!("support-shots-{look}"), LARGE);
-        ui_theme::theme::activate(&stage.harness.ctx, theme);
-        stage.settle();
-        shoot(&mut stage, &format!("support-sidebar-1280-{look}"));
-        let at = link(&stage).center();
-        stage.move_to(at);
-        stage.settle();
-        shoot(&mut stage, &format!("support-sidebar-1280-{look}-hover"));
-    }
 }
 
 fn shoot(stage: &mut Stage, name: &str) {

@@ -8,7 +8,7 @@ use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use super::{Ctx, Process, Row, Scene, Sight, State};
-use crate::evidence::rule::{BUCKETS, Gate, Wait};
+use crate::evidence::rule::{BUCKETS, Gate};
 use crate::evidence::{
     CadenceProbe, Desk, EngineTimes, Front, GpuCounters, Probed, Signals, Unavailable,
 };
@@ -412,7 +412,6 @@ fn a_game_nobody_plays_yet_waits_for_input_and_a_still_window_is_none() {
         still.scan(FRONT);
     }
     assert_eq!(still.state(), format!("NoGame({:?})", Gate::Cadence));
-    assert_eq!(Wait::Still.ladder_gate(), Some(Gate::Cadence));
 }
 
 /// A window switch inside the process while its attempt runs (a launcher dialog, then the game

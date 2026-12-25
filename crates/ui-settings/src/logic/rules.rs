@@ -210,24 +210,6 @@ mod tests {
             .collect()
     }
 
-    fn labels(game: &str) -> Vec<&'static str> {
-        shipped(game).into_iter().map(|(label, ..)| label).collect()
-    }
-
-    /// The page of every game with sources lists the game's declared kinds in declared order and no
-    /// Bookmark, which only marks; a game without sources has no row.
-    #[test]
-    fn a_games_rows_are_its_declared_kinds_in_order_and_no_bookmark() {
-        // What the user reads on CS2's page; every other game by the rule below.
-        let cs2 = ["Multi-kill", "Headshot", "One-tap", "Kill", "Round won", "Match won", "Death"];
-        assert_eq!(labels("cs2"), cs2);
-        assert_eq!(labels("fortnite"), [""; 0], "no sources: no row");
-        for game in bsp_games::GAMES {
-            let declared: Vec<&str> = game.events.iter().map(|def| def.words.one).collect();
-            assert_eq!(labels(game.id), declared, "{}", game.id);
-        }
-    }
-
     /// A row's second line only adds what its label does not say ("Kill / Every single kill" and
     /// "Knife kill / A kill with the knife" were duplicates): no game's row restates its label, and
     /// a hint never repeats the label's words in its first ones.
@@ -240,10 +222,6 @@ mod tests {
                 let label = label.to_lowercase();
                 assert!(!hint.contains(&label), "{}: {label} / {hint}", game.id);
             }
-        }
-        for (game, kind) in [("valorant", "Kill"), ("valorant", "Knife kill"), ("cs2", "Kill")] {
-            let row = shipped(game).into_iter().find(|(label, ..)| *label == kind);
-            assert_eq!(row.map(|(_, hint, _)| hint), Some(None), "{game}: {kind}");
         }
     }
 

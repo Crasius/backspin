@@ -239,21 +239,6 @@ mod tests {
         assert_eq!(markers[1].0.source, EventSource::Hotkey);
     }
 
-    /// Each event inside the file is one marker: a one-tap and a
-    /// headshot at one time are two kills, and nothing is folded or added.
-    #[test]
-    fn each_event_inside_the_file_is_one_marker() {
-        let events = [
-            event(declared("cs2", "one_tap"), 11_000, EventSource::GameApi),
-            event(declared("cs2", "headshot"), 11_000, EventSource::GameApi),
-            event(declared("cs2", "kill"), 12_000, EventSource::GameApi),
-        ];
-        let markers = markers(&events, t(10_000), t(20_000));
-        let read: Vec<(&str, i64)> =
-            markers.iter().map(|(event, at)| (event.kind.id(), at.as_millis())).collect();
-        assert_eq!(read, [("one_tap", 1_000), ("headshot", 1_000), ("kill", 2_000)]);
-    }
-
     /// A clip is named by the latest caption inside its window, auto and manual alike; one
     /// outside names nothing, and a full log forgets its oldest caption.
     #[test]

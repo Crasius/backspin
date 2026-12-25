@@ -7,27 +7,8 @@ final-status-level = "slow"
 failure-output = "immediate-final"
 slow-timeout = "1s"
 
-# These tests take the one Windows mutex of the credential store in every call.
-# Run them one after another, so no test queues behind the hundreds of writes of
-# the store's race test: beside it, the add-on process tests took 1.2 to 2.0 s
-# and 0.1 to 0.2 s alone. The whole run is 1.4 s longer for it
-# (14.0 s against 12.6 s). Each race still runs its own threads, and
-# `the_turn_at_the_store_is_one_for_all_processes` holds the mutex in a second
-# process, so the group takes no proof away.
-[test-groups.credential-store]
-max-threads = 1
-
-[[profile.default.overrides]]
-filter = '''
-(package(=bsp-cloud) & (test(/^platform::credentials::tests::/) | test(/^target::share::login::tests::/)))
-| (package(=addon-cloud-s3) & (binary(=process) | binary(=e2e)))
-| (package(=addon-share) & binary(=shipped))
-| (package(=addon-backspin-cloud) & test(/^process_tests::/))
-'''
-test-group = "credential-store"
-
-# Give the real store and file races an early start so other tests can run
-# during the disk operations. The setup test runs the actual installer.
+# Give the race on one sidecar an early start so other tests can run during its
+# disk operations. The setup test runs the actual installer.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)os_bound::/) | (package(=bsp-setup) & binary(=headless))'
 priority = 100

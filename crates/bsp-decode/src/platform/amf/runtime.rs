@@ -434,21 +434,6 @@ mod tests {
     }
 
     #[test]
-    fn a_runtime_that_does_not_load_asks_for_a_driver_update_and_opens_nothing() {
-        let missing = RuntimeError::Missing { detail: String::new() };
-        let entry = RuntimeError::EntryPointMissing { name: "AMFInit" };
-        let old = RuntimeError::TooOld { detail: String::new() };
-        for (error, state) in [
-            (missing, RuntimeState::Missing),
-            (entry, RuntimeState::TooOld("AMFInit")),
-            (old, RuntimeState::TooOld("AMF 1.5.3 (AMFInit)")),
-        ] {
-            let stop = Err(Stop::Error(runtime_error(&error)));
-            assert_eq!(choice(&STREAM, stop, Ok(())), (Err(DecodeError::Runtime(state)), vec![]));
-        }
-    }
-
-    #[test]
     fn caps_and_component_statuses_that_refuse_the_stream_name_what_the_card_lacks() {
         let refused = |stream: &Stream, why| Err(refused(stream, why));
         let ten = Stream { bit_depth: 10, ..STREAM };

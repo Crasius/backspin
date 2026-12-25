@@ -34,7 +34,6 @@ Written by hand from the documented format, not captured from a real CS2 session
 | `gameover_ct_win.json` | The match ends 13 to 9 for CT with the player's last kill |
 | `observer_other_match.json` | The player watches another match (GOTV) at a round end |
 | `unknown_fields.json` | Blocks and values a newer version may send: unknown phases, `SPECTATOR`, weapons |
-| `malformed_types.json` | `round_kills` as a string: not a valid payload |
 | `live_weapons_ready.json` | A live round with the `player_weapons` component: a Desert Eagle in hand (7 of 7), a knife, a Zeus and a flashbang holstered |
 | `live_one_tap.json` | The next payload: one bullet fired (6 of 7) and a headshot kill, a one-tap |
 

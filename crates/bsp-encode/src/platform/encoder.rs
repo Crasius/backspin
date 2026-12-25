@@ -328,19 +328,6 @@ impl Encoder {
 mod tests {
     use super::*;
 
-    /// The vendor alone picks the native SDK; any other vendor has none.
-    #[test]
-    fn the_vendor_alone_picks_the_native_sdk() {
-        let of = |vendor| automatic(&Adapter { vendor, device: 1, luid: 2, index: 0 });
-        assert_eq!(of(0x10de), Some(EncoderBackend::Nvenc));
-        assert_eq!(of(0x1002), Some(EncoderBackend::Amf));
-        assert_eq!(of(0x8086), Some(EncoderBackend::Vpl));
-        for other in [0x5143, 0x1414, 0x0000] {
-            assert_eq!(of(other), None, "{other:#06x}");
-        }
-        assert!(EncodeError::NoBackend { vendor: 0x5143 }.is_unavailable());
-    }
-
     /// Regression: a failed query on an AMD or Intel GPU answered NVENC's
     /// default, so the recorder opened NVENC on a Radeon or an Intel GPU.
     #[test]

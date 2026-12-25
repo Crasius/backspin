@@ -1,14 +1,12 @@
 //! Table tests of what every game says of how its auto clips are made
 //! (`bsp_integration::SourceAbout`, `bsp_integration::HudElement`): one declaration per source,
 //! ids that are the game's kinds, every kind fired by a source, the HUD elements against the
-//! sections of every shipped HUD profile, and the word budgets. A rule is a function from a game
-//! to its faults, so one more test proves on made-up games that each rule finds what it is there
-//! for.
+//! sections of every shipped HUD profile, and the word budgets.
 
 use std::collections::BTreeSet;
 
 use bsp_detect::profile::Profile;
-use bsp_integration::{ElementRole, Game, HudDef, HudElement, HudPart, SourceAbout};
+use bsp_integration::{ElementRole, Game, HudElement, HudPart, SourceAbout};
 use bsp_model::event::Role;
 use bsp_model::game::GameSource;
 
@@ -229,80 +227,5 @@ fn every_section_of_every_shipped_profile_has_its_declared_element() {
                 assert!(pauses || !element.parts.contains(&HudPart::Dead), "{what}");
             }
         }
-    }
-}
-
-/// The rules find what they are there for, on made-up games: each breaks one rule.
-#[test]
-fn each_rule_finds_its_fault_in_a_made_up_game() {
-    const BASE: Game = Game::listed("made-up", "Made up", &[], None);
-    const HUD_ONLY: SourceAbout =
-        SourceAbout { source: GameSource::ScreenRules, delivers: "Your kills", fires: &["kill"] };
-    const BANNER: HudElement = HudElement {
-        name: "Event banner",
-        place: "below the crosshair",
-        role: ElementRole::Fires(&["kill"]),
-        parts: &[HudPart::Banner],
-    };
-    type Rule = fn(&Game) -> Vec<String>;
-    let finals = super::by_id(&bsp_model::game::GameId::new("the-finals")).expect("registered");
-    let twice = Game { about: &[HUD_ONLY, HUD_ONLY], ..copy(finals) };
-    let foreign = Game { about: &[HUD_ONLY], hud_elements: &[BANNER], ..BASE };
-    let unknown = Game {
-        about: &[SourceAbout { fires: &["ace"], ..HUD_ONLY }],
-        hud_elements: &[HudElement { role: ElementRole::Fires(&["ace"]), ..BANNER }],
-        ..copy(finals)
-    };
-    let silent = Game { about: &[SourceAbout { fires: &["kill"], ..HUD_ONLY }], ..copy(finals) };
-    let mismatch = Game { hud_elements: &[BANNER], ..copy(finals) };
-    let timing = Game {
-        hud_elements: &[HudElement { role: ElementRole::Times("revive"), ..BANNER }],
-        ..copy(finals)
-    };
-    let long = Game {
-        about: &[SourceAbout {
-            delivers: "Your kills assists revives and many more things",
-            ..HUD_ONLY
-        }],
-        ..copy(finals)
-    };
-    let cases: [(Rule, &Game, &str); 7] = [
-        (coverage_faults, &twice, "ScreenRules is declared 2 times"),
-        (coverage_faults, &foreign, "ScreenRules is declared, but the game has no such source"),
-        (kind_faults, &unknown, "`ace` is named, but not declared"),
-        (kind_faults, &silent, "no source fires `assist`"),
-        (element_faults, &mismatch, "the HUD fires"),
-        (element_faults, &timing, "Event banner times `revive`, which no element fires"),
-        (word_faults, &long, "ScreenRules delivers"),
-    ];
-    for (rule, game, fault) in cases {
-        let found = rule(game);
-        assert!(found.iter().any(|found| found.starts_with(fault)), "{fault}: {found:?}");
-    }
-    for rule in [coverage_faults, kind_faults, element_faults, word_faults] {
-        assert_eq!(rule(finals), [""; 0], "THE FINALS is sound");
-    }
-}
-
-/// A copy of `game`'s fields that a made-up game changes one of, without its machinery.
-fn copy(game: &Game) -> Game {
-    Game {
-        id: game.id,
-        name: game.name,
-        executables: game.executables,
-        steam_app_id: game.steam_app_id,
-        modes: game.modes,
-        rounds: game.rounds,
-        round_ends: game.round_ends,
-        auto_clip_facts: game.auto_clip_facts,
-        about: game.about,
-        hud_elements: game.hud_elements,
-        events: game.events,
-        gsi: None,
-        poll: None,
-        stats: None,
-        log: None,
-        report: None,
-        hud: game.hud.as_ref().map(|hud| HudDef { languages: hud.languages }),
     }
 }

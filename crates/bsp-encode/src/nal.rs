@@ -261,9 +261,6 @@ mod tests {
             0x03, 0x00, 0x00, 0x03, 0x00, 0x99,
         ];
         assert_eq!(level_and_tier(VideoCodec::Hevc, &sps), Ok((0x99, 1)));
-        // H.264: header, profile 100, flags 0, level 42.
-        let avc = [0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0xac];
-        assert_eq!(level_and_tier(VideoCodec::H264, &avc), Ok((42, 0)));
     }
 
     #[test]

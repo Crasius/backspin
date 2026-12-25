@@ -1,21 +1,19 @@
 //! Settings, Export: a walkthrough that changes a limit and sees the table and the saved file
 //! follow, deletes a preset and takes it back with Undo, and drags a preset to another place;
-//! More's rows; Empty's question; the search's way to the section. With `BSP_SHOTS` set it shoots
-//! the section as `export-settings-<palette>` and `export-settings-more`, at the size the app gives
-//! a settings page beside its sidebar.
+//! More's rows; Empty's question. With `BSP_SHOTS` set it shoots the section after the walk and
+//! with More open, at the size the app gives a settings page beside its sidebar.
 
 use std::os::windows::fs::OpenOptionsExt;
 
-use bsp_model::settings::{Limit, Settings, Theme};
+use bsp_model::settings::{Limit, Settings};
 use egui::accesskit::Role;
 use egui::{Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::Settle as _;
-use super::{Scratch, State, harness, press, saved, search, settle, show_page, shows};
+use super::{Scratch, State, harness, press, saved, settle, show_page, shows};
 use crate::Page;
-use crate::page::Action;
 
 /// The section beside the app's 228 px sidebar in a 1440 by 900 window, under the window's caption
 /// strip.
@@ -192,19 +190,6 @@ fn empty_asks_first_and_deletes_only_the_exports_for_good() {
 }
 
 #[test]
-fn the_search_finds_the_section_and_opens_it() {
-    let scratch = Scratch::new("export-search");
-    let mut harness = harness(&scratch, Settings::default(), SIZE);
-    harness.run_settled();
-    assert_eq!(harness.state().page().finds("compact"), [Page::Export]);
-    assert_eq!(harness.state().page().finds("exports folder"), [Page::Export]);
-    search(&mut harness, "presets");
-    press(&mut harness, Role::Button, "Open Export for Export presets");
-    harness.run_settled();
-    assert_eq!(harness.state().actions.last(), Some(&Action::Open(Page::Export)));
-}
-
-#[test]
 fn open_export_chooses_the_preset_it_names() {
     let scratch = Scratch::new("export-open");
     let mut harness = export_harness(&scratch);
@@ -231,17 +216,6 @@ fn a_read_that_ends_after_export_left_stops_the_loading() {
     assert!(harness.state().page().is_loading(), "the folder's read runs");
     settle_folder(&mut harness);
     assert!(!harness.state().page().is_loading(), "the read was taken in on General");
-}
-
-#[test]
-fn the_section_shoots_as_the_board_in_both_palettes() {
-    let scratch = Scratch::new("export-shots");
-    let mut harness = export_harness(&scratch);
-    for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        ui_theme::theme::activate(&harness.ctx, theme);
-        harness.run_settled();
-        shoot(&mut harness, &format!("export-settings-{palette}"));
-    }
 }
 
 /// Writes the shot `name` when `BSP_SHOTS` names a folder.

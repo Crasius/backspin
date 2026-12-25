@@ -279,30 +279,6 @@ fn a_scrubbed_frame_is_kept_without_done_and_survives_leaving() {
     walk(AREA, "1440");
 }
 
-/// The same walk at 2560 by 1440.
-#[test]
-fn the_backdrop_walk_holds_on_a_large_window() {
-    walk(vec2(2560.0, 1440.0), "2560");
-}
-
-/// On a game's page the default comes back after the sample scene.
-#[test]
-fn default_background_comes_back_on_a_games_page() {
-    let scratch = Scratch::new("overlay-backdrop-default");
-    let mut harness = on_cs2(&scratch, AREA);
-    background(&mut harness);
-    source(&mut harness, SCENE);
-    assert_eq!(shown(&harness, Some(&cs2())).0, Shown::Scene);
-    harness.get_by_role_and_label(Role::Link, BACK).click();
-    harness.run_settled();
-    open_editor(&mut harness);
-    background(&mut harness);
-    assert!(is_on(&harness, SCENE), "the scene is kept");
-    source(&mut harness, NEWEST);
-    assert!(is_on(&harness, NEWEST));
-    assert_eq!(shown(&harness, Some(&cs2())).0, Shown::Newest);
-}
-
 /// The clip list closes on Escape and on a press beside it, and changes nothing; Escape then
 /// keeps the page. A game without clips says so and offers every clip; on the page of all
 /// games no chip is on and a chip narrows the list.

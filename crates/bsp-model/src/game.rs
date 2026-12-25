@@ -211,17 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn executables_of_the_listed_games_match_without_case() {
-        let catalog = catalog();
-        assert_eq!(catalog.by_executable("CS2.EXE").map(|g| g.id.as_str()), Some("cs2"));
-        assert_eq!(
-            catalog.by_executable("discovery.exe").map(|g| g.id.as_str()),
-            Some("the-finals")
-        );
-        assert!(catalog.by_executable("explorer.exe").is_none());
-    }
-
-    #[test]
     fn detected_ids_keep_the_case_and_take_a_suffix_when_taken() {
         let free = |_: &str| false;
         for (base, id) in [

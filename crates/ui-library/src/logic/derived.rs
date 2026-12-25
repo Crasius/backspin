@@ -379,8 +379,6 @@ fn texts(entry: &ClipEntry, offset_minutes: i32) -> ClipTexts {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use bsp_model::clip::ClipKind;
     use bsp_model::ids::ClipId;
     use bsp_store::library::LibraryScan;
@@ -485,14 +483,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shots_seam_says_the_boards_counts_for_their_days() {
+    fn a_day_heading_counts_its_own_clips() {
         let model = model();
         let mut derived = Derived::default();
         derived.update(&model, &Filter::default(), (TODAY, 0), None);
-        derived.count_days_as(HashMap::from([(TODAY, 16)]));
-        assert!(derived.update(&model, &Filter::default(), (TODAY, 0), None), "the seam rebuilds");
         let counts: Vec<&str> = derived.sections().iter().map(|s| s.count.as_str()).collect();
-        assert_eq!(counts, ["16 clips", "1 clip"], "a day it does not name counts its own");
+        assert_eq!(counts, ["3 clips", "1 clip"]);
     }
 
     #[test]

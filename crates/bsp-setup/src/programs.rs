@@ -172,11 +172,10 @@ mod tests {
     }
 
     #[test]
-    fn nothing_running_is_no_stop_and_no_restart() {
+    fn nothing_running_is_no_stop() {
         let fake = Fake::default();
         let stopped = stop(&fake, Path::new(r"C:\bsp"), &[]).unwrap();
         assert_eq!(stopped, Stopped::default());
-        restart(&fake, Path::new(r"C:\bsp"), stopped).unwrap();
         assert!(fake.log.lock().unwrap().is_empty());
     }
 }

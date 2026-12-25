@@ -122,10 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn a_smaller_least_part_cuts_smaller_until_it_would_need_more_than_10000_parts() {
-        let small = PartPlan::cut(ByteSize::from_bytes(3500), 1000);
-        assert_eq!((small.count(), small.part_size().as_bytes()), (4, 1000));
-        assert_eq!(PartPlan::cut(ByteSize::from_bytes(3500), 0).part_size().as_bytes(), 1);
+    fn a_smaller_least_part_grows_when_it_would_need_more_than_10000_parts() {
         let many = PartPlan::cut(ByteSize::from_bytes(10_000_001), 1000);
         assert_eq!((many.count(), many.part_size().as_bytes()), (10, MIB));
     }

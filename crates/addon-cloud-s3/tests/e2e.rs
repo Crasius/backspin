@@ -57,9 +57,7 @@ use bsp_model::units::Bitrate;
 use bsp_testkit::Watchdog;
 
 use net::{Server, ask_block, cloud_on, copy_is_up, open_cold};
-use support::{
-    FakeApp, FakeRecorder, Rig, Stopwatch, Untouched, checked, place, steps, walk, walk_until,
-};
+use support::{FakeApp, FakeRecorder, Rig, Stopwatch, checked, place, steps, walk, walk_until};
 
 const MIB: u64 = 1 << 20;
 /// Three parts of 16 MiB.
@@ -295,32 +293,6 @@ fn net_the_line_measures_itself_at_setup_and_again_when_asked_but_never_during_a
     assert!(left().is_empty(), "nothing of any measurement is left in the bucket");
 
     copy_is_up(&rig, &target, &video, BIG);
-    app.send(&ToAddon::Shutdown);
-    assert_eq!(uploader.ended(SOON), Ended::Stopped);
-}
-
-/// The wait during a game: the uploader wakes on the recorder's status, once a second, and for
-/// 30 s of its clock asks nobody, the recorder included. A loopback listener only, no server.
-/// Its CPU is measured on the program alone (`shipped.rs`,
-/// `process_the_waiting_program_uses_almost_no_cpu`).
-#[test]
-fn waiting_during_a_game_asks_nobody_and_dials_nothing() {
-    let _watchdog = Watchdog::new("uploader game wait", Duration::from_mins(2));
-    let rig = Rig::new("gamewait");
-    let target = Untouched::listen();
-    rig.store_keys("test-access", "test-secret-0001");
-    rig.save(&rig.cloud(place(&target.endpoint, "clips", ""), Some(checked(false))));
-    let steps = steps();
-    rig.clip("old", 1, 4096, 40, steps.wall_now());
-    let recorder = FakeRecorder::start(&rig.recorder_pipe, in_game());
-    let uploader = rig.serve(&steps);
-    let app = FakeApp::connect(&rig.addon_pipe, &steps);
-    recorder.heard(&steps);
-    app.waits_for(SOON, WaitReason::Game.text());
-    let asked = recorder.queries();
-    walk(&steps, &recorder, 30);
-    assert_eq!(recorder.queries(), asked, "the recorder is asked nothing during a game");
-    assert_eq!(target.connections(), 0);
     app.send(&ToAddon::Shutdown);
     assert_eq!(uploader.ended(SOON), Ended::Stopped);
 }

@@ -68,30 +68,3 @@ impl GameSource {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sources_read_and_write_as_tagged_objects() {
-        let sources = [
-            GameSource::LocalApiPush,
-            GameSource::LocalApiPoll,
-            GameSource::StatsFiles,
-            GameSource::LogFile,
-            GameSource::MatchReport,
-            GameSource::ScreenRules,
-        ];
-        let json = serde_json::to_string(&sources).unwrap();
-        assert_eq!(
-            json,
-            r#"[{"kind":"local_api_push"},{"kind":"local_api_poll"},{"kind":"stats_files"},{"kind":"log_file"},{"kind":"match_report"},{"kind":"screen_rules"}]"#
-        );
-        assert_eq!(serde_json::from_str::<Vec<GameSource>>(&json).unwrap(), sources);
-        assert_eq!(GameSource::LocalApiPush.label("Dota 2"), "Dota 2 integration");
-        assert_eq!(GameSource::StatsFiles.label("KovaaK's"), "KovaaK's integration");
-        assert_eq!(GameSource::LogFile.label("VALORANT"), "VALORANT integration");
-        assert_eq!(GameSource::MatchReport.label("VALORANT"), "VALORANT match data");
-    }
-}

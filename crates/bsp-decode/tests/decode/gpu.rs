@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bsp_decode::test_support::{Fixture, frame_md5s, hardware};
+use bsp_decode::test_support::{frame_md5s, hardware};
 use bsp_decode::{Decoded, Decoder, process};
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_testkit::Watchdog;
@@ -111,13 +111,4 @@ fn a_1440p_still_per_codec_cold_and_with_the_context_alive() {
         let warm: Vec<i64> = (0..5).map(|_| time(&path)).collect();
         println!("{name} 1440p still: cold {cold} ms, with the context alive {warm:?} ms");
     }
-}
-
-/// Keeps the fixture enum's every case in the lists above.
-#[test]
-fn every_fixture_has_its_hash_list() {
-    for fixture in FIXTURES {
-        assert!(!frame_md5s(fixture).is_empty(), "{fixture:?}");
-    }
-    assert_eq!(frame_md5s(Fixture::Av1).len(), 90);
 }

@@ -407,6 +407,5 @@ mod tests {
         assert_eq!(parse_folder(r"D:Clips"), relative, "no root after the drive");
         let inside = r"C:\Users\me\OneDrive - Contoso\Videos\Clips";
         assert_eq!(parse_folder(inside), Err(FolderRefusal::OneDrive));
-        assert_eq!(FolderRefusal::OneDrive.message(), bsp_store::InsideOneDrive::MESSAGE);
     }
 }

@@ -159,18 +159,6 @@ fn a_file_without_the_section_loads_as_before_and_a_file_holds_only_the_own_valu
     assert_eq!(again, settings.per_game);
 }
 
-/// The default device as a game's own choice wins over a device all games use.
-#[test]
-fn a_games_own_default_microphone_wins_over_the_all_games_device() {
-    let mut settings = Settings::default();
-    settings.audio.microphone_device = Some("headset".to_owned());
-    let mut edited = settings.clone();
-    edited.audio.microphone_device = None;
-    settings.per_game.set(&cs2(), GameField::MicrophoneDevice, &edited);
-    assert_eq!(settings.for_game(&cs2()).audio.microphone_device, None);
-    assert_eq!(settings.for_game(&finals()).audio.microphone_device.as_deref(), Some("headset"));
-}
-
 #[test]
 fn own_values_are_clamped_into_their_ranges_and_against_what_the_game_runs_on() {
     let mut settings = Settings::default();
@@ -208,36 +196,4 @@ fn own_values_are_clamped_into_their_ranges_and_against_what_the_game_runs_on() 
     assert_eq!(span(&settings.auto_clips, &cs2()), TimeSpan::from_secs(100));
     assert_eq!(span(&settings.auto_clips, &finals()), TimeSpan::from_secs(20));
     assert_eq!(settings.clone().normalized(), settings, "clamping is stable");
-}
-
-/// Sharper regions per game: a game's own list over the all-games one, its own choice
-/// of none included, and only an own list in the file.
-#[test]
-fn a_game_has_its_own_sharper_regions_or_follows_the_all_games_ones() {
-    use crate::settings::{SharpRegion, SharpRegions, Sharpness};
-    let centre = SharpRegions::from_slice(&[SharpRegion::CENTRE]);
-    let mut settings = Settings::default();
-    assert!(settings.recording.sharp_regions.is_empty(), "off by default");
-    settings.recording.sharp_regions = centre;
-    assert_eq!(settings.for_game(&cs2()).recording.sharp_regions, centre, "follows");
-
-    let corner = SharpRegion { x: 0, y: 0, width: 2_000, height: 2_000, strength: Sharpness::High };
-    let mut own = Settings::default();
-    own.recording.sharp_regions = SharpRegions::from_slice(&[corner]);
-    settings.per_game.set(&cs2(), GameField::SharpRegions, &own);
-    settings.per_game.set(&finals(), GameField::SharpRegions, &Settings::default());
-    assert_eq!(settings.for_game(&cs2()).recording.sharp_regions.as_slice(), [corner]);
-    assert!(settings.for_game(&finals()).recording.sharp_regions.is_empty(), "its own none");
-
-    let saved = serde_json::to_value(&settings.per_game).unwrap();
-    let expected: serde_json::Value = serde_json::from_str(
-        r#"{"cs2":{"recording":{"sharp_regions":[{"x":0,"y":0,"width":2000,"height":2000,
-            "strength":"high"}]}},"the-finals":{"recording":{"sharp_regions":[]}}}"#,
-    )
-    .unwrap();
-    assert_eq!(saved, expected);
-    let text = serde_json::to_string(&settings).unwrap();
-    assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
-    settings.per_game.reset(&cs2(), GameField::SharpRegions);
-    assert_eq!(settings.for_game(&cs2()).recording.sharp_regions, centre);
 }

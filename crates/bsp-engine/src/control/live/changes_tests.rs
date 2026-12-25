@@ -112,10 +112,6 @@ fn a_larger_budget_is_taken_at_once_and_ends_a_wait() {
     assert_eq!(live.rate_changed(), Some(at(20)));
     follow_budget(&mut live, at(1_000));
     assert_eq!(live.ring().budget(), mib(24), "the smaller budget no longer waits");
-
-    // No capture runs (a rebuild that did not start): the next one takes the cursor.
-    let cursor = LiveChange { cursor: Some(true), ..LiveChange::default() };
-    apply(&mut live, &cursor, at(21)).unwrap();
 }
 
 /// A session in SSD mode on `plan`, its ring file in a folder of the test's own (whatever its

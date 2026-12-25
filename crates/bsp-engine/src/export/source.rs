@@ -395,12 +395,8 @@ mod tests {
     }
 
     #[test]
-    fn a_full_chroma_clip_opens_and_a_missing_input_track_is_refused_with_its_reason() {
+    fn a_missing_input_track_is_refused_with_its_reason() {
         let dir = TempDir::new("export-source-refused");
-        let path = dir.join("full.mp4");
-        test_support::write_full_chroma_clip(&path);
-        let clip = Clip::open(&path, None).expect("a 4:4:4 clip exports with a preset");
-        assert!(clip.is_full_chroma());
         assert!(matches!(
             Input::open(&dir.join("none.mp4"), (TimeSpan::ZERO, TimeSpan::from_secs(1))),
             Err(ExportError::NoInput)

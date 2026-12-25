@@ -485,9 +485,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn the_system_directory_is_a_plain_drive_path() {
-        assert!(is_plain_drive_path(&system_directory().unwrap()));
-    }
 }

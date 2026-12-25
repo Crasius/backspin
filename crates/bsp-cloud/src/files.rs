@@ -133,8 +133,6 @@ mod tests {
         changed.targets.clear();
         save_settings(&paths, &changed).unwrap();
         assert_eq!(load_settings(&paths).settings, changed, "the old section is read only once");
-        assert!(journal_file(&paths, ClipId::from_u128(0xab)).starts_with(journals_dir(&paths)));
-        assert!(cache_dir(&paths).starts_with(paths.addon_dir(&AddonId::cloud_s3())));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

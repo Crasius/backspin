@@ -358,8 +358,8 @@ mod tests {
     }
 
     #[test]
-    fn a_row_choice_is_compact_and_a_multi_choice_flips_parts_alone() {
-        let state = Rc::new(Cell::new((0_usize, [true, false, false, false])));
+    fn a_multi_choice_flips_parts_alone() {
+        let state = Rc::new(Cell::new([true, false, false, false]));
         let shared = Rc::clone(&state);
         let mut harness = Harness::builder()
             .with_size(vec2(500.0, 120.0))
@@ -368,17 +368,15 @@ mod tests {
                 crate::install(ctx);
             })
             .build_ui(move |ui| {
-                let (mut theme, mut tiers) = shared.get();
-                segmented(ui, Segments::Row, &["Dark", "Light", "System"], &mut theme);
+                let mut tiers = shared.get();
                 segmented_multi(ui, &["2K", "3K", "4K", "Ace"], &mut tiers);
-                shared.set((theme, tiers));
+                shared.set(tiers);
             });
         harness.run();
-        assert_eq!(harness.get_by_label("Dark").rect().height(), tokens::SEGMENT_ITEM_COMPACT);
         harness.get_by_label("4K").click();
         harness.get_by_label("2K").click();
         harness.run();
-        assert_eq!(state.get().1, [false, false, true, false], "each part flips alone");
+        assert_eq!(state.get(), [false, false, true, false], "each part flips alone");
         let four = harness.get_by_label("4K").accesskit_node().toggled();
         assert_eq!(four, Some(Toggled::True));
     }

@@ -40,8 +40,8 @@ const RETRY_SHARE_PERCENT: u128 = 97;
 /// The bytes of a file besides its samples at most: `ftyp`, `moov` and the `mdat` header as
 /// `bsp_media`'s writer lays them out. Per track its boxes and codec record; per sample its size
 /// (4 bytes) and, at worst, a time entry of its own (8); per chunk its offset and its run (20),
-/// a chunk being half a second of one track. Ours, held against the writer by the test
-/// `the_container_bound_holds_for_a_written_file`.
+/// a chunk being half a second of one track. Ours, held against a written file by the test
+/// `the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_nothing`.
 pub(crate) fn container_bound(tracks: &[usize], seconds: u64) -> u64 {
     let chunks = 2 * seconds + 2;
     let per_track = |samples: &usize| 2_048 + 12 * *samples as u64 + 20 * chunks;
@@ -358,22 +358,5 @@ mod tests {
         let refused = Target::resolve(&Video::AsSource, &copy, &clip).unwrap_err();
         assert!(matches!(refused, ExportError::FullChroma), "{refused}");
         assert_eq!(refused.cause(), Cause::FullChroma);
-    }
-
-    #[test]
-    fn the_container_bound_holds_for_a_written_file() {
-        let dir = TempDir::new("export-fit-container");
-        let path = dir.join("clip.mp4");
-        let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
-        let summary = test_support::write_clip(&path, &kinds, None);
-        let file = bsp_media::Mp4File::open(&path).unwrap();
-        let samples: u64 =
-            file.tracks().iter().flat_map(|t| &t.samples).map(|s| u64::from(s.size)).sum();
-        let counts: Vec<usize> = file.tracks().iter().map(|t| t.samples.len()).collect();
-        let container = summary.bytes.as_bytes() - samples;
-        let bound = container_bound(&counts, 3);
-        assert!(container <= bound, "{container} of {bound}");
-        // Its fixed part and a time entry per sample, which this clip does not need.
-        assert!(bound < container + 16_384, "and is no wild guess: {container} of {bound}");
     }
 }

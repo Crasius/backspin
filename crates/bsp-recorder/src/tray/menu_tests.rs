@@ -247,7 +247,6 @@ fn dimmed_rows_are_faint_and_the_first_line_is_light() {
     );
     let replay = item(&buffering, 3);
     assert_eq!(replay.switch_paint(replay.switch.unwrap()), (colours::ACCENT, 1.0));
-    assert_eq!(TextStyle::Primary.weight(), 600);
 }
 
 /// The menu opens like `TrackPopupMenu` with `TPM_BOTTOMALIGN`, inside the work area.

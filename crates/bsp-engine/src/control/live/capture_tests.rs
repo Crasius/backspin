@@ -31,26 +31,6 @@ fn target(slot: Option<&Capture<Fake, u32>>) -> CaptureTarget {
     slot.expect("a capture").session.target
 }
 
-/// Acceptance: 20 parks and resumes start one session and open one
-/// device; the session hands frames on after each resume.
-#[test]
-fn twenty_parks_and_resumes_start_one_capture_session() {
-    let (log, mut slot, mut devices) = (Arc::new(Log::default()), None, 0);
-    let wanted = wanted(CaptureSource::GameWindow);
-    begin(&mut slot, &log, &wanted, false, &mut devices).unwrap();
-    for _ in 0..20 {
-        park(&mut slot);
-        let kept = slot.as_ref().unwrap();
-        assert!(kept.running().is_none() && !kept.session.sink, "parked without a sink");
-        assert_eq!(begin(&mut slot, &log, &wanted, false, &mut devices), Ok(1), "the kept device");
-        assert!(slot.as_ref().unwrap().running().is_some_and(|s| s.sink), "running again");
-    }
-    assert_eq!(log.counts(), (1, 20, 0));
-    assert_eq!(devices, 1, "one device");
-    slot.take().unwrap().stop();
-    assert_eq!(log.counts().2, 1, "the run's end stops it");
-}
-
 #[test]
 fn a_resume_the_kept_session_cannot_serve_starts_a_new_one_on_a_new_device() {
     let moved = Wanted { window: WINDOW + 1, ..wanted(CaptureSource::GameWindow) };

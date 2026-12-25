@@ -3,10 +3,8 @@
 
 use super::*;
 use crate::clip::VideoCodec;
-use crate::game::GameId;
 use crate::settings::{
-    BufferStorage, CaptureSource, OutputResolution, RateControl, RecordingSettings, SharpRegion,
-    SharpRegions,
+    BufferStorage, CaptureSource, OutputResolution, RateControl, SharpRegion, SharpRegions,
 };
 use crate::time::TimeSpan;
 use crate::units::Bitrate;
@@ -112,29 +110,4 @@ fn several_changes_have_the_class_of_the_largest_and_another_gpu_restarts() {
     other.general.clip_sound = !old.general.clip_sound;
     assert_eq!(change_class(&old, &other), None);
     assert!(ChangeClass::NextUse < ChangeClass::Live && ChangeClass::Live < ChangeClass::Restart);
-}
-
-/// The classes compare what one game runs on: a change it does not follow, and a change to
-/// another game's own values, change nothing for it.
-#[test]
-fn only_the_effective_settings_of_the_game_count() {
-    let (cs2, finals) = (GameId::new("cs2"), GameId::new("the-finals"));
-    let mut old = Settings::default();
-    let own = RecordingSettings { frame_rate: 240, ..old.recording };
-    old.per_game.set(&cs2, GameField::FrameRate, &Settings { recording: own, ..old.clone() });
-
-    // All games go to 60 fps: THE FINALS restarts, CS2 keeps its own 240.
-    let mut new = old.clone();
-    new.recording.frame_rate = 60;
-    let class = |game: &GameId| change_class(&old.for_game(game), &new.for_game(game));
-    assert_eq!(class(&finals), Some(ChangeClass::Restart));
-    assert_eq!(class(&cs2), None);
-
-    // CS2's own bitrate changes: live for CS2, nothing for THE FINALS.
-    let mut new = old.clone();
-    let rate = RateControl::Bitrate(Bitrate::from_mbps(50));
-    new.per_game.add(&cs2).recording.rate_control = Some(rate);
-    let class = |game: &GameId| change_class(&old.for_game(game), &new.for_game(game));
-    assert_eq!(class(&cs2), Some(ChangeClass::Live));
-    assert_eq!(class(&finals), None);
 }

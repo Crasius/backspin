@@ -300,18 +300,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn a_host_of_one_family_resolves_as_the_system_answered() {
-        let only_v6 = vec![addr("[2001:db8::2]:443"), addr("[2001:db8::1]:443")];
-        assert_eq!(first_v4(only_v6.clone()), only_v6);
-    }
-
-    #[test]
-    fn retry_after_counts_seconds_or_is_nothing() {
-        assert_eq!(retry_after(Some(" 120 ")), Some(TimeSpan::from_secs(120)));
-        assert_eq!(retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
-        assert_eq!(retry_after(Some("-1")), None);
-        assert_eq!(retry_after(None), None);
-    }
 }

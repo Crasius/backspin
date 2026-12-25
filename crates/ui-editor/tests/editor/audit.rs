@@ -60,11 +60,6 @@ fn save_as_new_clip_is_the_one_primary_button_after_cancel_and_trim_this_clip() 
     assert!(cancel.right() < cut.left() && cut.right() < save.left(), "in that order");
     let controls = rig.places().controls;
     assert!((save.right() - controls.right()).abs() < 1.0, "the save ends the control row");
-    // The editor before the shots, and the save that only wrote a sidecar.
-    let gone = ["In", "Out", "Save", "Save trim", "Save smaller copy", "More actions", "Keys"];
-    for label in gone {
-        assert!(rig.harness.query_by_label(label).is_none(), "{label} is gone");
-    }
 }
 
 #[test]

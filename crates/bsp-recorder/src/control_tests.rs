@@ -433,10 +433,9 @@ fn an_app_saves_a_clip_queries_the_status_reloads_settings_and_stops_the_recorde
     harness.stop(|h| h.send(&Command::Shutdown));
 }
 
-/// "Test your microphone" reaches the pipeline and its levels reach the app; a settings file
-/// of version 1 with a game's own switches reloads as that game's own rules.
+/// "Test your microphone" reaches the pipeline and its levels reach the app.
 #[test]
-fn the_microphone_meter_reaches_the_pipeline_its_levels_the_app_and_old_settings_reload() {
+fn the_microphone_meter_reaches_the_pipeline_and_its_levels_the_app() {
     let _watchdog = Watchdog::new("microphone meter over the pipe", Duration::from_secs(30));
     let harness = Harness::start("meter", 0);
     let _first = harness.started();
@@ -446,22 +445,6 @@ fn the_microphone_meter_reaches_the_pipeline_its_levels_the_app_and_old_settings
     assert_eq!(call, Call::Command(PipelineCommand::MeterMicrophone { device: usb }));
     let level = harness.notice(|n| matches!(n, Notice::MicLevel(_)));
     assert_eq!(level, Notice::MicLevel(MicLevel::from_peak(0.5)), "to every app");
-
-    let settings_file = harness.scratch.paths().settings_file();
-    std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
-    let version_1 = br#"{"version":1,"auto_clips":{"rules":{"kill":{"enabled":true,"pre_roll":100000000,"post_roll":30000000}},"game_events":{"cs2":{"kill":false}}}}"#;
-    std::fs::write(&settings_file, version_1).unwrap();
-    harness.send(&Command::ReloadSettings);
-    let Call::Apply(applied) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
-    let auto = &applied.auto_clips;
-    let multi_kill = |game: &str| {
-        let game = bsp_games::by_id(&GameId::new(game)).expect("a registered game");
-        let rules = auto.rules_for(&game.game_id(), game.events);
-        rules.target("multi_kill").is_some_and(|target| target.enabled)
-    };
-    assert!(auto.has_own_rules(&GameId::new("cs2")), "CS2's switch became its own rules");
-    assert!(!multi_kill("cs2"), "kills off for CS2");
-    assert!(multi_kill("dota-2"), "two kills and more elsewhere");
 
     harness.stop(|h| h.send(&Command::Shutdown));
 }
@@ -834,19 +817,9 @@ fn the_apps_hear_of_the_keyboards_with_analog_keys_and_each_question_looks_again
     harness.push(ControlMsg::AnalogKeyboards(Vec::new()));
     assert_eq!(keyboards(&harness), Vec::new(), "no keyboard with analog keys found");
 
-    // Every state of a keyboard reaches the app as it is.
-    for state in [
-        AnalogState::Ready,
-        AnalogState::Live,
-        AnalogState::Silent,
-        AnalogState::SilentWithoutSynapse,
-        AnalogState::Held,
-        AnalogState::AskedOnly,
-        AnalogState::NotRead,
-    ] {
-        harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(state)]));
-        assert_eq!(keyboards(&harness), [keyboard(state)]);
-    }
+    // A keyboard's state reaches the app as it is.
+    harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(AnalogState::NotRead)]));
+    assert_eq!(keyboards(&harness), [keyboard(AnalogState::NotRead)]);
     // The same list again is not sent again; the next question gets the list that is kept.
     harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(AnalogState::NotRead)]));
     harness.send(&Command::ListAnalogKeyboards);

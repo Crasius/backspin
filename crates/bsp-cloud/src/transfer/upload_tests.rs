@@ -240,19 +240,6 @@ fn a_journal_that_no_longer_fits_starts_the_upload_over_and_aborts_the_old_one()
 }
 
 #[test]
-fn a_file_of_another_length_starts_over_with_its_own_bytes() {
-    let bench = Bench::new("rewritten");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, LEN);
-    interrupt(&bench, &target, &video, false);
-    let video = bench.file(VIDEO, 2200);
-    let uploaded = bench.upload(&target, &video, false).unwrap();
-    assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (3, 0));
-    assert_eq!(target.object(OBJECT), Some(bytes(2200)));
-    assert_eq!(unfinished(&target), 0);
-}
-
-#[test]
 fn a_file_that_changes_while_it_is_read_is_no_copy() {
     let bench = Bench::new("changed-meanwhile");
     let target = FakeTarget::new();

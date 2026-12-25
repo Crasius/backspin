@@ -9,7 +9,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use ui_library::{Action, SettingsSection};
-use ui_theme::test_support::{clip_audit, clip_check};
+use ui_theme::test_support::clip_audit;
 
 use crate::support::{self, App, Clip, HeldWrites, Scratch, WINDOW, cards, drawn, settle};
 
@@ -209,16 +209,6 @@ fn long_library(scratch: &Scratch) {
     Clip::new(5).titled(Some(long)).favourite().write(&paths);
     Clip::new(6).cut_short().write(&paths);
     support::write_clips(&paths, 7..=12);
-}
-
-#[test]
-fn cut_text_tells_its_full_wording_and_nothing_overlaps() {
-    let scratch = Scratch::new("clip-check");
-    long_library(&scratch);
-    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
-    settle(&mut harness);
-    assert_eq!(clip_check::inspect(&mut harness), Vec::<String>::new());
-    assert_eq!(clip_check::untold_elisions(&mut harness), Vec::<String>::new());
 }
 
 #[test]

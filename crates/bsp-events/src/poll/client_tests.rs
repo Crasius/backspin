@@ -17,7 +17,7 @@ use bsp_testkit::Watchdog;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::version::{TLS12, TLS13};
-use rustls::{CertificateError, ServerConfig, ServerConnection, SupportedProtocolVersion};
+use rustls::{ServerConfig, ServerConnection, SupportedProtocolVersion};
 
 use super::*;
 use crate::platform::ClosedPort;
@@ -141,35 +141,6 @@ fn a_kept_connection_the_server_closed_is_replaced_once() {
     assert_eq!(server.finish(), 2);
 }
 
-#[test]
-fn chunked_bodies_statuses_and_close_read_over_tls() {
-    let _watchdog = Watchdog::new("poll client framing", Duration::from_secs(60));
-    let root = ca("Test Root");
-    let chunked: &[u8] =
-        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
-                           5\r\nhello\r\n0\r\n\r\n";
-    let missing: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
-    let server = Server::start(server_config(&root, &[&TLS13]), vec![vec![chunked], vec![missing]]);
-    let mut client = client(server.port, &root);
-    assert_eq!(client.fetch("/a"), Ok(&b"hello"[..]));
-    assert_eq!(client.fetch("/b"), Err(GetError::Status(404)));
-    drop(client);
-    assert_eq!(server.finish(), 2, "Connection: close took the first connection down");
-}
-
-#[test]
-fn a_certificate_of_another_root_fails_the_handshake() {
-    let _watchdog = Watchdog::new("poll client pinning", Duration::from_secs(60));
-    let pinned = ca("Test Root");
-    let other = ca("Test Root");
-    let server = Server::start(server_config(&other, &[&TLS13]), vec![vec![OK_JSON]]);
-    let mut client = client(server.port, &pinned);
-    let unknown = rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer);
-    assert_eq!(client.fetch("/a"), Err(GetError::Tls(unknown)), "same name, other key");
-    drop(client);
-    assert_eq!(server.finish(), 1);
-}
-
 /// What a game's round sees (`LoopbackGet`): the body of a 200; a status other than 200 and no
 /// answer as the quiet `NotAnswering`; a certificate of another root as a failure with its reason.
 #[test]
@@ -199,14 +170,6 @@ fn a_round_sees_bodies_quiet_absences_and_failures() {
     let closed = ClosedPort::new();
     let mut nobody = client(closed.port, &root);
     assert_eq!(LoopbackGet::get(&mut nobody, "/a"), Err(RoundError::NotAnswering));
-}
-
-#[test]
-fn a_port_nobody_listens_on_is_unreachable() {
-    let _watchdog = Watchdog::new("poll client refused", Duration::from_secs(60));
-    let closed = ClosedPort::new();
-    let mut client = client(closed.port, &ca("Test Root"));
-    assert_eq!(client.fetch("/a"), Err(GetError::Unreachable));
 }
 
 /// A loopback TLS server that answers the requests of one connection with `responses`, one

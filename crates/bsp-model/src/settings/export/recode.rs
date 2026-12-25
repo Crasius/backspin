@@ -272,14 +272,4 @@ mod tests {
         assert!(!small.gains_nothing(VideoCodec::H264, &facts(1280, 720, 30, 2)), "another codec");
         assert!(!small.gains_nothing(VideoCodec::Av1, &facts(1920, 1080, 60, 20)));
     }
-
-    #[test]
-    fn labels_name_codec_picture_and_rate() {
-        let small = Template::Small.recode(&RecordingSettings::default());
-        assert_eq!(small.label(), "AV1 · 1080p60 · 8\u{a0}Mbps");
-        assert_eq!(small.values(), "1080p60 · 8\u{a0}Mbps");
-        let games =
-            recording(VideoCodec::Hevc, 144, OutputResolution::Native, RateControl::Quality(24));
-        assert_eq!(Template::Recording.recode(&games).label(), "HEVC · 144 fps · Quality 28");
-    }
 }

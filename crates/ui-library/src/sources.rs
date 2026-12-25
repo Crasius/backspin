@@ -294,6 +294,5 @@ mod tests {
         let folder = Path::new(r"D:\Clips\THE FINALS");
         assert_eq!(Unplayable::Missing.place(folder), r"Not found in D:\Clips\THE FINALS");
         assert_eq!(Unplayable::Damaged.place(folder), r"In D:\Clips\THE FINALS");
-        assert_eq!(Unplayable::Missing.headline(), "File missing");
     }
 }

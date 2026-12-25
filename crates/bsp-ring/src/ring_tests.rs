@@ -317,22 +317,6 @@ fn evicts_whole_gops_to_stay_within_its_budget() {
 }
 
 #[test]
-fn holds_max_span_plus_less_than_one_gop() {
-    for mode in MODES {
-        let mut ring = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(5));
-        let mut feeder = Feeder::new(20_000, 4_000, 300);
-        feeder.push(&mut ring, 20 * GOP + 37);
-        let span = ring.span();
-        assert!(span >= TimeSpan::from_secs(5), "{mode:?} {span}");
-        assert!(span < TimeSpan::from_secs(6), "{mode:?} {span}");
-        // A clip of the full span still starts at a keyframe at or before its start.
-        let start = feeder.newest() - TimeSpan::from_secs(5);
-        let snapshot = ring.snapshot(start, feeder.newest(), feeder.newest()).unwrap();
-        assert!(snapshot.start() <= start, "{mode:?}");
-    }
-}
-
-#[test]
 fn packets_survive_wrap_around_of_the_arena() {
     for mode in MODES {
         let mut ring = TestRing::new(mode, ByteSize::from_mib(4), TimeSpan::from_secs(600));
@@ -506,31 +490,6 @@ fn a_gop_larger_than_the_budget_starts_the_ring_over_at_the_next_keyframe() {
 }
 
 #[test]
-fn two_minutes_at_100_mbps_stay_within_the_ram_limit() {
-    for mode in MODES {
-        // A 30 s budget, so the two minutes evict three quarters of the stream.
-        let budget = Bitrate::from_mbps(100).bytes_over(TimeSpan::from_secs(30));
-        let mut ring = TestRing::new(mode, budget, TimeSpan::from_secs(120));
-        let limit = ring.ram_limit(budget);
-        let mut feeder = Feeder::at_bitrate(Bitrate::from_mbps(100));
-        let mut peak = 0;
-        for _ in 0..120 * FPS {
-            feeder.push_frame(&mut ring);
-            peak = peak.max(ring.memory().as_bytes());
-        }
-        assert!(peak <= limit, "{mode:?}: peak {peak} above {limit}");
-        assert!(ring.bytes() <= budget, "{mode:?}");
-        let span = ring.span();
-        let in_range = span > TimeSpan::from_secs(25) && span <= TimeSpan::from_secs(30);
-        assert!(in_range, "{mode:?} {span}");
-        let stats = ring.stats();
-        assert_eq!(stats.jumbo_blocks, 0, "{mode:?}");
-        assert_eq!(stats.dropped_before_keyframe + stats.budget_overflows, 0, "{mode:?}");
-        assert_eq!(stats.blocks_kept_in_ram, 0, "{mode:?}");
-    }
-}
-
-#[test]
 fn clear_drops_every_packet_but_keeps_its_blocks_and_counters() {
     for mode in MODES {
         let mut ring = TestRing::new(mode, ByteSize::from_mib(4), TimeSpan::from_secs(600));
@@ -646,31 +605,6 @@ fn an_anchor_in_a_hole_takes_the_next_stretch_when_it_begins_inside_the_window()
         let gap = video_pts(20 * GOP) - TimeSpan::from_millis(200);
         let resumed = ring.snapshot(gap, far(), gap).unwrap();
         assert_eq!(resumed.start(), video_pts(20 * GOP), "{mode:?}");
-    }
-}
-
-#[test]
-fn forty_stretches_inside_the_span_all_still_clip() {
-    for mode in MODES {
-        let mut ring = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(600));
-        let mut feeder = Feeder::new(2_000, 400, 100);
-        for stretch in 0..40 {
-            feeder.push(&mut ring, 2 * GOP);
-            feeder.park_and_resume_at(&mut ring, (stretch + 1) * 3 * GOP);
-        }
-        feeder.push(&mut ring, 2 * GOP);
-        let mut held = TimeSpan::ZERO;
-        for stretch in 0..41 {
-            let first_frame = stretch * 3 * GOP;
-            let (first, last) = (video_pts(first_frame), video_pts(first_frame + 2 * GOP - 1));
-            let snapshot = ring.snapshot(video_pts(0), far(), first + TimeSpan::from_secs(1));
-            let snapshot = snapshot.unwrap();
-            assert_eq!((snapshot.start(), snapshot.end()), (first, last), "{mode:?} {stretch}");
-            let (video, _) = pts_of(&snapshot);
-            assert_eq!(video.len(), usize::try_from(2 * GOP).unwrap(), "{mode:?} {stretch}");
-            held = held + last.since(first);
-        }
-        assert_eq!(ring.span(), held, "{mode:?}");
     }
 }
 

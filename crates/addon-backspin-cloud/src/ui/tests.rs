@@ -110,20 +110,6 @@ fn state(name: &str) -> Model {
     found.expect("a state of the list").1
 }
 
-/// Every state draws in both palettes, and is shot there when shots are asked for (module doc).
-#[test]
-fn every_state_draws_in_both_palettes() {
-    for (theme, tone) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        let mut harness = harness(Model::default(), theme);
-        for (name, model) in states() {
-            harness.state_mut().1 = model;
-            harness.run();
-            let shot = format!("cloud-{name}-{tone}");
-            ui_theme::test_support::shots::save(&mut harness, &shot).unwrap();
-        }
-    }
-}
-
 /// Signed out there is one button and nothing else; while the browser is open one line says
 /// that the page follows, and an ended sign-in says so above the same button.
 #[test]

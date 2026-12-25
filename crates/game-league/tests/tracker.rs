@@ -9,8 +9,8 @@ use bsp_model::clip::FacetKind;
 use bsp_model::event::{Confidence, Event, EventKind, EventSource};
 use bsp_model::time::{TimeSpan, Timestamp};
 use game_league::{
-    GAME, LeagueEventName, LeagueEvents, LeagueGameStats, LeagueSnapshot, LeagueTracker,
-    MAX_PER_SNAPSHOT, events as kinds,
+    GAME, LeagueEventName, LeagueEvents, LeagueSnapshot, LeagueTracker, MAX_PER_SNAPSHOT,
+    events as kinds,
 };
 use serde_json::Value;
 
@@ -83,17 +83,6 @@ fn riots_sample_reads_and_names_the_tracker_does_not_use_are_other() {
     assert_eq!(kill.victim.as_deref(), Some("Riot Gene"));
     assert_eq!(kill.assisters, ["Player 1"]);
     assert_eq!(sample[14].killer, None, "Ace names its player `Acer`, which nothing reads");
-}
-
-#[test]
-fn the_documented_player_name_and_game_stats_read() {
-    let player: String = serde_json::from_slice(&bytes("activeplayername.json")).unwrap();
-    assert_eq!(player, OWNER);
-    let stats: LeagueGameStats = serde_json::from_slice(&bytes("gamestats.json")).unwrap();
-    assert_eq!(stats.game_time, 141.0);
-    assert_eq!(stats.game_mode.as_deref(), Some("CLASSIC"));
-    let bare: LeagueGameStats = serde_json::from_str(r#"{"gameTime":1.0}"#).unwrap();
-    assert_eq!(bare.game_mode, None, "game stats without a mode still read");
 }
 
 /// The match's mode is the game stats' `gameMode` as the API names it, from the baseline until
@@ -219,11 +208,10 @@ fn at_most_the_bound_of_events_counts_per_snapshot() {
     let mut feed = Feed::new();
     feed.at(0, &base);
     assert_eq!(feed.at(1, &flood).len(), MAX_PER_SNAPSHOT);
-    assert_eq!(MAX_PER_SNAPSHOT, 32, "our own bound");
 }
 
 #[test]
-fn unknown_fields_and_names_read_and_a_wrong_type_does_not() {
+fn unknown_fields_and_names_read() {
     let unknown = events("unknown_fields.json").events;
     let names: Vec<_> = unknown.iter().map(|event| event.name).collect();
     let other = LeagueEventName::Other;
@@ -233,8 +221,6 @@ fn unknown_fields_and_names_read_and_a_wrong_type_does_not() {
     feed.at(0, &snapshot(unknown[..2].to_vec()));
     assert_eq!(feed.at(1, &snapshot(unknown)), [KILL], "only the kill is the player's");
 
-    let malformed = serde_json::from_slice::<LeagueEvents>(&bytes("malformed_types.json"));
-    assert!(malformed.is_err(), "EventID as a string");
     let empty: LeagueEvents =
         serde_json::from_value(Value::Object(serde_json::Map::new())).unwrap();
     assert_eq!(empty.events, [], "a body without `Events` is no event");

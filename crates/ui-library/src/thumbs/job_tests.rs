@@ -117,7 +117,7 @@ fn the_backfill_writes_a_picture_once_and_never_twice() {
 }
 
 #[test]
-fn a_rewritten_video_gets_a_new_picture_and_a_legacy_trim_does_not() {
+fn a_rewritten_video_gets_a_new_picture() {
     let scratch = Scratch::new("job-rewritten");
     let entry = scratch.clip(3, b"video");
     let (tier, (maker, decodes)) = (scratch.tier(), counting());
@@ -127,13 +127,6 @@ fn a_rewritten_video_gets_a_new_picture_and_a_legacy_trim_does_not() {
     assert_eq!(decodes.load(Ordering::SeqCst), 2);
     let stored = fs::read(picture::picture_path(&entry.video_path)).unwrap();
     assert_eq!(picture::stamp_of(&stored), Some(Stamp::of(&rewritten)), "the old one replaced");
-    let mut trimmed = rewritten;
-    trimmed.sidecar.trim = Some(bsp_model::clip::Trim {
-        start: bsp_model::time::TimeSpan::from_secs(10),
-        end: bsp_model::time::TimeSpan::from_secs(20),
-    });
-    load(&request(&trimmed, 300.0), &tier, &maker).unwrap();
-    assert_eq!(decodes.load(Ordering::SeqCst), 2, "the stored picture still holds");
 }
 
 #[test]

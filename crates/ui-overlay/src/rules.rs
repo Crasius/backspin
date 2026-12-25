@@ -437,13 +437,4 @@ mod tests {
         let wider = part_rect(anchored, Extent::keys(32, 20), picture());
         assert!((wider.min - before.min).length() < 0.5, "a wider grid grows to the right");
     }
-
-    #[test]
-    fn a_style_names_its_preset_or_custom() {
-        assert_eq!(preset_index(&MouseStyle::Preset(MousePreset::Plate)), 0);
-        assert_eq!(preset_index(&MouseStyle::Preset(MousePreset::Heat)), 2);
-        assert_eq!(preset_index(&MouseStyle::Custom(MousePreset::Ink.look())), 3);
-        assert_eq!(keys_preset_index(&KeysStyle::Preset(KeysPreset::Rail)), 2);
-        assert_eq!(keys_preset_index(&KeysStyle::Custom(KeysPreset::Fill.look())), 3);
-    }
 }

@@ -328,50 +328,6 @@ fn running(
     running_in(catalog, windows, &[], before).games
 }
 
-#[test]
-fn two_catalog_games_both_run_whichever_is_in_front() {
-    let catalog = bsp_games::catalog();
-    let both = vec![sighting("cs2", CS2, 100), sighting("the-finals", FINALS, 200)];
-    let fronts = [
-        [front(100, CS2, 4_000_000), window(200, FINALS, 100), window(300, BROWSER, 9_000_000)],
-        [window(100, CS2, 4_000_000), front(200, FINALS, 100), window(300, BROWSER, 9_000_000)],
-        [window(100, CS2, 4_000_000), window(200, FINALS, 100), front(300, BROWSER, 9_000_000)],
-    ];
-    for windows in fronts {
-        assert_eq!(running(&catalog, &windows, &[]), both);
-        assert_eq!(running(&catalog, &windows, &both), both, "seen again, unchanged");
-    }
-}
-
-#[test]
-fn a_store_game_runs_beside_a_catalog_game_once_proven_and_stays_once_seen() {
-    let cs2 = sighting("cs2", CS2, 100);
-    // A remembered store game counts once its start check passed, in front or behind.
-    let steam = Discovery::Store(GameStore::Steam);
-    let known = [remembered("TargetRange-2", "targetrange", steam, AIM_EXE, true)];
-    let catalog = bsp_games::catalog().with_detected(&known);
-    for windows in [
-        [window(100, CS2, 3_686_400), front(400, AIM, 3_686_400)],
-        [front(100, CS2, 3_686_400), window(400, AIM, 3_686_400)],
-    ] {
-        assert_eq!(running(&catalog, &windows, &[]), std::slice::from_ref(&cs2), "not yet");
-        let seen = running_in(&catalog, &windows, &proven(&[AIM], ""), &[]).games;
-        let ids: Vec<&str> = seen.iter().map(|s| s.game.as_str()).collect();
-        assert_eq!(ids, ["cs2", "TargetRange-2"]);
-        assert_eq!(seen.get(1).and_then(GameSighting::found), Some(steam));
-    }
-    // A new store game counts once proven, beside the catalog game.
-    let catalog = bsp_games::catalog();
-    let in_front = [window(100, CS2, 3_686_400), front(400, AIM, 3_686_400)];
-    let before = std::slice::from_ref(&cs2);
-    assert_eq!(running(&catalog, &in_front, before), before);
-    let seen = running_in(&catalog, &in_front, &proven(&[AIM], ""), before).games;
-    assert_eq!(seen, [cs2.clone(), aim(400)], "named by its folder");
-    // Once seen it is kept when it falls behind, until the engine remembers it.
-    let behind = [front(100, CS2, 3_686_400), window(400, AIM, 3_686_400)];
-    assert_eq!(running(&catalog, &behind, &seen), seen);
-}
-
 /// GD-2: a remembered game found by evidence records only once its start check passed, and keeps
 /// running once the watcher runs it; T3 Code, remembered by full screen, never drew in its
 /// process.

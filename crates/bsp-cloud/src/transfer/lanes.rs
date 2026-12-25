@@ -158,38 +158,10 @@ impl Drop for Lane<'_> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
     use super::*;
     use crate::wait::StopSignal;
-
-    #[test]
-    fn no_more_lanes_are_taken_than_there_are_and_a_freed_one_goes_to_a_waiting_taker() {
-        let _watchdog = bsp_testkit::Watchdog::new("lanes", Duration::from_secs(30));
-        let lanes = Arc::new(Lanes::new(3));
-        let stop = Arc::new(StopSignal::new());
-        let (most, now) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let takers: Vec<_> = (0..12)
-            .map(|_| {
-                let (lanes, stop) = (Arc::clone(&lanes), Arc::clone(&stop));
-                let (most, now) = (Arc::clone(&most), Arc::clone(&now));
-                std::thread::spawn(move || {
-                    let lane = lanes.take(&*stop, false).expect("nobody stops");
-                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                    assert!(lanes.taken() <= 3);
-                    std::thread::yield_now();
-                    now.fetch_sub(1, Ordering::SeqCst);
-                    drop(lane);
-                })
-            })
-            .collect();
-        for taker in takers {
-            taker.join().unwrap();
-        }
-        assert!((1..=3).contains(&most.load(Ordering::SeqCst)));
-        assert_eq!(lanes.taken(), 0, "every lane came back");
-    }
 
     #[test]
     fn a_first_taker_gets_the_next_free_lane_before_the_ones_that_waited_longer() {

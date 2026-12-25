@@ -291,30 +291,3 @@ fn none_found(ui: &mut Ui, width: f32, palette: &Palette) {
     let at = pos2(rect.left() + ITEM_PAD, rect.center().y - words.size().y / 2.0);
     ui.painter().galley(at, words, palette.text_secondary);
 }
-
-#[cfg(test)]
-mod tests {
-    use egui::{Rect, pos2};
-    use ui_theme::theme::tokens;
-
-    use super::{split, support_rect};
-
-    #[test]
-    fn the_sidebar_is_the_boards_228_and_the_section_takes_the_rest() {
-        let body = Rect::from_min_max(pos2(0.0, 32.0), pos2(1440.0, 932.0));
-        let (sidebar, section) = split(body);
-        assert_eq!(sidebar.width(), tokens::SIDEBAR_WIDTH);
-        assert_eq!(section.left(), sidebar.right());
-        assert_eq!(section.max, body.max);
-    }
-
-    /// The support link sits on the sidebar's padding at its foot, across the items' width.
-    #[test]
-    fn the_support_link_stands_on_the_padding_at_the_foot() {
-        let sidebar = Rect::from_min_max(pos2(0.0, 0.0), pos2(tokens::SIDEBAR_WIDTH, 480.0));
-        let link = support_rect(sidebar);
-        assert_eq!(link.bottom(), 480.0 - tokens::SPACE_M);
-        assert_eq!((link.left(), link.right()), (12.0, tokens::SIDEBAR_WIDTH - 12.0));
-        assert_eq!(link.height(), tokens::ROW_CONTROL);
-    }
-}

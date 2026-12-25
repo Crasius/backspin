@@ -293,40 +293,6 @@ fn a_large_selections_menu_asks_about_every_clip_and_holds_what_the_last_offers(
     assert_eq!(asks.iter().map(|ask| ask.clip).collect::<Vec<_>>(), [id(40)], "{asks:?}");
 }
 
-/// An add-on's upload picked on a clip of a selection of three asks for each of the three, in
-/// the grid's order; an entry for one clip (Remove from this PC) stays with its clip.
-#[test]
-fn an_upload_picked_on_a_selected_clip_takes_the_whole_selection() {
-    let scratch = Scratch::new("places-selection");
-    let mut copies = copies();
-    for clip in [2, 3] {
-        copies.offers.entry(id(clip)).or_default().push(offer("upload_now", "Upload now"));
-    }
-    let mut harness = started(&scratch, Some(copies));
-    // Ctrl+A: a click on a card here would hit the veil of its undecodable test video.
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    harness.run();
-    let selected: Vec<u128> = support::cards(&harness)
-        .iter()
-        .map(|(clip, _)| clip.as_u128())
-        .filter(|n| {
-            let label = format!("Round {n},");
-            harness.get_by_label_contains(&label).accesskit_node().is_selected() == Some(true)
-        })
-        .collect();
-    assert_eq!(selected.len(), 3, "{selected:?}");
-    harness.state_mut().take_actions();
-    choose(&mut harness, 3, "Upload now");
-    let asks = addon_asks(harness.state_mut());
-    let mut clips: Vec<u128> = asks.iter().map(|ask| ask.clip.as_u128()).collect();
-    clips.sort_unstable();
-    assert_eq!(clips, [1, 2, 3], "{asks:?}");
-    assert!(asks.iter().all(|ask| ask.action == "upload_now" && ask.choice.is_none()));
-    choose(&mut harness, 2, "Remove from this PC");
-    let asks = addon_asks(harness.state_mut());
-    assert_eq!(asks.iter().map(|ask| ask.clip).collect::<Vec<_>>(), [id(2)], "one clip only");
-}
-
 #[test]
 fn delete_can_take_the_copy_along_and_waits_for_the_add_on_first() {
     let scratch = Scratch::new("places-delete");

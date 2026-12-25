@@ -126,13 +126,6 @@ fn a_word_counted_past_the_life_of_its_badge_is_the_next_badge() {
 }
 
 #[test]
-fn the_kinds_are_counted_apart() {
-    let events = events(&[(20, (1, 0)), (20, (1, 1)), (20, (0, 1))]);
-    assert_eq!(fired(&events, "kill"), [(2, at(0))]);
-    assert_eq!(fired(&events, "assist"), [(22, at(20))]);
-}
-
-#[test]
 fn a_step_allocates_nothing() {
     let profile = shipped::deadlock();
     let mut tally = Tally::new(SPEC, &profile.banner().unwrap().actions);

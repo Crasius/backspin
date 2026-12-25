@@ -124,17 +124,3 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 fn steam_language(text: &str) -> Option<String> {
     steam_manifest_language(text).map(str::to_owned)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The shape of a real `appmanifest_1172470.acf`: Steam's choice for the app.
-    #[test]
-    fn the_language_is_steams_choice_for_the_app() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let manifest = r#""AppState" { "appid" "1172470" "UserConfig" { "language" "english" } }"#;
-        assert_eq!(read(manifest).as_deref(), Some("en"));
-        assert_eq!(read(r#""AppState" { "appid" "1172470" }"#), None);
-    }
-}

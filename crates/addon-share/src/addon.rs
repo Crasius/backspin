@@ -4,12 +4,15 @@
 //! this crate's folder) before it starts the program, and `Hello`'s answer repeats it. A test
 //! holds the file and [`manifest`] to the same value, so the two never differ.
 
+use std::collections::BTreeMap;
+
 use bsp_addon::CONTRACT;
 use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, PagePlace, Playback, TargetAbilities, TargetDecl, ViewDecl,
-    ViewKind,
+    Capability, Hosts, Manifest, ManifestWords, PagePlace, Playback, TargetAbilities, TargetDecl,
+    ViewDecl, ViewKind,
 };
 use bsp_addon_kit::copies::Words;
+use bsp_i18n::{t, text};
 
 use crate::settings::{PLACE_ID, SHARE};
 
@@ -23,16 +26,16 @@ pub const SETTINGS_VIEW: &str = bsp_addon_kit::copies::front::SETTINGS_VIEW;
 
 /// What the add-on says about the share.
 pub(crate) const WORDS: Words = Words {
-    addon: "The network share add-on",
-    place: "the network share",
-    place_first: "The network share",
-    at: "on the network share",
-    send: "Move to",
+    addon: text!("words.addon"),
+    place: text!("words.place"),
+    place_first: text!("words.place_first"),
+    at: text!("words.at"),
+    send: |place| t!("menu.send", place),
     icon: "hard_drives",
-    stop: "Stop copy",
-    going: "Copying to",
-    went: "Moved to",
-    no_delete: "Files on this network share cannot be deleted.",
+    stop: text!("menu.stop"),
+    going: |place| t!("card.going", place),
+    went: |place| t!("card.went", place),
+    no_delete: text!("words.no_delete"),
 };
 
 /// The manifest the program was built with (module doc).
@@ -55,6 +58,14 @@ pub fn manifest() -> Manifest {
         icon: "hard_drives".to_owned(),
         place: PagePlace::Settings,
     };
+    let german = ManifestWords {
+        name: Some("Netzwerkfreigabe (NAS)".to_owned()),
+        description: Some(
+            "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.".to_owned(),
+        ),
+        titles: BTreeMap::from([(SETTINGS_VIEW.to_owned(), "Netzwerkfreigabe".to_owned())]),
+        labels: BTreeMap::from([(PLACE_ID.to_owned(), "Netzwerkfreigabe".to_owned())]),
+    };
     Manifest {
         id: SHARE.to_owned(),
         name: "Network share (NAS)".to_owned(),
@@ -67,7 +78,7 @@ pub fn manifest() -> Manifest {
         own_window: false,
         views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
         capabilities: vec![Capability::Target { targets: vec![share] }],
-        translations: std::collections::BTreeMap::new(),
+        translations: BTreeMap::from([("de".to_owned(), german)]),
     }
 }
 

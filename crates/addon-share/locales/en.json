@@ -1,0 +1,84 @@
+{
+  "menu": {
+    "send": "Move to {place}",
+    "stop": "Stop copy"
+  },
+  "card": {
+    "going": "Copying to {place}",
+    "went": "Moved to {place}"
+  },
+  "words": {
+    "addon": "The network share add-on",
+    "place": "the network share",
+    "place_first": "The network share",
+    "at": "on the network share",
+    "no_delete": "Files on this network share cannot be deleted."
+  },
+  "status": {
+    "title": "Status",
+    "move": "Move clips",
+    "last_problem": "Last problem: {problem}",
+    "working": "Copying a clip, {percent} % done.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
+    "paused": "Moves are paused.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
+    "stopped": "A problem stops the moves.",
+    "waiting": "Waiting: {why}{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
+    "up_to_date": "Up to date. Nothing waits."
+  },
+  "waits": {
+    "no_place": "Set up where clips go to start.",
+    "no_password": "The share's password is missing.",
+    "not_tested": "The folder has not passed its test yet.",
+    "no_recorder": "Waiting for the recorder to say that no game runs.",
+    "paused": "Moves are paused."
+  },
+  "test": {
+    "saved": "Saved. The test runs when no game is running.",
+    "testing": "Testing the folder…",
+    "failed": "The test failed: {why}",
+    "again": "Test again",
+    "save": "Save and test",
+    "first": "Nothing moves until the test passed.",
+    "passed": "Reachable and writable.",
+    "passed_free": "Reachable and writable. {free} free.",
+    "passed_no_delete": "Reachable and writable. Files there cannot be deleted, so clips are deleted on this PC only.",
+    "passed_free_no_delete": "Reachable and writable. {free} free. Files there cannot be deleted, so clips are deleted on this PC only."
+  },
+  "size": {
+    "bytes": "{count} bytes"
+  },
+  "place": {
+    "title": "Where clips go",
+    "folder": "Folder",
+    "folder_note": "On a NAS or another PC.",
+    "sign_in": "Sign in with",
+    "windows": "Windows sign-in",
+    "login": "User name and password",
+    "user": "User name",
+    "password": "Password",
+    "password_kept": "Kept in Windows' Credential Manager.",
+    "password_stored": "Stored. Type it to replace it.",
+    "connection": "Connection"
+  },
+  "missing": {
+    "folder": "Fill in the folder.",
+    "no_path": "Type a folder as \\\\server\\share\\folder or D:\\folder.",
+    "user": "Fill in the user name.",
+    "password": "Fill in the password."
+  },
+  "rules": {
+    "what": "What moves",
+    "age": "Move clips older than",
+    "after": "After the copy",
+    "kept": "The video stays on this PC; the share holds a copy.",
+    "remove_explained": "After a checked copy the video is deleted from this PC to free the disk; the share's copy is the backup. The clip stays in your library with its picture, title and tags, and plays from the share.",
+    "question": "Remove videos after a checked copy?",
+    "confirm": "Remove after the copy"
+  },
+  "problem": {
+    "not_stored": "Windows' Credential Manager did not take it: {error}.",
+    "not_saved": "The settings were not saved: {error}.",
+    "no_place": "The network share is not in the settings any more.",
+    "not_returned": "Windows did not return the share's password: {error}.",
+    "no_password": "The share's password is missing. Type it in the settings."
+  }
+}

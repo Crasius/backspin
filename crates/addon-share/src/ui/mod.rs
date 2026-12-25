@@ -31,6 +31,7 @@ pub(crate) use page::page;
 
 use bsp_addon::message::Status;
 use bsp_cloud::target::share::ShareLogin;
+use bsp_i18n::Kept;
 use bsp_model::units::ByteSize;
 
 use crate::settings::{SharePlace, ShareSettings};
@@ -53,7 +54,7 @@ pub(crate) enum Test {
     Testing,
     Passed(Found),
     /// The test, the save or the key store failed; why, in the user's words.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// What the settings page shows (module doc).

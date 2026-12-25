@@ -1,0 +1,84 @@
+{
+  "menu": {
+    "send": "Nach {place} verschieben",
+    "stop": "Kopieren stoppen"
+  },
+  "card": {
+    "going": "Wird nach {place} kopiert",
+    "went": "Nach {place} verschoben"
+  },
+  "words": {
+    "addon": "Das Add-on für die Netzwerkfreigabe",
+    "place": "der Netzwerkfreigabe",
+    "place_first": "Die Netzwerkfreigabe",
+    "at": "auf der Netzwerkfreigabe",
+    "no_delete": "Dateien auf dieser Netzwerkfreigabe lassen sich nicht löschen."
+  },
+  "status": {
+    "title": "Status",
+    "move": "Clips verschieben",
+    "last_problem": "Letztes Problem: {problem}",
+    "working": "Kopiert einen Clip, {percent} % fertig.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "paused": "Verschieben ist pausiert.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "stopped": "Ein Problem hält das Verschieben an.",
+    "waiting": "Wartet: {why}{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "up_to_date": "Alles erledigt. Nichts wartet."
+  },
+  "waits": {
+    "no_place": "Richte zuerst ein, wohin Clips sollen.",
+    "no_password": "Das Passwort der Freigabe fehlt.",
+    "not_tested": "Der Ordner hat seinen Test noch nicht bestanden.",
+    "no_recorder": "Der Recorder hat noch nicht gemeldet, dass kein Spiel läuft.",
+    "paused": "Verschieben ist pausiert."
+  },
+  "test": {
+    "saved": "Gespeichert. Der Test startet, wenn kein Spiel läuft.",
+    "testing": "Ordner wird getestet…",
+    "failed": "Der Test ist fehlgeschlagen: {why}",
+    "again": "Erneut testen",
+    "save": "Speichern und testen",
+    "first": "Vor bestandenem Test wird nichts verschoben.",
+    "passed": "Erreichbar und beschreibbar.",
+    "passed_free": "Erreichbar und beschreibbar. {free} frei.",
+    "passed_no_delete": "Erreichbar und beschreibbar. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht.",
+    "passed_free_no_delete": "Erreichbar und beschreibbar. {free} frei. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht."
+  },
+  "size": {
+    "bytes": "{count} Bytes"
+  },
+  "place": {
+    "title": "Wohin Clips kommen",
+    "folder": "Ordner",
+    "folder_note": "Auf einem NAS oder einem anderen PC.",
+    "sign_in": "Anmelden mit",
+    "windows": "Windows-Anmeldung",
+    "login": "Benutzername und Passwort",
+    "user": "Benutzername",
+    "password": "Passwort",
+    "password_kept": "In den Windows-Anmeldeinformationen.",
+    "password_stored": "Gespeichert. Zum Ersetzen neu eingeben.",
+    "connection": "Verbindung"
+  },
+  "missing": {
+    "folder": "Gib den Ordner ein.",
+    "no_path": "Gib den Ordner als \\\\server\\freigabe\\ordner oder D:\\ordner ein.",
+    "user": "Gib den Benutzernamen ein.",
+    "password": "Gib das Passwort ein."
+  },
+  "rules": {
+    "what": "Was verschoben wird",
+    "age": "Clips verschieben, älter als",
+    "after": "Nach der Kopie",
+    "kept": "Das Video bleibt auf diesem PC; auf der Freigabe liegt eine Kopie.",
+    "remove_explained": "Nach einer geprüften Kopie wird das Video von diesem PC gelöscht, um Platz zu schaffen; die Kopie auf der Freigabe ist die Sicherung. Der Clip bleibt mit Bild, Titel und Tags in deiner Bibliothek und wird von der Freigabe abgespielt.",
+    "question": "Videos nach geprüfter Kopie entfernen?",
+    "confirm": "Nach der Kopie entfernen"
+  },
+  "problem": {
+    "not_stored": "Die Windows-Anmeldeinformationsverwaltung hat es nicht angenommen: {error}.",
+    "not_saved": "Die Einstellungen wurden nicht gespeichert: {error}.",
+    "no_place": "Die Netzwerkfreigabe steht nicht mehr in den Einstellungen.",
+    "not_returned": "Windows hat das Passwort der Freigabe nicht herausgegeben: {error}.",
+    "no_password": "Das Passwort der Freigabe fehlt. Gib es in den Einstellungen ein."
+  }
+}

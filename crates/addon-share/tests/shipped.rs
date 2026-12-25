@@ -152,6 +152,12 @@ fn walk(steps: &Steps, recorder: &FakeRecorder, seconds: u32) {
     }
 }
 
+/// The id of the rig's clip, this test process's own: the clip's lock is named by it and shared by
+/// the whole session.
+fn clip_id() -> ClipId {
+    ClipId::from_u128(u128::from(std::process::id()) << 64)
+}
+
 /// The test's folders, its share and its clip (module doc).
 struct Rig {
     unique: String,
@@ -211,7 +217,7 @@ impl Rig {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .expect(OWN);
-        sidecar.id = ClipId::from_u128(7);
+        sidecar.id = clip_id();
         sidecar.created = WallTime::from_unix_millis(clock.wall_now().as_unix_millis() - 7 * DAY);
         library::write_new(&sidecar, &video).expect(OWN);
         Self { unique, dir, paths, share, clock, video, bytes }
@@ -272,7 +278,7 @@ fn net_while_a_game_is_reported_nothing_moves_and_after_it_the_clip_goes_proven(
     // The game ends: once a minute passed without a game the clip goes, proven and recorded.
     recorder.set(RecorderState::WaitingForGame);
     walk(&rig.clock, &recorder, 61);
-    let clip = ClipId::from_u128(7).to_string();
+    let clip = clip_id().to_string();
     loop {
         match events.recv() {
             Ok(AddonEvent::Notice(FromAddon::ClipChanged { clip: changed })) if changed == clip => {
@@ -318,7 +324,7 @@ fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
     .unwrap();
     recorder.heard(&rig.clock);
 
-    let clip = ClipId::from_u128(7).to_string();
+    let clip = clip_id().to_string();
     let action = UPLOAD_NOW.to_owned();
     app.send(&ToAddon::Invoke { job: 1, action, clip: Some(clip.clone()), choice: None }).unwrap();
     let copied = |event: &AddonEvent| matches!(event, AddonEvent::Notice(FromAddon::ClipChanged { clip: changed }) if *changed == clip);

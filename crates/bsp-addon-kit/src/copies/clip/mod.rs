@@ -102,12 +102,14 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         let video = elsewhere.join("clip.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
+        let mut sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
             r#"{"version":5,"id":"7","game":"test","game_name":"Test Game","kind":"auto",
             "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .unwrap();
+        // An id of this process: the clip's lock is named by it and shared by the whole session.
+        sidecar.id = bsp_model::ids::ClipId::from_u128(u128::from(std::process::id()) << 64);
         let entry = library::write_new(&sidecar, &video).unwrap();
         let copy = ClipCopy {
             addon: AddonId::new(SHELF).unwrap(),

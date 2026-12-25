@@ -17,12 +17,11 @@ use bsp_cloud::journal::Journal;
 use bsp_cloud::target::{ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Target as _};
 use bsp_cloud::verify::Md5;
 use bsp_ipc::data;
-use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
-use super::rig::{OWN, Rig, Running, in_game};
+use super::rig::{OWN, Rig, Running, clip_id, in_game};
 use super::service::Object;
 use crate::addon::addon_id;
 use crate::platform::await_files;
@@ -46,7 +45,7 @@ pub fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
 
 /// Reads the first `count` blocks of stream `stream` of `clip` as the app's player does.
 pub fn blocks(running: &Running<'_>, stream: u32, clip: u128, count: u64) -> Vec<u8> {
-    let clip = ClipId::from_u128(clip).to_string();
+    let clip = clip_id(clip).to_string();
     running.send(&ToAddon::OpenStream { stream, clip, near: false });
     let pipe = running.message("the clip opens", |message| match message {
         FromAddon::Opened { stream: opened, tracks } if *opened == stream => {

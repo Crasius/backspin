@@ -121,6 +121,12 @@ impl Serving {
     }
 }
 
+/// The id of clip `number` in this test process: the clip's lock is named by its id and shared by
+/// the whole session, so another process's clip of the same number would hold it.
+pub fn clip_id(number: u128) -> ClipId {
+    ClipId::from_u128(u128::from(std::process::id()) << 64 | number)
+}
+
 /// One test's folders, names and keys (module doc).
 pub struct Rig {
     dir: PathBuf,
@@ -265,7 +271,7 @@ impl Rig {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .expect(OWN);
-        sidecar.id = ClipId::from_u128(id);
+        sidecar.id = clip_id(id);
         sidecar.kind = ClipKind::Auto;
         sidecar.created = WallTime::from_unix_millis(now.as_unix_millis() - age_days * DAY_MS);
         let json = serde_json::to_vec(&sidecar).expect(OWN);

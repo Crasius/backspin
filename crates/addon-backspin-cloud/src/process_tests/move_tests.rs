@@ -8,12 +8,11 @@ use bsp_addon::message::action::{CHECK_COPY, DELETE_REMOTE, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
 use bsp_addon_kit::recorder::RECONNECT;
 use bsp_cloud::settings::AfterUpload;
-use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_store::library::{self, CopyPatch};
 use serde_json::Value;
 
-use super::rig::{OWN, Rig, Running, in_game};
+use super::rig::{OWN, Rig, Running, clip_id, in_game};
 use super::upload_tests::{first_block, ready};
 use crate::settings::{self, account_id};
 use crate::ui::{Ask, Stand};
@@ -104,7 +103,7 @@ fn net_an_ask_for_a_clip_that_is_not_here_any_more_ends() {
     fs::remove_file(&video).expect(OWN);
     let job = running.invoke(UPLOAD_NOW, 1);
     assert_eq!(running.outcome(job), Ok(Outcome::Nothing));
-    let clip = ClipId::from_u128(1).to_string();
+    let clip = clip_id(1).to_string();
     // The slots after the job's end: the round that read the library sends them.
     running.message("the clip leaves the slots", |message| match message {
         FromAddon::Slots(slots) => slots.iter().all(|slot| slot.clip != clip).then_some(()),
@@ -145,7 +144,7 @@ fn net_a_clip_the_app_moves_is_left_to_the_move() {
     own.after_upload = AfterUpload::Remove;
     settings::save(&rig.paths, &own).expect(OWN);
     let (moved, other) = (rig.clip(1, 300_000), rig.clip(2, 300_000));
-    let clip = ClipId::from_u128(1);
+    let clip = clip_id(1);
     let text = format!(r#"{{"from":"cloud-s3","current":"{clip}","fetched":["{clip}"]}}"#);
     fs::write(rig.paths.clip_move_file(), text).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));

@@ -110,6 +110,12 @@ impl FakeRecorder {
     }
 }
 
+/// The id of clip `number` in this test process: the clip's lock is named by its id and shared by
+/// the whole session, so another process's clip of the same number would hold it.
+pub fn clip_id(number: u128) -> ClipId {
+    ClipId::from_u128(u128::from(std::process::id()) << 64 | number)
+}
+
 /// One test's folders, names, keys and service (module doc).
 pub struct Rig {
     unique: String,
@@ -225,7 +231,7 @@ impl Rig {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .expect(OWN);
-        sidecar.id = ClipId::from_u128(id);
+        sidecar.id = clip_id(id);
         sidecar.created = WallTime::from_unix_millis(created);
         library::write_new(&sidecar, &video).expect(OWN);
         video
@@ -384,7 +390,7 @@ impl Running<'_> {
     /// Runs the add-on's action `action` on `clip`; its job's number.
     pub fn invoke(&self, action: &str, clip: u128) -> u64 {
         let job = self.jobs.fetch_add(1, Ordering::Relaxed);
-        let clip = Some(ClipId::from_u128(clip).to_string());
+        let clip = Some(clip_id(clip).to_string());
         self.send(&ToAddon::Invoke { job, action: action.to_owned(), clip, choice: None });
         job
     }
@@ -412,7 +418,7 @@ impl Running<'_> {
 
     /// Blocks until the add-on said that the sidecar of `clip` changed.
     pub fn changed(&self, clip: u128) {
-        let clip = ClipId::from_u128(clip).to_string();
+        let clip = clip_id(clip).to_string();
         self.message("the clip changes", |message| {
             matches!(message, FromAddon::ClipChanged { clip: changed } if *changed == clip)
                 .then_some(())

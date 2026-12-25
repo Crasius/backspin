@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::TargetId;
+use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
 use bsp_store::json_file::{load_json, save_json};
 use bsp_store::library::ClipEntry;
@@ -43,6 +44,9 @@ impl Video {
 pub(super) struct Made {
     pub(super) clip: ClipId,
     pub(super) video: Video,
+    /// The input overlay in its picture.
+    #[serde(default)]
+    pub(super) overlay: Option<InputOverlay>,
     pub(super) played: Played,
     /// The objects that exist only for this link.
     pub(super) extras: Vec<String>,
@@ -290,7 +294,7 @@ mod tests {
         let video = Video { size: 1, modified: 1 };
         let clip = ClipId::from_u128(clip);
         let extras = vec![extra.to_owned()];
-        let made = Some(Made { clip, video, played, extras, sent: String::new() });
+        let made = Some(Made { clip, video, overlay: None, played, extras, sent: String::new() });
         let (id, object, url) = (id.to_owned(), extra.to_owned(), String::new());
         Link { account: account.clone(), id, url, object, is_blocked: false, made, clip: None }
     }

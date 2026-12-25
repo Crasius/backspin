@@ -10,7 +10,8 @@
     "stop": "Stop upload",
     "stop_sharing": "Stop sharing",
     "copy_link": "Copy link",
-    "share_link": "Share link"
+    "share_link": "Share link",
+    "share_again": "Share again"
   },
   "card": {
     "going": "Uploading to {place}",
@@ -160,7 +161,9 @@
   "share": {
     "edited": "The clip changed, so its earlier link ends.",
     "hdr": "HDR clips can only be shared in original quality.",
-    "older_devices": "Original quality may not play on older devices."
+    "older_devices": "Original quality may not play on older devices.",
+    "shows_overlay": "The video shows your input overlay.",
+    "other_overlay": "The input overlay changed. A new link follows it, and the earlier link ends."
   },
   "make": {
     "stopped": "No link was made.",
@@ -226,7 +229,7 @@
     "none_left": "Your plan ended. No clips are left in Backspin Cloud."
   },
   "plays": {
-    "original": "Links play your clip exactly as recorded. Some older devices may not play it.",
+    "original": "Links play your clip as recorded, with your input overlay if it is on. Some older devices may not play it.",
     "high": "Links play a copy at up to 1440p and 40 Mbps. It takes a little of your storage.",
     "balanced": "Links play a 1080p60 copy at 16 Mbps, which works on every phone and PC. It takes a little of your storage.",
     "small": "Links play a 1080p60 copy at 8 Mbps, which works on every phone and PC and starts fastest. It takes a little of your storage."

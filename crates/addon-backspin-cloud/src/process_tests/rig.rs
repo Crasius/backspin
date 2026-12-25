@@ -37,6 +37,7 @@ use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
+use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, library, settings_file};
 
 use super::service::StandIn;
@@ -137,7 +138,7 @@ pub enum Work {
 #[derive(Default)]
 pub struct FakeWorker {
     pub work: Mutex<Work>,
-    /// The jobs it got; the source of each was there.
+    /// The jobs it got; the source of each was there, and the input of an overlay beside it.
     pub jobs: Mutex<Vec<ExportJob>>,
 }
 
@@ -145,6 +146,8 @@ impl Exporter for FakeWorker {
     fn start(&self, job: &Path) -> std::io::Result<Worker> {
         let job = ExportJob::from_json(&fs::read_to_string(job)?)?;
         assert!(job.source.is_file(), "there is something to make it of");
+        let has_input = input_path(&job.source).is_file();
+        assert!(job.overlay.is_none() || has_input, "there is something to draw");
         let work = *self.work.lock().unwrap_or_else(PoisonError::into_inner);
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner).push(job.clone());
         let ((words, input), (output, mut notices)) = (pipe()?, pipe()?);

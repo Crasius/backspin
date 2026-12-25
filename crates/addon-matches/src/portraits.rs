@@ -34,7 +34,8 @@ pub fn fetch(
     }
 }
 
-fn file(folder: &Path, id: i64) -> PathBuf {
+/// Where the picture of the champion `id` is once it was copied.
+pub fn file(folder: &Path, id: i64) -> PathBuf {
     folder.join("portraits").join(format!("{id}.png"))
 }
 

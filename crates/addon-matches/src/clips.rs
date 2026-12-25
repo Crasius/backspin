@@ -13,12 +13,13 @@ use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
+use serde::Serialize;
 
 use crate::jobs::Work;
 use crate::montage::Source;
 use crate::sessions::Session;
 use crate::told::{Known, Told};
-use crate::{montage, sessions};
+use crate::{feeds, montage, sessions};
 
 /// The menu entry that makes a match's video.
 pub const MONTAGE: &str = "montage";
@@ -28,6 +29,8 @@ pub const CLEAN_VOICE: &str = "clean_voice";
 pub const DISCORD: &str = "discord";
 /// The most bytes of slots handed over at once (our own bound, under the pipe's 1 MiB a message).
 const LARGEST: usize = 960 * 1024;
+/// The bytes of a feed's name in its slot.
+const FEED_KEY: usize = r#""feed":"#.len();
 
 /// A clip of the library.
 pub struct Clip {
@@ -110,6 +113,15 @@ impl Clip {
     /// The match read from its game that it is from.
     pub fn told(&self, known: &Known) -> Option<Told> {
         known.at(self.sidecar.game.as_str(), self.played?)
+    }
+
+    /// When its first frame was played, in milliseconds since the Unix epoch; `None` for an edit,
+    /// which does not say.
+    pub fn began(&self) -> Option<i64> {
+        let created = self.sidecar.created.as_unix_millis();
+        let is_recording = self.sidecar.kind == ClipKind::Recording;
+        let length = if is_recording { 0 } else { self.sidecar.duration.as_millis() };
+        (!self.is_edit()).then_some(created - length)
     }
 
     fn is_edit(&self) -> bool {
@@ -231,6 +243,7 @@ fn action(id: &str, label: String, disabled: Option<String>, does: Does) -> Acti
 
 /// The match of every clip that has one, and what is known of it, the newest clips first.
 pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
+    let mut feeds = feeds::of_clips(clips, known);
     let slot = |clip: &Clip| {
         let group = group(clip, known)?;
         let told = clip.told(known);
@@ -247,16 +260,33 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
             rate: None,
             portrait,
             group: Some(group),
+            feed: None,
         })
     };
     let mut clips: Vec<&Clip> = clips.iter().collect();
     clips.sort_by_key(|clip| std::cmp::Reverse(clip.sidecar.created));
     let mut left = LARGEST;
-    let fits = |slot: &ClipSlot| {
-        let size = serde_json::to_vec(slot).map_or(usize::MAX, |json| json.len() + 1);
-        left.checked_sub(size).map(|rest| left = rest).is_some()
-    };
-    clips.into_iter().filter_map(slot).take(MAX_SLOTS).take_while(fits).collect()
+    let mut fits = |part: usize| left.checked_sub(part).map(|rest| left = rest).is_some();
+    let mut slots: Vec<ClipSlot> = clips
+        .into_iter()
+        .filter_map(slot)
+        .take(MAX_SLOTS)
+        .take_while(|slot| fits(size(slot)))
+        .collect();
+    // The kills are the largest part and only an extra: they get the room the matches leave.
+    for slot in &mut slots {
+        let Some(feed) = feeds.remove(slot.clip.as_str()) else { continue };
+        if !fits(size(&feed) + FEED_KEY) {
+            break;
+        }
+        slot.feed = Some(Arc::new(feed));
+    }
+    slots
+}
+
+/// The bytes of `part` and the comma after it in a message.
+fn size(part: &impl Serialize) -> usize {
+    serde_json::to_vec(part).map_or(usize::MAX / 2, |json| json.len() + 1)
 }
 
 #[cfg(test)]
@@ -301,6 +331,7 @@ mod tests {
             place: Some(2),
             confirmed: true,
             champion_id: Some(103),
+            game: Some((7, 1)),
         };
         known.league.join(vec![found]).unwrap();
         (folder, clips, known)
@@ -340,6 +371,79 @@ mod tests {
             (portrait.file, portrait.words.as_str()),
             (portraits.join("103.png"), "5/1/7 2nd place")
         );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Two clips of one match with its kills copied, and an edit of the first.
+    #[test]
+    fn a_clip_tells_whom_its_kills_hit() {
+        let (folder, mut clips, known) = library("feed");
+        let at = folder.join("matches").join("feeds");
+        std::fs::create_dir_all(&at).unwrap();
+        let fight = |at, victim| {
+            let mut fight = feeds::tests::fight("kill", at, victim);
+            fight.assists = vec![99];
+            fight
+        };
+        let names = [(1, "Twitch"), (2, "Ashe"), (3, "Jinx"), (99, "Lux")];
+        let feed = feeds::Feed {
+            names: names.map(|(id, name)| (id, name.to_owned())).into(),
+            fights: vec![fight(35_000, 2), fight(39_020, 3), fight(135_000, 2)],
+        };
+        std::fs::write(at.join("7.json"), serde_json::to_vec(&feed).unwrap()).unwrap();
+        // They were saved at 100 s and 200 s, the game began at 40 s.
+        let kills =
+            |saved, markers: &[(&str, i64)]| sessions::tests::clip(LEAGUE, None, saved, markers);
+        for clip in &mut clips {
+            match clip.id.as_str() {
+                "a" => clip.sidecar = kills(100, &[("kill", 5), ("kill", 9)]),
+                "b" => clip.sidecar = kills(200, &[("kill", 5)]),
+                "deleted" => {
+                    clip.sidecar = kills(900, &[("kill", 1), ("kill", 5)]);
+                    clip.sidecar.kind = ClipKind::Export;
+                }
+                _ => {}
+            }
+        }
+        let slots = slots(&clips, &known);
+        let told = |id: &str| {
+            let feed = slots.iter().find(|slot| slot.clip == id)?.feed.clone()?;
+            let name = |place: u8| feed.people[usize::from(place)].words.clone();
+            let told = feed.kills.iter().map(|kill| {
+                let by = kill.killer.map(name).unwrap_or_default();
+                format!(
+                    "{} {} {by} {} {}",
+                    kill.marker,
+                    kill.at,
+                    name(kill.victim),
+                    kill.assists.len()
+                )
+            });
+            Some(told.collect::<Vec<_>>())
+        };
+        let both = ["kill 50000000 Twitch Ashe 1", "kill 90000000 Twitch Jinx 1"];
+        assert_eq!(told("a").unwrap(), both);
+        assert_eq!(told("b").unwrap(), ["kill 50000000 Twitch Ashe 1"], "its place is the match's");
+        let edit = ["kill 10000000 Twitch Ashe 1", "kill 50000000 Twitch Jinx 1"];
+        assert_eq!(told("deleted").unwrap(), edit, "an edit finds its own");
+        let people =
+            &slots.iter().find(|slot| slot.clip == "b").unwrap().feed.clone().unwrap().people;
+        let picture = folder.join("matches").join("portraits").join("1.png");
+        assert!(people.iter().any(|person| person.file == picture), "{people:?}");
+        // Where not all fits in one message, clips keep their match and lose the kills.
+        let sidecar = clips.iter().find(|clip| clip.id == "a").unwrap().sidecar.clone();
+        clips.extend((0..1_500).map(|at| Clip {
+            id: format!("copy {at}"),
+            video: folder.join("a"),
+            played: Some(100_000),
+            session: None,
+            sidecar: sidecar.clone(),
+        }));
+        let many = super::slots(&clips, &known);
+        assert_eq!(many.len(), slots.len() + 1_500);
+        let told = many.iter().filter(|slot| slot.feed.is_some()).count();
+        assert!((100..many.len()).contains(&told), "{told}");
+        assert!(serde_json::to_vec(&many).unwrap().len() < LARGEST);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

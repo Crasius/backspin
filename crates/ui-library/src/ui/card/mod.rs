@@ -24,7 +24,7 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
-pub(super) mod portrait;
+pub mod portrait;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

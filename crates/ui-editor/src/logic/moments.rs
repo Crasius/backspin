@@ -29,6 +29,7 @@
 use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::clip::{ClipMarker, Sidecar, streaks};
 use bsp_model::time::TimeSpan;
+use ui_widgets::controls::filmstrip::feed::Kill;
 use ui_widgets::markers::Mark;
 
 use super::timecode;
@@ -56,6 +57,17 @@ pub struct Moment {
     pub kind: String,
     /// The words its plate on the strip carries beside the mark ([`of_clip`]).
     pub tag: Option<&'static str>,
+    /// When the run that tag names began, and its kills.
+    pub run: (TimeSpan, usize),
+}
+
+/// The kill one of the clip's markers stands for, as an add-on tells it.
+#[derive(Clone)]
+pub struct FeedKill {
+    /// The marker's kind and time.
+    pub kind: String,
+    pub at: TimeSpan,
+    pub kill: Kill,
 }
 
 impl Moment {
@@ -84,6 +96,7 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
                 name,
                 kind: marker.kind.clone(),
                 tag: None,
+                run: (marker.at, 1),
             }
         })
         .collect();
@@ -105,6 +118,7 @@ pub fn of_clip(sidecar: &Sidecar) -> Vec<Moment> {
             kill.name = format!("Jump to the {} at {}", run.name.to_lowercase(), kill.time);
         }
         kill.tag = Some(run.name);
+        kill.run = (run.from, run.kills);
     }
     moments
 }
@@ -144,6 +158,32 @@ pub fn groups(moments: &[Moment]) -> Vec<Group> {
 /// The group the moment at place `index` belongs to.
 pub fn group_of(groups: &[Group], index: usize) -> Option<usize> {
     groups.iter().position(|group| group.moments.contains(&index))
+}
+
+/// The moment that speaks for all at the time of the one at place `index`: the tagged one, else
+/// the first.
+pub fn speaker(moments: &[Moment], groups: &[Group], index: usize) -> usize {
+    let Some(group) = group_of(groups, index).and_then(|at| groups.get(at)) else { return index };
+    let mut places = group.moments.clone();
+    let is_tagged = |place: &usize| moments.get(*place).is_some_and(|one| one.tag.is_some());
+    places.find(is_tagged).unwrap_or(group.moments.start)
+}
+
+/// The kills in `feed` behind the moment at place `index`: a run's name stands for all its kills.
+/// None unless every one is told, so a run never shows fewer than it says.
+pub fn kills<'a>(moments: &[Moment], index: usize, feed: &'a [FeedKill]) -> Vec<&'a Kill> {
+    let Some(moment) = moments.get(index) else { return Vec::new() };
+    let is_own = |told: &&FeedKill| told.kind == moment.kind && told.at == moment.at;
+    let Some(last) = feed.iter().rev().find(is_own) else { return Vec::new() };
+    let (from, count) = moment.run;
+    if count == 1 {
+        return vec![&last.kill];
+    }
+    let killer = |kill: &'a Kill| kill.killer.as_ref().map(|killer| killer.name.as_str());
+    let of_run = feed.iter().filter(|told| (from..=moment.at).contains(&told.at));
+    let kills: Vec<&Kill> =
+        of_run.map(|told| &told.kill).filter(|kill| killer(kill) == killer(&last.kill)).collect();
+    if kills.len() == count { kills } else { Vec::new() }
 }
 
 /// The last moment whose landing with `lead` is at or before `at`.

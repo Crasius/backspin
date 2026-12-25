@@ -75,6 +75,7 @@ fn every_from_addon() -> Vec<FromAddon> {
         rate: Some(3_100_000),
         portrait: None,
         group: None,
+        feed: None,
     };
     let action = Action {
         id: action::UPLOAD_NOW.to_owned(),

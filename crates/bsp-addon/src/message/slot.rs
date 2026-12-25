@@ -19,6 +19,7 @@
 //! clip pushes its slots with the clip in them after its `Done`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,32 @@ pub struct ClipSlot {
     /// What the clip belongs to with others (a match): the wall may stand them together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Group>,
+    /// Who killed whom in the clip: the Viewer shows it over the clip's moments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<Arc<Feed>>,
+}
+
+/// The kills behind a clip's markers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feed {
+    /// Everyone in it once: the picture (which need not be there) and the name.
+    pub people: Vec<Portrait>,
+    /// In time order. The numbers in it are places in [`Self::people`].
+    pub kills: Vec<FeedKill>,
+}
+
+/// The kill one marker of the clip stands for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedKill {
+    /// The marker's kind and its time in the clip, in 100 ns units as the sidecar has it.
+    pub marker: String,
+    pub at: i64,
+    /// `None` when no player did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub killer: Option<u8>,
+    pub victim: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assists: Vec<u8>,
 }
 
 /// Clips that belong together, as the heading over them says it. Every clip of the group carries
@@ -92,6 +119,7 @@ impl ClipSlot {
             rate: None,
             portrait: None,
             group: None,
+            feed: None,
         }
     }
 }
@@ -164,6 +192,7 @@ mod tests {
             rate: None,
             portrait: None,
             group: None,
+            feed: None,
         };
         assert_eq!(serde_json::to_string(&slot).unwrap(), r#"{"clip":"07"}"#);
         let read: ClipSlot =

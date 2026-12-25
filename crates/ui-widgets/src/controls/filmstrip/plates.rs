@@ -143,6 +143,17 @@ pub fn plates(rect: Rect, ticks: &[Tick]) -> Plates<'_> {
     Plates { rect, ticks, next: 0, last_right: None }
 }
 
+/// The last tick of the plate under `pos` on the strip in `rect`; `None` beside every plate.
+pub fn tick_under(rect: Rect, ticks: &[Tick], pos: Pos2) -> Option<usize> {
+    let mut plates = plates(rect, ticks);
+    while let Some(plate) = plates.next() {
+        if Rect::from_center_size(plate.center, vec2(plate.width, PLATE)).contains(pos) {
+            return plates.next.checked_sub(1);
+        }
+    }
+    None
+}
+
 /// The plates of a strip, one per time apart from the plate before it ([`plates`]).
 pub struct Plates<'a> {
     rect: Rect,
@@ -226,7 +237,7 @@ mod tests {
     use egui::{Rect, pos2, vec2};
     use ui_theme::theme::tokens;
 
-    use super::{PLATE, Plate, Tick, plates};
+    use super::{PLATE, Plate, Tick, plates, tick_under};
     use crate::controls::filmstrip::x_at;
     use crate::markers::Mark;
 
@@ -269,6 +280,18 @@ mod tests {
         let ticks = [at(100.0), at(400.0), at(430.0).tagged(Some("Triple kill"))];
         let got: Vec<Option<&str>> = plates(strip(), &ticks).map(|plate| plate.tag).collect();
         assert_eq!(got, [None, Some("Triple kill")]);
+    }
+
+    #[test]
+    fn the_whole_plate_with_its_words_answers_for_its_moment() {
+        let at = |x: f32| Tick::of(x / 1378.0, Mark::Diamond);
+        let ticks = [at(100.0), at(400.0), at(430.0).tagged(Some("Triple kill")), at(900.0)];
+        let under =
+            |x: f32| tick_under(strip(), &ticks, pos2(strip().left() + x, strip().top() + 3.0));
+        assert_eq!([under(100.0), under(395.0), under(465.0)], [Some(0), Some(2), Some(2)]);
+        assert_eq!([under(900.0), under(600.0)], [Some(3), None]);
+        let below = pos2(strip().left() + 430.0, strip().bottom() - 1.0);
+        assert_eq!(tick_under(strip(), &ticks, below), None, "the frames are no plate");
     }
 
     #[test]

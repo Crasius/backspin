@@ -85,6 +85,7 @@ use crate::logic::{Change, Model};
 use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
+pub use self::card::portrait::texture as portrait;
 pub use self::card::{
     Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, TRY_AGAIN, Upload,
     icon_of as upload_icon,

@@ -361,6 +361,16 @@ impl Stage {
         self.editor.set_copy_job(job);
     }
 
+    /// The kills behind the open clip's markers, read from the add-ons only when `key` says they
+    /// or the clip changed.
+    pub fn set_feed(&mut self, key: u64, kills: impl FnOnce(ClipId) -> Vec<ui_editor::FeedKill>) {
+        if self.editor.wants_feed(key)
+            && let Some(id) = self.editor.clip().map(|entry| entry.id)
+        {
+            self.editor.set_feed(key, kills(id));
+        }
+    }
+
     /// Draws the open stage into `ui`, and the export card with the toasts above it into the
     /// room it leaves for them (UL-14); the editor's actions for the shell.
     pub fn show(

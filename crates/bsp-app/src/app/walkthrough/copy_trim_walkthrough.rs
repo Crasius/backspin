@@ -233,6 +233,7 @@ fn a_trim_of_a_clip_on_its_copy_fetches_cuts_uploads_and_removes() {
         rate: Some(22_500_000),
         portrait: None,
         group: None,
+        feed: None,
         ..rig.slot(Phase::Going, "Uploading to Backblaze B2")
     };
     rig.slots(going);

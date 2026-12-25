@@ -376,6 +376,7 @@ fn slots(
             rate: *rate,
             portrait: None,
             group: None,
+            feed: None,
             ..ClipSlot::upload(flight.clip.clone(), Phase::Going, text, Tone::Neutral)
         });
     }

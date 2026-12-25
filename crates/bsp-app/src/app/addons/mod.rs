@@ -63,7 +63,7 @@ use std::sync::mpsc;
 
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
-use bsp_addon::message::slot::Tone;
+use bsp_addon::message::slot::{Feed, Tone};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
 use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipCopy;
@@ -379,6 +379,7 @@ impl Addons {
             rate: None,
             portrait: None,
             group: None,
+            feed: None,
         };
         for link in &self.links {
             let board = link.board();
@@ -433,6 +434,15 @@ impl Addons {
             }
         }
         groups
+    }
+
+    /// Who killed whom in `clip`, as the first add-on that knows tells it.
+    pub fn feed(&self, clip: &str) -> Option<Arc<Feed>> {
+        self.links.iter().find_map(|link| {
+            let board = link.board();
+            let slot = board.slots.iter().find(|slot| slot.clip == clip && slot.feed.is_some())?;
+            slot.feed.clone()
+        })
     }
 
     /// Another number whenever slots came or went.

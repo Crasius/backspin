@@ -86,6 +86,7 @@ fn going(n: u128, done: u64) -> ClipSlot {
         rate: Some(2_000_000),
         portrait: None,
         group: None,
+        feed: None,
         ..slot(n, Phase::Going, &format!("Uploading to {PLACE}"))
     }
 }

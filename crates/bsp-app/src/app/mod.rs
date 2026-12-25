@@ -418,6 +418,8 @@ impl App {
                         addons::ui::copy_line(ui.ctx(), &self.addons, entry, is_here)
                     });
                     self.stage.set_copy_lines(line, job);
+                    let feed = |clip| addons::ui::feed(ui.ctx(), &self.addons, clip);
+                    self.stage.set_feed(self.addons.groups_key(), feed);
                     self.stage.set_collections(&self.library);
                     // Before the stage, so the quick add over it takes its keys (Escape) first.
                     self.show_library_over(ui, &mut out);

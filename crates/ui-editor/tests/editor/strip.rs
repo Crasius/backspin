@@ -9,12 +9,13 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::{self, ClipEntry};
 use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
-use egui::{Key, Pos2, vec2};
+use egui::{Key, Pos2, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::strips::StripKey;
-use ui_editor::{Labels, Mode};
+use ui_editor::{FeedKill, Labels, Mode};
 use ui_player::PlayerState;
 use ui_theme::theme::tokens;
+use ui_widgets::controls::filmstrip::feed::{Fighter, Kill};
 
 use crate::DEADLINE;
 use crate::fixture::{self, clip_entry};
@@ -158,6 +159,56 @@ fn the_popup_shows_once_the_pointer_rests_with_the_time_and_the_moment() {
     rig.harness.remove_cursor();
     rig.harness.step();
     assert_eq!(popup(&rig), None, "gone with the pointer");
+}
+
+/// Four kills in a row, all told: the run's plate lists them, a kill before it only its own.
+#[test]
+fn a_runs_plate_shows_everyone_it_killed() {
+    let _watchdog = Watchdog::new("strip feed", DEADLINE);
+    let mut rig = Rig::new("strip-feed", BOARD, Setup::labels(Labels::Off));
+    let entry = fixture::streak_clip(rig.dir.path(), 41);
+    let kills: Vec<_> =
+        entry.sidecar.markers.iter().filter(|marker| marker.kind == "headshot").collect();
+    let someone = |name: &str| Fighter { picture: None, name: name.to_owned() };
+    let mut told: Vec<FeedKill> = kills
+        .iter()
+        .zip(["Ashe", "Jinx", "Lux", "Teemo"])
+        .map(|(marker, victim)| FeedKill {
+            kind: marker.kind.clone(),
+            at: marker.at,
+            kill: Kill {
+                killer: Some(someone("Twitch")),
+                victim: someone(victim),
+                assists: vec![someone("Sona")],
+            },
+        })
+        .collect();
+    let length = entry.sidecar.duration.as_secs_f64();
+    #[expect(clippy::cast_possible_truncation, reason = "a fraction of the strip")]
+    let at = |place: usize| (kills[place].at.as_secs_f64() / length) as f32;
+    let (first, last) = (at(0), at(3));
+    rig.open_entry(entry.clone());
+    assert!(rig.editor().wants_feed(1));
+    rig.editor().set_feed(1, told.clone());
+    assert!(!rig.editor().wants_feed(1));
+
+    let plate = |rig: &Rig, at| pos2(rig.strip_at(at).x, rig.places().strip.top() + 2.0);
+    // On the words of the plate, away from the kill's own line.
+    let over_run = plate(&rig, last) + vec2(12.0, 0.0);
+    rig.harness.hover_at(over_run);
+    rig.harness.run_steps(4);
+    let four = "0:42, Headshot: Twitch killed Ashe, Twitch killed Jinx, Twitch killed Lux, \
+                Twitch killed Teemo";
+    assert_eq!(popup(&rig).as_deref(), Some(four));
+    rig.harness.hover_at(plate(&rig, first));
+    rig.harness.run_steps(4);
+    assert_eq!(popup(&rig).as_deref(), Some("0:29, Headshot: Twitch killed Ashe"));
+
+    told.remove(1);
+    rig.editor().set_feed(2, told);
+    rig.harness.hover_at(over_run);
+    rig.harness.run_steps(4);
+    assert_eq!(popup(&rig).as_deref(), Some("0:42, Headshot"), "three kills are no four");
 }
 
 #[test]

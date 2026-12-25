@@ -78,6 +78,7 @@ mod tests {
             place,
             confirmed: true,
             champion_id: None,
+            game: None,
         }
     }
 

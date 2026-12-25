@@ -24,6 +24,8 @@ const TIMED: [&str; 2] = ["Deathmatch", "Arms Race"];
 /// A run of kills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
+    /// The time of its first kill.
+    pub from: TimeSpan,
     /// The time of its last kill.
     pub at: TimeSpan,
     pub kills: usize,
@@ -102,15 +104,16 @@ fn runs(
     name: impl Fn(usize) -> Option<&'static str>,
 ) -> Vec<Run> {
     let mut found = Vec::new();
-    let mut run = 0;
+    let (mut run, mut from) = (0, None);
     let mut left = kills.iter().copied().peekable();
     while let Some(at) = left.next() {
         run += 1;
+        let first = *from.get_or_insert(at);
         if left.peek().is_some_and(|next| goes_on(run, at, *next)) {
             continue;
         }
-        found.extend(name(run).map(|name| Run { at, kills: run, name }));
-        run = 0;
+        found.extend(name(run).map(|name| Run { from: first, at, kills: run, name }));
+        (run, from) = (0, None);
     }
     found
 }
@@ -139,6 +142,14 @@ mod tests {
         assert_eq!(named(&[5]), [(5, "Kill")]);
         assert_eq!(named(&[5, 15, 26]), [(15, "Double kill"), (26, "Kill")]);
         assert_eq!(named(&[1, 1, 2]), [(2, "Triple kill")], "two at one time");
+    }
+
+    #[test]
+    fn a_run_knows_its_first_kill() {
+        let runs = league(&times(&[5, 15, 26, 30]));
+        let ends: Vec<_> = runs.iter().map(|run| (run.from, run.at)).collect();
+        let at = TimeSpan::from_secs;
+        assert_eq!(ends, [(at(5), at(15)), (at(26), at(30))]);
     }
 
     #[test]

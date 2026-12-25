@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use egui::{Color32, ColorImage, CornerRadius, Id, Pos2, Rect, TextureHandle, Ui, pos2, vec2};
+use egui::{
+    Color32, ColorImage, Context, CornerRadius, Id, Pos2, Rect, TextureHandle, Ui, pos2, vec2,
+};
 use image::{ImageFormat, ImageReader, Limits};
 use ui_theme::theme::tokens::{self, TypeRole};
 
@@ -16,7 +18,7 @@ const LARGEST: u32 = 512;
 /// Paints the picture `file` at `at` inside `frame` with `words`; its rect. Without a picture
 /// that reads, the words stand alone.
 pub(super) fn paint(ui: &Ui, (frame, at): (Rect, Pos2), (file, words): (&Path, &str)) -> Rect {
-    let picture = texture(ui, file);
+    let picture = texture(ui.ctx(), file);
     let lead = if picture.is_some() { SIDE } else { 0.0 };
     let room = (frame.right() - at.x - INSET - 2.0 * PILL_PAD - lead).max(0.0);
     let galley = ui_theme::text::line(ui, words, TypeRole::Small.font(), white(), room);
@@ -34,16 +36,15 @@ pub(super) fn paint(ui: &Ui, (frame, at): (Rect, Pos2), (file, words): (&Path, &
 }
 
 /// The texture of `file`, read once: a few kilobytes, one for each picture on the wall.
-pub(in crate::ui) fn texture(ui: &Ui, file: &Path) -> Option<TextureHandle> {
+pub fn texture(ctx: &Context, file: &Path) -> Option<TextureHandle> {
     let id = Id::unique(("library portrait", file));
-    if let Some(known) = ui.data(|data| data.get_temp::<Option<TextureHandle>>(id)) {
+    if let Some(known) = ctx.data(|data| data.get_temp::<Option<TextureHandle>>(id)) {
         return known;
     }
     let image = read(file);
     let options = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
-    let texture =
-        image.map(|image| ui.ctx().load_texture(file.display().to_string(), image, options));
-    ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+    let texture = image.map(|image| ctx.load_texture(file.display().to_string(), image, options));
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
     texture
 }
 

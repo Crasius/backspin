@@ -46,7 +46,7 @@ fn day_line(ui: &Ui, rect: Rect, section: &Section) {
     let group = section.group.as_ref();
     let mut left = rect.left();
     let picture = group.and_then(|group| group.picture.as_deref());
-    if let Some(picture) = picture.and_then(|file| card::portrait::texture(ui, file)) {
+    if let Some(picture) = picture.and_then(|file| card::portrait::texture(ui.ctx(), file)) {
         let side = Vec2::splat(card::portrait::SIDE);
         let at = Rect::from_min_size(pos2(left, rect.center().y - side.y / 2.0), side);
         let radius = tokens::RADIUS_CONTROL;

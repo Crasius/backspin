@@ -9,7 +9,9 @@
 //! - **The preview popup** (256 by 144 with the time and the moment): over the pointer once it
 //!   rests on the strip for [`DWELL`] (UI-05: a pointer flying over shows nothing), and over the
 //!   handle while Trim drags one ("Start 0:12.40"). Its frame is the strip's cell under it, so it
-//!   shows at once and needs no decode of its own.
+//!   shows at once and needs no decode of its own. The whole plate of a moment answers for it, its
+//!   words too, and under the moment stands who was killed, if an add-on told
+//!   ([`super::Editor::set_feed`]): for a run's name all its kills.
 //! - **The keyboard.** The strip takes the keyboard's focus as one stop and leaves the page's keys
 //!   working there; Trim's steppers move the points without a pointer.
 //! - **The buffered band** ([`BAND`] points along the strip's foot): the parts of a clip only on a
@@ -26,8 +28,9 @@
 //!   with the moment within [`NEAR_CARD`] of the pointer.
 
 use bsp_model::time::TimeSpan;
-use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Id, Painter, Rect, Sense, TextureId, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::{self, tokens};
+use ui_widgets::controls::filmstrip::feed::Feed;
 use ui_widgets::controls::filmstrip::preview::preview_card;
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
@@ -67,19 +70,17 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let kept_at =
         (stage.session.fraction(kept.start()), stage.session.fraction(kept.kept_end(&grid)));
     let playhead = stage.session.fraction(stage.player.position());
-    input(ui, stage, rect, look, kept_at, playhead);
-
     let ticks = event_ticks(stage);
+    input(ui, stage, (rect, look, &ticks), kept_at, playhead);
+
     let dragging = stage.session.drag.map(|drag| drag.grab);
     let hover = stage.session.hover.at.filter(|_| dragging.is_none());
     let popup = match dragging {
         Some(Grab::Start) => Some((kept_at.0, Some("Start"), kept.start())),
         Some(Grab::End) => Some((kept_at.1, Some("End"), kept.kept_end(&grid))),
         Some(Grab::Scrub) => None,
-        None => rested(ui, stage).map(|at| (at, None, stage.session.time_at(at))),
+        None => rested(ui, stage),
     };
-    let within = if look == Look::Picture { NEAR_CARD } else { points(stage, rect, NEAR) };
-    let near = popup.and_then(|(_, _, time)| moments::near(&stage.session.moments, time, within));
 
     let key = StripKey::of(&stage.session.entry, stage.strip_height);
     let held = stage.strips.drawn(&key, (stage.tick.pass, stage.tick.now));
@@ -102,10 +103,29 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         let raised = if is_trim && look == Look::Panel { tokens::KEPT_BORDER } else { 0.0 };
         band(ui.painter(), rect, (&buffered.spans, raised), palette.accent);
     }
+    if let Some(popup) = popup {
+        let frame = held.and_then(|strip| strip.cell_at(popup.0));
+        preview(ui, stage, (rect, look), popup, frame);
+    }
+}
 
-    let Some((at, word, time)) = popup else { return };
-    let frame = held.and_then(|strip| strip.cell_at(at));
+/// The preview (module doc) at a fraction of the strip, with a handle's word and the time there.
+fn preview(
+    ui: &Ui,
+    stage: &mut Stage<'_>,
+    (rect, look): (Rect, Look),
+    (at, word, time): (f32, Option<&str>, TimeSpan),
+    frame: Option<TextureId>,
+) {
+    let within = if look == Look::Picture { NEAR_CARD } else { points(stage, rect, NEAR) };
     let session = &mut *stage.session;
+    let near = moments::near(&session.moments, time, within)
+        .map(|index| moments::speaker(&session.moments, &session.groups, index));
+    // Over a handle the preview is about the cut.
+    let told = near.filter(|_| word.is_none());
+    let kills = told.map(|index| moments::kills(&session.moments, index, &session.feed.1));
+    let feed = told.and_then(|index| session.moments.get(index)).zip(kills.as_deref());
+    let feed = feed.map_or(Feed::NONE, |(moment, kills)| Feed { mark: moment.mark, kills });
     let time_text = match word {
         Some(word) => session.texts.popup.labelled(word, time, i64::from(word == "End")),
         None => session.texts.hover.of(time),
@@ -122,7 +142,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
             } else {
                 rect.top()
             };
-            filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, (time_text, moment));
+            filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, (time_text, moment, feed));
         }
         Look::Picture => {
             // The moment's group names every moment at its time ("Kill, round won").
@@ -131,7 +151,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
                 let first = session.moments.get(group.moments.start)?;
                 Some((first.mark, group.words.as_str()))
             });
-            preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment));
+            preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment, feed));
         }
     }
 }
@@ -171,8 +191,7 @@ fn points(stage: &Stage<'_>, rect: Rect, count: f32) -> TimeSpan {
 fn input(
     ui: &Ui,
     stage: &mut Stage<'_>,
-    rect: Rect,
-    look: Look,
+    (rect, look, ticks): (Rect, Look, &[Tick]),
     kept_at: (f32, f32),
     playhead: f32,
 ) {
@@ -182,7 +201,7 @@ fn input(
         WidgetInfo::slider(response.enabled(), f64::from(playhead * 100.0), "Position in the clip")
     });
     press(stage, &response, rect, (kept_at, look));
-    rest(stage, &response, rect);
+    rest(stage, &response, (rect, ticks));
 }
 
 fn press(
@@ -244,7 +263,7 @@ fn snapped(stage: &Stage<'_>, grab: Grab, at: TimeSpan, rect: Rect) -> TimeSpan 
 }
 
 /// Follows the pointer over the strip and where it came to rest (UI-05).
-fn rest(stage: &mut Stage<'_>, response: &egui::Response, rect: Rect) {
+fn rest(stage: &mut Stage<'_>, response: &egui::Response, (rect, ticks): (Rect, &[Tick])) {
     let hover = &mut stage.session.hover;
     let Some(pointer) = response.hover_pos().filter(|pos| rect.x_range().contains(pos.x)) else {
         hover.at = None;
@@ -256,15 +275,19 @@ fn rest(stage: &mut Stage<'_>, response: &egui::Response, rect: Rect) {
         hover.since = stage.tick.now;
     }
     hover.at = Some(at);
+    hover.plate = filmstrip::tick_under(rect, ticks, pointer);
 }
 
-/// Where the pointer rested for the dwell; asks for the frame that ends the dwell meanwhile.
-fn rested(ui: &Ui, stage: &Stage<'_>) -> Option<f32> {
+/// Where the pointer rested for the dwell and the time there, a plate's own on a plate; asks for the frame that ends the dwell meanwhile.
+fn rested(ui: &Ui, stage: &Stage<'_>) -> Option<(f32, Option<&'static str>, TimeSpan)> {
     let hover = stage.session.hover;
     let at = hover.at?;
     let waited = stage.tick.now - hover.since;
     if waited >= DWELL {
-        Some(at)
+        let session = &stage.session;
+        let moment = hover.plate.and_then(|index| session.moments.get(index));
+        let time = moment.map_or_else(|| session.time_at(at), |moment| moment.at);
+        Some((moment.map_or(at, |moment| session.fraction(moment.at)), None, time))
     } else {
         ui.ctx().request_repaint_after_secs(ui_theme::narrow(DWELL - waited));
         None

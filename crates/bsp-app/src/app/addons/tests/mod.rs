@@ -12,9 +12,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use bsp_addon::message::action::REMOVE_FROM_PC;
+use bsp_addon::message::slot;
 use bsp_addon::message::{FromAddon, Outcome, ToAddon, Track};
 use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipCopy;
+use bsp_model::ids::ClipId;
 use bsp_model::time::{QpcClock, TimeSpan, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::addons::Discovered;
@@ -448,6 +450,46 @@ fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs()
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.
 #[test]
+fn a_kill_that_names_nobody_in_the_list_is_left_out() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let person = |name: &str| slot::Portrait { file: "gone.png".into(), words: name.to_owned() };
+    let kill = |killer, victim| slot::FeedKill {
+        marker: "kill".to_owned(),
+        at: 10,
+        killer,
+        victim,
+        assists: vec![1, 77],
+    };
+    let clip = ClipId::from_u128(9);
+    let slot = bsp_addon::message::ClipSlot {
+        feed: Some(Arc::new(slot::Feed {
+            people: vec![person("Twitch"), person("Ashe")],
+            kills: vec![kill(Some(0), 1), kill(Some(9), 1), kill(None, 200), kill(None, 0)],
+        })),
+        ..bsp_addon::message::ClipSlot::upload(
+            clip.to_string(),
+            slot::Phase::Done,
+            String::new(),
+            slot::Tone::Neutral,
+        )
+    };
+    dial.push(FromAddon::Slots(vec![slot]));
+    let ctx = egui::Context::default();
+    let told: Vec<_> = super::ui::feed(&ctx, &addons, clip)
+        .into_iter()
+        .map(|told| {
+            (told.kill.killer.map(|one| one.name), told.kill.victim.name, told.kill.assists.len())
+        })
+        .collect();
+    let twitch = || "Twitch".to_owned();
+    assert_eq!(told, [(Some(twitch()), "Ashe".to_owned(), 1), (None, twitch(), 1)]);
+    assert!(super::ui::feed(&ctx, &addons, ClipId::from_u128(8)).is_empty());
+}
+
+#[test]
 fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
     let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
     let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
@@ -468,6 +510,7 @@ fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
         rate: None,
         portrait: None,
         group: None,
+        feed: None,
     };
     dial.push(FromAddon::Slots(vec![slot.clone()]));
     assert_eq!(addons.status(ID), Some(status));
@@ -557,6 +600,7 @@ fn a_line_that_only_describes_a_clip_hides_no_upload() {
         rate: None,
         portrait: None,
         group: None,
+        feed: None,
     };
     dial.push(FromAddon::Slots(vec![slot.clone()]));
     assert_eq!(addons.live("09").map(|on| on.slot), Some(slot));

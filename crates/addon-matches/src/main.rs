@@ -5,6 +5,8 @@
 //! - **Between matches**, while the League client runs, it reads the finished matches from the
 //!   client's list ([`client`], [`history`]): when it first sees the client, and after a match
 //!   until the list tells how it ended.
+//!   Then it copies each match's kills on a thread of its own ([`feeds`]): the client may fetch
+//!   them first.
 //! - **In the app** a League clip's menu and details name its match, and the library groups the
 //!   clips of a match, also those of a game whose clips only state their map ([`clips`],
 //!   [`sessions`]).
@@ -26,6 +28,7 @@ mod client;
 mod clips;
 mod cs2;
 mod discord;
+mod feeds;
 mod history;
 mod jobs;
 mod league;
@@ -76,6 +79,8 @@ use crate::whole::{Heard, Whole};
 const ID: &str = "matches";
 /// How often the League client is looked for between matches.
 const LOOK: TimeSpan = TimeSpan::from_secs(30);
+/// How many looks ask for a match's kills until the client has them (our own bound: 10 minutes).
+const TRIES: u32 = 20;
 
 enum Mail {
     App(ClientId, ToAddon),
@@ -84,6 +89,8 @@ enum Mail {
     Game(PollUpdate),
     Cs2(Box<cs2::Report>),
     Recorder(Heard),
+    /// The kills of the matches were copied but for these.
+    Feeds(Vec<(i64, i64)>),
     /// The user's change on the add-on's page.
     Page(Ask),
 }
@@ -159,6 +166,7 @@ fn run() -> io::Result<()> {
             Ok(Mail::Game(update)) => desk.on_game(&update),
             Ok(Mail::Cs2(report)) => desk.on_cs2(&report),
             Ok(Mail::Recorder(heard)) => desk.whole.hear(&heard),
+            Ok(Mail::Feeds(missing)) => desk.on_feeds(missing),
             Ok(Mail::Page(ask)) => desk.on_ask(ask),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -205,6 +213,11 @@ struct Desk {
     client: Option<(String, String)>,
     /// The add-on's own folder.
     folder: PathBuf,
+    /// The matches whose kills are still to copy, and how often that is tried again.
+    feedless: Vec<(i64, i64)>,
+    tries: u32,
+    /// Kills are being copied.
+    is_copying: bool,
     in_match: bool,
     post: Sender<Mail>,
     /// The thread of the running job.
@@ -239,6 +252,9 @@ impl Desk {
             watching: HashSet::new(),
             unseen: BTreeSet::new(),
             client: None,
+            feedless: Vec::new(),
+            tries: 0,
+            is_copying: false,
             in_match: false,
             post,
             working: None,
@@ -371,6 +387,42 @@ impl Desk {
         if let Err(error) = self.read_client(&lockfile) {
             tracing::info!("The League client's list did not read: {error}");
         }
+        self.copy_feeds(lockfile);
+    }
+
+    /// Copies the kills that are still missing on a thread of its own.
+    fn copy_feeds(&mut self, lockfile: String) {
+        if self.is_copying || self.feedless.is_empty() || self.tries == 0 {
+            return;
+        }
+        self.tries -= 1;
+        let games = std::mem::take(&mut self.feedless);
+        let (folder, post, asked) = (self.folder.clone(), self.post.clone(), games.clone());
+        let copy = move || {
+            let missing = client::reach(&lockfile).and_then(|get| {
+                let names = client::names(&get)?;
+                let missing = feeds::fetch(&folder, games.clone(), &names, &get);
+                let copied = games.iter().filter_map(|(game, _)| feeds::of(&folder, *game));
+                let ids: BTreeSet<i64> = copied.flat_map(|feed| feed.names.into_keys()).collect();
+                portraits::fetch(&folder, ids, &get);
+                Ok(missing)
+            });
+            // Fails only once the program ends.
+            drop(post.send(Mail::Feeds(missing.unwrap_or(games))));
+        };
+        match std::thread::Builder::new().name("kill feeds".to_owned()).spawn(copy) {
+            Ok(_) => self.is_copying = true,
+            Err(error) => {
+                tracing::warn!("The kills were not copied: {error}");
+                self.feedless = asked;
+            }
+        }
+    }
+
+    fn on_feeds(&mut self, missing: Vec<(i64, i64)>) {
+        self.is_copying = false;
+        self.feedless.extend(missing);
+        self.push();
     }
 
     /// Reads every account's list when the client or its account is new, and the signed-in one's
@@ -391,6 +443,8 @@ impl Desk {
         }
         self.client = run;
         portraits::fetch(&self.folder, list.iter().filter_map(|found| found.champion_id), &get);
+        self.feedless = list.iter().filter_map(|found| found.game).collect();
+        self.tries = TRIES;
         self.keep(|known| known.league.join(list));
         self.is_untagged = true;
         self.push();

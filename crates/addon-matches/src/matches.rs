@@ -44,6 +44,10 @@ pub struct Match {
     /// The champion's id, which names its picture ([`crate::portraits`]); the history tells it.
     #[serde(default)]
     pub champion_id: Option<i64>,
+    /// The client's numbers of the match and of the player in it: they name its kills
+    /// ([`crate::feeds`]); the history tells them.
+    #[serde(default)]
+    pub game: Option<(i64, i64)>,
 }
 
 /// The matches, in the order they were played.
@@ -97,6 +101,7 @@ impl Matches {
             place: None,
             confirmed: false,
             champion_id: None,
+            game: None,
         };
         let last = self.list.pop_if(|last| {
             // The game's time stands still in a pause, which moves the start it gives.
@@ -270,6 +275,7 @@ mod tests {
             place,
             confirmed: true,
             champion_id: Some(121),
+            game: None,
         }
     }
 

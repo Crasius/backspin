@@ -22,6 +22,7 @@
 //!
 //! [`preview`] holds the preview over the strip: the panel's popup and the picture's card.
 
+pub mod feed;
 pub mod plates;
 pub mod preview;
 
@@ -31,7 +32,7 @@ use ui_theme::theme::tokens::{self, full};
 use ui_theme::theme::{self, Palette};
 
 use crate::markers;
-pub use plates::{PLATE, Plate, Tick, plates};
+pub use plates::{PLATE, Plate, Tick, plates, tick_under};
 pub use preview::preview_popup;
 
 /// A moment's line down the strip, in points (our own number).

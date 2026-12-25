@@ -32,7 +32,9 @@ use std::collections::HashMap;
 
 use super::stream::PipeState;
 use super::stream::open::Streamed;
-use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
+use bsp_model::time::TimeSpan;
+use ui_editor::{Buffered, CopyLine, Fare, FeedKill, RemoteStream};
+use ui_widgets::controls::filmstrip::feed::{Fighter, Kill};
 
 use bsp_addon::manifest::{PagePlace, ViewKind};
 use bsp_addon::message::action::{
@@ -202,6 +204,27 @@ pub fn live_of(on: super::OnClip) -> Live {
         done_at,
         portrait: slot.portrait.map(|portrait| (portrait.file, portrait.words)),
     }
+}
+
+/// The kills behind `clip`'s markers for the Viewer's strip, with the pictures that are on the disk
+/// by now. A kill that names nobody in the add-on's list is left out.
+pub fn feed(ctx: &egui::Context, addons: &Addons, clip: ClipId) -> Vec<FeedKill> {
+    let Some(feed) = addons.feed(&clip.to_string()) else { return Vec::new() };
+    let someone = |place: &u8| {
+        let person = feed.people.get(usize::from(*place))?;
+        let picture = person.file.is_file().then(|| ui_library::portrait(ctx, &person.file));
+        Some(Fighter { picture: picture.flatten(), name: person.words.clone() })
+    };
+    let kill = |told: &bsp_addon::message::slot::FeedKill| {
+        let killer = match &told.killer {
+            Some(place) => Some(someone(place)?),
+            None => None,
+        };
+        let assists = told.assists.iter().filter_map(someone).collect();
+        let kill = Kill { killer, victim: someone(&told.victim)?, assists };
+        Some(FeedKill { kind: told.marker.clone(), at: TimeSpan::from_hns(told.at), kill })
+    };
+    feed.kills.iter().filter_map(kill).collect()
 }
 
 /// The Viewer's copy line for `entry` (module doc), at the frame's time: what the card shows,

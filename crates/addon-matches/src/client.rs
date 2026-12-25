@@ -4,6 +4,7 @@
 //! password for this run. The password goes into the request's header and nowhere else: no log
 //! line and no file of ours holds it. Only lists are read; nothing is sent or changed.
 
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -62,6 +63,13 @@ pub fn signed_in(get: &impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Accou
         .map_err(|error| error.to_string())
 }
 
+/// The champions' names by id.
+pub fn names(
+    get: &impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<HashMap<i64, String>, String> {
+    history::names(&get(NAMES)?).map_err(|error| error.to_string())
+}
+
 /// The last matches of `me` and of the player's `others` (`name#tag`), the oldest first: the
 /// client lists the last twenty of an account, whatever is asked for. An account that does not
 /// read leaves only its own out.
@@ -70,7 +78,7 @@ pub fn matches(
     me: &Account,
     others: &[String],
 ) -> Result<Vec<Match>, String> {
-    let names = history::names(&get(NAMES)?).map_err(|error| error.to_string())?;
+    let names = names(get)?;
     let read = |puuid: &str| {
         let path = format!("/lol-match-history/v1/products/lol/{puuid}/matches");
         history::matches(&get(&path)?, &names).map_err(|error| error.to_string())

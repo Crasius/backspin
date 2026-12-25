@@ -82,6 +82,7 @@ use ui_theme::toasts::Toasts;
 
 use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::Labels;
+use crate::logic::moments::FeedKill;
 use crate::strips::{self, StripKey, Strips};
 use act::Intent;
 pub use jobs::{ClipFiles, DiskFiles};
@@ -514,6 +515,19 @@ impl Editor {
     pub fn set_copy_line(&mut self, line: Option<CopyLine>) {
         if let Some(session) = self.session.as_mut() {
             session.copy_line = line;
+        }
+    }
+
+    /// Whether a clip is open that has not the kills of `key` yet.
+    pub fn wants_feed(&self, key: u64) -> bool {
+        self.session.as_ref().is_some_and(|session| session.feed.0 != Some(key))
+    }
+
+    /// The kills behind the open clip's markers, for the strip's preview; the app sets them when
+    /// their `key` changed ([`Self::wants_feed`]).
+    pub fn set_feed(&mut self, key: u64, kills: Vec<FeedKill>) {
+        if let Some(session) = self.session.as_mut() {
+            session.feed = (Some(key), kills);
         }
     }
 

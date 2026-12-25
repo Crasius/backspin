@@ -12,6 +12,9 @@
 //!   a game starts. By hand, and so also during a game, it is read when the pointer comes back to
 //!   the page after a trip to the account page, and for a clip the user asked to upload before the
 //!   account was known. Nothing asks in between.
+//! - **The last read is kept** (`crate::seen`) and holds from the add-on's start until the next
+//!   one: the page shows the plan at once and a clip can be shared, also while a game runs. The
+//!   service still answers for each upload and link by the plan as it is.
 //! - **A sign-in** (`crate::service::sign_in`) ends with the browser's redirect, or after
 //!   [`TRIP`] without one. One asked for while a sign-out still speaks to the service starts after
 //!   it: both use the one line of the tokens, and the end of the sign-out closes the line and
@@ -43,6 +46,7 @@ use crate::addon::LABEL;
 use crate::place::Standing;
 use crate::purge;
 use crate::run::World;
+use crate::seen::{self, Seen};
 use crate::service::answers::{Account, PlanStatus, Storage};
 use crate::service::sign_in::{self, Attempt, Outcome};
 use crate::service::{Api, News, NoRoom, Refused, Why};
@@ -125,10 +129,10 @@ pub(crate) struct CloudDesk {
     storage: Storage,
     /// The add-on reads the account from then on.
     next_read: Timestamp,
-    /// When the last read came back well.
+    /// When the last read that came back well was asked for.
     read_at: Option<Timestamp>,
-    /// The read on its way, and whether the user asked for it.
-    reading: Option<(Arc<Api>, bool)>,
+    /// The read on its way, whether the user asked for it, and since when.
+    reading: Option<(Arc<Api>, bool, Timestamp)>,
     /// Why the last read failed.
     trouble: Option<Kept>,
     /// The sign-in in the browser, and when it is given up.
@@ -156,11 +160,19 @@ impl CloudDesk {
             tracing::warn!("The add-on's settings: {note:?}");
         }
         let next_read = office.ways.clock.now();
+        let settings = loaded.settings;
+        let mut seen = None;
+        if office.ways.tokens.is_signed_in() {
+            seen = seen::load(&office.paths, settings.account.as_ref());
+        } else {
+            seen::forget(&office.paths);
+        }
+        let (account, storage) = seen.map(|seen| (seen.account, seen.storage)).unzip();
         Self {
             office,
-            settings: loaded.settings,
-            account: None,
-            storage: Storage::default(),
+            settings,
+            account,
+            storage: storage.unwrap_or_default(),
             next_read,
             read_at: None,
             reading: None,
@@ -294,6 +306,7 @@ impl CloudDesk {
     /// Everything of the account goes from this PC's view of it; the clips and their copies stay.
     fn signed_out(&mut self, note: Option<Kept>, moves: &mut Moves<Mail>) {
         moves.stop_running();
+        seen::forget(&self.office.paths);
         self.account = None;
         self.storage = Storage::default();
         self.trouble = None;
@@ -320,7 +333,10 @@ impl CloudDesk {
             return;
         }
         let api = Arc::new(Api::new(Arc::clone(&self.office.ways.tokens)));
-        self.reading = Some((Arc::clone(&api), by_hand));
+        let now = self.now();
+        self.reading = Some((Arc::clone(&api), by_hand, now));
+        // What asks for a read from here on may have come too late for this one: it gets another.
+        self.next_read = now + ROUND;
         let (post, shares) = (self.office.post.clone(), Arc::clone(&self.office.shares));
         let paths = self.office.paths.clone();
         spawn("cloud-account", move || {
@@ -350,7 +366,7 @@ impl CloudDesk {
     }
 
     fn was_read(&mut self, read: Result<(Account, Storage), Refused>, moves: &mut Moves<Mail>) {
-        self.reading = None;
+        let asked_at = self.reading.take().map(|(_, _, at)| at);
         if !self.is_signed_in() {
             return;
         }
@@ -366,9 +382,9 @@ impl CloudDesk {
                 return;
             }
         };
-        self.next_read = now + ROUND;
-        self.read_at = Some(now);
+        self.read_at = asked_at;
         self.trouble = None;
+        seen::save(&self.office.paths, &Seen { account: account.clone(), storage });
         self.storage = storage;
         self.take_account(account, moves);
         if self.has_running_plan() {
@@ -585,7 +601,7 @@ impl Desk for CloudDesk {
             self.note = Some(kept!("note.nobody_back"));
         }
         if in_game {
-            if let Some((api, false)) = &self.reading {
+            if let Some((api, false, _)) = &self.reading {
                 api.hang_up();
             }
             if let Some(target) = &self.purging {
@@ -593,7 +609,8 @@ impl Desk for CloudDesk {
             }
         }
         // A clip the user asked for does not wait for the add-on's own round.
-        if moves.has_asked() && self.account.is_none() && now >= self.next_read {
+        let is_unread = self.account.is_none() || self.read_at.is_none();
+        if moves.has_asked() && is_unread && now >= self.next_read {
             self.read(true);
         }
         if let Some(shortage) = &mut self.shortage

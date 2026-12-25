@@ -5,7 +5,7 @@
 //! They are the rules every storage add-on has (`bsp_cloud::settings`) and the account of the last
 //! sign-in ([`account_id`]). The account names the copies in the sidecars, so clips of another
 //! account are never taken for this one's; it stays after a sign-out, because the clips do. No
-//! token and no e-mail address is in the file.
+//! token and no e-mail address is in this file.
 //!
 //! **Defaults** (our own, as the other storage add-ons'): clips go after a month, auto clips and
 //! the user's own clips, no long recordings, the video kept on this PC, links in the recorded

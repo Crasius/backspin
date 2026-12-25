@@ -43,6 +43,7 @@ mod place;
 mod platform;
 mod purge;
 mod run;
+mod seen;
 mod service;
 mod settings;
 mod share;

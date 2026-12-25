@@ -57,7 +57,6 @@ mod encode;
 mod fit;
 mod frames;
 mod job;
-mod keep;
 mod mix;
 mod paint;
 mod pick;
@@ -100,7 +99,7 @@ pub fn run(
     told: &mut dyn FnMut(Event),
 ) -> Result<Report, ExportError> {
     if job.video == Video::Keep {
-        return keep::run(job, clock, control, told);
+        return write::keep::run(job, clock, control, told);
     }
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;

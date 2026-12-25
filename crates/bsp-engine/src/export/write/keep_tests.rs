@@ -17,7 +17,7 @@ use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 
-use super::super::{Control, ExportError, Job, Report, Sound, Video};
+use crate::export::{Control, ExportError, Job, Report, Sound, Video};
 
 fn still() -> ManualClock {
     ManualClock::new(Timestamp::default(), WallTime::default())
@@ -37,7 +37,7 @@ fn job(source: &Path, name: &str, video: Video) -> Job {
 }
 
 fn run(job: &Job) -> Report {
-    super::super::run(job, &still(), &Control::new(), &mut |_| {}).expect("the export runs")
+    crate::export::run(job, &still(), &Control::new(), &mut |_| {}).expect("the export runs")
 }
 
 /// Every video sample of the file at `path`, and its tracks' count.
@@ -95,7 +95,7 @@ fn a_kept_picture_takes_any_chroma_and_a_part_and_a_cancel_leaves_no_file() {
     let cancelled = Control::new();
     cancelled.cancel();
     let gone = Job { destination: dir.join("gone.mp4"), ..job };
-    let ended = super::super::run(&gone, &still(), &cancelled, &mut |_| {});
+    let ended = crate::export::run(&gone, &still(), &cancelled, &mut |_| {});
     assert!(matches!(ended, Err(ExportError::Cancelled)), "{ended:?}");
     assert!(!gone.destination.exists() && !dir.join("gone.mp4.part").exists());
 }

@@ -1,5 +1,5 @@
 //! The last step of an export: the new file, written from one pass's encoded video in the
-//! spool, or the clip's own (`super::keep`), and the sound, copied from the clip or mixed
+//! spool, or the clip's own ([`keep`]), and the sound, copied from the clip or mixed
 //! (`super::mix`).
 //!
 //! - **Times.** Without a frame-rate cut every frame keeps the clip's own tick; with one, the
@@ -8,6 +8,8 @@
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
 //! - **Cancelled** while it writes, the writer removes its `.part` file; the pause does not
 //!   reach this step, which takes seconds.
+
+pub(super) mod keep;
 
 use std::path::Path;
 

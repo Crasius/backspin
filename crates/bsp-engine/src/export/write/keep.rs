@@ -1,10 +1,10 @@
-//! The export that keeps the picture ([`Video::Keep`](super::Video::Keep)): the clip's encoded
+//! The export that keeps the picture ([`Video::Keep`](super::super::Video::Keep)): the clip's encoded
 //! video as bytes with one mixed sound track, or with its tracks as they are.
 //!
 //! A browser and most chats play only a file's first sound track, so a clip with the game and
 //! the microphone on two tracks needs a file of its own to be heard whole. Its picture needs
 //! none: encoding it again would cost quality, time and the graphics card. So this path reads
-//! and mixes the sound (`super::mix`) and writes the new file (`super::write`); it opens no
+//! and mixes the sound (`crate::export::mix`) and writes the new file (`super::write`); it opens no
 //! decoder and no encoder, and takes what those refuse, such as a 10-bit clip.
 //!
 //! A part that does not start at a keyframe brings the frames before it from the keyframe on,
@@ -12,13 +12,13 @@
 
 use bsp_model::time::Clock;
 
-use super::fit::{self, Target};
-use super::source::Clip;
-use super::write::{NewFile, Tracks};
-use super::{Control, Event, ExportError, Job, Progress, Report, Step, Timings};
+use super::super::fit::{self, Target};
+use super::super::source::Clip;
+use super::super::{Control, Event, ExportError, Job, Progress, Report, Step, Timings};
+use super::{NewFile, Tracks};
 
 /// Runs `job`, whose picture stays as it is, to its end (module doc).
-pub(super) fn run(
+pub(in crate::export) fn run(
     job: &Job,
     clock: &dyn Clock,
     control: &Control,

@@ -3,6 +3,7 @@
 //! is refused; and of the ids a profile names, resolved against its game's kinds: any
 //! moment the game declares, in every place an id stands, and nothing else.
 
+use bsp_i18n::Text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, Words};
 
 use super::shipped::{self, kind};
@@ -11,7 +12,12 @@ use super::{Profile, ProfileError};
 /// A moment no shipped game declares.
 static OBJECTIVE: EventDef = EventDef {
     id: "objective",
-    words: Words { one: "Objective", many: "Objectives", title: "objective", hint: None },
+    words: Words {
+        one: Text::plain("Objective"),
+        many: Text::plain("Objectives"),
+        title: Text::plain("objective"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Trophy,
     clip: ClipDefault::new(true, 6, 2),

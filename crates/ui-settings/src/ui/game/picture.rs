@@ -101,7 +101,7 @@ fn chip(ui: &mut Ui, icon: icons::Icon, name: &str, rect: Rect) -> Response {
 /// rect the row takes with it.
 pub(crate) fn credit(ui: &Ui, game: &Listed, from: Option<GamePicture>, chips: Rect) -> Rect {
     let credit = match from {
-        Some(GamePicture::BuiltIn) => builtin_art(&game.id).map(|art| art.credit),
+        Some(GamePicture::BuiltIn) => builtin_art(&game.id).map(|art| art.credit.get()),
         _ => None,
     };
     let Some(credit) = credit else {

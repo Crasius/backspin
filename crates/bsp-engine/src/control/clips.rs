@@ -365,7 +365,7 @@ pub(super) fn on_source_event(control: &mut Control, run: usize, source: GameSou
     }
     tracing::info!(
         "event: {} from {}, {} %, at {:.3} s",
-        event.kind.def().words.one,
+        event.kind.def().words.one.source(),
         source.label(control.catalog.name_of(&game)),
         event.confidence.as_percent(),
         seconds(event.time)
@@ -465,7 +465,8 @@ pub(super) fn cut_auto(
         Some(_) => save(control, run, ClipSource::Auto(request), Cut { anchor, least: None }),
     };
     if saved == Ok(Saved::NotOnScreen) {
-        let kind = request.markers.first().map_or("event", |event| event.kind.def().words.one);
+        let kind =
+            request.markers.first().map_or("event", |event| event.kind.def().words.one.source());
         tracing::info!(
             "an auto clip was skipped: {} {kind}, not on screen",
             control.catalog.name_of(held.game())

@@ -7,10 +7,16 @@ use crate::event::{
     ClipDefault, Confidence, Event, EventDef, EventSource, Mark, Role, ValueWords, Words,
 };
 use crate::time::{TimeSpan, Timestamp};
+use bsp_i18n::Text;
 
 const BLANK: EventDef = EventDef {
     id: "",
-    words: Words { one: "", many: "", title: "", hint: None },
+    words: Words {
+        one: Text::plain(""),
+        many: Text::plain(""),
+        title: Text::plain(""),
+        hint: None,
+    },
     value: None,
     mark: Mark::Plain,
     clip: ClipDefault::new(false, 0, 0),
@@ -21,13 +27,23 @@ const BLANK: EventDef = EventDef {
 /// An objective taken.
 pub(crate) static OBJECTIVE: EventDef = EventDef {
     id: "objective",
-    words: Words { one: "Objective", many: "Objectives", title: "objective", hint: None },
+    words: Words {
+        one: Text::plain("Objective"),
+        many: Text::plain("Objectives"),
+        title: Text::plain("objective"),
+        hint: None,
+    },
     ..BLANK
 };
 /// An objective taken by a capture: it counts as an objective.
 pub(crate) static CAPTURE: EventDef = EventDef {
     id: "capture",
-    words: Words { one: "Capture", many: "Captures", title: "capture", hint: None },
+    words: Words {
+        one: Text::plain("Capture"),
+        many: Text::plain("Captures"),
+        title: Text::plain("capture"),
+        hint: None,
+    },
     mark: Mark::Trophy,
     counts_as: Some("objective"),
     weight: 31,
@@ -36,8 +52,16 @@ pub(crate) static CAPTURE: EventDef = EventDef {
 /// A streak of objectives; three are a hat-trick.
 static SPREE: EventDef = EventDef {
     id: "spree",
-    words: Words { one: "Spree", many: "Sprees", title: "spree", hint: None },
-    value: Some(ValueWords { pattern: "{n} in a row", named: &[(3, "Hat-trick")] }),
+    words: Words {
+        one: Text::plain("Spree"),
+        many: Text::plain("Sprees"),
+        title: Text::plain("spree"),
+        hint: None,
+    },
+    value: Some(ValueWords {
+        pattern: Text::plain("{n} in a row"),
+        named: &[(3, Text::plain("Hat-trick"))],
+    }),
     role: Role::Streak { of: "objective", tiers: &[] },
     ..BLANK
 };

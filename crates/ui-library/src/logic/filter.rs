@@ -334,8 +334,8 @@ pub fn search_text(entry: &ClipEntry, title: &str) -> String {
 }
 
 fn push_names(text: &mut String, kind: &MarkerKind) {
-    push_word(text, &kind.one);
-    push_word(text, &kind.many);
+    push_word(text, kind.one());
+    push_word(text, kind.many());
 }
 
 fn push_word(text: &mut String, word: &str) {

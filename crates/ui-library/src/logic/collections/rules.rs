@@ -137,14 +137,14 @@ impl Words<'_> {
         let kind = kinds::find(self.kinds, &rule.kind);
         let (one, many) = kind.map_or_else(
             || (rule.kind.clone(), rule.kind.clone()),
-            |kind| (kind.one.to_lowercase(), kind.many.to_lowercase()),
+            |kind| (bsp_i18n::inside(kind.one()), bsp_i18n::inside(kind.many())),
         );
         if rule.at_least > 1 { format!("{} {many}", rule.at_least) } else { with_article(&one) }
     }
 
     /// The kind's own plural, for a list of kinds to pick.
     pub fn kind_name(&self, kind: &str) -> String {
-        kinds::find(self.kinds, kind).map_or_else(|| kind.to_owned(), |kind| kind.many.clone())
+        kinds::find(self.kinds, kind).map_or_else(|| kind.to_owned(), |kind| kind.many().to_owned())
     }
 }
 

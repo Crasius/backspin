@@ -119,7 +119,7 @@ pub fn modes(game: &GameProfile) -> Vec<&'static ModeDef> {
 /// How the mode `key` of `game` reads in a sentence (module doc, Match modes).
 fn in_a_match(game: &GameId, key: &str) -> &'static str {
     let mode = bsp_games::by_id(game).and_then(|game| game.mode(key));
-    mode.map_or("this mode", |mode| mode.in_a_match)
+    mode.map_or("this mode", |mode| mode.in_a_match.get())
 }
 
 /// The matches whose mode-off sentence the activity log holds (module doc, Match modes).

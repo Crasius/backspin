@@ -3,6 +3,7 @@
 //! its words, its mark, its shipped clip values and its weight (`bsp_model::event`, module
 //! `def`).
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, Words};
 
 /// A finished run that beat the best earlier run of its series. Its event carries the
@@ -10,7 +11,12 @@ use bsp_model::event::{ClipDefault, EventDef, Mark, Role, Words};
 /// from the run's start (5 s for the countdown), the 6 s after hold the results.
 pub static HIGHSCORE: EventDef = EventDef {
     id: "highscore",
-    words: Words { one: "Highscore", many: "Highscores", title: "highscore", hint: None },
+    words: Words {
+        one: text!("events.highscore.one"),
+        many: text!("events.highscore.many"),
+        title: text!("events.highscore.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Trophy,
     clip: ClipDefault::new(true, 5, 6),

@@ -106,6 +106,13 @@ impl Text {
         Self { catalog, key }
     }
 
+    /// `words` that read the same in every language, for a test's own tables.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn plain(words: &'static str) -> Self {
+        static NO_FILES: Catalog = Catalog::new(&[]);
+        Self::new(&NO_FILES, words)
+    }
+
     /// Its words in the language in use.
     pub fn get(self) -> &'static str {
         self.catalog.say(self.key)

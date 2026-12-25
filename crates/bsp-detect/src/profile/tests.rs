@@ -42,7 +42,7 @@ fn a_game_loads_its_own_profile_in_the_chosen_language_only() {
     assert_eq!(Profile::for_game(finals, Some("xx")).unwrap().made_for().language, "en");
     // The English files offered as German, and as another game's.
     let leak = |files: &'static [(&'static str, &'static [u8])]| -> &'static [HudLanguage] {
-        Box::leak(Box::new([HudLanguage { code: "de", name: "Deutsch", files }]))
+        Box::leak(Box::new([HudLanguage { code: "de", files }]))
     };
     let german = Game {
         hud: Some(HudDef { languages: leak(english.files) }),

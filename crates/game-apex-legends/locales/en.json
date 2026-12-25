@@ -1,0 +1,44 @@
+{
+  "events": {
+    "knock": {
+      "one": "Knock",
+      "many": "Knocks",
+      "title": "knock"
+    },
+    "kill": {
+      "one": "Elimination",
+      "many": "Eliminations",
+      "title": "elimination"
+    },
+    "squad_wipe": {
+      "one": "Squad wipe",
+      "many": "Squad wipes",
+      "title": "squad wipe"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "assist"
+    }
+  },
+  "sources": {
+    "hud": "Your knocks, eliminations, wipes and assists"
+  },
+  "facts": {
+    "16_9_only": {
+      "label": "16:9 only",
+      "hint": "Ultrawide screens are not supported yet."
+    }
+  },
+  "hud": {
+    "kill_notice": {
+      "name": "Kill notice",
+      "place": "below the crosshair"
+    },
+    "spectating_bar": {
+      "name": "Spectating bar",
+      "place": "foot of the screen"
+    }
+  },
+  "credit": "Apex Legends art © Electronic Arts Inc. EA and Respawn do not endorse or sponsor this project."
+}

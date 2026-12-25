@@ -21,7 +21,7 @@
 use std::borrow::Cow;
 
 use bsp_integration::language::language_name;
-use bsp_integration::{ColourMode, ColourNeed, Fact, FactKind, HudDef, HudNeeds};
+use bsp_integration::{ColourMode, ColourNeed, Fact, FactKind, HudDef, HudLanguage, HudNeeds};
 
 use crate::game_settings::Found;
 
@@ -76,8 +76,8 @@ pub fn facts(facts: &'static [Fact]) -> Vec<Badge> {
         .iter()
         .map(|fact| Badge {
             sign: Sign::Fact(fact.kind),
-            label: Cow::Borrowed(fact.label),
-            hint: Cow::Borrowed(fact.hint),
+            label: Cow::Borrowed(fact.label.get()),
+            hint: Cow::Borrowed(fact.hint.get()),
             mark: Mark::Plain,
         })
         .collect()
@@ -98,10 +98,10 @@ fn language(game: &str, hud: &HudDef, code: Option<&str>) -> Badge {
         let hint = "Auto clips work in every game language.".to_owned();
         return Badge::plain(Sign::Language, "Any language", hint);
     }
-    let names: Vec<&str> = hud.languages.iter().map(|language| language.name).collect();
+    let names: Vec<&str> = hud.languages.iter().map(HudLanguage::name).collect();
     let list = listed(&names);
     let label = match hud.languages {
-        [one] => one.name.to_owned(),
+        [one] => one.name().to_owned(),
         // Two or three by code; more by the first two and how many follow.
         [first, second, rest @ ..] if rest.len() > 1 => {
             format!("{} · {} +{}", upper(first.code), upper(second.code), rest.len())
@@ -191,14 +191,12 @@ pub fn fits(badge: &Badge) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use bsp_integration::HudLanguage;
-
     use super::*;
 
-    const EN: HudLanguage = HudLanguage { code: "en", name: "English", files: &[] };
-    const DE: HudLanguage = HudLanguage { code: "de", name: "German", files: &[] };
-    const FR: HudLanguage = HudLanguage { code: "fr", name: "French", files: &[] };
-    const ANY_LANGUAGE: HudLanguage = HudLanguage { code: ANY, name: "any language", files: &[] };
+    const EN: HudLanguage = HudLanguage { code: "en", files: &[] };
+    const DE: HudLanguage = HudLanguage { code: "de", files: &[] };
+    const FR: HudLanguage = HudLanguage { code: "fr", files: &[] };
+    const ANY_LANGUAGE: HudLanguage = HudLanguage { code: ANY, files: &[] };
     const NO_HUE: HudNeeds = HudNeeds { language: None, colours: ColourNeed::Any };
     const DEFAULT: HudNeeds = HudNeeds { language: None, colours: ColourNeed::DefaultOnly(None) };
 

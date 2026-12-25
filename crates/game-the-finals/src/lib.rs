@@ -40,6 +40,9 @@
 
 pub mod events;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::text;
 use bsp_integration::language::ini_value;
 use bsp_integration::{
     ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, Setting, SettingFile,
@@ -59,25 +62,25 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::ScreenRules,
-        delivers: "Your kills, assists and revives",
+        delivers: text!("sources.hud"),
         fires: &["kill", "assist", "revive"],
     }],
     hud_elements: &[
         HudElement {
-            name: "Event banner",
-            place: "below the crosshair",
+            name: text!("hud.event_banner.name"),
+            place: text!("hud.event_banner.place"),
             role: ElementRole::Fires(&["kill", "assist", "revive"]),
             parts: &[HudPart::Banner],
         },
         HudElement {
-            name: "Kill marker",
-            place: "around the crosshair",
+            name: text!("hud.kill_marker.name"),
+            place: text!("hud.kill_marker.place"),
             role: ElementRole::Times("kill"),
             parts: &[HudPart::Marker],
         },
         HudElement {
-            name: "Respawn bar",
-            place: "bottom right",
+            name: text!("hud.respawn_bar.name"),
+            place: text!("hud.respawn_bar.place"),
             role: ElementRole::Pauses,
             parts: &[HudPart::Dead],
         },
@@ -91,7 +94,6 @@ pub const GAME: Game = Game {
     hud: Some(HudDef {
         languages: &[hud_language!(
             "en",
-            "English",
             ["profile.json", "manifest.json", "eliminated.png", "assist.png", "revive.png"]
         )],
     }),

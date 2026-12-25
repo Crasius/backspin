@@ -49,6 +49,7 @@
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
 //! - [`tally`]: what a clip's markers count, for titles and the day's ranking.
 //! - [`title`]: the title a clip's events give it.
+//! - [`words`]: the kept English words of kinds and modes, said in the language in use.
 //! - `legacy`: the kinds and the marker shapes of the versions before 6.
 //! - [`copy`]: a clip's copies on the targets of add-ons, and where a clip is.
 //! - [`course`]: the round states and matches a long recording's game reported while it ran.
@@ -71,6 +72,7 @@ pub mod tally;
 #[cfg(test)]
 pub(crate) mod test_markers;
 pub mod title;
+pub mod words;
 
 use std::path::Path;
 

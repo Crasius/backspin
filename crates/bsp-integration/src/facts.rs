@@ -11,14 +11,16 @@
 //!   the page draws the sign of its kind, so every game's badges share one look.
 //! - **No hedges.** A fact says what holds, not how often detection misses.
 
+use bsp_i18n::Text;
+
 /// One fact of a game's auto clips (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fact {
     pub kind: FactKind,
     /// What the badge says: at most three words.
-    pub label: &'static str,
+    pub label: Text,
     /// The badge's tooltip: one short sentence.
-    pub hint: &'static str,
+    pub hint: Text,
 }
 
 /// What a fact is about (module doc, The kind picks the sign).

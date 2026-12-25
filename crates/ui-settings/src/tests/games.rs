@@ -194,7 +194,7 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     open_cs2(&mut harness);
     assert_eq!(tabs(&harness), ["Auto clips", "Recording", "Audio"]);
     let declared = bsp_games::by_id(&cs2()).expect("CS2 is registered").events;
-    let expected: Vec<&str> = declared.iter().map(|def| def.words.one).collect();
+    let expected: Vec<&str> = declared.iter().map(|def| def.words.one.get()).collect();
     assert_eq!(target_rows(&harness), expected, "declared order");
     assert!(shows(&harness, "In one round"), "the streak's, from its condition");
     assert!(!has(&harness, Role::Label, "Bookmark"), "the bookmark is no target");

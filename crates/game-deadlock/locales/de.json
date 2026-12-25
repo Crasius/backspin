@@ -1,0 +1,33 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    }
+  },
+  "sources": {
+    "hud": "Deine Kills und Assists"
+  },
+  "hud": {
+    "kill_badges": {
+      "name": "Kill-Abzeichen",
+      "place": "oben in der Mitte"
+    },
+    "respawn_label": {
+      "name": "Respawn-Anzeige",
+      "place": "unten in der Mitte"
+    }
+  }
+}

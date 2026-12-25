@@ -325,7 +325,7 @@ fn the_games_pages_render_as_their_boards() {
     // of them.
     let declared = bsp_games::by_id(&GameId::new("cs2")).expect("CS2 is registered").events;
     let tops: Vec<f32> =
-        declared.iter().map(|def| rect(&stage, Role::Label, def.words.one).top()).collect();
+        declared.iter().map(|def| rect(&stage, Role::Label, def.words.one.get()).top()).collect();
     assert!(tops.is_sorted_by(|above, below| above < below), "declared order: {tops:?}");
     let first = rect(&stage, Role::Switch, "Multi-kill On");
     let last = rect(&stage, Role::Switch, "Death On");

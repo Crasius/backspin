@@ -6,6 +6,9 @@
 //! entries and no declaration. A clip keeps its words when its game later renames or drops a kind,
 //! as it keeps its game's name.
 //!
+//! - **In English, said in the language in use** (module [`super::words`]): the fields hold the
+//!   words as the file keeps them; a surface shows [`MarkerKind::one`], [`MarkerKind::many`],
+//!   [`MarkerKind::title`] and [`MarkerKind::label`].
 //! - **Which entries a clip holds** ([`describe`]): one per id its markers use; one per id such
 //!   an entry names (the kinds it counts as, the kind a streak counts); and the streaks over
 //!   those kinds, since a kind a streak counts reads with its count ("1 kill", [`super::title`]).
@@ -26,6 +29,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::legacy;
 use super::marker::ClipMarker;
+use super::words;
 use crate::event::{BOOKMARK, EventDef, Mark, Role, ValueWords};
 
 /// The id of the kill streak in files from before version 6. The library's filter of those
@@ -65,9 +69,9 @@ impl MarkerKind {
     pub fn of_def(def: &EventDef, events: &[&'static EventDef]) -> Self {
         Self {
             id: def.id.to_owned(),
-            one: def.words.one.to_owned(),
-            many: def.words.many.to_owned(),
-            title: def.words.title.to_owned(),
+            one: def.words.one.source().to_owned(),
+            many: def.words.many.source().to_owned(),
+            title: def.words.title.source().to_owned(),
             value: def.value.as_ref().map(ValueText::of_words),
             mark: def.mark,
             counts_as: def.ancestors(events).map(|ancestor| ancestor.id.to_owned()).collect(),
@@ -88,7 +92,37 @@ impl MarkerKind {
     /// What a marker of this kind with `value` reads as: its value's words where the kind has
     /// them ("3K", "Ace", "Clutch 1v2"), else the kind's one word ("Kill").
     pub fn label(&self, value: u32) -> String {
-        self.value.as_ref().map_or_else(|| self.one.clone(), |words| words.label(value))
+        let Some(words) = &self.value else { return self.one().to_owned() };
+        if let Some(name) = self.value_name(value) {
+            return name.to_owned();
+        }
+        let pattern = |_, value: Option<ValueWords>| value.map(|value| value.pattern);
+        words::of_kind(&self.id, &words.pattern, pattern).replace("{n}", &value.to_string())
+    }
+
+    /// The name `value` has of its own ("Ace").
+    pub fn value_name(&self, value: u32) -> Option<&str> {
+        let named = self.value.as_ref()?.named.iter().find(|named| named.value == value)?;
+        let said = |_, words: Option<ValueWords>| {
+            let declared = words.map_or(&[][..], |words| words.named);
+            declared.iter().filter(move |(named, _)| *named == value).map(|(_, name)| *name)
+        };
+        Some(words::of_kind(&self.id, &named.name, said))
+    }
+
+    /// Its one word, in the language in use.
+    pub fn one(&self) -> &str {
+        words::of_kind(&self.id, &self.one, |words, _| [words.one])
+    }
+
+    /// Its word for several, in the language in use.
+    pub fn many(&self) -> &str {
+        words::of_kind(&self.id, &self.many, |words, _| [words.many])
+    }
+
+    /// Its word inside a title, in the language in use.
+    pub fn title(&self) -> &str {
+        words::of_kind(&self.id, &self.title, |words, _| [words.title])
     }
 }
 
@@ -113,22 +147,11 @@ impl ValueText {
     fn of_words(words: &ValueWords) -> Self {
         let named = words.named.iter();
         Self {
-            pattern: words.pattern.to_owned(),
+            pattern: words.pattern.source().to_owned(),
             named: named
-                .map(|&(value, name)| NamedValue { value, name: name.to_owned() })
+                .map(|&(value, name)| NamedValue { value, name: name.source().to_owned() })
                 .collect(),
         }
-    }
-
-    /// The name `value` has of its own ("Ace").
-    pub fn name(&self, value: u32) -> Option<&str> {
-        self.named.iter().find(|named| named.value == value).map(|named| named.name.as_str())
-    }
-
-    /// The words of `value`: its own name, else the pattern with the value in it.
-    pub fn label(&self, value: u32) -> String {
-        self.name(value)
-            .map_or_else(|| self.pattern.replace("{n}", &value.to_string()), str::to_owned)
     }
 }
 

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::event::{ClipDefault, Mark, Words};
+use bsp_i18n::Text;
 
 const fn kind(
     id: &'static str,
@@ -14,7 +15,12 @@ const fn kind(
 ) -> EventDef {
     EventDef {
         id,
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip,

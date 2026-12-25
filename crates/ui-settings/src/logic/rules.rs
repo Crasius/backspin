@@ -110,14 +110,14 @@ fn row(table: &RuleTable, target: &Target, rounds: bool) -> Row {
         Some(Condition::Tiers(_)) => Some(Cow::Borrowed("In one round")),
         Some(Condition::Least { .. }) => {
             let of = target.streak.as_ref().map_or(def, |streak| counted(table, def, streak));
-            let many = of.words.many.to_lowercase();
+            let many = bsp_i18n::inside(of.words.many.get());
             Some(Cow::Owned(format!("At least this many {many} in one fight")))
         }
-        None => def.words.hint.map(Cow::Borrowed),
+        None => def.words.hint.map(|hint| Cow::Borrowed(hint.get())),
     };
     Row {
         id: def.id,
-        label: def.words.one,
+        label: def.words.one.get(),
         hint,
         condition,
         before: target.pre_roll,
@@ -150,7 +150,7 @@ fn condition(
     let of = counted(table, def, streak).words;
     Condition::Least {
         count: streak.least,
-        name: format!("Least {} of a {}", of.many.to_lowercase(), def.words.title),
+        name: format!("Least {} of a {}", bsp_i18n::inside(of.many.get()), def.words.title),
         signs: (format!("One {} fewer", of.title), format!("One {} more", of.title)),
     }
 }

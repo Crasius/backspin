@@ -52,6 +52,8 @@ mod poll;
 mod report;
 mod stats_files;
 
+bsp_i18n::catalog!("en", "de");
+
 use bsp_model::event::{self, EventDef};
 use bsp_model::game::{GameId, GameProfile, GameSource, ModeDef};
 

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Weak, mpsc};
 
 use bsp_capture::{GameSighting, WatchEvent};
+use bsp_i18n::Text;
 use bsp_integration::Game;
 use bsp_model::clip::Sidecar;
 use bsp_model::event::{ClipDefault, Confidence, EventDef, EventSource, Mark, Role, Words};
@@ -35,7 +36,12 @@ const ASSIST: &str = "assist";
 /// The one kind of [`OWN_GAME`], which no shipped game declares: on, 6 s before and 2 s after.
 pub(super) static OBJECTIVE: EventDef = EventDef {
     id: "objective",
-    words: Words { one: "Objective", many: "Objectives", title: "objective", hint: None },
+    words: Words {
+        one: Text::plain("Objective"),
+        many: Text::plain("Objectives"),
+        title: Text::plain("objective"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Trophy,
     clip: ClipDefault::new(true, 6, 2),

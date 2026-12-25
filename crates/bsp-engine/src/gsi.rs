@@ -284,7 +284,11 @@ impl Gsi {
             MatchGate::ModeOff(mode) => {
                 if let Some(seen) = self.matches.get_mut(game).filter(|m| !m.off_said) {
                     seen.off_said = true;
-                    tracing::info!("{}: auto clips are off in {}", label_of(game), mode.in_a_match);
+                    tracing::info!(
+                        "{}: auto clips are off in {}",
+                        label_of(game),
+                        mode.in_a_match.source()
+                    );
                 }
                 false
             }

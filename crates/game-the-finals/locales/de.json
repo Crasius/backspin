@@ -1,0 +1,42 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "Assist"
+    },
+    "revive": {
+      "one": "Wiederbelebung",
+      "many": "Wiederbelebungen",
+      "title": "Wiederbelebung"
+    }
+  },
+  "sources": {
+    "hud": "Deine Kills, Assists und Wiederbelebungen"
+  },
+  "hud": {
+    "event_banner": {
+      "name": "Ereignisbanner",
+      "place": "unter dem Fadenkreuz"
+    },
+    "kill_marker": {
+      "name": "Kill-Marker",
+      "place": "um das Fadenkreuz"
+    },
+    "respawn_bar": {
+      "name": "Respawn-Leiste",
+      "place": "unten rechts"
+    }
+  }
+}

@@ -278,7 +278,7 @@ fn items(page: &Page<'_>, filter: &ClipFilter, rule: Option<Rule>) -> Vec<Item> 
                 let held = filter.events.iter().find(|event| event.kind == kind.id);
                 items.push(Item::Row {
                     lead: check(held.is_some()),
-                    label: kind.one.clone(),
+                    label: kind.one().to_owned(),
                     act: Act::Event(kind.id.clone()),
                     at_least: held.map(|event| (kind.id.clone(), event.at_least.max(1))),
                 });

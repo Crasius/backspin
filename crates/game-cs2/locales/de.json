@@ -1,0 +1,60 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "Multikill",
+      "count": "{n}K",
+      "ace": "Ass"
+    },
+    "headshot": {
+      "one": "Kopfschuss",
+      "many": "Kopfschüsse",
+      "title": "Kopfschuss"
+    },
+    "one_tap": {
+      "one": "One-Tap",
+      "many": "One-Taps",
+      "title": "One-Tap"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "Kill"
+    },
+    "round_win": {
+      "one": "Runde gewonnen",
+      "many": "Rundensiege",
+      "title": "Runde gewonnen"
+    },
+    "match_win": {
+      "one": "Match gewonnen",
+      "many": "Matchsiege",
+      "title": "Match gewonnen"
+    },
+    "death": {
+      "one": "Tod",
+      "many": "Tode",
+      "title": "Tod"
+    }
+  },
+  "sources": {
+    "game": "Deine Kills, Tode, Runden und Siege"
+  },
+  "modes": {
+    "competitive": "Wettkampf und Premier",
+    "wingman": "Wingman",
+    "casual": "Casual",
+    "deathmatch": "Deathmatch",
+    "arms_race": "Wettrüsten",
+    "retakes": "Retakes",
+    "workshop": {
+      "label": "Workshop-Karten",
+      "in_a_match": "einer Workshop- oder eigenen Karte"
+    },
+    "other": {
+      "label": "Andere Modi",
+      "in_a_match": "diesem Modus"
+    }
+  }
+}

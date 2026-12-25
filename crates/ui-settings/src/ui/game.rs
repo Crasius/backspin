@@ -464,9 +464,9 @@ fn modes(ui: &mut Ui, page: &mut SettingsPage, text: &GameText, now: f64) {
         let game = &text.game.id;
         for mode in &text.modes {
             let mut on = page.draft.integrations.auto_clips_in(game, mode);
-            let words = list_words(mode.label, None);
+            let words = list_words(mode.label.get(), None);
             let changed = card.row(ui, words, tokens::LIST_ROW, |ui, label| {
-                controls::switch(ui, &mut on, (mode.label, label))
+                controls::switch(ui, &mut on, (mode.label.get(), label))
             });
             if changed {
                 page.draft.integrations.set_auto_clips_in(game, mode, on);

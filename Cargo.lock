@@ -773,6 +773,7 @@ name = "bsp-detect"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "bsp-testkit",
@@ -811,6 +812,7 @@ dependencies = [
  "bsp-events",
  "bsp-games",
  "bsp-gpu",
+ "bsp-i18n",
  "bsp-input",
  "bsp-integration",
  "bsp-media",
@@ -832,6 +834,7 @@ name = "bsp-events"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "bsp-policy",
@@ -851,6 +854,7 @@ name = "bsp-games"
 version = "0.7.3"
 dependencies = [
  "bsp-detect",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "game-aimlab",
@@ -902,6 +906,7 @@ dependencies = [
 name = "bsp-integration"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
  "serde",
  "serde_json",
@@ -945,6 +950,7 @@ dependencies = [
 name = "bsp-policy"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-model",
 ]
 
@@ -1005,6 +1011,7 @@ name = "bsp-store"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
  "bsp-testkit",
  "serde",
@@ -1992,6 +1999,7 @@ dependencies = [
 name = "game-aimlab"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -2002,6 +2010,7 @@ dependencies = [
 name = "game-apex-legends"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2010,6 +2019,7 @@ dependencies = [
 name = "game-battlefield-6"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2018,6 +2028,7 @@ dependencies = [
 name = "game-cs2"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -2029,6 +2040,7 @@ dependencies = [
 name = "game-deadlock"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2037,6 +2049,7 @@ dependencies = [
 name = "game-dota2"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "serde",
@@ -2047,6 +2060,7 @@ dependencies = [
 name = "game-kovaaks"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2055,6 +2069,7 @@ dependencies = [
 name = "game-league"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "ring",
@@ -2067,6 +2082,7 @@ dependencies = [
 name = "game-overwatch"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2075,6 +2091,7 @@ dependencies = [
 name = "game-the-finals"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
 ]
@@ -2084,6 +2101,7 @@ name = "game-valorant"
 version = "0.7.3"
 dependencies = [
  "base64 0.23.1",
+ "bsp-i18n",
  "bsp-integration",
  "bsp-model",
  "ring",
@@ -5006,6 +5024,7 @@ name = "ui-library"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-store",
@@ -5055,6 +5074,7 @@ name = "ui-settings"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-integration",
  "bsp-ipc",

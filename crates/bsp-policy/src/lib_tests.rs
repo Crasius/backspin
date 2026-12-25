@@ -9,6 +9,7 @@
 //! which only feeds the streak, brings the streak's 12 s and 4 s. The default two-minute replay
 //! buffer makes a group final at the latest 115 s after its window's start.
 
+use bsp_i18n::Text;
 use bsp_model::event::{ClipDefault, Event, EventDef, EventSource, Mark, Role, Words};
 use bsp_model::game::GameId;
 use bsp_model::settings::{AutoClipSettings, RuleTable, Streak, Target};
@@ -24,7 +25,12 @@ const fn kind(
 ) -> EventDef {
     EventDef {
         id,
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip,

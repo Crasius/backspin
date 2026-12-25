@@ -8,13 +8,22 @@
 //!   before the kinds were declared.
 //! - **No headshots, no rounds:** the game has neither.
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
 
 /// Several kills in one fight; no source sends its count (module doc).
 pub static MULTI_KILL: EventDef = EventDef {
     id: "multi_kill",
-    words: Words { one: "Multi-kill", many: "Multi-kills", title: "multi-kill", hint: None },
-    value: Some(ValueWords { pattern: "{n}K", named: &[(5, "Ace")] }),
+    words: Words {
+        one: text!("events.multi_kill.one"),
+        many: text!("events.multi_kill.many"),
+        title: text!("events.multi_kill.title"),
+        hint: None,
+    },
+    value: Some(ValueWords {
+        pattern: text!("events.multi_kill.count"),
+        named: &[(5, text!("events.multi_kill.ace"))],
+    }),
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 12, 4),
     role: Role::Streak { of: "kill", tiers: &[] },
@@ -25,7 +34,12 @@ pub static MULTI_KILL: EventDef = EventDef {
 /// A kill.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Kill", many: "Kills", title: "kill", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(false, 10, 3),
@@ -37,7 +51,12 @@ pub static KILL: EventDef = EventDef {
 /// The player's side won the match.
 pub static MATCH_WIN: EventDef = EventDef {
     id: "match_win",
-    words: Words { one: "Match won", many: "Match wins", title: "match won", hint: None },
+    words: Words {
+        one: text!("events.match_win.one"),
+        many: text!("events.match_win.many"),
+        title: text!("events.match_win.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Square,
     clip: ClipDefault::new(false, 20, 5),
@@ -49,7 +68,12 @@ pub static MATCH_WIN: EventDef = EventDef {
 /// The player died. It names no clip.
 pub static DEATH: EventDef = EventDef {
     id: "death",
-    words: Words { one: "Death", many: "Deaths", title: "death", hint: None },
+    words: Words {
+        one: text!("events.death.one"),
+        many: text!("events.death.many"),
+        title: text!("events.death.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Cross,
     clip: ClipDefault::new(false, 10, 3),
@@ -61,7 +85,12 @@ pub static DEATH: EventDef = EventDef {
 /// The player helped with a kill.
 pub static ASSIST: EventDef = EventDef {
     id: "assist",
-    words: Words { one: "Assist", many: "Assists", title: "assist", hint: None },
+    words: Words {
+        one: text!("events.assist.one"),
+        many: text!("events.assist.many"),
+        title: text!("events.assist.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::TriangleUp,
     clip: ClipDefault::new(false, 8, 3),

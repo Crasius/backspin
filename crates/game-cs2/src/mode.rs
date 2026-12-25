@@ -19,6 +19,7 @@
 //!   field tells the two apart, so no clip claims one of them). A mode we do not know has no such
 //!   word; its clips carry the value the game sent.
 
+use bsp_i18n::{Text, text};
 use bsp_model::game::ModeDef;
 
 /// One match mode of CS2 (module doc).
@@ -52,36 +53,36 @@ impl Cs2Mode {
         }
     }
 
-    /// The mode's word on a clip (module doc, On a clip); `None` for a mode we do not know.
+    /// The mode's word on a clip, in English as its file keeps it (module doc, On a clip); `None` for a mode we do not know.
     pub fn on_a_clip(self) -> Option<&'static str> {
-        (self != Self::Other).then(|| self.def().label)
+        (self != Self::Other).then(|| self.def().label.source())
     }
 }
 
-const fn mode(key: &'static str, label: &'static str, on_by_default: bool) -> ModeDef {
+const fn mode(key: &'static str, label: Text, on_by_default: bool) -> ModeDef {
     ModeDef { key, label, in_a_match: label, on_by_default, switch: true }
 }
 
 /// Every mode, in the order the settings list them: the defaults that are on first. The keys
 /// are the settings file's.
 pub static MODES: [ModeDef; 8] = [
-    mode("competitive", "Competitive and Premier", true),
-    mode("wingman", "Wingman", true),
-    mode("casual", "Casual", false),
-    mode("deathmatch", "Deathmatch", false),
-    mode("arms_race", "Arms Race", false),
-    mode("retakes", "Retakes", false),
+    mode("competitive", text!("modes.competitive"), true),
+    mode("wingman", text!("modes.wingman"), true),
+    mode("casual", text!("modes.casual"), false),
+    mode("deathmatch", text!("modes.deathmatch"), false),
+    mode("arms_race", text!("modes.arms_race"), false),
+    mode("retakes", text!("modes.retakes"), false),
     ModeDef {
         key: "workshop",
-        label: "Workshop maps",
-        in_a_match: "a workshop or custom map",
+        label: text!("modes.workshop.label"),
+        in_a_match: text!("modes.workshop.in_a_match"),
         on_by_default: false,
         switch: true,
     },
     ModeDef {
         key: "other",
-        label: "Other modes",
-        in_a_match: "this mode",
+        label: text!("modes.other.label"),
+        in_a_match: text!("modes.other.in_a_match"),
         on_by_default: true,
         switch: false,
     },

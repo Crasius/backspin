@@ -518,8 +518,8 @@ mod tests {
         let cs2 = GameId::new("cs2");
         let mode = |key, on_by_default, switch| ModeDef {
             key,
-            label: key,
-            in_a_match: key,
+            label: bsp_i18n::Text::plain(key),
+            in_a_match: bsp_i18n::Text::plain(key),
             on_by_default,
             switch,
         };

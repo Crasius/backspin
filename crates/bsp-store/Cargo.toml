@@ -50,6 +50,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
 # The drag's test reads the files back from its data object (`IDataObject::GetData`).

@@ -21,12 +21,13 @@
 //! - **The Scenario facet** of a clip from before the facets is read from a highscore's title
 //!   (`super::facets`): [`HIGHSCORE`] is the id that names such a clip.
 
+use bsp_i18n::{Text, text};
 use serde::Deserialize;
 
 use super::Label;
 use super::kinds::{MarkerKind, NamedValue, ValueText};
 use super::marker::ClipMarker;
-use crate::event::{Confidence, EventSource, Mark};
+use crate::event::{BOOKMARK, Confidence, EventSource, Mark, ValueWords, Words};
 use crate::time::TimeSpan;
 
 /// The id of a highscore (module doc, The Scenario facet).
@@ -40,10 +41,8 @@ pub(super) const MULTI_KILL: &str = "multi_kill";
 /// One kind of the table (module doc).
 struct Old {
     id: &'static str,
-    /// One, many, and the title's word.
-    words: [&'static str; 3],
-    /// The pattern of its value's words and the values with a name of their own.
-    value: Option<(&'static str, &'static [(u32, &'static str)])>,
+    words: Words,
+    value: Option<ValueWords>,
     mark: Mark,
     counts_as: &'static [&'static str],
     weight: u8,
@@ -51,21 +50,21 @@ struct Old {
 }
 
 impl Old {
-    const fn plain(id: &'static str, words: [&'static str; 3], mark: Mark, weight: u8) -> Self {
+    const fn plain(id: &'static str, words: Words, mark: Mark, weight: u8) -> Self {
         Self { id, words, value: None, mark, counts_as: &[], weight, streak_of: None }
     }
 
     fn entry(&self) -> MarkerKind {
-        let [one, many, title] = self.words.map(str::to_owned);
-        let named = |&(value, name): &(u32, &str)| NamedValue { value, name: name.to_owned() };
+        let word = |text: Text| text.source().to_owned();
+        let named = |&(value, name): &(u32, Text)| NamedValue { value, name: word(name) };
         MarkerKind {
             id: self.id.to_owned(),
-            one,
-            many,
-            title,
-            value: self.value.map(|(pattern, names)| ValueText {
-                pattern: pattern.to_owned(),
-                named: names.iter().map(named).collect(),
+            one: word(self.words.one),
+            many: word(self.words.many),
+            title: word(self.words.title),
+            value: self.value.map(|value| ValueText {
+                pattern: word(value.pattern),
+                named: value.named.iter().map(named).collect(),
             }),
             mark: self.mark,
             counts_as: self.counts_as.iter().map(|&id| id.to_owned()).collect(),
@@ -78,37 +77,155 @@ impl Old {
 /// The twelve kinds (module doc, The table). The weights are those the shipped games declare
 /// for the same ids (`crate::event`'s definitions, Weights); the clutch's 45 puts it ahead of a
 /// kill in a title, where it stood.
-const TABLE: [Old; 12] = [
-    Old::plain(KILL, ["Kill", "Kills", "kill"], Mark::Diamond, 40),
+static TABLE: [Old; 12] = [
+    Old::plain(
+        KILL,
+        Words {
+            one: text!("kinds.kill.one"),
+            many: text!("kinds.kill.many"),
+            title: text!("kinds.kill.title"),
+            hint: None,
+        },
+        Mark::Diamond,
+        40,
+    ),
     Old {
         counts_as: &[KILL],
-        ..Old::plain(HEADSHOT, ["Headshot", "Headshots", "headshot"], Mark::RingWithDot, 42)
+        ..Old::plain(
+            HEADSHOT,
+            Words {
+                one: text!("kinds.headshot.one"),
+                many: text!("kinds.headshot.many"),
+                title: text!("kinds.headshot.title"),
+                hint: None,
+            },
+            Mark::RingWithDot,
+            42,
+        )
     },
     Old {
         counts_as: &[HEADSHOT, KILL],
-        ..Old::plain(ONE_TAP, ["One-tap", "One-taps", "one-tap"], Mark::Bullet, 44)
+        ..Old::plain(
+            ONE_TAP,
+            Words {
+                one: text!("kinds.one_tap.one"),
+                many: text!("kinds.one_tap.many"),
+                title: text!("kinds.one_tap.title"),
+                hint: None,
+            },
+            Mark::Bullet,
+            44,
+        )
     },
-    Old::plain("assist", ["Assist", "Assists", "assist"], Mark::TriangleUp, 6),
-    Old::plain("revive", ["Revive", "Revives", "revive"], Mark::Plus, 5),
-    Old::plain("death", ["Death", "Deaths", "death"], Mark::Cross, 0),
+    Old::plain(
+        "assist",
+        Words {
+            one: text!("kinds.assist.one"),
+            many: text!("kinds.assist.many"),
+            title: text!("kinds.assist.title"),
+            hint: None,
+        },
+        Mark::TriangleUp,
+        6,
+    ),
+    Old::plain(
+        "revive",
+        Words {
+            one: text!("kinds.revive.one"),
+            many: text!("kinds.revive.many"),
+            title: text!("kinds.revive.title"),
+            hint: None,
+        },
+        Mark::Plus,
+        5,
+    ),
+    Old::plain(
+        "death",
+        Words {
+            one: text!("kinds.death.one"),
+            many: text!("kinds.death.many"),
+            title: text!("kinds.death.title"),
+            hint: None,
+        },
+        Mark::Cross,
+        0,
+    ),
     Old {
-        value: Some(("{n}K", &[(5, "Ace")])),
+        value: Some(ValueWords {
+            pattern: text!("kinds.multi_kill.count"),
+            named: &[(5, text!("kinds.multi_kill.ace"))],
+        }),
         streak_of: Some(KILL),
-        ..Old::plain(MULTI_KILL, ["Multi-kill", "Multi-kills", "multi-kill"], Mark::Diamond, 40)
+        ..Old::plain(
+            MULTI_KILL,
+            Words {
+                one: text!("kinds.multi_kill.one"),
+                many: text!("kinds.multi_kill.many"),
+                title: text!("kinds.multi_kill.title"),
+                hint: None,
+            },
+            Mark::Diamond,
+            40,
+        )
     },
     Old {
-        value: Some(("Clutch 1v{n}", &[])),
-        ..Old::plain("clutch", ["Clutch", "Clutches", "clutch"], Mark::Square, 45)
+        value: Some(ValueWords { pattern: text!("kinds.clutch.against"), named: &[] }),
+        ..Old::plain(
+            "clutch",
+            Words {
+                one: text!("kinds.clutch.one"),
+                many: text!("kinds.clutch.many"),
+                title: text!("kinds.clutch.title"),
+                hint: None,
+            },
+            Mark::Square,
+            45,
+        )
     },
-    Old::plain("round_win", ["Round won", "Round wins", "round won"], Mark::Square, 2),
-    Old::plain("match_win", ["Match won", "Match wins", "match won"], Mark::Square, 3),
-    Old::plain(HIGHSCORE, ["Highscore", "Highscores", "highscore"], Mark::Trophy, 4),
-    Old::plain("bookmark", ["Bookmark", "Bookmarks", "bookmark"], Mark::Ribbon, 1),
+    Old::plain(
+        "round_win",
+        Words {
+            one: text!("kinds.round_win.one"),
+            many: text!("kinds.round_win.many"),
+            title: text!("kinds.round_win.title"),
+            hint: None,
+        },
+        Mark::Square,
+        2,
+    ),
+    Old::plain(
+        "match_win",
+        Words {
+            one: text!("kinds.match_win.one"),
+            many: text!("kinds.match_win.many"),
+            title: text!("kinds.match_win.title"),
+            hint: None,
+        },
+        Mark::Square,
+        3,
+    ),
+    Old::plain(
+        HIGHSCORE,
+        Words {
+            one: text!("kinds.highscore.one"),
+            many: text!("kinds.highscore.many"),
+            title: text!("kinds.highscore.title"),
+            hint: None,
+        },
+        Mark::Trophy,
+        4,
+    ),
+    Old::plain(BOOKMARK.id, BOOKMARK.words, Mark::Ribbon, 1),
 ];
 
 /// The table's entry of `id`.
 pub(super) fn kind(id: &str) -> Option<MarkerKind> {
     TABLE.iter().find(|old| old.id == id).map(Old::entry)
+}
+
+/// The words of the table's entry of `id`, in every language.
+pub(super) fn words(id: &str) -> Option<(Words, Option<ValueWords>)> {
+    TABLE.iter().find(|old| old.id == id).map(|old| (old.words, old.value))
 }
 
 /// Every entry of the table.

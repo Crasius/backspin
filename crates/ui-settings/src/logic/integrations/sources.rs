@@ -187,12 +187,12 @@ fn source(inputs: &Inputs<'_>, about: &SourceAbout, report_runs: bool) -> Source
             let parts: Vec<String> = game
                 .hud_elements
                 .iter()
-                .map(|element| format!("the {} ({})", lower(element.name), element.place))
+                .map(|element| format!("the {} ({})", lower(element.name.get()), element.place))
                 .collect();
             format!("Reads {}", joined(&parts))
         }
     };
-    let delivers = about.delivers;
+    let delivers = about.delivers.get();
     let after = match (about.source, state) {
         (GameSource::LocalApiPush, _) => match (inputs.installed, inputs.on) {
             (true, _) => " Its file is installed.".to_owned(),
@@ -216,19 +216,19 @@ fn source(inputs: &Inputs<'_>, about: &SourceAbout, report_runs: bool) -> Source
 
 /// What `element` gives, in words: the kinds it fires, the kind it times or that it pauses.
 fn element(game: &Game, element: &HudElement) -> Element {
-    let many = |id: &'static str| game.event(id).map_or(id, |def| def.words.many);
+    let many = |id: &'static str| game.event(id).map_or(id, |def| def.words.many.get());
     let gives = match element.role {
         ElementRole::Fires(ids) => {
             let kinds: Vec<String> = ids.iter().map(|id| lower(many(id))).collect();
             capital(&kinds.join(", "))
         }
         ElementRole::Times(id) => {
-            let one = game.event(id).map_or(id, |def| def.words.one);
+            let one = game.event(id).map_or(id, |def| def.words.one.get());
             format!("When a {} landed", lower(one))
         }
         ElementRole::Pauses => "Pauses while you are out".to_owned(),
     };
-    Element { name: element.name, place: element.place, gives }
+    Element { name: element.name.get(), place: element.place.get(), gives }
 }
 
 /// The order within one state (module doc, The order).

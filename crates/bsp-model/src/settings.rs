@@ -736,6 +736,8 @@ impl Default for GeneralSettings {
 
 #[cfg(test)]
 mod tests {
+    use bsp_i18n::Text;
+
     use super::*;
     use crate::game::GameId;
 
@@ -846,15 +848,15 @@ mod tests {
     /// Two modes of a game: one with a switch, off by default, and one without.
     const CASUAL: ModeDef = ModeDef {
         key: "casual",
-        label: "Casual",
-        in_a_match: "Casual",
+        label: Text::plain("Casual"),
+        in_a_match: Text::plain("Casual"),
         on_by_default: false,
         switch: true,
     };
     const OTHER: ModeDef = ModeDef {
         key: "other",
-        label: "Other modes",
-        in_a_match: "this mode",
+        label: Text::plain("Other modes"),
+        in_a_match: Text::plain("this mode"),
         on_by_default: true,
         switch: false,
     };

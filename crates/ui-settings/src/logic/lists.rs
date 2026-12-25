@@ -18,6 +18,7 @@
 //! length, which the replay buffer bounds; while both are equal they stay equal, so "Keep the last
 //! 5 minutes" also saves 5 minutes.
 
+use bsp_i18n::{Text, language, t, text};
 use bsp_model::settings::{CaptureSource, OutputResolution, RecordingSettings};
 use bsp_model::time::{CivilTime, TimeSpan};
 use bsp_model::units::ByteSize;
@@ -96,10 +97,10 @@ impl Choices {
 /// up to 90 s and off whole minutes in seconds, to the millisecond.
 pub fn span_words(span: TimeSpan) -> String {
     match span.as_millis().max(0) {
-        0 => "None".to_owned(),
-        1_000 => "1 second".to_owned(),
-        ms if ms <= 90_000 || ms % 60_000 != 0 => format!("{} seconds", seconds(span)),
-        ms => format!("{} minutes", ms / 60_000),
+        0 => t!("span.none").to_owned(),
+        1_000 => t!("span.second").to_owned(),
+        ms if ms <= 90_000 || ms % 60_000 != 0 => t!("span.seconds", count = seconds(span)),
+        ms => t!("span.minutes", count = ms / 60_000),
     }
 }
 
@@ -117,7 +118,7 @@ fn seconds(span: TimeSpan) -> String {
         return whole.to_string();
     }
     let part = format!("{part:03}");
-    format!("{whole}.{}", part.trim_end_matches('0'))
+    format!("{whole}{}{}", language().decimal, part.trim_end_matches('0'))
 }
 
 /// A size in whole binary GB, "100 GB" (module doc).
@@ -137,29 +138,29 @@ pub fn of_gib(gb: u64) -> ByteSize {
 /// "Never", "After 7 days", "After 1 year".
 pub fn age_words(days: Option<u32>) -> String {
     match days {
-        None => "Never".to_owned(),
-        Some(365) => "After 1 year".to_owned(),
-        Some(1) => "After 1 day".to_owned(),
-        Some(days) => format!("After {days} days"),
+        None => t!("age.never").to_owned(),
+        Some(365) => t!("age.year").to_owned(),
+        Some(1) => t!("age.day").to_owned(),
+        Some(days) => t!("age.days", days),
     }
 }
 
 /// The capture sources in the Record row's order, and their words.
 pub const CAPTURES: [CaptureSource; 2] = [CaptureSource::GameWindow, CaptureSource::Monitor];
-pub const CAPTURE_NAMES: [&str; 2] = ["Game window", "Whole monitor"];
+pub const CAPTURE_NAMES: [Text; 2] = [text!("capture.window"), text!("capture.monitor")];
 
 /// What `capture` records, in the Record row's words ("Game window").
 pub fn capture_words(capture: CaptureSource) -> &'static str {
     match capture {
-        CaptureSource::GameWindow => CAPTURE_NAMES[0],
-        CaptureSource::Monitor => CAPTURE_NAMES[1],
+        CaptureSource::GameWindow => CAPTURE_NAMES[0].get(),
+        CaptureSource::Monitor => CAPTURE_NAMES[1].get(),
     }
 }
 
 /// "Same as the game", "1080p".
 pub fn resolution_words(resolution: OutputResolution) -> String {
     match resolution {
-        OutputResolution::Native => "Same as the game".to_owned(),
+        OutputResolution::Native => t!("resolution.native").to_owned(),
         OutputResolution::Height(height) => format!("{height}p"),
     }
 }
@@ -205,25 +206,26 @@ pub fn keep_the_last(recording: &mut RecordingSettings, secs: u32) {
 }
 
 /// The months' names, January first.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
+const MONTHS: [Text; 12] = [
+    text!("month.january"),
+    text!("month.february"),
+    text!("month.march"),
+    text!("month.april"),
+    text!("month.may"),
+    text!("month.june"),
+    text!("month.july"),
+    text!("month.august"),
+    text!("month.september"),
+    text!("month.october"),
+    text!("month.november"),
+    text!("month.december"),
 ];
 
 /// "8 November 2026".
 pub fn date_words(date: CivilTime) -> String {
-    let month = MONTHS.get(usize::from(date.month).saturating_sub(1)).copied().unwrap_or_default();
-    format!("{} {month} {}", date.day, date.year)
+    let month =
+        MONTHS.get(usize::from(date.month).saturating_sub(1)).map_or("", |month| month.get());
+    t!("date.day", day = date.day, month, year = date.year)
 }
 
 #[cfg(test)]

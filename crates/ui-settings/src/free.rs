@@ -7,6 +7,7 @@
 //! input draws; nothing asks for a frame), and at once for another folder. Until the first read is
 //! in, the head says that it is being read; a failed read says so instead of a number.
 
+use bsp_i18n::t;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -83,12 +84,10 @@ impl FreeSpaceReader {
     pub(crate) fn words(&self, folder: &Path) -> String {
         match &self.last {
             Some((read, Some(free))) if read == folder => {
-                format!("{} free on this drive.", lists::size_words(*free))
+                t!("free.left", size = lists::size_words(*free))
             }
-            Some((read, None)) if read == folder => {
-                "The free space of this drive could not be read.".to_owned()
-            }
-            _ => "Reading the free space of this drive.".to_owned(),
+            Some((read, None)) if read == folder => t!("free.failed").to_owned(),
+            _ => t!("free.reading").to_owned(),
         }
     }
 }

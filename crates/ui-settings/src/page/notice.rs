@@ -2,6 +2,7 @@
 //! devices, GPUs, seen games, running programs, integrations), a failed command and an added
 //! game.
 
+use bsp_i18n::kept;
 use bsp_ipc::{Command, Notice};
 use bsp_model::game::GameId;
 
@@ -16,8 +17,8 @@ pub(super) fn take(page: &mut SettingsPage, notice: &Notice) {
     page.wire.is_online = true;
     match notice {
         Notice::Status { state, health, running, .. } => {
-            for sentence in page.messages.set_health(health, &page.draft) {
-                page.activity.push(Level::Warning, sentence);
+            for issue in page.messages.set_health(health, &page.draft) {
+                page.activity.push(Level::Warning, issue);
             }
             page.set_running(live::live_games(state.game(), running));
         }
@@ -41,9 +42,9 @@ pub(super) fn take(page: &mut SettingsPage, notice: &Notice) {
                 page.messages.apply_failed(field, reason);
             }
             if what == crate::ui::games::add::command() {
-                page.view.add.failed(reason);
+                page.view.add.failed(reason.as_str());
             }
-            page.activity.push(Level::Error, format!("{what} failed: {reason}"));
+            page.activity.push(Level::Error, kept!("activity.command_failed", what, reason));
         }
         Notice::Integrations(list) => {
             for sentence in page.mode_off_news.take(list) {

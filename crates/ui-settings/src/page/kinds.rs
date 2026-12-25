@@ -1,6 +1,7 @@
 //! The page's vocabulary for the app shell: what it starts from ([`Setup`]), its pages and the
 //! places inside them ([`Page`], [`Section`]) and what it asks the shell to do ([`Action`]).
 
+use bsp_i18n::{Text, text};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -79,16 +80,21 @@ impl Page {
     ];
 
     /// The page's title, its sidebar item and its accessible name.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
+        self.title().get()
+    }
+
+    /// [`Self::label`] as the message it is.
+    pub(crate) const fn title(self) -> Text {
         match self {
-            Self::Recording => "Recording",
-            Self::Audio => "Audio",
-            Self::Keys => "Keys",
-            Self::Games => "Games",
-            Self::Storage => "Storage",
-            Self::Export => "Export",
-            Self::General => "General",
-            Self::About => "About",
+            Self::Recording => text!("page.recording"),
+            Self::Audio => text!("page.audio"),
+            Self::Keys => text!("page.keys"),
+            Self::Games => text!("page.games"),
+            Self::Storage => text!("page.storage"),
+            Self::Export => text!("page.export"),
+            Self::General => text!("page.general"),
+            Self::About => text!("page.about"),
         }
     }
 }

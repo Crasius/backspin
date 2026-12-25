@@ -20,6 +20,7 @@
 //!   steps by [`STEP`] ([`stepped`]). The last time asked is [`END_MARGIN`] before the clip's
 //!   end, so the exact frame is one the file holds.
 
+use bsp_i18n::{Text, text};
 use std::path::PathBuf;
 
 use bsp_model::game::GameId;
@@ -112,7 +113,7 @@ impl Source {
     }
 
     /// What the source is called in `game`'s scope.
-    pub fn name(self, game: Option<&GameId>) -> &'static str {
+    pub fn name(self, game: Option<&GameId>) -> Text {
         match self {
             Self::Default if game.is_some() => NEWEST,
             Self::Default | Self::Scene => SCENE,
@@ -122,9 +123,9 @@ impl Source {
 }
 
 /// The sources' names.
-pub const NEWEST: &str = "Newest clip";
-pub const SCENE: &str = "Sample scene";
-pub const FRAME: &str = "A frame of a clip";
+pub const NEWEST: Text = text!("backdrop.newest");
+pub const SCENE: Text = text!("backdrop.scene");
+pub const FRAME: Text = text!("backdrop.frame");
 
 /// What the user sets a scope's backdrop to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

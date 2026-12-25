@@ -9,7 +9,8 @@
 //! and an hour of play's size ([`lists::quality`]), what a drag or a key makes of a sharper
 //! region ([`regions`]), what stands behind the overlay page's parts ([`backdrop`]) and a game's
 //! auto clip rules as its page reads and writes them ([`rules`]), and the Export section's words,
-//! choices and list edits with its "What you get" table ([`export`]).
+//! choices and list edits with its "What you get" table ([`export`]). `words` holds the parts of a
+//! sentence they share.
 
 pub mod backdrop;
 pub mod export;
@@ -23,3 +24,4 @@ pub mod live;
 pub mod regions;
 pub mod rules;
 pub mod summary;
+pub(crate) mod words;

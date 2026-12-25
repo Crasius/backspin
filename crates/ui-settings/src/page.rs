@@ -7,6 +7,7 @@ mod fixes;
 mod held;
 mod input;
 mod kinds;
+mod language;
 mod library;
 mod nav;
 mod notice;
@@ -18,6 +19,7 @@ pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
+use bsp_i18n::Kept;
 
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
@@ -295,6 +297,7 @@ impl SettingsPage {
     /// Finishes a save and asks the recorder for its lists. The shell calls it every frame, also
     /// while another page shows, so a change reaches the recorder after the user left the page.
     pub fn poll(&mut self, ctx: &Context, link: &dyn RecorderLink) {
+        language::follow(self);
         if self.wire.lists_wanted {
             let lists = [
                 Command::ListAudioDevices,
@@ -536,8 +539,8 @@ impl SettingsPage {
     }
 
     /// Adds a background event to the activity log.
-    pub fn log(&mut self, level: Level, text: impl Into<String>) {
-        self.activity.push(level, text);
+    pub fn log(&mut self, level: Level, said: impl Into<Kept>) {
+        self.activity.push(level, said);
     }
 
     /// The settings as the page shows them (normalized; saved or about to be).
@@ -613,11 +616,6 @@ impl SettingsPage {
         let is_new = self.live.changed(&self.draft);
         self.refresh();
         is_new
-    }
-
-    /// The page refused what the user entered in `field`.
-    pub(crate) fn refuse(&mut self, field: Field, message: FieldMessage) {
-        self.messages.refuse(field, message);
     }
 
     /// Applies the fix of the message beside `field` (`fixes`).

@@ -70,7 +70,7 @@ fn every_page_shows_its_groups_in_the_boards_lines_and_columns() {
         for line in 0..=lines {
             let titles: Vec<_> = table::groups_of(which)
                 .filter(|group| group.line == line)
-                .map(|group| (group.right, rect_of(&harness, Role::Label, group.title)))
+                .map(|group| (group.right, rect_of(&harness, Role::Label, group.title.get())))
                 .collect();
             for (right, rect) in &titles {
                 assert!(rect.top() > above, "{which:?} line {line}: {rect:?} under the one before");
@@ -413,7 +413,8 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_some(), "open");
     assert!(shows(&harness, "The recorder did not answer."), "the entry");
-    let close = harness.get_by_role_and_label(Role::Button, crate::ui::about::activity::CLOSE);
+    let close =
+        harness.get_by_role_and_label(Role::Button, crate::ui::about::activity::CLOSE.get());
     assert!(close.accesskit_node().is_focused(), "Close has the focus");
     press(&mut harness, Role::Button, "Copy all");
     harness.step();
@@ -421,7 +422,7 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
         matches!(command, egui::OutputCommand::CopyText(text) if text.contains("did not answer"))
     });
     assert!(copied, "Copy all puts the log on the clipboard");
-    press(&mut harness, Role::Button, crate::ui::about::activity::CLOSE);
+    press(&mut harness, Role::Button, crate::ui::about::activity::CLOSE.get());
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_none(), "Close");
     show_page(&mut harness, Page::General);

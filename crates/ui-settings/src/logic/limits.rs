@@ -9,6 +9,7 @@
 //! Text input (the CS2 port, the clips folder) is checked when the user commits it (Enter or
 //! leaving the field), never per keystroke, and a refusal says what to enter instead.
 
+use bsp_i18n::t;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
@@ -166,11 +167,11 @@ pub enum PortError {
 }
 
 impl PortError {
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
-            Self::NotANumber => "Enter a number from 1024 to 65535.",
+            Self::NotANumber => t!("limits.number"),
             Self::Reserved => {
-                "Ports below 1024 are left to Windows services. Use one from 1024 to 65535."
+                t!("limits.reserved")
             }
         }
     }
@@ -197,9 +198,9 @@ pub enum FolderRefusal {
 }
 
 impl FolderRefusal {
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
-            Self::Relative => r"Enter a full path with its drive, like D:\Clips.",
+            Self::Relative => t!("limits.full_path"),
             Self::OneDrive => bsp_store::InsideOneDrive::MESSAGE,
         }
     }

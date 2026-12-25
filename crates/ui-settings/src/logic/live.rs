@@ -38,6 +38,7 @@
 //! [`Hold::MayRestart`]). Constant quality plans with its most, which NVENC opens the level for, so
 //! the switch from a lower bitrate to it is such a raise.
 
+use bsp_i18n::t;
 use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
 use bsp_model::settings::{ChangeClass, GameField, Settings, change_class};
@@ -77,11 +78,11 @@ pub fn live_games(holder: Option<&GameId>, running: &[RunningGame]) -> Vec<GameI
 }
 
 impl Note {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Class(class) => class.label(),
-            Self::MayRestart => "May restart the replay buffer",
-            Self::Waits => "Waits for Apply",
+            Self::MayRestart => t!("live.may_restart"),
+            Self::Waits => t!("live.waits"),
         }
     }
 

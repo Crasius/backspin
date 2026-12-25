@@ -520,8 +520,8 @@ fn scope_row(ui: &mut Ui, rect: Rect, facts: &Facts, palette: &Palette) -> Optio
 /// What an hour of play takes with the rows above ("About 27 GB"), as plain words at the right
 /// end.
 fn per_hour_row(ui: &mut Ui, rect: Rect, words: &str, palette: &Palette) {
-    let (label_end, label_id) = lead(ui, rect, quick::PER_HOUR, None, palette);
-    let child = control_room(ui, rect, label_end, quick::PER_HOUR);
+    let (label_end, label_id) = lead(ui, rect, quick::PER_HOUR.get(), None, palette);
+    let child = control_room(ui, rect, label_end, quick::PER_HOUR.get());
     let ink = palette.text_secondary;
     let galley = text::line(&child, words, TypeRole::Body.font(), ink, child.available_width());
     let at =

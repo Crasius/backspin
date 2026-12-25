@@ -5056,6 +5056,7 @@ name = "ui-settings"
 version = "0.7.3"
 dependencies = [
  "bsp-games",
+ "bsp-i18n",
  "bsp-input",
  "bsp-integration",
  "bsp-ipc",

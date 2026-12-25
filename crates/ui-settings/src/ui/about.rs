@@ -18,6 +18,7 @@
 pub(crate) mod activity;
 pub(crate) mod licences;
 
+use bsp_i18n::{Text, kept, t, text};
 use std::sync::Arc;
 
 use egui::accesskit::Role;
@@ -41,8 +42,8 @@ use crate::page::{Action, Page, SettingsPage};
 pub(crate) const PUBLISHER: &str = "Northbyte";
 pub(crate) const PUBLISHER_URL: &str = "https://northbyte.sh/";
 /// The Licences group's own row's hint.
-pub(crate) const OWN_LICENCE: &str = "FSL-1.1-ALv2 licence, © 2026 Northbyte";
-pub(crate) const COPY_VERSION: &str = "Copy version";
+pub(crate) const OWN_LICENCE: Text = text!("about.own_licence");
+pub(crate) const COPY_VERSION: Text = text!("about.copy_version");
 /// The page's head: the 64 px mark, 20 before the words, inset 4, and the 28 under it before the
 /// groups (`gap: 28px`), the 5 between the words' lines.
 const MARK: f32 = 64.0;
@@ -66,30 +67,34 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
 /// "348 packages Backspin is built with.": the Third-party software row's hint.
 pub(crate) fn third_party_hint(page: &SettingsPage) -> String {
     let count = page.about.notices().packages.len();
-    format!("{count} packages Backspin is built with.")
+    t!("about.packages", count)
 }
 
 /// The control of one of About's rows (module doc).
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
     match id {
-        RowId::OwnLicence if controls::button(ui, "View", "View the licence of Backspin") => {
+        RowId::OwnLicence if controls::button(ui, t!("button.view"), t!("about.view_licence")) => {
             page.view.licences.open_own();
         }
-        RowId::ThirdParty if controls::button(ui, "Open", "Open the third-party licences") => {
+        RowId::ThirdParty
+            if controls::button(ui, t!("button.open"), t!("about.open_third_party")) =>
+        {
             page.view.licences.open_list();
         }
-        RowId::LogFiles if controls::button(ui, "Open", "Open the log files") => {
+        RowId::LogFiles if controls::button(ui, t!("button.open"), t!("about.open_logs")) => {
             match page.paths.logs_dir() {
                 Ok(dir) => page.request(Action::OpenFolder(dir)),
                 Err(error) => {
-                    page.log(Level::Error, format!("The log folder could not be found: {error}."));
+                    page.log(Level::Error, kept!("about.no_log_folder", error = error.to_string()));
                 }
             }
         }
-        RowId::SettingsFile if controls::button(ui, "Open", "Show the settings file") => {
+        RowId::SettingsFile
+            if controls::button(ui, t!("button.open"), t!("about.show_settings_file")) =>
+        {
             page.request(Action::ShowFile(page.paths.settings_file()));
         }
-        RowId::Activity if controls::button(ui, "Open", "Open the activity log") => {
+        RowId::Activity if controls::button(ui, t!("button.open"), t!("about.open_activity")) => {
             page.view.activity = activity::Dialog::Opening;
         }
         _ => {}
@@ -104,7 +109,7 @@ fn head(ui: &mut Ui, page: &mut SettingsPage) {
     let line = build.line();
     let width = ui.available_width();
     let text_left = HEAD_INSET + MARK + MARK_GAP;
-    let button = buttons::width_of(ui, COPY_VERSION, true);
+    let button = buttons::width_of(ui, COPY_VERSION.get(), true);
     let body = TypeRole::Body.font();
     let ink = palette.text_secondary;
     let widest = [
@@ -126,7 +131,7 @@ fn head(ui: &mut Ui, page: &mut SettingsPage) {
             room,
         ),
         line: text::line(ui, &line, body.clone(), ink, room),
-        line_height: text::line(ui, "By", body, ink, room).size().y,
+        line_height: text::line(ui, t!("about.by"), body, ink, room).size().y,
     };
     let words =
         galleys.name.size().y + 2.0 * LINE_SPACE + galleys.line.size().y + galleys.line_height;
@@ -138,8 +143,9 @@ fn head(ui: &mut Ui, page: &mut SettingsPage) {
     mark(ui, Rect::from_min_size(pos2(rect.left() + HEAD_INSET, mark_top), vec2(MARK, MARK)));
     let left = rect.left() + text_left;
     let mut y = top;
-    y = label(ui, (galleys.name, palette.text_primary), pos2(left, y), &name) + LINE_SPACE;
-    y = label(ui, (galleys.line, ink), pos2(left, y), &line) + LINE_SPACE;
+    y = label(ui, (galleys.name, palette.text_primary), pos2(left, y), ("name", &name))
+        + LINE_SPACE;
+    y = label(ui, (galleys.line, ink), pos2(left, y), ("version", &line)) + LINE_SPACE;
     publisher(ui, page, pos2(left, y), room);
     let place = if is_beside {
         Rect::from_min_max(pos2(rect.right() - button, rect.top()), pos2(rect.right(), top + words))
@@ -149,7 +155,7 @@ fn head(ui: &mut Ui, page: &mut SettingsPage) {
     };
     let layout = Layout::right_to_left(Align::Center);
     let mut child = ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-    if Button::secondary(COPY_VERSION).with_icon(icons::COPY).show(&mut child).clicked() {
+    if Button::secondary(COPY_VERSION.get()).with_icon(icons::COPY).show(&mut child).clicked() {
         ui.ctx().copy_text(build.copy_line());
     }
 }
@@ -161,10 +167,16 @@ struct Galleys {
     line_height: f32,
 }
 
-/// Paints `galley` in `ink` at `at` as a label node named `words`; its bottom.
-fn label(ui: &Ui, (galley, ink): (Arc<Galley>, Color32), at: Pos2, words: &str) -> f32 {
+/// Paints `galley` in `ink` at `at` as a label node named `words`; its bottom. `salt` keeps
+/// the lines apart.
+fn label(
+    ui: &Ui,
+    (galley, ink): (Arc<Galley>, Color32),
+    at: Pos2,
+    (salt, words): (&str, &str),
+) -> f32 {
     let rect = Rect::from_min_size(at, galley.size());
-    let id = ui.make_persistent_id(("ui-settings about", words));
+    let id = ui.make_persistent_id(("ui-settings about", salt));
     let response = ui.interact(rect, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     ui.painter().galley(rect.min, galley, ink);
@@ -176,17 +188,18 @@ fn publisher_width(ui: &Ui) -> f32 {
     let ink = theme::palette(ui.ctx()).text_secondary;
     let font = TypeRole::Body.font();
     let width = |words: &str| text::line(ui, words, font.clone(), ink, f32::INFINITY).size().x;
-    width("By ") + width(PUBLISHER) + LINK_GAP + LINK_ICON
+    width(&format!("{} ", t!("about.by"))) + width(PUBLISHER) + LINK_GAP + LINK_ICON
 }
 
 /// "By Northbyte" at `at`, `room` wide; Northbyte is the link.
 fn publisher(ui: &mut Ui, page: &mut SettingsPage, at: Pos2, room: f32) {
     let palette = theme::palette(ui.ctx());
     let font = TypeRole::Body.font();
-    let by = text::line(ui, "By ", font.clone(), palette.text_secondary, room);
+    let by =
+        text::line(ui, &format!("{} ", t!("about.by")), font.clone(), palette.text_secondary, room);
     let by_width = by.size().x;
     let line_height = by.size().y;
-    let words = format!("By {PUBLISHER}");
+    let words = format!("{} {PUBLISHER}", t!("about.by"));
     let by_rect = Rect::from_min_size(at, by.size());
     let words_node =
         ui.interact(by_rect, ui.make_persistent_id("ui-settings publisher words"), Sense::hover());

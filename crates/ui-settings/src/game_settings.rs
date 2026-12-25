@@ -110,6 +110,13 @@ impl GameSettings {
         entry.badges.get_or_insert_with(|| badges::needs(&game.name, hud, &needs, &found))
     }
 
+    /// The badges are made again when they are next drawn: the language changed.
+    pub(crate) fn forget_words(&mut self) {
+        for entry in self.read.values_mut() {
+            entry.badges = None;
+        }
+    }
+
     /// Whether a read is under way.
     pub(crate) const fn is_reading(&self) -> bool {
         self.pending > 0

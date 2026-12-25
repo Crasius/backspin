@@ -7,6 +7,7 @@
 //! column's head where a row holds several (a target's "Kill On"); the microphone's meter keeps its
 //! own name, which says more than its row. A list's control returns the index the user picked.
 
+use bsp_i18n::t;
 use bsp_model::settings::LEAST_COUNT;
 use egui::accesskit::Role;
 use egui::{Color32, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -188,16 +189,16 @@ pub(crate) fn value(ui: &mut Ui, words: &str, label: Id) -> Response {
 }
 
 /// `words` at `at` as a label node (a control's visible name outside a row); its id, for
-/// `labelled_by`.
+/// `labelled_by`. `salt` keeps two such labels apart.
 pub(crate) fn words(
     ui: &Ui,
-    words: &str,
+    (salt, words): (&str, &str),
     at: egui::Pos2,
     (font, color): (egui::FontId, Color32),
 ) -> Id {
     let galley = text::line(ui, words, font, color, f32::INFINITY);
     let rect = Rect::from_min_size(at, galley.size());
-    let id = ui.make_persistent_id(("ui-settings words", words));
+    let id = ui.make_persistent_id(("ui-settings words", salt));
     let response = ui.interact(rect, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     ui.painter().galley(at, galley, color);
@@ -223,7 +224,8 @@ pub(crate) fn back_link(ui: &Ui, rect: Rect, to: &str, salt: &str) -> Response {
         vec2(tokens::ICON + 6.0 + galley.size().x, high),
     );
     let response = ui.interact(back, ui.make_persistent_id(salt), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, format!("Back to {to}")));
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Link, true, t!("button.back_to", place = to)));
     let ink = if response.hovered() { palette.text_primary } else { palette.text_secondary };
     let center = pos2(back.left() + tokens::ICON / 2.0, back.center().y);
     ui_widgets::glyph::paint(ui, icons::CARET_LEFT, center, tokens::ICON, ink);

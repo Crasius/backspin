@@ -67,7 +67,7 @@ fn audit(harness: &mut Harness<'_, State>, data: &str, windows: &[Window]) -> Ve
             let titles: Vec<&str> = table::GROUPS
                 .iter()
                 .filter(|group| group.page == view.0 && group.per_game == view.1)
-                .map(|group| group.title)
+                .map(|group| group.title.get())
                 .collect();
             for title in titles {
                 if let Some(node) = harness.query_all_by_role_and_label(Role::Label, title).next() {
@@ -89,11 +89,11 @@ fn inspect(harness: &mut Harness<'_, State>) -> Vec<String> {
     clip_check::inspect_with_elisions(harness)
 }
 
-#[test]
-fn every_section_fits_with_defaults_and_long_values() {
+/// The audit's findings on every page with defaults and with long values, at every window.
+pub(super) fn sections() -> Vec<String> {
     // Each pair exercises one width at both densities. Run independent windows
     // side by side, keeping the complete sequence of pages and scrolls in each.
-    let findings = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let pairs: Vec<_> = WINDOWS
             .chunks(2)
             .map(|pair| {
@@ -111,7 +111,12 @@ fn every_section_fits_with_defaults_and_long_values() {
             found.extend(pair.join().unwrap());
         }
         found
-    });
+    })
+}
+
+#[test]
+fn every_section_fits_with_defaults_and_long_values() {
+    let findings = sections();
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -121,6 +126,11 @@ fn is_field(role: Role) -> bool {
 
 #[test]
 fn every_field_has_a_visible_label() {
+    labels();
+}
+
+/// Every field on every page is named by a label the user sees.
+pub(super) fn labels() {
     let scratch = Scratch::new("labels");
     let mut harness = long_harness(&scratch, WINDOW);
     let mut unlabelled = Vec::new();
@@ -166,6 +176,11 @@ fn is_control(role: Role) -> bool {
 
 #[test]
 fn the_keyboard_reaches_every_control_with_a_visible_focus() {
+    keyboard();
+}
+
+/// Tab reaches every control on every page, with a ring.
+pub(super) fn keyboard() {
     let scratch = Scratch::new("keyboard");
     let mut harness = long_harness(&scratch, WINDOW);
     for view in views() {
@@ -244,7 +259,7 @@ fn a_section_opens_its_page_with_its_group_in_view() {
         assert_eq!(harness.state().which, section.page(), "{section:?}");
         // Games opens at its tiles under the page's title, the others at their group's title.
         let (role, mark) = match table::GROUPS.iter().find(|group| group.section == Some(section)) {
-            Some(group) => (Role::Label, group.title),
+            Some(group) => (Role::Label, group.title.get()),
             None => (Role::Heading, "Games"),
         };
         let rect = rect_of(&harness, role, mark);

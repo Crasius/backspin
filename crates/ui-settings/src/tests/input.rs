@@ -34,13 +34,13 @@ fn board_button(harness: &mut Harness<'_, State>, name: &str) {
 }
 
 fn open_board(harness: &mut Harness<'_, State>) {
-    press(harness, Role::Button, EDIT);
+    press(harness, Role::Button, EDIT.get());
     harness.run_settled();
     assert!(is_board_open(harness), "Edit opens the board");
 }
 
 fn is_board_open(harness: &Harness<'_, State>) -> bool {
-    harness.query_by_role_and_label(Role::Heading, TITLE).is_some()
+    harness.query_by_role_and_label(Role::Heading, TITLE.get()).is_some()
 }
 
 /// How often the page asked the recorder for its keyboards with analog keys.
@@ -82,7 +82,7 @@ fn the_input_rows_write_their_switches_and_the_capture_set() {
     assert_eq!(file.recording.input_keys, KeySet::LEFT_HAND, "the keys stay for the next time");
 
     // Without input there is no depth to record: the row is off and says why.
-    assert_eq!(second(&harness, DEPTH).as_deref(), Some(DEPTH_OFF));
+    assert_eq!(second(&harness, DEPTH).as_deref(), Some(DEPTH_OFF.get()));
     assert!(harness.get_by_role_and_label(Role::Switch, DEPTH).accesskit_node().is_disabled());
     set(&mut harness, Role::Switch, INPUT);
     set(&mut harness, Role::Switch, DEPTH);
@@ -104,16 +104,16 @@ fn the_input_rows_write_their_switches_and_the_capture_set() {
     assert!(keys.contains(p) && keys.len() == 26, "P taken in: {keys:?}");
 
     // "None" records the mouse alone, "Left hand" puts the default set back.
-    board_button(&mut harness, NONE);
+    board_button(&mut harness, NONE.get());
     assert_eq!(saved(&scratch).recording.input_keys, KeySet::EMPTY);
     assert!(shows(&harness, "No key is recorded: the mouse alone."));
     assert!(shows(&harness, "Mouse only"), "the row says so");
     assert!(saved(&scratch).recording.input, "the mouse is still recorded");
-    board_button(&mut harness, LEFT_HAND);
+    board_button(&mut harness, LEFT_HAND.get());
     assert_eq!(saved(&scratch).recording.input_keys, KeySet::LEFT_HAND);
 
     // Done and Escape close it.
-    board_button(&mut harness, DONE);
+    board_button(&mut harness, DONE.get());
     assert!(!is_board_open(&harness));
     open_board(&mut harness);
     harness.key_press(Key::Escape);
@@ -136,7 +136,7 @@ fn a_game_has_its_own_input_switches_and_keys() {
     assert!(file.recording.input_depth, "the value of all games stays");
     assert!(!file.for_game(&cs2()).recording.input_depth);
     assert!(file.per_game.is_overridden(&cs2(), GameField::InputDepth));
-    assert_eq!(second(&harness, DEPTH).as_deref(), Some(note::OWN));
+    assert_eq!(second(&harness, DEPTH).as_deref(), Some(note::OWN.get()));
 
     set(&mut harness, Role::Switch, INPUT);
     settle(&mut harness);
@@ -156,8 +156,8 @@ fn a_game_has_its_own_input_switches_and_keys() {
     let own = file.for_game(&cs2()).recording.input_keys;
     assert!(!own.contains(KeyPos::W) && own.len() == 25, "{own:?}");
     assert!(file.per_game.is_overridden(&cs2(), GameField::InputKeys));
-    board_button(&mut harness, DONE);
-    assert_eq!(second(&harness, KEYS).as_deref(), Some(note::OWN));
+    board_button(&mut harness, DONE.get());
+    assert_eq!(second(&harness, KEYS).as_deref(), Some(note::OWN.get()));
     set(&mut harness, Role::Button, "Reset Keys to record");
     settle(&mut harness);
     let file = saved(&scratch);

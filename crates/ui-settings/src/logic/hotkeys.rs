@@ -11,17 +11,18 @@
 //! The page names an action as the Keys page's row does ([`name`]), so the row, a refusal and a
 //! conflict all say the same words.
 
+use bsp_i18n::t;
 use bsp_model::settings::{Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers};
 
 /// The action as the page names it: its row's label on the Keys page and the name in its
 /// messages.
-pub const fn name(action: HotkeyAction) -> &'static str {
+pub fn name(action: HotkeyAction) -> &'static str {
     match action {
-        HotkeyAction::SaveClip => "Save clip",
-        HotkeyAction::SaveShortClip => "Save short clip",
-        HotkeyAction::Bookmark => "Bookmark",
-        HotkeyAction::ToggleRecording => "Start or stop recording",
-        HotkeyAction::ToggleReplayBuffer => "Replay buffer on or off",
+        HotkeyAction::SaveClip => t!("action.save_clip"),
+        HotkeyAction::SaveShortClip => t!("action.save_short_clip"),
+        HotkeyAction::Bookmark => t!("action.bookmark"),
+        HotkeyAction::ToggleRecording => t!("action.toggle_recording"),
+        HotkeyAction::ToggleReplayBuffer => t!("action.toggle_replay_buffer"),
     }
 }
 

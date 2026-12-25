@@ -44,6 +44,7 @@ pub(crate) mod places;
 pub(crate) mod regions;
 mod video;
 
+use bsp_i18n::{Text, kept, t, text};
 use bsp_model::settings::{
     BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LibrarySort, RateControl, Theme, TileSize,
 };
@@ -73,10 +74,9 @@ const STORAGES: [BufferStorage; 2] = [BufferStorage::Memory, BufferStorage::Ssd]
 const STORAGE_NAMES: [&str; 2] = ["RAM", "SSD"];
 const AUDIO_RATES: [&str; 4] = ["96", "128", "160", "192 kbps"];
 const THEMES: [Theme; 3] = [Theme::Dark, Theme::Light, Theme::System];
-const THEME_NAMES: [&str; 3] = ["Dark", "Light", "System"];
+const THEME_NAMES: [Text; 3] = [text!("theme.dark"), text!("theme.light"), text!("theme.system")];
 /// A picked folder whose name settings.json cannot hold (not valid Unicode).
-const UNREADABLE: &str =
-    "This folder's name cannot be saved in the settings. Choose another folder.";
+pub(crate) const UNREADABLE: Text = text!("folder.unreadable");
 /// The folder field's width (our own number: a path of about 40 characters before it scrolls).
 const FOLDER_WIDTH: f32 = 320.0;
 /// A group of a settings page: its title, its card and its rows (`super::card`). On a game's
@@ -84,7 +84,7 @@ const FOLDER_WIDTH: f32 = 320.0;
 pub(crate) fn group(ui: &mut Ui, page: &mut SettingsPage, group: &GroupDef, now: f64) {
     let is_own_page = page.scope().is_some();
     let head = group.head.filter(|_| !is_own_page).map(|head| head.text(page).into_owned());
-    let (title, ()) = card::group(ui, group.title, head.as_deref(), |ui, card| {
+    let (title, ()) = card::group(ui, group.title.get(), head.as_deref(), |ui, card| {
         for def in group.rows {
             if table::shows(page, def) {
                 row(ui, page, card, def, now);
@@ -123,7 +123,10 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
         let when = control(ui, page, def.id, (&label, label_id), wants_focus);
         // Left of the control, which keeps its place.
         let reset = second.is_own
-            && Button::subtle("Reset").named(&format!("Reset {label}")).show(ui).clicked();
+            && Button::subtle(t!("button.reset"))
+                .named(&format!("Reset {label}"))
+                .show(ui)
+                .clicked();
         (when, reset)
     });
     if wants_focus {
@@ -201,7 +204,7 @@ pub(crate) fn control(
         | RowId::AudioBitrate => audio(ui, page, id, labels),
         RowId::Key(action) => key(ui, page, action, (name, label), wants_focus),
         RowId::FixedKey(index) => {
-            let cap = FIXED_KEYS.get(index).map_or("", |(_, cap)| *cap);
+            let cap = FIXED_KEYS.get(index).map_or("", |(_, cap)| cap.text());
             keys::fixed_cap(ui, cap).labelled_by(label);
             None
         }
@@ -285,7 +288,8 @@ fn buffer_and_capture(
         }
         RowId::Record => {
             let at = CAPTURES.iter().position(|capture| *capture == recording.capture);
-            let picked = controls::segments(ui, &CAPTURE_NAMES, at.unwrap_or(usize::MAX))?;
+            let picked =
+                controls::segments(ui, &CAPTURE_NAMES.map(Text::get), at.unwrap_or(usize::MAX))?;
             recording.capture = *CAPTURES.get(picked)?;
             now
         }
@@ -347,12 +351,12 @@ fn audio(
             let level = page.mic_level();
             let fraction = level.map_or(0.0, |level| f32::from(level.percent()) / 100.0);
             let caption = match level {
-                _ if !page.audio().microphone => "Microphone off",
-                None => "No level yet",
+                _ if !page.audio().microphone => t!("mic.off"),
+                None => t!("mic.no_level"),
                 Some(level) => level.verdict().label(),
             };
             // Its own name, not the row's: the meter is the level, the row is the test.
-            controls::bar(ui, fraction, caption, "Microphone level");
+            controls::bar(ui, fraction, caption, t!("mic.level"));
             None
         }
         RowId::AudioBitrate => {
@@ -376,7 +380,7 @@ fn storage(
     let now = Some(When::Now);
     match id {
         RowId::Folder => {
-            if controls::button(ui, "Change", "Change the clips folder")
+            if controls::button(ui, t!("button.change"), t!("folder.change"))
                 && page.view.picking.is_none()
             {
                 let start = page.paths.clips_dir().to_path_buf();
@@ -385,7 +389,7 @@ fn storage(
             None
         }
         RowId::OpenFolder => {
-            if controls::button(ui, "Open", "Open the clips folder in Explorer") {
+            if controls::button(ui, t!("button.open"), t!("folder.open")) {
                 page.request(Action::OpenFolder(page.paths.clips_dir().to_path_buf()));
             }
             None
@@ -394,7 +398,7 @@ fn storage(
         RowId::LongBudget => budget(ui, page, (name, label), false),
         RowId::KeptClips => {
             let color = theme_color(ui, |palette| palette.success);
-            controls::status(ui, "Never removed", color).labelled_by(label);
+            controls::status(ui, t!("folder.never_removed"), color).labelled_by(label);
             None
         }
         RowId::CleanUp => {
@@ -426,7 +430,8 @@ fn general(
         RowId::Theme => {
             let general = &mut page.draft.general;
             let at = THEMES.iter().position(|theme| *theme == general.theme);
-            let picked = controls::segments(ui, &THEME_NAMES, at.unwrap_or(usize::MAX))?;
+            let picked =
+                controls::segments(ui, &THEME_NAMES.map(Text::get), at.unwrap_or(usize::MAX))?;
             general.theme = *THEMES.get(picked)?;
             ui_theme::theme::activate(ui.ctx(), general.theme);
             now
@@ -521,8 +526,8 @@ fn budget(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id), auto: bool) 
         let budget = size.as_bytes().max(1);
         #[expect(clippy::cast_precision_loss, reason = "a bar's fill, to the pixel")]
         let fraction = used.as_bytes() as f32 / budget as f32;
-        let caption = format!("{} used", lists::size_words(used));
-        let name = if auto { "Auto clips' use" } else { "Long recordings' use" };
+        let caption = t!("budget.used", size = lists::size_words(used));
+        let name = if auto { t!("budget.auto") } else { t!("budget.recordings") };
         controls::bar(ui, fraction, &caption, name);
     }
     let gb = *lists::BUDGET_GB.get(picked?)?;
@@ -559,8 +564,8 @@ fn key(
         }
         Err(refusal) => {
             if let Some(hotkey) = heard {
-                let message = fields::refusal(hotkey, refusal);
-                page.refuse(Field::Hotkey(action), message);
+                page.messages
+                    .refuse(Field::Hotkey(action), move || fields::refusal(hotkey, refusal));
             }
             None
         }
@@ -576,21 +581,20 @@ pub(crate) fn take_picked(page: &mut SettingsPage, now: f64) {
         Ok(answer) => answer,
         Err(std::sync::mpsc::TryRecvError::Empty) => return,
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            PickedFolder::Failed("the picker stopped without an answer".to_owned())
+            PickedFolder::Failed(t!("picker.stopped").to_owned())
         }
     };
     page.view.picking = None;
     match answer {
         PickedFolder::Chosen(folder) => match folder.to_str() {
             Some(text) => commit_folder(page, text, now),
-            None => page.refuse(Field::ClipsFolder, FieldMessage::error(UNREADABLE)),
+            None => {
+                page.messages.refuse(Field::ClipsFolder, || FieldMessage::error(UNREADABLE.get()));
+            }
         },
         PickedFolder::Cancelled => {}
         PickedFolder::Failed(why) => {
-            page.log(
-                Level::Warning,
-                format!("The folder picker did not open ({why}). Type the folder's path instead."),
-            );
+            page.log(Level::Warning, kept!("folder.no_picker", why));
             page.view.folder = Some(FolderEdit { text: page.texts.folder.clone(), focus: true });
         }
     }
@@ -599,10 +603,7 @@ pub(crate) fn take_picked(page: &mut SettingsPage, now: f64) {
 /// The clips folder as a full path, checked when the user leaves the field.
 fn folder_field(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, now: f64) {
     let field = Field::ClipsFolder;
-    let words = Words::new(
-        "New clips folder",
-        Some(r"A full path with its drive, like D:\Clips. Esc keeps this one."),
-    );
+    let words = Words::new(t!("folder.new"), Some(t!("folder.new_hint")));
     let Some(mut edit) = page.view.folder.take() else {
         return;
     };
@@ -645,6 +646,8 @@ fn commit_folder(page: &mut SettingsPage, text: &str, now: f64) {
             page.view.folder = None;
             page.commit(field, When::Now, now);
         }
-        Err(refusal) => page.refuse(field, FieldMessage::error(refusal.message())),
+        Err(refusal) => {
+            page.messages.refuse(field, move || FieldMessage::error(refusal.message()));
+        }
     }
 }

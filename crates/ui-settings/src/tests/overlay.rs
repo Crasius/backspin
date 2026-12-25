@@ -41,11 +41,11 @@ const OWN_LOOK: &str = "Own look for this game";
 const BACK: &str = "Back to Recording";
 
 fn is_open(harness: &Harness<'_, State>) -> bool {
-    harness.query_by_role_and_label(Role::Image, PICTURE).is_some()
+    harness.query_by_role_and_label(Role::Image, PICTURE.get()).is_some()
 }
 
 fn open_editor(harness: &mut Harness<'_, State>) {
-    press(harness, Role::Button, EDIT);
+    press(harness, Role::Button, EDIT.get());
     harness.run_settled();
     assert!(is_open(harness), "the button opens the page");
 }
@@ -155,7 +155,7 @@ fn step_in(harness: &mut Harness<'_, State>) {
 /// Drags the keyboard by `by`, sizes the pad larger at its corner and hides 1 in the key picker
 /// inside the keys.
 fn edit(harness: &mut Harness<'_, State>, by: Vec2) {
-    let picture = rect(harness, PICTURE);
+    let picture = rect(harness, PICTURE.get());
     let keys = rect(harness, KEYBOARD);
     assert!(picture.contains_rect(keys), "the keyboard {keys:?} on the picture {picture:?}");
     drag(harness, keys.center(), keys.center() + by);
@@ -288,7 +288,7 @@ fn a_games_edit_overlay_writes_that_game_and_its_switch_lets_it_follow_again() {
 
     open_editor(&mut harness);
     edit(&mut harness, vec2(90.0, -50.0));
-    let whose = harness.get_by_role_and_label(Role::ComboBox, OVERLAY_FOR);
+    let whose = harness.get_by_role_and_label(Role::ComboBox, OVERLAY_FOR.get());
     assert_eq!(
         whose.accesskit_node().value().as_deref(),
         Some("Counter-Strike 2"),
@@ -385,7 +385,7 @@ fn the_page_grows_its_picture_with_the_window() {
         let mut harness = harness(&scratch, Settings::default(), area);
         harness.run_settled();
         open_editor(&mut harness);
-        let picture = rect(&harness, PICTURE);
+        let picture = rect(&harness, PICTURE.get());
         assert!(picture.width() > area.x * 0.5, "the picture takes most of the room: {picture:?}");
         let back = harness.get_by_role_and_label(Role::Link, BACK).rect();
         assert!(back.bottom() < picture.top(), "the way back above the picture");
@@ -407,7 +407,7 @@ fn a_dragged_keyboard_snaps_to_the_centre_line_unless_alt_is_held() {
     let mut harness = harness(&scratch, Settings::default(), vec2(1440.0, 900.0));
     harness.run_settled();
     open_editor(&mut harness);
-    let picture = rect(&harness, PICTURE);
+    let picture = rect(&harness, PICTURE.get());
     let keys = rect(&harness, KEYBOARD);
     let target = egui::pos2(picture.center().x + 5.0, picture.top() + picture.height() * 0.3);
     held_drag(&mut harness, (keys.center(), target), Modifiers::NONE);
@@ -462,7 +462,7 @@ fn free_caps_walk(size: Vec2, tag: &str) {
     harness.run_settled();
     open_editor(&mut harness);
     step_in(&mut harness);
-    let picture = rect(&harness, PICTURE);
+    let picture = rect(&harness, PICTURE.get());
     let stage = |harness: &Harness<'_, State>, name: &str| {
         harness.get_by_role_and_label(Role::Button, name).rect()
     };
@@ -582,7 +582,7 @@ fn canvas_walk(size: Vec2, tag: &str) {
 
     // Shift shown by its chip, picked: its section tops the inspector; Delete hides it.
     chip(&mut harness, "Left Shift");
-    let picture = rect(&harness, PICTURE);
+    let picture = rect(&harness, PICTURE.get());
     let shift = stage(&harness, "Left Shift").expect("Shift inside the keys");
     assert!(picture.contains_rect(shift), "{shift:?} on the picture");
     harness.get_by_role_and_label(Role::Button, "Left Shift").focus();
@@ -675,7 +675,7 @@ fn a_click_beside_the_keys_stays_in_the_keys() {
     harness.get_by_role_and_label(Role::Button, "W").focus();
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Button, "Hide key").is_some(), "W is picked");
-    let picture = rect(&harness, PICTURE);
+    let picture = rect(&harness, PICTURE.get());
     let beside = picture.left_top() + vec2(40.0, picture.height() - 40.0);
     pointer(&mut harness, beside, None);
     pointer(&mut harness, beside, Some(true));
@@ -695,14 +695,14 @@ fn the_scope_list_switches_the_game_without_leaving_the_page() {
     show_page(&mut harness, Page::Recording);
     open_editor(&mut harness);
     assert_eq!(harness.state().page().view.overlay.game(), None, "all games");
-    assert!(harness.query_by_label(ui_overlay::whose::BUILT_IN).is_some(), "the line");
-    choose(&mut harness, OVERLAY_FOR, "Counter-Strike 2");
+    assert!(harness.query_by_label(ui_overlay::whose::BUILT_IN.get()).is_some(), "the line");
+    choose(&mut harness, OVERLAY_FOR.get(), "Counter-Strike 2");
     harness.run_settled();
     assert!(is_open(&harness), "the page stays");
     assert_eq!(harness.state().page().view.overlay.game(), Some(&cs2()));
     assert!(harness.query_by_label("Follows All games").is_some(), "the game follows");
     assert!(harness.query_by_role_and_label(Role::Link, BACK).is_some(), "the same way back");
-    choose(&mut harness, OVERLAY_FOR, ALL_GAMES);
+    choose(&mut harness, OVERLAY_FOR.get(), ALL_GAMES.get());
     harness.run_settled();
     assert!(is_open(&harness));
     assert_eq!(harness.state().page().view.overlay.game(), None);
@@ -724,7 +724,7 @@ fn a_selected_part_sets_the_cursor_only_under_the_pointer() {
         harness.run_settled();
         harness.output().platform_output.cursor_icon
     };
-    let picture = rect(&harness, PICTURE);
+    let picture = rect(&harness, PICTURE.get());
     let (pad, keys) = (rect(&harness, PAD), rect(&harness, KEYBOARD));
     let empty = picture.left_top() + vec2(24.0, 24.0);
     assert!(!pad.contains(empty) && !keys.contains(empty), "{empty:?} off both parts");
@@ -753,11 +753,11 @@ fn a_first_change_marks_the_game_own_and_reset_follows_all_games() {
     let keys = rect(&harness, KEYBOARD);
     drag(&mut harness, keys.center(), keys.center() + vec2(80.0, -40.0));
     harness.run_settled();
-    assert!(harness.query_by_label(ui_overlay::whose::OWN).is_some(), "the line turned");
+    assert!(harness.query_by_label(ui_overlay::whose::OWN.get()).is_some(), "the line turned");
     settle(&mut harness);
     assert!(saved(&scratch).overlay.game_has_own(&cs2()), "saved as its own");
 
-    harness.get_by_role_and_label(Role::Button, RESET_GAME).click();
+    harness.get_by_role_and_label(Role::Button, RESET_GAME.get()).click();
     harness.run_settled();
     settle(&mut harness);
     assert!(harness.query_by_label("Follows All games").is_some(), "follows again");

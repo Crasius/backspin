@@ -19,6 +19,7 @@
 //! read, or when the file holds none, a game controller stands on the raised fill in its place.
 //! Every button is named `<verb> <name>` for screen readers ("Add Celeste", "Record larp").
 
+use bsp_i18n::{Text, t, text};
 use bsp_ipc::RunningProgram;
 use egui::{
     Align, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder,
@@ -35,13 +36,13 @@ use crate::logic::games::Known;
 use crate::ui::card;
 
 /// What the spotlight says of a new program under its folder.
-pub(crate) const DRAWS_MOST: &str = "Draws the most right now";
+pub(crate) const DRAWS_MOST: Text = text!("add.draws_most");
 /// What the spotlight and a compact row say of a program whose game records.
-pub(crate) const RECOGNIZED: &str = "Recognized as a game, records";
+pub(crate) const RECOGNIZED: Text = text!("add.recognized");
 /// What they say of a program whose game the user switched off.
-pub(crate) const RECOGNIZED_OFF: &str = "Recognized as a game, not recorded";
+pub(crate) const RECOGNIZED_OFF: Text = text!("add.recognized_off");
 /// The small label over the compact rows.
-pub(crate) const ALSO_RUNNING: &str = "Also running";
+pub(crate) const ALSO_RUNNING: Text = text!("add.also");
 
 /// The spotlight's icon side (`.hero .app`, 44).
 const SPOT_ICON: f32 = 44.0;
@@ -62,10 +63,20 @@ const DOT_GAP: f32 = 5.0;
 /// green one (module doc, What the app knows).
 fn face(known: &Known) -> (&'static str, &'static str, bool) {
     match known {
-        Known::New => ("Add", DRAWS_MOST, true),
-        Known::Recognized(_) => ("Add", RECOGNIZED, true),
-        Known::Listed(_) => ("Open", RECOGNIZED, true),
-        Known::Off(_) => ("Record", RECOGNIZED_OFF, false),
+        Known::New => (t!("button.add"), DRAWS_MOST.get(), true),
+        Known::Recognized(_) => (t!("button.add"), RECOGNIZED.get(), true),
+        Known::Listed(_) => (t!("button.open"), RECOGNIZED.get(), true),
+        Known::Off(_) => (t!("row.record"), RECOGNIZED_OFF.get(), false),
+    }
+}
+
+/// The accessible name of the button of `program`.
+fn button_name(program: &RunningProgram, known: &Known) -> String {
+    let name = &program.name;
+    match known {
+        Known::New | Known::Recognized(_) => t!("button.add_name", name),
+        Known::Listed(_) => t!("button.open_name", name),
+        Known::Off(_) => t!("button.record_name", name),
     }
 }
 
@@ -143,7 +154,7 @@ pub(super) fn spotlight(
         ui.painter().circle_stroke(dot, tokens::STATUS_DOT / 2.0 - 0.5, ring);
     }
     let button = Rect::from_min_max(pos2(inner.right() - add_width, inner.top()), inner.max);
-    add_button(ui, button, add.named(&format!("{verb} {}", program.name)), is_busy)
+    add_button(ui, button, add.named(&button_name(program, known)), is_busy)
 }
 
 /// The small label over the compact rows (module doc).
@@ -156,7 +167,13 @@ pub(super) fn also_running(ui: &mut Ui) {
         pos2(rect.right() - tokens::SPACE_L, rect.bottom() - 2.0),
     );
     let font = TypeRole::Small.font();
-    elide::in_rect(ui, words, response.id, (ALSO_RUNNING, font, palette.text_faint), Align::Min);
+    elide::in_rect(
+        ui,
+        words,
+        response.id,
+        (ALSO_RUNNING.get(), font, palette.text_faint),
+        Align::Min,
+    );
 }
 
 /// A compact row of `program` (module doc) with `second` beside its name (its file name, what the
@@ -198,7 +215,7 @@ pub(super) fn also(
         let words = (second, TypeRole::Small.font(), palette.text_faint);
         elide::in_rect(ui, file, response.id.with("file"), words, Align::Min);
     }
-    add_button(ui, button, add.named(&format!("{verb} {}", program.name)), is_busy)
+    add_button(ui, button, add.named(&button_name(program, known)), is_busy)
 }
 
 /// `add` at the right end of `rect`, centred on its height; true when pressed.

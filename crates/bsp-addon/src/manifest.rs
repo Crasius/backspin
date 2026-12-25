@@ -210,7 +210,7 @@ pub enum Playback {
     TwoTracks,
 }
 
-/// Why a manifest is not one the base accepts.
+/// Why a manifest is not one the base accepts. Who shows it brings the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManifestProblem {
     /// The id is not spelt as an id.
@@ -227,24 +227,7 @@ pub enum ManifestProblem {
     NeedsExe,
 }
 
-impl std::fmt::Display for ManifestProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadId => f.write_str("its id is not lower-case words joined by hyphens"),
-            Self::IdIsNotFolder { folder } => {
-                write!(f, "its id is not the name of its folder, {folder}")
-            }
-            Self::NoName => f.write_str("it has no name"),
-            Self::BadExe => {
-                write!(f, "its program is not a file name that starts with \"{EXE_PREFIX}\"")
-            }
-            Self::BadViewId(id) => write!(f, "its view id {id:?} is misspelt or used twice"),
-            Self::NeedsExe => f.write_str("it names no program but needs one"),
-        }
-    }
-}
-
-/// Whether the base can run an add-on.
+/// Whether the base can run an add-on. Who shows it brings the words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Usable,
@@ -252,17 +235,6 @@ pub enum Standing {
     NeedsUpdate,
     /// It brings a capability or a view of a kind this build does not know.
     NeedsNewerBase,
-}
-
-impl Standing {
-    /// The line on the add-ons page; `None` for a usable add-on.
-    pub const fn sentence(self) -> Option<&'static str> {
-        match self {
-            Self::Usable => None,
-            Self::NeedsUpdate => Some("Needs an update for this version of Backspin"),
-            Self::NeedsNewerBase => Some("Needs a newer Backspin"),
-        }
-    }
 }
 
 impl Manifest {

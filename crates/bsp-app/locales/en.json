@@ -1,0 +1,18 @@
+{
+  "addon_standing": {
+    "needs_update": "Needs an update for this version of Backspin",
+    "needs_newer_base": "Needs a newer Backspin"
+  },
+  "addon_manifest": {
+    "not_opened": "its manifest does not open: {error}",
+    "not_read": "its manifest does not read: {error}",
+    "too_large": "its manifest is too large",
+    "refused": "its manifest is refused: {problem}",
+    "bad_id": "its id is not lower-case words joined by hyphens",
+    "not_its_folder": "its id is not the name of its folder, {folder}",
+    "no_name": "it has no name",
+    "bad_exe": "its program is not a file name that starts with \"{prefix}\"",
+    "bad_view": "its view id {id} is misspelt or used twice",
+    "needs_exe": "it names no program but needs one"
+  }
+}

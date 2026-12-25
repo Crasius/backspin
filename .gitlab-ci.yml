@@ -151,8 +151,7 @@ main-checks:
 # ---------------- build ----------------
 # The tags only, and by hand on main: a merge request does not need the release programs, and a
 # push to main does not either, since the release tag's pipeline builds and publishes its own.
-# Each program is a job of its own that starts beside the checks, so a release takes as long as its
-# longest build (ci/build-release.sh). A red check still stops it: build-windows-x64, whose files
+# Each program is a job of its own that starts beside the checks (ci/build-release.sh). A red check still stops it: build-windows-x64, whose files
 # the publish takes, waits for all of them. The parts run only in an image built from a commit on
 # main (ci/check-image-origin.sh).
 .release-build:

@@ -8,8 +8,7 @@
 # it: packed here, each setup would carry its folder a second time, and the job's artifact would
 # be too large for GitLab.
 # `BackspinStore` is the portable folder with the store build of the app, which shows no tip link.
-# Each part is a job of its own (.gitlab-ci.yml, release-part), so the builds run side by side and
-# a release takes as long as its longest one, the base. A part leaves its files in
+# Each part is a job of its own (.gitlab-ci.yml, release-part), so the builds run side by side. A part leaves its files in
 # dist-parts/<part>/; `assemble` compiles nothing and lays them out as dist/windows-x64/.
 # A part needs the CI image (ci/image.sh), `assemble` only a shell.
 # Usage: build-release.sh <part> [<tag>]
@@ -82,10 +81,9 @@ done
 export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=/IGNORE:4099"
 
 # The settings' About names the build's commit and day (crates/bsp-app/build.rs). The day is the
-# pipeline's (UTC), so that parts built around midnight agree.
+# one the pipeline started on, in UTC, so that parts built around midnight agree.
 BSP_BUILD_COMMIT="$(git rev-parse --short=9 HEAD)"
-BSP_BUILD_DATE="${CI_PIPELINE_CREATED_AT:-$(date -u +%F)}"
-BSP_BUILD_DATE="${BSP_BUILD_DATE%%T*}"
+BSP_BUILD_DATE="$(date -u -d "${CI_PIPELINE_CREATED_AT:-now}" +%F)"
 export BSP_BUILD_COMMIT BSP_BUILD_DATE
 
 rm -rf "$out"

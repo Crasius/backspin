@@ -161,6 +161,8 @@ impl TestDir {
         let dir = std::env::temp_dir()
             .join("bsp-cloud-tests")
             .join(format!("stream-{name}-{}-{unique}", std::process::id()));
+        // A process before with the same id may have left it.
+        let _absent = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }

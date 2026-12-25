@@ -45,6 +45,8 @@ impl Bench {
         let dir = std::env::temp_dir()
             .join("bsp-cloud-tests")
             .join(format!("{name}-{}-{unique}", std::process::id()));
+        // A process before with the same id may have left it.
+        let _absent = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         // 2026-11-12, so a journal's age is a real span.
         let clock =
@@ -147,7 +149,7 @@ impl Bench {
 impl Drop for Bench {
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            // A folder that stays is in the temp folder; the next run uses a new one.
+            // A folder that stays is in the temp folder; a bench of the same name clears it.
             let _left_behind = fs::remove_dir_all(&self.dir);
         }
     }

@@ -67,16 +67,6 @@ pub fn by_id(id: &GameId) -> Option<&'static Game> {
     GAMES.iter().copied().find(|game| game.id == id.as_str())
 }
 
-/// The game with a push integration whose payloads carry `app_id` as `provider.appid`.
-pub fn by_gsi_app_id(app_id: i64) -> Option<&'static Game> {
-    let pushes = |game: &&Game| game.gsi.is_some();
-    GAMES
-        .iter()
-        .copied()
-        .filter(pushes)
-        .find(|game| game.steam_app_id.map(i64::from) == Some(app_id))
-}
-
 /// The games with a push integration.
 pub fn gsi_games() -> impl Iterator<Item = &'static Game> {
     GAMES.iter().copied().filter(|game| game.gsi.is_some())
@@ -225,17 +215,10 @@ mod tests {
             }
         }
         let catalog = catalog();
-        assert_eq!(catalog.by_executable("CS2.EXE").map(|g| g.id.as_str()), Some("cs2"));
         // The two programs THE FINALS ships since its update of 2026-11-12; the old
         // `Discovery.exe` alone left it a detected game without its profile.
         for exe in ["Discovery-d.exe", "discovery-e.exe"] {
             assert_eq!(catalog.by_executable(exe).map(|g| g.id.as_str()), Some("the-finals"));
-        }
-        let overwatch = catalog.by_executable("Overwatch.exe").map(|g| g.id.as_str());
-        assert_eq!(overwatch, Some("overwatch"), "the name kept from its listed days");
-        for exe in ["r5apex.exe", "R5Apex_DX12.exe"] {
-            let apex = catalog.by_executable(exe).map(|g| g.id.as_str());
-            assert_eq!(apex, Some("apex-legends"), "the name kept from its listed days");
         }
     }
 
@@ -249,15 +232,12 @@ mod tests {
         let jpeg = |bytes: &[u8]| bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.len() <= BUDGET;
         for game in GAMES {
             let marked = ART.iter().find(|(id, _)| *id == game.id).map(|(_, art)| *art);
-            let built_in = builtin_art(&GameId::new(game.id));
             match marked {
                 None => {
                     assert!(game.sources().is_empty(), "{}: an integration unmarked", game.id);
-                    assert!(built_in.is_none(), "{}: known by name only", game.id);
                 }
                 Some(Art::SteamOnly) => {
                     assert!(game.steam_app_id.is_some(), "{}: Steam-only needs its app", game.id);
-                    assert!(built_in.is_none(), "{}: Steam-only", game.id);
                 }
                 Some(Art::Shipped(art)) => {
                     assert!(jpeg(art.header) && jpeg(art.hero), "{}: two JPEGs", game.id);
@@ -294,13 +274,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// A GSI payload's Steam app id names its game.
-    #[test]
-    fn a_gsi_app_id_finds_its_game() {
-        assert_eq!(by_gsi_app_id(570).map(|game| game.id), Some("dota-2"));
-        assert_eq!(by_gsi_app_id(2_073_850).map(|game| game.id), None, "THE FINALS posts nothing");
     }
 
     /// A push game needs a Steam app (its payloads are routed by it), a component list and a

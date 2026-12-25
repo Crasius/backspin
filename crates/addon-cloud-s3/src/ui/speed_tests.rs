@@ -53,7 +53,6 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         click(&mut harness, "Test speed", None);
         assert!(matches!(asks(&mut harness).as_slice(), [Ask::Measure]), "{name}");
         // The model has not moved yet: the click alone shows the running state.
-        assert_eq!(harness.state().1.speed.asks, 0);
         let button = harness.get_by_label(TESTING);
         assert!(button.accesskit_node().is_disabled(), "{name}: one test at a time");
         button.click();
@@ -119,12 +118,9 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
 
 #[test]
 fn the_result_of_a_test_reads_with_its_date_in_local_time() {
-    let mut speed = super::Speed { local_now: AT, ..super::Speed::default() };
+    let speed = super::Speed { local_now: AT, offset_minutes: 60, ..super::Speed::default() };
     let found =
         LineMeasurement { at: AT, interface: 7, upload: Bitrate::from_mbps(121), download: None };
-    let line = words::measured(Some(found), &speed);
-    assert_eq!(line, "121 Mbit/s to your bucket; tested today 21:30.");
-    speed.offset_minutes = 60;
     let earlier = LineMeasurement { at: WallTime::from_unix_millis(1_794_000_000_000), ..found };
     let line = words::measured(Some(earlier), &speed);
     assert!(line.ends_with("; tested 6 Nov 22:20."), "another day, local time: {line}");

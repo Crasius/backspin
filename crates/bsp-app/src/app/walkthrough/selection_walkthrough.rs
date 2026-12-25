@@ -129,6 +129,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
         dial: Arc::clone(dial) as _,
     };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });

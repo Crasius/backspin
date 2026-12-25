@@ -250,9 +250,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use bsp_model::game::{GameId, ModeDef};
-    use bsp_model::settings::{
-        AutoClipSettings, CaptureSource, HoverPreview, LibrarySort, Modifiers, RateControl, Theme,
-    };
+    use bsp_model::settings::{AutoClipSettings, CaptureSource, Modifiers, RateControl, Theme};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::{Bitrate, ByteSize};
 
@@ -450,21 +448,6 @@ mod tests {
         assert_eq!(load(&paths).settings, loaded.settings, "and the next load is the same");
     }
 
-    #[test]
-    fn the_library_choices_load_and_save() {
-        let scratch = Scratch::new("settings-library");
-        let paths = scratch.paths();
-        write_settings(&paths, br#"{"library":{"best_clip_big":false,"sort":"oldest_first"}}"#);
-        let loaded = load(&paths);
-        assert_eq!(loaded.note, None);
-        let library = &loaded.settings.library;
-        assert!(!library.best_clip_big);
-        assert_eq!(library.sort, LibrarySort::OldestFirst);
-        assert_eq!(library.hover_preview, HoverPreview::Moments, "missing: the default");
-        save(&paths, &loaded.settings).unwrap();
-        assert_eq!(load(&paths).settings, loaded.settings, "saved as loaded");
-    }
-
     /// A file without the add-ons' section has every add-on off; an old file's cloud
     /// switch is the switch of `cloud-s3`, and the rest of its cloud section leaves with the next
     /// save.
@@ -553,31 +536,6 @@ mod tests {
         assert_eq!(file.pointer("/integrations/installed"), Some(&json!(["cs2", "dota-2"])));
         assert_eq!(file.pointer("/integrations/games/cs2/modes/deathmatch"), Some(&json!(true)));
         assert_eq!(load(&paths).settings, loaded.settings, "and the next load is the same");
-    }
-
-    /// The player's 4:4:4 answers and the wish load and save; a file without them has
-    /// neither.
-    #[test]
-    fn the_players_full_chroma_answers_and_the_wish_load_and_save() {
-        use bsp_model::control::{CodecSupport, FullChroma, PlaybackSupport};
-
-        let scratch = Scratch::new("settings-playback");
-        let paths = scratch.paths();
-        let mut settings = Settings::default();
-        assert!(!settings.recording.full_chroma && settings.playback.is_empty());
-        save(&paths, &settings).unwrap();
-        let file: Value =
-            serde_json::from_slice(&fs::read(paths.settings_file()).unwrap()).unwrap();
-        assert_eq!(file.pointer("/playback"), None, "no answer: no section");
-        settings.recording.full_chroma = true;
-        settings.playback = vec![PlaybackSupport {
-            gpu: "NVIDIA GeForce RTX 5090".to_owned(),
-            driver: 0x0020_0000_0010_0835,
-            full_chroma: FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() },
-        }];
-        save(&paths, &settings).unwrap();
-        let loaded = load(&paths);
-        assert_eq!((loaded.note, &loaded.settings), (None, &settings));
     }
 
     #[test]

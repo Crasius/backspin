@@ -8,8 +8,8 @@
 //!   channel, and the thread ends at once without a result.
 //! - **Device.** A WARP device of its own (`D3D_DRIVER_TYPE_WARP`, [`DRIVER`]): WGC copies the
 //!   window's content into the pool on the device the pool was made on, so a software device keeps
-//!   the probe off the game's graphics card, and the count of arrivals is the same on WARP and on
-//!   a hardware device (the parity test in `probe_tests.rs`). The pipeline's device belongs
+//!   the probe off the game's graphics card, and the arrivals are counted on WARP as on a
+//!   hardware device (the parity test in `probe_tests.rs`). The pipeline's device belongs
 //!   to a running game (PL-06) and is never used.
 //! - **Pool.** A frame pool of 64 x 64 pixels and two buffers: WGC delivers a frame whenever the
 //!   window's content changes and crops it to the pool, so the copy into the pool stays tiny
@@ -52,11 +52,28 @@ const MARGIN_MS: u64 = 100;
 struct Counts {
     start: Timestamp,
     buckets: [AtomicU32; BUCKETS],
+    #[cfg(test)]
+    heard: Option<Sender<Heard>>,
+}
+
+/// What a test's probe tells while it counts.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    /// The capture session runs.
+    Open,
+    /// A frame arrived, in the bucket of this index; past the last one it was not counted.
+    Arrival(usize),
 }
 
 impl Counts {
     fn new(start: Timestamp) -> Self {
-        Self { start, buckets: std::array::from_fn(|_| AtomicU32::new(0)) }
+        Self {
+            start,
+            buckets: std::array::from_fn(|_| AtomicU32::new(0)),
+            #[cfg(test)]
+            heard: None,
+        }
     }
 
     fn arrive(&self, at: Timestamp) {
@@ -67,6 +84,16 @@ impl Counts {
         let index = usize::try_from(since.as_hns() / BUCKET_SPAN.as_hns()).unwrap_or(usize::MAX);
         if let Some(bucket) = self.buckets.get(index) {
             bucket.fetch_add(1, Ordering::Relaxed);
+        }
+        #[cfg(test)]
+        self.tell(Heard::Arrival(index));
+    }
+
+    #[cfg(test)]
+    fn tell(&self, heard: Heard) {
+        if let Some(listener) = &self.heard {
+            // A test that heard enough is gone.
+            let _enough = listener.send(heard);
         }
     }
 
@@ -86,7 +113,7 @@ struct Run {
 }
 
 impl Run {
-    fn start(hwnd: isize, driver: D3D_DRIVER_TYPE) -> Result<Self, CaptureError> {
+    fn start(hwnd: isize, driver: D3D_DRIVER_TYPE, counts: Counts) -> Result<Self, CaptureError> {
         let device = device_of(driver)?;
         let winrt = winrt_device(&device)?;
         let item = create_item(CaptureTarget::Window(hwnd))?;
@@ -100,7 +127,7 @@ impl Run {
         if borderless_access() == BorderAccess::Allowed {
             let _border_stays = session.SetIsBorderRequired(false);
         }
-        let counts = Arc::new(Counts::new(QpcClock.now()));
+        let counts = Arc::new(Counts { start: QpcClock.now(), ..counts });
         let counted = Arc::clone(&counts);
         let handler = TypedEventHandler::new(
             move |pool: Ref<Direct3D11CaptureFramePool>, _: Ref<IInspectable>| {
@@ -152,40 +179,65 @@ fn device_of(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device, CaptureError> {
     device.ok_or_else(|| api("D3D11CreateDevice")(Error::from(E_POINTER)))
 }
 
-/// The body of a probe's thread (module doc, Thread): `None` when it was cancelled.
-fn probe(hwnd: isize, driver: D3D_DRIVER_TYPE, cancel: &Receiver<()>) -> Option<Probed> {
-    let Ok(run) = Run::start(hwnd, driver) else { return Some(Probed::Failed) };
-    let span = u64::try_from(PROBE_SPAN.as_millis()).unwrap_or(0) + MARGIN_MS;
-    match cancel.recv_timeout(Duration::from_millis(span)) {
-        Err(RecvTimeoutError::Timeout) => Some(Probed::Counted(run.counts.read())),
-        Ok(()) | Err(RecvTimeoutError::Disconnected) => None,
+/// The body of a probe's thread (module doc, Thread): counts for `span`, or until `end` says so
+/// without one; `None` when it was cancelled.
+fn probe(
+    hwnd: isize,
+    driver: D3D_DRIVER_TYPE,
+    counts: Counts,
+    span: Option<Duration>,
+    end: &Receiver<()>,
+) -> Option<Probed> {
+    let Ok(run) = Run::start(hwnd, driver, counts) else { return Some(Probed::Failed) };
+    #[cfg(test)]
+    run.counts.tell(Heard::Open);
+    let ended = match span {
+        Some(span) => end.recv_timeout(span),
+        None => end.recv().map_err(RecvTimeoutError::from),
+    };
+    match ended {
+        Ok(()) | Err(RecvTimeoutError::Timeout) => Some(Probed::Counted(run.counts.read())),
+        Err(RecvTimeoutError::Disconnected) => None,
     }
 }
 
 /// A probe running on its thread.
 struct Running {
     result: Receiver<Probed>,
-    /// Dropped to cancel it.
-    _cancel: Sender<()>,
+    /// Dropped to cancel it; a message ends a count without a span.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the product's probe only drops it"))]
+    end: Sender<()>,
 }
 
 /// The platform's [`CadenceProbe`] (module doc).
 pub(crate) struct WgcProbe {
     driver: D3D_DRIVER_TYPE,
+    /// How long it counts; a test's probe has none and counts until it is told to end.
+    span: Option<Duration>,
     running: Option<Running>,
+    #[cfg(test)]
+    heard: Option<Sender<Heard>>,
 }
 
 impl Default for WgcProbe {
     fn default() -> Self {
-        Self { driver: DRIVER, running: None }
+        let span = u64::try_from(PROBE_SPAN.as_millis()).unwrap_or(0) + MARGIN_MS;
+        Self {
+            driver: DRIVER,
+            span: Some(Duration::from_millis(span)),
+            running: None,
+            #[cfg(test)]
+            heard: None,
+        }
     }
 }
 
 impl WgcProbe {
-    /// The probe on a hardware device (the parity test's other side).
-    #[cfg(test)]
-    fn on_hardware() -> Self {
-        Self { driver: windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE, running: None }
+    /// Blocks until the running probe ended, for a caller with a thread of its own for it
+    /// (`crate::proof`); the watcher's scans take the result with [`WgcProbe::collect`].
+    pub(crate) fn wait(&mut self) -> Probed {
+        let Some(running) = self.running.take() else { return Probed::Failed };
+        running.result.recv().unwrap_or(Probed::Failed)
     }
 }
 
@@ -193,11 +245,14 @@ impl CadenceProbe for WgcProbe {
     fn start(&mut self, hwnd: isize) -> bool {
         self.cancel();
         let (result, results) = mpsc::channel();
-        let (cancel, cancelled) = mpsc::channel();
-        let driver = self.driver;
+        let (end, ended) = mpsc::channel();
+        let (driver, span) = (self.driver, self.span);
+        let counts = Counts::new(QpcClock.now());
+        #[cfg(test)]
+        let counts = Counts { heard: self.heard.take(), ..counts };
         let spawned =
             std::thread::Builder::new().name("bsp-cadence-probe".into()).spawn(move || {
-                if let Some(probed) = probe(hwnd, driver, &cancelled) {
+                if let Some(probed) = probe(hwnd, driver, counts, span, &ended) {
                     // The receiver is gone when the probe was dropped meanwhile.
                     let _unheard = result.send(probed);
                 }
@@ -205,7 +260,7 @@ impl CadenceProbe for WgcProbe {
         if spawned.is_err() {
             return false;
         }
-        self.running = Some(Running { result: results, _cancel: cancel });
+        self.running = Some(Running { result: results, end });
         true
     }
 

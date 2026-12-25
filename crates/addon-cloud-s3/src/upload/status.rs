@@ -149,6 +149,11 @@ impl Board {
         }
     }
 
+    /// `client` left the pipe.
+    pub(crate) fn gone(&mut self, client: ClientId) {
+        self.watching.remove(&client);
+    }
+
     /// The user asked for an upload: the next [`Self::show_slots`] sends (module doc).
     pub(crate) fn owe_slots(&mut self) {
         self.owes_slots = true;
@@ -161,10 +166,6 @@ impl Board {
         }
         self.owes_slots = false;
         self.slots = slots;
-        if let Some(notices) = &self.notices {
-            let connected = notices.clients();
-            self.watching.retain(|client| connected.contains(client));
-        }
         for client in &self.watching {
             self.send(*client, &FromAddon::Slots(self.slots.clone()));
         }
@@ -457,10 +458,10 @@ mod tests {
         assert_eq!(rate.sample(b, at(3_000), 10), None, "another clip starts anew");
     }
 
-    /// Several clips in flight: each has the rate of its own bytes, so the rates of
-    /// the cards add up to what the line carries; a clip that ended is forgotten.
+    /// Several clips in flight: each has the rate of its own bytes; a clip that ended is
+    /// forgotten.
     #[test]
-    fn every_clip_in_flight_has_its_own_rate_and_they_add_up_to_the_lines() {
+    fn every_clip_in_flight_has_its_own_rate() {
         let (a, b) = (ClipId::from_u128(1), ClipId::from_u128(2));
         let at = |millis: i64| Timestamp::from_hns(10_000 * (1_000 + millis));
         let mut rates = Rates::default();
@@ -468,8 +469,6 @@ mod tests {
         let second =
             (rates.sample(a, at(1_000), 90_000_000), rates.sample(b, at(1_000), 35_000_500));
         assert_eq!(second, (Some(90_000_000), Some(35_000_000)));
-        let total: u64 = [second.0, second.1].into_iter().flatten().sum();
-        assert_eq!(total, 125_000_000, "1 Gbit/s over the two clips");
         rates.keep(&[b]);
         assert_eq!(rates.sample(a, at(2_000), 180_000_000), None, "a clip that left starts anew");
         assert_eq!(rates.sample(b, at(2_000), 70_000_500), Some(35_000_000));

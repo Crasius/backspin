@@ -3,7 +3,7 @@
 //! with two copies of version 4 (`cloud`), a tenth of those only in the cloud. Prints the
 //! median of five scans without the index and of five with it.
 //!
-//! `cargo test --release -p bsp-store --test scan_time -- --ignored --nocapture`
+//! `cargo test --release -p bsp-store --test measure_scan -- --ignored --nocapture`
 
 use std::fs;
 use std::path::Path;
@@ -52,8 +52,8 @@ fn median(mut times: Vec<TimeSpan>) -> TimeSpan {
 }
 
 #[test]
-#[ignore = "bench: writes a synthetic library to the temp folder and times its scan"]
-fn bench_scan_of_a_synthetic_library() {
+#[ignore = "measure: the scan of a synthetic library in the temp folder"]
+fn scan_of_a_synthetic_library() {
     let count = std::env::var("BSP_SCAN_CLIPS").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let root = std::env::temp_dir().join(format!("bsp-store-scan-time-{}", std::process::id()));
     let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));

@@ -40,6 +40,15 @@
 //! add-on that was killed breaks the pipe at once; one that hangs costs the deadline. Either way
 //! the player reaches its failed state and never hangs.
 //!
+//! # Who wakes whom
+//! Every wait of a track is on [`Shared::changed`], under the lock of what it looks at. A read
+//! wakes the fetch threads when it wants a block or moves the window. A fetch thread wakes the
+//! reads when a block came, and when it asks for one, so a waiting read knows its deadline. The
+//! map's thread wakes who waits for the whole track ([`PipeStream::wait_held`]); a loss and the
+//! close wake them all. A wait with a deadline lasts for what is left on [`Setup::clock`] and
+//! asks that clock again, so only it decides that time passed. The UI draws [`PipeState`]: a
+//! read that starts or ends its wait and a loss wake it through [`Setup::wake`].
+//!
 //! # Closing
 //! Dropping the source or [`PipeStream::close`] fails a waiting read, cancels what the fetch
 //! threads wait in and ends them.
@@ -55,11 +64,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, block_count};
 use bsp_media::{ByteSource, SourceIdentity};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+
+use super::link::time_left;
 
 use self::fetch::{FetchJob, Role};
 use self::held::{Held, Spans, Wake, Watch};
@@ -67,8 +77,6 @@ use self::held::{Held, Spans, Wake, Watch};
 /// How long a block counts as still read, and how long after a seek nothing is fetched ahead
 /// (module doc; our own, measured).
 const STALE: TimeSpan = TimeSpan::from_millis(100);
-/// How often a waiting read looks at the deadline.
-const LOOK: Duration = Duration::from_millis(50);
 
 /// What a stream's `Opened` message says of one track, and how the app buffers it.
 pub struct Setup {
@@ -87,7 +95,7 @@ pub struct Setup {
     /// The longest round trip before the stream counts as lost (module doc, The deadline).
     pub deadline: TimeSpan,
     pub clock: Arc<dyn Clock>,
-    /// Wakes the UI when the map of what the add-on holds changed.
+    /// Wakes the UI when the map of what the add-on holds or [`PipeStream::state`] changed.
     pub wake: Wake,
 }
 
@@ -162,9 +170,9 @@ impl Inner {
         start != low
     }
 
-    /// Whether a fetch has taken longer than `deadline` at `now`.
-    fn overdue(&self, now: Timestamp, deadline: TimeSpan) -> bool {
-        self.fetching.iter().flatten().any(|(_, since)| now.since(*since) > deadline)
+    /// When the oldest fetch under way will have taken `deadline`; `None` without one.
+    fn due(&self, deadline: TimeSpan) -> Option<Timestamp> {
+        self.fetching.iter().flatten().map(|(_, since)| *since + deadline).min()
     }
 }
 
@@ -172,6 +180,8 @@ struct Shared {
     inner: Mutex<Inner>,
     changed: Condvar,
     clock: Arc<dyn Clock>,
+    /// Wakes the UI, always called outside the lock.
+    wake: Wake,
     count: u64,
     fetched: AtomicU64,
     waits: AtomicU64,
@@ -185,6 +195,20 @@ impl Shared {
     fn close(&self) {
         self.inner().closed = true;
         self.changed.notify_all();
+    }
+
+    /// Waits for a change, at most until `due` on the track's clock when there is one; returns at
+    /// once when that has come.
+    fn wait<'a>(
+        &self,
+        inner: MutexGuard<'a, Inner>,
+        due: Option<Timestamp>,
+    ) -> MutexGuard<'a, Inner> {
+        let Some(due) = due else {
+            return self.changed.wait(inner).unwrap_or_else(PoisonError::into_inner);
+        };
+        let Some(left) = time_left(&*self.clock, due) else { return inner };
+        self.changed.wait_timeout(inner, left).unwrap_or_else(PoisonError::into_inner).0
     }
 }
 
@@ -227,6 +251,7 @@ impl PipeSource {
             inner: Mutex::new(inner),
             changed: Condvar::new(),
             clock: setup.clock,
+            wake: Arc::clone(&setup.wake),
             count: block_count(setup.len),
             fetched: AtomicU64::new(0),
             waits: AtomicU64::new(0),
@@ -288,35 +313,16 @@ impl PipeSource {
         self.threads.iter().for_each(super::platform::cancel_io);
     }
 
-    /// Waits up to `limit` until a slot holds block `block`; whether one does. The tests' event
-    /// for a fetch that no read waits for (a hint's), the same change a waiting read wakes on.
-    #[cfg(test)]
-    pub(crate) fn holds_within(&self, block: u64, limit: Duration) -> bool {
-        let holds = |inner: &Inner| inner.slots.iter().any(|slot| slot.block == Some(block));
-        let inner = self.shared.inner();
-        let (inner, _timeout) = self
-            .shared
-            .changed
-            .wait_timeout_while(inner, limit, |inner| !holds(inner))
-            .unwrap_or_else(PoisonError::into_inner);
-        holds(&inner)
-    }
-}
-
-impl ByteSource for PipeSource {
-    fn len(&self) -> u64 {
-        self.len
-    }
-
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        if offset >= self.len || buf.is_empty() {
-            return Ok(0);
-        }
-        let block = offset / BLOCK;
-        let within = usize::try_from(offset % BLOCK).unwrap_or(usize::MAX);
+    /// Reads from block `block` and waits while no slot holds it. `waited` becomes true once the
+    /// read counts as waiting; the caller ends that.
+    fn read_block(
+        &self,
+        (block, within): (u64, usize),
+        buf: &mut [u8],
+        waited: &mut bool,
+    ) -> io::Result<usize> {
         let shared = &self.shared;
         let mut inner = shared.inner();
-        let mut waited = false;
         loop {
             if inner.closed {
                 return Err(io::Error::other("the clip was closed"));
@@ -341,24 +347,60 @@ impl ByteSource for PipeSource {
             if inner.lost {
                 return Err(io::Error::other("the add-on that serves this clip stopped"));
             }
-            if inner.overdue(now, self.deadline) {
+            let due = inner.due(self.deadline);
+            if due.is_some_and(|due| now >= due) {
                 self.give_up(&mut inner);
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "the add-on that serves this clip did not answer",
                 ));
             }
-            if !waited {
-                waited = true;
+            if !*waited {
+                *waited = true;
                 shared.waits.fetch_add(1, Ordering::Relaxed);
+                inner.waiting += 1;
+                drop(inner);
+                (shared.wake)();
+                // The lock was free meanwhile: look at everything again before the wait.
+                inner = shared.inner();
+                continue;
             }
             inner.wanted = Some(block);
-            inner.waiting += 1;
             shared.changed.notify_all();
-            let woken = shared.changed.wait_timeout(inner, LOOK);
-            inner = woken.unwrap_or_else(PoisonError::into_inner).0;
-            inner.waiting -= 1;
+            inner = shared.wait(inner, due);
         }
+    }
+
+    /// Waits until a slot holds block `block`. The tests' event for a fetch that no read waits
+    /// for (a hint's), the same change a waiting read wakes on.
+    #[cfg(test)]
+    fn wait_for_block(&self, block: u64) {
+        let lacks = |inner: &mut Inner| inner.slots.iter().all(|slot| slot.block != Some(block));
+        let held = self.shared.changed.wait_while(self.shared.inner(), lacks);
+        drop(held.unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+impl ByteSource for PipeSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        if offset >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let block = offset / BLOCK;
+        let within = usize::try_from(offset % BLOCK).unwrap_or(usize::MAX);
+        let mut waited = false;
+        let read = self.read_block((block, within), buf, &mut waited);
+        if waited {
+            self.shared.inner().waiting -= 1;
+        }
+        if waited || read.is_err() {
+            (self.shared.wake)();
+        }
+        read
     }
 
     /// A seek's first block (module doc, Hints): the window moves to it as a read would move it,
@@ -425,14 +467,30 @@ impl PipeStream {
         self.shared.close();
     }
 
-    /// Whether the track was closed.
-    pub fn is_closed(&self) -> bool {
-        self.shared.inner().closed
+    /// Blocks until the add-on holds the whole track (module doc, Who wakes whom), at once for a
+    /// track without a map; the sentence why the stream no longer reads.
+    pub fn wait_held(&self) -> Result<(), String> {
+        let mut inner = self.shared.inner();
+        loop {
+            if inner.closed {
+                return Err("the clip was closed".to_owned());
+            }
+            if inner.lost {
+                return Err("the copy's stream was lost".to_owned());
+            }
+            if self.held.as_ref().is_none_or(Held::is_whole) {
+                return Ok(());
+            }
+            inner = self.shared.wait(inner, None);
+        }
     }
 
-    /// Whether the add-on serves a map of what it holds of the track.
-    pub fn has_map(&self) -> bool {
-        self.held.is_some()
+    /// The test moved the track's clock: every wait asks it again.
+    #[cfg(test)]
+    pub fn clock_moved(&self) {
+        // Under the lock, so a wait that read the clock before is on the condvar by now.
+        drop(self.shared.inner());
+        self.shared.changed.notify_all();
     }
 
     /// The parts of the track the add-on holds, as shares of it, and their version (module
@@ -452,6 +510,7 @@ impl PipeStream {
         }
         drop(inner);
         self.shared.changed.notify_all();
+        (self.shared.wake)();
     }
 
     /// Why the add-on lost the track, once it said so (module doc, The deadline: a stream

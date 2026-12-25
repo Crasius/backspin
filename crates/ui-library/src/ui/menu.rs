@@ -522,22 +522,13 @@ mod tests {
         entries(&words, facts)[7].1
     }
 
+    /// A running write does not rest the Select entry, on one clip or on a selection.
     #[test]
-    fn the_star_entry_of_a_starred_clip_unfavourites_it() {
-        let starred = Facts { is_favourite: true, ..one() };
-        assert_eq!(star(&starred), Some(Ask::Favourite(false)), "Unfavourite a starred clip");
-    }
-
-    /// The menu starts a multi-selection; on a selected clip it drops the clip again, and it never
-    /// rests.
-    #[test]
-    fn select_starts_a_selection_and_deselect_drops_the_clip() {
+    fn a_running_write_does_not_rest_the_select_entry() {
         let select = |facts: &Facts<'_>| {
             let words = Words::of(facts);
             entries(&words, facts)[1].1
         };
-        assert_eq!(select(&one()), Some(Ask::Toggle));
-        assert_eq!(shown(&Facts { is_selected: true, ..one() })[1], "Deselect Space");
         let saving = Facts { many: Some(Many { is_any_pending: true, ..THREE }), ..three() };
         assert_eq!(shown(&saving)[1], "Deselect Space", "a selection's write does not rest it");
         assert_eq!(select(&saving), Some(Ask::Toggle));

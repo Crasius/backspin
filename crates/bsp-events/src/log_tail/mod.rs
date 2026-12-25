@@ -9,9 +9,13 @@
 //!   it at its start.
 //! - **The tail** (module `tail`): every [`LOOK_EVERY`] (our own budget, 4 Hz) the thread opens
 //!   the file shared, reads what was appended, closes it, and feeds each whole line to the game's
-//!   tracker. It polls rather than waiting for Windows' change notices, since NTFS reports an
-//!   append late while the writer holds its handle open \[untested here; known Windows
-//!   behaviour\]. A look that leaves more to read is followed by the next one at once.
+//!   tracker. It looks on a timer rather than on Windows' folder change notice (the stats files'
+//!   wake, `crate::platform`, module `changes`), because no event tells of an append to a file its
+//!   writer keeps open: Windows detects a change of size or last write only once the cache is
+//!   flushed to the disk (Microsoft's reference of `FindFirstChangeNotificationW`), and a game
+//!   holds its log open for the whole session. The timer is the bound of the wait on the wake
+//!   channel, so a test runs the thread without one and asks for each look (`start_stepped`).
+//!   A look that leaves more to read is followed by the next one at once.
 //! - **The session's start.** The thread starts with the game's session and reads the file from
 //!   its start, so a match already running when the recorder started is known with its mode and
 //!   rounds. What the file held before the thread started is the baseline: a match the player
@@ -31,7 +35,7 @@ mod tail;
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -93,8 +97,8 @@ pub struct LogCounts {
 /// A running tail thread (module doc).
 pub struct LogTailThread {
     game: GameId,
-    /// Dropped to stop the thread (module doc, Stop).
-    stop: Option<Sender<()>>,
+    /// Wakes the thread for a look; dropped to stop it (module doc, Stop).
+    wake: Option<Sender<()>>,
     thread: Option<JoinHandle<LogCounts>>,
 }
 
@@ -106,12 +110,41 @@ impl LogTailThread {
         path: PathBuf,
         sink: impl FnMut(LogUpdate) + Send + 'static,
     ) -> io::Result<Self> {
-        let (stop, stopped) = mpsc::channel();
-        let follow = Follow { game: game.clone(), def, tail: Tail::new(path), sink };
+        Self::spawn(game, def, path, sink, Some(LOOK_EVERY))
+    }
+
+    /// [`LogTailThread::start`] without the timer: after its first look the thread looks only
+    /// when [`LogTailThread::look`] asks for it.
+    #[cfg(test)]
+    fn start_stepped(
+        game: GameId,
+        def: &'static LogDef,
+        path: PathBuf,
+        sink: impl FnMut(LogUpdate) + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::spawn(game, def, path, sink, None)
+    }
+
+    /// Starts the thread; it looks every `look_every`, or on a wake alone without one.
+    fn spawn(
+        game: GameId,
+        def: &'static LogDef,
+        path: PathBuf,
+        sink: impl FnMut(LogUpdate) + Send + 'static,
+        look_every: Option<Duration>,
+    ) -> io::Result<Self> {
+        let (wake, wakes) = mpsc::channel();
+        let follow = Follow { game: game.clone(), def, tail: Tail::new(path), sink, look_every };
         let thread = thread::Builder::new()
             .name(format!("log {}", game.as_str()))
-            .spawn(move || follow.run(&stopped))?;
-        Ok(Self { game, stop: Some(stop), thread: Some(thread) })
+            .spawn(move || follow.run(&wakes))?;
+        Ok(Self { game, wake: Some(wake), thread: Some(thread) })
+    }
+
+    /// Asks for one look at the file.
+    #[cfg(test)]
+    fn look(&self) {
+        self.wake.as_ref().expect("the thread runs until its join").send(()).unwrap();
     }
 
     /// The game whose log it reads.
@@ -121,7 +154,7 @@ impl LogTailThread {
 
     /// Stops the thread, waits until it ended and returns its counters (module doc, Stop).
     pub fn join(mut self) -> LogCounts {
-        self.stop.take();
+        self.wake.take();
         // An error is a panic of the sink on the tail thread, already reported there.
         self.thread.take().map_or_else(LogCounts::default, |t| t.join().unwrap_or_default())
     }
@@ -130,7 +163,7 @@ impl LogTailThread {
 impl Drop for LogTailThread {
     /// Stops the thread without waiting for it.
     fn drop(&mut self) {
-        self.stop.take();
+        self.wake.take();
     }
 }
 
@@ -140,10 +173,12 @@ struct Follow<S> {
     def: &'static LogDef,
     tail: Tail,
     sink: S,
+    /// The longest wait for a wake between two looks; without one only a wake or the stop ends it.
+    look_every: Option<Duration>,
 }
 
 impl<S: FnMut(LogUpdate)> Follow<S> {
-    fn run(mut self, stopped: &mpsc::Receiver<()>) -> LogCounts {
+    fn run(mut self, wakes: &Receiver<()>) -> LogCounts {
         let mut counts = LogCounts::default();
         let mut tracker = self.def.tracker.tracker();
         let (mut baseline, mut reading, mut failure) = (true, false, None::<String>);
@@ -200,11 +235,23 @@ impl<S: FnMut(LogUpdate)> Follow<S> {
                     false
                 }
             };
-            let wait = if more { Duration::ZERO } else { LOOK_EVERY };
-            match stopped.recv_timeout(wait) {
-                Err(RecvTimeoutError::Timeout) => {}
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => return counts,
+            let stopped = if more {
+                wakes.try_recv() == Err(TryRecvError::Disconnected)
+            } else {
+                self.wait(wakes).is_err()
+            };
+            if stopped {
+                return counts;
             }
+        }
+    }
+
+    /// Waits for the next look; an error is the stop.
+    fn wait(&self, wakes: &Receiver<()>) -> Result<(), RecvError> {
+        let Some(every) = self.look_every else { return wakes.recv() };
+        match wakes.recv_timeout(every) {
+            Ok(()) | Err(RecvTimeoutError::Timeout) => Ok(()),
+            Err(RecvTimeoutError::Disconnected) => Err(RecvError),
         }
     }
 }

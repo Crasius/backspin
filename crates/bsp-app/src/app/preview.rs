@@ -42,9 +42,10 @@
 //!   before, under "Buffering…" until its first frame.
 //!
 //! # Repaints
-//! A wait asks for a frame every [`LOOK`] (ten a second), and the stream wakes the UI when
-//! its held map changed (`addons::stream::held`, at most every 150 ms); the slides ask for one
-//! per cell. A play asks for the player's frames alone.
+//! A wait asks for no frame of its own; what ends it wakes the UI: the opener's thread once the
+//! copy opened or did not ([`open_on_thread`]), the stream when its held map changed
+//! (`addons::stream::held`, at most every 150 ms) or its link ended, the player's decode thread
+//! with a picture. The slides ask for a frame per cell. A play asks for the player's frames alone.
 //!
 //! The shell ends every drawn frame with [`PlayerPreview::end_frame`]: a clip the overlay did not
 //! paint in that frame closes too (the stage or Settings stand over the library, a tile's menu is
@@ -89,9 +90,6 @@ pub struct Remote {
 /// preview calls it on a thread of its own.
 pub type RemoteOpen = Arc<dyn Fn(&ClipEntry) -> Result<Remote, String> + Send + Sync>;
 
-/// How often the preview looks for the copy it opens and at a wait (our own; module doc,
-/// Repaints).
-const LOOK: std::time::Duration = std::time::Duration::from_millis(100);
 /// What the plate says of a copy that did not open without a sentence of its own.
 const NOT_OPENED: &str = "The copy did not open.";
 /// What it says of a copy whose stream fares well and whose video the player cannot play.
@@ -139,11 +137,12 @@ pub fn streamed(streamer: super::addons::Streamer) -> RemoteOpen {
     })
 }
 
-/// Runs `open` for `entry` on a thread of its own. An answer nobody takes any more (the
+/// Runs `open` for `entry` on a thread of its own, which wakes `ctx` once it answered. An answer nobody takes any more (the
 /// pointer left while the copy opened) is a stream nobody would close: it is closed here.
 fn open_on_thread(
     open: RemoteOpen,
     entry: ClipEntry,
+    ctx: egui::Context,
 ) -> std::io::Result<Receiver<Result<Remote, String>>> {
     let (answer, waiting) = mpsc::channel();
     std::thread::Builder::new().name("hover-open".to_owned()).spawn(move || {
@@ -152,6 +151,9 @@ fn open_on_thread(
             drop((clip, feed));
             stream.close();
         }
+        // After the send, so the frame it brings finds the answer. A thread that panicked in
+        // `open` sent none; its end shows in the next frame the slides ask for.
+        ctx.request_repaint();
     })?;
     Ok(waiting)
 }
@@ -243,6 +245,22 @@ impl PlayerPreview {
             && self.player.shown().is_some()
     }
 
+    /// Whether the clip held open waits for something another thread brings and wakes the UI for
+    /// (module doc, Repaints): the copy's open, bytes, a picture.
+    #[cfg(test)]
+    pub fn is_waiting(&self) -> bool {
+        if self.clip.is_none() || matches!(self.copy, Some(Copy::Still(_))) {
+            return false;
+        }
+        let plays = match self.player.state() {
+            PlayerState::Failed(_) => return false,
+            PlayerState::Loading => false,
+            _ => self.player.shown().is_some() && !self.player.waits_for_picture(),
+        };
+        let holds = self.said.as_ref().is_some_and(|said| said.starts_with("Buffering"));
+        !plays || holds
+    }
+
     /// How often the play of the copy held open had to hold for its bytes.
     #[cfg(test)]
     pub fn holds(&self) -> u32 {
@@ -252,10 +270,10 @@ impl PlayerPreview {
         }
     }
 
-    /// Starts opening the copy of `clip`; the UI is asked for frames while it opens.
-    fn connect(&self, clip: &ClipEntry) -> Copy {
+    /// Starts opening the copy of `clip`; the opener wakes `ctx`.
+    fn connect(&self, clip: &ClipEntry, ctx: &egui::Context) -> Copy {
         let Some(remote) = self.remote.clone() else { return Copy::Still(None) };
-        match open_on_thread(remote, clip.clone()) {
+        match open_on_thread(remote, clip.clone(), ctx.clone()) {
             Ok(waiting) => Copy::Opening(waiting),
             Err(error) => {
                 tracing::info!("hover preview: no thread to open the copy: {error}");
@@ -381,7 +399,6 @@ impl PlayerPreview {
     fn paint_still(&mut self, ui: &mut Ui, clip: &ClipEntry, frame: Rect) -> Option<TimeSpan> {
         let at = self.slides.paint(ui, clip, frame);
         let Some(Copy::Still(why)) = &self.copy else {
-            ui.ctx().request_repaint_after(LOOK);
             self.say(ui, frame, Some(Sign::Connecting));
             return at;
         };
@@ -410,7 +427,7 @@ impl HoverPreview for PlayerPreview {
             if clip.video_path.is_file() {
                 self.player.open(&clip.video_path);
             } else {
-                self.copy = Some(self.connect(clip));
+                self.copy = Some(self.connect(clip, ui.ctx()));
             }
             self.clip = Some(clip.id);
             self.piece = 0;
@@ -436,9 +453,6 @@ impl HoverPreview for PlayerPreview {
             // The slides until the stream's first piece plays, then their cells go.
             self.slides.paint(ui, clip, frame)
         };
-        if waits.is_some() {
-            ui.ctx().request_repaint_after(LOOK);
-        }
         self.say(ui, frame, waits);
         at
     }

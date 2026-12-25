@@ -418,6 +418,13 @@ impl RegionStats {
         Ok(())
     }
 
+    /// Blocks until the oldest pending result can be read; the tests' only.
+    #[cfg(test)]
+    pub(crate) fn finish(&self, device: &GpuDevice) {
+        let (slot, _) = self.pending.oldest().expect("a pending pass");
+        self.buffers.finish(device, slot);
+    }
+
     /// Writes the oldest finished result into `out` (from [`Self::masks`]) and returns its tag;
     /// `None` while the GPU has not finished it or nothing is pending. Never waits.
     pub fn poll(

@@ -1,9 +1,4 @@
-use std::time::Duration;
-
-use bsp_model::time::{Clock, QpcClock};
-use bsp_testkit::Watchdog;
-
-use super::{ProgramReads, RunningProgram, Windowed, list, pick, running_programs};
+use super::{ProgramReads, RunningProgram, Windowed, list, pick};
 
 fn window(pid: u32, path: &str, title: &str, area: u64) -> Windowed {
     Windowed { pid, path: path.to_owned(), title: title.to_owned(), area }
@@ -114,20 +109,4 @@ fn one_row_per_program_file_named_by_its_largest_window_else_its_stem() {
     let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Fortnite launcher", "Alpha", "b"]);
     assert_eq!(listed[0].three_d, 900);
-}
-
-/// The listing on this PC's desktop (rule `testing`, Platform FFI): it returns and prints its
-/// cost without the settle and what it found. It reads only, opens no window.
-#[test]
-#[ignore = "gpu: reads the desktop's windows and every windowed process's GPU Engine counters"]
-fn the_listing_on_this_desktop_returns_and_prints_its_cost() {
-    let _watchdog = Watchdog::new("running programs", Duration::from_secs(30));
-    let start = QpcClock.now();
-    let listed = running_programs();
-    let ms = QpcClock.now().since(start).as_hns() / 10_000;
-    let settle = i64::try_from(super::SETTLE.as_millis()).unwrap();
-    println!("listing took {ms} ms ({} ms without the settle)", ms - settle);
-    for program in &listed {
-        println!("{} ({} hns): {}", program.name, program.three_d, program.path);
-    }
 }

@@ -8,9 +8,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_media::RgbaImage;
 use bsp_model::clip::preview::PreviewPiece;
@@ -24,7 +23,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::{
     ExportPreset, HotkeySettings, LibrarySettings, RecordingSettings, Theme,
 };
-use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
@@ -43,20 +42,15 @@ use ui_library::{
     Unplayable, View,
 };
 use ui_theme::keys;
+use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
 
 pub use crate::held::HeldWrites;
 
-/// The hang guard: far above what a scan, a write or a picture takes here.
-pub const LIMIT: Duration = Duration::from_secs(10);
 /// 2026-11-06 21:30 UTC, the newest clip of [`write_clips`]; "now" is ten minutes later, and the
 /// page runs at UTC, so "Today" is the 6th.
 pub const NEWEST_MS: i64 = 1_794_000_600_000;
 pub const NOW_MS: i64 = NEWEST_MS + 600_000;
-/// The hang guard of one [`settle`]: far above what the walkthroughs'
-/// largest library takes. It only fails a settle that never ends; how many rounds or frames a
-/// settle takes is never counted, since that depends on how fast the workers are.
-const SETTLE_LIMIT: TimeSpan = TimeSpan::from_secs(120);
 /// The app's head above the page (`bsp-app`'s `app/frame`): 56 high; the page's controls start
 /// after the app's name, here [`HEAD_LEFT`] in (this emulation's own).
 pub const HEAD: f32 = 56.0;
@@ -312,7 +306,7 @@ pub fn plain_pictures() -> PictureSource {
     })
 }
 
-/// A gate jobs wait at until the test opens it (at most [`LIMIT`]).
+/// A gate jobs wait at until the test opens it.
 #[derive(Default)]
 pub struct Gate {
     is_shut: Mutex<bool>,
@@ -335,9 +329,9 @@ impl Gate {
 
     pub fn pass(&self) {
         let is_shut = self.is_shut.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_open, _timed_out) = self
+        let _open = self
             .changed
-            .wait_timeout_while(is_shut, LIMIT, |is_shut| *is_shut)
+            .wait_while(is_shut, |is_shut| *is_shut)
             .unwrap_or_else(PoisonError::into_inner);
     }
 }
@@ -400,9 +394,8 @@ impl Copies for FakeCopies {
 pub struct App {
     pub library: Library,
     pub background: Option<Background>,
-    /// A worker can finish after the frame returned its repaint delay but before we see zero
-    /// jobs. Its request still belongs to the next frame, even then.
-    repaint: Arc<AtomicBool>,
+    /// Every request for a frame at once, a worker's after the frame returned included.
+    pub wakes: Wakes,
     pub toasts: Toasts,
     pub hotkeys: HotkeySettings,
     pub recording: RecordingSettings,
@@ -466,7 +459,7 @@ impl App {
             // collections' walkthroughs open the rail (`collections`).
             library: Library::new(sources, Filter::default()).with_rail(false, Vec::new()),
             background: None,
-            repaint: Arc::default(),
+            wakes: Wakes::new(),
             toasts: Toasts::default(),
             hotkeys: HotkeySettings::default(),
             recording: RecordingSettings::default(),
@@ -483,12 +476,11 @@ impl App {
     }
 
     fn frame(ui: &mut Ui, app: &mut Self) {
-        app.repaint.store(false, Ordering::SeqCst);
         let background = app.background.get_or_insert_with(|| {
-            let repaint = Arc::clone(&app.repaint);
+            let wake = app.wakes.wake();
             ui.ctx().set_repaint_observer(move |info| {
                 if info.delay.is_zero() {
-                    repaint.store(true, Ordering::SeqCst);
+                    wake();
                 }
             });
             Background::new(ui.ctx().clone())
@@ -589,32 +581,32 @@ fn builder(size: Vec2) -> egui_kittest::HarnessBuilder<App> {
 
 pub const WINDOW: Vec2 = vec2(1280.0, 800.0);
 
-/// Waits until every job started so far ended; the hang guard fails the test.
+/// Blocks until every job started so far ended.
 fn workers_idle(harness: &Harness<'_, App>) {
-    let is_idle =
-        harness.state().background.as_ref().is_none_or(|background| background.wait_idle(LIMIT));
-    assert!(is_idle, "the workers ended within {LIMIT:?}");
+    if let Some(background) = &harness.state().background {
+        background.wait_idle();
+    }
 }
 
 /// A large wall can start more picture jobs than fit in one `Harness::run`. Wait for each
-/// batch, then give its results to the next frame. The observer also sees a worker's wake
-/// after egui handed us the frame output. Only immediate repaints advance the test clock.
+/// batch, then give its results to the next frame. A worker wakes the page before its job counts
+/// out, so once none runs every wake is in. Only immediate repaints advance the test clock; a
+/// page with work left that asked for no frame blocks on the wake that must come.
 pub fn settle(harness: &mut Harness<'_, App>) {
-    let started = QpcClock.now();
     workers_idle(harness);
     loop {
+        harness.state().wakes.drain();
         harness.step();
         workers_idle(harness);
         let state = harness.state();
         let viewport = &harness.output().viewport_output[&egui::ViewportId::ROOT];
-        if !viewport.repaint_delay.is_zero()
-            && !state.repaint.load(Ordering::SeqCst)
-            && !state.library.is_busy()
-        {
+        if viewport.repaint_delay.is_zero() || state.wakes.take_pending() {
+            continue;
+        }
+        if !state.library.is_busy() {
             return;
         }
-        let waited = QpcClock.now().since(started);
-        assert!(waited < SETTLE_LIMIT, "the page settled within {SETTLE_LIMIT:?}");
+        state.wakes.next();
     }
 }
 

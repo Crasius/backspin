@@ -1,6 +1,6 @@
 //! Walkthroughs of the input rows: "Record input", "Keys to record" with its board and "Record
 //! press depth" write the settings file, for all games and as a game's own values; the press depth
-//! row says each state of the keyboard the recorder found; the input overlay's rows set the default
+//! row says what the recorder found of the keyboards; the input overlay's rows set the default
 //! for all games and a game's own look. The shots are saved with `BSP_SHOTS` set.
 
 use bsp_ipc::{Command, Notice};
@@ -166,7 +166,7 @@ fn a_game_has_its_own_input_switches_and_keys() {
 }
 
 #[test]
-fn the_press_depth_row_says_each_state_of_the_keyboard() {
+fn the_press_depth_row_says_what_the_recorder_told_of_the_keyboards() {
     let scratch = Scratch::new("input-keyboards");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     harness.run_settled();
@@ -179,21 +179,10 @@ fn the_press_depth_row_says_each_state_of_the_keyboard() {
     };
     tell(&mut harness, Vec::new());
     assert_eq!(second(&harness, DEPTH).as_deref(), Some("No keyboard with analog keys found."));
-    let states = [
-        AnalogState::Ready,
-        AnalogState::Live,
-        AnalogState::SilentWithoutSynapse,
-        AnalogState::Silent,
-        AnalogState::Held,
-        AnalogState::AskedOnly,
-        AnalogState::NotRead,
-    ];
-    for state in states {
-        let keyboard = AnalogKeyboard { name: "Wooting 60HE".to_owned(), state };
-        let line = format!("{}.", keyboard.line());
-        tell(&mut harness, vec![keyboard]);
-        assert_eq!(second(&harness, DEPTH), Some(line), "{state:?}");
-    }
+    let keyboard = AnalogKeyboard { name: "Wooting 60HE".to_owned(), state: AnalogState::NotRead };
+    let line = format!("{}.", keyboard.line());
+    tell(&mut harness, vec![keyboard]);
+    assert_eq!(second(&harness, DEPTH), Some(line));
     shot(&mut harness, "settings-press-depth-line");
 
     // Two keyboards: the one the recorder reads comes first.

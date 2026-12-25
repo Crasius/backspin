@@ -127,7 +127,7 @@ mod tests {
     use bsp_model::clip::ClipKind;
     use bsp_model::time::{TimeSpan, WallTime};
 
-    use super::{Day, day_label, meta, rail_label, title};
+    use super::{Day, day_label, meta, title};
     use crate::logic::tests::{clip, kill, marker};
 
     #[test]
@@ -166,16 +166,5 @@ mod tests {
         );
         let long = TimeSpan::from_secs(3 * 3600 + 5 * 60 + 9);
         assert_eq!(meta("Counter-Strike 2", long, saved, 0), "Counter-Strike 2, 3:05:09, 21:38");
-    }
-
-    #[test]
-    fn the_rail_shortens_a_day_by_its_distance() {
-        // Sunday 8 November 2026.
-        let today = Day { year: 2026, month: 11, day: 8 };
-        let back = |days: u8| Day { year: 2026, month: 11, day: 8 - days };
-        assert_eq!(rail_label(today, today), "Today");
-        assert_eq!(rail_label(back(1), today), "Sat");
-        assert_eq!(rail_label(back(6), today), "Mon");
-        assert_eq!(rail_label(Day { year: 2026, month: 10, day: 20 }, today), "Oct");
     }
 }

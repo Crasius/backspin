@@ -19,7 +19,6 @@
 
 use std::fmt::Write as _;
 use std::process::Command;
-use std::time::Duration;
 
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -41,8 +40,6 @@ const ROUNDS: u128 = 10;
 const CLIPS: u128 = 12;
 /// Frames a pointer nobody moved stays on a card: a quarter second of the harness's time each.
 const STILL_FRAMES: usize = 8;
-/// The hang guard of one measurement: far above what closing a clip's decoder takes.
-const LEFT_GUARD: Duration = Duration::from_secs(60);
 const CHILD_MARKER: &str = "BSP_MEMORY_WALKTHROUGH_CHILD";
 
 #[test]
@@ -227,10 +224,7 @@ fn megabytes(bytes: usize) -> String {
 /// and every player decode thread ended; then the heap is read once.
 fn left_bytes(stage: &mut Stage) -> usize {
     stage.settle();
-    assert!(
-        ui_player::test_support::decoders_ended(LEFT_GUARD),
-        "a player's decode thread never ended"
-    );
+    ui_player::test_support::decoders_ended();
     live_bytes()
 }
 

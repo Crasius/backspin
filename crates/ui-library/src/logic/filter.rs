@@ -76,11 +76,6 @@ impl Field {
             Self::Favourites => "Not only favourites".to_owned(),
         }
     }
-
-    /// Whether the field belongs to the chosen game and goes with it.
-    pub fn is_sub(self) -> bool {
-        matches!(self, Self::Facet(_) | Self::Moment | Self::SavedAs)
-    }
 }
 
 /// One value of a field.

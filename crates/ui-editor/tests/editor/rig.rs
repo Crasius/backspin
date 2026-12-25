@@ -7,19 +7,17 @@
 //! window does: the player's wake, a worker's end (`ui_base`'s pool asks egui for a repaint once
 //! a job stored its result), another thread of the stage (an export, a copy's opener), or the
 //! frame before, which asked for the next one by the harness's next step (an area that measures
-//! itself first, an animation, a play's next picture, a copy's open in progress). Each of them
+//! itself first, an animation). Each of them
 //! reaches one channel; while none comes, the stage is idle and the test thread blocks on it until
-//! a thread wakes it. A repaint asked for after a step or more is a timer on egui's time (a toast's
-//! end, the chrome's rest), which the harness's frames move a quarter second each: it wakes
+//! a thread wakes it. A repaint asked for later is a timer: a playing clip's next frame, on the
+//! tests' clock that only a test moves, or one on egui's time (a toast's
+//! end, the chrome's rest), which the harness's frames move a quarter second each. It wakes
 //! nothing, so a settle draws no frame for it, and the frames a settle draws, and the time they
 //! move on, do not follow how long a worker took. A walkthrough runs such a timer with
-//! `run_steps`. The one bound, [`SETTLE_TIME`], is a hang guard that fails the test with what it
-//! waited for; it never decides a pass.
+//! `run_steps`.
 
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use bsp_media::test_support::TempDir;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
@@ -31,16 +29,11 @@ use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
 use ui_player::{Env, Picture, Player, Sound, Surface};
-use ui_theme::test_support::wait::{WATCHDOG_LOOK, Watchdog};
+use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
 
 use crate::fixture;
 
-/// The hang guard of one settle (module doc, Waiting), well inside the watchdog's deadline: a
-/// fixture frame decodes in about a millisecond, the guard may slow the machine down.
-const SETTLE_TIME: Duration = Duration::from_secs(20);
-/// The harness's step: `egui_kittest`'s default of a quarter second of egui time a frame.
-const STEP: Duration = Duration::from_millis(250);
 /// The shots' window without the caption strip.
 pub const BOARD: Vec2 = Vec2::new(1440.0, 900.0);
 
@@ -126,7 +119,7 @@ pub struct Rig {
     /// The fixture clip the rig wrote.
     pub entry: ClipEntry,
     _background: Background,
-    wakes: Receiver<()>,
+    wakes: Wakes,
 }
 
 impl Rig {
@@ -174,21 +167,11 @@ impl Rig {
             })
             .build_ui_state(frame, shell);
         let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), fixture::NOW));
-        let (wake, wakes) = mpsc::channel();
-        let asked = wake.clone();
-        harness.ctx.set_request_repaint_callback(move |info| {
-            // A timer of a step or more wakes nothing (module doc, Waiting); a closed test only
-            // drops the wake.
-            if info.delay < STEP {
-                let _test_ended = asked.send(());
-            }
-        });
+        let wakes = Wakes::install(&harness.ctx);
         let env = Env {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             sound: Sound::Off,
-            wake: Arc::new(move || {
-                let _test_ended = wake.send(());
-            }),
+            wake: wakes.wake(),
         };
         let painted = Arc::new(Mutex::new(Painted::default()));
         let surface =
@@ -265,20 +248,16 @@ impl Rig {
 
     /// [`Self::settle`] on the harness: what the accessibility tree shows and the shell holds.
     pub fn settle_tree(&mut self, what: &str, done: impl Fn(&Harness<'static, Shell>) -> bool) {
-        let mut watchdog = Watchdog::new(SETTLE_TIME);
+        // The output of a test that hangs here names what it waited for.
+        eprintln!("settling: {what}");
         loop {
             // The wakes so far are all for the frame drawn next.
-            while self.wakes.try_recv().is_ok() {}
+            self.wakes.drain();
             self.harness.step();
             if done(&self.harness) {
                 return;
             }
-            while self.wakes.recv_timeout(WATCHDOG_LOOK).is_err() {
-                if watchdog.expired() {
-                    let player = self.shell().editor().player().state();
-                    panic!("waited {SETTLE_TIME:?} for {what}; player {player:?}");
-                }
-            }
+            self.wakes.next();
         }
     }
 

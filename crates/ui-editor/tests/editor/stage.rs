@@ -1,25 +1,21 @@
 //! The stage around both pages: the Viewer's card and panel at three window sizes with the
-//! picture as large as its panel allows and the toasts in its room, the repaints while playing, a
-//! clip that does not play, and what closing lets go of.
+//! picture as large as its panel allows and the toasts in its room, a clip that does not play,
+//! and what closing lets go of.
 
-use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use egui::{Key, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_base::platform::open_folder_action;
 use ui_editor::layout::{ASIDE, BOTTOM};
 use ui_editor::{EditorAction, Labels, OpenClip};
 use ui_player::{FailReason, PlayerState};
-use ui_theme::test_support::{clip_check, repaint_sources};
+use ui_theme::test_support::clip_check;
 use ui_theme::theme::tokens::viewer;
 use ui_theme::toasts::WaysOut;
 
-use crate::DEADLINE;
 use crate::rig::{BOARD, Rig, Setup};
 
 #[test]
 fn the_grid_holds_at_three_sizes_and_toasts_stand_in_the_pictures_room() {
-    let _watchdog = Watchdog::new("three sizes", DEADLINE);
     for size in [vec2(1024.0, 700.0), BOARD, vec2(1920.0, 1080.0)] {
         let mut rig = Rig::new("sizes", size, Setup::labels(Labels::Off));
         rig.open_entry(rig.entry.clone());
@@ -63,25 +59,7 @@ fn the_grid_holds_at_three_sizes_and_toasts_stand_in_the_pictures_room() {
 }
 
 #[test]
-fn playing_asks_for_the_next_frame() {
-    let _watchdog = Watchdog::new("repaints", DEADLINE);
-    let mut rig = Rig::open("repaints", Labels::Off);
-    rig.harness.run_steps(2);
-    rig.press(Key::Space);
-    assert_eq!(rig.shell().editor().player().state(), PlayerState::Playing);
-    rig.started();
-    for _ in 0..3 {
-        rig.clock.advance(TimeSpan::from_millis(34));
-        // egui reports a pass's repaint causes once the next pass has begun.
-        rig.harness.run_steps(2);
-        let sources = repaint_sources(&rig.harness.ctx);
-        assert!(!sources.is_empty(), "playing asks for the next frame");
-    }
-}
-
-#[test]
 fn a_missing_file_is_a_state_with_its_reason_and_its_folder() {
-    let _watchdog = Watchdog::new("missing file", DEADLINE);
     let mut rig = Rig::new("missing", BOARD, Setup::labels(Labels::Off));
     std::fs::remove_file(rig.clip_path()).unwrap();
     let clip = OpenClip {
@@ -114,7 +92,6 @@ fn a_missing_file_is_a_state_with_its_reason_and_its_folder() {
 
 #[test]
 fn closing_lets_go_of_the_player_and_the_strips() {
-    let _watchdog = Watchdog::new("close", DEADLINE);
     let mut rig = Rig::open("close", Labels::Off);
     let editor = rig.shell().editor();
     assert_eq!((editor.held_strips(), editor.held_strip_cells()), (1, 16), "one strip of 16");

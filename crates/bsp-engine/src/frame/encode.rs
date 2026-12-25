@@ -368,6 +368,7 @@ impl EncodeThread {
             let mut worked = false;
             while let Some(item) = self.parts.input.pop() {
                 self.encode(item);
+                seam::handled();
                 worked = true;
             }
             if self.parts.stop.load(Ordering::Acquire) {
@@ -536,9 +537,13 @@ impl EncodeThread {
         #[cfg(test)]
         let _stage = crate::stages::ENCODE_DRAIN.time();
         let drained = encoder.drain(wait, |packet| {
+            seam::next_packet(packet.pts);
             #[cfg(test)]
-            let _stage = crate::stages::ENCODE_ROUTE.time();
+            let stage = crate::stages::ENCODE_ROUTE.time();
             route.packet(packet.pts, packet.keyframe, packet.data);
+            #[cfg(test)]
+            drop(stage);
+            seam::routed(packet.pts, route.is_recording());
             latency.drained(clock.now());
             StageCounters::bump(&counters.encoded);
         });
@@ -636,7 +641,9 @@ impl EncodeThread {
         if let Some(encoder) = self.encoder.take() {
             let (route, counters) = (&mut self.route, &self.parts.counters);
             let finished = encoder.finish(|packet| {
+                seam::next_packet(packet.pts);
                 route.packet(packet.pts, packet.keyframe, packet.data);
+                seam::routed(packet.pts, route.is_recording());
                 StageCounters::bump(&counters.encoded);
             });
             if let Err(error) = finished {
@@ -653,16 +660,18 @@ impl EncodeThread {
     }
 }
 
-/// The test seam of a device loss (module doc, Device loss): a removal injected for one stage
-/// is taken by the next check of that stage in this process. Process-wide, so the tests that
-/// inject run one at a time (`--test-threads=1`, as every end-to-end test).
+/// The test seam of the encoder threads. A removal injected for one stage (module doc, Device
+/// loss) is taken by the next check of that stage in this process, and every packet the threads
+/// route is told, so an end-to-end test counts the frames that came through instead of the time
+/// that passed. Process-wide, so the tests that use it run one at a time (`--test-threads=1`, as
+/// every end-to-end test).
 #[cfg(test)]
 pub(crate) mod seam {
-    use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Condvar, Mutex, PoisonError};
-    use std::time::Duration;
 
     use bsp_gpu::DeviceRemoval;
+    use bsp_model::time::Timestamp;
 
     use super::LossStage;
 
@@ -677,15 +686,71 @@ pub(crate) mod seam {
         CHANGE.1.notify_all();
     }
 
-    /// Blocks until `done` holds, woken by each change of the seam's state; `guard` is only the
-    /// hang guard, which fails the test with `what`.
-    pub(crate) fn await_until(what: &str, guard: Duration, mut done: impl FnMut() -> bool) {
+    /// Blocks until `done` holds, woken by each change of the seam's state.
+    pub(crate) fn await_until(mut done: impl FnMut() -> bool) {
         let held = CHANGE.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_held, waited) = CHANGE
-            .1
-            .wait_timeout_while(held, guard, |()| !done())
-            .unwrap_or_else(PoisonError::into_inner);
-        assert!(!waited.timed_out(), "{what} within {guard:?}");
+        let _held = CHANGE.1.wait_while(held, |()| !done()).unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// The packets routed so far, those of them that went into a recording's feed, and the pts of
+    /// the last.
+    static ROUTED: AtomicU64 = AtomicU64::new(0);
+    static RECORDED: AtomicU64 = AtomicU64::new(0);
+    static LAST_PTS: AtomicI64 = AtomicI64::new(0);
+
+    pub(super) fn routed(pts: Timestamp, is_recorded: bool) {
+        LAST_PTS.store(pts.as_hns(), Ordering::Release);
+        RECORDED.fetch_add(u64::from(is_recorded), Ordering::AcqRel);
+        ROUTED.fetch_add(1, Ordering::AcqRel);
+        changed();
+    }
+
+    /// The pts of the last packet routed: the newest moment the ring and a recording hold.
+    pub(crate) fn last_pts() -> Timestamp {
+        Timestamp::from_hns(LAST_PTS.load(Ordering::Acquire))
+    }
+
+    /// Blocks until `count` more packets are routed; the pts of the last.
+    pub(crate) fn await_packets(count: u64) -> Timestamp {
+        let wanted = ROUTED.load(Ordering::Acquire) + count;
+        await_until(|| ROUTED.load(Ordering::Acquire) >= wanted);
+        last_pts()
+    }
+
+    /// Blocks until `count` more packets went into a recording's feed; the pts of the last packet.
+    pub(crate) fn await_recorded(count: u64) -> Timestamp {
+        let wanted = RECORDED.load(Ordering::Acquire) + count;
+        await_until(|| RECORDED.load(Ordering::Acquire) >= wanted);
+        last_pts()
+    }
+
+    /// Told the pts of each packet before it is routed ([`before_each_packet`]).
+    type BeforePacket = Box<dyn FnMut(Timestamp) + Send>;
+    static BEFORE_PACKET: Mutex<Option<BeforePacket>> = Mutex::new(None);
+
+    /// Calls `before` with each packet's pts before it reaches the ring and the recording, on the
+    /// encoder thread; `None` ends it.
+    pub(crate) fn before_each_packet(before: Option<BeforePacket>) {
+        *BEFORE_PACKET.lock().unwrap_or_else(PoisonError::into_inner) = before;
+    }
+
+    pub(super) fn next_packet(pts: Timestamp) {
+        let mut before = BEFORE_PACKET.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(before) = before.as_mut() {
+            before(pts);
+        }
+    }
+
+    static HANDLED: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn handled() {
+        HANDLED.fetch_add(1, Ordering::AcqRel);
+        changed();
+    }
+
+    /// The items the encoder threads of this process took from the conversion so far.
+    pub(crate) fn items_handled() -> u64 {
+        HANDLED.load(Ordering::Acquire)
     }
 
     fn code(stage: LossStage) -> u8 {
@@ -768,6 +833,7 @@ pub(crate) mod seam {
 #[cfg(not(test))]
 pub(crate) mod seam {
     use bsp_gpu::DeviceRemoval;
+    use bsp_model::time::Timestamp;
 
     use super::LossStage;
 
@@ -778,6 +844,12 @@ pub(crate) mod seam {
     pub(crate) fn rebuild_refused() -> Option<String> {
         None
     }
+
+    pub(super) fn next_packet(_pts: Timestamp) {}
+
+    pub(super) fn routed(_pts: Timestamp, _is_recorded: bool) {}
+
+    pub(super) fn handled() {}
 
     pub(super) fn encoder_opened() {}
 

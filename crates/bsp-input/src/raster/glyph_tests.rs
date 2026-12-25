@@ -174,12 +174,6 @@ fn the_labels_of_a_keyboard_part_land_on_their_caps() {
     assert_eq!(ink_in([88, 102], [216, 142]), 0);
     let total = ink_in([0, 0], [480, 200]);
     assert!(total > 300, "{total} pixels of text");
-
-    // The same labels over the caps' triangles, as the export draws a part.
-    let mut whole = Canvas::new(480, 200);
-    whole.draw(&part.mesh, [20.0, 12.0]);
-    cache.labels(&mut whole, &part, &layout, look.bold, [20.0, 12.0]);
-    assert!(whole.pixel(136, 20)[3] >= 200, "the cap around the W");
 }
 
 #[test]

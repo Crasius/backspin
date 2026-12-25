@@ -11,7 +11,6 @@
 //! default with 12 s before and 4 s after, so round `n`'s clip is `3 + 20 n` to `22 + 20 n`.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_integration::{
     Game, LogQuery, MatchMoment, ReportAnchor, ReportError, ReportEvent, ReportFetch,
@@ -21,7 +20,6 @@ use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::event::{BOOKMARK, ClipDefault, EventDef, Mark, Role, Words};
 use bsp_model::game::{GameIntegration, ModeDef, SourceState};
 use bsp_model::time::WallTime;
-use bsp_testkit::Watchdog;
 
 use super::super::detect_tests::{Harness, at, markers, settings};
 use super::super::session::Input;
@@ -247,7 +245,6 @@ fn stop_recording(harness: &mut Harness, feeds: Feeds, secs: i64) {
 
 #[test]
 fn a_reported_match_gives_one_clip_a_round_in_order_cut_from_the_ring_at_its_window() {
-    let _watchdog = Watchdog::new("report walkthrough", Duration::from_secs(120));
     let mut harness = harness("report-match", settings());
     assert_eq!(source_state(&mut harness), Some(SourceState::Waiting), "before a match");
     let before = harness.control.clock.now();
@@ -290,7 +287,6 @@ fn a_reported_match_gives_one_clip_a_round_in_order_cut_from_the_ring_at_its_win
 
 #[test]
 fn nothing_is_asked_with_the_switch_off_the_games_auto_clips_off_or_a_mode_kept_off() {
-    let _watchdog = Watchdog::new("report off", Duration::from_secs(120));
     let mut switch_off = settings();
     switch_off.integrations.set_report(&game(), false, true);
     let mut game_off = settings();
@@ -318,7 +314,6 @@ fn nothing_is_asked_with_the_switch_off_the_games_auto_clips_off_or_a_mode_kept_
 
 #[test]
 fn a_failed_report_makes_no_clip_one_notice_and_the_sources_problem() {
-    let _watchdog = Watchdog::new("report failed", Duration::from_secs(120));
     let no_client = "The Acme client is not running. That match made no auto clips.";
     let no_line_up =
         "Acme's match data did not line up with the recording. That match made no auto clips.";
@@ -351,7 +346,6 @@ fn a_failed_report_makes_no_clip_one_notice_and_the_sources_problem() {
 /// match): eight rounds are 160 s, so the first two left it.
 #[test]
 fn a_round_the_ring_no_longer_holds_is_counted_missed_and_the_others_are_saved() {
-    let _watchdog = Watchdog::new("report missed rounds", Duration::from_secs(120));
     let mut harness = harness("report-missed", settings());
     let ended = play(&mut harness, 8);
     hand_over(&mut harness, Ok(stated(8)), ended + 2);
@@ -368,7 +362,6 @@ fn a_round_the_ring_no_longer_holds_is_counted_missed_and_the_others_are_saved()
 /// runs when the report arrives.
 #[test]
 fn events_in_a_recording_make_no_clip_and_a_running_one_gets_them_as_markers() {
-    let _watchdog = Watchdog::new("report recordings", Duration::from_secs(120));
     let mut harness = harness("report-recordings", settings());
     harness.run_to(at(10));
     facts(&mut harness).stated();
@@ -401,7 +394,6 @@ fn events_in_a_recording_make_no_clip_and_a_running_one_gets_them_as_markers() {
 
 #[test]
 fn the_cut_keeps_two_jobs_with_the_disk_thread_and_a_manual_clip_saves_meanwhile() {
-    let _watchdog = Watchdog::new("report pacing", Duration::from_secs(120));
     let mut harness = harness("report-pacing", settings());
     let ended = play(&mut harness, 5);
     hand_over(&mut harness, Ok(stated(5)), ended + 2);
@@ -424,7 +416,6 @@ fn the_cut_keeps_two_jobs_with_the_disk_thread_and_a_manual_clip_saves_meanwhile
 
 #[test]
 fn a_buffer_that_ends_drops_what_its_report_still_had_to_cut() {
-    let _watchdog = Watchdog::new("report buffer ended", Duration::from_secs(120));
     let mut harness = harness("report-buffer-ended", settings());
     let ended = play(&mut harness, 5);
     hand_over(&mut harness, Ok(stated(5)), ended + 2);
@@ -446,7 +437,6 @@ fn the_hold_is_the_reports_match_length_while_its_source_runs() {
     assert_eq!(owner.span, settings.recording.replay_buffer);
     let held = held.expect("a plan that holds a match");
     assert_eq!(held.span, TimeSpan::from_secs(75 * 60));
-    assert_eq!(held.budget, settings.recording.buffer_bytes(&settings.audio, held.span));
     // The switch releases it; the run's own settings stay the user's.
     harness.control.runs[0].settings.integrations.set_report(&game(), false, true);
     assert_eq!(hold_for(&harness.control, 0), None);

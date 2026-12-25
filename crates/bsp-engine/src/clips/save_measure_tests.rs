@@ -555,6 +555,8 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
         let (outcome, allocations) = count_allocations(|| writer::run(parts));
         (outcome, thread_cpu(), thread_priorities(), allocations)
     });
+    video.wakes(writer.thread().clone());
+    audio.wakes(writer.thread().clone());
     let clock = QpcClock;
     let io = process_io();
     let start = clock.now();
@@ -610,50 +612,5 @@ fn save_measure_recording() {
                 beside_reader(&load, kind, || record_in_real_time(&stream, &paths, mode));
             println!("recording, {kind:?} reader: {line}; {reader}");
         }
-    }
-}
-
-#[test]
-#[ignore = "measure: asks PowerShell for a background-mode thread's base priority"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the measurement's driver thread waits for PowerShell"
-)]
-fn save_measure_base_priority() {
-    crate::clips::platform::probes::below_normal_class();
-    for (mode, raise) in [
-        (Mode::Normal, false),
-        (Mode::Background, false),
-        (Mode::Normal, true),
-        (Mode::Background, true),
-    ] {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
-        let (sender, ids) = mpsc::channel();
-        let thread = thread::spawn(move || {
-            if raise {
-                crate::clips::platform::probes::raise_two();
-            }
-            if mode == Mode::Background {
-                begin_background_mode().unwrap();
-            }
-            sender.send(crate::clips::platform::probes::thread_id()).unwrap();
-            while !flag.load(Ordering::Relaxed) {
-                std::hint::spin_loop();
-            }
-        });
-        let id = ids.recv().unwrap();
-        let script = format!(
-            "(Get-Process -Id {}).Threads | Where-Object Id -eq {id} | ForEach-Object {{ \"$($_.BasePriority) $($_.CurrentPriority) $($_.PriorityLevel)\" }}",
-            std::process::id()
-        );
-        let out = std::process::Command::new("pwsh")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .unwrap();
-        stop.store(true, Ordering::Relaxed);
-        thread.join().unwrap();
-        let line = String::from_utf8_lossy(&out.stdout);
-        println!("{mode:?}, raised {raise}: base, current, level: {}", line.trim());
     }
 }

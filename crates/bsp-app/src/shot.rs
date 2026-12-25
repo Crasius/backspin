@@ -35,7 +35,7 @@ use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
 use ui_editor::overlay_export::{ExportFailure, ExportWatch};
 use ui_library::Writes;
 
-use crate::app::Recorder;
+use crate::app::{Pause, Recorder};
 
 /// The variable that makes a start a shot start: the data folder.
 pub const DATA_VAR: &str = "BSP_SHOT_DATA";
@@ -58,6 +58,7 @@ pub fn recorder() -> Recorder {
         pipe: format!(r"\\.\pipe\Backspin-shot-{}", std::process::id()),
         exe: PathBuf::from(bsp_model::exe::RECORDER),
         start: Box::new(|| Err(refused())),
+        pause: Pause::default(),
     }
 }
 

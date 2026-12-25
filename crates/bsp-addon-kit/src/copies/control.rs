@@ -37,7 +37,7 @@ use bsp_cloud::gate::{WaitReason, game_gate};
 use bsp_cloud::pace::Progress;
 use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
 use bsp_cloud::target::Target;
-use bsp_cloud::wait::StopSignal;
+use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
@@ -91,6 +91,7 @@ pub struct Moves<M> {
     paths: AppPaths,
     files: Files,
     clock: Arc<dyn Clock>,
+    timing: Timing,
     addon: AddonId,
     pub(super) words: &'static Words,
     post: Post<M>,
@@ -422,7 +423,8 @@ impl<M: Send + 'static> Moves<M> {
             }
         };
         self.jobs += 1;
-        let (stop, progress) = (Arc::new(StopSignal::new()), Arc::new(Progress::new()));
+        let (stop, progress) =
+            (Arc::new(StopSignal::on(self.timing.clone())), Arc::new(Progress::new()));
         let bench = Bench {
             job: self.jobs,
             paths: self.paths.clone(),
@@ -455,6 +457,8 @@ impl<M: Send + 'static> Moves<M> {
 pub(super) struct ControlSetup<D: Desk> {
     pub(super) paths: AppPaths,
     pub(super) clock: Arc<dyn Clock>,
+    /// How a job's waits follow `clock`.
+    pub(super) timing: Timing,
     pub(super) manifest: Manifest,
     pub(super) addon: AddonId,
     pub(super) words: &'static Words,
@@ -485,6 +489,7 @@ impl<D: Desk> Control<D> {
             paths: setup.paths,
             files,
             clock: setup.clock,
+            timing: setup.timing,
             addon: setup.addon,
             words: setup.words,
             post: setup.post,
@@ -550,6 +555,7 @@ impl<D: Desk> Control<D> {
                 let asked = (client, &command);
                 self.quit |= self.moves.on_command(&mut self.desk, &self.manifest, asked);
             }
+            Mail::Gone { client } => self.moves.board.gone(client),
             Mail::Recorder(state) => self.recorder.report(&state, self.moves.clock.now()),
             Mail::RecorderLost => self.recorder.lost(),
             Mail::Done { job, outcome } => {

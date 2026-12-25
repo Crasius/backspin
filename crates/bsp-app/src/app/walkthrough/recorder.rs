@@ -23,7 +23,9 @@
 //! steps aside).
 //!
 //! Each command it took and each exit wakes the walkthrough ([`FakeRecorder::set_wake`]), so a
-//! wait on what the recorder saw blocks on that, not on a clock.
+//! wait on what the recorder saw blocks on that, not on a clock. The link's pauses between two
+//! tries at the pipe pass the same way ([`Steps`]): one each time the pipe opened or closed, and
+//! after a start that stepped aside those until the link starts it again.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,7 +41,7 @@ use bsp_model::time::TimeSpan;
 
 use ui_theme::test_support::wait::Wake;
 
-use crate::app::link::Recorder;
+use crate::app::link::{Pause, Recorder, Steps};
 
 static NEXT_PIPE: AtomicU64 = AtomicU64::new(0);
 
@@ -87,6 +89,8 @@ struct Inner {
     holds_exit: AtomicBool,
     /// The walkthrough's wake, told after each command and each exit.
     wake: Mutex<Option<Wake>>,
+    /// The pauses of the app's link.
+    steps: Arc<Steps>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -108,9 +112,17 @@ impl Inner {
     fn start(self: &Arc<Self>) {
         let mut process = lock(&self.process);
         match &*process {
-            Process::Gone => *process = self.serve(),
-            Process::Exiting { last: None } => *process = Process::Gone,
-            Process::Running { .. } | Process::Exiting { last: Some(_) } => {}
+            Process::Gone => {
+                *process = self.serve();
+                self.steps.pipe_changed();
+            }
+            Process::Exiting { last: None } => {
+                *process = Process::Gone;
+                self.steps.stepped_aside();
+            }
+            Process::Running { .. } | Process::Exiting { last: Some(_) } => {
+                self.steps.stepped_aside();
+            }
         }
     }
 
@@ -147,6 +159,7 @@ impl Inner {
         // threads, and their commands never take this lock.
         *process = Process::Gone;
         drop(process);
+        self.steps.pipe_changed();
         self.woke();
     }
 
@@ -177,6 +190,7 @@ impl Inner {
         if let Process::Exiting { last } = &mut *lock(&self.process) {
             // Dropped under the lock, as in an exit.
             drop(last.take());
+            self.steps.pipe_changed();
         }
     }
 
@@ -361,6 +375,7 @@ impl FakeRecorder {
             is_missing: AtomicBool::new(false),
             holds_exit: AtomicBool::new(false),
             wake: Mutex::new(None),
+            steps: Arc::default(),
         });
         Self { inner, exe: folder.join(bsp_model::exe::RECORDER) }
     }
@@ -414,6 +429,7 @@ impl FakeRecorder {
                 inner.woke();
                 Ok(())
             }),
+            pause: Pause::Stepped(Arc::clone(&self.inner.steps)),
         }
     }
 

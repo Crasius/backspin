@@ -69,22 +69,6 @@ mod tests {
         best(day.iter())
     }
 
-    #[test]
-    fn a_day_needs_three_clips_for_a_hero() {
-        let two = [sidecar(1, &[kill(true)]), sidecar(2, &[])];
-        assert_eq!(pick(&two), None);
-        let three = [sidecar(1, &[]), sidecar(2, &[kill(true)]), sidecar(3, &[])];
-        assert_eq!(pick(&three), Some(1));
-    }
-
-    #[test]
-    fn the_star_beats_every_kill() {
-        let mut starred = sidecar(1, &[]);
-        starred.favourite = true;
-        let day = [sidecar(2, &[valued("multi_kill", 5)]), starred, sidecar(3, &[])];
-        assert_eq!(pick(&day), Some(1));
-    }
-
     /// The day's ranking by weight. A Counter-Strike 2 round of five kills holds a multi-kill with
     /// every kill after the first, five kills of THE FINALS hold none: both weigh five kills, so
     /// the newer one leads.

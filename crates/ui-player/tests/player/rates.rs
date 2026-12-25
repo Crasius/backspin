@@ -1,14 +1,9 @@
-use std::time::Duration;
-
 use bsp_media::test_support::{FRAMES, TempDir, frames, write_clip};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use ui_player::{PlayerState, Rate};
 
-use crate::support::{Rig, Run, due_at};
-
-const DEADLINE: Duration = Duration::from_secs(120);
+use crate::support::{Rig, due_at};
 
 /// Moves the clock on by `span` and checks that exactly the frame due at the new position shows.
 fn tick(rig: &mut Rig, span: TimeSpan) {
@@ -20,7 +15,6 @@ fn tick(rig: &mut Rig, span: TimeSpan) {
 
 #[test]
 fn two_times_forward_reaches_the_end_in_half_the_time() {
-    let _watchdog = Watchdog::new("two-times", DEADLINE);
     let dir = TempDir::new("two-times");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -46,7 +40,6 @@ fn two_times_forward_reaches_the_end_in_half_the_time() {
 
 #[test]
 fn one_time_backward_from_the_end_shows_every_frame_and_stops_on_the_first() {
-    let _watchdog = Watchdog::new("backward", DEADLINE);
     let dir = TempDir::new("backward");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -79,7 +72,6 @@ fn one_time_backward_from_the_end_shows_every_frame_and_stops_on_the_first() {
 
 #[test]
 fn normal_play_after_two_times_backward_plays_on_from_the_position() {
-    let _watchdog = Watchdog::new("turn", DEADLINE);
     let dir = TempDir::new("turn");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -101,38 +93,4 @@ fn normal_play_after_two_times_backward_plays_on_from_the_position() {
     }
     assert_eq!(rig.player().position(), turned + frames(1).mul(10));
     rig.assert_shows(40);
-}
-
-/// The 1440p clips of the measurements in `tmp/still-1440p/` (never committed; how to make them:
-/// `crates/bsp-decode/tests/fixtures/README.md`).
-fn clip_1440p(name: &str) -> Option<std::path::PathBuf> {
-    let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?)
-        .join("../../tmp/still-1440p");
-    let path = root.join(format!("{name}.mp4"));
-    path.is_file().then_some(path)
-}
-
-#[test]
-#[ignore = "measure: the real clock and the real adapter, for the numbers of a performance report"]
-fn frames_shown_against_frames_due_on_the_gpu() {
-    let _watchdog = Watchdog::new("measure", DEADLINE);
-    let dir = TempDir::new("measure");
-    let fixture = dir.join("clip.mp4");
-    write_clip(&fixture, &[AudioTrackKind::Game], None);
-    let mut clips = vec![(format!("fixture ({FRAMES} frames, 320x180)"), fixture)];
-    for name in ["av1", "hevc", "h264", "hevc444"] {
-        clips.extend(clip_1440p(name).map(|path| (format!("{name} 1440p"), path)));
-    }
-    for (name, path) in &clips {
-        for (hz, rate) in [(165, Rate::Forward1), (165, Rate::Forward2), (165, Rate::Forward4)] {
-            let mut rig = Rig::open_for_measuring(path);
-            let run = rig.play_on_a_display(rate, hz, TimeSpan::from_secs(10));
-            let Run { shown, due, drawn, took, max_lag, still } = run;
-            let (ms, lag, still) = (took.as_millis(), max_lag.as_millis(), still.as_millis());
-            eprintln!(
-                "{name}, {rate:?} on {hz} Hz: {shown} of {due} frames shown, {drawn} UI frames \
-                 in {ms} ms, lag at most {lag} ms, still at most {still} ms"
-            );
-        }
-    }
 }

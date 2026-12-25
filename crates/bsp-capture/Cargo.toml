@@ -10,6 +10,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# `CaptureSession::await_parked_frames` for this crate's kept-session test (rule `testing`,
+# test-support).
+test-support = []
+
 [dependencies]
 bsp-model.workspace = true
 thiserror.workspace = true
@@ -61,12 +66,10 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# Its own kept-session test (tests/session_restarts.rs) waits on the parked callback.
+bsp-capture = { workspace = true, features = ["test-support"] }
 # The app's catalog of games, which the tests choose windows against.
 bsp-games.workspace = true
 bsp-testkit.workspace = true
-# The working set the counter read's cost test prints (src/platform/gpu_tests.rs); the
-# walkthrough's own window and swap chain (src/platform/walkthrough_tests.rs).
-windows = { workspace = true, features = [
-    "Win32_System_LibraryLoader",
-    "Win32_System_ProcessStatus",
-] }
+# The walkthrough's own window and swap chain (src/platform/walkthrough_tests.rs).
+windows = { workspace = true, features = ["Win32_System_LibraryLoader"] }

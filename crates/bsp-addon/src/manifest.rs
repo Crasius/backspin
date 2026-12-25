@@ -85,13 +85,6 @@ pub enum Hosts {
     List { hosts: Vec<String> },
 }
 
-impl Hosts {
-    /// Whether the add-on connects past this machine.
-    pub const fn leaves_this_pc(&self) -> bool {
-        matches!(self, Self::Configured | Self::List { .. })
-    }
-}
-
 /// One view an add-on draws.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewDecl {

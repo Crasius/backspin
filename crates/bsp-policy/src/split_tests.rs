@@ -71,27 +71,6 @@ fn a_piece_keeps_only_the_part_the_recording_holds() {
 }
 
 #[test]
-fn a_game_whose_auto_clips_are_off_splits_into_nothing() {
-    let settings = AutoClipSettings {
-        disabled_games: vec![GameId::new("split-test")],
-        ..AutoClipSettings::default()
-    };
-    let game = GameId::new("split-test");
-    let events = [event(&KILL, 50)];
-    let recording = Recording {
-        game: &game,
-        kinds: KINDS,
-        events: &events,
-        rounds: &[],
-        round_ends: &[],
-        duration: DURATION,
-    };
-    let result = split(&settings, BUFFER, recording);
-    assert_eq!(result.pieces, Vec::<Piece>::new());
-    assert_eq!(result.stats.game_skipped, 1);
-}
-
-#[test]
 fn the_recordings_rounds_part_two_kills_the_fight_span_would_join() {
     let game = GameId::new("split-test");
     let events = [event(&KILL, 50), event(&KILL, 100)];

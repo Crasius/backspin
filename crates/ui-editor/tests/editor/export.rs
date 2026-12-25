@@ -5,13 +5,11 @@
 use bsp_media::test_support::frames;
 use bsp_model::clip::Trim;
 use bsp_model::settings::{ExportPreset, PresetId};
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use ui_editor::{EditorAction, Labels};
 
-use crate::DEADLINE;
 use crate::rig::Rig;
 
 /// The exports the stage asked for so far.
@@ -32,7 +30,6 @@ fn open_list(rig: &mut Rig) {
 
 #[test]
 fn x_then_1_in_trim_asks_for_the_kept_part_with_the_kept_tracks() {
-    let _watchdog = Watchdog::new("export from trim", DEADLINE);
     let mut rig = Rig::trim("export-trim", Labels::Record);
     rig.editor().set_presets(&ExportPreset::shipped());
     for _ in 0..10 {
@@ -62,7 +59,6 @@ fn x_then_1_in_trim_asks_for_the_kept_part_with_the_kept_tracks() {
 
 #[test]
 fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
-    let _watchdog = Watchdog::new("export from the viewer", DEADLINE);
     let mut rig = Rig::open("export-viewer", Labels::Record);
     rig.editor().set_presets(&ExportPreset::shipped());
     rig.harness.get_by_role_and_label(Role::Button, "Export").click();
@@ -88,7 +84,6 @@ fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
 /// `BSP_SHOTS` set; each place opens it at its button.
 #[test]
 fn the_list_stands_below_its_button_in_each_place() {
-    let _watchdog = Watchdog::new("export list shots", DEADLINE);
     let mut rig = Rig::open("export-shots", Labels::Record);
     rig.editor().set_presets(&ExportPreset::shipped());
     rig.harness.run_steps(2);

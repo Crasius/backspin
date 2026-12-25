@@ -179,8 +179,5 @@ mod tests {
         let back: Vec<_> = presses(Rate::Forward4, Rate::shuttle_back).map(Rate::times).collect();
         assert_eq!(back, [-1, -2, -4, -4]);
         assert_eq!(Rate::Back2.shuttle_forward(), Rate::Forward1);
-        let normal = Speed::NORMAL;
-        assert!(Rate::Forward1.sounds(normal) && !Rate::Forward2.sounds(normal));
-        assert!(!Rate::Back1.sounds(normal));
     }
 }

@@ -50,7 +50,6 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-testkit.workspace = true
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }

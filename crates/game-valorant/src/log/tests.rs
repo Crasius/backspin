@@ -251,24 +251,20 @@ fn truncated_and_foreign_lines_state_nothing() {
     assert!(log.report_query().is_none(), "no id, no query");
 }
 
-/// A new file after a game restart is read by a new reader: it states the new match from its own
-/// lines, and without the new file's version and host it has no query.
+/// A reader that starts mid-session states the match from the lines it sees, and without the
+/// file's version and host it has no query.
 #[test]
-fn a_new_file_after_a_restart_starts_over() {
-    let mut first = ValorantLog::default();
-    let mut lines = start();
-    lines.extend([loop_state(10, "MENUS", "INGAME"), map_load(13, "Ascent", Some(BOMB))]);
-    assert_eq!(facts(&mut first, &lines).len(), 2, "the match and its first round");
-    let mut second = ValorantLog::default();
+fn a_reader_that_starts_mid_session_states_the_match_without_a_query() {
+    let mut log = ValorantLog::default();
     let lines = [
         loop_state(600, "MENUS", "INGAME"),
         map_load(603, "Port", Some(DEATHMATCH)),
         match_id(604, MATCH),
         match_ended(900),
     ];
-    let facts = facts(&mut second, &lines);
+    let facts = facts(&mut log, &lines);
     let current = stated(&facts[0]).expect("the new match");
     assert_eq!((current.started, current.mode.key), (wall(600), "deathmatch"));
     assert_eq!(current.facets[1], facet(FacetKind::Map, "Icebox"));
-    assert!(second.report_query().is_none(), "this file named no host and no version yet");
+    assert!(log.report_query().is_none(), "this file named no host and no version yet");
 }

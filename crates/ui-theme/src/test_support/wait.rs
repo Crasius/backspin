@@ -1,53 +1,17 @@
 //! Waiting in a UI test without a clock as the logic: [`Wakes`] turns every repaint request of
 //! a context (a worker's result, the link's news, the frame's own wish for another) and every
-//! wake a test's stand-in sends into one event to block on, and [`Watchdog`] is the only bound
-//! of such a wait, a hang guard that fails the test and never decides a pass.
+//! wake a test's stand-in sends into one event to block on. A wait has no bound: nextest ends a
+//! hung test (`.config/nextest.toml`).
 //!
 //! A frame runs because something asked for one, as in the app's own event loop: a test steps
-//! the harness, then [`Wakes::wait`]s for the next request, and a request that came while the
+//! the harness, then blocks on [`Wakes::next`], and a request that came while the
 //! frame ran counts (it may be the frame's own). Drain before the step ([`Wakes::drain`]), so a
 //! request the step serves is not counted twice.
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use egui::Context;
-
-/// The most one look of a [`Watchdog`] counts: far above a frame here.
-pub const WATCHDOG_LOOK: Duration = Duration::from_millis(250);
-
-/// The hang guard of a wait. It counts only the time it sees the test run, at most
-/// [`WATCHDOG_LOOK`] between two looks, so a pause of the whole process is no hang: a resource
-/// guard suspends a test run for about 11 s at a time while a game runs, and a wall-clock deadline
-/// would fire on the first look after such a pause.
-pub struct Watchdog {
-    left: Duration,
-    last: Instant,
-}
-
-impl Watchdog {
-    pub fn new(budget: Duration) -> Self {
-        #[expect(clippy::disallowed_methods, reason = "the hang guard of a test driver")]
-        let last = Instant::now();
-        Self { left: budget, last }
-    }
-
-    /// Whether the budget is used up, counting the time since the last look.
-    pub fn expired(&mut self) -> bool {
-        #[expect(clippy::disallowed_methods, reason = "the hang guard of a test driver")]
-        let now = Instant::now();
-        let seen = now.saturating_duration_since(self.last);
-        self.last = now;
-        self.count(seen)
-    }
-
-    /// Counts a look `seen` after the one before it; whether the budget is used up.
-    fn count(&mut self, seen: Duration) -> bool {
-        self.left = self.left.saturating_sub(seen.min(WATCHDOG_LOOK));
-        self.left.is_zero()
-    }
-}
 
 /// Calls `wake` for each request of `ctx` for a frame at once, and `later` (when given) for
 /// each request for a frame later (a toast's or a tooltip's time, a caret's blink). The later
@@ -107,39 +71,16 @@ impl Wakes {
         self.queue.try_recv().is_ok()
     }
 
-    /// Blocks until the next wake; false when `watchdog` ran out first (the caller fails the
-    /// test and says what it waited for). A wake that came since the last [`Self::drain`]
-    /// returns at once.
-    pub fn wait(&self, watchdog: &mut Watchdog) -> bool {
-        loop {
-            match self.queue.recv_timeout(WATCHDOG_LOOK) {
-                Ok(()) => return true,
-                Err(RecvTimeoutError::Timeout) if !watchdog.expired() => {}
-                Err(_) => return false,
-            }
-        }
+    /// Blocks until the next wake. A wake that came since the last [`Self::drain`] returns at once.
+    /// It has no bound: nextest ends a hung test (`.config/nextest.toml`).
+    pub fn next(&self) {
+        // The queue holds a sender of its own, so it never closes while the test waits.
+        self.queue.recv().expect("the queue keeps its own sender");
     }
 }
 
 impl Default for Wakes {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::{WATCHDOG_LOOK, Watchdog};
-
-    /// A pause of the whole process is no hang: the resource guard suspends a test run for about 11
-    /// s at a time while a game runs, longer than the whole budget.
-    #[test]
-    fn a_pause_of_the_process_counts_as_one_look_of_the_watchdog() {
-        let mut watchdog = Watchdog::new(WATCHDOG_LOOK * 3);
-        assert!(!watchdog.count(Duration::from_secs(11)), "a pause counts as one look at most");
-        assert!(!watchdog.count(Duration::from_secs(11)), "and so does the next");
-        assert!(watchdog.count(WATCHDOG_LOOK), "the time the test runs uses the rest up");
     }
 }

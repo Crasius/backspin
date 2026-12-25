@@ -409,6 +409,8 @@ mod feed_tests;
 #[cfg(test)]
 mod marker_tests;
 #[cfg(test)]
+mod measure_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod watched_tests;

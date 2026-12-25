@@ -79,6 +79,14 @@ impl NetworkThreads {
 
     /// Places the calling thread (module doc, Per thread, on change).
     pub fn place_current(&self) {
+        self.place(|sets| {
+            // A thread that could not be placed stays where it was (module doc).
+            let _unplaced = select_cpu_sets(sets);
+        });
+    }
+
+    /// [`Self::place_current`]; `select` takes the CPU sets the thread gets, none for anywhere.
+    fn place(&self, select: impl FnOnce(&[u32])) {
         let game = self.game.load(Ordering::Relaxed);
         let placed_for = PLACED_FOR.get();
         if placed_for == Some(game) {
@@ -92,9 +100,9 @@ impl NetworkThreads {
         let sets = self.recorder_sets.get_or_init(|| recorder_sets(&l3_caches(), &cpu_sets()));
         // A thread that was never restricted has nothing to lift.
         if game && !sets.is_empty() {
-            select_cpu_sets(sets);
+            select(sets);
         } else if placed_for == Some(true) {
-            select_cpu_sets(&[]);
+            select(&[]);
         }
         PLACED_FOR.set(Some(game));
     }
@@ -123,7 +131,7 @@ fn recorder_sets(caches: &[L3Cache], sets: &[CpuSet]) -> Vec<u32> {
 }
 
 /// Selects `ids` for the calling thread; none lifts the selection.
-fn select_cpu_sets(ids: &[u32]) {
+fn select_cpu_sets(ids: &[u32]) -> std::io::Result<()> {
     // SAFETY: takes no arguments and returns a pseudo handle that needs no closing.
     let thread = unsafe { GetCurrentThread() };
     let count = u32::try_from(ids.len()).unwrap_or(0);
@@ -132,10 +140,7 @@ fn select_cpu_sets(ids: &[u32]) {
     // count of 0, which the call documents as "lift the selection"; it changes the calling
     // thread only.
     let selected = unsafe { SetThreadSelectedCpuSets(thread, first, count) };
-    if selected == 0 {
-        // The thread stays where it was (module doc).
-        let _unplaced = std::io::Error::last_os_error();
-    }
+    if selected == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 /// The level-3 caches and the processors that share each; none when Windows does not tell.
@@ -253,9 +258,7 @@ fn parse_cpu_sets(bytes: &[u8]) -> Vec<CpuSet> {
 
 #[cfg(test)]
 mod tests {
-    use windows_sys::Win32::System::Threading::{
-        GetThreadPriority, GetThreadSelectedCpuSets, THREAD_PRIORITY_BELOW_NORMAL,
-    };
+    use windows_sys::Win32::System::Threading::{GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
     use super::*;
 
@@ -269,21 +272,6 @@ mod tests {
             .into_iter()
             .map(|processor| CpuSet { id: 256 + u32::from(processor.number), processor })
             .collect()
-    }
-
-    /// The CPU sets selected for the calling thread.
-    fn selected() -> Vec<u32> {
-        let mut ids = vec![0_u32; 256];
-        let mut count = 0_u32;
-        // SAFETY: takes no arguments and returns a pseudo handle that needs no closing.
-        let thread = unsafe { GetCurrentThread() };
-        // SAFETY: `ids` holds 256 slots, the count passed; `count` is a valid local the call
-        // writes.
-        let read =
-            unsafe { GetThreadSelectedCpuSets(thread, ids.as_mut_ptr(), 256, &raw mut count) };
-        assert_ne!(read, 0, "this machine has at most 256 CPU sets");
-        ids.truncate(usize::try_from(count).unwrap());
-        ids
     }
 
     #[test]
@@ -302,6 +290,8 @@ mod tests {
         assert_eq!(recorder_sets(&all_small, &sets(8)), Vec::<u32>::new(), "never everything");
     }
 
+    /// Checks what the thread asks of Windows and that Windows takes it, not what is selected
+    /// afterwards: a host tool that places threads itself may change that at any moment.
     #[test]
     fn a_network_thread_runs_below_normal_and_on_the_recorders_processors_while_a_game_runs() {
         let threads = NetworkThreads::new();
@@ -311,22 +301,31 @@ mod tests {
             on_recorder.len(),
             cpu_sets().len()
         );
+        // The CPU sets one ask selects; `None` when it leaves them alone.
+        let ask = || {
+            let mut asked = None;
+            threads.place(|sets| {
+                select_cpu_sets(sets).expect("Windows takes the CPU sets");
+                asked = Some(sets.to_vec());
+            });
+            asked
+        };
+        // Where every processor is the recorder's there is nothing to select.
+        let restricted = !on_recorder.is_empty();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                threads.place_current();
+                assert_eq!(ask(), None, "no game: anywhere");
                 // SAFETY: takes no arguments and returns a pseudo handle that needs no closing.
                 let thread = unsafe { GetCurrentThread() };
                 // SAFETY: reads the priority of the calling thread.
                 let priority = unsafe { GetThreadPriority(thread) };
                 assert_eq!(priority, THREAD_PRIORITY_BELOW_NORMAL);
-                assert_eq!(selected(), Vec::<u32>::new(), "no game: anywhere");
                 threads.set_game(true);
-                threads.place_current();
-                assert_eq!(selected(), on_recorder, "a game: the recorder's processors");
-                threads.place_current();
+                let on_game = restricted.then(|| on_recorder.clone());
+                assert_eq!(ask(), on_game, "a game: the recorder's processors");
+                assert_eq!(ask(), None, "placed already");
                 threads.set_game(false);
-                threads.place_current();
-                assert_eq!(selected(), Vec::<u32>::new(), "the game ended: anywhere again");
+                assert_eq!(ask(), Some(Vec::new()), "the game ended: anywhere again");
             });
         });
     }

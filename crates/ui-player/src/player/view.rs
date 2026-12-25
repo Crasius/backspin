@@ -5,6 +5,9 @@
 //!   interval is the longer of the clip's frame at the rate and speed and the display's refresh,
 //!   so a 144 Hz clip on a 60 Hz display repaints at 60 Hz, a 30 fps clip at 30 fps, the same clip
 //!   at four times at 60 Hz and at a quarter speed at 7.5 Hz. Backwards no frame is queued: one interval, or a decoded frame's wake.
+//! - A play that waits for its first picture (`transport`, The first picture) asks for nothing: the
+//!   clock stands, and the decode thread wakes the UI with that picture. A starved source's end is
+//!   told by whoever set it ([`Player::set_starved`]).
 //! - Paused, it asks for nothing: a seek's frame arrives with the decode thread's wake. The one
 //!   exception is a scrub waiting for its rest: one repaint when [`REST`] is up.
 //! - Hidden (minimized), it asks for nothing at all; the sound plays on in its callback, and the
@@ -80,8 +83,8 @@ fn release(player: &mut Player, painter: &Painter) {
     player.released_in = Some(now);
 }
 
-fn ask_repaint(player: &Player, ctx: &Context) {
-    if Presence::of(ctx) == Presence::Hidden {
+pub(super) fn ask_repaint(player: &Player, ctx: &Context) {
+    if Presence::of(ctx) == Presence::Hidden || player.held.is_some() {
         return;
     }
     if player.state == PlayerState::Playing {

@@ -637,6 +637,7 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
                 game.as_str()
             );
         }
+        DiskReport::Ended => control.disk.take_end(),
     }
 }
 

@@ -4,12 +4,11 @@
 
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use bsp_model::clip::AudioTrackKind;
-use bsp_model::time::{HNS_PER_SEC, QpcClock, TimeSpan, Timestamp};
+use bsp_model::time::{HNS_PER_SEC, ManualClock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
-use bsp_ring::{FrameKind, ReplayRing, RingStats, SlotStore, SpillWorker, spill_slots};
+use bsp_ring::{FrameKind, ReplayRing, SlotStore, SpillWorker, spill_slots};
 use bsp_testkit::{CountingAllocator, count_allocations};
 
 #[global_allocator]
@@ -42,11 +41,16 @@ impl SlotStore for PreallocatedStore {
 struct Rig {
     ring: ReplayRing,
     worker: Option<SpillWorker>,
+    clock: ManualClock,
 }
 
 impl Rig {
     fn memory() -> Self {
-        Self { ring: ReplayRing::new(BUDGET, TimeSpan::from_secs(120)), worker: None }
+        Self {
+            ring: ReplayRing::new(BUDGET, TimeSpan::from_secs(120)),
+            worker: None,
+            clock: ManualClock::default(),
+        }
     }
 
     fn ssd() -> Self {
@@ -56,13 +60,13 @@ impl Rig {
         let store: Arc<dyn SlotStore> = Arc::new(PreallocatedStore(store));
         let (ring, worker) =
             ReplayRing::with_spill(BUDGET, TimeSpan::from_secs(120), store, SSD_BLOCK);
-        Self { ring, worker: Some(worker) }
+        Self { ring, worker: Some(worker), clock: ManualClock::default() }
     }
 
     fn settle(&self) {
         if let Some(worker) = &self.worker {
             // A failed write is counted in the ring's stats, which the tests assert.
-            while worker.try_step(&QpcClock, |_, _| {}) {}
+            while worker.try_step(&self.clock, |_, _| {}) {}
         }
     }
 }
@@ -148,40 +152,6 @@ fn the_steady_state_is_allocation_free_again_after_a_snapshot() {
     }
 }
 
-/// The first fill of a ring as long as a match: 75 min of 240 fps video with one-second
-/// GOPs and three audio tracks of 1024 samples a packet, with payloads so small that a push is
-/// the index's work. One timed push at a time.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test thread times its own pushes: a measurement, no clock of the pipeline"
-)]
-fn fill_a_match(ring: &mut ReplayRing, seconds: i64) -> Duration {
-    let (video, sound) = ([0x5a_u8; 64], [0x5a_u8; 16]);
-    let mut longest = Duration::ZERO;
-    let mut timed = |push: &mut dyn FnMut()| {
-        let start = Instant::now();
-        push();
-        longest = longest.max(start.elapsed());
-    };
-    let mut packet = 0_i64;
-    for frame in 0..seconds * 240 {
-        let pts = Timestamp::from_hns(frame * HNS_PER_SEC / 240);
-        let kind = if frame % 240 == 0 { FrameKind::Key } else { FrameKind::Delta };
-        timed(&mut || ring.push_video(pts, kind, &video));
-        loop {
-            let apts = Timestamp::from_hns(packet * 1024 * HNS_PER_SEC / 48_000);
-            if apts > pts {
-                break;
-            }
-            for track in AudioTrackKind::ALL {
-                timed(&mut || ring.push_audio(track, apts, &sound));
-            }
-            packet += 1;
-        }
-    }
-    longest
-}
-
 /// A ring file that keeps nothing: a ring too long to hold in a test's RAM spills into it.
 struct Discarding;
 
@@ -199,7 +169,7 @@ impl SlotStore for Discarding {
 fn long_rig(span: TimeSpan) -> Rig {
     let store: Arc<dyn SlotStore> = Arc::new(Discarding);
     let (ring, worker) = ReplayRing::with_spill(ByteSize::from_gib(4), span, store, SSD_BLOCK);
-    Rig { ring, worker: Some(worker) }
+    Rig { ring, worker: Some(worker), clock: ManualClock::default() }
 }
 
 /// RS-ENG-02 for the index (`ring`, The index's room): a ring reserves its packet index for its
@@ -220,19 +190,5 @@ fn the_first_fill_of_a_long_ring_allocates_nothing_after_warm_up() {
         assert_eq!(allocations, 0, "{made}: allocations in five minutes of the first fill");
         assert_eq!(stats.gops_evicted + stats.budget_overflows, 0, "{made}: {stats:?}");
         assert!(rig.ring.span() > TimeSpan::from_secs(5 * 60), "{made}: {}", rig.ring.span());
-    }
-}
-
-/// The numbers of rule `pipeline`, PL-07, for the index reserve: run it before and after a
-/// change to the index and compare what it prints.
-#[test]
-#[ignore = "measure: fills a 75 min ring twice and prints the longest push and the allocations"]
-fn measure_the_first_fill_of_a_match_long_ring() {
-    for run in 0..2 {
-        let mut ring = ReplayRing::new(ByteSize::from_mib(512), TimeSpan::from_secs(75 * 60));
-        let (longest, allocations) = count_allocations(|| fill_a_match(&mut ring, 75 * 60));
-        let RingStats { blocks_allocated, video_packets, audio_packets, .. } = ring.stats();
-        println!("run {run}: longest push {longest:?}, allocations {allocations}");
-        println!("  {blocks_allocated} blocks, {video_packets} video, {audio_packets} audio");
     }
 }

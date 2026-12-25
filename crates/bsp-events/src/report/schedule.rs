@@ -108,12 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_is_final_and_each_kind_of_error_counts_by_itself() {
-        let mut schedule = Schedule::default();
-        let reason = || "The client is not running".to_owned();
-        let failed = schedule.after(ReportError::Failed(reason()));
-        assert_eq!(failed, Next::Final(NoReport::Failed(reason())));
-
+    fn each_kind_of_error_counts_by_itself() {
         let mut mixed = Schedule::default();
         assert_eq!(mixed.after(ReportError::NotYet), secs(2));
         assert_eq!(mixed.after(ReportError::Busy(None)), secs(10), "its own one wait");

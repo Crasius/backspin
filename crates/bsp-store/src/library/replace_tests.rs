@@ -64,21 +64,6 @@ fn a_video_another_program_holds_stays_with_its_sidecar() {
 }
 
 #[test]
-fn a_sidecar_that_cannot_be_written_puts_the_old_video_back() {
-    let scratch = Scratch::new("replace-sidecar");
-    let (mut entry, replacement) = clip_and_replacement(&scratch);
-    // A folder under the sidecar's name: the write's rename onto it fails.
-    entry.sidecar_path = entry.video_path.with_extension("blocked");
-    fs::create_dir(&entry.sidecar_path).unwrap();
-    let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
-    assert!(failed.is_err());
-    assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video", "the old video is back");
-    assert_eq!(fs::read(&replacement).unwrap(), b"kept");
-    let temp = replacement.file_name().unwrap().to_string_lossy().into_owned();
-    assert_eq!(names(&entry), [temp.as_str(), "a.blocked", "a.json", "a.mp4"]);
-}
-
-#[test]
 fn a_changed_id_is_refused_before_anything_moves() {
     let scratch = Scratch::new("replace-id");
     let (entry, replacement) = clip_and_replacement(&scratch);
@@ -136,6 +121,7 @@ fn a_new_video_without_an_input_track_leaves_the_clip_without_one() {
 fn a_sidecar_that_cannot_be_written_puts_the_old_input_track_back_with_the_video() {
     let scratch = Scratch::new("replace-input-sidecar");
     let (mut entry, replacement) = clip_with_input(&scratch, true);
+    // A folder under the sidecar's name: the write's rename onto it fails.
     entry.sidecar_path = entry.video_path.with_extension("blocked");
     fs::create_dir(&entry.sidecar_path).unwrap();
     let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));

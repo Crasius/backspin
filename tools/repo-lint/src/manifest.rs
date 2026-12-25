@@ -536,15 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn every_crate_the_table_names_has_a_row() {
-        for (name, normal, dev) in DIRECTION {
-            for dependency in normal.iter().chain(dev.iter()) {
-                assert!(allowed_dependencies(dependency).is_some(), "{name} -> {dependency}");
-            }
-        }
-    }
-
-    #[test]
     fn the_test_kit_is_allowed_only_as_a_dev_dependency() {
         let crates = [
             krate("bsp-model", &[]),

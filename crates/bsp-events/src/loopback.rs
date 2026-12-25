@@ -1,4 +1,4 @@
-//! A TCP connection to `127.0.0.1` on a port, with a connect timeout. The host is
+//! A TCP connection to `127.0.0.1` on a port, with an optional connect timeout. The host is
 //! `Ipv4Addr::LOCALHOST`, never a parsed, configured or resolved address, so nothing that calls
 //! this reaches past the machine: it is for a game's local API and the GSI listener's own port.
 //! A game publisher's services past the machine are allowed and do not go through here.
@@ -11,7 +11,12 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-/// Connects to `127.0.0.1:port`, waiting at most `timeout`.
-pub(crate) fn connect(port: u16, timeout: Duration) -> io::Result<TcpStream> {
-    TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)
+/// Connects to `127.0.0.1:port`, waiting at most `timeout`; without one, until the system has
+/// connected or refused.
+pub(crate) fn connect(port: u16, timeout: Option<Duration>) -> io::Result<TcpStream> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    match timeout {
+        Some(timeout) => TcpStream::connect_timeout(&address, timeout),
+        None => TcpStream::connect(address),
+    }
 }

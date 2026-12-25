@@ -127,8 +127,6 @@ use self::session::Input;
 pub(crate) const CONTROL_MESSAGES: usize = 64;
 /// The longest wait while a game runs: the trigger policy's 4 Hz.
 const GAME_WAIT: Duration = Duration::from_millis(250);
-/// How long shutdown waits for each pending report.
-const SHUTDOWN_WAIT: Duration = Duration::from_millis(100);
 const DISK_EVERY: TimeSpan = TimeSpan::from_secs(30);
 const GSI_RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
 
@@ -502,8 +500,9 @@ impl Control {
         }
     }
 
-    /// Ends every run, finishes a running recording and the queued clips, and waits for their
-    /// reports before the threads end.
+    /// Ends every run, finishes a running recording and the queued clips, and takes their
+    /// reports until the last one of each thread: every recording writer reports its outcome,
+    /// the disk thread its end, also after a panic (`crate::recording`, `crate::clips::disk`).
     fn shutdown(mut self, receiver: &Receiver<ControlMessage>) {
         for run in &self.runs {
             tracing::info!("stopping the session of {}", run.game().as_str());
@@ -513,21 +512,14 @@ impl Control {
         self.stats.stop();
         self.log.stop();
         self.disk.close();
-        while !self.finishing.is_empty() || !self.disk.is_finished() {
-            match receiver.recv_timeout(SHUTDOWN_WAIT) {
+        while !self.finishing.is_empty() || !self.disk.has_ended() {
+            match receiver.recv() {
                 Ok(ControlMessage::Disk(report)) => clips::disk_report(&mut self, report),
                 Ok(ControlMessage::Recording { run, outcome }) => {
                     effects::recording_ended(&mut self, run, outcome);
                 }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
-        }
-        // The disk thread sends its last report and then ends, so that report may still wait in
-        // the channel once the thread is seen finished.
-        for message in receiver.try_iter() {
-            if let ControlMessage::Disk(report) = message {
-                clips::disk_report(&mut self, report);
+                Ok(_) => {}
+                Err(_) => break,
             }
         }
         self.gsi.stop();

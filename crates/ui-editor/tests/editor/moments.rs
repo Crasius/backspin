@@ -6,13 +6,11 @@
 //! full screen the Moments popup, its count and the moment pill hold one moment per kill, and the
 //! clip's sidecar stays as it was.
 
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Color32, Key, Shape};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::Labels;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -56,7 +54,6 @@ fn frame_shown(rig: &Rig) -> Option<usize> {
 
 #[test]
 fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
-    let _watchdog = Watchdog::new("moments streak", DEADLINE);
     let mut rig = Rig::new("moments-streak", BOARD, Setup::labels(Labels::Off));
     let entry = fixture::streak_clip(rig.dir.path(), 41);
     let stored = std::fs::read(&entry.sidecar_path).unwrap();

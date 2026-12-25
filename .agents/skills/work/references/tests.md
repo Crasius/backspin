@@ -37,7 +37,7 @@ A new test has answers to these four questions, in the commit body or the review
 - **Missed by:** why do the existing tests miss that regression?
 - **Seam:** does it need a seam in production code that exists only for the test?
 
-A missing answer to protects, fails on or missed by means no test. A seam means no test: the decision moves into a pure function, and that function is tested.
+A missing answer to protects, fails on or missed by means no test. A seam means no test: the decision moves into a pure function, and that function is tested. An event the product publishes and an injected clock are no such seams (Time and waits).
 
 ## Fixed bugs
 - A fixed bug has a regression test only where the value matrix rates its area worth one. That test sits at the lowest level that can see the bug.
@@ -45,7 +45,7 @@ A missing answer to protects, fails on or missed by means no test. A seam means 
 - A test written to narrow down a bug leaves in the same change, unless it passes the four-question gate.
 
 ## Time and waits
-- A test waits on an event or a condition, with a deadline as a hang guard. Never a fixed sleep, never a wall-clock limit such as "within 2 s".
+- A test blocks on an event, without a bound: no sleep, no deadline, no wall-clock limit such as "within 2 s". Where the product offers no event, it is rebuilt to publish one. The test runner alone ends a hung test.
 - The clock is injected. A test that depends on real time or machine load is repaired or deleted, never retried.
 - **Fixed seeds and small samples.** Property and randomized tests use fixed seeds and bounded sample sets.
 - **Amortized `O(1)` infrastructure & hermetic isolation.** Start shared hosts, databases, browsers or compiled fixtures once per suite rather than per test or test class. Isolate tests via cheap unique keys, own temp folders, own loopback ports and own child PIDs — never global table locks on a shared database, never OS credential stores or user profiles, and never per-test subprocess spawns when in-process setup works (`.agents/rules/execution.md`). Choose evidence for the affected behavior and its consumers ([scope](../../../guides/checks.md)).

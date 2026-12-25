@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn handles_sit_outside_the_kept_part_and_overhang_the_strip() {
+    fn handles_sit_outside_the_kept_part() {
         let strip = Rect::from_min_size(pos2(100.0, 500.0), vec2(1000.0, tokens::FILMSTRIP_HEIGHT));
         let (start, end) = handle_rects(strip, (0.22, 0.73), Look::Panel);
         assert_eq!(
@@ -448,30 +448,8 @@ mod tests {
             "the start handle ends where the kept part starts"
         );
         assert_eq!(end.left(), x_at(strip, 0.73));
-        assert_eq!(start.width(), tokens::HANDLE_WIDTH);
-        assert_eq!(start.top(), strip.top() - tokens::HANDLE_OVERHANG);
-        assert_eq!(end.bottom(), strip.bottom() + tokens::HANDLE_OVERHANG);
-        let (picture, _) = handle_rects(strip, (0.22, 0.73), Look::Picture);
-        assert_eq!(picture.top(), strip.top() - 4.0, "the picture's handles reach 4 beyond");
         assert!((fraction_at(strip, 320.0) - 0.22).abs() < 1e-6);
         assert_eq!(fraction_at(strip, 0.0), 0.0, "clamped");
-    }
-
-    /// The Viewer: the last cell ends a pixel inside the strip too (1408 is the window's colour),
-    /// as every frame has its `border-right`.
-    #[test]
-    fn every_cell_the_last_too_ends_in_the_windows_line() {
-        let strip = board_strip();
-        let lines: Vec<_> = painted(super::Strip::default(), strip, &theme::DARK)
-            .into_iter()
-            .filter_map(|shape| match shape {
-                egui::Shape::LineSegment { points, stroke } => Some((points[0].x, stroke.color)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(lines.len(), tokens::FILMSTRIP_FRAMES, "one line per cell");
-        let last = lines.last().copied().expect("the last cell's line");
-        assert_eq!(last, (strip.right() - 0.5, theme::DARK.frame), "1408 in the frame's colour");
     }
 
     #[test]

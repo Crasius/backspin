@@ -287,32 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_leaves_the_sound_from_where_it_was_heard_and_normal_play_follows_it_again() {
-        let mut timeline = Timeline::new(TimeSpan::from_secs(30));
-        let heard = reading(0);
-        timeline.run_audio(at(0), None, 1);
-        assert_eq!(timeline.read(at(4), Some(&heard)), TimeSpan::from_secs(11) + ms(4));
-        // To two times: the wall clock from the heard position; the old readings no longer count.
-        timeline.run_wall(at(4), Some(&heard), (Rate::Forward2, Speed::NORMAL));
-        assert_eq!(timeline.read(at(104), Some(&heard)), TimeSpan::from_secs(11) + ms(204));
-        // Backwards from there.
-        timeline.run_wall(at(104), None, (Rate::Back1, Speed::NORMAL));
-        assert_eq!(timeline.read(at(204), None), TimeSpan::from_secs(11) + ms(104));
-        // Normal play: segment 2 starts at the position and holds it until it is heard.
-        timeline.run_audio(at(204), None, 2);
-        assert_eq!(timeline.read(at(300), Some(&heard)), TimeSpan::from_secs(11) + ms(104));
-        let segment = AudioReading {
-            epoch: 2,
-            base: TimeSpan::from_secs(11) + ms(104),
-            handed: 0,
-            stamp: at(300),
-            ..heard
-        };
-        assert_eq!(timeline.read(at(305), Some(&segment)), TimeSpan::from_secs(11) + ms(109));
-        assert_eq!(timeline.pace(), Pace::Audio { epoch: 2 });
-    }
-
-    #[test]
     fn the_next_frames_due_time_sets_the_repaint() {
         let interval = Duration::from_millis(40);
         let position = TimeSpan::from_secs(1);

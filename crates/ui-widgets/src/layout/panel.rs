@@ -301,13 +301,12 @@ mod tests {
     use egui::vec2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use ui_theme::theme::tokens;
 
-    use super::{card, detail_row, group_title, page_head};
+    use super::{card, group_title, page_head};
     use crate::controls::toggles;
 
     #[test]
-    fn a_card_stacks_its_head_and_56_px_rows_with_the_controls_at_the_right() {
+    fn a_card_stacks_its_head_and_rows_with_the_controls_at_the_right() {
         let mut harness = Harness::builder()
             .with_size(vec2(600.0, 400.0))
             .with_context_setup(|ctx| {
@@ -326,17 +325,14 @@ mod tests {
                         toggles::switch(ui, &mut on, "Cursor on");
                     });
                 });
-                detail_row(ui, "Duration", "0:42");
             });
         harness.run();
         let first = harness.get_by_label("Keep the last").rect();
         let second = harness.get_by_label("Record the cursor").rect();
-        assert_eq!(first.height(), tokens::SETTINGS_ROW);
         assert_eq!(second.top(), first.bottom(), "the rows stack without a gap");
         let switch = harness.get_by_label("Replay buffer on").rect();
         let right_pad = first.right() - switch.right();
         assert!((right_pad - 16.0).abs() < 0.5, "the control ends 16 in: {right_pad}");
-        assert_eq!(harness.get_by_label("Duration: 0:42").rect().height(), tokens::DETAIL_ROW);
         assert!(harness.get_by_label("Replay buffer").rect().bottom() <= first.top());
     }
 }

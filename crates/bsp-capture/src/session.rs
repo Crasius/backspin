@@ -56,8 +56,8 @@
 //!   changes it in the running session: `IsCursorCaptureEnabled` is a property of the session,
 //!   set like the border's \[docs\], and the pool, the sink and the frames in flight stay as they
 //!   are \[measured: the pattern check
-//!   `the_cursor_switches_in_the_running_session_without_a_gap_in_the_frames` got 240 of 240
-//!   frames over its switches, without a recreation and without a gap\]. To hide the yellow
+//!   `the_cursor_switches_in_the_running_session_and_its_frames_go_on` got 240 of 240
+//!   frames over its switches, without a recreation\]. To hide the yellow
 //!   border the session asks for borderless access once per process
 //!   (`RequestAccessAsync(Borderless)` of `GraphicsCaptureAccess`, which `start` waits for) and
 //!   sets `IsBorderRequired(false)`.
@@ -70,27 +70,25 @@
 //!   window runs in exclusive fullscreen, which WGC cannot see. Deciding that capture is stuck or
 //!   black is the engine's.
 //! - **Park** ([`CaptureSession::park`], [`CaptureSession::resume`]). A parked session keeps its
-//!   WGC session, its pool and its item and drops its sink; its callback takes each frame and
-//!   hands it back to the pool unseen, with no copy and no GPU work of its own. A resume takes and
-//!   closes what the pool still holds, then hands the new sink the next composition. Why not stop
-//!   and start: every WGC session that starts and stops grows the process's dedicated GPU memory,
-//!   by about 29 MB on a monitor and 1 MB on a 640x360 window, and closing the pool, flushing the
-//!   device or a new device does not give it back \[measured: `tests/session_restarts.rs` on an
-//!   RTX 5090; the same symptom upstream: robmikh/Win32CaptureSample issue 77\]. Why
-//!   not leave the pool full, so WGC composes nothing into it: with a full pool parked beside a
-//!   running session, the running one's frames stalled for 50 to 70 ms about once a minute (a
-//!   counter shown three times, the next three missing) in 6 of 8 runs of `bsp-engine`'s two-game
-//!   check, and the process's dedicated GPU memory grew by about 25 MB before it levelled; with
-//!   the frames taken and dropped neither happened in 5 runs. Why not
-//!   slow a parked session down with a long delivery interval: on a monitor one run got no frame
-//!   for 5 s and the next grew GPU memory by 2.9 MB per park \[measured: the kept-session check
-//!   with the interval set to 1 s at the park and back at the resume\]. What a parked
-//!   session costs is what a running one costs without its sink: WGC's copy of each composition
-//!   into the pool, which the compositor does, and one callback per composition
-//!   (`tests/session_restarts.rs`, A parked session's cost); its pool stays in GPU memory. A
-//!   caller that switches its capture
-//!   off and on parks and resumes; it stops a session only when it is done with the target or the
-//!   device.
+//!   WGC session, its pool and its item and drops its sink; its callback takes each frame and hands
+//!   it back to the pool unseen, with no copy and no GPU work of its own. A resume takes and closes
+//!   what the pool still holds, then hands the new sink the next composition. Why not stop and
+//!   start: every WGC session that starts and stops grows the process's dedicated GPU memory, by
+//!   about 29 MB on a monitor and 1 MB on a 640x360 window, and closing the pool, flushing the
+//!   device or a new device does not give it back \[measured on an RTX 5090; the same symptom
+//!   upstream: robmikh/Win32CaptureSample issue 77\]. `tests/session_restarts.rs` holds the kept
+//!   session's memory to a bound. Why not leave the pool full, so WGC composes nothing into it:
+//!   with a full pool parked beside a running session, the running one's frames stalled for 50 to
+//!   70 ms about once a minute (a counter shown three times, the next three missing) in 6 of 8 runs
+//!   of `bsp-engine`'s two-game check, and the process's dedicated GPU memory grew by about 25 MB
+//!   before it levelled; with the frames taken and dropped neither happened in 5 runs. Why not slow
+//!   a parked session down with a long delivery interval: on a monitor one run got no frame for 5 s
+//!   and the next grew GPU memory by 2.9 MB per park \[measured: the kept-session check with the
+//!   interval set to 1 s at the park and back at the resume\]. What a parked session costs is what
+//!   a running one costs without its sink: WGC's copy of each composition into the pool, which the
+//!   compositor does, and one callback per composition; its pool stays in GPU memory. A caller that
+//!   switches its capture off and on parks and resumes; it stops a session only when it is done
+//!   with the target or the device.
 //! - **Rebuild** (PL-09, "restarts the failing stage"). [`CaptureSession::rebuild`] closes the
 //!   WGC session and its pool and starts new ones for the same target on the same device with
 //!   the same options; the sink and the counters carry over, so the consumer sees a gap in the
@@ -286,6 +284,10 @@ pub(crate) struct CaptureCounters {
     /// The newest frame's stamp in 100 ns, or [`CaptureCounters::NO_FRAME`].
     last_frame: AtomicI64,
     closed: AtomicBool,
+    /// The frames a parked callback handed back and the newest one's stamp, rung per frame
+    /// ([`CaptureSession::await_parked_frames`]).
+    #[cfg(feature = "test-support")]
+    parked: (std::sync::Mutex<(u64, Option<Timestamp>)>, std::sync::Condvar),
 }
 
 impl Default for CaptureCounters {
@@ -299,6 +301,8 @@ impl Default for CaptureCounters {
             rebuilds: AtomicU64::new(0),
             last_frame: AtomicI64::new(Self::NO_FRAME),
             closed: AtomicBool::new(false),
+            #[cfg(feature = "test-support")]
+            parked: Default::default(),
         }
     }
 }
@@ -325,6 +329,15 @@ impl CaptureCounters {
 
     pub(crate) fn stale(&self) {
         self.stale.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The parked callback handed the frame composed at `time` back to the pool.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn handed_back(&self, time: Timestamp) {
+        let (parked, rung) = &self.parked;
+        let mut parked = parked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *parked = (parked.0 + 1, Some(time));
+        rung.notify_all();
     }
 
     pub(crate) fn item_closed(&self) {
@@ -489,6 +502,19 @@ impl CaptureSession {
     /// Whether the session is parked (module doc, Park).
     pub fn parked(&self) -> bool {
         self.parked
+    }
+
+    /// Blocks until the parked callback has handed `count` more frames back to the pool; the stamp
+    /// of the newest one (a test seam: a park has no sink that could tell).
+    #[cfg(feature = "test-support")]
+    pub fn await_parked_frames(&self, count: u64) -> Option<Timestamp> {
+        let (parked, rung) = &self.counters.parked;
+        let held = parked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let until = held.0 + count;
+        let held = rung
+            .wait_while(held, |(frames, _)| *frames < until)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.1
     }
 
     /// The options in force: the start's, with the cursor as last set.

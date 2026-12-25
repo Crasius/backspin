@@ -50,7 +50,7 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 Every rule below comes from a problem met in an earlier egui app. The bracket names the check.
 
 Layout:
-- UL-01: A multi-line block in a row is centred with a measured helper (`centered_lines`); never `ui.vertical` inside a centred horizontal row. [kittest: top inset equals bottom inset]
+- UL-01: A multi-line block in a row is centred by its own measured height; never `ui.vertical` inside a centred horizontal row. [kittest: top inset equals bottom inset]
 - UL-02: Never draw into already-allocated space with `Ui::scope_builder` or `Ui::put` (egui 0.37 moves the cursor back); use a `within` helper. [clippy `disallowed-methods`]
 - UL-03: Popups, menus and overlays size from this frame's content, never from their `Area`'s last-frame size or egui's 600 pt default, and their labels never wrap per glyph. [kittest: menu width equals its widest item plus padding]
 - UL-04: Content that appears in a known place (a new marker card, a posted rename) is laid out in a discardable pass and painted in its final place from its first frame; height hand-offs ease, never jump. [kittest: rect of the next row stable in every frame]

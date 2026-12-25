@@ -44,7 +44,9 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use crate::clock::SharedClock;
 use crate::stats_files::Arrival;
 
-pub(super) use self::watch::LogWatch;
+#[cfg(test)]
+pub(super) use self::watch::tests::Ran;
+pub(super) use self::watch::{LogWatch, LogWorker};
 use super::{Control, ControlMessage, clips};
 
 /// How long a game whose tail did not start waits for the next try (module doc, When).
@@ -80,7 +82,9 @@ pub(super) fn follow(control: &mut Control) {
             let every = RETRY_EVERY.as_millis() / 1000;
             format!("{why}; looking again every {every} s")
         })?;
-        LogTailThread::start(game.game_id(), def, path, sink(sender.clone(), clock.clone()))
+        let sink = sink(sender.clone(), clock.clone());
+        LogTailThread::start(game.game_id(), def, path, sink)
+            .map(|thread| Box::new(thread) as Box<dyn LogWorker>)
             .map_err(|error| format!("cannot start the log thread: {error}"))
     };
     let mut failures = Vec::new();

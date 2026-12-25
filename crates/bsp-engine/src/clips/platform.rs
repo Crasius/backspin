@@ -59,30 +59,6 @@ pub(crate) mod probes {
         unsafe { SetThreadPriority(thread, THREAD_MODE_BACKGROUND_END) }.unwrap();
     }
 
-    /// Raises the calling thread to `THREAD_PRIORITY_HIGHEST`.
-    pub(crate) fn raise_two() {
-        // SAFETY: no preconditions; the result is the calling thread's pseudo handle.
-        let thread = unsafe { GetCurrentThread() };
-        let highest = windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST;
-        // SAFETY: the pseudo handle names the calling thread.
-        unsafe { SetThreadPriority(thread, highest) }.unwrap();
-    }
-
-    /// Moves the process to the recorder's priority class, below normal.
-    pub(crate) fn below_normal_class() {
-        use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, SetPriorityClass};
-        // SAFETY: no preconditions; the result is the current process's pseudo handle.
-        let process = unsafe { GetCurrentProcess() };
-        // SAFETY: the pseudo handle has PROCESS_SET_INFORMATION.
-        unsafe { SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS) }.unwrap();
-    }
-
-    /// The calling thread's id.
-    pub(crate) fn thread_id() -> u32 {
-        // SAFETY: no preconditions.
-        unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }
-    }
-
     /// The process's private bytes (its commit charge) and working set, in bytes.
     pub(crate) fn process_memory() -> (u64, u64) {
         use windows::Win32::System::ProcessStatus::{

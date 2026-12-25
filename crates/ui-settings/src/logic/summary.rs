@@ -1,9 +1,8 @@
-//! The longer sentences of the pages: a span in words for the messages and what the clips use on
-//! disk. The page builds them when a value changes, never per frame (UR-02). How a game's auto
-//! clips are made is `logic::integrations::sources`, one builder for every source.
+//! What the pages sum up: a span in words for the messages and what the clips use on disk. The
+//! page builds them when a value changes, never per frame (UR-02). How a game's auto clips are
+//! made is `logic::integrations::sources`, one builder for every source.
 
 use bsp_model::time::TimeSpan;
-use bsp_model::units::ByteSize;
 use bsp_store::library::view::{GameUsage, KindUsage};
 
 /// "45 s", "2 min", "2 min 30 s", "1 h 5 min": a span in words, to the second.
@@ -19,13 +18,11 @@ pub fn span_words(span: TimeSpan) -> String {
     }
 }
 
-/// What all games' clips use on disk, per kind.
+/// What all games' auto clips and recordings use on disk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StorageUse {
-    pub manual: KindUsage,
     pub auto: KindUsage,
     pub recording: KindUsage,
-    pub export: KindUsage,
 }
 
 impl StorageUse {
@@ -35,33 +32,16 @@ impl StorageUse {
             bytes: sum.bytes.saturating_add(part.bytes),
         };
         games.iter().fold(Self::default(), |sum, game| Self {
-            manual: add(sum.manual, game.manual),
             auto: add(sum.auto, game.auto),
             recording: add(sum.recording, game.recording),
-            export: add(sum.export, game.export),
         })
-    }
-
-    /// "48.2 GB in 312 files: manual clips 12.1 GB, auto clips 30.2 GB, recordings 5.9 GB,
-    /// exports 0 B."
-    pub fn sentence(&self) -> String {
-        let parts = [self.manual, self.auto, self.recording, self.export];
-        let count = parts.iter().fold(0_u32, |sum, part| sum.saturating_add(part.count));
-        let total = parts.iter().fold(ByteSize::ZERO, |sum, part| sum.saturating_add(part.bytes));
-        if count == 0 {
-            return "No clips or recordings yet.".to_owned();
-        }
-        let files = if count == 1 { "file" } else { "files" };
-        format!(
-            "{total} in {count} {files}: manual clips {}, auto clips {}, recordings {}, exports {}.",
-            self.manual.bytes, self.auto.bytes, self.recording.bytes, self.export.bytes
-        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use bsp_model::game::GameId;
+    use bsp_model::units::ByteSize;
 
     use super::*;
 
@@ -89,11 +69,6 @@ mod tests {
         };
         let total = StorageUse::from_games(&[game("cs2"), game("the-finals")]);
         assert_eq!(total.auto, usage(6_000_000_000, 10));
-        assert_eq!(
-            total.sentence(),
-            "9.0\u{a0}GB in 16 files: manual clips 2.0\u{a0}GB, auto clips 6.0\u{a0}GB, recordings \
-             0\u{a0}B, exports 1.0\u{a0}GB."
-        );
-        assert_eq!(StorageUse::default().sentence(), "No clips or recordings yet.");
+        assert_eq!(total.recording, KindUsage::default());
     }
 }

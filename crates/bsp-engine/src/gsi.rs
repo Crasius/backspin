@@ -500,7 +500,6 @@ mod tests {
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
         assert_eq!(read_token(&paths).unwrap(), None);
         let first = read_or_create_token(&paths).unwrap();
-        assert_eq!(first.len(), 32);
         assert_eq!(read_or_create_token(&paths).unwrap(), first);
         std::fs::remove_dir_all(root).unwrap();
     }

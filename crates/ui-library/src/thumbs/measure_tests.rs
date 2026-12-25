@@ -1,5 +1,5 @@
 //! The time from the page opening until every visible card shows its picture, on real clips
-//! (rule `testing`, RS-TEST-06: `#[ignore = "local: ..."]`, the folder from `BSP_LOCAL_CLIPS`).
+//! (rule `testing`: `#[ignore = "measure: ..."]`, the folder from `BSP_LOCAL_CLIPS`).
 //! [`JOBS`] workers take the visible cards' requests in drawing order, as the store's jobs do;
 //! the frames between them are not counted. The test writes each clip's picture beside it, so
 //! point it at copies. Run it in release:
@@ -77,7 +77,7 @@ fn make_step(entry: &ClipEntry) -> (TimeSpan, usize) {
 }
 
 #[test]
-#[ignore = "local: decodes the clips under BSP_LOCAL_CLIPS and writes their pictures beside them"]
+#[ignore = "measure: the time to a page of pictures; the clips under BSP_LOCAL_CLIPS, writes beside them"]
 fn time_until_every_visible_card_shows_its_picture() {
     let dir = PathBuf::from(std::env::var_os("BSP_LOCAL_CLIPS").expect("BSP_LOCAL_CLIPS"));
     let mut videos: Vec<PathBuf> = fs::read_dir(&dir)

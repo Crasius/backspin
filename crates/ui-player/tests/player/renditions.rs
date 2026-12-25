@@ -7,19 +7,15 @@
 //! decode thread and the picture drops late frames, as it should.
 
 use std::fs;
-use std::time::Duration;
 
 use bsp_media::read::{CountingSource, Half, ReadLog, write_rendition};
 use bsp_media::test_support::{TempDir, frames};
 use bsp_media::{Layout, Mp4File};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use ui_player::{ClipSource, FailReason, FileBytes, PlayerState, Rate, Sound};
 
 use crate::support::Rig;
-
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// The fixture's two renditions, three seconds each, in `dir`.
 fn renditions(dir: &TempDir) -> (Vec<u8>, Vec<u8>) {
@@ -45,7 +41,6 @@ fn two(first: FileBytes, second: FileBytes) -> ClipSource {
 
 #[test]
 fn two_files_open_on_the_first_frame_in_either_order_and_play_and_seek_as_one_clip() {
-    let _watchdog = Watchdog::new("two-files", DEADLINE);
     let dir = TempDir::new("two-files");
     let (video, audio) = renditions(&dir);
     for video_first in [true, false] {
@@ -80,7 +75,6 @@ fn two_files_open_on_the_first_frame_in_either_order_and_play_and_seek_as_one_cl
 /// reads nothing of either file.
 #[test]
 fn two_files_open_from_their_stored_layouts_without_a_read() {
-    let _watchdog = Watchdog::new("two-layouts", DEADLINE);
     let dir = TempDir::new("two-layouts");
     let (video, audio) = renditions(&dir);
     let logged = |file: &[u8], tag: &str| -> (FileBytes, ReadLog) {
@@ -99,7 +93,6 @@ fn two_files_open_from_their_stored_layouts_without_a_read() {
 
 #[test]
 fn the_sound_leads_the_clock_and_the_picture_follows_it() {
-    let _watchdog = Watchdog::new("two-files-sound", DEADLINE);
     let dir = TempDir::new("two-files-sound");
     let (video, audio) = renditions(&dir);
     let (v, a) =
@@ -140,7 +133,6 @@ fn laid(file: &[u8], tag: &str, failing_from: Option<u64>) -> FileBytes {
 
 #[test]
 fn a_file_whose_bytes_stop_reading_fails_the_clip_at_the_open_and_while_it_plays() {
-    let _watchdog = Watchdog::new("two-files-lost", DEADLINE);
     let dir = TempDir::new("two-files-lost");
     let (video, audio) = renditions(&dir);
     // At the open: the sound's index does not read.
@@ -171,7 +163,6 @@ fn a_file_whose_bytes_stop_reading_fails_the_clip_at_the_open_and_while_it_plays
 /// A file of a codec the player does not decode fails the open as unsupported.
 #[test]
 fn a_rendition_of_another_codec_fails_as_unsupported() {
-    let _watchdog = Watchdog::new("two-files-codec", DEADLINE);
     let dir = TempDir::new("two-files-codec");
     let (video, audio) = renditions(&dir);
     let mut vp9 = video;

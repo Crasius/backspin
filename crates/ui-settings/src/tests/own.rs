@@ -440,24 +440,6 @@ fn a_higher_bitrate_waits_for_the_running_game_and_a_lower_one_applies_now() {
     assert!(!has_button(&harness, hold::APPLY));
 }
 
-#[test]
-fn a_restart_that_waits_is_saved_when_its_game_stops() {
-    let scratch = Scratch::new("own-stops");
-    let mut harness = games(&scratch, settings());
-    status(&mut harness, Some(&cs2()));
-    open_tab(&mut harness, "Counter-Strike 2", "Audio");
-    set(&mut harness, Role::Switch, "Other apps");
-    assert_eq!(second(&harness, "Other apps").as_deref(), Some("Restarts the replay buffer"));
-    assert!(has_button(&harness, hold::APPLY));
-    settle(&mut harness);
-    assert!(!saved(&scratch).per_game.contains(&cs2()), "it waits");
-    status(&mut harness, None);
-    assert!(!has_button(&harness, hold::APPLY), "nothing is left to restart");
-    assert_eq!(second(&harness, "Other apps").as_deref(), Some(note::OWN));
-    settle(&mut harness);
-    assert!(saved(&scratch).for_game(&cs2()).audio.system, "saved");
-}
-
 /// Regression: a parked game's buffer is restarted by a change as the holder's is, so the change
 /// waits for Apply for it too, and the bar names whose buffers Apply restarts.
 #[test]

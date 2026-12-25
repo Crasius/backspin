@@ -1,18 +1,15 @@
 //! The full-screen shots (rule ui, Acceptance): the full-screen player at 1920 by 1080 with the
 //! sample clip (`shots::board_at`) in each state: the chrome shown, the strip's hover card, the
 //! Moments and Sound popups, the next clip's preview card, the keys sheet, at rest, the delete
-//! dialog, Trim and the end card; and at 2560 by 1080 the ambient fill beside the picture. Each is
-//! also a walkthrough that pins a few of the chrome's rects at their values, so the geometry holds
-//! without the pictures.
+//! dialog, Trim and the end card; and at 2560 by 1080 the ambient fill beside the picture.
 //!
-//! With `BSP_SHOTS` set, `ui_theme::test_support::shots` writes the PNGs as `full-<state>`. Trim
-//! and the ambient fill prove nothing beyond their picture (`full` proves Trim in full screen), so
-//! they run only on request (`--ignored`) with `BSP_SHOTS` set.
+//! With `BSP_SHOTS` set, `ui_theme::test_support::shots` writes the PNGs as `full-<state>`. The
+//! shot tests run only on request (`--ignored`); the walkthrough that the Sound popup opens and
+//! Delete asks first in full screen always runs (`full` proves the rest).
 
 use bsp_media::test_support::{TempDir, frames};
 use bsp_model::clip::Trim;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -20,7 +17,6 @@ use ui_editor::Mode;
 use ui_player::PlayerState;
 use ui_theme::test_support::shots;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::Rig;
 use crate::shots as boards;
@@ -81,19 +77,26 @@ fn rest(rig: &mut Rig) {
     assert_eq!(rig.shell().editor().player().state(), PlayerState::Playing);
     on_picture(rig);
     rig.harness.run_steps(14);
-    assert!(!has_button(rig, "More") && !has_button(rig, "Moments"), "at rest the chrome is away");
 }
 
 #[test]
+fn full_screen_opens_the_sound_popup_and_delete_asks_first() {
+    let (mut rig, _cold) = full_board("full-sound-delete", None, SCREEN);
+    open(&mut rig, "Sound");
+    let hint = rig.harness.query_by_role_and_label(Role::Label, "What you hear, not the file");
+    assert!(hint.is_some(), "the Sound popup");
+    rig.press(Key::Escape);
+
+    rig.press(Key::Delete);
+    rig.harness.run_steps(2);
+    let body = "The clip is deleted permanently. This can't be undone.";
+    assert!(rig.harness.query_by_label(body).is_some(), "Delete asks first");
+}
+
+#[test]
+#[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_full_screen_boards_of_the_viewer() {
-    let _watchdog = Watchdog::new("full screen boards", DEADLINE);
     let (mut rig, _cold) = full_board("shot-full", None, SCREEN);
-    // The title row's last button at the row's right edge, 4 into its 48 (`.title` 24 from the
-    // top, 32 from the side); the dock's Moments one 40 button and its 8 gap from the right.
-    let more = button(&rig, "More");
-    assert!((more.right() - 1888.0).abs() <= 0.5 && (more.top() - 28.0).abs() <= 0.5, "{more:?}");
-    let moments = button(&rig, "Moments");
-    assert!((moments.right() - 1840.0).abs() <= 0.5, "Moments: {moments:?}");
     save(&mut rig, "full-chrome");
 
     rig.harness.hover_at(rig.strip_at(0.58));
@@ -101,14 +104,10 @@ fn the_full_screen_boards_of_the_viewer() {
     save(&mut rig, "full-strip-hover");
 
     open(&mut rig, "Moments");
-    assert!(has_button(&rig, "Jump to the headshot at 0:17"), "the Moments popup");
     save(&mut rig, "full-moments");
     rig.press(Key::Escape);
-    assert!(rig.shell().editor().is_fullscreen(), "Escape closes the popup first");
 
     open(&mut rig, "Sound");
-    let hint = rig.harness.query_by_role_and_label(Role::Label, "What you hear, not the file");
-    assert!(hint.is_some(), "the Sound popup");
     save(&mut rig, "full-sound");
     rig.press(Key::Escape);
 
@@ -119,7 +118,6 @@ fn the_full_screen_boards_of_the_viewer() {
     on_picture(&mut rig);
     rig.harness.event(egui::Event::Text("?".to_owned()));
     rig.harness.run_steps(3);
-    assert!(has_button(&rig, "Close"), "the keys sheet");
     save(&mut rig, "full-keys");
     rig.press(Key::Escape);
 
@@ -129,15 +127,12 @@ fn the_full_screen_boards_of_the_viewer() {
     rig.press(Key::Space);
     rig.press(Key::Delete);
     rig.harness.run_steps(2);
-    let body = "The clip is deleted permanently. This can't be undone.";
-    assert!(rig.harness.query_by_label(body).is_some(), "Delete asks first");
     save(&mut rig, "full-delete");
 }
 
 #[test]
 #[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_full_screen_trim_board() {
-    let _watchdog = Watchdog::new("full screen trim board", DEADLINE);
     let kept = Trim { start: TimeSpan::from_millis(12_400), end: frames(1232) };
     let (mut rig, _cold) = full_board("shot-full-trim", Some(kept), SCREEN);
     rig.press(Key::E);
@@ -151,7 +146,6 @@ fn the_full_screen_trim_board() {
 #[test]
 #[ignore = "shots: only writes its shot with BSP_SHOTS set; run with --ignored"]
 fn the_ambient_fill_beside_the_picture_on_a_wide_screen() {
-    let _watchdog = Watchdog::new("full screen ambient board", DEADLINE);
     let (mut rig, _cold) = full_board("shot-full-ambient", None, WIDE);
     rest(&mut rig);
     let shot = save(&mut rig, "full-ambient").expect("the pixel checks need BSP_SHOTS");

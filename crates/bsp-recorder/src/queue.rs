@@ -264,6 +264,7 @@ mod tests {
     }
 
     fn drain(queue: &ControlQueue) -> Vec<ControlMsg> {
+        // A push of one thread is seen by its own next receive, so an empty queue ends the drain.
         std::iter::from_fn(|| queue.recv(Some(Duration::ZERO))).collect()
     }
 

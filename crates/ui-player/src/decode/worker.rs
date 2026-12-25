@@ -65,13 +65,12 @@ impl Outbox {
         }
     }
 
-    /// Sends what was held back, as far as it fits.
+    /// Sends what was held back, as far as it fits. Each wakes the UI: a play's first frame may be
+    /// among them, and [`Self::wake`] came before it was sent.
     fn flush(&mut self) {
         while let Some(output) = self.held.pop_front() {
-            let awaited = awaited(&output);
             match self.sender.try_send(output) {
-                Ok(()) if awaited => (self.wake)(),
-                Ok(()) => {}
+                Ok(()) => (self.wake)(),
                 Err(TrySendError::Full(output)) => {
                     self.held.push_front(output);
                     return;
@@ -157,7 +156,9 @@ impl Worker {
             // A play's first picture before the sound's refill (`video`, The first frame of a
             // play).
             let sound = self.sound.as_mut().filter(|_| !self.video.starting());
-            let wait = sound.and_then(|sound| sound.service(&self.file));
+            if let Some(sound) = sound {
+                sound.service(&self.file);
+            }
             let worked = !outbox.blocked()
                 && self.video.step(&self.file, &mut Sink { outbox: &mut *outbox, progress });
             let lost = self.video.lost().or_else(|| self.sound.as_ref().and_then(SoundPart::lost));
@@ -172,10 +173,9 @@ impl Worker {
                 return;
             }
             if !worked {
-                match wait {
-                    Some(wait) => std::thread::park_timeout(wait),
-                    None => std::thread::park(),
-                }
+                // The UI, the output and the stream's error handler unpark (module doc of
+                // `decode`, Waking).
+                std::thread::park();
             }
         }
     }

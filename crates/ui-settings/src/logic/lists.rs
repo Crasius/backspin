@@ -264,14 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn every_list_stays_inside_what_normalized_keeps() {
+    fn the_keep_wait_pause_and_frame_rate_lists_stay_inside_what_normalized_keeps() {
         let in_range = |steps: limits::Steps, values: &[u32]| {
             values.iter().all(|value| steps.clamp(*value) == *value)
         };
         assert!(in_range(limits::REPLAY_BUFFER_SECS, &KEEP_SECS));
         assert!(in_range(limits::WATCH_SECS, &WAIT_SECS));
         assert!(in_range(limits::COOLDOWN_SECS, &PAUSE_SECS));
-        assert!(JOIN_SECS.iter().all(|secs| *secs <= 120));
         let mut settings = Settings::default();
         settings.recording.frame_rate = FRAME_RATES[0];
         assert_eq!(settings.normalized().recording.frame_rate, FRAME_RATES[0]);

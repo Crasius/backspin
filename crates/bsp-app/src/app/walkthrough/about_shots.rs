@@ -74,8 +74,21 @@ fn type_in_dialog(stage: &mut Stage, words: &str) {
     stage.settle();
 }
 
+#[test]
+fn the_version_and_its_copy_button_are_in_view_and_apart_in_both_sizes() {
+    for (size, at) in [(LARGE, "large"), (SMALL, "small")] {
+        let stage = start(&format!("about-version-{at}"), size);
+        let version = rect(&stage, Role::Label, "Backspin 0.3.0");
+        let copy = rect(&stage, Role::Button, "Copy version");
+        let window = stage.harness.ctx.content_rect();
+        assert!(window.contains_rect(version) && window.contains_rect(copy), "{at}: in view");
+        assert!(!version.intersects(copy), "{at}: Copy version beside or under the words");
+    }
+}
+
 /// The page and every dialog state, dark and light, large and small (module doc).
 #[test]
+#[ignore = "shots: only writes the About page's boards; run with BSP_SHOTS set and --ignored"]
 fn the_about_page_and_its_dialogs_render_in_both_palettes_and_sizes() {
     for (size, at) in [(LARGE, "large"), (SMALL, "small")] {
         for theme in [Theme::Dark, Theme::Light] {
@@ -84,11 +97,6 @@ fn the_about_page_and_its_dialogs_render_in_both_palettes_and_sizes() {
             let mut stage = start(&format!("about-shots-{at}-{look}"), size);
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
-            let version = rect(&stage, Role::Label, "Backspin 0.3.0");
-            let copy = rect(&stage, Role::Button, "Copy version");
-            let window = stage.harness.ctx.content_rect();
-            assert!(window.contains_rect(version) && window.contains_rect(copy), "{at}: in view");
-            assert!(!version.intersects(copy), "{at}: Copy version beside or under the words");
             shoot(&mut stage, &name("page"));
             click(&mut stage, Role::Button, "Open the third-party licences");
             shoot(&mut stage, &name("licences"));

@@ -1,13 +1,15 @@
-//! How an add-on's control thread waits for its clock (RS-ENG-01, RS-TEST-06).
+//! How an add-on's threads wait for its clock (RS-ENG-01, RS-TEST-06).
 //!
 //! The control thread of every add-on sleeps in its mailbox until a message comes or the
-//! plan's next change is due on the clock. [`Pacing`] says how a wait on the clock becomes a
-//! wait of the thread:
+//! plan's next change is due on the clock; its work threads wait in a transfer's or a stream's
+//! pause ([`Pacing::timing`]). [`Pacing`] says how a wait on the clock becomes a wait of the
+//! thread:
 //!
 //! - [`Pacing::Speed`]: the clock runs that many times as fast as real time; 1 in the product.
 //!   The app's end-to-end check runs the shipped program faster (the add-on's test launch).
 //! - [`Pacing::Stepped`]: a clock that moves only when the test says so ([`Steps`]). The thread
-//!   waits for a message alone, and every step of the clock wakes it with one, so the minute
+//!   waits for a message alone, and every step of the clock wakes it with one, as it wakes the
+//!   work threads (`bsp_cloud::wait`, Whose time a wait follows), so the minute
 //!   after a game or a back-off passes in the moment the test steps over it, whatever the
 //!   machine's load. A test that runs the add-on as a child process steps the child's clock
 //!   over the child's standard input and error (`addon-cloud-s3`, `tests/shipped.rs`).
@@ -37,6 +39,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use bsp_cloud::wait::{Stepped, Timing};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 
 /// How a wait on the clock becomes a wait of the thread (module doc).
@@ -57,12 +60,14 @@ impl Pacing {
     /// How long the thread sleeps for `span` of the clock without a message; `None` while
     /// the test steps the clock, whose every step is a message.
     pub fn real_wait(&self, span: TimeSpan) -> Option<Duration> {
+        self.timing().real_wait(span)
+    }
+
+    /// The same for the waits of `bsp_cloud`.
+    pub fn timing(&self) -> Timing {
         match self {
-            Self::Speed(speed) => {
-                let hns = u64::try_from(span.as_hns()).unwrap_or(0);
-                Some(Duration::from_nanos(hns.saturating_mul(100) / u64::from((*speed).max(1))))
-            }
-            Self::Stepped(_) => None,
+            Self::Speed(speed) => Timing::Speed(*speed),
+            Self::Stepped(steps) => Timing::Stepped(Arc::clone(steps) as Arc<dyn Stepped>),
         }
     }
 
@@ -76,6 +81,8 @@ impl Pacing {
 }
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
+/// Wakes a work thread's wait; `false` once that thread is gone.
+type StepWaker = Box<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -101,6 +108,8 @@ pub struct Steps {
     wall_ms: AtomicI64,
     state: Mutex<State>,
     changed: Condvar,
+    /// The waits of the work threads, apart from `state`: they are called under this lock.
+    waits: Mutex<Vec<StepWaker>>,
 }
 
 impl Steps {
@@ -111,6 +120,7 @@ impl Steps {
             wall_ms: AtomicI64::new(wall.as_unix_millis()),
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
+            waits: Mutex::default(),
         })
     }
 
@@ -118,9 +128,9 @@ impl Steps {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Moves the clock by `span` and wakes every mailbox that waits on it. The add-on counts
-    /// as busy from here until it rests again, so a [`Steps::wait_rest`] after a step waits
-    /// for the round the step caused.
+    /// Moves the clock by `span` and wakes every mailbox and every work thread that waits on it.
+    /// The add-on counts as busy from here until it rests again, so a [`Steps::wait_rest`] after a
+    /// step waits for the round the step caused.
     pub fn advance(&self, span: TimeSpan) {
         self.hns.fetch_add(span.as_hns(), Ordering::SeqCst);
         self.wall_ms.fetch_add(span.as_millis(), Ordering::SeqCst);
@@ -135,6 +145,7 @@ impl Steps {
         for wake in &wakers {
             wake();
         }
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner).retain(|wake| wake());
     }
 
     /// Steps the clock `steps` times by `span`, waiting for the add-on to rest after each with
@@ -195,8 +206,7 @@ impl Steps {
     }
 
     /// Blocks until the add-on rests having handled at least `reports` of the recorder's
-    /// reports and every step (module doc, The round barrier). The test's watchdog is the hang
-    /// guard.
+    /// reports and every step (module doc, The round barrier).
     pub fn wait_rest(&self, reports: u64) {
         let mut state = self.state();
         while !(state.ended
@@ -207,8 +217,7 @@ impl Steps {
     }
 
     /// Blocks until the add-on rests having taken in at least `answers` answers of its own
-    /// threads and every step (module doc, Answers of the add-on's own threads). The test's
-    /// watchdog is the hang guard.
+    /// threads and every step (module doc, Answers of the add-on's own threads).
     pub fn wait_answers(&self, answers: u64) {
         let mut state = self.state();
         while !(state.ended
@@ -229,14 +238,18 @@ impl Clock for Steps {
     }
 }
 
+impl Stepped for Steps {
+    fn on_step(&self, wake: StepWaker) {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner).push(wake);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_stepped_pacing_waits_no_real_time_and_a_fast_one_a_share() {
-        let steps = Steps::new(Timestamp::from_hns(10), WallTime::from_unix_millis(1000));
-        assert_eq!(Pacing::Stepped(steps).real_wait(TimeSpan::from_secs(9)), None);
+    fn a_fast_pacing_waits_a_share_of_the_time() {
         let fast = Pacing::Speed(20).real_wait(TimeSpan::from_secs(10));
         assert_eq!(fast, Some(Duration::from_millis(500)));
     }

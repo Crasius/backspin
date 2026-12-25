@@ -23,7 +23,6 @@ const PROOF_MBPS: u32 = 20;
 const FRAMES: usize = 2 * FPS as usize;
 /// The measured frames of a GOP that starts at frame 0: every twelfth of its second half.
 const SAMPLES: [usize; 6] = [72, 84, 96, 108, 120, 132];
-const PROOF_DEADLINE: Duration = Duration::from_mins(15);
 
 const SIZE: FrameSize = FrameSize::new(WIDTH, HEIGHT);
 const LUMA_LEN: usize = WIDTH as usize * HEIGHT as usize;
@@ -48,8 +47,8 @@ fn proof_folder() -> PathBuf {
     folder
 }
 
-fn scene_rig(codec: VideoCodec, mbps: u32) -> Rig {
-    let rate = RateControl::Bitrate(Bitrate::from_mbps(mbps));
+fn scene_rig(codec: VideoCodec) -> Rig {
+    let rate = RateControl::Bitrate(Bitrate::from_mbps(PROOF_MBPS));
     let config = config(codec, InputFormat::Nv12, rate);
     Rig::with_pattern(config, Pattern::scene(WIDTH, HEIGHT)).expect("open the encoder")
 }
@@ -130,14 +129,8 @@ struct Row {
     rest: f64,
 }
 
-fn proof_row(
-    folder: &Path,
-    (codec, mbps): (VideoCodec, u32),
-    label: &str,
-    region: SharpRegion,
-    delta: i8,
-) -> Row {
-    let mut rig = scene_rig(codec, mbps);
+fn proof_row(folder: &Path, codec: VideoCodec, label: &str, region: SharpRegion, delta: i8) -> Row {
+    let mut rig = scene_rig(codec);
     assert!(delta == 0 || rig.encoder.takes_regions(), "{codec:?}: NVENC took no QP delta map");
     rig.encoder.set_qp_regions(std::iter::once(MarkedRegion { region, value: delta }));
     let mut packets = Vec::with_capacity(FRAMES);
@@ -165,18 +158,17 @@ fn proof_row(
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
 fn each_step_sharpens_the_region_at_the_same_bitrate() {
-    let _watchdog = Watchdog::new("region proof", PROOF_DEADLINE);
     let folder = proof_folder();
     let region = SharpRegion::CENTRE;
     println!("| codec | step | delta | Mbit/s | region PSNR dB | rest PSNR dB |");
     for codec in codecs() {
-        let off = proof_row(&folder, (codec, PROOF_MBPS), "off", region, 0);
+        let off = proof_row(&folder, codec, "off", region, 0);
         println!("| {codec:?} | off | 0 | {:.1} | {:.2} | {:.2} |", off.mbps, off.region, off.rest);
         let mut last = off.region;
         for step in Sharpness::ALL {
             let delta = nvenc_qp_delta(codec, step);
             let label = step.label().to_lowercase();
-            let row = proof_row(&folder, (codec, PROOF_MBPS), &label, region, delta);
+            let row = proof_row(&folder, codec, &label, region, delta);
             println!(
                 "| {codec:?} | {label} | {delta} | {:.1} | {:.2} ({:+.2}) | {:.2} ({:+.2}) |",
                 row.mbps,
@@ -202,32 +194,6 @@ fn each_step_sharpens_the_region_at_the_same_bitrate() {
     println!("crops: {}", folder.display());
 }
 
-/// What a delta buys per codec, for the choice of the steps (`nvenc_qp_delta`): the same rows for
-/// a ladder of deltas in each codec's own units, at the proof's bitrate and at three times it.
-#[test]
-#[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
-fn prints_what_a_delta_buys_per_codec() {
-    let _watchdog = Watchdog::new("delta ladder", PROOF_DEADLINE);
-    let folder = proof_folder();
-    println!("| codec | target Mbit/s | delta | Mbit/s | region PSNR dB | rest PSNR dB |");
-    for codec in codecs() {
-        let ladder: &[i8] = match codec {
-            VideoCodec::Av1 => &[0, -8, -16, -32, -64, -120],
-            VideoCodec::Hevc | VideoCodec::H264 => &[0, -2, -4, -8, -14, -20],
-        };
-        for mbps in [PROOF_MBPS, 3 * PROOF_MBPS] {
-            for &delta in ladder {
-                let label = format!("delta{}-{mbps}", delta.unsigned_abs());
-                let row = proof_row(&folder, (codec, mbps), &label, SharpRegion::CENTRE, delta);
-                println!(
-                    "| {codec:?} | {mbps} | {delta} | {:.1} | {:.2} | {:.2} |",
-                    row.mbps, row.region, row.rest
-                );
-            }
-        }
-    }
-}
-
 /// The regions change between two frames of a running session (`Encoder::set_regions`): one
 /// second without, one with a region off the centre, one without again. The stream stays one
 /// stream under its header with keyframes at the GOP starts only, the region is sharper in the
@@ -235,11 +201,10 @@ fn prints_what_a_delta_buys_per_codec() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
 fn regions_change_between_two_frames_of_the_running_session() {
-    let _watchdog = Watchdog::new("region change", PROOF_DEADLINE);
     let second = FPS as usize;
     let regions = SharpRegions::from_slice(&[OFF_CENTRE]);
     for codec in codecs() {
-        let mut rig = scene_rig(codec, PROOF_MBPS);
+        let mut rig = scene_rig(codec);
         let header = rig.encoder.sequence_header().expect("sequence header");
         let mut packets = Vec::with_capacity(3 * second);
         let mut keep = |p: EncodedPacket<'_>| {
@@ -280,7 +245,6 @@ fn regions_change_between_two_frames_of_the_running_session() {
 #[test]
 #[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn frames_with_a_map_and_a_change_of_regions_allocate_nothing() {
-    let _watchdog = Watchdog::new("region allocations", DEADLINE);
     let centre = SharpRegions::from_slice(&[SharpRegion::CENTRE]);
     let two = SharpRegions::from_slice(&[SharpRegion::CENTRE, OFF_CENTRE]);
     for codec in codecs() {

@@ -62,5 +62,3 @@ bsp-store = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
 # The log lines a test greps for a secret.
 tracing-subscriber.workspace = true
-# SHA-256 of the pinned test server binary before the end-to-end check starts it.
-ring.workspace = true

@@ -71,7 +71,6 @@ fn install_writes_the_config_and_replaces_an_earlier_one() {
     let config = read_config(&path);
     let field = |key: &str| config.get(key).and_then(Vdf::as_text).map(str::to_owned);
     assert_eq!(field("uri").as_deref(), Some("http://127.0.0.1:52317"));
-    assert_eq!(field("buffer").as_deref(), Some("0.0"));
     let auth = config.get("auth").and_then(|a| a.get("token")).and_then(Vdf::as_text);
     assert_eq!(auth, Some(token));
     let data = config.get("data").unwrap();

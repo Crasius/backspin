@@ -15,7 +15,7 @@ use bsp_addon::message::action::REMOVE_FROM_PC;
 use bsp_addon::message::{FromAddon, Outcome, ToAddon, Track};
 use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipCopy;
-use bsp_model::time::{QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::addons::Discovered;
 use bsp_store::library::ClipEntry;
@@ -24,17 +24,18 @@ use serde_json::Value;
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
+use super::Addons;
 use super::fake::{self, FakeDial, Serve};
 use super::link::{LinkState, Note};
 use super::stream::PipeState;
-use super::{Addons, needs_addon};
 use crate::app::walkthrough::clips::Clip;
-use crate::app::walkthrough::{WATCHDOG, Watchdog};
 
 mod child;
 mod clipboard;
 mod e2e;
+mod e2e_measure;
 mod two_tracks;
+mod two_tracks_measure;
 mod views;
 
 const ID: &str = "cloud-s3";
@@ -85,23 +86,30 @@ fn wake() -> Wake {
     WAKES.with(Wakes::wake)
 }
 
-fn host(found: Vec<Discovered>, dial: Arc<FakeDial>) -> Addons {
-    dial.set_wake(wake());
-    Addons::new(found, dial, wake(), Arc::new(QpcClock))
+/// A clock that stands: no wait of a test ends because time passed.
+fn standing_clock() -> Arc<dyn Clock> {
+    Arc::new(ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1)))
 }
 
-/// Waits for `done`, which another thread brings about and wakes this test for ([`WAKES`]); the
-/// walkthroughs' hang guard bounds the wait, since a wall-clock deadline of a few seconds fires
-/// after a pause of the whole process (`walkthrough::Watchdog`).
-fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let mut watchdog = Watchdog::new(WATCHDOG);
+fn host(found: Vec<Discovered>, dial: Arc<FakeDial>) -> Addons {
+    host_on(found, dial, standing_clock())
+}
+
+fn host_on(found: Vec<Discovered>, dial: Arc<FakeDial>, clock: Arc<dyn Clock>) -> Addons {
+    dial.set_wake(wake());
+    Addons::new(found, dial, wake(), clock)
+}
+
+/// Waits for `done`, which another thread brings about and wakes this test for ([`WAKES`]); `what`
+/// names it for the reader.
+fn until(_what: &str, mut done: impl FnMut() -> bool) {
     WAKES.with(|wakes| {
         loop {
             wakes.drain();
             if done() {
                 return;
             }
-            assert!(wakes.wait(&mut watchdog), "{what} never happened");
+            wakes.next();
         }
     });
 }
@@ -224,7 +232,7 @@ impl Surface for NoSurface {
 
 /// A player without sound and without a window, and what its decode thread made of `clip`.
 fn play(clip: ClipSource) -> (Player, PlayerState) {
-    let env = Env { clock: Arc::new(QpcClock), sound: Sound::Off, wake: wake() };
+    let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake() };
     let mut player = Player::with_surface(env, Box::<NoSurface>::default());
     player.open_source(clip);
     until("the clip to open", || {
@@ -307,6 +315,69 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
         _ => None,
     });
     assert_eq!(nears.collect::<Vec<_>>(), [false, true]);
+}
+
+/// The strip of a clip only on a copy waits until the add-on holds the whole clip: its map pipe
+/// says half first, and the strip reads only after the map that says all.
+#[test]
+fn a_strip_waits_until_the_addon_holds_the_whole_clip() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
+
+    use bsp_ipc::held::HeldMap;
+
+    use super::stream::strip::Viewed;
+
+    let temp = Temp::new("strip-held");
+    let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
+    let bytes: Arc<[u8]> = std::fs::read(&entry.video_path).unwrap().into();
+    let len = u64::try_from(bytes.len()).unwrap();
+    let (asked, asks) = mpsc::channel();
+    let (maps, answers) = mpsc::channel::<HeldMap>();
+    let answers = Arc::new(Mutex::new(Some(answers)));
+    let dial = FakeDial::new(Arc::new(move |message| match message {
+        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
+            contract: bsp_addon::CONTRACT,
+            manifest: Box::new(fake::manifest(ID)),
+        }],
+        ToAddon::OpenStream { stream, .. } => {
+            let pipes = ["now", "ahead", "held"].map(fake::pipe_name).to_vec();
+            for pipe in &pipes[..2] {
+                fake::serve_track(pipe, Arc::clone(&bytes), Serve::Blocks);
+            }
+            fake::serve_maps(&pipes[2], asked.clone(), answers.lock().unwrap().take().unwrap());
+            let track = Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe: None };
+            vec![FromAddon::Opened { stream: *stream, tracks: vec![track] }]
+        }
+        _ => Vec::new(),
+    }));
+    let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
+    let clip = found(ID, bsp_addon::CONTRACT);
+    let mut addons = host_on(vec![clip], Arc::clone(&dial), Arc::new(clock.clone()));
+    addons.follow(&switched_on(ID));
+    let game = Arc::new(AtomicBool::new(false));
+    let viewed = Arc::new(Viewed::new(Some(addons.streamer()), entry, game));
+    let prepared = viewed.open().unwrap();
+    let is_whole = Arc::new(AtomicBool::new(false));
+    let job = {
+        let (viewed, is_whole) = (Arc::clone(&viewed), Arc::clone(&is_whole));
+        std::thread::spawn(move || {
+            let cells = viewed.strip(4, 90);
+            (is_whole.load(Ordering::SeqCst), cells)
+        })
+    };
+    let map = |version, bits| HeldMap { version, len, piece: len.div_ceil(2), bits: vec![bits] };
+    assert_eq!(asks.recv(), Ok(0), "the app holds no map yet");
+    // The watcher's rest after this ask is over once it has the answer.
+    clock.advance(TimeSpan::from_secs(1));
+    maps.send(map(1, 0b01)).unwrap();
+    assert_eq!(asks.recv(), Ok(1), "it took the half and asks for the next");
+    is_whole.store(true, Ordering::SeqCst);
+    maps.send(map(2, 0b11)).unwrap();
+    let (was_whole, cells) = job.join().unwrap();
+    assert_eq!(cells.unwrap().len(), 4);
+    assert!(was_whole, "no picture was read while the add-on held half");
+    prepared.stream.close();
 }
 
 /// Replaces the flaky `app::cloud` test of the in-process stream (it left with `app/cloud/`): the
@@ -399,10 +470,10 @@ fn a_copy_of_a_removed_addon_says_its_addon_is_not_installed() {
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled");
 }
 
-/// The walkthrough of a clip whose add-on is missing: its files stay, what needs the add-on says
-/// so, and nothing dials.
+/// The walkthrough of a clip whose add-on is missing: what needs the add-on says so, and nothing
+/// dials.
 #[test]
-fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs() {
+fn a_clip_whose_addon_is_missing_says_which_addon_it_needs_and_dials_nothing() {
     let temp = Temp::new("missing");
     let written = Clip::new(2).real().write(&temp.paths());
     let entry = copied(&written, ID);
@@ -414,10 +485,8 @@ fn a_clip_whose_addon_is_missing_keeps_its_files_and_says_which_addon_it_needs()
     addons.follow(&AddonSettings::default());
     let failed = addons.streamer().open(&entry).err().unwrap();
     assert_eq!(failed, "Only on Backblaze B2 · backspin · needs the add-on Cloud S3");
-    assert_eq!(failed, needs_addon(&entry.sidecar.copies[0], addons.listed()));
     assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string()), None).ok(), None);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing deleted remotely");
-    assert!(entry.sidecar_path.exists(), "the sidecar, and with it the card, stays");
 }
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.

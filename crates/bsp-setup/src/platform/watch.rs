@@ -6,19 +6,17 @@
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_DIR_NAME, FindCloseChangeNotification, FindFirstChangeNotificationW,
     FindNextChangeNotification,
 };
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::core::PCWSTR;
 
-/// Whether `dir` is gone: checked at once and after each change of its parent's folder names,
-/// `false` when no change came for `bound` (a hang guard, our own).
-pub fn await_gone(dir: &Path, bound: Duration) -> io::Result<bool> {
+/// Blocks until `dir` is gone: checked at once and after each change of its parent's folder names.
+pub fn await_gone(dir: &Path) -> io::Result<()> {
     let parent = dir.parent().ok_or_else(|| io::Error::other("a folder without a parent"))?;
     let name: Vec<u16> = parent.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: the name is NUL-terminated and outlives the call; the handle is closed by `Watch`.
@@ -26,17 +24,16 @@ pub fn await_gone(dir: &Path, bound: Duration) -> io::Result<bool> {
         FindFirstChangeNotificationW(PCWSTR(name.as_ptr()), false, FILE_NOTIFY_CHANGE_DIR_NAME)
     }?;
     let watch = Watch(change);
-    let millis = u32::try_from(bound.as_millis()).unwrap_or(u32::MAX);
     // The notification is armed before the first look, so no change between the two is missed.
     while dir.exists() {
         // SAFETY: the handle is a live change notification owned by `watch`.
-        if unsafe { WaitForSingleObject(watch.0, millis) } != WAIT_OBJECT_0 {
-            return Ok(!dir.exists());
+        if unsafe { WaitForSingleObject(watch.0, INFINITE) } != WAIT_OBJECT_0 {
+            return Err(io::Error::last_os_error());
         }
         // SAFETY: as above; re-arms it for the next change.
         unsafe { FindNextChangeNotification(watch.0) }?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// A change notification, closed on drop.

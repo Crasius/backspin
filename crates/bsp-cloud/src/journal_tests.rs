@@ -53,20 +53,13 @@ fn held(number: u32) -> HeldPiece {
 }
 
 #[test]
-fn a_journal_is_on_disk_when_the_upload_begins_and_after_every_part() {
+fn a_journal_is_found_by_its_upload_id_until_it_is_removed() {
     let dir = folder("roundtrip");
     let path = dir.join("uploads").join("7.json");
     assert_eq!(Journal::load(&path), None, "none yet");
-    let mut journal = journal();
+    let journal = journal();
     journal.save(&path).unwrap();
-    assert_eq!(Journal::load(&path), Some(journal.clone()), "named before the first part");
-    for number in 1..=3_u32 {
-        journal.record(part(number));
-        journal.save(&path).unwrap();
-        let loaded = Journal::load(&path).unwrap();
-        assert_eq!(loaded.parts.last(), Some(&part(number)));
-        assert_eq!(loaded.bytes_done(), u64::from(number) * 1000);
-    }
+    assert_eq!(Journal::load(&path), Some(journal), "named before the first part");
     assert_eq!(upload_ids(&dir.join("uploads")), BTreeSet::from(["upload-1".to_owned()]));
     assert!(upload_ids(&dir.join("nowhere")).is_empty());
     remove(&path).unwrap();

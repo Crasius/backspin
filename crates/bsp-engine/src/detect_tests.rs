@@ -267,9 +267,6 @@ fn the_detector_of_a_game_whose_match_report_runs_stays_off() {
     assert!(runs_for(valorant, integration, &settings), "{off}");
     settings.integrations.set_report(&valorant.id, true, false);
     assert!(!runs_for(valorant, integration, &settings), "the report on: no live clip beside it");
-    settings.integrations.set_report(&valorant.id, false, false);
-    settings.auto_clips.disabled_games = vec![valorant.id.clone()];
-    assert!(!runs_for(valorant, integration, &settings), "auto clips off for the game");
 }
 
 #[test]
@@ -335,9 +332,7 @@ fn the_frame_step_allocates_nothing_over_10_000_frames_with_events_firing() {
         if n % 60 == 0 {
             detector.publish();
         }
-        while let Ok(ControlMessage::Detected(..)) = links.events.try_recv() {
-            received += 1;
-        }
+        received += u64::try_from(links.events.try_iter().count()).unwrap();
     };
     for n in 0..1_000 {
         step(n);

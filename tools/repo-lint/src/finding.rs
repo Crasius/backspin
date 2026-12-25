@@ -25,10 +25,11 @@ pub enum Rule {
     LibraryLoading,
     BaseLinks,
     SoftwareDecoder,
+    TestClock,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 19] = [
+    pub const ALL: [Rule; 20] = [
         Rule::FileLength,
         Rule::LengthAllowlist,
         Rule::RoleSuffix,
@@ -48,6 +49,7 @@ impl Rule {
         Rule::LibraryLoading,
         Rule::BaseLinks,
         Rule::SoftwareDecoder,
+        Rule::TestClock,
     ];
 
     pub fn id(self) -> &'static str {
@@ -71,6 +73,7 @@ impl Rule {
             Rule::LibraryLoading => "RL018",
             Rule::BaseLinks => "RL019",
             Rule::SoftwareDecoder => "RL020",
+            Rule::TestClock => "RL021",
         }
     }
 
@@ -95,6 +98,7 @@ impl Rule {
             Rule::LibraryLoading => "library-loading",
             Rule::BaseLinks => "base-links",
             Rule::SoftwareDecoder => "software-decoder",
+            Rule::TestClock => "test-clock",
         }
     }
 

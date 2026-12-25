@@ -9,9 +9,9 @@
 //!   below it (`crate::threads`): otherwise the view would starve exactly when a game runs.
 //! - **A panic in view code** ends this thread only; the app sees no paint list and shows the
 //!   view's error state after its own bound. The add-on answers the next `OpenView` again.
-//! - **The end.** [`OpenView::close`] sets the stop flag; the thread looks at it, and asks the
-//!   add-on whether the app that opened the view is still connected ([`Alive`]), at least every
-//!   [`LOOK_MS`], and ends, unmapping the section. An app that died sends no `CloseView`.
+//! - **The end.** [`OpenView::close`] sets the stop flag, then wakes the thread through the frame
+//!   event, and the thread ends, unmapping the section. An app that died sends no `CloseView`: the
+//!   control pipe tells that it left (`bsp_ipc::FromClient::Gone`), and the front closes its views.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,19 +23,15 @@ use bsp_addon::paint::{self, MAX_LIST};
 use bsp_addon::section;
 
 use super::Runner;
-use crate::platform::section::Section;
-
-/// How long the thread sleeps before it looks at the stop flag again (our own).
-const LOOK_MS: u32 = 100;
+use crate::platform::section::{Section, Waker};
 
 /// What draws one anchor of a view in a pass.
 pub type Draw = Box<dyn FnMut(&mut egui::Ui, &Anchor) + Send>;
-/// Whether the app that opened the view is still there (module doc, The end).
-pub type Alive = Box<dyn Fn() -> bool + Send>;
 
 /// A view that runs on its thread (module doc).
 pub struct OpenView {
     stop: Arc<AtomicBool>,
+    waker: Waker,
     thread: JoinHandle<()>,
 }
 
@@ -43,7 +39,7 @@ impl OpenView {
     /// Opens the section the app created for `token` and runs the view `draw` on a thread
     /// named `name`, on a context dressed as the app's ([`super::dressed`]). Fails when the
     /// section or its events do not open: the app sends `ViewFailed` then.
-    pub fn open(token: &str, name: String, mut draw: Draw, alive: Alive) -> io::Result<Self> {
+    pub fn open(token: &str, name: String, mut draw: Draw) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let token = token.to_owned();
@@ -51,19 +47,20 @@ impl OpenView {
         // how that went before it runs.
         let (opened, open_result) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new().name(name).spawn(move || {
-            let shared = match Section::open(&token) {
+            let shared = Section::open(&token).and_then(|shared| Ok((shared.waker()?, shared)));
+            let (waker, shared) = match shared {
                 Ok(shared) => shared,
                 Err(error) => {
                     let _caller_gone = opened.send(Err(error));
                     return;
                 }
             };
-            if opened.send(Ok(())).is_ok() {
-                run(&shared, &stopped, &mut *draw, &*alive);
+            if opened.send(Ok(waker)).is_ok() {
+                run(&shared, &stopped, &mut *draw);
             }
         })?;
         let opened = open_result.recv().unwrap_or_else(|_| Err(io::Error::other("no view thread")));
-        opened.map(|()| Self { stop, thread })
+        opened.map(|waker| Self { stop, waker, thread })
     }
 
     /// Whether the thread still runs: false after a panic in view code.
@@ -71,9 +68,10 @@ impl OpenView {
         !self.thread.is_finished()
     }
 
-    /// Ends the view and waits for its thread, at most one look's time.
+    /// Ends the view and waits for its thread, at most for the pass it is in.
     pub fn close(self) {
         self.stop.store(true, Ordering::Release);
+        self.waker.wake();
         if self.thread.join().is_err() {
             tracing::warn!("a view's thread ended in a panic");
         }
@@ -81,18 +79,10 @@ impl OpenView {
 }
 
 /// The thread's loop (module doc).
-fn run(
-    shared: &Section,
-    stop: &AtomicBool,
-    draw: &mut dyn FnMut(&mut egui::Ui, &Anchor),
-    alive: &dyn Fn() -> bool,
-) {
+fn run(shared: &Section, stop: &AtomicBool, draw: &mut dyn FnMut(&mut egui::Ui, &Anchor)) {
     let mut runner = Runner::new(super::dressed());
     let (mut frame_in, mut list, mut read) = (Vec::new(), vec![0_u8; MAX_LIST], 0);
-    while !stop.load(Ordering::Acquire) && alive() {
-        if !shared.wait_frame(LOOK_MS) {
-            continue;
-        }
+    while shared.wait_frame() && !stop.load(Ordering::Acquire) {
         let Some(sequence) = section::read_frame(shared, read, &mut frame_in) else { continue };
         read = sequence;
         // A frame-in that is none, or a list above the cap: the view shows nothing new.

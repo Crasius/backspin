@@ -1,8 +1,6 @@
-//! Pure views of the library for the UI: newest first, groups by game and by local day, the
-//! storage per game and kind, what the copies use per add-on target ([`storage_by_target`]),
-//! and the tag index ([`tag_index`]). Groups hold indices into the
-//! caller's slice, so nothing is copied (RS-PERF-06); the caller computes them once per scan, not
-//! per frame (RS-PERF-01).
+//! Pure views of the library for the UI: newest first, the storage per game and kind, what the
+//! copies use per add-on target ([`storage_by_target`]), and the tag index ([`tag_index`]). The
+//! caller computes them once per scan, not per frame (RS-PERF-01).
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -25,74 +23,6 @@ pub fn tag_index(entries: &[ClipEntry]) -> TagIndex {
 /// Newest first by creation time; the id breaks ties, so the order is stable across scans.
 pub fn sort_newest_first(entries: &mut [ClipEntry]) {
     entries.sort_by_key(|e| Reverse((e.sidecar.created, e.id)));
-}
-
-/// The clips of one game.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GameGroup {
-    pub game: GameId,
-    /// The name in the group's newest sidecar (rule `ui`: the real name, never the id).
-    pub name: String,
-    /// Indices into the entries, newest first.
-    pub entries: Vec<usize>,
-}
-
-/// Groups by game, the group with the newest clip first. `entries` must be newest first
-/// ([`sort_newest_first`]); each group keeps that order.
-pub fn group_by_game(entries: &[ClipEntry]) -> Vec<GameGroup> {
-    let mut groups: Vec<GameGroup> = Vec::new();
-    let mut slot_of: HashMap<&GameId, usize> = HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let game = &entry.sidecar.game;
-        let slot = *slot_of.entry(game).or_insert_with(|| {
-            groups.push(GameGroup {
-                game: game.clone(),
-                name: entry.sidecar.game_name.clone(),
-                entries: Vec::new(),
-            });
-            groups.len() - 1
-        });
-        if let Some(group) = groups.get_mut(slot) {
-            group.entries.push(index);
-        }
-    }
-    groups
-}
-
-/// The clips of one local calendar day.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DayGroup {
-    pub year: i32,
-    pub month: u8,
-    pub day: u8,
-    /// Indices into the entries, newest first.
-    pub entries: Vec<usize>,
-}
-
-/// Groups by the local day a clip was created. `utc_offset_minutes` gives the offset at each
-/// instant, so a clip from before a daylight-saving change lands on its own day. `entries` must
-/// be newest first; days come newest first.
-pub fn group_by_local_day(
-    entries: &[ClipEntry],
-    utc_offset_minutes: impl Fn(WallTime) -> i32,
-) -> Vec<DayGroup> {
-    let mut groups: Vec<DayGroup> = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let created = entry.sidecar.created;
-        let local = created.with_offset_minutes(utc_offset_minutes(created)).to_civil();
-        let same_day =
-            |g: &DayGroup| (g.year, g.month, g.day) == (local.year, local.month, local.day);
-        match groups.last_mut() {
-            Some(group) if same_day(group) => group.entries.push(index),
-            _ => groups.push(DayGroup {
-                year: local.year,
-                month: local.month,
-                day: local.day,
-                entries: vec![index],
-            }),
-        }
-    }
-    groups
 }
 
 /// Count and bytes of one kind.
@@ -249,40 +179,6 @@ mod tests {
         ];
         sort_newest_first(&mut entries);
         entries
-    }
-
-    fn ids(entries: &[ClipEntry], indices: &[usize]) -> Vec<u128> {
-        indices.iter().map(|&i| entries[i].id.as_u128()).collect()
-    }
-
-    #[test]
-    fn games_group_in_order_of_their_newest_clip() {
-        let entries = library();
-        let groups = group_by_game(&entries);
-        let shape: Vec<_> = groups
-            .iter()
-            .map(|g| (g.game.as_str(), g.name.as_str(), ids(&entries, &g.entries)))
-            .collect();
-        assert_eq!(
-            shape,
-            [("cs2", "Game cs2", vec![3, 4, 1]), ("the-finals", "Game the-finals", vec![2, 5])]
-        );
-    }
-
-    #[test]
-    fn days_follow_the_local_offset_of_each_clip() {
-        let entries = library();
-        // UTC+3 moves 21:30 UTC past midnight, so the newest clip opens a day of its own.
-        let days = group_by_local_day(&entries, |_| 180);
-        let shape: Vec<_> =
-            days.iter().map(|d| (d.month, d.day, ids(&entries, &d.entries))).collect();
-        assert_eq!(shape, [(11, 7, vec![3]), (11, 6, vec![2, 4, 5]), (11, 5, vec![1])]);
-        // The offset is asked per clip: after a clock change the newest clip stays on the 6th.
-        let cutover = 1_794_000_600_000;
-        let days =
-            group_by_local_day(&entries, |t| if t.as_unix_millis() < cutover { 180 } else { 120 });
-        let shape: Vec<_> = days.iter().map(|d| (d.day, ids(&entries, &d.entries))).collect();
-        assert_eq!(shape, [(6, vec![3, 2, 4, 5]), (5, vec![1])]);
     }
 
     #[test]

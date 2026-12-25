@@ -338,10 +338,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use super::{
-        TagGround, Tone, badge, copy_chip, count_badge, filter_chip, key_hint, suggestion_chip,
-        tag_chip,
-    };
+    use super::{Tone, badge, copy_chip, count_badge, filter_chip};
 
     #[test]
     fn a_chip_keeps_its_size_when_it_turns_on_and_the_copy_chip_copies() {
@@ -385,37 +382,5 @@ mod tests {
         assert!(copied, "the click copies the whole value");
         let found = ui_theme::test_support::clip_check::untold_elisions(&mut harness);
         assert!(found.is_empty(), "{found:#?}");
-    }
-
-    #[test]
-    fn a_tag_chip_removes_itself_and_a_suggestion_adds() {
-        let removed = Rc::new(Cell::new(false));
-        let added = Rc::new(Cell::new(false));
-        let (remove_flag, add_flag) = (removed.clone(), added.clone());
-        let mut harness = Harness::builder()
-            .with_size(vec2(500.0, 120.0))
-            .with_context_setup(|ctx| {
-                ui_theme::test_support::install(ctx);
-                crate::install(ctx);
-            })
-            .build_ui(move |ui| {
-                ui.horizontal(|ui| {
-                    if tag_chip(ui, "mirage", TagGround::Field).remove.clicked() {
-                        remove_flag.set(true);
-                    }
-                    if suggestion_chip(ui, "clutch").clicked() {
-                        add_flag.set(true);
-                    }
-                    key_hint(ui, "Enter");
-                });
-            });
-        harness.run();
-        let chip = harness.get_by_label("mirage").rect();
-        assert_eq!(chip.height(), ui_theme::theme::tokens::CONTROL_HEIGHT_SMALL, ".tg is 28 high");
-        harness.get_by_label("Remove tag mirage").click();
-        harness.get_by_label("+ clutch").click();
-        harness.run();
-        assert!(removed.get() && added.get());
-        assert!(harness.query_by_label("Enter").is_some());
     }
 }

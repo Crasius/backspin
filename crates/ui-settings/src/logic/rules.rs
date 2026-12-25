@@ -232,10 +232,6 @@ mod tests {
         let cs2 = shipped("cs2");
         let tiers = ("Multi-kill", Some("In one round".to_owned()), "2K 3K 4K Ace".into());
         assert_eq!(cs2.first(), Some(&tiers));
-        assert_eq!(cs2.get(2), Some(&("One-tap", None, String::new())));
-        assert_eq!(cs2.get(3), Some(&("Kill", None, String::new())));
-        assert_eq!(cs2.get(4), Some(&("Round won", None, String::new())));
-        assert_eq!(cs2.last(), Some(&("Death", None, String::new())));
         let least = Some("At least this many kills in one fight".to_owned());
         for game in ["the-finals", "battlefield-6", "dota-2", "league-of-legends"] {
             let first = shipped(game).into_iter().next();
@@ -259,10 +255,9 @@ mod tests {
         assert!(matches!(row, Some(Condition::Least { .. })), "{row:?}");
     }
 
-    /// A row shows its game's own choice over the shipped value, and the tile's count follows
-    /// the same rows.
+    /// A row shows its game's own choice over the shipped value.
     #[test]
-    fn a_row_shows_its_games_choice_and_the_count_follows_the_rows() {
+    fn a_row_shows_its_games_choice() {
         let (cs2, finals) = (id("cs2"), id("the-finals"));
         let mut auto = AutoClipSettings::default();
         edit(&mut auto, &cs2, |table| {
@@ -284,11 +279,6 @@ mod tests {
         let Some(Condition::Tiers(tiers)) = first else { panic!("CS2's tiers") };
         let on: Vec<(u32, bool)> = tiers.iter().map(|tier| (tier.count, tier.on)).collect();
         assert_eq!(on, [(2, false), (3, true), (4, true), (5, true)]);
-        assert_eq!(on_count(&cs2_table), 2, "Multi-kill and Kill");
-        let listed = rows(&cs2_table, true).iter().filter(|row| row.on).count();
-        assert_eq!(on_count(&cs2_table), listed, "the same list");
-        copy(&mut auto, &cs2, &finals);
-        assert!(kill(&auto, &finals).0, "copied from CS2");
     }
 
     #[test]

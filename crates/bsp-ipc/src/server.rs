@@ -6,7 +6,12 @@
 //! Threads: one per client slot, each owning one pipe instance for the server's whole life
 //! (connect, serve, disconnect, connect again), so the name always has a live instance and no
 //! other process can take it between two clients; plus one dispatch thread that calls
-//! `on_command` for every client in arrival order, so the callback needs no lock.
+//! the server's callback for every client in arrival order, so it needs no lock.
+//!
+//! A server that keeps something for a client hears it leave ([`PipeServer::serve`],
+//! [`FromClient::Gone`]): the slot thread sends it behind the client's last command, so the
+//! callback has seen every command of a client before its leaving, and nothing has to look at
+//! [`PipeSender::clients`] again and again.
 //!
 //! Queues (both bounded, rule `rust`, RS-ENG-03):
 //! - Outbox per slot, [`OUTBOX_CAPACITY`] frames. When it is full the notice is dropped for that
@@ -59,6 +64,15 @@ impl fmt::Display for ClientId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "client {}", self.0)
     }
+}
+
+/// What a server hears of a client ([`PipeServer::serve`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FromClient<C> {
+    Command(C),
+    /// The connection ended; this is the client's last. It is out of [`PipeSender::clients`] by
+    /// then, and a notice to it fails with [`IpcError::NotConnected`].
+    Gone,
 }
 
 /// `0` in [`Slot::client`]: no client.
@@ -151,12 +165,25 @@ pub struct PipeServer<P> {
 }
 
 impl<P: Protocol> PipeServer<P> {
-    /// Creates every pipe instance of `name` (`\\.\pipe\...`, [`crate::default_pipe_name`])
-    /// and starts serving. `on_command` runs on the dispatch thread; it must not drop the
-    /// server (that would join the thread it runs on).
+    /// [`PipeServer::serve`] for a server that keeps nothing for a client: it hears the commands
+    /// alone.
     pub fn start(
         name: &str,
-        on_command: impl FnMut(ClientId, P::Command) + Send + 'static,
+        mut on_command: impl FnMut(ClientId, P::Command) + Send + 'static,
+    ) -> Result<Self, IpcError> {
+        Self::serve(name, move |client, heard| match heard {
+            FromClient::Command(command) => on_command(client, command),
+            FromClient::Gone => {}
+        })
+    }
+
+    /// Creates every pipe instance of `name` (`\\.\pipe\...`, [`crate::default_pipe_name`])
+    /// and starts serving. `on` hears each client's commands and then its leaving, on the
+    /// dispatch thread; it must not drop the server (that would join the thread it runs on).
+    /// The server's own end tells no leaving.
+    pub fn serve(
+        name: &str,
+        on: impl FnMut(ClientId, FromClient<P::Command>) + Send + 'static,
     ) -> Result<Self, IpcError> {
         let pipes = create_instances(name)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
@@ -185,7 +212,7 @@ impl<P: Protocol> PipeServer<P> {
         server.dispatch = Some(
             thread::Builder::new()
                 .name("bsp-ipc-dispatch".to_owned())
-                .spawn(move || dispatch(&arrived, on_command))?,
+                .spawn(move || dispatch(&arrived, on))?,
         );
         for (index, (pipe, outbox)) in pipes.into_iter().zip(outboxes).enumerate() {
             let worker = SlotWorker::<P> {
@@ -259,9 +286,12 @@ fn create_instances(name: &str) -> Result<Vec<Pipe>, IpcError> {
     Ok(pipes)
 }
 
-fn dispatch<C>(arrived: &Receiver<(ClientId, C)>, mut on_command: impl FnMut(ClientId, C)) {
-    for (client, command) in arrived {
-        on_command(client, command);
+fn dispatch<C>(
+    arrived: &Receiver<(ClientId, FromClient<C>)>,
+    mut on: impl FnMut(ClientId, FromClient<C>),
+) {
+    for (client, heard) in arrived {
+        on(client, heard);
     }
 }
 
@@ -270,7 +300,7 @@ struct SlotWorker<P: Protocol> {
     pipe: Pipe,
     outbox: Receiver<Outgoing>,
     shared: Arc<Shared>,
-    commands: SyncSender<(ClientId, P::Command)>,
+    commands: SyncSender<(ClientId, FromClient<P::Command>)>,
 }
 
 impl<P: Protocol> SlotWorker<P> {
@@ -294,6 +324,8 @@ impl<P: Protocol> SlotWorker<P> {
             if matches!(end, SessionEnd::Stopped) {
                 return;
             }
+            // Fails only when the dispatch thread is gone, i.e. the server stops.
+            let _stopping = self.commands.send((client, FromClient::Gone));
             #[cfg(test)]
             shared.relisten.pass();
         }
@@ -314,7 +346,7 @@ impl<P: Protocol> SlotWorker<P> {
             decoder.drain::<P::Command>(|message| match message {
                 Ok(command) => {
                     // Fails only when the dispatch thread is gone, i.e. the server stops.
-                    let _stopping = commands.send((client, command));
+                    let _stopping = commands.send((client, FromClient::Command(command)));
                 }
                 Err(e) => {
                     let answer = P::undecodable(e.to_string());

@@ -11,8 +11,8 @@
 //!
 //! The dispatch thread never waits for the bucket or the disk: an open, a menu's actions and a
 //! job each run on a thread of their own and answer the app themselves. An app that goes away
-//! takes its streams with it (their pipes close) and its views (a view thread asks whether its
-//! app is still connected).
+//! takes its streams with it (their pipes close) and its views, which end when the pipe tells that
+//! the app left.
 //!
 //! **Bring backs of a selection** (`crate::clip::actions`, A selection). The pipe's thread first
 //! asks whether the clip's video is here (a look at one file): then the job is done at once,
@@ -43,8 +43,8 @@ use bsp_addon_kit::threads::NetworkThreads;
 use bsp_addon_kit::view::OpenView;
 use bsp_cloud::KeyStore;
 use bsp_cloud::source::StreamSetup;
-use bsp_cloud::wait::StopSignal;
-use bsp_ipc::{AddonPipe, ClientId, PipeSender};
+use bsp_cloud::wait::{StopSignal, Timing};
+use bsp_ipc::{AddonPipe, ClientId, FromClient, PipeSender};
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
@@ -130,13 +130,13 @@ pub(crate) struct Front {
 impl Front {
     pub(crate) fn new(
         paths: &AppPaths,
-        clock: &Arc<dyn Clock>,
+        (clock, timing): (&Arc<dyn Clock>, Timing),
         keys: &KeyStore,
         data_pipes: String,
         post: Post,
     ) -> Self {
         let facts = Arc::new(Facts::default());
-        let site = Site::new(paths.clone(), Arc::clone(clock), keys.clone(), facts);
+        let site = Site::new(paths.clone(), (Arc::clone(clock), timing), keys.clone(), facts);
         Self {
             site: Arc::new(site),
             data_pipes,
@@ -163,8 +163,28 @@ impl Front {
         }
     }
 
+    /// What the pipe hands over from `client`: a message, or that it left.
+    pub(crate) fn hear(self: &Arc<Self>, client: ClientId, heard: FromClient<ToAddon>) {
+        match heard {
+            FromClient::Command(command) => self.on(client, command),
+            FromClient::Gone => self.gone(client),
+        }
+    }
+
+    /// `client` left, with nothing of it still to come: its views end, and the control thread
+    /// hears of it.
+    fn gone(&self, client: ClientId) {
+        let mut open = lock(&self.open);
+        let left: Vec<_> = open.views.extract_if(|(of, _), _| *of == client).collect();
+        drop(open);
+        for (_, view) in left {
+            view.close();
+        }
+        self.post.send(Mail::Gone { client });
+    }
+
     /// One message of `client` (module doc).
-    pub(crate) fn on(self: &Arc<Self>, client: ClientId, command: ToAddon) {
+    fn on(self: &Arc<Self>, client: ClientId, command: ToAddon) {
         match command {
             ToAddon::OpenStream { stream, clip, near } => {
                 self.open_stream(client, (stream, near), clip);
@@ -242,11 +262,8 @@ impl Front {
             let sentence = format!("The S3 add-on has no view {view:?}.");
             return self.send(client, &FromAddon::ViewFailed { open, sentence });
         }
-        let notices = self.notices.get().cloned();
-        let alive =
-            Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
         let draw = ui::page(self.facts(), self.post.clone());
-        match OpenView::open(section, format!("cloud-s3-view-{open}"), draw, alive) {
+        match OpenView::open(section, format!("cloud-s3-view-{open}"), draw) {
             Ok(view) => {
                 lock(&self.open).views.insert((client, open), view);
                 self.send(client, &FromAddon::ViewOpened { open });
@@ -259,7 +276,7 @@ impl Front {
     }
 
     fn run_job(self: &Arc<Self>, client: ClientId, job: u64, on_copy: OnCopy, clip: String) {
-        let stop = Arc::new(StopSignal::new());
+        let stop = Arc::new(StopSignal::on(self.site.timing.clone()));
         lock(&self.open).jobs.insert((client, job), Arc::clone(&stop));
         let front = Arc::clone(self);
         let asked = CopyJob { client, job, on_copy, clip, stop };

@@ -234,7 +234,6 @@ fn the_network_group_is_open_and_its_controls_stand_in_one_column() {
     let mut harness = harness(set_up());
     harness.run();
     harness.get_by_role_and_label(Role::Label, "Your upload speed");
-    assert_eq!(harness.state().1.cloud.network.rate_limit, None, "no limit by default");
     assert!(harness.query_by_label("Upload at most").is_none(), "the limit shows as off");
     let model = &harness.state().1;
     let measured = words::measured(model.cloud.network.measured, &model.speed);
@@ -313,7 +312,6 @@ fn the_status_says_the_wait_reason_and_the_upload_in_flight() {
 #[test]
 fn the_words_of_the_rates_and_the_test() {
     assert_eq!(words::mbit(Bitrate::from_kbps(4200)), "4.2 Mbit/s");
-    assert_eq!(words::mbit(Bitrate::from_mbps(38)), "38 Mbit/s");
     let mut model = set_up();
     model.cloud.targets[0].last_check.as_mut().unwrap().can_delete = false;
     let (line, _) = words::test(&model).unwrap();

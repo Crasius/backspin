@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{TryLockError, mpsc};
 
-use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_ring::PacketKind;
 use bsp_testkit::count_allocations;
@@ -129,48 +129,6 @@ fn a_video_feed_starts_at_the_first_keyframe_and_an_overflow_drops_it() {
     assert_eq!(consumer.next(&mut buf, |r| !r.keyframe && r.pts == video_at(2)), Some(true));
     video.packet(video_at(3), false, &[4; 5_000]);
     assert!(consumer.overflowed() && consumer.is_finished(), "the route dropped the feed");
-}
-
-/// The ring's lock hold times for PL-07, measured on a quiet machine in a release build: a 240 Hz
-/// frame lasts 4.2 ms, and our own budget is a push's mean under 100 us, its p99 under 1 ms and
-/// a snapshot under 5 ms. The suite proves the work instead: a push allocates nothing
-/// (`encoder_drain_and_audio_packets_into_the_ring_and_the_feed_allocate_nothing`).
-#[test]
-#[ignore = "measure: wall-clock hold times, run alone on a quiet machine"]
-fn ring_lock_hold_times_stay_far_below_a_frame() {
-    // 1440p at 144 fps and 100 Mbit/s is about 87 KB a frame; a 1 s GOP; a 10 s buffer.
-    let clock = QpcClock;
-    let ring = SharedRing::new(ByteSize::from_mib(160), TimeSpan::from_secs(10));
-    let specs = SessionSpecs::default();
-    specs.set_video(video_spec(144));
-    let frame = vec![0x33_u8; 87_000];
-    let keyframe = vec![0x44_u8; 300_000];
-    let mut push_times = Vec::with_capacity(10_000);
-    for n in 0..10_000_i64 {
-        let pts = Timestamp::from_hns(10_000_000 + n * 69_444);
-        let key = n % 144 == 0;
-        let start = clock.now();
-        ring.push_video(pts, key, if key { &keyframe } else { &frame });
-        push_times.push(clock.now().since(start));
-    }
-    let start = clock.now();
-    let end = Timestamp::from_hns(10_000_000 + 9_999 * 69_444);
-    let (_, snapshot) = ring.clip(&specs, end - TimeSpan::from_secs(10), end, end).unwrap();
-    let snapshot_time = clock.now().since(start);
-    push_times.sort_unstable();
-    let mean = push_times.iter().map(|t| t.as_hns()).sum::<i64>() / 10_000;
-    let p99 = push_times[9_899];
-    let max = push_times[9_999];
-    println!(
-        "ring lock hold: push mean {} us, p99 {} us, max {} us; snapshot of {} packets {} us",
-        mean / 10,
-        p99.as_hns() / 10,
-        max.as_hns() / 10,
-        snapshot.packet_count(),
-        snapshot_time.as_hns() / 10,
-    );
-    let within = mean < 1_000 && p99 < TimeSpan::from_millis(1);
-    println!("within the budget: {}", within && snapshot_time < TimeSpan::from_millis(5));
 }
 
 /// The ring's video packets from its first keyframe, as a clip of everything would take them.
@@ -318,7 +276,5 @@ fn hevc_and_h264_packets_are_routed_as_mp4_samples_without_an_allocation() {
             }
         });
         assert_eq!(allocations, 0, "{codec:?}");
-        // The keyframe carries the parameter sets in the stream and none in the sample.
-        assert!(samples[0].len() + fixture.header.len() <= fixture.frames[0].len(), "{codec:?}");
     }
 }

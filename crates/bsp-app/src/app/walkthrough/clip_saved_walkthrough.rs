@@ -1,10 +1,8 @@
 //! A clip the recorder saved arrives in the library on its `ClipSaved` notice without a scan of the
-//! folder, without moving the cards the user looks at (US-04) and without a toast (UW-02); Copy
-//! file is the user's own action and does toast.
+//! folder, without moving the cards the user looks at (US-04) and without a toast (UW-02).
 
 use bsp_model::ids::ClipId;
 use egui::Rect;
-use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
 use super::World;
@@ -55,35 +53,4 @@ fn a_saved_clip_arrives_without_a_scan_and_without_moving_the_cards_in_view() {
     assert!(stage.harness.state().toasts.is_empty(), "the recorder's work does not toast (UW-02)");
     stage.check_frame();
     stage.audit("library scrolled after a saved clip");
-}
-
-/// Copy file puts the video on the Windows clipboard through the window's handle; the harness has
-/// no window, so the copy says why it failed and offers the path instead (the walkthrough never
-/// touches the user's clipboard).
-#[test]
-fn copy_file_without_a_window_says_why_and_offers_the_path() {
-    let world = World::new("copy-file");
-    world.write_clips(&clips::rounds(1..=4));
-    world.recorder.serve();
-    let mut stage = world.start();
-    stage.settle();
-    stage.harness.get_by_label_contains("Round 2,").click_secondary();
-    stage.settle();
-    stage.harness.get_by_role_and_label(Role::MenuItem, "Copy file").click();
-    stage.harness.run();
-    let toasts: Vec<(String, Vec<String>)> = stage
-        .harness
-        .state()
-        .toasts
-        .standing()
-        .map(|toast| {
-            let ways: Vec<String> =
-                toast.actions().iter().map(|way| way.label().to_owned()).collect();
-            (toast.text().to_owned(), ways)
-        })
-        .collect();
-    let said = "The file was not copied: the window has no handle.".to_owned();
-    assert_eq!(toasts, [(said, vec!["Copy path".to_owned()])]);
-    stage.check_frame();
-    stage.audit("library with the copy file notice");
 }

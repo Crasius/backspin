@@ -295,6 +295,9 @@ fn start(world: World, yard: &Arc<Yard>, on: &[&'static str]) -> (Stage, Arc<Dia
     let mut parts = world.parts();
     parts.addons = AddonParts { found: found.collect(), dial: Arc::clone(&dials) as _ };
     let mut stage = world.start_with(parts);
+    for (_, dial) in &dials.0 {
+        dial.set_wake(stage.wakes.wake());
+    }
     for id in on {
         until_ready(&mut stage, id);
     }
@@ -707,7 +710,6 @@ fn the_moving_shots() {
     press(&mut stage, STOP);
     until_says(&mut stage, "Fetched for the move");
     shoot(&mut stage, "move-left");
-    stage.harness.query_all_by_role_and_label(Role::Button, "Try again: move clips").last();
 }
 
 #[test]

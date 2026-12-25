@@ -6,8 +6,9 @@
 //!   push (the copy into the arena, the index update and any eviction) or one clip's read (its
 //!   tracks, an index walk and one `Arc` per block). PL-01 allows a lock held for a copy. A single-writer
 //!   hand-over would add a queue of packet bytes in front of the ring, a second copy of every
-//!   packet; a ring per writer would split the index a clip must merge. The hold time is measured
-//!   by `ring_lock_hold_times_stay_far_below_a_frame` (the report names the numbers).
+//!   packet; a ring per writer would split the index a clip must merge. A push under the lock
+//!   allocates nothing
+//!   (`encoder_drain_and_audio_packets_into_the_ring_and_the_feed_allocate_nothing`).
 //! - **Poisoning.** A panic while the lock is held aborts the process in release builds
 //!   (`panic = "abort"`), so a poisoned lock is only seen in tests and is taken over as is.
 //! - **Storage** ([`spill`]). The ring keeps its packets in RAM, or in SSD mode its
@@ -227,6 +228,11 @@ impl VideoRoute {
     /// A recording's feed is installed.
     pub(crate) fn has_feed(&self) -> bool {
         self.feed.is_some()
+    }
+
+    /// The installed feed has seen its first keyframe: the last packet routed went into it.
+    pub(crate) fn is_recording(&self) -> bool {
+        self.has_feed() && !self.awaiting_key
     }
 
     /// Starts (`Some`) or ends (`None`) the recording's feed.

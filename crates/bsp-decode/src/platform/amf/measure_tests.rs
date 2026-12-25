@@ -10,11 +10,9 @@
 //! clip is named and skipped.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use bsp_media::Mp4File;
 use bsp_model::time::{Clock, QpcClock};
-use bsp_testkit::Watchdog;
 
 use crate::test_support::hardware;
 use crate::{Backend, Decoder, process, select};
@@ -50,7 +48,6 @@ fn private_bytes() -> usize {
 #[test]
 #[ignore = "measure: AMF's decode rate with the read-back and the memory of one open clip"]
 fn decode_rate_with_the_read_back_at_1440p144_and_2160p60_per_codec() {
-    let _watchdog = Watchdog::new("amf-measure", Duration::from_mins(5));
     let _hardware = hardware();
     let adapters = bsp_gpu::list_adapters().unwrap();
     let adapter = adapters.iter().find(|adapter| adapter.vendor == AMD).expect("an AMD adapter");

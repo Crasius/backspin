@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::clip::AudioTrackKind;
-use bsp_model::time::{HNS_PER_SEC, QpcClock, TimeSpan, Timestamp};
+use bsp_model::time::{HNS_PER_SEC, ManualClock, TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
@@ -167,7 +167,8 @@ impl TestRing {
         if let Some(worker) = &self.worker
             && !self.stalled
         {
-            while worker.try_step(&QpcClock, |_, _| {}) {}
+            let clock = ManualClock::default();
+            while worker.try_step(&clock, |_, _| {}) {}
         }
     }
 

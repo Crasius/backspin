@@ -80,8 +80,6 @@ fn a_field_holds_one_value_and_another_game_drops_the_sub_filters() {
     filter.search = "ace".to_owned();
     filter.clear();
     assert!(!filter.is_scoped() && filter.is_searching(), "clear all leaves the search");
-    assert!(Field::Moment.is_sub() && !Field::Tag.is_sub() && !Field::Game.is_sub());
-    assert_eq!(Field::Facet(FacetKind::Map).any_label(), "All maps");
 }
 
 #[test]

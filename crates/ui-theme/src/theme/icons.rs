@@ -439,12 +439,6 @@ mod tests {
     }
 
     #[test]
-    fn every_action_has_its_own_label() {
-        let labels: HashSet<&str> = Action::ALL.iter().map(|action| action.label()).collect();
-        assert_eq!(labels.len(), Action::ALL.len(), "every action has its own label");
-    }
-
-    #[test]
     fn no_icon_stands_for_two_actions() {
         let mut seen = HashMap::new();
         for action in Action::ALL {

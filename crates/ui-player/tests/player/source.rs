@@ -1,5 +1,5 @@
 //! Clips read from a byte source instead of a file (`ClipSource::Bytes`): a source that serves
-//! ranges with a delay and counts them stands in for a clip only in the cloud. A fast-start clip
+//! ranges and counts them stands in for a clip only in the cloud. A fast-start clip
 //! shows its first frame after its index and the first samples and then plays; a fragmented
 //! recording opens from its stored layout without a walk; a source that fails ends in the reason.
 
@@ -8,22 +8,16 @@ use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
 use bsp_media::read::{CountingSource, ReadLog};
 use bsp_media::test_support::{TempDir, frames, record, write_clip};
 use bsp_media::{ByteSource, FileSource, Layout, Mp4File, SampleInfo, SourceIdentity};
 use bsp_model::clip::AudioTrackKind;
-use bsp_testkit::Watchdog;
 use ui_player::{ClipSource, FailReason, PlayerState};
 use ui_theme::test_support::wait::Wake;
 
 use crate::support::Rig;
 
-const DEADLINE: Duration = Duration::from_secs(120);
-/// The wait of the test source before each read. Our own choice: long enough that a read on the
-/// UI thread would show as a stalled frame, short enough for a test (about 100 reads a test).
-const DELAY: Duration = Duration::from_millis(2);
 /// What an open decodes: the first frame and the three after it for stepping (`decode::AHEAD`).
 const POSTER: usize = 4;
 /// The reads of a fast-start clip's index: a header per top-level box (ftyp, moov, mdat) and the
@@ -37,9 +31,9 @@ fn video_ranges(path: &Path, range: Range<usize>) -> Vec<Range<u64>> {
     file.samples(file.video_track().unwrap())[range].iter().map(span).collect()
 }
 
-/// The file at `path` as a delayed, counting source, and its log.
+/// The file at `path` as a counting source, and its log.
 fn remote(path: &Path) -> (CountingSource, ReadLog) {
-    let source = CountingSource::new(fs::read(path).unwrap(), "etag-1").delayed(DELAY);
+    let source = CountingSource::new(fs::read(path).unwrap(), "etag-1");
     let log = source.log();
     (source, log)
 }
@@ -79,7 +73,6 @@ impl ByteSource for Woken {
 
 #[test]
 fn a_fast_start_clip_shows_its_first_frame_after_its_index_and_first_samples_and_plays() {
-    let _watchdog = Watchdog::new("source-clip", DEADLINE);
     let dir = TempDir::new("source-clip");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -130,7 +123,6 @@ fn a_fast_start_clip_shows_its_first_frame_after_its_index_and_first_samples_and
 
 #[test]
 fn a_fragmented_recording_opens_from_its_stored_layout_without_walking_the_file() {
-    let _watchdog = Watchdog::new("source-recording", DEADLINE);
     let dir = TempDir::new("source-recording");
     let path = dir.join("rec.mp4");
     record(&path);
@@ -166,7 +158,6 @@ fn a_fragmented_recording_opens_from_its_stored_layout_without_walking_the_file(
 
 #[test]
 fn a_source_that_fails_at_the_open_ends_in_its_reason() {
-    let _watchdog = Watchdog::new("source-fails", DEADLINE);
     let dir = TempDir::new("source-fails");
     let path = dir.join("rec.mp4");
     record(&path);

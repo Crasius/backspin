@@ -61,8 +61,7 @@
 //! the round right after it closes the game gate and stops every job the add-on started by
 //! itself: each one's stop signal ends its waits, and hanging up closes all their
 //! connections at once, so no byte of theirs leaves after that. An upload the user started by
-//! hand has connections of its own and goes on (`upload::jobs`). The end-to-end check
-//! measures the time from the report to the stopped job (`tests/e2e.rs`).
+//! hand has connections of its own and goes on (`upload::jobs`).
 //!
 //! # Yielding
 //! Below-normal priority for every thread but a view's, background processing mode for the

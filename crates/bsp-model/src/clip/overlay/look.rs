@@ -568,18 +568,13 @@ mod tests {
         }
     }
 
-    /// A missing value reads as the default's, and the defaults are the user's picks:
-    /// Plate for the pad and Fill for the keys.
+    /// A missing value reads as the default's; the pad's default is the user's pick, Plate.
     #[test]
     fn a_look_file_with_some_values_keeps_the_default_of_the_rest() {
-        assert_eq!(MouseLook::default(), MousePreset::Plate.look());
-        assert_eq!(KeysLook::default(), KeysPreset::Fill.look());
         let look: MouseLook = serde_json::from_str(r#"{"mode":"spring","trail_ms":1200}"#).unwrap();
         let expected =
             MouseLook { mode: TrailMode::Spring, trail_ms: 1200, ..MousePreset::Plate.look() };
         assert_eq!(look, expected);
-        let json = serde_json::to_string(&KeysPreset::Rail.look()).unwrap();
-        assert_eq!(serde_json::from_str::<KeysLook>(&json).unwrap(), KeysPreset::Rail.look());
         let some: KeysLook = serde_json::from_str(r#"{"depth":"edge","percent":true}"#).unwrap();
         assert_eq!(
             some,

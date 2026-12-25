@@ -5,6 +5,8 @@
 mod adapter_type;
 pub(crate) mod compute;
 pub(crate) mod device;
+#[cfg(test)]
+mod finish;
 pub(crate) mod masks;
 pub(crate) mod priority;
 pub(crate) mod texture;

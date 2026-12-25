@@ -31,6 +31,8 @@ pub(super) enum Mail<M> {
     Tick,
     /// The app asked for something on the add-on's pipe.
     Command { client: ClientId, command: ToAddon },
+    /// The app `client` left the add-on's pipe.
+    Gone { client: ClientId },
     /// The recorder reported its state.
     Recorder(RecorderState),
     /// The pipe to the recorder closed.

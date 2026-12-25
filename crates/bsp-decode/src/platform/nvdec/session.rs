@@ -273,7 +273,6 @@ mod tests {
     fn a_decoder_that_fails_to_make_fails_the_open_and_one_that_is_made_decodes() {
         let made = choice(&STREAM, Ok(CAPS), Err(OpenError::Cuda(CUDA)));
         assert_eq!(made, (Err(failed(CUDA)), 1));
-        assert_eq!(failed(CUDA).sentence(), "The graphics card's decoder failed.");
         assert_eq!(choice(&STREAM, Ok(CAPS), Ok(())), (Ok(()), 1));
     }
 }

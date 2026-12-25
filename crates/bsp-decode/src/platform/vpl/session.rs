@@ -7,8 +7,9 @@
 //!   the bitstream is used up or answers `MFX_ERR_MORE_DATA`; each output surface it names goes
 //!   into the queue of frames in flight with its sync point. `MFX_ERR_MORE_SURFACE` and
 //!   `MFX_WRN_VIDEO_PARAM_CHANGED` call again (the runtime allocates its surfaces itself);
-//!   `MFX_WRN_DEVICE_BUSY` first waits for the oldest frame in flight, or [`BUSY_PAUSE`] when
-//!   none is. More than [`STEPS`] calls for one sample is a failure, so nothing spins.
+//!   `MFX_WRN_DEVICE_BUSY` first waits for the oldest frame in flight, or takes the
+//!   caller's pause ([`busy_pause`]) when none is, since oneVPL has no event for a free device.
+//!   More than [`STEPS`] calls for one sample is a failure, so nothing spins.
 //! - **Receive** syncs the oldest frame without waiting; **drain** waits for it up to
 //!   [`DRAIN_WAIT_MS`]. A synced surface is mapped for reading, copied (`super::picture`),
 //!   unmapped and released, so the runtime has it back at once.
@@ -47,7 +48,17 @@ pub(super) const STEPS: usize = 64;
 /// encoder's flush).
 pub(super) const DRAIN_WAIT_MS: u32 = 2_000;
 /// How long a busy device with no frame in flight is given before the next call (our own bound).
-pub(super) const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
+const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// The pause of a busy device with no frame in flight (module doc, Send).
+pub(super) fn busy_pause() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the decoder's own thread (the player's decode thread or a still's job) waits for \
+                  a busy device; bounded by STEPS"
+    )]
+    std::thread::sleep(BUSY_PAUSE);
+}
 
 /// A frame in flight: the runtime's output surface and its sync point.
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +86,8 @@ pub(crate) struct VplSession {
     out: usize,
     /// The drain ended the stream; only a flush starts it again.
     ended: bool,
+    /// [`busy_pause`]; a test's counts itself.
+    pause: fn(),
 }
 
 // SAFETY: a oneVPL session may be called from any thread, one call at a time; the session moves
@@ -91,6 +104,7 @@ impl VplSession {
         index: u32,
         stream: Stream,
         header: &[u8],
+        pause: fn(),
     ) -> Result<Self, DecodeError> {
         let mut runtime = Runtime::start(library, decode, index)?;
         let video = stream::open(&mut runtime, &stream, header)?;
@@ -105,6 +119,7 @@ impl VplSession {
             sent: 0,
             out: 0,
             ended: false,
+            pause,
         })
     }
 
@@ -152,12 +167,7 @@ impl VplSession {
     /// Send).
     fn wait_busy(&self) -> Result<(), DecodeError> {
         let Some(oldest) = self.flights.front() else {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the decoder's own thread (the player's decode thread or a still's job) \
-                          waits for a busy device; bounded by STEPS"
-            )]
-            std::thread::sleep(BUSY_PAUSE);
+            (self.pause)();
             return Ok(());
         };
         match self.sync(oldest.sync, DRAIN_WAIT_MS) {

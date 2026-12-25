@@ -100,6 +100,7 @@ fn rig(name: &str) -> Rig {
     let found = vec![Discovered { folder, manifest: Ok(fake::manifest(ID)) }];
     parts.addons = AddonParts { found, dial: Arc::clone(&dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });

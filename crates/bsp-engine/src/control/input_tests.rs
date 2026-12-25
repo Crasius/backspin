@@ -3,7 +3,6 @@
 //! (`detect_tests`), with an input log the test feeds.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use bsp_input::LogReader;
 use bsp_input::file::LEAD_MS;
@@ -12,7 +11,6 @@ use bsp_model::clip::ClipKind;
 use bsp_model::time::TimeSpan;
 use bsp_store::library;
 use bsp_store::library::input::input_path;
-use bsp_testkit::Watchdog;
 
 use super::clips;
 use super::detect_tests::{Harness, at, settings};
@@ -38,7 +36,6 @@ fn clip_at_130(harness: &mut Harness) -> (PathBuf, TimeSpan) {
 
 #[test]
 fn a_clips_input_track_covers_its_lead_and_its_video_and_nothing_else() {
-    let _watchdog = Watchdog::new("clip input", Duration::from_secs(60));
     let mut harness = Harness::session("clip-input", "the-finals", settings());
     harness.stream();
     harness.run_to(at(130));
@@ -63,7 +60,6 @@ fn a_clips_input_track_covers_its_lead_and_its_video_and_nothing_else() {
 
 #[test]
 fn a_session_without_input_recording_or_without_a_log_writes_no_input_track() {
-    let _watchdog = Watchdog::new("clip without input", Duration::from_secs(60));
     for (name, handed, recorded) in [("off", true, false), ("no-log", false, true)] {
         let mut settings = settings();
         settings.recording.input = recorded;

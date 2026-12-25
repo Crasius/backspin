@@ -43,17 +43,6 @@ fn later(minutes: i64) -> WallTime {
     WallTime::from_unix_millis(NOW.as_unix_millis() + minutes * 60_000)
 }
 
-#[test]
-fn the_oldest_due_clip_is_next_and_an_asked_one_goes_first() {
-    let entries = vec![clip(1, 40), clip(2, 90), clip(3, 2)];
-    let due = due_over(entries.clone(), &[], &[]);
-    assert_eq!(due.next().map(|entry| entry.id), Some(ClipId::from_u128(2)), "90 days old");
-    assert_eq!(due.waiting(), 2, "the two older than a month");
-    let asked = due_over(entries, &[ClipId::from_u128(3)], &[]);
-    assert_eq!(asked.next().map(|entry| entry.id), Some(ClipId::from_u128(3)), "two days old");
-    assert_eq!(asked.waiting(), 3);
-}
-
 /// The app's trim replaced the video a moment ago; its ask does not wait for the video
 /// to settle, the user's own "Upload now" on such a video does, and a stop or the upload's
 /// end forgets that the video was complete.

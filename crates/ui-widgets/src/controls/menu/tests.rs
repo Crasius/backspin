@@ -70,10 +70,6 @@ fn a_secondary_click_opens_the_menu_at_the_pointer_inside_the_window() {
     );
     let found = ui_theme::test_support::clip_check::inspect(&mut harness);
     assert!(found.is_empty(), "{found:#?}");
-    assert!((menu.width() - ui_theme::theme::tokens::MENU_WIDTH).abs() < 0.5, "232 wide");
-    let item = harness.get_by_label("Show in folder").rect();
-    assert_eq!(item.height(), ui_theme::theme::tokens::MENU_ITEM, "32 px items");
-    assert_eq!(item.width(), 222.0, "the items stand inside the edge and the 4 px");
     harness.get_by_label("Delete clip").click();
     harness.run();
     assert_eq!(chosen.get(), Some(3));

@@ -36,4 +36,3 @@ serde.workspace = true
 bsp-model = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
-serde_json.workspace = true

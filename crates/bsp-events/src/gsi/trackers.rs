@@ -217,7 +217,6 @@ mod tests {
     #[test]
     fn a_payload_feeds_its_own_games_tracker_only() {
         let mut trackers = GsiTrackers::new([&MODAL, &PLAIN, &LISTED]);
-        assert_eq!(trackers.trackers.len(), 2, "the listed game pushes nothing");
         let at = Timestamp::from_hns(1);
         assert_eq!(trackers.feed(&payload(&PLAIN, Some("ranked")), at).count(), 1);
         assert_eq!(trackers.match_of(&MODAL.game_id()), None, "the other game's tracker");

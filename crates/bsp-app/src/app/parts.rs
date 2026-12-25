@@ -19,7 +19,7 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
-use super::link::Recorder;
+use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
 use super::ui_state::UiState;
 use crate::platform;
@@ -111,8 +111,12 @@ impl Parts {
             platform::recorder_path().unwrap_or_else(|_| PathBuf::from(bsp_model::exe::RECORDER));
         let pipe = bsp_ipc::default_pipe_name().unwrap_or_else(|_| FALLBACK_PIPE.to_owned());
         let start = exe.clone();
-        let recorder =
-            Recorder { pipe, exe, start: Box::new(move || platform::start_recorder(&start)) };
+        let recorder = Recorder {
+            pipe,
+            exe,
+            start: Box::new(move || platform::start_recorder(&start)),
+            pause: Pause::default(),
+        };
         Self::on_disk(paths, recorder)
     }
 

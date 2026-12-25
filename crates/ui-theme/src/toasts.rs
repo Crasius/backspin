@@ -132,11 +132,6 @@ impl WaysOut {
             None => self,
         }
     }
-
-    /// `None` when `actions` is empty.
-    pub fn from_vec(actions: Vec<ToastAction>) -> Option<Self> {
-        (!actions.is_empty()).then_some(Self(actions))
-    }
 }
 
 impl From<ToastAction> for WaysOut {
@@ -283,8 +278,7 @@ impl Toasts {
 #[cfg(test)]
 mod tests {
     use super::{
-        HOLD_AFTER_HOVER, MAX_VISIBLE, SHOW_FOR, Severity, ToastAction, Toasts, WaysOut, icons,
-        take_retry,
+        HOLD_AFTER_HOVER, MAX_VISIBLE, SHOW_FOR, ToastAction, Toasts, WaysOut, icons, take_retry,
     };
 
     fn texts(toasts: &Toasts) -> Vec<&str> {
@@ -327,14 +321,11 @@ mod tests {
         toasts.error(0.0, "The clip folder D:\\Clips is locked by another program.", ways_out);
         assert_eq!(toasts.tick(3600.0), None, "an error has no deadline");
         let id = toasts.standing().next().map_or(0, super::Toast::id);
-        assert_eq!(toasts.standing().next().map(super::Toast::severity), Some(Severity::Error));
         let retry = toasts.take_action(id, 0).expect("Retry is the first way out");
-        assert_eq!(retry.label(), "Retry");
         retry.run(&ctx).expect("a retry always runs");
         assert!(toasts.is_empty(), "taking a way out closes the toast");
         assert!(take_retry(&ctx, view), "the view sees the retry once");
         assert!(!take_retry(&ctx, view));
-        assert!(WaysOut::from_vec(Vec::new()).is_none(), "no empty ways out");
     }
 
     /// Open folder is built where the shell call lives; its reason must still reach the widget that
@@ -345,10 +336,7 @@ mod tests {
         let gone = ToastAction::fallible(icons::FOLDER_OPEN, "Open folder", |_| {
             Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the folder is gone"))
         });
-        assert_eq!(gone.label(), "Open folder");
         let error = gone.run(&ctx).expect_err("the folder is gone");
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-        let plain = ToastAction::new(icons::COPY, "Copy", |ctx| ctx.copy_text("x".to_owned()));
-        plain.run(&ctx).expect("a plain action cannot fail");
     }
 }

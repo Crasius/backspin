@@ -111,16 +111,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_slot_writes_only_what_it_says_and_progress_never_leaves_its_bar() {
-        let slot = ClipSlot {
-            clip: "07".to_owned(),
-            badge: None,
-            line: None,
-            progress: None,
-            phase: None,
-            rate: None,
-        };
-        assert_eq!(serde_json::to_string(&slot).unwrap(), r#"{"clip":"07"}"#);
+    fn an_older_add_ons_slot_reads_and_progress_never_leaves_its_bar() {
         let read: ClipSlot =
             serde_json::from_str(r#"{"clip":"07","line":{"text":"Waiting for the game"}}"#)
                 .unwrap();

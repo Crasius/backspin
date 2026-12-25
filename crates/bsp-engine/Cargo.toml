@@ -59,8 +59,6 @@ bsp-media = { workspace = true, features = ["test-support"] }
 # The control tests' clips and sidecars are scratch (`bsp_model::scratch`).
 bsp-store = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
-# The job of the overlay's media run (`export::media_tests`).
-serde_json.workspace = true
 # The measurements read the process's memory (`clips::platform::probes`).
 windows = { workspace = true, features = ["Win32_System_ProcessStatus"] }
 # The engine's log on stderr in the end-to-end test, so a failure tells its story.

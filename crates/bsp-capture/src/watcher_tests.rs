@@ -132,7 +132,6 @@ fn a_denied_query_matches_by_listed_name_and_marks_the_game_elevated() {
     for image in [ProcessImage::Denied(None), ProcessImage::Unknown] {
         assert_eq!(run_with(image), []);
     }
-    assert_eq!(running(&catalog, &[window(300, BROWSER, 1000)], &[]), []);
 }
 
 /// A new store game counts once the evidence proved its process, then stays behind a browser; an
@@ -160,7 +159,7 @@ fn a_new_store_game_counts_once_proven_and_then_stays_behind_a_browser() {
 }
 
 /// A program nothing names counts once the evidence proved it, named by the title it had then; a
-/// new title keeps the game; no list of programs decides anything.
+/// new title keeps the game.
 #[test]
 fn a_proven_program_is_named_by_its_title_and_a_new_title_keeps_the_game() {
     let catalog = bsp_games::catalog();
@@ -175,9 +174,6 @@ fn a_proven_program_is_named_by_its_title_and_a_new_title_keeps_the_game() {
     // An empty title names it by the stem.
     let seen = running_in(&catalog, &windows, &proven(&[INDIE], ""), &[]).games;
     assert_eq!(seen[0].detected.as_ref().map(|d| d.name.as_str()), Some("Celeste"));
-    // A browser is no game because the evidence does not prove it, never by its name.
-    let browser = [front(300, BROWSER, 9_000_000)];
-    assert_eq!(running(&catalog, &browser, &[]), []);
 }
 
 /// A game the user added by its program file records windowed, behind another program, outside

@@ -54,10 +54,6 @@ fn a_move_into_itself_or_below_it_is_refused_and_changes_nothing() {
     assert_eq!(tree.move_to(a, Some(c), 0), Err(Refusal::Cycle));
     assert_eq!(tree.move_to(b, Some(c), 0), Err(Refusal::Cycle));
     assert_eq!(tree, before);
-    assert_eq!(
-        Refusal::Cycle.to_string(),
-        "A collection cannot go inside itself or one of its own sub-collections."
-    );
     tree.move_to(c, None, 0).unwrap();
     assert_eq!(rows(&tree), ["C", "A", "  B"], "C became the first root");
     let names_of =

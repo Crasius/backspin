@@ -1,11 +1,17 @@
 # Report every failure and list slow tests at the end. The one-second mark
-# is a diagnostic. Each test keeps its own hang guard.
+# is a diagnostic.
+# terminate-after is the only hang guard there is: no test bounds a wait itself (rule testing,
+# RS-TEST-08). After 1800 periods, 30 minutes, nextest ends the test with its child processes and
+# names it as TIMEOUT. It is that long because nextest counts wall-clock time: the resource guard
+# may suspend the whole run for minutes, and that counts as running time of every test in it.
+# On Windows the end is immediate, a grace-period has no effect. An override below that set a
+# slow-timeout would replace both values, so none does.
 [profile.default]
 fail-fast = false
 status-level = "fail"
 final-status-level = "slow"
 failure-output = "immediate-final"
-slow-timeout = "1s"
+slow-timeout = { period = "1s", terminate-after = 1800 }
 
 # Give the race on one sidecar an early start so other tests can run during its
 # disk operations. The setup test runs the actual installer.
@@ -26,10 +32,6 @@ test-group = "walkthroughs"
 [[profile.default.overrides]]
 filter = 'package(=ui-settings) & test(=tests::audit::every_section_fits_with_defaults_and_long_values)'
 threads-required = 5
-
-[[profile.default.overrides]]
-filter = 'package(=bsp-app) & test(=app::walkthrough::encoder_walkthrough::the_graphics_card_row_names_the_native_sdk_or_why_there_is_none)'
-threads-required = 3
 
 [[profile.default.overrides]]
 filter = 'package(=ui-editor) & test(=overlay::the_overlays_states_fit_every_window)'

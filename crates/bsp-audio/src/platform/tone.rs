@@ -4,14 +4,17 @@
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 
+use bsp_model::time::Timestamp;
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient,
-    IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    IAudioClock, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Threading::INFINITE;
 
 use super::com::Apartment;
 use super::event::{Event, Reset, Wake, wait_either};
@@ -26,16 +29,30 @@ const FRAME_BYTES: usize = 8;
 
 /// Plays a sine until dropped.
 pub(crate) struct TonePlayer {
+    /// When the device played the first of it.
+    heard: Timestamp,
     stop: Arc<Event>,
     thread: Option<JoinHandle<Result<(), AudioError>>>,
 }
 
 impl TonePlayer {
+    /// Starts the tone and returns once the device plays it.
     pub(crate) fn start(frequency: f64, amplitude: f64) -> Result<Self, AudioError> {
         let stop = Arc::new(Event::new(Reset::Manual)?);
         let signal = Arc::clone(&stop);
-        let thread = std::thread::spawn(move || render(&signal, frequency, amplitude));
-        Ok(Self { stop, thread: Some(thread) })
+        let (plays, played) = channel();
+        let thread = std::thread::spawn(move || render(&signal, frequency, amplitude, &plays));
+        if let Ok(heard) = played.recv() {
+            return Ok(Self { heard, stop, thread: Some(thread) });
+        }
+        // The thread ended before the device played: its own error says why.
+        let ended = thread.join().unwrap_or(Ok(()));
+        Err(ended.err().unwrap_or_else(|| AudioError::Thread("no tone was played".to_owned())))
+    }
+
+    /// The device's own stamp of the tone's start, in the time of the loopback's packets.
+    pub(crate) fn heard(&self) -> Timestamp {
+        self.heard
     }
 
     /// Stops the tone and returns the render thread's result.
@@ -58,7 +75,12 @@ impl Drop for TonePlayer {
     }
 }
 
-fn render(stop: &Event, frequency: f64, amplitude: f64) -> Result<(), AudioError> {
+fn render(
+    stop: &Event,
+    frequency: f64,
+    amplitude: f64,
+    plays: &Sender<Timestamp>,
+) -> Result<(), AudioError> {
     let _apartment = Apartment::enter()?;
     // SAFETY: an in-process CLSID registered by Windows; no aggregation.
     let enumerator: IMMDeviceEnumerator =
@@ -85,17 +107,36 @@ fn render(stop: &Event, frequency: f64, amplitude: f64) -> Result<(), AudioError
     // SAFETY: an initialised client has the render service.
     let output: IAudioRenderClient =
         unsafe { client.GetService() }.map_err(os_error("IAudioClient::GetService"))?;
+    // SAFETY: an initialised client has the clock service.
+    let clock: IAudioClock =
+        unsafe { client.GetService() }.map_err(os_error("IAudioClient::GetService"))?;
     // SAFETY: an initialised client.
     let size = unsafe { client.GetBufferSize() }.map_err(os_error("GetBufferSize"))?;
     let mut tone = Tone { frame: 0, step: TAU * frequency / 48_000.0, amplitude };
     tone.write(&client, &output, size)?;
     // SAFETY: initialised, with its event set and its buffer filled.
     unsafe { client.Start() }.map_err(os_error("IAudioClient::Start"))?;
-    while matches!(wait_either(stop, &ready, 100), Wake::Second | Wake::Timeout) {
+    let mut told = false;
+    while matches!(wait_either(stop, &ready, INFINITE), Wake::Second) {
         tone.write(&client, &output, size)?;
+        if !told && let Some(heard) = playing_since(&clock)? {
+            // The starter waits for exactly this message; it is gone only if it panicked.
+            let _starter_gone = plays.send(heard);
+            told = true;
+        }
     }
     // SAFETY: a started stream.
     unsafe { client.Stop() }.map_err(os_error("IAudioClient::Stop"))
+}
+
+/// The device's stamp of the position it plays at; `None` before it played the first frame.
+fn playing_since(clock: &IAudioClock) -> Result<Option<Timestamp>, AudioError> {
+    let (mut position, mut stamp) = (0, 0);
+    // SAFETY: both out-pointers are locals that live through the call.
+    unsafe { clock.GetPosition(&raw mut position, Some(&raw mut stamp)) }
+        .map_err(os_error("IAudioClock::GetPosition"))?;
+    let stamp = i64::try_from(stamp).ok().filter(|_| position > 0);
+    Ok(stamp.map(Timestamp::from_hns))
 }
 
 struct Tone {

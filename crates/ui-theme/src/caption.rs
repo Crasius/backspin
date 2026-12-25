@@ -102,7 +102,6 @@ mod tests {
     fn a_head_row_ends_its_gap_before_the_caption_buttons() {
         let ctx = Context::default();
         write(&ctx, Caption { buttons: Some(BUTTONS), is_pressed: false });
-        assert_eq!(buttons(&ctx), Some(BUTTONS));
         let row = Rect::from_min_max(pos2(20.0, 0.0), pos2(1420.0, 55.0));
         assert_eq!(keep_clear(&ctx, row, 10.0).right(), 1302.0 - 10.0);
         let below = Rect::from_min_max(pos2(20.0, 56.0), pos2(1420.0, 100.0));

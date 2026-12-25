@@ -35,10 +35,18 @@ pub struct Background {
     ctx: egui::Context,
     running: Arc<Count>,
     kept: Arc<Count>,
+    /// The most the drop waits for the kept jobs; `None` waits until they ended (tests).
+    exit_wait: Option<Duration>,
 }
 
 impl Background {
+    /// The app's pool, whose drop waits up to [`EXIT_WAIT`] for the kept jobs.
     pub fn new(ctx: egui::Context) -> Self {
+        Self::with_exit_wait(ctx, Some(EXIT_WAIT))
+    }
+
+    /// A pool whose drop waits up to `exit_wait` for the kept jobs; `None` for as long as they run.
+    pub fn with_exit_wait(ctx: egui::Context, exit_wait: Option<Duration>) -> Self {
         let (jobs, queue) = mpsc::channel::<Job>();
         let queue = Arc::new(Mutex::new(queue));
         for index in 0..WORKER_THREADS {
@@ -48,7 +56,7 @@ impl Background {
                 .name(format!("ui-worker-{index}"))
                 .spawn(move || work(&queue));
         }
-        Self { jobs, ctx, running: Arc::default(), kept: Arc::default() }
+        Self { jobs, ctx, running: Arc::default(), kept: Arc::default(), exit_wait }
     }
 
     /// Runs `job` on a worker; its result arrives through the returned [`Task`].
@@ -86,9 +94,10 @@ impl Background {
         self.running.get()
     }
 
-    /// Waits until every job ended, up to `limit`; true when they did. For tests and the exit.
-    pub fn wait_idle(&self, limit: Duration) -> bool {
-        self.running.wait_zero(limit)
+    /// Blocks until every job counted out ([`Self::running`] is 0): the last one's guard wakes
+    /// it. It has no bound, so only tests call it.
+    pub fn wait_idle(&self) {
+        self.running.wait_zero(None);
     }
 
     /// Calls `counted_out` each time a job counted out, after [`Self::running`] fell: a test
@@ -102,9 +111,9 @@ impl Background {
 }
 
 impl Drop for Background {
-    /// The app exits: the kept jobs end first, up to [`EXIT_WAIT`] in all.
+    /// The app exits: the kept jobs end first, up to the pool's exit wait in all.
     fn drop(&mut self) {
-        self.kept.wait_zero(EXIT_WAIT);
+        self.kept.wait_zero(self.exit_wait);
     }
 }
 
@@ -127,6 +136,11 @@ impl Spawner {
         // Fails only once every worker is gone (the app exits); the job is dropped with its
         // guard, which counts it out.
         let _app_exiting = self.jobs.send(job);
+    }
+
+    /// For a thread of its own that wakes the UI ([`Background::ctx`]).
+    pub fn ctx(&self) -> egui::Context {
+        self.ctx.clone()
     }
 
     /// Like [`Self::spawn`], for work that must end even when the app exits right after.
@@ -183,13 +197,15 @@ impl Count {
         }
     }
 
-    fn wait_zero(&self, limit: Duration) -> bool {
+    /// Blocks until the count is zero, at most `limit`; [`Self::sub`] wakes it.
+    fn wait_zero(&self, limit: Option<Duration>) {
         let value = self.value.lock().unwrap_or_else(PoisonError::into_inner);
-        let (value, _timeout) = self
-            .changed
-            .wait_timeout_while(value, limit, |value| *value > 0)
-            .unwrap_or_else(PoisonError::into_inner);
-        *value == 0
+        let runs = |value: &mut usize| *value > 0;
+        match limit {
+            // Past the limit the app exits with the job still running.
+            Some(limit) => drop(self.changed.wait_timeout_while(value, limit, runs)),
+            None => drop(self.changed.wait_while(value, runs)),
+        }
     }
 }
 
@@ -259,12 +275,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::sync::{Arc, OnceLock};
-    use std::time::Duration;
 
     use super::{Background, TaskPoll};
-
-    /// The hang guard of these tests: far above what a job here takes.
-    const LIMIT: Duration = Duration::from_secs(10);
 
     #[test]
     fn a_result_is_stored_before_the_ui_is_woken() {
@@ -276,7 +288,7 @@ mod tests {
         });
         let background = Background::new(ctx);
         let mut task = background.spawn(|| 41 + 1);
-        wakes.recv_timeout(LIMIT).expect("the job woke the UI");
+        wakes.recv().expect("the job woke the UI");
         assert!(matches!(task.poll(), TaskPoll::Done(42)), "the woken frame finds the result");
     }
 
@@ -298,9 +310,9 @@ mod tests {
         let background = Background::new(ctx);
         assert!(count.set(background.running.clone()).is_ok());
         background.spawner().spawn(|| {});
-        let running = wakes.recv_timeout(LIMIT).expect("the job woke the UI");
+        let running = wakes.recv().expect("the job woke the UI");
         assert_eq!(running, 1, "the job still counts while it wakes the UI");
-        assert!(background.wait_idle(LIMIT));
+        background.wait_idle();
     }
 
     #[test]
@@ -308,16 +320,16 @@ mod tests {
         let background = Background::new(egui::Context::default());
         let mut lost = background.spawn::<(), _>(|| panic!("the job fails"));
         background.spawner().spawn_kept(|| panic!("the job fails"));
-        assert!(background.wait_idle(LIMIT), "the panicked jobs still count");
+        background.wait_idle();
         assert!(matches!(lost.poll(), TaskPoll::Lost), "the user sees the task lost");
         let mut after = background.spawn(|| "still working");
-        assert!(background.wait_idle(LIMIT));
+        background.wait_idle();
         assert!(matches!(after.poll(), TaskPoll::Done("still working")));
     }
 
     #[test]
     fn dropping_the_pool_waits_for_a_kept_job() {
-        let background = Background::new(egui::Context::default());
+        let background = Background::with_exit_wait(egui::Context::default(), None);
         let (release, released) = mpsc::channel::<()>();
         let ended = Arc::new(AtomicBool::new(false));
         let done = ended.clone();

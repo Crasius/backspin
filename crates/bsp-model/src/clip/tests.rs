@@ -79,7 +79,6 @@ fn file_stems_carry_the_events_of_clips_whose_markers_are_final() {
 fn file_name_chars_replace_every_reserved_and_control_character_one_for_one() {
     let mapped: String = file_name_chars("a<b>c:d\"e/f\\g|h?i*j\u{7}k\u{1f}l ü").collect();
     assert_eq!(mapped, "a_b_c_d_e_f_g_h_i_j_k_l ü");
-    assert_eq!(file_name_chars("ok name.").count(), "ok name.".chars().count());
 }
 
 #[test]

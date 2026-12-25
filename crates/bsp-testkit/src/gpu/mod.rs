@@ -31,16 +31,12 @@
 //!   passes its timer queries measure at under 0.1 ms (the engine's end-to-end
 //!   check), so it counts at most as an upper bound.
 //! - **Memory** ([`DedicatedMemory`]): this process's dedicated GPU memory, read two ways for the
-//!   capture's session-restart check (`bsp-capture` test `session_restarts`): DXGI's usage of the
+//!   capture's kept-session check (`bsp-capture` test `session_restarts`): DXGI's usage of the
 //!   adapter's local segment group, read in the process, and the per-process performance counter
 //!   Task Manager shows, read through `Get-Counter` in a `pwsh` child ([`dedicated_counter`],
 //!   which reads any process). The counter is the reading that showed the capture leak, so the
 //!   checks decide on it; the DXGI reading is printed beside it and stays unproven for capture
 //!   buffers until a leaking run shows it moving with the counter.
-//!
-//! - **Engine use** ([`utilization_3d`]): a process's 3D engine utilization as Task Manager shows
-//!   it, through `Get-Counter` like the memory counter; for this process or for the compositor,
-//!   which does WGC's copies, so a capture's cost shows there.
 //!
 //! All of it acts on the calling process only (rule `anticheat`, AC-01); the counters are the
 //! system's own and are read, never set.
@@ -542,56 +538,6 @@ pub fn dedicated_counter(pid: u32) -> Result<u64> {
             E_FAIL,
             format!(
                 "Get-Counter '{counter}' exited {}: stderr {:?}, stdout {:?}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim(),
-                stdout.trim(),
-            ),
-        )),
-    }
-}
-
-/// Whose 3D engine use [`utilization_3d`] reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GpuProcess {
-    Pid(u32),
-    /// The Desktop Window Manager, which composes what WGC delivers.
-    Compositor,
-}
-
-/// The mean 3D engine utilization in percent of `process` over `seconds` one-second samples,
-/// summed over its engines of type 3D on every adapter, from the `\GPU Engine(pid_<pid>_*
-/// engtype_3D)\Utilization Percentage` counters through `Get-Counter` in a `pwsh` child, as Task
-/// Manager shows it (module doc, Memory). Samples Windows marks invalid (an engine instance that
-/// came or went between two samples) are left out. Blocks for the samples. The error names the
-/// cause as [`dedicated_counter`]'s does.
-pub fn utilization_3d(process: GpuProcess, seconds: u32) -> Result<f64> {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let pid = match process {
-        GpuProcess::Pid(pid) => pid.to_string(),
-        GpuProcess::Compositor => "(Get-Process dwm -ErrorAction Stop).Id".to_owned(),
-    };
-    let script = format!(
-        "$id = {pid}; $samples = Get-Counter -Counter \"\\GPU Engine(pid_$($id)_*engtype_3D)\\\
-         Utilization Percentage\" -SampleInterval 1 -MaxSamples {seconds} -ErrorAction \
-         SilentlyContinue; $sums = $samples | ForEach-Object {{ ($_.CounterSamples | \
-         Where-Object Status -eq 0 | Measure-Object CookedValue -Sum).Sum }}; \
-         if (-not $sums) {{ exit 1 }}; $mean = ($sums | Measure-Object -Average).Average; \
-         ([double]$mean).ToString([cultureinfo]::InvariantCulture)"
-    );
-    let mut command = Command::new("pwsh");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    command.creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null());
-    #[expect(clippy::disallowed_methods, reason = "a test's own reading waits for its pwsh")]
-    let output = command
-        .output()
-        .map_err(|e| Error::new(E_FAIL, format!("starting pwsh for Get-Counter: {e}")))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    match stdout.trim().parse() {
-        Ok(percent) if output.status.success() => Ok(percent),
-        _ => Err(Error::new(
-            E_FAIL,
-            format!(
-                "Get-Counter of the 3D engines of {process:?} exited {}: stderr {:?}, stdout {:?}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim(),
                 stdout.trim(),

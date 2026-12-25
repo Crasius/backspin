@@ -80,9 +80,8 @@ fn append(path: &PathBuf, text: &str) {
         .unwrap();
 }
 
-/// The next update, waiting a few looks at most.
 fn next(updates: &Receiver<LogUpdate>) -> LogUpdate {
-    updates.recv_timeout(Duration::from_secs(10)).expect("an update")
+    updates.recv().expect("the thread runs")
 }
 
 fn at(fact: &LogFact) -> i64 {
@@ -94,7 +93,6 @@ fn at(fact: &LogFact) -> i64 {
 
 #[test]
 fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
-    let _watchdog = bsp_testkit::Watchdog::new("log tail thread", Duration::from_secs(60));
     let dir = scratch("thread");
     let path = dir.join("Game.log");
     // Before the session: a match entered, ended and left, then the current one entered.
@@ -102,13 +100,14 @@ fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
     let (sender, updates) = mpsc::channel();
     let game = GameId::new("test");
     let send = move |update| sender.send(update).unwrap();
-    let thread = LogTailThread::start(game.clone(), &DEF, path.clone(), send).unwrap();
+    let thread = LogTailThread::start_stepped(game.clone(), &DEF, path.clone(), send).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(ref g) if *g == game));
     let LogUpdate::Facts(_, baseline) = next(&updates) else { panic!("the baseline's facts") };
     let times: Vec<i64> = baseline.iter().map(at).collect();
     assert_eq!(times, [30, 40], "the left match leaves only that it was left; no query");
 
     append(&path, "50 end\n");
+    thread.look();
     let LogUpdate::Facts(_, live) = next(&updates) else { panic!("the live facts") };
     assert_eq!(live, [LogFact::MatchEnded { at: WallTime::from_unix_millis(50) }]);
     let LogUpdate::Report(_, query) = next(&updates) else { panic!("the live match's query") };
@@ -117,12 +116,13 @@ fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
     // The game starts again: a new file, read from its start by a new tracker.
     fs::rename(&path, dir.join("Game-backup-1.log")).unwrap();
     append(&path, "new header, longer than the old file was before\n60 in\n70 out\n");
+    thread.look();
     let LogUpdate::Facts(_, fresh) = next(&updates) else { panic!("the new file's facts") };
     let times: Vec<i64> = fresh.iter().map(at).collect();
     assert_eq!(times, [60, 70], "live lines, nothing dropped");
     let counts = thread.join();
     assert_eq!((counts.files, counts.failures, counts.facts), (1, 0, 5));
     assert_eq!(counts.lines, 9);
-    assert!(updates.try_recv().is_err(), "nothing after the stop");
+    assert!(updates.recv().is_err(), "nothing after the stop");
     fs::remove_dir_all(dir).unwrap();
 }

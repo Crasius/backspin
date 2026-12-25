@@ -413,14 +413,17 @@ mod tests {
     use bsp_addon::message::status::InFlight;
     use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetCheck};
     use bsp_cloud::target::fake::{Call, FakeTarget};
+    use bsp_cloud::wait::Timing;
     use bsp_cloud::{TargetId, files};
     use bsp_model::ids::ClipId;
-    use bsp_model::time::{Clock as _, QpcClock, WallTime};
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
     use bsp_store::library::{self, ClipEntry};
 
     use super::*;
     use crate::front::Facts;
+
+    const WALL: WallTime = WallTime::from_unix_millis(1_794_500_000_000);
 
     /// A library of one clip whose video is here, and a B2 target; `tested` gives it a passed
     /// connection test.
@@ -431,12 +434,14 @@ mod tests {
         std::fs::create_dir_all(paths.clips_dir()).unwrap();
         let video = paths.clips_dir().join("clip.mp4");
         std::fs::write(&video, b"video").unwrap();
-        let sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
+        let mut sidecar: bsp_model::clip::Sidecar = serde_json::from_str(
             r#"{"version":5,"id":"1","game":"test","game_name":"Test Game","kind":"auto",
             "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .unwrap();
+        // An id of this process: the clip's lock is named by it and shared by the whole session.
+        sidecar.id = bsp_model::ids::ClipId::from_u128(u128::from(std::process::id()) << 64);
         let entry = library::write_new(&sidecar, &video).unwrap();
         let check = TargetCheck {
             at: WallTime::from_unix_millis(1),
@@ -459,7 +464,7 @@ mod tests {
         files::save_settings(&paths, &cloud).unwrap();
         let site = Site::new(
             paths,
-            Arc::new(QpcClock),
+            (Arc::new(ManualClock::new(Timestamp::from_hns(1), WALL)), Timing::real()),
             bsp_cloud::KeyStore::for_tests("BackspinTest/menu"),
             Arc::new(Facts::default()),
         );
@@ -537,7 +542,7 @@ mod tests {
             file_modified: entry.modified,
             etag: etag.to_owned(),
             crc64nvme: None,
-            uploaded: QpcClock.wall_now(),
+            uploaded: WALL,
             verified,
         };
         library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()
@@ -744,39 +749,18 @@ mod tests {
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 
-    /// A running game does not hold back a Bring back. While the recorder reports a game or has not
-    /// answered (`Facts::default`), "Bring back to this PC" is offered without a reason against it
-    /// and its job passes the game's refusal; "Remove from this PC" and "Delete in the cloud
-    /// storage" name the game and are refused before anything is read or dialled.
+    /// Once the recorder says no game runs, no copy action of a clip's menu is held back, whether
+    /// its video is here or away.
     #[test]
-    fn during_a_game_bring_back_runs_and_the_other_copy_actions_wait() {
+    fn without_a_game_every_copy_action_is_offered() {
         let (site, entry, dir) = site_with_clip("game-copy", true);
         let clip = entry.id.to_string();
         with_copy(&entry);
-        assert!(!site.facts.no_game(), "a game, or no recorder to say");
-        let offered_now = || -> Vec<(String, Option<String>)> {
-            menu(&site, &clip).into_iter().map(|action| (action.id, action.disabled)).collect()
-        };
-        let game = Some(NOT_IN_GAME.to_owned());
-        let waiting = [(REMOVE_FROM_PC.to_owned(), game.clone()), (DELETE_REMOTE.to_owned(), game)];
-        assert_eq!(offered_now(), waiting, "the video is here");
-        let nobody = |_done: u64, _total: u64| {};
-        let stop = StopSignal::new();
-        let ran = |on_copy| run(&site, on_copy, &clip, (&stop, &nobody)).map(|ran| ran.1);
-        assert_eq!(ran(OnCopy::RemoveFromPc), Err(NOT_IN_GAME.to_owned()));
-        assert_eq!(ran(OnCopy::DeleteRemote), Err(NOT_IN_GAME.to_owned()));
-        assert!(entry.video_path.exists(), "nothing was removed");
-
-        std::fs::remove_file(&entry.video_path).unwrap();
-        let bring_back = offered_now().into_iter().find(|(id, _)| id == BRING_BACK);
-        assert_eq!(bring_back, Some((BRING_BACK.to_owned(), None)), "no game wait on its entry");
-        // Past the game: it gets as far as the keys, which this test's store does not hold.
-        let failed = ran(OnCopy::BringBack).expect_err("no keys in the test's store");
-        assert!(failed.contains("keys") && failed != NOT_IN_GAME, "{failed}");
-
         site.facts.set_no_game(true);
-        let free = offered_now().iter().all(|(_, disabled)| disabled.is_none());
-        assert!(free, "without a game every entry is offered");
+        let free = || menu(&site, &clip).iter().all(|action| action.disabled.is_none());
+        assert!(free(), "the video is here");
+        std::fs::remove_file(&entry.video_path).unwrap();
+        assert!(free(), "the video is away");
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 }

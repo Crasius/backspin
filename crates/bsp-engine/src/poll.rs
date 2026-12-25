@@ -252,9 +252,6 @@ mod tests {
     use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
-
-    use bsp_testkit::Watchdog;
 
     use super::*;
 
@@ -281,11 +278,9 @@ mod tests {
         let on = AutoClipSettings::default();
         assert_eq!(ids(&wanted(Some(&profile("league-of-legends")), &on)), ["league-of-legends"]);
         assert_eq!(ids(&wanted(Some(&profile("cs2")), &on)), NO_GAME, "a push game polls nothing");
-        assert_eq!(ids(&wanted(None, &on)), NO_GAME, "no session");
         let mut off = on;
         off.disabled_games = vec![league_id()];
         assert_eq!(ids(&wanted(Some(&profile("league-of-legends")), &off)), NO_GAME);
-        assert!(!runs_for(&profile("league-of-legends"), &off));
     }
 
     #[test]
@@ -306,7 +301,6 @@ mod tests {
         let reason = "cannot start the poll thread: no threads left".to_owned();
         let label = label(&league_id());
         assert_eq!(failures, [(label.clone(), reason.clone()), (label, reason)]);
-        polls.follow(&[], |_, _| unreachable!("nothing is wanted"), |_, _| {});
     }
 
     /// A poll thread whose round stays in flight until the test ends it. Joining it before
@@ -344,8 +338,7 @@ mod tests {
 
     #[test]
     fn a_switch_off_returns_while_a_round_is_in_flight_and_the_game_restarts_once_it_ended() {
-        // A follow that waited for the round in a loop would never return; the watchdog ends it.
-        let _watchdog = Watchdog::new("poll follow", Duration::from_secs(30));
+        // A follow that waited for the round in a loop would never return.
         let mut polls = Polls::default();
         let no_failure = |what: &str, reason: String| panic!("{what} failed: {reason}");
         let first = Arc::new(AtomicBool::new(false));

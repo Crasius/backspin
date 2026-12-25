@@ -32,3 +32,6 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 bsp-testkit.workspace = true
+# The SECURITY_ATTRIBUTES parameter of CreateEventW, the tests' wait for the GPU
+# (src/platform/finish.rs).
+windows = { workspace = true, features = ["Win32_Security"] }

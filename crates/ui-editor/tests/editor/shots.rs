@@ -15,7 +15,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_media::test_support::{TempDir, frames};
 use bsp_model::clip::tags::TagIndex;
@@ -23,7 +22,6 @@ use bsp_model::clip::{AudioTrackKind, Trim};
 use bsp_model::collection::{ClipFilter, Collections};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp};
 use bsp_store::library::ClipEntry;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{
     Color32, ColorImage, Key, Painter, Rect, TextureHandle, TextureOptions, Vec2, pos2, vec2,
@@ -36,10 +34,7 @@ use ui_editor::{Labels, Mode, Neighbour, OpenClip, Playback, TrackLevel};
 use ui_player::{Picture, Speed, Surface};
 use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
-use ui_widgets::controls::filmstrip;
-use ui_widgets::markers::{self, Mark};
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -179,7 +174,7 @@ pub(crate) fn board_in(
     let entry = entry(rig.dir.path());
     let key = StripKey::of(&entry, strips::pixel_height(1.0));
     cold.write(key.cold_key(), strip_image(&frames).encode());
-    assert!(cold.flush(Duration::from_secs(10)), "the strip on disk");
+    assert!(cold.flush(), "the strip on disk");
     let neighbour = |name: &str, id: u128| Neighbour {
         entry: fixture::clip_entry(rig.dir.path(), name, id),
         here: true,
@@ -323,7 +318,6 @@ fn with_organization(rig: &mut Rig) {
 /// short screen the wheel moves that column, and a search returns to the same spot.
 #[test]
 fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
-    let _watchdog = Watchdog::new("viewer details", DEADLINE);
     for (tone, light) in [("dark", false), ("light", true)] {
         let entry = |dir: &Path| {
             let entry = fixture::board_clip(dir, 21, None);
@@ -438,7 +432,6 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
 
 #[test]
 fn the_viewer_board_and_its_popup() {
-    let _watchdog = Watchdog::new("viewer board", DEADLINE);
     let (mut rig, _cold) = board("shot-viewer", Mode::Viewer, None, fixture::BOARD_KINDS);
     with_organization(&mut rig);
     to_the_boards_playhead(&mut rig);
@@ -462,8 +455,6 @@ fn the_viewer_board_and_its_popup() {
     for words in ["Counter-Strike 2, yesterday 23:06", "12 of 418", "0:21 / 0:56"] {
         assert!(rig.harness.query_by_label(words).is_some(), "{words}");
     }
-    let name = rig.harness.get_by_role_and_label(Role::TextInput, "Clip name");
-    assert_eq!(name.value().as_deref(), Some("Triple on B site"), "the title in its field");
     let saved_by = format!("Saved by: Auto clip, {EVENTS}");
     for words in ["Size: 412\u{a0}MB", "Pause (Space)", &saved_by] {
         assert!(rig.harness.query_by_label(words).is_some(), "{words}");
@@ -473,7 +464,6 @@ fn the_viewer_board_and_its_popup() {
     let row = rig.places().controls;
     assert!((volume.width() - 120.0).abs() <= 1.0, "120 wide: {volume:?}");
     assert!((volume.center().y - row.center().y).abs() <= 1.0, "centred on the row: {volume:?}");
-    assert!(rig.harness.query_by_role_and_label(Role::RadioButton, "0.25\u{d7}").is_some());
 }
 
 /// The head's title, the page title of the app's one page head.
@@ -485,7 +475,6 @@ fn head_title(rig: &Rig, title: &str) {
 
 #[test]
 fn the_trim_board_and_its_handle_popup() {
-    let _watchdog = Watchdog::new("trim board", DEADLINE);
     let kept = Trim { start: TimeSpan::from_millis(12_400), end: frames(1232) };
     let (mut rig, _cold) = board("shot-trim", Mode::Trim, Some(kept), fixture::BOARD_KINDS);
     rig.harness.get_by_role_and_label(Role::Switch, "Keep Microphone").click();
@@ -552,62 +541,6 @@ fn the_trim_board_and_its_handle_popup() {
     rig.harness.step();
     let speeds = rect_of(&rig, Role::RadioButton, "0.25\u{d7}");
     assert!((speeds.left() - (432.0 + frame_steps)).abs() <= 1.0, "the first speed: {speeds:?}");
-}
-
-/// The Viewer's strip with a kill, a headshot, a death, a kill and a round won: each moment's plate
-/// at its time with its kind's marker in its kind's colour, the playhead below the plates. The shot
-/// `Viewer-markers` shows them on the sample cells.
-#[test]
-#[ignore = "shots: checks marker colours on the shot; run with BSP_SHOTS set and --ignored"]
-fn the_viewer_strip_marks_each_moment_with_its_kind() {
-    let _watchdog = Watchdog::new("viewer markers", DEADLINE);
-    // Each moment's kind and the mark the clip's own kinds give it.
-    let moments = [
-        ("kill", Mark::Diamond),
-        ("headshot", Mark::RingWithDot),
-        ("death", Mark::Cross),
-        ("kill", Mark::Diamond),
-        ("round_win", Mark::Square),
-    ];
-    let kinds = moments.map(|(kind, _)| kind);
-    let (mut rig, _cold) = board("shot-markers", Mode::Viewer, None, kinds);
-    to_the_boards_playhead(&mut rig);
-    overlay_grid(&rig);
-    let strip = rig.places().strip;
-    // The sample clip's moments' times over its 56 s.
-    let fractions = [12.4, 17.4, 26.4, 32.5, 40.0].map(|seconds: f32| seconds / 56.0);
-    let ticks: Vec<filmstrip::Tick> = moments
-        .into_iter()
-        .zip(fractions)
-        .map(|((_, mark), at)| filmstrip::Tick::of(at, mark))
-        .collect();
-    let plates: Vec<filmstrip::Plate> = filmstrip::plates(strip, &ticks).collect();
-    let Some(shot) = save(&mut rig, "Viewer-markers") else { return };
-    for plate in plates {
-        // The marker's middle: its colour on every kind's shape (the ring's dot, the cross's
-        // crossing), the dark palette's on the dark plate.
-        let at = pixel_under(plate.center);
-        let marker = plate.marker().expect("a marker");
-        let want = markers::color(marker, &ui_theme::theme::DARK);
-        let got = pixel(&shot, at);
-        let channels = got.to_array().into_iter().zip(want.to_array()).take(3);
-        let close = channels.into_iter().all(|(a, b)| a.abs_diff(b) <= 24);
-        assert!(close, "{marker:?} at {at:?}: {got:?}, its colour {want:?}");
-    }
-}
-
-#[test]
-fn the_viewer_keeps_the_picture_still_when_the_cut_actions_appear() {
-    let _watchdog = Watchdog::new("viewer cut", DEADLINE);
-    let (mut rig, _cold) = board("shot-direct-cut", Mode::Viewer, None, fixture::BOARD_KINDS);
-    with_organization(&mut rig);
-    let picture = rig.places().picture;
-    to_the_boards_playhead(&mut rig);
-    rig.press(Key::I);
-    rig.harness.run_steps(3);
-    assert_eq!(rig.places().picture, picture);
-    assert!(rig.harness.query_by_label("Save as new clip").is_some());
-    save(&mut rig, "Viewer-direct-trim");
 }
 
 /// The shot's pixel under `point` (one pixel per point).

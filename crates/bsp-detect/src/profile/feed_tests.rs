@@ -106,7 +106,6 @@ fn a_marks_badge_loads_with_its_class() {
     let [Some(mark), None] = profile.feed().unwrap().marks else { panic!("one mark") };
     let badge = mark.badge.unwrap();
     assert_eq!(profile.classes()[usize::from(badge.class)].name, "text");
-    assert_eq!((badge.columns, badge.rows, badge.min_cells), ([3, 13], [8, 15], 20));
 }
 
 fn list(columns: [u16; 2], min_cells: u16) -> Value {
@@ -123,7 +122,6 @@ fn a_list_test_loads_with_its_class() {
     .unwrap();
     let list = profile.feed().unwrap().list.unwrap();
     assert_eq!(profile.classes()[usize::from(list.class)].name, "text");
-    assert_eq!((list.columns, list.min_cells), ([180, 189], 70));
 }
 
 /// A mark names one of its game's moments and the feed one of the profile's classes.

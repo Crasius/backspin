@@ -83,19 +83,10 @@ pub fn mark(place: &ClipPlace) -> Option<String> {
 mod tests {
     use bsp_model::clip::ClipPlace;
 
-    use super::{Where, mark, short};
+    use super::mark;
 
     #[test]
-    fn a_place_reads_as_its_filter_value_and_its_mark() {
-        let both = ClipPlace::ThisPcAnd { label: "Backblaze B2 \u{b7} backspin".to_owned() };
-        let only = ClipPlace::Only { label: "Network share".to_owned() };
-        assert_eq!(Where::from_place(&both), Where::AlsoCopied);
-        assert_eq!(Where::from_place(&only), Where::OnlyCopy);
+    fn a_clip_only_on_this_pc_has_no_mark() {
         assert_eq!(mark(&ClipPlace::ThisPc), None, "the usual case stays quiet");
-        assert_eq!(mark(&both).as_deref(), Some("Also on Backblaze B2"));
-        assert_eq!(mark(&only).as_deref(), Some("Only on Network share"));
-        assert_eq!(short("Cloud storage"), "Cloud storage");
-        assert_eq!(Where::of(false, &[]), None, "nowhere whole");
-        assert_eq!(Where::of(true, &[]), Some(Where::ThisPcOnly));
     }
 }

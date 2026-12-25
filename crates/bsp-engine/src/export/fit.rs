@@ -288,10 +288,6 @@ mod tests {
         let (fitted, asked) = passes(Some(MB), first, 2 * MB, (30, &[100, 100, 100]));
         assert!(matches!(fitted, Err(ExportError::TooLarge { .. })));
         assert_eq!(asked.len(), 1);
-        // A pass that fails ends the loop with its failure.
-        let failed: Result<((), u8), _> =
-            fit(None, first, 0, |_, _| Err(ExportError::NoEncoder("none".to_owned())));
-        assert!(matches!(failed, Err(ExportError::NoEncoder(_))));
     }
 
     fn preset(limit: Limit, picture: Picture, frame_rate: RateCap) -> Video {

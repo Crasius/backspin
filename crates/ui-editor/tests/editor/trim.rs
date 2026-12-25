@@ -8,15 +8,14 @@ use bsp_media::test_support::frames;
 use bsp_model::clip::{AudioTrackKind, ClipKind, Label, Trim};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use ui_editor::{EditorAction, Labels, Mode};
 use ui_player::PlayerState;
 
+use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
-use crate::{DEADLINE, fixture};
 
 /// The question's heading for the fixture clip, and its line without and with a track off.
 const QUESTION: &str = "Trim \u{201c}Mirage\u{201d}?";
@@ -61,7 +60,6 @@ fn names(rig: &Rig) -> Vec<String> {
 
 #[test]
 fn trim_this_clip_asks_once_and_cuts_the_clips_own_file() {
-    let _watchdog = Watchdog::new("trim cut", DEADLINE);
     let mut rig = Rig::trim("trim-cut", Labels::Record);
     assert_eq!(rig.shell().editor().frame_count(), Some(90));
     keep_a_second(&mut rig, 10);
@@ -140,7 +138,6 @@ fn set_read_only(path: &std::path::Path, is_read_only: bool) {
 /// be written, and the old video goes back.
 #[test]
 fn a_cut_that_fails_leaves_the_clip_as_it_was() {
-    let _watchdog = Watchdog::new("trim cut fails", DEADLINE);
     let mut rig = Rig::trim("trim-fails", Labels::Off);
     keep_a_second(&mut rig, 10);
     let before = bsp_store::library::read_entry(rig.clip_path()).unwrap();
@@ -173,7 +170,6 @@ fn a_cut_that_fails_leaves_the_clip_as_it_was() {
 
 #[test]
 fn the_viewer_saves_the_selection_as_a_copy_and_keeps_the_source() {
-    let _watchdog = Watchdog::new("viewer copy", DEADLINE);
     let mut rig = Rig::open("viewer-copy", Labels::Record);
     let original = std::fs::read(rig.clip_path()).unwrap();
     rig.press(Key::Period);
@@ -192,7 +188,6 @@ fn the_viewer_saves_the_selection_as_a_copy_and_keeps_the_source() {
 
 #[test]
 fn save_as_new_clip_writes_the_kept_part_losslessly_with_the_kept_tracks() {
-    let _watchdog = Watchdog::new("trim new clip", DEADLINE);
     let mut rig = Rig::trim("trim-new", Labels::Record);
     keep_a_second(&mut rig, 10);
     click(&mut rig, Role::Switch, "Keep Microphone");
@@ -242,7 +237,6 @@ fn save_as_new_clip_writes_the_kept_part_losslessly_with_the_kept_tracks() {
 /// "Save as new clip".
 #[test]
 fn a_sidecar_left_under_the_new_clips_name_sends_the_save_to_the_next_name() {
-    let _watchdog = Watchdog::new("leftover sidecar", DEADLINE);
     let mut rig = Rig::trim("leftover", Labels::Off);
     keep_a_second(&mut rig, 0);
     rig.press(Key::Enter);
@@ -264,7 +258,6 @@ fn a_sidecar_left_under_the_new_clips_name_sends_the_save_to_the_next_name() {
 
 #[test]
 fn enter_on_a_focused_button_presses_it_and_saves_nothing() {
-    let _watchdog = Watchdog::new("trim enter", DEADLINE);
     let mut rig = Rig::trim("trim-enter", Labels::Off);
     keep_a_second(&mut rig, 5);
     rig.harness.get_by_role_and_label(Role::Button, "Cancel").focus();
@@ -279,7 +272,6 @@ fn enter_on_a_focused_button_presses_it_and_saves_nothing() {
 
 #[test]
 fn points_left_unsaved_stay_with_the_stage_and_come_back() {
-    let _watchdog = Watchdog::new("unsaved points", DEADLINE);
     let mut rig = Rig::trim("unsaved", Labels::Off);
     for _ in 0..5 {
         rig.press(Key::Period);
@@ -313,7 +305,6 @@ fn points_left_unsaved_stay_with_the_stage_and_come_back() {
 /// whole file, Trim opens with those points set and unsaved, and a cut clears it.
 #[test]
 fn a_trim_an_older_version_kept_in_the_sidecar_opens_as_unsaved_points() {
-    let _watchdog = Watchdog::new("old sidecar trim", DEADLINE);
     let mut rig = Rig::new("old-trim", BOARD, Setup::labels(Labels::Off));
     let trim = Trim { start: frames(30), end: frames(60) };
     let entry = fixture::trimmed_entry(rig.dir.path(), "Trimmed", 11, trim);
@@ -367,7 +358,6 @@ fn a_trim_an_older_version_kept_in_the_sidecar_opens_as_unsaved_points() {
 
 #[test]
 fn the_steppers_move_a_point_one_frame_and_show_it_in_hundredths() {
-    let _watchdog = Watchdog::new("trim steppers", DEADLINE);
     let mut rig = Rig::trim("trim-steppers", Labels::Off);
     let spin = |rig: &Rig, value: &str| {
         rig.harness.query_by_role_and_label(Role::SpinButton, value).is_some()
@@ -390,7 +380,6 @@ fn the_steppers_move_a_point_one_frame_and_show_it_in_hundredths() {
 
 #[test]
 fn loop_plays_the_kept_part_round_and_round_and_stops_on_its_end_without_it() {
-    let _watchdog = Watchdog::new("trim loop", DEADLINE);
     let mut rig = Rig::trim("trim-loop", Labels::Off);
     rig.press(Key::L);
     rig.settle_on(30);

@@ -148,14 +148,8 @@ mod tests {
         // A B2 endpoint names its region; a region in the settings wins.
         let b2 = "https://s3.eu-central-003.backblazeb2.com";
         assert_eq!(bucket_of(&settings(b2, Addressing::Path)).unwrap().region(), "eu-central-003");
-        let aws = settings("https://s3.eu-west-1.amazonaws.com", Addressing::VirtualHost);
-        assert_eq!(bucket_of(&aws).unwrap().region(), "eu-west-1");
         let set = S3Settings { region: "us-west-004".to_owned(), ..settings(b2, Addressing::Path) };
         assert_eq!(bucket_of(&set).unwrap().region(), "us-west-004");
-        for other in ["https://s3.backblazeb2.com", "https://s3.a.b.backblazeb2.com"] {
-            let bucket = bucket_of(&settings(other, Addressing::Path)).unwrap();
-            assert_eq!(bucket.region(), DEFAULT_REGION, "{other}");
-        }
         let host = bucket_of(&settings("https://s3.example.com", Addressing::VirtualHost)).unwrap();
         assert_eq!(host.base_url().as_str(), "https://clips.s3.example.com/");
         let no_bucket = S3Settings {

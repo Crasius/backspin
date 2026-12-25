@@ -265,12 +265,10 @@ pub fn follow(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use bsp_model::clip::ClipKind;
     use bsp_model::game::GameId;
     use bsp_model::settings::Settings;
-    use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+    use bsp_model::time::{Clock as _, ManualClock, TimeSpan, Timestamp, WallTime};
     use bsp_store::library::ClipEntry;
 
     use super::Nothing;
@@ -326,37 +324,5 @@ mod tests {
         let quiet =
             recording(&world, (3, "cs2"), &[("death", 1), ("nonsense", 2), ("nonsense", 2)]);
         assert_eq!(plans_of(&quiet, &Settings::default()), Err(Nothing::NoMoment));
-    }
-
-    use bsp_model::time::{Clock, QpcClock};
-    use bsp_store::AppPaths;
-    use ui_editor::{ClipFiles, DiskFiles};
-
-    use super::plans;
-
-    /// The split of a local recording `BSP_LOCAL_RECORDING` (its video) by the settings in the
-    /// folder `BSP_LOCAL_SETTINGS` (a copy of the config folder's `settings.json`), cut into the
-    /// folder `BSP_LOCAL_OUT` instead of beside it; prints each part and the time the cut took.
-    #[test]
-    #[ignore = "local: the user's recording; set BSP_LOCAL_RECORDING, BSP_LOCAL_SETTINGS and BSP_LOCAL_OUT"]
-    fn local_split_of_the_owners_recording() {
-        let var = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("{name} is set"));
-        let video = std::path::PathBuf::from(var("BSP_LOCAL_RECORDING"));
-        let out = std::path::PathBuf::from(var("BSP_LOCAL_OUT"));
-        // A copy's folder: loading may set a file it cannot read aside.
-        let config = std::path::PathBuf::from(var("BSP_LOCAL_SETTINGS"));
-        let paths = AppPaths::new(config, out.clone(), out.clone());
-        let settings = bsp_store::settings_file::load(&paths).settings;
-        let entry = bsp_store::library::read_entry(&video).unwrap();
-        let mut plans = plans(&entry, &settings, &QpcClock, 60).unwrap();
-        for plan in &mut plans {
-            plan.dir.clone_from(&out);
-            println!("{} {} to {}", plan.stem, plan.in_at, plan.out_at);
-        }
-        let files = Arc::new(DiskFiles { export: Arc::new(|_, _| unreachable!("no export")) });
-        let started = QpcClock.now();
-        let mut made = 0;
-        files.save_parts(plans, &video, &mut |_| made += 1).unwrap();
-        println!("{made} clips in {}", QpcClock.now().since(started));
     }
 }

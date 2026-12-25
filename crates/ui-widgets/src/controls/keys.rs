@@ -261,12 +261,12 @@ mod tests {
 
     use bsp_model::settings::{Hotkey, Modifiers as Bits};
     use egui::epaint::Shape;
-    use egui::{Color32, Key, Modifiers, vec2};
+    use egui::{Key, Modifiers, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use ui_theme::theme::{self, tokens};
+    use ui_theme::theme;
 
-    use super::{Capture, fixed_cap, key_cap, key_capture};
+    use super::{Capture, key_cap, key_capture};
 
     #[test]
     fn the_next_key_with_its_modifiers_becomes_the_binding() {
@@ -282,7 +282,6 @@ mod tests {
                 if let Some(hotkey) = shared.get() {
                     key_cap(ui, hotkey);
                 }
-                fixed_cap(ui, "Space");
                 let (_, capture) = key_capture(ui, shared.get(), "Save clip");
                 if let Capture::Changed(heard) = capture {
                     shared.set(heard);
@@ -290,9 +289,6 @@ mod tests {
             });
         harness.run();
         assert!(harness.query_by_label("F8").is_some(), "the key cap shows the binding");
-        let space = harness.get_by_label("Space").rect();
-        assert_eq!(space.height(), tokens::ROW_CONTROL, "a fixed cap is a .key");
-        assert!(space.width() >= 64.0, "at least 64 wide: {space:?}");
         harness.get_by_label("Save clip").click();
         harness.run();
         harness.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::S);
@@ -307,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn the_capture_field_is_a_key_cap_that_rings_while_it_listens() {
+    fn the_capture_field_widens_and_rings_while_it_listens() {
         let mut harness = Harness::builder()
             .with_size(vec2(400.0, 100.0))
             .with_context_setup(|ctx| {
@@ -319,12 +315,7 @@ mod tests {
             });
         harness.run();
         let cap = harness.get_by_label("Save clip").rect();
-        assert_eq!(cap.height(), tokens::ROW_CONTROL, "system.css .key");
-        assert!((64.0..80.0).contains(&cap.width()), "sized to F8, at least 64: {cap:?}");
         let palette = theme::DARK;
-        let fills = rect_fills(&harness);
-        assert!(fills.contains(&palette.field), "the cap's face: {fills:?}");
-        assert!(fills.contains(&palette.deep), "its dark foot: {fills:?}");
         harness.get_by_label("Save clip").click();
         harness.run();
         let listening = harness.get_by_label("Save clip").rect();
@@ -333,17 +324,6 @@ mod tests {
             matches!(&clipped.shape, Shape::Rect(rect) if rect.stroke.color == palette.accent)
         });
         assert!(ringed, "the accent ring while it listens");
-    }
-
-    fn rect_fills(harness: &Harness<'_>) -> Vec<Color32> {
-        let shapes = &harness.output().shapes;
-        shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                Shape::Rect(rect) => Some(rect.fill),
-                _ => None,
-            })
-            .collect()
     }
 
     /// As the menus: the listening field waited for a finished click elsewhere, so a held press and

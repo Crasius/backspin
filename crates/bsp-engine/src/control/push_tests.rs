@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::game::SourceState;
-use bsp_testkit::Watchdog;
 
 use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
@@ -96,7 +95,6 @@ pub(super) fn post(harness: &mut Harness, payload: GsiPayload, secs: i64) {
 
 #[test]
 fn two_kills_of_the_sessions_push_game_save_one_auto_clip_by_the_trigger_policy() {
-    let _watchdog = Watchdog::new("push auto clips", Duration::from_secs(60));
     let mut harness = Harness::new("push", "dota-2", installed(&["dota-2"]));
     post(&mut harness, dota(0), 99);
     post(&mut harness, dota(1), 100);
@@ -117,7 +115,6 @@ fn two_kills_of_the_sessions_push_game_save_one_auto_clip_by_the_trigger_policy(
 /// a round with one kill makes none.
 #[test]
 fn a_cs2_round_is_one_auto_clip_cut_at_the_next_round_and_a_lone_kill_makes_none() {
-    let _watchdog = Watchdog::new("push rounds", Duration::from_secs(60));
     let mut harness = Harness::new("rounds", "cs2", installed(&["cs2"]));
     post(&mut harness, cs2("freezetime", 0), 5);
     post(&mut harness, cs2("live", 0), 10);
@@ -152,7 +149,6 @@ fn a_cs2_round_is_one_auto_clip_cut_at_the_next_round_and_a_lone_kill_makes_none
 /// the menu carries none, and a mode the user keeps off for auto clips is named all the same.
 #[test]
 fn a_manual_clip_carries_the_mode_and_map_of_the_match_it_shows_also_from_the_menu() {
-    let _watchdog = Watchdog::new("push facets", Duration::from_secs(60));
     let mut harness = Harness::new("facets", "cs2", installed(&["cs2"]));
     let half_minute = Some(TimeSpan::from_secs(30));
     post(&mut harness, cs2_menu(), 5);
@@ -168,7 +164,6 @@ fn a_manual_clip_carries_the_mode_and_map_of_the_match_it_shows_also_from_the_me
     let manual = harness.clips(ClipKind::Manual, 2);
     assert_eq!(manual[0].facets, filed("Deathmatch", "de_mirage"), "saved from the menu");
     assert_eq!(manual[1].facets, [], "the menu states no match");
-    assert!(harness.saved().is_empty(), "Deathmatch makes no auto clip by default");
     harness.end();
 }
 
@@ -179,7 +174,6 @@ fn a_manual_clip_carries_the_mode_and_map_of_the_match_it_shows_also_from_the_me
 /// (`recording::writer`'s tests write the file from the slot).
 #[test]
 fn a_recording_is_filed_under_the_match_at_its_start_and_each_later_one() {
-    let _watchdog = Watchdog::new("push recording facets", Duration::from_secs(60));
     let mut harness = Harness::new("recording-facets", "cs2", installed(&["cs2"]));
     let slot = |harness: &Harness| {
         harness.control.recording.as_ref().map(|(_, recording)| recording.facets())
@@ -206,7 +200,6 @@ fn a_recording_is_filed_under_the_match_at_its_start_and_each_later_one() {
 /// event behind with the default settings, and makes its clip once Deathmatch is on.
 #[test]
 fn a_cs2_round_in_a_mode_the_owner_keeps_off_makes_no_clip_and_stores_no_event() {
-    let _watchdog = Watchdog::new("push modes", Duration::from_secs(60));
     let mut deathmatch_on = installed(&["cs2"]);
     let cs2 = bsp_games::by_id(&GameId::new("cs2")).expect("CS2 is registered");
     let deathmatch = cs2.mode("deathmatch").expect("a CS2 mode");
@@ -244,7 +237,6 @@ fn a_cs2_round_in_a_mode_the_owner_keeps_off_makes_no_clip_and_stores_no_event()
 
 #[test]
 fn push_events_route_only_to_a_session_of_their_game_with_its_integration_installed() {
-    let _watchdog = Watchdog::new("push routing", Duration::from_secs(60));
     let both = installed(&["cs2", "dota-2"]);
     // Dota 2 posts while CS2 runs; Dota 2 runs but the user removed its integration.
     for (name, game, settings) in

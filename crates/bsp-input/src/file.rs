@@ -59,8 +59,6 @@ pub use overview::Overview;
 pub use read::{ChunkIndex, read};
 pub use write::{TrackWriter, write};
 
-/// The companion's file extension, without the dot.
-pub const EXTENSION: &str = "bspinput";
 /// What a clip's track holds before the video's first frame, and what a cut keeps before its in
 /// point: the trail at the first frame is then already the trail the user made. Every model
 /// reads at most this far back from the time it draws ([`crate::look::HISTORY_MS`]).

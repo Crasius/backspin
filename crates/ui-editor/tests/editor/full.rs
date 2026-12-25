@@ -7,7 +7,6 @@
 use bsp_media::test_support::frames;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -15,7 +14,6 @@ use ui_editor::{EditorAction, Labels, Mode, Neighbour, OpenClip};
 use ui_player::PlayerState;
 use ui_theme::test_support::repaint_sources;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::moments::plates;
 use crate::rig::{Rig, Setup};
@@ -108,7 +106,6 @@ fn run_to_end(rig: &mut Rig) {
 
 #[test]
 fn the_chrome_shows_on_entering_rests_away_while_playing_and_a_key_answers_with_a_pill() {
-    let _watchdog = Watchdog::new("full chrome", DEADLINE);
     let mut rig = screen("full-chrome");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -135,7 +132,6 @@ fn the_chrome_shows_on_entering_rests_away_while_playing_and_a_key_answers_with_
 
 #[test]
 fn the_chrome_stays_while_paused_over_the_dock_and_with_a_popup_open() {
-    let _watchdog = Watchdog::new("full chrome holds", DEADLINE);
     let mut rig = screen("full-holds");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -162,7 +158,6 @@ fn the_chrome_stays_while_paused_over_the_dock_and_with_a_popup_open() {
 /// popup before it leaves full screen.
 #[test]
 fn the_moments_popup_seeks_with_the_lead_in_and_escape_closes_it_before_full_screen() {
-    let _watchdog = Watchdog::new("full moments", DEADLINE);
     let mut rig = screen("full-moments");
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     enter(&mut rig, entry, None);
@@ -183,7 +178,6 @@ fn the_moments_popup_seeks_with_the_lead_in_and_escape_closes_it_before_full_scr
 
 #[test]
 fn a_question_mark_opens_the_keys_sheet_and_escape_closes_it() {
-    let _watchdog = Watchdog::new("full keys sheet", DEADLINE);
     let mut rig = screen("full-sheet");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -198,7 +192,6 @@ fn a_question_mark_opens_the_keys_sheet_and_escape_closes_it() {
 
 #[test]
 fn trim_stays_in_full_screen_and_escape_goes_back_to_the_viewer_there() {
-    let _watchdog = Watchdog::new("full trim", DEADLINE);
     let mut rig = screen("full-trim");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -215,7 +208,6 @@ fn trim_stays_in_full_screen_and_escape_goes_back_to_the_viewer_there() {
 
 #[test]
 fn the_full_screen_scissors_toggle_the_editor_without_closing_a_direct_cut() {
-    let _watchdog = Watchdog::new("direct cut in full screen", DEADLINE);
     let mut rig = Rig::open("cut-full", Labels::Off);
     rig.press(Key::Period);
     rig.settle_on(1);
@@ -236,7 +228,6 @@ fn the_full_screen_scissors_toggle_the_editor_without_closing_a_direct_cut() {
 
 #[test]
 fn the_end_card_counts_down_to_the_next_clip_and_stay_here_stops_it() {
-    let _watchdog = Watchdog::new("full end card", DEADLINE);
     let mut rig = screen("full-end");
     let next = round_four(&rig);
     let entry = rig.entry.clone();
@@ -264,7 +255,6 @@ fn the_end_card_counts_down_to_the_next_clip_and_stay_here_stops_it() {
 
 #[test]
 fn without_a_next_clip_the_end_card_offers_only_replay() {
-    let _watchdog = Watchdog::new("full end alone", DEADLINE);
     let mut rig = screen("full-end-alone");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -276,7 +266,6 @@ fn without_a_next_clip_the_end_card_offers_only_replay() {
 /// UR-03, UR-04: paused with the chrome hidden, nothing asks for a frame.
 #[test]
 fn paused_with_the_chrome_hidden_asks_for_no_frame() {
-    let _watchdog = Watchdog::new("full idle", DEADLINE);
     let mut rig = screen("full-idle");
     let entry = rig.entry.clone();
     enter(&mut rig, entry, None);
@@ -295,7 +284,6 @@ fn paused_with_the_chrome_hidden_asks_for_no_frame() {
 /// Moments at one time share one plate, windowed and in full screen.
 #[test]
 fn a_merged_plate_stands_once_for_moments_at_one_time() {
-    let _watchdog = Watchdog::new("full merged plate", DEADLINE);
     let mut rig = screen("full-merged");
     let entry = fixture::merged_entry(rig.dir.path(), "Merged", 31);
     rig.open_entry(entry.clone());
@@ -309,7 +297,6 @@ fn a_merged_plate_stands_once_for_moments_at_one_time() {
 /// A clip without moments offers no empty Moments popup: its button stands disabled.
 #[test]
 fn a_clip_without_moments_disables_the_moments_button() {
-    let _watchdog = Watchdog::new("full no moments", DEADLINE);
     let mut rig = screen("full-quiet");
     let entry = fixture::quiet_entry(rig.dir.path(), "Quiet", 32);
     enter(&mut rig, entry, None);

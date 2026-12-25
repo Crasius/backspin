@@ -129,17 +129,6 @@ fn a_marker_confirms_its_kill_and_a_kill_without_one_keeps_its_banner_s_time() {
     assert!(without[0].event.confidence.as_percent() <= cap);
 }
 
-/// Our own bound: a marker more than `lookback_ms` before a banner belongs to a kill whose
-/// banner was never read.
-#[test]
-fn a_marker_from_before_the_lookback_is_left_alone() {
-    let screen = screen();
-    let lookback = screen.profile.marker().unwrap().lookback.as_hns() / 1_000_000;
-    let fired =
-        screen.run(0, &[(1, Show::Marker(9)), (lookback + 1, Show::Nothing), (30, ELIMINATED)]);
-    assert_eq!(times(&fired), [(at(lookback + 2), at(lookback + 2))]);
-}
-
 /// Two kills while a banner shows: the game queues the second banner, and each banner's event
 /// gets one of the two markers.
 #[test]

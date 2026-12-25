@@ -72,12 +72,11 @@ bsp-input = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
 # The manifests of the add-ons the recorder starts (src/run.rs).
 bsp-addon.workspace = true
-# The tray menu's offscreen shots through WIC and the working set they print
+# The tray menu's offscreen shots through WIC
 # (src/platform/menu/shot_tests.rs).
 windows = { workspace = true, features = [
     "Win32_Graphics_Imaging",
     "Win32_System_Com_StructuredStorage",
-    "Win32_System_ProcessStatus",
 ] }
 
 [build-dependencies]

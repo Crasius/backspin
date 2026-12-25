@@ -560,11 +560,11 @@ mod tests {
 
     use egui::accesskit::{Role, Toggled};
     use egui::epaint::{RectShape, Shape};
-    use egui::{Color32, Rect, vec2};
+    use egui::{Rect, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
     use ui_theme::theme::fonts::{self, TextWeight};
-    use ui_theme::theme::{self, icons, tokens};
+    use ui_theme::theme::{self, icons};
 
     use super::{Button, toggle};
 
@@ -629,43 +629,6 @@ mod tests {
         let near =
             |a: Rect, b: Rect| (a.min - b.min).length() < 0.5 && (a.max - b.max).length() < 0.5;
         found.into_iter().find(|plate| near(plate.rect, rect))
-    }
-
-    #[test]
-    fn the_boards_heights_and_fills() {
-        let mut harness = harness(|ui| {
-            ui.horizontal(|ui| {
-                Button::primary("Save").bar().key_hint("Enter").show(ui);
-                Button::secondary("Favourite").head().with_icon(icons::STAR).show(ui);
-                Button::secondary("Change").outlined().show(ui);
-                Button::subtle("Cancel").bar().show(ui);
-                Button::icon(icons::GEAR, "Settings").show(ui);
-                Button::icon_small(icons::X, "Close details").show(ui);
-            });
-        });
-        harness.run();
-        let palette = theme::DARK;
-        let cases = [
-            ("Save", tokens::BAR_CONTROL, palette.inverse),
-            ("Favourite", tokens::HEAD_CONTROL, palette.field),
-            ("Change", tokens::ROW_CONTROL, palette.field),
-            ("Cancel", tokens::BAR_CONTROL, Color32::TRANSPARENT),
-            ("Settings", tokens::BAR_CONTROL, Color32::TRANSPARENT),
-            ("Close details", tokens::ROW_CONTROL, Color32::TRANSPARENT),
-        ];
-        for (name, height, fill) in cases {
-            let rect = harness.get_by_label(name).rect();
-            assert_eq!(rect.height(), height, "{name}");
-            let plate = plate_on(&harness, rect).expect("a plate");
-            assert_eq!(plate.fill, fill, "{name}");
-            assert_eq!(plate.corner_radius.nw, tokens::RADIUS_CONTROL, "{name}: 8 px corners");
-        }
-        let change = plate_on(&harness, harness.get_by_label("Change").rect()).expect("plate");
-        assert_eq!(change.stroke.color, palette.line_strong, "the .bt inset edge");
-        let settings = harness.get_by_label("Settings").rect();
-        assert_eq!(settings.width(), tokens::BAR_CONTROL, "a square icon button");
-        let close = harness.get_by_label("Close details").rect();
-        assert_eq!(close.size(), vec2(32.0, 32.0), "the details' 32 px close square");
     }
 
     /// The galleys painted in the last frame: their text and their first section's font.

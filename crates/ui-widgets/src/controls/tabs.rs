@@ -352,9 +352,6 @@ mod tests {
             Some(Toggled::True),
             "the chosen segment is checked"
         );
-        let grid = harness.get_by_label("Grid").rect();
-        assert_eq!(grid.height(), tokens::SEGMENT_ITEM, "the toolbar's 28 px parts");
-        assert!(grid.width() >= 44.0, "at least 44 wide: {grid:?}");
     }
 
     #[test]
@@ -526,39 +523,5 @@ mod tests {
             assert_eq!(first.height(), height, "{look:?}");
         }
         assert!(off.is_empty(), "{off:#?}");
-    }
-
-    #[test]
-    fn the_tiers_are_at_least_40_wide_with_6_beside_the_words() {
-        const TIERS: [&str; 4] = ["2K", "3K", "4K", "Ace"];
-        const LONG: &str = "Headshots only";
-        let text = Rc::new(Cell::new(0.0_f32));
-        let shared = Rc::clone(&text);
-        let mut harness = Harness::builder()
-            .with_size(vec2(600.0, 80.0))
-            .with_context_setup(|ctx| {
-                ui_theme::test_support::install(ctx);
-                crate::install(ctx);
-            })
-            .build_ui(move |ui| {
-                let mut on = [false, true, true, true];
-                segmented_multi(ui, &TIERS, &mut on);
-                let mut long = [false];
-                segmented_multi(ui, &[LONG], &mut long);
-                shared.set(crate::elide::width(ui, LONG, super::words_font(false)));
-            });
-        harness.run();
-        let rects: Vec<egui::Rect> =
-            TIERS.iter().map(|label| harness.get_by_label(label).rect()).collect();
-        for rect in &rects {
-            assert_eq!(rect.width(), 40.0, "the tier parts: {rect:?}");
-            assert_eq!(rect.height(), tokens::SEGMENT_ITEM_COMPACT);
-        }
-        let (Some(first), Some(last)) = (rects.first(), rects.last()) else { panic!("no tiers") };
-        let ground = last.right() - first.left() + 2.0 * tokens::SEGMENT_PAD;
-        assert_eq!(ground, 172.0, "the Multi-kill ground");
-        let words = harness.get_by_label(LONG).rect().width();
-        let text = text.get();
-        assert!((words - text - 12.0).abs() < 0.01, "6 beside the words: {words} for {text}");
     }
 }

@@ -23,6 +23,7 @@ use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
+use ui_theme::test_support::wait::Wake;
 
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
@@ -151,6 +152,7 @@ fn on_a_copy(name: &str) -> OnACopy {
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), start));
     parts.clock = Arc::clone(&clock) as _;
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -204,9 +206,18 @@ struct Held {
     asked: AtomicU64,
     /// Thousandths of the file the add-on may hold.
     let_through: AtomicU64,
+    /// Wakes the app when either changed, as the watcher of a held map does.
+    wake: Wake,
     closed: AtomicBool,
     identity: SourceIdentity,
     path: PathBuf,
+}
+
+impl Held {
+    fn let_through(&self, thousandths: u64) {
+        self.let_through.store(thousandths, Ordering::SeqCst);
+        (self.wake)();
+    }
 }
 
 /// The second reader of the copy (`preview::feed`): a read asks the add-on for its block.
@@ -221,6 +232,7 @@ impl ByteSource for Reads {
         let block = bsp_addon::block::BLOCK;
         let end = (offset / block + 1).saturating_mul(block).min(self.0.len);
         self.0.asked.fetch_max(end, Ordering::SeqCst);
+        (self.0.wake)();
         Ok(buf.len().min(1))
     }
 
@@ -298,6 +310,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
         len: std::fs::metadata(&away).unwrap().len(),
         asked: AtomicU64::new(0),
         let_through: AtomicU64::new(0),
+        wake: stage.wakes.wake(),
         closed: AtomicBool::new(false),
         identity: SourceIdentity::new(b"the copy").unwrap(),
         path: away.clone(),
@@ -325,7 +338,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
     // The add-on holds more and more: the count rises, the picture still waits.
     let mut last = 0;
     for let_through in [300, 600, 900] {
-        held.let_through.store(let_through, Ordering::SeqCst);
+        held.let_through(let_through);
         stage.until("the count to rise", |app| {
             let said = app.preview.said().and_then(|said| said.strip_prefix("Buffering "));
             said.is_some_and(|count| count != format!("{last}%"))
@@ -347,7 +360,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
     assert_eq!(stage.harness.state().preview.holds(), 1, "one wait: the first fill");
 
     // The piece is held whole: the plate goes and the stream's frames play.
-    held.let_through.store(1000, Ordering::SeqCst);
+    held.let_through(1000);
     stage.until("the piece to play", |app| app.preview.said().is_none());
     stage.until("its frame in the overlay", |app| {
         let at = app.library.overlay().is_some_and(|(on, _, at)| on == id && at.is_some());

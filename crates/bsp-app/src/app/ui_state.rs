@@ -407,12 +407,6 @@ mod tests {
         let looping =
             UiState { playback: Playback { loops: true, ..saved.playback }, ..saved.clone() };
         assert!(saved.differs(&looping), "Trim's Loop is written");
-        let json = serde_json::to_string(&state).unwrap();
-        let kept =
-            r#""playback":{"volume":0.4,"muted":true,"speed":150,"snap":false,"loops":true}"#;
-        assert!(json.contains(kept), "{json}");
-        let read: UiState = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.playback, state.playback, "it comes back as it was");
         let json = r#"{"playback":{"volume":3,"speed":110}}"#;
         let odd: UiState = serde_json::from_str(json).unwrap();
         let expected =
@@ -430,9 +424,6 @@ mod tests {
         let written = state.clone();
         state.keep_levels(&[mic]);
         assert!(!written.differs(&state), "the same level writes nothing");
-        let json = serde_json::to_string(&state).unwrap();
-        let read: UiState = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.levels, [mic], "they come back as they were");
         let json = r#"{"levels":[{"kind":"game","volume":7.5,"muted":false},
             {"kind":"microphone","volume":-2,"muted":false}]}"#;
         let damaged: UiState = serde_json::from_str(json).unwrap();

@@ -24,7 +24,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 use ui_theme::toasts::Severity;
 
-use super::{Clip, Stage, WATCHDOG, Watchdog, World, shots_on};
+use super::{Clip, Stage, World, shots_on};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::fake_sheet::{self, Heard, Seen};
 use crate::app::addons::link::LinkState;
@@ -103,6 +103,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let found = vec![Discovered { folder, manifest: Ok(manifest()) }];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -307,8 +308,7 @@ fn tab(stage: &mut Stage, heard: &Heard) {
 }
 
 /// Runs frames until `done` holds for what the stand-in holds. The stand-in answers on its own
-/// thread in real time and wakes the app with each list, so the wait has the hang guard and no
-/// count of frames.
+/// thread and wakes the app with each list.
 fn until_seen(stage: &mut Stage, heard: &Heard, what: &str, done: impl Fn(&Seen) -> bool) {
     stage.until_outside(what, || done(&heard.lock().unwrap()));
 }
@@ -321,7 +321,6 @@ fn copy_all(stage: &mut Stage) -> String {
     stage.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     // egui-winit turns Ctrl+C into egui's `Copy` (with its `clipboard` feature).
     stage.harness.event(egui::Event::Copy);
-    let mut watchdog = Watchdog::new(WATCHDOG);
     loop {
         stage.wakes.drain();
         stage.harness.step();
@@ -333,7 +332,7 @@ fn copy_all(stage: &mut Stage) -> String {
         if let Some(text) = copied {
             return text;
         }
-        stage.wait("the copied text", &mut watchdog);
+        stage.wait();
     }
 }
 

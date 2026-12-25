@@ -5,8 +5,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Barrier, Condvar, Mutex};
 
 use bsp_model::time::TimeSpan;
 
@@ -19,7 +18,6 @@ use crate::target::{
     Session, Target, TargetError, TargetTraits,
 };
 use crate::verify::{Crc64Nvme, Doubt, Md5, Mismatch, Verdict, expected_etag};
-use crate::wait::Wait as _;
 
 const VIDEO: &str = "cs2/clip.mp4";
 /// The video's object on the fake.
@@ -504,11 +502,10 @@ fn a_target_that_takes_no_checksum_gives_a_copy_verified_by_size_and_etag() {
 /// Parts really go up side by side: with four lanes, four sends are inside the target
 /// at the same moment, never more, and the object, its `ETag` and its checksum are those of the
 /// file whatever order the parts finished in. Each send is held until four are inside, so a
-/// transfer that sent one part after another would hang here, and the watchdog would end it.
+/// transfer that sent one part after another would hang here.
 #[test]
 fn parts_go_up_side_by_side_on_as_many_connections_as_there_are_lanes() {
     const LANES: usize = 4;
-    let _watchdog = bsp_testkit::Watchdog::new("parts-overlap", Duration::from_secs(60));
     let bench = Bench::new("overlap").lanes(LANES);
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, 8500);
@@ -551,7 +548,6 @@ fn parts_go_up_side_by_side_on_as_many_connections_as_there_are_lanes() {
 /// holds parts 1 and 3; the resume sends part 2 and nothing else.
 #[test]
 fn an_upload_that_stopped_with_a_gap_in_its_parts_resumes_with_exactly_the_missing_ones() {
-    let _watchdog = bsp_testkit::Watchdog::new("parts-gap", Duration::from_secs(60));
     for checksum in [false, true] {
         let bench = Bench::new("gap").lanes(2);
         let target = FakeTarget::new();
@@ -561,9 +557,7 @@ fn an_upload_that_stopped_with_a_gap_in_its_parts_resumes_with_exactly_the_missi
                 return Ok(());
             }
             // Until the parts on both sides of this one are up.
-            while target.sent_parts().len() < 2 {
-                std::thread::yield_now();
-            }
+            target.await_sent_parts(2);
             Err(error(Problem::KeysRefused))
         });
         let failed = bench.upload(&refusing, &video, checksum);
@@ -590,25 +584,19 @@ fn an_upload_that_stopped_with_a_gap_in_its_parts_resumes_with_exactly_the_missi
 /// stopped, and what finished before stays in the journal.
 #[test]
 fn a_stop_ends_every_part_on_its_way_and_the_wait_for_a_lane() {
-    let _watchdog = bsp_testkit::Watchdog::new("parts-stop", Duration::from_secs(60));
     let bench = Bench::new("stop-parts").lanes(3);
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, 8500);
-    let arrived = AtomicU32::new(0);
+    let (arrived, inside) = (AtomicU32::new(0), Barrier::new(3));
     // Part 1 goes up; then three parts are inside the target at once and the stop comes.
     let stopping = Bent::on_part(&target, |part| {
         if part == 1 {
             return Ok(());
         }
-        while target.sent_parts().is_empty() {
-            std::thread::yield_now();
-        }
-        if arrived.fetch_add(1, Ordering::SeqCst) + 1 == 3 {
-            bench.wait.stop();
-        }
-        while !bench.wait.stopped() {
-            std::thread::yield_now();
-        }
+        target.await_sent_parts(1);
+        arrived.fetch_add(1, Ordering::SeqCst);
+        inside.wait();
+        bench.wait.stop();
         Err(error(Problem::Stopped))
     });
     let stopped = bench.upload(&stopping, &video, false);
@@ -626,7 +614,6 @@ fn a_stop_ends_every_part_on_its_way_and_the_wait_for_a_lane() {
 /// upload at the target stay, and the clip's next try resumes with the parts that are missing.
 #[test]
 fn a_part_that_keeps_failing_ends_the_upload_after_its_tries_and_the_next_try_resumes() {
-    let _watchdog = bsp_testkit::Watchdog::new("parts-give-up", Duration::from_secs(60));
     let bench = Bench::new("give-up");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
@@ -660,41 +647,6 @@ fn a_part_that_keeps_failing_ends_the_upload_after_its_tries_and_the_next_try_re
     assert_eq!(target.object(OBJECT), Some(bytes(LEN)));
 }
 
-/// A clip whose video is up but whose sidecar keeps failing ends too, and leaves the lanes and
-/// the target as they were: nothing half-written stays where the library would read it.
-#[test]
-fn a_sidecar_that_keeps_failing_ends_the_clip_after_its_tries() {
-    let _watchdog = bsp_testkit::Watchdog::new("sidecar-give-up", Duration::from_secs(60));
-    let bench = Bench::new("sidecar-give-up");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, LEN);
-    let sidecar = bench.path("cs2/clip.json");
-    fs::write(&sidecar, Bench::SIDECAR).unwrap();
-    let (id, journal) = (Bench::target_id(), bench.journal());
-    let clip = ClipUpload {
-        clip: Bench::CLIP,
-        target: &id,
-        video: &video,
-        picture: None,
-        sidecar: &sidecar,
-        recording: false,
-        journal: &journal,
-        checksum: false,
-    };
-    // Sends 1 to 4 are the video's parts; every send after them is the sidecar's.
-    let failing =
-        Bent::on_send(&target, |send| if send > 4 { Err(error(Problem::Busy)) } else { Ok(()) });
-    let failed = bench.with(&failing, None, |transfer| transfer.upload_clip(&clip));
-    assert!(
-        matches!(&failed, Err(TransferError::Target(error)) if error.is(Problem::Busy)),
-        "{failed:?}"
-    );
-    assert_eq!(target.objects(), [OBJECT], "the sidecar is not there, so no whole clip is");
-    let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
-    assert!(copy.verified, "the next try finds the video up and sends the sidecar");
-    assert_eq!(target.sent_parts().len(), 4 + 1, "the video went up once");
-}
-
 /// Refuses every part of the upload the journal names, and only that upload.
 fn refusing<'a>(target: &'a FakeTarget, journal: &Journal) -> Bent<'a> {
     Bent { refused_upload: journal.upload_id.clone(), ..Bent::on_send(target, |_| Ok(())) }
@@ -707,7 +659,6 @@ fn refusing<'a>(target: &'a FakeTarget, journal: &Journal) -> Bent<'a> {
 /// target takes, and aborts the old one.
 #[test]
 fn an_upload_that_landed_no_part_starts_over_with_a_new_upload_in_the_next_round() {
-    let _watchdog = bsp_testkit::Watchdog::new("stuck-empty", Duration::from_secs(60));
     let bench = Bench::new("stuck-empty").lanes(3);
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
@@ -733,7 +684,6 @@ fn an_upload_that_landed_no_part_starts_over_with_a_new_upload_in_the_next_round
 /// over with a new upload; one round with a landed part sets the count back.
 #[test]
 fn an_upload_with_parts_that_lands_none_for_its_rounds_starts_over() {
-    let _watchdog = bsp_testkit::Watchdog::new("stuck-parts", Duration::from_secs(60));
     let bench = Bench::new("stuck-parts");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);

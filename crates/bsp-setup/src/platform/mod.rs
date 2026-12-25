@@ -16,6 +16,7 @@ pub use watch::await_gone;
 
 use std::ffi::OsString;
 use std::io;
+use std::os::windows::io::IntoRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -59,24 +60,38 @@ impl Host for System {
         std::thread::sleep(std::time::Duration::from_millis(POLL_MS));
     }
 
-    /// As the app starts the recorder: no console, no handles of ours, a process group of its
-    /// own, no wait; it outlives the setup.
+    /// As the app starts the recorder (`detached`), without a wait.
     fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
-        let folder = program.parent().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        Command::new(program)
-            .args(args)
-            .current_dir(folder)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW.0 | CREATE_NEW_PROCESS_GROUP.0)
-            .spawn()
-            .map(drop)
+        detached(program, args)?.spawn().map(drop)
     }
 
     fn write_shortcut(&self, link: &Path, target: &Path) -> io::Result<()> {
         shortcut::write(link, target)
     }
+}
+
+/// Starts `program` as [`System::start`] does, but with a stdin that ends when this process does:
+/// its writing end stays open until Windows closes it with the process (`crate::handover`).
+pub fn start_until_we_end(program: &Path, args: &[OsString]) -> io::Result<()> {
+    let mut child = detached(program, args)?.stdin(Stdio::piped()).spawn()?;
+    // Nothing of ours closes a raw handle, so it goes with the process.
+    let _open_to_the_end = child.stdin.take().map(IntoRawHandle::into_raw_handle);
+    Ok(())
+}
+
+/// `program` with `args` in its own folder: no console, no handles of ours, a process group of its
+/// own, so it outlives the setup.
+fn detached(program: &Path, args: &[OsString]) -> io::Result<Command> {
+    let folder = program.parent().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0 | CREATE_NEW_PROCESS_GROUP.0);
+    Ok(command)
 }
 
 /// `text` as a NUL-terminated UTF-16 string.

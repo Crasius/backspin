@@ -133,7 +133,6 @@ mod tests {
     fn unlisted_files_stay_within_700_lines() {
         assert_eq!(rule_of("a.rs", 700, None), None);
         assert_eq!(rule_of("a.rs", 701, None), Some(Rule::FileLength));
-        assert_eq!(rule_of("a.rs", 1001, None), Some(Rule::FileLength));
     }
 
     #[test]

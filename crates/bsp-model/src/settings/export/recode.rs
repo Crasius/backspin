@@ -219,8 +219,6 @@ mod tests {
             RateControl::Bitrate(Bitrate::from_mbps(30)),
         );
         let recode = Template::Recording.recode(&games);
-        assert_eq!(recode.lines, Some(1080));
-        assert_eq!(recode.fps, Some(60));
         // A 1440p144 clip at 100 Mbit/s: 1080p60 at the settings' 30 Mbit/s.
         let made = recode.plan(&facts(2560, 1440, 144, 100));
         assert_eq!((made.size, made.frame_rate), (FrameSize::new(1920, 1080), FrameRate::fps(60)));

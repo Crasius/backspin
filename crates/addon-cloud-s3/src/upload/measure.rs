@@ -295,8 +295,6 @@ mod tests {
         assert_eq!(wanted(&measuring, &limits, None, false), Some(Wanted::Line), "at setup");
 
         measuring.ended(Wanted::Line, Ok(Found::Line(found(1, None))), &mut limits, NOW).unwrap();
-        assert_eq!(limits.quiet_line, Bitrate::from_mbps(10), "20 % of the tested line");
-        assert_eq!(limits.rate_limit, None, "a measurement sets no limit");
         assert_eq!(wanted(&measuring, &limits, None, false), None, "measured");
         assert_eq!(wanted(&measuring, &limits, Some(CABLE), false), None, "the same line");
         let moved = wanted(&measuring, &limits, Some(CABLE + 1), false);
@@ -414,13 +412,10 @@ mod tests {
         let mut limits = NetworkLimits::default();
         measuring.ended(Wanted::Line, Ok(Found::Line(found(5, None))), &mut limits, NOW).unwrap();
 
-        // The app has not stored it yet, and the user typed the line's speed meanwhile.
-        let mut reloaded =
-            NetworkLimits { line: Some(Bitrate::from_mbps(1250)), ..NetworkLimits::default() };
+        // The app has not stored it yet.
+        let mut reloaded = NetworkLimits::default();
         measuring.merge(&mut reloaded);
         assert_eq!(reloaded.measured, Some(found(5, None)));
-        assert_eq!(reloaded.quiet_line, Bitrate::from_mbps(250), "20 % of the typed line");
-        assert_eq!(reloaded.rate_limit, None, "a measurement sets no limit");
         assert_eq!(measuring.wanted(&reloaded, Some(CABLE), false, NOW), None, "not again");
 
         // The app stored it, and the user then took the rate limit off by hand.

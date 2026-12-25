@@ -15,14 +15,15 @@ paths:
 - Near-duplicates become one table test: a list of `(input, expected)` cases in one loop, each assertion naming its case.
 
 ## Time and waits
-- A test waits on an event or condition with a deadline, never a fixed time. A time-based test is repaired or deleted.
-- A repaired test waits on the event the flow produces (a channel, a condvar, a join, a done signal), not on a sleep,
-  a fixed number of frames or rounds, a poll loop whose deadline is the logic, or an assertion on elapsed time.
-- Where production code offers no such event, it gets a waiting seam (a test-only hook that signals "done" or
-  "idle"), named after what the test waits on. A longer wait is no repair.
-- Time comes from an injectable clock. Production reads the real clock; a test steps a manual clock and waits for
-  the threads between steps. A clock fed from the real one only measures and prints; it asserts no count.
-- A wall-clock deadline stays only as a hang guard that fails with what it waited for.
+- No test waits on time or depends on a clock. It blocks without a bound on the event the flow produces (a channel,
+  a condvar, a join, a done signal): no sleep, no timeout, no poll loop, no cap on frames or rounds, no assertion
+  on elapsed time.
+- If the production code offers no such event, it is rebuilt to publish one.
+- Time is an input: production reads an injected clock; a test steps a manual one and then blocks on what the step
+  causes. A clock fed from the real one is the real one.
+- The test runner alone ends a hung test (`.config/nextest.toml`), never a guard inside the test.
+- A measurement prints and asserts nothing about time: `#[ignore = "measure: <what>"]`, in a file of its own
+  (rule `testing`, Waiting).
 - A test that asserts a constant, asserts nothing that could fail, repeats another test, or passes by luck of timing is deleted.
 - Why: tests that waited on time instead of events failed at random under a loaded machine and taught agents to rerun.
 

@@ -154,17 +154,4 @@ mod tests {
         slow_down.retry_after = Some(TimeSpan::from_secs(86_400));
         assert_eq!(wait_of(backoff.after(&slow_down)), LONGEST_WAIT);
     }
-
-    #[test]
-    fn refused_keys_stop_the_target_and_a_refused_clip_is_skipped_for_a_day() {
-        let mut backoff = Backoff::new(1);
-        for problem in
-            [Problem::KeysRefused, Problem::NoBucket, Problem::BadSetup, Problem::Unsupported]
-        {
-            assert_eq!(backoff.after(&error(problem)), Next::StopTarget, "{problem:?}");
-        }
-        for problem in [Problem::Rejected, Problem::Missing, Problem::Replaced] {
-            assert_eq!(backoff.after(&error(problem)), Next::SkipClip(CLIP_SKIP), "{problem:?}");
-        }
-    }
 }

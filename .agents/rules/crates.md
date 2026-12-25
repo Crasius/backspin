@@ -18,7 +18,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 |---|---|---|---|
 | 0 | `bsp-addon` | The add-on contract: the manifest, the messages, the block, frame-in and paint-list formats as plain data | none |
 | 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | addon |
-| 1 | `bsp-testkit` | Test support: `Watchdog`, `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
+| 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
 | 1 | `bsp-ring` | The replay buffer: GOP-aligned packet ring with a byte budget | model |
 | 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library index, the clip's lock, add-on discovery, retention | model, addon |
 | 1 | `bsp-input` | Mouse and key input samples: the log, the typing guard, the companion file, the trail and key models, their mesh and its rasteriser | model |
@@ -181,7 +181,7 @@ Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin a
 ## Engine
 
 **RS-ENG-01 Injectable clock.** Code reads time only through the clock in `bsp-model` (QPC in production, a manual clock in tests). `Instant::now` and `SystemTime::now` are disallowed elsewhere.
-- Why: capture, audio and events must share one time base (PL-06), and pipeline tests must drive time without sleeping (RS-TEST-06).
+- Why: capture, audio and events must share one time base (PL-06), and pipeline tests must drive time without waiting on it (RS-TEST-08).
 - Enforced by: `disallowed-methods` in `clippy.toml`; the clock implementation carries the one `#[expect]`.
 
 **RS-ENG-02 Allocation-free steady state.** Each pipeline step that runs per frame, per packet or per audio buffer (ring push and evict, packet copy, timestamp mapping, detector tick, fusion step) has a test that warms it up, runs 10,000 steps under the `bsp-testkit` counting allocator and asserts zero allocations. The allocator never ships.

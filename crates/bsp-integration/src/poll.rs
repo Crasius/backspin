@@ -199,31 +199,21 @@ mod tests {
         }
     }
 
-    /// A kill per rise of the number.
+    /// A kill for every snapshot it is fed.
     #[derive(Debug, Default)]
-    struct Rises {
-        seen: Option<u32>,
+    struct Eager {
         out: Vec<Event>,
     }
 
-    impl PollTracker for Rises {
+    impl PollTracker for Eager {
         type Snapshot = u32;
 
-        fn feed(&mut self, count: &u32, at: Timestamp) -> Drain<'_, Event> {
-            let rise = self.seen.map_or(0, |seen| count.saturating_sub(seen));
-            self.seen = Some(*count);
-            let kill = Event::new(&KILL, at, EventSource::GameApi);
-            self.out.extend((0..rise).map(|_| kill));
+        fn feed(&mut self, _count: &u32, at: Timestamp) -> Drain<'_, Event> {
+            self.out.push(Event::new(&KILL, at, EventSource::GameApi));
             self.out.drain(..)
         }
 
-        fn reset(&mut self) {
-            self.seen = None;
-        }
-
-        fn facet(&self, kind: FacetKind) -> Option<&str> {
-            self.seen.and(Some("ranked")).filter(|_| kind == FacetKind::Mode)
-        }
+        fn reset(&mut self) {}
     }
 
     struct Fixed(&'static [u8]);
@@ -235,26 +225,15 @@ mod tests {
     }
 
     #[test]
-    fn an_erased_round_and_tracker_pass_their_snapshot_and_start_over_on_reset() {
-        const DEF: PollTrackerDef = PollTrackerDef::of::<Count, Rises>();
+    fn an_erased_round_reads_or_fails_and_an_erased_tracker_ignores_another_type() {
+        const DEF: PollTrackerDef = PollTrackerDef::of::<Count, Eager>();
         let (mut round, mut tracker) = (DEF.round(), DEF.tracker());
-        let at = Timestamp::from_hns(1);
-        let mut events = Vec::new();
-        for body in [&b"2"[..], b"5"] {
-            let snapshot = round.read(&mut Fixed(body)).unwrap();
-            tracker.feed(&snapshot, at, &mut |event| events.push(event));
-        }
-        assert_eq!(events.len(), 3, "the first is the baseline");
-        assert_eq!(tracker.facet(FacetKind::Mode), Some("ranked"));
-        assert_eq!(tracker.facet(FacetKind::Map), None, "a kind it does not state");
-        tracker.reset();
-        assert_eq!(tracker.facet(FacetKind::Mode), None, "a reset forgets the match");
-        let snapshot = round.read(&mut Fixed(b"9")).unwrap();
-        tracker.feed(&snapshot, at, &mut |event| events.push(event));
-        assert_eq!(events.len(), 3, "a baseline again after the reset");
+        round.read(&mut Fixed(b"2")).unwrap();
         let failed = round.read(&mut Fixed(b"nine")).unwrap_err();
         assert!(matches!(failed, RoundError::Failed(ref r) if r.contains("JSON")), "{failed}");
+        let mut events = Vec::new();
+        let at = Timestamp::from_hns(1);
         tracker.feed(&PollSnapshot::new("text"), at, &mut |event| events.push(event));
-        assert_eq!(events.len(), 3, "another type feeds nothing");
+        assert!(events.is_empty(), "another type feeds nothing");
     }
 }

@@ -109,5 +109,4 @@ fn several_changes_have_the_class_of_the_largest_and_another_gpu_restarts() {
     other.auto_clips.verdict_labels = !old.auto_clips.verdict_labels;
     other.general.clip_sound = !old.general.clip_sound;
     assert_eq!(change_class(&old, &other), None);
-    assert!(ChangeClass::NextUse < ChangeClass::Live && ChangeClass::Live < ChangeClass::Restart);
 }

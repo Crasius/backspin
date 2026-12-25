@@ -77,6 +77,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let found = vec![shipped(), found("share", "Network share (NAS)", 99)];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.settle();
     stage.open(Page::Addons);
     stage
@@ -201,6 +202,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     let mut parts = world.parts();
     parts.addons = AddonParts { found: vec![shipped()], dial: Arc::clone(&dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -297,6 +299,7 @@ fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
     let found = vec![found(ID, "Cloud S3", bsp_addon::CONTRACT)];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });

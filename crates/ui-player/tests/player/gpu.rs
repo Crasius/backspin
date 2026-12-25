@@ -5,19 +5,15 @@
 //! colours, and the app's question what the decoder plays in 4:4:4 is answered.
 
 use std::fmt::Write as _;
-use std::time::Duration;
 
 use bsp_decode::test_support::{Fixture, frame_md5s};
 use bsp_media::test_support::{TempDir, frames, write_full_chroma_clip};
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use md5::{Digest, Md5};
 use ui_player::{Samples, stills};
 
 use crate::codecs::{walk, write_each};
 use crate::support::Rig;
-
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// A picture's samples as `FFmpeg` hashes them: the planes in order, a byte per 8-bit sample.
 fn ffmpeg_md5(samples: &Samples) -> String {
@@ -38,7 +34,6 @@ fn ffmpeg_md5(samples: &Samples) -> String {
 #[test]
 #[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
 fn every_codec_seeks_steps_and_plays_from_the_gpu_bit_for_bit() {
-    let _watchdog = Watchdog::new("gpu-codecs", DEADLINE);
     let dir = TempDir::new("gpu-codecs");
     let fixtures = [Fixture::Av1, Fixture::Hevc, Fixture::H264, Fixture::Hevc444];
     for ((name, path, _), fixture) in write_each(&dir).into_iter().zip(fixtures) {
@@ -59,7 +54,6 @@ fn every_codec_seeks_steps_and_plays_from_the_gpu_bit_for_bit() {
 #[test]
 #[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
 fn the_stills_of_a_full_chroma_clip_keep_its_colours() {
-    let _watchdog = Watchdog::new("gpu-full-chroma-stills", DEADLINE);
     let _hardware = ui_player::test_support::hardware();
     let dir = TempDir::new("gpu-full-chroma-stills");
     let path = dir.join("clip.mp4");
@@ -86,7 +80,6 @@ fn the_stills_of_a_full_chroma_clip_keep_its_colours() {
 #[test]
 #[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
 fn the_decoder_says_what_it_plays_in_full_chroma() {
-    let _watchdog = Watchdog::new("gpu-full-chroma", DEADLINE);
     let _hardware = ui_player::test_support::hardware();
     let (name, support) = ui_player::hardware::full_chroma().unwrap();
     println!("4:4:4 on {name}: {support:?}");

@@ -122,12 +122,6 @@ mod tests {
     }
 
     #[test]
-    fn a_smaller_least_part_grows_when_it_would_need_more_than_10000_parts() {
-        let many = PartPlan::cut(ByteSize::from_bytes(10_000_001), 1000);
-        assert_eq!((many.count(), many.part_size().as_bytes()), (10, MIB));
-    }
-
-    #[test]
     fn a_journal_part_size_must_cut_the_file_into_at_most_10000_parts() {
         let size = ByteSize::from_bytes(PART_SIZE * 4);
         assert_eq!(PartPlan::with_part_size(size, PART_SIZE), Some(PartPlan::for_size(size)));

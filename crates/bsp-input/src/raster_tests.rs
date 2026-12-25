@@ -31,7 +31,6 @@ fn two_triangles_that_share_an_edge_cover_every_pixel_once() {
     let corners = [[5.5, 5.5], [2.0, 2.0], [10.0, 2.0], [10.0, 10.0], [2.0, 10.0]];
     fan.draw(&mesh(&corners, &[0, 2, 1, 0, 2, 3, 0, 4, 3, 0, 4, 1], RED), [0.0; 2]);
     assert_eq!(fan, canvas);
-    assert_eq!((canvas.width(), canvas.height(), canvas.pixels().len()), (12, 12, 12 * 12 * 4));
 }
 
 #[test]

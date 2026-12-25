@@ -16,7 +16,6 @@ use bsp_model::game::GameIntegration;
 use bsp_model::settings::RuleTable;
 use bsp_model::time::{ManualClock, WallTime};
 use bsp_store::library;
-use bsp_testkit::Watchdog;
 
 use super::live::Live;
 use super::run::Run;
@@ -275,13 +274,12 @@ impl Harness {
     pub(super) fn settle(&mut self) {
         loop {
             self.control.disk.await_idle();
-            let mut took = false;
-            while let Ok(message) = self.reports.try_recv() {
-                self.take(message);
-                took = true;
-            }
-            if !took {
+            let came: Vec<ControlMessage> = self.reports.try_iter().collect();
+            if came.is_empty() {
                 break;
+            }
+            for message in came {
+                self.take(message);
             }
         }
     }
@@ -293,7 +291,7 @@ impl Harness {
     }
 
     /// Waits for the next message (a disk report or a fetch's result) and hands it on. It blocks
-    /// on the channel: each test's `Watchdog` is the hang guard.
+    /// on the channel.
     pub(super) fn take_next(&mut self) {
         let message = self.reports.recv().expect("the harness holds a sender");
         self.take(message);
@@ -507,7 +505,6 @@ pub(super) fn near(actual: TimeSpan, expected: TimeSpan) -> bool {
 
 #[test]
 fn detector_events_save_an_auto_clip_by_the_trigger_policy() {
-    let _watchdog = Watchdog::new("detector auto clips", Duration::from_secs(60));
     let mut harness = Harness::new("policy", "the-finals", settings());
     assert!(
         harness.control.holder_run().live.as_ref().unwrap().detector_on(),
@@ -546,7 +543,6 @@ fn detector_events_save_an_auto_clip_by_the_trigger_policy() {
 /// 90 s; with a 15 s pre-roll the window starts at 85 s, so that clip lost its first 5 s.
 #[test]
 fn three_kills_40_s_apart_in_a_two_minute_buffer_keep_the_first_kills_pre_roll() {
-    let _watchdog = Watchdog::new("ring limit", Duration::from_secs(60));
     let mut settings = settings();
     edit_rules(&mut settings, "the-finals", |rules| {
         // The kills make a multi-kill and bring its row's seconds.
@@ -571,7 +567,6 @@ fn three_kills_40_s_apart_in_a_two_minute_buffer_keep_the_first_kills_pre_roll()
 
 #[test]
 fn detector_events_route_only_while_the_runs_game_runs_its_detector() {
-    let _watchdog = Watchdog::new("detector routing", Duration::from_secs(60));
     let mut off = settings();
     off.auto_clips.disabled_games = vec![GameId::new("the-finals")];
     for (name, game, settings) in [("cs2", "cs2", settings()), ("off", "the-finals", off)] {

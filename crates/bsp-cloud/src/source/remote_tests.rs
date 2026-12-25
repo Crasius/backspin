@@ -4,28 +4,27 @@
 //!
 //! No test waits a time: a request is held at the target's gate until the test lets it go, a
 //! test waits for what the stream shows (`Stream::wait_for`), and "nothing more is fetched" is
-//! said once every lane rests (`fetch`, Resting lanes). The rate beside a game runs on a manual
-//! clock the test moves.
+//! said once every lane rests (`fetch`, Resting lanes). The streams run on a clock the test steps
+//! (`StepClock`): the pauses between two tries, the patience and the rate beside a game pass in
+//! the moment the test steps over them.
 
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use bsp_media::test_support::record;
 use bsp_media::{ByteSource, Mp4File};
-use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
-use bsp_testkit::Watchdog;
 
 use super::test_target::{
-    BLOCK, Slow, TestDir, copy_of, env, env_with_lanes, open, video_ranges, write_long_clip,
+    BLOCK, Slow, TestDir, copy_of, env, env_on, env_with_lanes, open, video_ranges, write_long_clip,
 };
 use super::{Cache, StreamState, fetch_layout, layout_object, layout_to_store};
 use crate::target::fake::{FakeTarget, ROOT};
 use crate::target::{Problem, Target, TargetTraits};
+use crate::wait::StepClock;
 
-const DEADLINE: Duration = Duration::from_secs(120);
 /// Fast enough that the read-ahead's rate holds no test back.
 const FAST: Bitrate = Bitrate::from_mbps(4000);
 
@@ -56,7 +55,8 @@ impl Rig {
         let copy = copy_of(&object, &bytes);
         let slow = Arc::new(Slow::new(fake));
         let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
-        let cache = Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(QpcClock));
+        let cache =
+            Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(StepClock::new()));
         Self { dir, bytes, copy, slow, target, cache }
     }
 
@@ -88,7 +88,6 @@ fn blocks_of((offset, len): (u64, u64)) -> std::ops::RangeInclusive<u64> {
 
 #[test]
 fn the_first_frame_shows_after_the_index_and_one_block_and_a_seek_after_one_more() {
-    let _watchdog = Watchdog::new("stream-first-frame", DEADLINE);
     let rig = Rig::new("first-frame", 120);
     let local = rig.local();
     assert!(local.duration() >= TimeSpan::from_secs(119), "a 2-minute clip");
@@ -141,7 +140,6 @@ fn the_first_frame_shows_after_the_index_and_one_block_and_a_seek_after_one_more
 /// at the line's speed.
 #[test]
 fn the_blocks_of_one_read_are_fetched_side_by_side_and_the_window_fills_behind_them() {
-    let _watchdog = Watchdog::new("stream-lanes", DEADLINE);
     let rig = Rig::new("lanes", 120);
     let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env_with_lanes(5));
     let far = source.len() / BLOCK / 2;
@@ -171,7 +169,6 @@ fn the_blocks_of_one_read_are_fetched_side_by_side_and_the_window_fills_behind_t
 
 #[test]
 fn the_map_of_held_blocks_is_handed_out_when_it_changed_and_ends_with_the_stream() {
-    let _watchdog = Watchdog::new("stream-map", DEADLINE);
     let rig = Rig::new("map", 60);
     let mut setup = env(None);
     setup.setup.ahead = 0;
@@ -206,7 +203,6 @@ fn the_map_of_held_blocks_is_handed_out_when_it_changed_and_ends_with_the_stream
 /// disk, and the disk is free again when the clip closes.
 #[test]
 fn the_whole_clip_is_fetched_behind_the_first_read_and_what_is_held_is_never_fetched_again() {
-    let _watchdog = Watchdog::new("stream-whole", DEADLINE);
     let rig = Rig::new("whole", 120);
     let mut env = env_with_lanes(5);
     env.setup.whole = true;
@@ -246,7 +242,6 @@ fn the_whole_clip_is_fetched_behind_the_first_read_and_what_is_held_is_never_fet
 
 #[test]
 fn a_replaced_object_ends_the_stream_for_good_and_takes_its_cache() {
-    let _watchdog = Watchdog::new("stream-replaced", DEADLINE);
     let rig = Rig::new("replaced", 60);
     let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env(None));
     let mut buf = [0_u8; 64];
@@ -260,7 +255,6 @@ fn a_replaced_object_ends_the_stream_for_good_and_takes_its_cache() {
     let far = source.len() - 64;
     assert!(source.read_at(far, &mut buf).is_err(), "no byte of the other object");
     assert_eq!(stream.state(), StreamState::Replaced);
-    assert!(stream.state().sentence().unwrap().contains("replaced"));
     assert!(source.read_at(0, &mut buf).is_err(), "nor a block fetched before: no mixed picture");
     assert_eq!(rig.cache.size().as_bytes(), 0, "the blocks of the object that was are gone");
     stream.try_again();
@@ -277,26 +271,29 @@ fn a_replaced_object_ends_the_stream_for_good_and_takes_its_cache() {
 
 #[test]
 fn a_lost_connection_buffers_then_says_so_and_try_again_resumes() {
-    let _watchdog = Watchdog::new("stream-lost", DEADLINE);
     let rig = Rig::new("lost", 60);
-    let setup = env(None);
-    let patience = setup.setup.patience;
-    let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, setup);
+    let clock = StepClock::new();
+    let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env_on(&clock));
     let mut buf = [0_u8; 64];
     source.read_at(0, &mut buf).unwrap();
-    stream.wait_for(|seen| seen.stats.held == 5);
+    let before = stream.wait_for(|seen| seen.stats.held == 5 && seen.at_rest()).stats.requests;
 
     rig.slow.fail_reads(Some(Problem::Unreachable));
     let far = source.len() - 64;
-    let started = QpcClock.now();
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| source.read_at(far, &mut [0_u8; 64]));
-        stream.wait_for(|seen| seen.state == StreamState::Buffering);
+        // The pause before each new try: it doubles from the first up to half the patience. The
+        // sixth try is the first after the patience of 400 ms, and its failure the stream's end.
+        for (tries, pause) in (1..).zip([20, 40, 80, 160, 200]) {
+            let tried = before + tries;
+            let seen = stream.wait_for(|seen| seen.stats.requests == tried && seen.at_rest());
+            assert_eq!(seen.state, StreamState::Buffering, "try {tries}");
+            clock.advance(TimeSpan::from_millis(pause));
+        }
         let failed = reader.join().unwrap();
         assert!(failed.is_err(), "the read ends once the patience is used up");
     });
-    let waited = QpcClock.now().since(started);
-    assert!(waited >= patience, "buffering for the patience first: {waited}");
+    assert_eq!(stream.stats().requests, before + 6);
     assert_eq!(stream.state(), StreamState::Lost);
     assert!(stream.state().can_try_again() && stream.detail().is_some());
     assert!(source.read_at(far, &mut buf).is_err(), "and fails at once while lost");
@@ -311,11 +308,14 @@ fn a_lost_connection_buffers_then_says_so_and_try_again_resumes() {
 
     // A failure that passes within the patience is never shown: the read just takes longer.
     let middle = source.len() / 2;
+    let before = stream.wait_at_rest().stats.requests;
     rig.slow.fail_reads(Some(Problem::Busy));
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| source.read_at(middle, &mut [0_u8; 64]));
-        stream.wait_for(|seen| seen.state == StreamState::Buffering);
+        let seen = stream.wait_for(|seen| seen.stats.requests == before + 1 && seen.at_rest());
+        assert_eq!(seen.state, StreamState::Buffering);
         rig.slow.fail_reads(None);
+        clock.advance(TimeSpan::from_millis(20));
         assert_eq!(reader.join().unwrap().unwrap(), 64);
     });
     assert_eq!(stream.state(), StreamState::Ready);
@@ -323,7 +323,6 @@ fn a_lost_connection_buffers_then_says_so_and_try_again_resumes() {
 
 #[test]
 fn a_target_that_refuses_or_lost_the_object_ends_the_stream_with_its_reason() {
-    let _watchdog = Watchdog::new("stream-ended", DEADLINE);
     for (problem, state) in [
         (Problem::KeysRefused, StreamState::Refused),
         (Problem::NoBucket, StreamState::Refused),
@@ -334,7 +333,6 @@ fn a_target_that_refuses_or_lost_the_object_ends_the_stream_with_its_reason() {
         let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env(None));
         assert!(source.read_at(0, &mut [0_u8; 8]).is_err());
         assert_eq!(stream.state(), state);
-        assert!(state.is_ended() && state.sentence().is_some());
     }
     // A copy that is not verified, or a target that cannot serve ranges, opens no stream.
     let rig = Rig::new("unplayable", 20);
@@ -353,19 +351,17 @@ fn a_target_that_refuses_or_lost_the_object_ends_the_stream_with_its_reason() {
     assert_eq!(open_with(&rig.copy), Err(std::io::ErrorKind::InvalidInput));
 }
 
-/// The read-ahead beside a game, on a manual clock: three seconds of it bring three seconds
-/// of the allowed rate, to within the one block that may start at the last moment, whatever the
-/// machine's load (it failed twice under a loaded gate while it ran on the real clock).
+/// The read-ahead beside a game: three seconds of the clock bring three seconds of the allowed
+/// rate, to within the one block that may start at the last moment.
 #[test]
 fn while_a_game_runs_the_read_ahead_takes_one_lane_and_one_and_a_half_times_the_bitrate() {
-    let _watchdog = Watchdog::new("stream-rate", DEADLINE);
     let rig = Rig::new("rate", 120);
     // 4 Mbit/s: the read-ahead may take 750,000 bytes a second.
     let bitrate = Bitrate::from_mbps(4);
     let allowed: u64 = 750_000;
-    let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(0));
-    let mut setup = env_with_lanes(4);
-    setup.clock = Arc::new(clock.clone());
+    let clock = StepClock::new();
+    let mut setup = env_on(&clock);
+    setup.setup.lanes = 4;
     setup.game = Arc::new(|| true);
     setup.setup.ahead = 1 << 30;
     let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), bitrate, setup);
@@ -373,7 +369,6 @@ fn while_a_game_runs_the_read_ahead_takes_one_lane_and_one_and_a_half_times_the_
     stream.wait_at_rest();
     for _ in 0..300 {
         clock.advance(TimeSpan::from_millis(10));
-        stream.nudge();
         stream.wait_at_rest();
     }
     let stats = stream.stats();
@@ -387,7 +382,6 @@ fn while_a_game_runs_the_read_ahead_takes_one_lane_and_one_and_a_half_times_the_
 
 #[test]
 fn the_fetch_thread_is_placed_at_its_start_and_before_every_block() {
-    let _watchdog = Watchdog::new("stream-placement", DEADLINE);
     let rig = Rig::new("placement", 20);
     let calls = Arc::new(AtomicU64::new(0));
     let counted = Arc::clone(&calls);
@@ -403,7 +397,6 @@ fn the_fetch_thread_is_placed_at_its_start_and_before_every_block() {
 
 #[test]
 fn a_recording_opens_from_its_layout_object_without_a_request_for_the_video() {
-    let _watchdog = Watchdog::new("stream-layout", DEADLINE);
     let rig = Rig::new("layout", 0);
     let local = rig.local();
     assert!(local.is_fragmented());
@@ -447,7 +440,6 @@ fn a_recording_opens_from_its_layout_object_without_a_request_for_the_video() {
 /// no read position and is no buffering.
 #[test]
 fn a_read_ahead_past_the_window_is_served_without_taking_a_fetch_away() {
-    let _watchdog = Watchdog::new("stream-read-ahead", DEADLINE);
     let rig = Rig::new("read-ahead", 60);
     let (source, stream) = open(&rig.target, &rig.cache, (3, &rig.copy), FAST, env(None));
     let far = source.len() / BLOCK - 1;
@@ -468,7 +460,6 @@ fn a_read_ahead_past_the_window_is_served_without_taking_a_fetch_away() {
 /// waited for a count that had passed). A stream sends nothing before its first read.
 #[test]
 fn a_stream_sends_no_request_before_its_first_read() {
-    let _watchdog = Watchdog::new("stream-idle", DEADLINE);
     let rig = Rig::new("idle", 20);
     let (source, stream) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, env_with_lanes(5));
     let rested = stream.wait_at_rest().stats;
@@ -482,7 +473,6 @@ fn a_stream_sends_no_request_before_its_first_read() {
 /// clip whole; the viewer's stream that opens on the same clip then fetches only the rest.
 #[test]
 fn a_previews_stream_fetches_near_its_reads_and_the_viewers_stream_takes_its_blocks_over() {
-    let _watchdog = Watchdog::new("stream-near", DEADLINE);
     let rig = Rig::new("near", 120);
     let mut near = env_with_lanes(5);
     near.setup = super::StreamSetup {
@@ -491,7 +481,6 @@ fn a_previews_stream_fetches_near_its_reads_and_the_viewers_stream_takes_its_blo
         ahead_most: u64::MAX,
         ..near.setup
     };
-    assert!(!super::StreamSetup::near().whole, "a preview never fetches the clip whole");
     let (preview, previewed) = open(&rig.target, &rig.cache, (1, &rig.copy), FAST, near);
     let blocks = previewed.stats().blocks;
     let mut buffer = [0_u8; 64];
@@ -519,7 +508,6 @@ fn a_previews_stream_fetches_near_its_reads_and_the_viewers_stream_takes_its_blo
 /// a quarter of the requests or fewer.
 #[test]
 fn the_whole_clip_comes_in_runs_of_blocks_with_a_fraction_of_the_requests() {
-    let _watchdog = Watchdog::new("stream-runs", DEADLINE);
     let mut seen = Vec::new();
     for run in [BLOCK, 16 * BLOCK] {
         let rig = Rig::new("runs", 120);
@@ -547,7 +535,6 @@ fn the_whole_clip_comes_in_runs_of_blocks_with_a_fraction_of_the_requests() {
 /// lanes; the first answer that is served lets every lane fetch again.
 #[test]
 fn a_refused_stream_asks_once_a_try_again_and_fetches_on_every_lane_once_it_is_served() {
-    let _watchdog = Watchdog::new("stream-refused", DEADLINE);
     let rig = Rig::new("refused", 120);
     let mut env = env_with_lanes(5);
     env.setup.whole = true;
@@ -565,10 +552,13 @@ fn a_refused_stream_asks_once_a_try_again_and_fetches_on_every_lane_once_it_is_s
         assert_eq!(seen.stats.requests, first + click, "click {click}: one request");
         assert_eq!(seen.state, StreamState::Refused);
     }
+    // The first answer comes alone; the requests after it are held until four lanes have one.
     rig.slow.fail_reads(None);
+    rig.slow.allow(Some(1));
     stream.try_again();
     assert_eq!(source.read_at(0, &mut [0_u8; 8]).unwrap(), 8);
-    let stats = stream.wait_for(|seen| seen.stats.held == seen.stats.blocks).stats;
-    assert!(stats.most_at_once >= 4, "{stats:?}");
+    stream.wait_for(|seen| seen.stats.most_at_once >= 4);
+    rig.slow.allow(None);
+    stream.wait_for(|seen| seen.stats.held == seen.stats.blocks);
     assert_eq!(stream.state(), StreamState::Ready);
 }

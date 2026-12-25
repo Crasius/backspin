@@ -1,0 +1,304 @@
+//! Links to clips: what the menu offers, the file each quality plays, what goes when a link ends or
+//! is not made, and that nothing of it happens by itself while a game runs.
+
+use std::fs;
+use std::path::Path;
+
+use bsp_addon::message::ToAddon;
+use bsp_addon::message::action::{Action, Does, REMOVE_FROM_PC, SHARE_LINK};
+use bsp_ipc::{ExportFailure, VideoAsk};
+use bsp_model::stats::RecorderState;
+use bsp_store::library;
+use serde_json::{Value, json};
+
+use super::move_tests::upload;
+use super::rig::{OWN, Rig, Running, STRIP, Work, in_game};
+use super::upload_tests::ready;
+use crate::addon::addon_id;
+use crate::ui::Ask;
+
+const GB: u64 = 1_000_000_000;
+const COPY_LINK: &str = "copy_link";
+const STOP_SHARING: &str = "stop_sharing";
+
+/// A rig whose plan includes links and whose clips go up by hand alone.
+fn sharing() -> Rig {
+    let rig = Rig::by_hand(GB);
+    rig.service.set(|state| state.can_share = Some(true));
+    rig
+}
+
+fn started(rig: &Rig) -> Running<'_> {
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    running
+}
+
+/// The entries about links in the menu of clip 1.
+fn links(running: &Running<'_>) -> Vec<Action> {
+    let mut menu = running.menu(1, true);
+    menu.retain(|entry| [SHARE_LINK, COPY_LINK, STOP_SHARING].contains(&entry.id.as_str()));
+    menu
+}
+
+fn ids(menu: &[Action]) -> Vec<&str> {
+    menu.iter().map(|entry| entry.id.as_str()).collect()
+}
+
+/// Shares clip 1 in `quality`; the address on the clipboard.
+fn share(running: &Running<'_>, quality: &str) -> String {
+    let job = running.pick((SHARE_LINK, Some(quality)), 1);
+    let (sentence, link) = running.copied(job).expect("the link is made");
+    assert_eq!(sentence.as_deref(), Some("Link copied."));
+    link.expect("the link is copied")
+}
+
+/// The one link the service holds: its address and what the app said of it.
+fn held(rig: &Rig) -> (String, Value) {
+    let state = rig.service.now();
+    assert_eq!(state.shares.len(), 1, "{:?}", state.shares);
+    let (id, share) = state.shares.first_key_value().expect("counted");
+    (state.link(id), share.clone())
+}
+
+/// The bytes of the object `share` names as `name`.
+fn object(rig: &Rig, share: &Value, name: &str) -> Vec<u8> {
+    let id = share[name].as_str().expect("it is named");
+    rig.service.now().objects[id].bytes.clone()
+}
+
+/// Nothing a job wrote on this PC is left.
+fn assert_no_file_left(rig: &Rig) {
+    let folder = rig.paths.addon_dir(&addon_id()).join("share");
+    let left: Vec<_> = fs::read_dir(folder).into_iter().flatten().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+fn rename(video: &Path, title: &str) {
+    let mut sidecar = library::read_entry(video).expect(OWN).sidecar;
+    sidecar.title = Some(title.to_owned());
+    let json = serde_json::to_vec(&sidecar).expect(OWN);
+    fs::write(video.with_extension("json"), json).expect(OWN);
+}
+
+/// Raw of a clip with one sound track needs no new file: the clip goes up as it is and its own
+/// object plays, beside its picture. The menu then copies the link at once, tells the service of a
+/// rename first, and Stop sharing takes the link and the strip, not the clip.
+#[test]
+fn net_a_clip_with_one_sound_track_is_shared_as_it_lies() {
+    let rig = sharing();
+    let video = rig.mp4(1, 1);
+    let running = started(&rig);
+    let menu = links(&running);
+    assert_eq!(ids(&menu), [SHARE_LINK]);
+    let Does::Confirms { choices, .. } = &menu[0].does else { panic!("{menu:?}") };
+    let answers: Vec<_> = choices.iter().map(|c| (c.id.as_str(), c.suggested)).collect();
+    assert_eq!(answers, [("everywhere", false), ("raw", true)], "the default is Raw");
+
+    let link = share(&running, "raw");
+    let (address, told) = held(&rig);
+    let copy = Rig::copy(&video).expect("the clip went up");
+    assert_eq!(link, address);
+    assert_eq!(told["objectId"], json!(copy.object));
+    assert_eq!(told["posterId"], json!(copy.sibling("jpg")));
+    assert_eq!(
+        (&told["previewCount"], object(&rig, &told, "previewId")),
+        (&json!(20), STRIP.to_vec())
+    );
+    assert_eq!((&told["quality"], &told["game"]), (&json!("raw"), &json!("Test Game")));
+    assert_eq!(
+        (&told["width"], &told["height"], &told["fps"]),
+        (&json!(320), &json!(180), &json!(30.0))
+    );
+    assert!(told["codecs"].as_str().is_some_and(|codecs| codecs.starts_with("av01.")), "{told}");
+    assert!(rig.worker.jobs.lock().expect(OWN).is_empty(), "no file is made");
+    assert_eq!(rig.service.now().objects.len(), 4, "the clip's three and the strip");
+
+    let menu = links(&running);
+    assert_eq!(ids(&menu), [COPY_LINK, STOP_SHARING]);
+    assert!(matches!(&menu[0].does, Does::CopiesText { text, .. } if *text == link), "{menu:?}");
+    rename(&video, "An ace");
+    assert_eq!(links(&running)[0].does, Does::Runs, "the page has the old name");
+    let (_, again) = running.copied(running.invoke(COPY_LINK, 1)).expect("it is told");
+    let (address, told) = held(&rig);
+    assert_eq!((again.as_deref(), &told["title"]), (Some(link.as_str()), &json!("An ace")));
+    assert_eq!(address, link);
+    assert!(matches!(links(&running)[0].does, Does::CopiesText { .. }), "told once");
+
+    assert!(running.done(running.invoke(STOP_SHARING, 1)).is_ok());
+    {
+        let state = rig.service.now();
+        assert!(state.shares.is_empty());
+        assert_eq!(state.objects.len(), 3, "the strip went, the clip stays");
+        assert!(state.objects.contains_key(&copy.object) && video.exists());
+    }
+    assert_eq!(ids(&links(&running)), [SHARE_LINK]);
+    assert_no_file_left(&rig);
+    running.stop();
+}
+
+/// A browser plays the first sound track alone, so Raw of a clip with two gets a file of its own
+/// with the same picture; the clip itself stays off the cloud. All of it goes with the link.
+#[test]
+fn net_a_clip_with_two_sound_tracks_gets_a_mixed_file() {
+    let rig = sharing();
+    let video = rig.mp4(1, 2);
+    let running = started(&rig);
+    let _link = share(&running, "raw");
+    let jobs = rig.worker.jobs.lock().expect(OWN).clone();
+    assert_eq!((jobs.len(), &jobs[0].video, &jobs[0].source), (1, &VideoAsk::Keep, &video));
+    let (_, told) = held(&rig);
+    assert_eq!(object(&rig, &told, "posterId"), b"a picture");
+    assert_eq!(object(&rig, &told, "previewId"), STRIP);
+    assert_eq!(rig.service.now().objects.len(), 3, "the file, the picture, the strip");
+    assert!(Rig::copy(&video).is_none());
+    assert_no_file_left(&rig);
+
+    // Another run of the program knows the link.
+    running.stop();
+    let running = started(&rig);
+    assert_eq!(ids(&links(&running)), [COPY_LINK, STOP_SHARING]);
+    assert!(running.done(running.invoke(STOP_SHARING, 1)).is_ok());
+    let state = rig.service.now();
+    assert!(state.shares.is_empty() && state.objects.is_empty() && video.exists());
+    drop(state);
+    running.stop();
+}
+
+/// A clip that is only in the cloud is brought to a file of the job's own first.
+#[test]
+fn net_a_clip_only_in_the_cloud_is_fetched_for_a_copy_that_plays_everywhere() {
+    let rig = sharing();
+    let video = rig.mp4(1, 1);
+    let running = started(&rig);
+    upload(&running);
+    assert!(running.done(running.invoke(REMOVE_FROM_PC, 1)).is_ok());
+    assert!(!video.exists());
+    let _link = share(&running, "everywhere");
+    let jobs = rig.worker.jobs.lock().expect(OWN).clone();
+    assert!(matches!(jobs[0].video, VideoAsk::Preset { .. }), "{:?}", jobs[0].video);
+    assert_ne!(jobs[0].source, video);
+    let (_, told) = held(&rig);
+    let codecs = told["codecs"].as_str().expect("named").to_owned();
+    assert!(codecs.starts_with("avc1.") && codecs.ends_with(", mp4a.40.2"), "{codecs}");
+    assert_eq!((&told["quality"], rig.service.now().objects.len()), (&json!("everywhere"), 5));
+    assert!(!video.exists(), "the clip stays in the cloud");
+    assert_no_file_left(&rig);
+    running.stop();
+}
+
+/// A link that is not made leaves no file here and none in the cloud, and says why in plain words.
+#[test]
+fn net_a_link_that_is_not_made_leaves_nothing_behind() {
+    let rig = sharing();
+    let _video = rig.mp4(1, 2);
+    let running = started(&rig);
+    *rig.worker.work.lock().expect(OWN) = Work::Fails(ExportFailure::TenBit);
+    let why = running.done(running.pick((SHARE_LINK, Some("everywhere")), 1)).expect_err("HDR");
+    assert!(why.contains("HDR") && why.contains("Raw"), "{why}");
+
+    *rig.worker.work.lock().expect(OWN) = Work::Waits;
+    let job = running.pick((SHARE_LINK, Some("raw")), 1);
+    running.send(&ToAddon::Cancel { job });
+    assert_eq!(running.done(job), Err("No link was made.".to_owned()));
+
+    *rig.worker.work.lock().expect(OWN) = Work::Makes;
+    rig.service.set(|state| {
+        state.once.push(("POST", "/shares", 403, super::service::problem("sharing-not-allowed")));
+    });
+    let why = running.done(running.pick((SHARE_LINK, Some("raw")), 1)).expect_err("refused");
+    assert!(why.contains("Your plan"), "{why}");
+    let state = rig.service.now();
+    assert!(state.objects.is_empty() && state.uploads.is_empty() && state.shares.is_empty());
+    drop(state);
+    assert_no_file_left(&rig);
+    running.stop();
+}
+
+/// Cancel while the bytes are on their way ends the calls and clears what the store had: for the
+/// clip's own upload and for a file made for the link.
+#[test]
+fn net_a_link_cancelled_during_its_upload_holds_no_space() {
+    for sounds in [1, 2] {
+        let rig = sharing();
+        let video = rig.mp4(1, sounds);
+        let running = started(&rig);
+        rig.service.set(|state| state.stalls_from = Some(1));
+        let job = running.pick((SHARE_LINK, Some("raw")), 1);
+        rig.service.until("the part is on its way", |state| state.stalled > 0);
+        running.send(&ToAddon::Cancel { job });
+        assert_eq!(running.done(job), Err("No link was made.".to_owned()), "{sounds}");
+        rig.service.until("the connections close", |state| state.open == 0);
+        let state = rig.service.now();
+        assert!(state.objects.is_empty() && state.shares.is_empty());
+        assert!(sounds == 1 || state.uploads.is_empty(), "a made file is not resumed");
+        drop(state);
+        assert!(Rig::copy(&video).is_none() && video.exists());
+        assert_no_file_left(&rig);
+        running.stop();
+    }
+}
+
+/// The entry follows the plan while the program runs: a menu that opens has an old account read
+/// again. Without the ability a link can still be ended; a service from before the links, or an
+/// app that copies no text of a job, shows no entry.
+#[test]
+fn net_the_entry_comes_and_goes_with_the_plan() {
+    let rig = sharing();
+    rig.service.set(|state| state.can_share = None);
+    let _video = rig.mp4(1, 2);
+    let running = started(&rig);
+    assert_eq!(ids(&links(&running)), Vec::<&str>::new(), "an older service");
+    let changes = |can_share| {
+        rig.service.set(|state| state.can_share = Some(can_share));
+        running.pass(60);
+        let _asks = running.menu(1, true);
+        running.until(|page| page.can_share == can_share);
+    };
+    changes(true);
+    assert_eq!(ids(&links(&running)), [SHARE_LINK]);
+    assert!(running.menu(1, false).iter().all(|entry| entry.id != SHARE_LINK), "an older app");
+    let _link = share(&running, "raw");
+    changes(false);
+    assert_eq!(ids(&links(&running)), [STOP_SHARING]);
+    changes(true);
+    assert_eq!(ids(&links(&running)), [COPY_LINK, STOP_SHARING], "the link was not lost");
+    running.stop();
+}
+
+/// An edited clip is another video than its link plays: it is shared anew, and the old link ends.
+#[test]
+fn net_an_edited_clip_is_shared_anew() {
+    let rig = sharing();
+    let video = rig.mp4(1, 2);
+    let running = started(&rig);
+    let old = share(&running, "raw");
+    bsp_media::test_support::write_nal_clip(&video, bsp_model::clip::VideoCodec::Hevc);
+    assert_eq!(ids(&links(&running)), [SHARE_LINK, STOP_SHARING]);
+    let new = share(&running, "everywhere");
+    assert!(new != old && held(&rig).0 == new, "one link, the new one");
+    assert_eq!(rig.service.now().objects.len(), 3, "the old link's files went");
+    running.stop();
+}
+
+/// While a game runs the program neither reads the links nor deletes a file of one; what the user
+/// picks by hand goes on, as an upload does.
+#[test]
+fn net_in_a_game_a_link_is_made_by_hand_alone() {
+    let rig = sharing();
+    let _video = rig.mp4(1, 2);
+    let running = started(&rig);
+    running.recorder_says(in_game());
+    let asked = rig.service.calls("/api/");
+    let _menu = running.menu(1, true);
+    running.ask(Ask::Opened);
+    running.pass(1000);
+    assert_eq!(rig.service.calls("/api/"), asked, "nothing connects by itself");
+    let _link = share(&running, "raw");
+    let listed = rig.service.calls("GET /api/v1/shares");
+    running.pass(1000);
+    assert_eq!(rig.service.calls("GET /api/v1/shares"), listed);
+    assert!(running.done(running.invoke(STOP_SHARING, 1)).is_ok());
+    assert!(rig.service.now().shares.is_empty());
+    running.stop();
+}

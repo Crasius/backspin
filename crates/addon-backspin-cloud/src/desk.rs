@@ -4,7 +4,10 @@
 //! - **The gates**, in order: signed in, the account read, a plan running; then this PC's
 //!   connection (none, or metered).
 //! - **The account is read** (`GET` of the account and the space, on `cloud-account`) when the page
-//!   opens, after an upload ended, after the user deleted a clip there, and every [`ROUND`]. These
+//!   opens, after an upload ended, after the user deleted a clip there or made or ended a link,
+//!   when a clip's menu opens and the last read is older than [`MENU`] (what the menu offers
+//!   follows the plan, and the next menu shows it), and every [`ROUND`]. The links are read with
+//!   it (`crate::share`). These
 //!   reads are the add-on's own: they wait while a game runs, and one on its way is hung up when
 //!   a game starts. By hand, and so also during a game, it is read when the pointer comes back to
 //!   the page after a trip to the account page, and for a clip the user asked to upload before the
@@ -43,11 +46,14 @@ use crate::service::answers::{Account, PlanStatus, Storage};
 use crate::service::sign_in::{self, Attempt, Outcome};
 use crate::service::{Api, News, NoRoom, Refused, Why};
 use crate::settings::{self, CloudStorageSettings, account_id};
+use crate::share::Shares;
 use crate::target::{CloudTarget, Ways, sweep};
 use crate::ui::{Ask, Model, Room, Stand};
 
 /// The add-on's normal round of the account (our own).
 const ROUND: TimeSpan = TimeSpan::from_secs(900);
+/// How old the account may be when a menu asks (our own).
+const MENU: TimeSpan = TimeSpan::from_secs(60);
 /// The shortest wait after a read that failed (our own).
 const SOONEST: TimeSpan = TimeSpan::from_secs(60);
 /// How long a sign-in waits for the browser (our own: time to sign up and find the mail).
@@ -82,6 +88,7 @@ pub(crate) struct Office {
     pub(crate) post: Post<Mail>,
     /// What the threads that serve the app know.
     pub(crate) standing: Arc<Mutex<Standing>>,
+    pub(crate) shares: Arc<Shares>,
     /// What the page shows.
     pub(crate) page: Arc<Mutex<Model>>,
 }
@@ -117,6 +124,8 @@ pub(crate) struct CloudDesk {
     storage: Storage,
     /// The add-on reads the account from then on.
     next_read: Timestamp,
+    /// When the last read came back well.
+    read_at: Option<Timestamp>,
     /// The read on its way, and whether the user asked for it.
     reading: Option<(Arc<Api>, bool)>,
     /// Why the last read failed.
@@ -152,6 +161,7 @@ impl CloudDesk {
             account: None,
             storage: Storage::default(),
             next_read,
+            read_at: None,
             reading: None,
             trouble: None,
             attempt: None,
@@ -310,9 +320,12 @@ impl CloudDesk {
         }
         let api = Arc::new(Api::new(Arc::clone(&self.office.ways.tokens)));
         self.reading = Some((Arc::clone(&api), by_hand));
-        let post = self.office.post.clone();
+        let (post, shares) = (self.office.post.clone(), Arc::clone(&self.office.shares));
         spawn("cloud-account", move || {
-            let read = api.account().and_then(|account| Ok((account, api.storage()?)));
+            let read = api.account().and_then(|account| {
+                shares.refresh(&api, &account_id(&account.email), account.can_share());
+                Ok((account, api.storage()?))
+            });
             // Its connections close with it.
             drop(api);
             post.own(Mail::Read(read));
@@ -351,6 +364,7 @@ impl CloudDesk {
             }
         };
         self.next_read = now + ROUND;
+        self.read_at = Some(now);
         self.trouble = None;
         self.storage = storage;
         self.take_account(account, moves);
@@ -403,7 +417,13 @@ impl CloudDesk {
                 self.signed_out(Some("Your sign-in ended. Sign in again to go on."), moves);
             }
             News::Gone => self.is_purge_due = true,
-            News::Deleted => self.next_read = self.now(),
+            News::Changed => self.next_read = self.now(),
+            News::Menu => {
+                let now = self.now();
+                if self.trouble.is_none() && self.read_at.is_some_and(|at| now.since(at) >= MENU) {
+                    self.next_read = now;
+                }
+            }
             News::NoRoom(room) => {
                 let until = self.now() + AGAIN;
                 self.shortage = Some(Shortage { room, until, is_tried: false });
@@ -446,6 +466,7 @@ impl CloudDesk {
             note: self.note.clone(),
             trouble: self.trouble.clone(),
             leaving: self.leaving,
+            can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
             status: status.clone(),
             is_paused,
@@ -628,6 +649,8 @@ impl Desk for CloudDesk {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
             takes_clips: self.is_signed_in() && self.has_running_plan(),
+            can_share: self.is_signed_in() && self.account.as_ref().is_some_and(Account::can_share),
+            link_quality: self.settings.link_quality,
         };
         let model = self.model(status, paused);
         *self.office.page.lock().unwrap_or_else(PoisonError::into_inner) = model;

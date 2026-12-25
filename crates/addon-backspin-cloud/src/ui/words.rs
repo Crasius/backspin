@@ -5,6 +5,7 @@ use bsp_addon::message::status::Activity;
 use ui_widgets::controls::chips::Tone;
 
 use super::{Model, Room};
+use crate::share::Quality;
 use crate::target::HELD;
 
 /// A gigabyte as plans count it.
@@ -108,6 +109,19 @@ fn size(bytes: u64) -> String {
         1..10_000 => format!("{} GB", tenths / 10),
         _ if tenths % 10_000 < 1_000 => format!("{} TB", tenths / 10_000),
         _ => format!("{}.{} TB", tenths / 10_000, tenths % 10_000 / 1_000),
+    }
+}
+
+/// What a link of `quality` plays.
+pub(super) const fn plays(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Raw => {
+            "Links play your clip exactly as recorded. Some older devices may not play it."
+        }
+        Quality::Everywhere => {
+            "Links play a smaller 1080p copy that works on every phone and PC. It takes a little \
+             of your storage."
+        }
     }
 }
 

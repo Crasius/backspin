@@ -204,7 +204,7 @@ impl Front {
                     view.close();
                 }
             }
-            ToAddon::ClipActions { ask, clips } => {
+            ToAddon::ClipActions { ask, clips, .. } => {
                 let front = Arc::clone(self);
                 spawn("cloud-s3-menu", move || {
                     let offers = actions::offered(&front.site, &clips);
@@ -300,8 +300,12 @@ impl Front {
             return Some(asked);
         }
         if actions::is_here(&self.site, &asked.clip) {
-            let done =
-                FromAddon::Done { job: asked.job, outcome: Outcome::Nothing, sentence: None };
+            let done = FromAddon::Done {
+                job: asked.job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            };
             self.end(&asked, &done);
             return None;
         }
@@ -329,7 +333,7 @@ impl Front {
                 {
                     tracing::warn!("The apps were not told of the change: {error}");
                 }
-                FromAddon::Done { job: number, outcome, sentence }
+                FromAddon::Done { job: number, outcome, sentence, copies: None }
             }
             Err(sentence) => FromAddon::Failed { job: number, sentence },
         };

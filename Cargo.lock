@@ -127,6 +127,7 @@ dependencies = [
  "bsp-addon-kit",
  "bsp-cloud",
  "bsp-ipc",
+ "bsp-media",
  "bsp-model",
  "bsp-store",
  "chrono",

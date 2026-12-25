@@ -10,10 +10,12 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::shots;
 use ui_theme::theme;
 
 use super::page::Page;
 use super::{Ask, Model, Room, Stand};
+use crate::share::Quality;
 
 type State = (Page, Model, Vec<Ask>);
 
@@ -49,6 +51,15 @@ fn shown(model: &Model) -> Harness<'static, State> {
 /// What a click on the button `label` asks for, past the pointer's coming to the page.
 fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
     harness.get_by_role_and_label(Role::Button, label).click();
+    harness.run();
+    let mut asks = std::mem::take(&mut harness.state_mut().2);
+    asks.retain(|ask| *ask != Ask::Back);
+    asks
+}
+
+/// What a click on the list entry `label` asks for.
+fn asked_of(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
+    harness.get_by_label(label).click();
     harness.run();
     let mut asks = std::mem::take(&mut harness.state_mut().2);
     asks.retain(|ask| *ask != Ask::Back);
@@ -95,6 +106,7 @@ fn states() -> Vec<(&'static str, Model)> {
         ("no-answer", Model { stand: Stand::Unread, trouble, ..Model::default() }),
         ("no-plan", signed_in(Stand::NoPlan)),
         ("running", working),
+        ("links", Model { can_share: true, ..running(120 * GB, Room::Fits) }),
         ("almost-full", running(231 * GB, Room::Fits)),
         ("full", full),
         ("held", held),
@@ -166,6 +178,19 @@ fn running_it_shows_the_space_and_takes_the_rules() {
     assert_eq!(rules.after_upload, AfterUpload::Remove);
 }
 
+/// A plan with links has the choice of what they play; one without shows nothing of them.
+#[test]
+fn what_a_link_plays_is_picked_while_the_plan_includes_links() {
+    let mut page = shown(&state("links"));
+    page.get_by_label(super::words::plays(Quality::Raw));
+    page.get_by_role_and_label(Role::ComboBox, "Link quality").click();
+    page.run();
+    let asks = asked_of(&mut page, "Plays everywhere");
+    let [Ask::Rules(rules)] = asks.as_slice() else { panic!("{asks:?}") };
+    assert_eq!(rules.link_quality, Quality::Everywhere);
+    assert!(shown(&state("running")).query_by_label("Link quality").is_none());
+}
+
 /// The one thing that is wrong with the space or the plan stands under the bar with the button
 /// that helps; space held by unfinished uploads offers nothing to buy.
 #[test]
@@ -219,4 +244,16 @@ fn the_pointer_that_comes_back_is_told_once() {
     page.event(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
     page.run();
     assert_eq!(page.state().2, [Ask::Back, Ask::Back]);
+}
+
+#[test]
+#[ignore = "shots: only writes the page's boards; run with BSP_SHOTS set and --ignored"]
+fn every_state_is_shot_in_both_palettes() {
+    for (name, model) in states() {
+        for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+            let mut page = harness(model.clone(), theme);
+            page.run();
+            shots::save(&mut page, &format!("cloud-{name}-{palette}")).unwrap();
+        }
+    }
 }

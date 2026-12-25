@@ -89,6 +89,9 @@ pub enum Note {
         result: Result<(Outcome, Option<String>), String>,
         slots: u64,
     },
+    /// A finished job made this text for the user: it goes on the clipboard. The job's own
+    /// `Finished` follows.
+    Copies(String),
     /// The add-on changed `clip` on the disk.
     Changed(String),
     /// Open view `open` failed or the add-on ended under it.
@@ -184,7 +187,11 @@ impl Board {
                     running.progress = Some(progress);
                 }
             }
-            FromAddon::Done { job, outcome, sentence } => {
+            FromAddon::Done { job, outcome, sentence, copies } => {
+                // Only a job the app runs reaches the user's clipboard.
+                if self.jobs.iter().any(|running| running.number == job) {
+                    self.notes.extend(copies.map(Note::Copies));
+                }
                 self.finish(job, Ok((outcome, sentence)));
             }
             FromAddon::Failed { job, sentence } => self.finish(job, Err(sentence)),

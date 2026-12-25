@@ -31,6 +31,7 @@ use super::front::{Facts, Front};
 use super::mailbox::{Mailbox, Post};
 use super::recorder::RecorderLink;
 use super::{Desk, Pages, Place};
+use crate::export::InFront;
 use crate::pacing::Pacing;
 use crate::program::{self, Program};
 use crate::threads;
@@ -61,6 +62,9 @@ pub struct Setup {
     /// How the program's waits follow `clock` (`crate::pacing`): real time with the QPC
     /// clock, or a test's clock it steps.
     pub pacing: Pacing,
+    /// Whether a game is in front, by Windows' word on the window there or a test's
+    /// (`crate::export`).
+    pub in_front: Arc<InFront>,
     /// The program runs in its own process: it opens its log and lowers its thread.
     pub own_process: bool,
 }
@@ -77,6 +81,7 @@ impl Setup {
             instance: addon_instance(id)?,
             keys: KeyStore::owner(),
             pacing: Pacing::real(),
+            in_front: Arc::default(),
             own_process: true,
         })
     }
@@ -118,7 +123,7 @@ pub fn serve<D: Desk>(
     let Some(mut program) = Program::claim(&setup.instance)? else {
         return Ok(Ended::OtherInstance);
     };
-    let Setup { paths, clock, keys, pacing, .. } = setup;
+    let Setup { paths, clock, keys, pacing, in_front, .. } = setup;
     if setup.own_process {
         program.open_log(&paths, package.log, Arc::clone(&clock));
     }
@@ -134,7 +139,7 @@ pub fn serve<D: Desk>(
     }
     let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
-    let facts = Arc::new(Facts::default());
+    let facts = Arc::new(Facts::new(Arc::clone(&in_front)));
     let Parts { desk, place, pages } = build(Ground {
         paths: paths.clone(),
         clock: Arc::clone(&clock),
@@ -153,7 +158,7 @@ pub fn serve<D: Desk>(
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
-    let recorder = RecorderLink::new(setup.recorder_pipe, post.clone());
+    let recorder = RecorderLink::new(setup.recorder_pipe, post.clone(), in_front);
     Control::new(ControlSetup {
         paths,
         clock,

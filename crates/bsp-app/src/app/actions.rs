@@ -15,7 +15,8 @@
 //! (the menu of a selected clip for the selection's sample too); a picked entry runs as an add-on
 //! job (an entry for the selection as one job per selected clip; a clip on which that action
 //! already runs is left alone, and a job that ends without a sentence, as one does for a clip its
-//! add-on had nothing to do for, toasts nothing), opens the add-on's sheet over the app
+//! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
+//! the clipboard with its end), opens the add-on's sheet over the app
 //! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
 //! dialog deletes the clip here only once the add-on reports the copy gone (`addons::ui::Kept`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
@@ -312,6 +313,7 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 WaysOut::new(ToastAction::copy("Copy message", sentence)),
             );
         }
+        Note::Copies(text) => ctx.copy_text(text),
         Note::Changed(_) => app.library.refresh(&app.background),
         Note::ViewResult { open, done } => {
             let sheet = &mut app.addons_kept.sheet;

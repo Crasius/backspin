@@ -18,6 +18,7 @@ fn every_to_addon() -> Vec<ToAddon> {
         ToAddon::ClipActions {
             ask: 4,
             clips: vec![clip(), "0190f3c2a1b04c5e9d7a6b5c4d3e2f11".to_owned()],
+            copies_text: true,
         },
         ToAddon::Invoke {
             job: 7,
@@ -82,7 +83,12 @@ fn every_from_addon() -> Vec<FromAddon> {
         does: Does::Confirms {
             title: "t".to_owned(),
             text: "x".to_owned(),
-            choices: vec![Choice { id: "a".to_owned(), label: "A".to_owned(), destructive: true }],
+            choices: vec![Choice {
+                id: "a".to_owned(),
+                label: "A".to_owned(),
+                destructive: true,
+                suggested: true,
+            }],
         },
     };
     let copies = Action {
@@ -116,6 +122,7 @@ fn every_from_addon() -> Vec<FromAddon> {
             job: 7,
             outcome: Outcome::Changed,
             sentence: Some("The clip is back on this PC.".to_owned()),
+            copies: Some("https://example.com/s/1".to_owned()),
         },
         FromAddon::Failed { job: 7, sentence: "The bucket did not answer.".to_owned() },
         FromAddon::ViewOpened { open: 3 },
@@ -161,11 +168,16 @@ fn the_wire_shape_of_a_message_is_as_documented() {
             .unwrap();
     assert_eq!(ready, FromAddon::StreamState { stream: 2, state: StreamState::Ready });
     let done: FromAddon = serde_json::from_str(r#"{"type":"done","body":{"job":1}}"#).unwrap();
-    assert_eq!(done, FromAddon::Done { job: 1, outcome: Outcome::Nothing, sentence: None });
+    assert_eq!(
+        done,
+        FromAddon::Done { job: 1, outcome: Outcome::Nothing, sentence: None, copies: None }
+    );
     // A menu's ask names every clip at once, and its answer holds an offer per clip.
-    let ask = ToAddon::ClipActions { ask: 3, clips: vec!["07".to_owned(), "08".to_owned()] };
+    let clips = vec!["07".to_owned(), "08".to_owned()];
+    let ask = ToAddon::ClipActions { ask: 3, clips, copies_text: false };
     let wire = serde_json::json!({"type":"clip_actions","body":{"ask":3,"clips":["07","08"]}});
     assert_eq!(serde_json::to_value(&ask).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<ToAddon>(wire).unwrap(), ask, "an older app's ask");
     let answer = r#"{"type":"actions","body":{"ask":3,"offers":[
         {"clip":"07","actions":[{"id":"bring_back","label":"Bring back"}]},
         {"clip":"08","actions":[]}]}}"#;

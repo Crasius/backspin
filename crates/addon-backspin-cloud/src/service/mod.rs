@@ -25,13 +25,23 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use ureq::http::{Request, StatusCode};
 
-use self::answers::{Account, Storage};
+use self::answers::{Account, ShareList, ShareRow, Shared, Storage};
 use self::tokens::{Access, Tokens};
 
 /// What the app calls itself, for the service's count of versions.
 const USER_AGENT: &str = concat!("Backspin/", env!("CARGO_PKG_VERSION"));
-/// The front of every problem type of the storage calls.
-const PROBLEM: &str = "tag:northbyte.sh,2026:storage/";
+/// The front of every problem type; the part up to its last slash names the calls it belongs to.
+const PROBLEM: &str = "tag:northbyte.sh,2026:";
+
+/// The calls of the links.
+const SHARES: &str = "/api/v1/shares";
+
+/// `id` as part of a path: an id of the service, and nothing that could name another path. A
+/// sidecar is a file anyone can write.
+pub(crate) fn id_of(id: &str) -> Result<&str, TargetError> {
+    let is_id = id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+    is_id.then_some(id).ok_or_else(|| TargetError::new(Problem::Missing, "no such clip"))
+}
 
 /// What happened that the control thread has to know, from whichever thread met it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +50,11 @@ pub(crate) enum News {
     SignInEnded,
     /// A stored object is gone, though no one asked for it here.
     Gone,
-    /// The user deleted a stored object: the space changed.
-    Deleted,
+    /// Stored objects came or went by the user's hand, or the plan changed: the account is read
+    /// again.
+    Changed,
+    /// A clip's menu opened and was answered with what is known of the account.
+    Menu,
     /// An upload did not fit.
     NoRoom(NoRoom),
 }
@@ -65,6 +78,8 @@ pub(crate) enum Why {
     SignedOut,
     /// No plan runs.
     NoPlan,
+    /// The plan does not include links.
+    NotAllowed,
     /// The object does not fit.
     NoSpace { used: u64, limit: u64 },
     /// The upload's reservation ran out.
@@ -162,6 +177,35 @@ impl Api {
         self.ask(&Ask::new("Reading the used space", "GET", "/api/v1/storage"))
     }
 
+    /// The links of the account.
+    pub(crate) fn shares(&self) -> Result<Vec<ShareRow>, Refused> {
+        let ask = Ask::new("Reading the links", "GET", SHARES);
+        self.ask::<ShareList>(&ask).map(|list| list.shares)
+    }
+
+    /// Makes the link that `body` describes, or gives the one of the same object its words.
+    pub(crate) fn share(&self, body: Value) -> Result<Shared, Refused> {
+        const WHAT: &str = "Making the link";
+        let shared: Shared = self.ask(&Ask::new(WHAT, "POST", SHARES).with(body))?;
+        if self.tokens.hosts().may_open(&shared.url) {
+            return Ok(shared);
+        }
+        let what = format!("{WHAT}: its address is not one of Backspin Cloud");
+        Err(Refused::new(Why::Other, Problem::Rejected, what))
+    }
+
+    /// Ends the link `id`; what it played stays stored.
+    pub(crate) fn unshare(&self, id: &str) -> Result<(), Refused> {
+        let path = format!("{SHARES}/{}", id_of(id)?);
+        self.ask(&Ask::new("Ending the link", "DELETE", path))
+    }
+
+    /// Deletes the stored object `object`.
+    pub(crate) fn delete_object(&self, object: &str) -> Result<(), Refused> {
+        let path = format!("/api/v1/storage/objects/{}", id_of(object)?);
+        self.ask(&Ask::new("Deleting the clip", "DELETE", path))
+    }
+
     /// Makes `ask`; an empty answer reads as `()` (module doc).
     pub(crate) fn ask<T: DeserializeOwned>(&self, ask: &Ask) -> Result<T, Refused> {
         let access = self.tokens.access()?;
@@ -236,9 +280,13 @@ struct ProblemBody {
 /// The refusal an answer names (module doc).
 fn refusal(what: &str, status: u16, answer: &Answer) -> Refused {
     let body: ProblemBody = serde_json::from_str(&answer.text).unwrap_or_default();
-    let name = body.r#type.strip_prefix(PROBLEM).unwrap_or_default();
+    let known = body.r#type.strip_prefix(PROBLEM).unwrap_or_default();
+    let name = known.rsplit('/').next().unwrap_or_default();
     let (why, problem, words) = match (name, status) {
         ("no-plan", _) => (Why::NoPlan, Problem::KeysRefused, "no plan runs"),
+        ("sharing-not-allowed", _) => {
+            (Why::NotAllowed, Problem::KeysRefused, "the plan does not include links")
+        }
         ("not-enough-space", _) => {
             let room = Why::NoSpace { used: body.used_bytes, limit: body.limit_bytes };
             (room, Problem::Full, "the storage is full")
@@ -285,12 +333,13 @@ mod tests {
     /// The type decides, not the status; an answer without a known type goes by its status.
     #[test]
     fn a_refusal_is_told_by_its_type() {
-        let typed = |name: &str| format!(r#"{{"type":"{PROBLEM}{name}","usedBytes":7}}"#);
+        let typed = |name: &str| format!(r#"{{"type":"{PROBLEM}storage/{name}","usedBytes":7}}"#);
         let full = refused(409, &typed("not-enough-space"));
         assert_eq!(full.why, Why::NoSpace { used: 7, limit: 0 });
         assert_eq!(full.error.problem, Problem::Full);
         assert_eq!(refused(409, &typed("parts-missing")).error.problem, Problem::Missing);
         assert_eq!(refused(403, &typed("no-plan")).why, Why::NoPlan);
+        assert_eq!(refused(403, &typed("sharing-not-allowed")).why, Why::NotAllowed);
         assert_eq!(refused(410, &typed("upload-expired")).why, Why::Expired);
         assert_eq!(refused(502, &typed("store-refused")).error.problem, Problem::Rejected);
         let busy = refused(503, &typed("store-busy"));

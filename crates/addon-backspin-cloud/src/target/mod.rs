@@ -56,7 +56,7 @@ use crate::service::answers::{
     Begun, HeldParts, Stored, StoredPage, Unfinished, UnfinishedList, counted,
 };
 use crate::service::tokens::Tokens;
-use crate::service::{Api, Ask, News, NoRoom, Refused, Tell, Why};
+use crate::service::{Api, Ask, News, NoRoom, Refused, Tell, Why, id_of};
 use crate::settings::account_id;
 
 /// The smallest part the service takes, but for an upload's last.
@@ -198,8 +198,7 @@ impl CloudTarget {
 
     fn remove(&self, object: &str) -> Result<(), TargetError> {
         self.ways.reads.forget(object);
-        let path = format!("/api/v1/storage/objects/{object}");
-        self.api.ask(&Ask::new("Deleting the clip", "DELETE", path)).map_err(TargetError::from)
+        self.api.delete_object(object).map_err(TargetError::from)
     }
 
     /// Sends `request` to the store with `body`; an answer of 300 or above is the failure it
@@ -418,7 +417,7 @@ impl Target for CloudTarget {
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.remove(id_of(&remote.object)?)?;
-        (self.ways.tell)(News::Deleted);
+        (self.ways.tell)(News::Changed);
         Ok(())
     }
 
@@ -431,13 +430,6 @@ impl Target for CloudTarget {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// `id` as part of a path: an id of the service, and nothing that could name another path. A
-/// sidecar is a file anyone can write.
-fn id_of(id: &str) -> Result<&str, TargetError> {
-    let is_id = id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
-    is_id.then_some(id).ok_or_else(|| TargetError::new(Problem::Missing, "no such clip"))
 }
 
 /// What the add-on clears at its start (`bsp_addon_kit::copies::Sweep`): the journals too old to

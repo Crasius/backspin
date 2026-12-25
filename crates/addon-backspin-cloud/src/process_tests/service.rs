@@ -1,6 +1,6 @@
 //! A stand-in for the service and its store on a loopback port, written from the contract: the
 //! sign-in's three addresses, the account, the space, the uploads with their parts, the objects
-//! and their signed addresses. A test sets what it answers ([`StandIn::set`]) and reads what it
+//! and their signed addresses, the links. A test sets what it answers ([`StandIn::set`]) and reads what it
 //! was asked ([`StandIn::calls`]).
 //!
 //! It is strict where the real one is: a part with another length than signed, without its
@@ -52,6 +52,11 @@ pub struct State {
     pub plan: Option<&'static str>,
     pub email: &'static str,
     pub limit: u64,
+    /// The plan's `canShare`; `None` is a service from before the links, without their calls.
+    pub can_share: Option<bool>,
+    /// The links by their ids, each as the app described it.
+    pub shares: BTreeMap<String, Value>,
+    pub blocked: bool,
     pub deletion_at: Option<String>,
     pub uploads: BTreeMap<String, Upload>,
     pub objects: BTreeMap<String, Object>,
@@ -93,6 +98,11 @@ impl State {
     fn id(&mut self) -> String {
         self.ids += 1;
         format!("00000000-0000-7000-8000-{:012x}", self.ids)
+    }
+
+    /// The address of the link `id`; none may reach a log.
+    pub fn link(&self, id: &str) -> String {
+        format!("http://127.0.0.1:{}/s/veiled-{id}", self.port)
     }
 
     /// Whether it was asked `call`.
@@ -396,8 +406,12 @@ fn api(state: &mut State, call: &Call) -> Reply {
     match (&*call.method, &*steps) {
         ("GET", ["account"]) => {
             let plan = state.plan.map(|status| {
-                json!({ "id": "Space250Gb", "gigabytes": 250, "status": status,
-                        "paidThrough": "2027-01-18T10:00:00+00:00", "cancelAtPeriodEnd": false })
+                let mut plan = json!({ "id": "Space250Gb", "gigabytes": 250, "status": status,
+                        "paidThrough": "2027-01-18T10:00:00+00:00", "cancelAtPeriodEnd": false });
+                if let Some(can_share) = state.can_share {
+                    plan["canShare"] = json!(can_share);
+                }
+                plan
             });
             reply(
                 200,
@@ -450,6 +464,48 @@ fn api(state: &mut State, call: &Call) -> Reply {
             state.uploads.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
         }
         (_, ["storage", "uploads", id, what]) => upload(state, id, what, &body),
+        (method, ["shares", rest @ ..]) if state.can_share.is_some() => {
+            shares(state, (method, rest), body)
+        }
+        _ => missing(),
+    }
+}
+
+fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {
+    match call {
+        ("GET", []) => {
+            let row = |(id, share): (&String, &Value)| {
+                json!({ "id": id, "objectId": share["objectId"], "url": state.link(id),
+                        "title": share["title"], "quality": share["quality"],
+                        "createdAt": "2027-01-18T10:00:00+00:00", "views": 3,
+                        "blocked": state.blocked })
+            };
+            let rows: Vec<Value> = state.shares.iter().map(row).collect();
+            reply(200, &json!({ "shares": rows }))
+        }
+        ("POST", []) => {
+            if state.can_share != Some(true) {
+                return reply(403, &problem("sharing-not-allowed"));
+            }
+            let object = |name: &str| body[name].as_str().map(str::to_owned);
+            let is_stored =
+                |id: Option<String>| id.is_none_or(|id| state.objects.contains_key(&id));
+            if object("objectId").is_none()
+                || !["objectId", "posterId", "previewId"].into_iter().map(object).all(is_stored)
+            {
+                return missing();
+            }
+            let held = state.shares.iter().find(|(_, share)| share["objectId"] == body["objectId"]);
+            let held = held.map(|(id, _)| id.clone());
+            let status = if held.is_some() { 200 } else { 201 };
+            let id = held.unwrap_or_else(|| state.id());
+            state.shares.insert(id.clone(), body);
+            let created = "2027-01-18T10:00:00+00:00";
+            reply(status, &json!({ "id": id, "url": state.link(&id), "createdAt": created }))
+        }
+        ("DELETE", [id]) => {
+            state.shares.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
+        }
         _ => missing(),
     }
 }

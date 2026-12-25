@@ -1,11 +1,16 @@
 //! The kit's Win32 calls, each behind a safe function: the add-on's end of a view's section,
 //! the word to the app that the control pipe is served, the placement of work threads and their
-//! priority. Nothing here touches another process's
-//! memory or threads (rule `anticheat`).
-#![expect(unsafe_code, reason = "Win32 section, priority and CPU set calls; one call per block")]
+//! priority, the process of the window in front and the export worker's process. Nothing here
+//! touches another process's memory or threads (rule `anticheat`).
+#![expect(
+    unsafe_code,
+    reason = "Win32 section, priority, CPU set and window calls; one call per block"
+)]
 
 pub mod cpu;
 pub mod section;
+pub mod window;
+pub mod worker;
 
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 

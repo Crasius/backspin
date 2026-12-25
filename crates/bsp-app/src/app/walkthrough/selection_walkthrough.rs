@@ -73,9 +73,14 @@ fn dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => fake::offers(*ask, clips, offered),
+        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, offered),
         ToAddon::Invoke { job, action, clip: Some(clip), .. } => {
-            let nothing = FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None };
+            let nothing = FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            };
             match action.as_str() {
                 UPLOAD_NOW => {
                     let mut queued = queued.lock().unwrap();

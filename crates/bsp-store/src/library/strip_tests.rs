@@ -48,7 +48,7 @@ fn a_strip_over_the_budget_is_kept_at_half_the_size() {
     let one = noise(384 * 216 * 4);
     let cells: Vec<&[u8]> = (0..KEPT_CELLS).map(|_| one.as_slice()).collect();
     let strip = Strip::join(384, KEPT_HEIGHT, &cells).expect("joins");
-    assert!(strip.jpeg().expect("encodes").len() > KEPT_BUDGET, "the test's strip is too tame");
+    assert!(strip.to_jpeg().expect("encodes").len() > KEPT_BUDGET, "the test's strip is too tame");
     let half = strip.halved().expect("halves");
     assert_eq!((half.cell_width, half.height, half.cells), (192, 108, 16));
     assert_eq!(half.pixels.len(), 192 * 108 * 16 * 4);

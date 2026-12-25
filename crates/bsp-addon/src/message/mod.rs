@@ -68,6 +68,11 @@ pub enum ToAddon {
     ClipActions {
         ask: u64,
         clips: Vec<String>,
+        /// The app puts the text a finished job carries ([`FromAddon::Done`], `copies`) on the
+        /// clipboard. Left out by a base that does not: an add-on then offers no entry whose job
+        /// ends in one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copies_text: bool,
     },
     /// Run action `action` as job `job`: on `clip`, or on none for an action of the add-on
     /// itself, with the `choice` of its confirmation when it asked one.
@@ -174,6 +179,10 @@ pub enum FromAddon {
         outcome: Outcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sentence: Option<String>,
+        /// A text the job made for the user, which the app puts on the clipboard: only from an
+        /// entry offered to an ask that said `copies_text`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copies: Option<String>,
     },
     /// Job `job` failed or was cancelled; why, in the user's words.
     Failed {

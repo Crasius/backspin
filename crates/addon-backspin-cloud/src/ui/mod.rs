@@ -6,7 +6,8 @@
 //! - **Signed in without a plan**: "Open account page" and the account.
 //! - **Running**: the switch of the uploads with their state in words; the used space as a line
 //!   and a bar, with the one thing that is wrong under it, if one is; the account. At the right the
-//!   kit's rules' cards (`bsp_addon_kit::view::rules`).
+//!   kit's rules' cards (`bsp_addon_kit::view::rules`) and, while the plan includes links, what a
+//!   link plays.
 //! - **The plan ended**: until when the clips play.
 //!
 //! **Data, not calls.** The page reads [`Model`], which the control thread keeps current
@@ -72,6 +73,8 @@ pub(crate) struct Model {
     pub(crate) trouble: Option<String>,
     /// The clips only in the cloud, while the page asks whether to sign out.
     pub(crate) leaving: Option<usize>,
+    /// The plan includes links to clips.
+    pub(crate) can_share: bool,
     pub(crate) settings: CloudStorageSettings,
     pub(crate) status: Status,
     pub(crate) is_paused: bool,

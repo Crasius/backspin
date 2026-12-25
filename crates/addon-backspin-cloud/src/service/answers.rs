@@ -30,6 +30,11 @@ impl Account {
     pub(crate) fn has_running_plan(&self) -> bool {
         self.plan.as_ref().is_some_and(|plan| plan.status != PlanStatus::Ended)
     }
+
+    /// Clips may be shared by a link: a running plan that includes it.
+    pub(crate) fn can_share(&self) -> bool {
+        self.has_running_plan() && self.plan.as_ref().is_some_and(|plan| plan.can_share)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -37,6 +42,34 @@ impl Account {
 pub(crate) struct Plan {
     pub(crate) gigabytes: u64,
     pub(crate) status: PlanStatus,
+    /// Clips may be shared by a link; a service that does not say so shares none.
+    #[serde(default)]
+    pub(crate) can_share: bool,
+}
+
+/// A link the service just made or changed. The address opens the clip to whoever has it: this
+/// type has no `Debug`.
+#[derive(Deserialize)]
+pub(crate) struct Shared {
+    pub(crate) id: String,
+    pub(crate) url: String,
+}
+
+/// A link of the account, as the list of them names it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShareRow {
+    pub(crate) id: String,
+    /// The object it plays.
+    pub(crate) object_id: String,
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) blocked: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ShareList {
+    pub(crate) shares: Vec<ShareRow>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -156,5 +189,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(storage.deletion_at, Some(WallTime::from_unix_millis(1_800_273_600_000)));
+    }
+
+    /// An older service does not name the ability; an ended plan has none.
+    #[test]
+    fn only_a_running_plan_that_says_so_shares() {
+        let can_share = |plan: &str| {
+            let text = format!(r#"{{"email":"ada@example.com","plan":{plan},"accountPage":""}}"#);
+            serde_json::from_str::<Account>(&text).unwrap().can_share()
+        };
+        assert!(!can_share("null"));
+        assert!(!can_share(r#"{"gigabytes":250,"status":"Active"}"#));
+        assert!(!can_share(r#"{"gigabytes":250,"status":"Ended","canShare":true}"#));
+        assert!(can_share(r#"{"gigabytes":250,"status":"Active","canShare":true}"#));
     }
 }

@@ -262,7 +262,7 @@ fn dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => fake::offers(*ask, clips, |clip| {
+        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
             let only_there = clip == ClipId::from_u128(ONLY_THERE).to_string();
             let (id, label) =
                 if only_there { ("bring_back", BRING_BACK) } else { (UPLOAD_NOW, UPLOAD) };
@@ -276,7 +276,12 @@ fn dial() -> Arc<FakeDial> {
             Some(vec![action])
         }),
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))

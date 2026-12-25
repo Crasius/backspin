@@ -160,7 +160,7 @@ pub(in crate::copies) fn open(
 }
 
 /// What a stream of `site` runs on (module doc, Allowed while a game runs; The rate).
-pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
+pub(in crate::copies) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
     let (facts, gamer) = (Arc::clone(&site.facts), Arc::clone(&site.facts));
     StreamEnv {
         clock: Arc::clone(&site.clock),
@@ -174,7 +174,7 @@ pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
 
 /// A clip's bitrate over all its tracks: its size over its length. Zero for a clip without a
 /// length, which the stream reads at its slowest read-ahead.
-pub(super) fn bitrate_of(size: ByteSize, duration: TimeSpan) -> Bitrate {
+pub(in crate::copies) fn bitrate_of(size: ByteSize, duration: TimeSpan) -> Bitrate {
     let millis = u64::try_from(duration.as_millis()).unwrap_or(0);
     if millis == 0 {
         return Bitrate::from_bps(0);

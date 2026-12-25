@@ -235,6 +235,7 @@ impl Rig {
             instance: format!("test.share.{unique}"),
             keys: KeyStore::for_tests(&format!("BackspinTest/share/{unique}")),
             pacing: Pacing::Stepped(Arc::clone(&self.clock)),
+            in_front: Arc::default(),
             own_process: false,
         }
     }

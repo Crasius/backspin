@@ -7,6 +7,7 @@
 //! | `OpenView`, `CloseView` | the kit's view thread with the settings page (`super::Pages`) |
 //! | `ClipActions` | a thread per ask, for all its clips (`super::clip::actions`, `offered`) |
 //! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`super::places`) |
+//! | `Invoke` of one of the add-on's own actions on a clip, `Cancel` | a thread per job (`super::own`) |
 //! | everything else: `Hello`, the status, pause and resume, `Shutdown`, the move's actions | the control thread's mailbox (`super::control`) |
 //!
 //! The dispatch thread never waits for the place or the disk: an open, a menu's actions and a
@@ -35,7 +36,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bsp_addon::message::{FromAddon, Outcome, Progress, StreamState, ToAddon};
@@ -45,11 +46,14 @@ use bsp_ipc::{AddonPipe, ClientId, FromClient, PipeSender};
 use bsp_model::ids::ClipId;
 
 use super::Pages;
-use super::asked::{Asked, OnCopy, asked};
+use super::asked::{Asked, OnCopy, asked, not_offered};
 use super::clip::stream::Opened;
 use super::clip::{Site, actions, stream};
 use super::mailbox::{Mail, Post};
+use super::own::{Finished, Hands, Told};
 use super::places::Places;
+use super::sends;
+use crate::export::InFront;
 use crate::threads::NetworkThreads;
 use crate::view::OpenView;
 
@@ -62,11 +66,17 @@ pub struct Facts {
     no_game: AtomicBool,
     /// Where the fetch threads run (PL-07).
     pub(crate) threads: NetworkThreads,
+    /// Whether a game is in front; the recorder's link keeps it.
+    pub(crate) in_front: Arc<InFront>,
     clips: Mutex<HashMap<ClipId, PathBuf>>,
     copying: Mutex<Option<ClipId>>,
 }
 
 impl Facts {
+    pub(crate) fn new(in_front: Arc<InFront>) -> Self {
+        Self { in_front, ..Self::default() }
+    }
+
     /// The recorder is there and last said that no game runs.
     pub fn no_game(&self) -> bool {
         self.no_game.load(Ordering::Acquire)
@@ -112,14 +122,29 @@ struct Open {
     backs: Places<CopyJob>,
 }
 
-/// An action on a clip's copy an app asked for, under the app's job number.
+/// What a job does.
+#[derive(Clone, PartialEq, Eq)]
+enum Task {
+    OnCopy(OnCopy),
+    /// One of the add-on's own actions, with the choice of its confirmation.
+    Own {
+        action: String,
+        choice: Option<String>,
+    },
+}
+
+/// An action on a clip an app asked for, under the app's job number.
 struct CopyJob {
     client: ClientId,
     job: u64,
-    on_copy: OnCopy,
+    task: Task,
     clip: String,
     stop: Arc<StopSignal>,
 }
+
+/// How an action ended: what it did, the toast's sentence, the text for the clipboard and the
+/// `ClipChanged` for every app; or why not, in the user's words.
+type Ended = Result<(Finished, Option<FromAddon>), String>;
 
 /// The front (module doc).
 pub(super) struct Front<M> {
@@ -198,22 +223,29 @@ impl<M: Send + 'static> Front<M> {
                     view.close();
                 }
             }
-            ToAddon::ClipActions { ask, clips } => {
+            ToAddon::ClipActions { ask, clips, copies_text } => {
                 let front = Arc::clone(self);
                 spawn("copy-menu", move || {
-                    let offers = actions::offered(&front.site, &clips);
+                    let offers = actions::offered(&front.site, &clips, copies_text);
                     for answer in crate::menu::answers(ask, offers) {
                         front.send(client, &answer);
                     }
                 });
             }
             ToAddon::Invoke { job, action, clip, choice } => {
-                let words = self.site.place.words();
-                if let Ok(Asked::OnCopy(on_copy, _)) = asked(words, &action, clip.as_deref()) {
-                    self.run_job(client, job, on_copy, clip.unwrap_or_default());
-                } else {
-                    let command = ToAddon::Invoke { job, action, clip, choice };
-                    self.post.send(Mail::Command { client, command });
+                let place = &self.site.place;
+                let is_own = place.own().is_some_and(|own| own.serves(&action));
+                match (asked(place.words(), &action, clip.as_deref()), clip) {
+                    (_, Some(clip)) if is_own => {
+                        self.run_job((client, job), Task::Own { action, choice }, clip);
+                    }
+                    (Ok(Asked::OnCopy(on_copy, _)), Some(clip)) => {
+                        self.run_job((client, job), Task::OnCopy(on_copy), clip);
+                    }
+                    (_, clip) => {
+                        let command = ToAddon::Invoke { job, action, clip, choice };
+                        self.post.send(Mail::Command { client, command });
+                    }
                 }
             }
             ToAddon::Cancel { job } => self.cancel(client, job),
@@ -269,18 +301,18 @@ impl<M: Send + 'static> Front<M> {
         }
     }
 
-    fn run_job(self: &Arc<Self>, client: ClientId, job: u64, on_copy: OnCopy, clip: String) {
+    fn run_job(self: &Arc<Self>, (client, job): (ClientId, u64), task: Task, clip: String) {
         let stop = Arc::new(StopSignal::on(self.site.timing.clone()));
         lock(&self.open).jobs.insert((client, job), Arc::clone(&stop));
         let front = Arc::clone(self);
-        let asked = CopyJob { client, job, on_copy, clip, stop };
+        let asked = CopyJob { client, job, task, clip, stop };
         // Here, on the pipe's thread: the places and the line go in the order asked.
         let Some(first) = self.admit(asked) else { return };
         spawn("copy-job", move || {
             let mut next = Some(first);
             while let Some(job) = next {
                 front.work(&job);
-                let held_place = job.on_copy == OnCopy::BringBack;
+                let held_place = job.task == Task::OnCopy(OnCopy::BringBack);
                 next = if held_place { lock(&front.open).backs.leave() } else { None };
             }
         });
@@ -290,12 +322,16 @@ impl<M: Send + 'static> Front<M> {
     /// Bring back does; a Bring back of a clip whose video is here is done at once, and one
     /// beyond the places joins the line.
     fn admit(&self, asked: CopyJob) -> Option<CopyJob> {
-        if asked.on_copy != OnCopy::BringBack {
+        if asked.task != Task::OnCopy(OnCopy::BringBack) {
             return Some(asked);
         }
         if actions::is_here(&self.site, &asked.clip) {
-            let done =
-                FromAddon::Done { job: asked.job, outcome: Outcome::Nothing, sentence: None };
+            let done = FromAddon::Done {
+                job: asked.job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            };
             self.end(&asked, &done);
             return None;
         }
@@ -303,31 +339,55 @@ impl<M: Send + 'static> Front<M> {
     }
 
     /// Runs `job` on this thread and answers its app.
-    fn work(&self, job: &CopyJob) {
+    fn work(self: &Arc<Self>, job: &CopyJob) {
         let (client, number) = (job.client, job.job);
         self.send(client, &FromAddon::Started { job: number });
-        // How far a fetch or a Bring back is, once per percent.
-        let last = std::cell::Cell::new(u64::MAX);
-        let told = |done: u64, total: u64| {
+        // How far the job is, once per percent.
+        let (front, last) = (Arc::clone(self), AtomicU64::new(u64::MAX));
+        let told: Told = Arc::new(move |done, total| {
             let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0);
-            if last.replace(percent) != percent {
+            if last.swap(percent, Ordering::Relaxed) != percent {
                 let progress = Progress { done, total };
-                self.send(client, &FromAddon::Progress { job: number, progress });
+                front.send(client, &FromAddon::Progress { job: number, progress });
             }
+        });
+        let ended = match &job.task {
+            Task::OnCopy(on_copy) => {
+                actions::run(&self.site, *on_copy, &job.clip, (&job.stop, told.as_ref())).map(
+                    |(outcome, sentence, changed)| {
+                        (Finished { outcome, sentence, copies: None }, changed)
+                    },
+                )
+            }
+            Task::Own { action, choice } => self.work_own(job, &told, (action, choice.as_deref())),
         };
-        let answer = match actions::run(&self.site, job.on_copy, &job.clip, (&job.stop, &told)) {
-            Ok((outcome, sentence, changed)) => {
+        let answer = match ended {
+            Ok((Finished { outcome, sentence, copies }, changed)) => {
                 if let Some(changed) = changed
                     && let Some(notices) = self.notices.get()
                     && let Err(error) = notices.broadcast(&changed)
                 {
                     tracing::warn!("The apps were not told of the change: {error}");
                 }
-                FromAddon::Done { job: number, outcome, sentence }
+                FromAddon::Done { job: number, outcome, sentence, copies }
             }
             Err(sentence) => FromAddon::Failed { job: number, sentence },
         };
         self.end(job, &answer);
+    }
+
+    /// Runs one of the add-on's own actions (`super::own`).
+    fn work_own(&self, job: &CopyJob, told: &Told, asked: (&str, Option<&str>)) -> Ended {
+        let words = self.site.place.words();
+        let own = self.site.place.own().ok_or_else(|| not_offered(words))?;
+        // A courtesy to a game that runs now, as for a Bring back.
+        self.site.facts.threads.place_current();
+        let entry = self.site.entry(&job.clip)?;
+        let send = |clip| sends::send(&self.post, clip, &job.stop);
+        let hands = Hands { site: &self.site, send: &send, stop: &job.stop, told };
+        let finished = own.run(&hands, &entry, asked)?;
+        let is_changed = finished.outcome != Outcome::Nothing;
+        Ok((finished, is_changed.then(|| FromAddon::ClipChanged { clip: job.clip.clone() })))
     }
 
     /// `job` ended with `answer`.
@@ -341,13 +401,15 @@ impl<M: Send + 'static> Front<M> {
     fn cancel(&self, client: ClientId, job: u64) {
         let mut open = lock(&self.open);
         let waiting = open.backs.withdraw(|held| held.client == client && held.job == job);
+        let running = open.jobs.get(&(client, job)).cloned();
+        // What a stop ends may take a moment (`StopSignal::on_stop`): nobody waits for the lock.
+        drop(open);
         let Some(waiting) = waiting else {
-            if let Some(stop) = open.jobs.get(&(client, job)) {
+            if let Some(stop) = running {
                 stop.stop();
             }
             return;
         };
-        drop(open);
         let sentence = actions::STOPPED.to_owned();
         self.end(&waiting, &FromAddon::Failed { job, sentence });
     }

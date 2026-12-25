@@ -178,3 +178,15 @@ fn readers_that_share_a_budget_pass_the_rate_together() {
     let apart = passed(false);
     assert!(apart > rate * 30 * 3 / 2, "two budgets pass about twice as much: {apart}");
 }
+
+#[test]
+fn a_progress_tells_every_change() {
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hears = std::sync::Arc::clone(&told);
+    let progress =
+        Progress::telling(Box::new(move |done, total| hears.lock().unwrap().push((done, total))));
+    progress.begin(0, 10);
+    progress.add(6);
+    progress.take_back(2);
+    assert_eq!(*told.lock().unwrap(), [(0, 10), (6, 10), (4, 10)]);
+}

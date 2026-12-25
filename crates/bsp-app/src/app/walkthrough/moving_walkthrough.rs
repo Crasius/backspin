@@ -245,7 +245,7 @@ impl Yard {
 }
 
 fn done(job: u64, outcome: Outcome) -> FromAddon {
-    FromAddon::Done { job, outcome, sentence: None }
+    FromAddon::Done { job, outcome, sentence: None, copies: None }
 }
 
 fn failed(job: u64, why: &str) -> FromAddon {

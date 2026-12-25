@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use bsp_ipc::{ClientEvent, Command, IpcClient, Notice};
+use bsp_model::control::RunningGame;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{TimeSpan, Timestamp};
 
@@ -28,8 +29,8 @@ pub const RECONNECT: TimeSpan = TimeSpan::from_secs(5);
 /// What the link heard, for the add-on's handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// The recorder reported its state.
-    State(RecorderState),
+    /// The recorder reported its state and the games that run.
+    State { state: RecorderState, running: Vec<RunningGame> },
     /// The pipe to the recorder closed.
     Lost,
 }
@@ -68,7 +69,9 @@ impl RecorderLink {
         self.tried_at = Some(now);
         let on = Arc::clone(&self.on);
         let connected = IpcClient::connect(&self.pipe, move |event| match event {
-            ClientEvent::Notice(Notice::Status { state, .. }) => on(Heard::State(state)),
+            ClientEvent::Notice(Notice::Status { state, running, .. }) => {
+                on(Heard::State { state, running });
+            }
             ClientEvent::Notice(_) => {}
             ClientEvent::Disconnected(_) => on(Heard::Lost),
         });

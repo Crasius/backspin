@@ -24,6 +24,9 @@ bsp-model.workspace = true
 bsp-store.workspace = true
 # The target contract, the HTTP client setup, the gates and the Credential Manager.
 bsp-cloud.workspace = true
+# A link's file: what its streams are (src/share/), and the job the recorder's program makes it by.
+bsp-media.workspace = true
+bsp-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -48,7 +51,7 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
-bsp-ipc.workspace = true
+bsp-media = { workspace = true, features = ["test-support"] }
 # The log the secrets test reads.
 tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

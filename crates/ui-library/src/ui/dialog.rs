@@ -12,7 +12,8 @@
 //! ([`crate::AddonAsk::then_delete`]); a copy that stays never takes the clip here with it.
 //!
 //! **An add-on's question**: an entry of an add-on that asks first ([`Asking`]) shows its title,
-//! its sentence and its answers, a destructive one in the error colour, and Cancel.
+//! its sentence and its answers, a destructive one in the error colour, the one it suggests as the
+//! main button, and Cancel.
 
 use bsp_model::clip::ClipPlace;
 use bsp_model::ids::ClipId;
@@ -206,6 +207,8 @@ fn ask(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
             for answer in asking.confirm.answers.iter().rev() {
                 let button = if answer.destructive {
                     Button::danger(&answer.label)
+                } else if answer.suggested {
+                    Button::primary(&answer.label)
                 } else {
                     Button::secondary(&answer.label)
                 };

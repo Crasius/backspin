@@ -15,6 +15,8 @@
 //!   (with its progress): "Bringing back 42 %" and the bar from the frame the user picked it, as
 //!   the trim's fetch shows its own (`super::trim`). It goes with the job; what the job did is the
 //!   toast's sentence and the clip the library reads again.
+//! - A link that is being made for a clip (`bsp_addon::message::action::SHARE_LINK`) shows the same
+//!   way: "Making link 42 %".
 //! - `list`: the settings' Add-ons page.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
 //! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
@@ -34,7 +36,7 @@ use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
 
 use bsp_addon::manifest::{PagePlace, ViewKind};
 use bsp_addon::message::action::{
-    Action, BRING_BACK, DELETE_REMOTE, Does, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
+    Action, BRING_BACK, DELETE_REMOTE, Does, FETCH_VIDEO, REMOVE_FROM_PC, SHARE_LINK, UPLOAD_NOW,
 };
 use bsp_addon::message::slot::{Phase, Tone};
 use bsp_model::ids::ClipId;
@@ -141,15 +143,32 @@ impl ui_library::Copies for HostCopies<'_> {
 }
 
 /// What runs on `clip` in the library's words: a Bring back of the app's first
-/// ([`bringing_back`]), else what its add-on reports ([`live_of`]).
+/// ([`bringing_back`]), then its upload, also the one a link waits for, then a link that is being
+/// made ([`linking`]), else what its add-on reports ([`live_of`]).
 fn live_on(addons: &Addons, clip: &str) -> Option<Live> {
-    bringing_back(addons, clip).or_else(|| addons.live(clip).map(live_of))
+    let reported = || addons.live(clip).map(live_of);
+    let upload = || reported().filter(|live| live.upload.is_some());
+    bringing_back(addons, clip).or_else(upload).or_else(|| linking(addons, clip)).or_else(reported)
 }
 
 /// The Bring back that runs on `clip` (module doc): a pill with how far the download is, once
 /// the add-on says, and the bar.
 pub fn bringing_back(addons: &Addons, clip: &str) -> Option<Live> {
-    let (addon, job) = addons.job_of(clip).filter(|(_, job)| job.action == BRING_BACK)?;
+    job_live(addons, clip, (BRING_BACK, "Bringing back", "Bringing back to this PC"))
+}
+
+/// The link that is being made for `clip`, as [`bringing_back`] shows its job.
+fn linking(addons: &Addons, clip: &str) -> Option<Live> {
+    job_live(addons, clip, (SHARE_LINK, "Making link", "Making the link"))
+}
+
+/// The app's job `action` on `clip` as a pill that says `short`, and `long` where there is room.
+fn job_live(
+    addons: &Addons,
+    clip: &str,
+    (action, short, long): (&str, &str, &str),
+) -> Option<Live> {
+    let (addon, job) = addons.job_of(clip).filter(|(_, job)| job.action == action)?;
     let progress = job.progress.map(|progress| (progress.done, progress.total));
     // Queued is the phase whose pill reads the badge (`ui_library::logic::upload::pill`).
     let mut live = Live { addon, upload: Some(Upload::Queued), progress, ..Live::default() };
@@ -158,8 +177,8 @@ pub fn bringing_back(addons: &Addons, clip: &str) -> Option<Live> {
         Some(part) => format!("{words}{joint}{part}"),
         None => words.to_owned(),
     };
-    live.badge = Some(said("Bringing back", " "));
-    live.words = Some(said("Bringing back to this PC", ": "));
+    live.badge = Some(said(short, " "));
+    live.words = Some(said(long, ": "));
     Some(live)
 }
 
@@ -249,6 +268,7 @@ fn stop_label(action: &str) -> &'static str {
         UPLOAD_NOW => "Stop upload",
         REMOVE_FROM_PC => "Stop removing from this PC",
         DELETE_REMOTE => "Stop deleting",
+        SHARE_LINK => "Stop making the link",
         _ => "Stop",
     }
 }
@@ -264,6 +284,7 @@ fn offer_of(addon: String, action: Action) -> Offer {
                     id: choice.id,
                     label: choice.label,
                     destructive: choice.destructive,
+                    suggested: choice.suggested,
                 })
                 .collect();
             (action.disabled, Some(Confirm { title, text, answers }))
@@ -325,6 +346,7 @@ mod tests {
                 id: "yes".to_owned(),
                 label: "Delete".to_owned(),
                 destructive: true,
+                suggested: false,
             }],
         });
         let asks = offer_of("cloud-s3".to_owned(), asks);

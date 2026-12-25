@@ -26,6 +26,8 @@
 //! | `clip` | one clip the app names: its menu, its actions, its stream |
 //! | `places` | the Bring backs that run at once and those that wait |
 //! | [`asked`] | the actions `Invoke` runs |
+//! | [`own`] | what an add-on adds to a clip's menu, and what its jobs work with |
+//! | `sends` | the clips such a job waits for |
 //!
 //! # Threads
 //! - **Control thread**, the caller of [`run::serve`]. Its file I/O is the settings files and the
@@ -40,11 +42,13 @@ pub mod asked;
 pub mod control;
 pub mod front;
 pub mod mailbox;
+pub mod own;
 pub mod run;
 
 mod clip;
 mod places;
 mod recorder;
+mod sends;
 mod status;
 mod work;
 
@@ -114,6 +118,11 @@ pub trait Place: Send + Sync + 'static {
 
     /// The way to `copy`; building it touches nothing. Why not, in the user's words.
     fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, String>;
+
+    /// What the add-on adds to a clip's menu ([`own`]); nothing, as most.
+    fn own(&self) -> Option<&dyn own::Own> {
+        None
+    }
 
     /// Why a stream of a copy ended, for the app; `None` for a state that ends none.
     fn ended(&self, state: StreamState) -> Option<&'static str> {

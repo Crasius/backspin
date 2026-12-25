@@ -108,7 +108,7 @@ impl TokenBucket {
 
 /// How far a transfer is, read by the uploader's status and the app's progress bar from
 /// another thread.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
@@ -116,11 +116,29 @@ pub struct Progress {
     /// left this PC, which `done` forgets on a `take_back`.
     sent: AtomicU64,
     problem: Mutex<Option<String>>,
+    /// Hears the bytes done and the total after every change ([`Progress::telling`]).
+    told: Option<Told>,
 }
+
+/// Hears how far a transfer is, on the threads that move its bytes.
+pub type Told = Box<dyn Fn(u64, u64) + Send + Sync>;
 
 impl Progress {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A progress that tells `told` how far it is after every change, for a job that shows it
+    /// without a look of its own.
+    pub fn telling(told: Told) -> Self {
+        Self { told: Some(told), ..Self::default() }
+    }
+
+    fn tell(&self) {
+        if let Some(told) = &self.told {
+            let (done, total) = self.bytes();
+            told(done, total);
+        }
     }
 
     /// Bytes moved so far, and the bytes of the whole transfer.
@@ -144,11 +162,13 @@ impl Progress {
     pub fn begin(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
+        self.tell();
     }
 
     pub(crate) fn add(&self, bytes: u64) {
         self.done.fetch_add(bytes, Ordering::Relaxed);
         self.sent.fetch_add(bytes, Ordering::Relaxed);
+        self.tell();
     }
 
     /// Takes back the bytes of a piece that failed and goes up again.
@@ -156,6 +176,7 @@ impl Progress {
         let _before = self.done.try_update(Ordering::Relaxed, Ordering::Relaxed, |done| {
             Some(done.saturating_sub(bytes))
         });
+        self.tell();
     }
 
     pub fn set_problem(&self, problem: Option<String>) {

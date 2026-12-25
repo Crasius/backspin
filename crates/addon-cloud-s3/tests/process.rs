@@ -261,7 +261,7 @@ fn menus_of<const N: usize>(
     clips: [ClipId; N],
 ) -> [Vec<(String, Option<String>)>; N] {
     let clips = clips.map(|clip| clip.to_string());
-    app.send(&ToAddon::ClipActions { ask: 7, clips: clips.to_vec() });
+    app.send(&ToAddon::ClipActions { ask: 7, clips: clips.to_vec(), copies_text: true });
     let offers = app.message(|message| match message {
         FromAddon::Actions { ask: 7, offers } => Some(offers),
         _ => None,
@@ -395,7 +395,7 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     };
     let done = |job: u64| {
         app.message(|message| match message {
-            FromAddon::Done { job: ended, outcome, sentence } if ended == job => {
+            FromAddon::Done { job: ended, outcome, sentence, .. } if ended == job => {
                 Some((outcome, sentence))
             }
             _ => None,

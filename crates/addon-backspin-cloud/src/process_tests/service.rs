@@ -87,7 +87,7 @@ pub struct State {
     /// Parts it stalled in so far.
     pub stalled: u32,
     /// Every call as `METHOD path`, without the query.
-    calls: Vec<String>,
+    pub calls: Vec<String>,
     /// Connections accepted and still open.
     pub opened: u32,
     pub open: u32,

@@ -288,12 +288,16 @@ fn net_in_a_game_a_link_is_made_by_hand_alone() {
     let rig = sharing();
     let _video = rig.mp4(1, 2);
     let running = started(&rig);
+    // The look for ended uploads, which starts by itself after the first read, is before the game.
+    rig.service.until("the start's own calls", |state| {
+        state.calls.iter().any(|call| call == "GET /api/v1/storage/uploads")
+    });
     running.recorder_says(in_game());
-    let asked = rig.service.calls("/api/");
+    let asked = rig.service.now().calls.clone();
     let _menu = running.menu(1, true);
     running.ask(Ask::Opened);
     running.pass(1000);
-    assert_eq!(rig.service.calls("/api/"), asked, "nothing connects by itself");
+    assert_eq!(rig.service.now().calls, asked, "nothing connects by itself");
     let _link = share(&running, "raw");
     let listed = rig.service.calls("GET /api/v1/shares");
     running.pass(1000);

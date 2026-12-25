@@ -148,6 +148,35 @@ fn open_asks_the_add_on_for_its_page_and_start_again_dials_a_stopped_one() {
     stage.until("a new dial", |_| dial.dials.load(Ordering::SeqCst) > dials);
 }
 
+/// The page of an add-on that has not answered yet asks for no frame: the add-on's answer wakes it
+/// and opens the view.
+#[test]
+fn a_page_waiting_for_its_add_on_rests_until_the_answer_wakes_it() {
+    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
+        ToAddon::OpenView { open, .. } => vec![FromAddon::ViewOpened { open: *open }],
+        _ => Vec::new(),
+    }));
+    let mut stage = started("addons-starting", &dial);
+    stage.harness.get_by_role_and_label(Role::Switch, NAME).click();
+    stage.until_outside("the app's Hello", || {
+        dial.sent().iter().any(|sent| matches!(sent, ToAddon::Hello { .. }))
+    });
+    stage.open(Page::Addon(0));
+    let output = &stage.harness.output().viewport_output[&egui::ViewportId::ROOT];
+    assert_eq!(output.repaint_delay, std::time::Duration::MAX, "the page rests while it waits");
+    let asked =
+        |dial: &FakeDial| dial.sent().iter().any(|sent| matches!(sent, ToAddon::OpenView { .. }));
+    assert!(!asked(&dial), "no view before the add-on is ready");
+    let asks = stage.count_repaints();
+    dial.push(FromAddon::Welcome {
+        contract: bsp_addon::CONTRACT,
+        manifest: Box::new(shipped_manifest()),
+    });
+    assert!(asks.load(Ordering::SeqCst) > 0, "the answer itself asks for the frame");
+    stage.stop_counting();
+    stage.until_outside("the view to be asked for", || asked(&dial));
+}
+
 /// A copy of `entry`'s video at `addon`'s target `target`, labelled `label`, that stands for it.
 fn copy_at(entry: &ClipEntry, addon: AddonId, (target, label): (&str, &str)) -> ClipCopy {
     ClipCopy {

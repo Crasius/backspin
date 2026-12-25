@@ -23,6 +23,7 @@ use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
 use super::ui_state::UiState;
 use crate::platform;
+use crate::second_start::WindowUp;
 
 /// The pipe name when Windows does not give the user's name. A recorder that cannot get it
 /// either opens no pipe, so the link reports the recorder as not running.
@@ -101,6 +102,9 @@ pub struct Parts {
     /// The free space of the clips folder's drive, for the settings' Storage: the disk's in the
     /// app, a fixed 612 GB in the walkthroughs.
     pub free_space: ui_settings::FreeSpace,
+    /// Tells a second start that the window is up ([`crate::second_start`]); only the user's
+    /// app has one.
+    pub window_up: Option<WindowUp>,
 }
 
 impl Parts {
@@ -178,6 +182,7 @@ impl Parts {
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
+            window_up: None,
         }
     }
 }

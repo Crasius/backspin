@@ -7,6 +7,7 @@
 //! outlives a restart (the app keeps it). While it is open and no text field has the keyboard, Up
 //! and Down step to the previous and next clip, and a click on a tile shows that clip here.
 
+use bsp_i18n::t;
 use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -33,7 +34,6 @@ const PAD: f32 = 20.0;
 const GAP: f32 = 16.0;
 /// The head row (a head's controls), the picture (320 by 180, 8 px corners).
 const HEAD: f32 = tokens::HEAD_CONTROL;
-const CLOSE: &str = "Close details";
 const PICTURE: Vec2 = vec2(320.0, 180.0);
 const PICTURE_RADIUS: u8 = 8;
 /// A label above its control (`.lb`: 16 high, 8 above the control).
@@ -51,9 +51,6 @@ const TAG_FIELD_PAD: i8 = 4;
 const SUGGESTIONS: usize = 3;
 /// The footer's buttons, 8 apart.
 const FOOTER_GAP: f32 = tokens::SPACE_S;
-const TITLE: &str = "Clip details";
-/// The name field's words and accessible name.
-const NAME: &str = "Clip name";
 
 /// Which field takes the keyboard when the panel opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +66,9 @@ pub(crate) struct Details {
     is_open: bool,
     clip: Option<ClipId>,
     name: String,
+    /// The tag of the language [`Self::name`] was taken in: a clip without a title of the user's
+    /// is named by its events, and a draft in the words of another language would be a rename.
+    named_in: &'static str,
     tag: String,
     focus: Option<Focus>,
 }
@@ -89,9 +89,14 @@ impl Details {
 
     /// Shows `entry` (a click on its tile while the panel is open, Previous, Next).
     pub fn show_clip(&mut self, entry: &ClipEntry) {
-        if self.clip != Some(entry.id) {
-            self.clip = Some(entry.id);
+        let language = bsp_i18n::language().tag;
+        let is_other = self.clip != Some(entry.id);
+        if is_other || self.named_in != language {
             self.name = words::title(&entry.sidecar);
+            self.named_in = language;
+        }
+        if is_other {
+            self.clip = Some(entry.id);
             self.tag.clear();
         }
     }
@@ -134,7 +139,8 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
     picture_block(&mut ui, page, &entry);
     name_block(&mut ui, page, &entry);
     tags_block(&mut ui, page, &entry);
-    facts(&mut ui, &entry, (page.offset_minutes, page.today));
+    let end = inner.bottom() - tokens::BAR_CONTROL;
+    facts(&mut ui, end, &entry, (page.offset_minutes, page.today));
     footer(&mut ui, inner, page, (&order, entry.id));
     steps(&ui, page, (&order, entry.id));
 }
@@ -143,21 +149,24 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
 /// close button in `row`.
 fn head(ui: &mut Ui, row: Rect, page: &mut Page<'_>, entry: Option<&ClipEntry>) {
     let palette = theme::palette(ui.ctx());
-    let title = text::line(ui, TITLE, TypeRole::Heading.font(), palette.text_primary, row.width());
+    let words = t!("details.title");
+    let title = text::line(ui, words, TypeRole::Heading.font(), palette.text_primary, row.width());
     let at = pos2(row.left(), row.center().y - title.size().y / 2.0);
     let heading = ui.interact(
         Rect::from_min_size(at, title.size()),
-        egui::Id::unique(("library details", TITLE)),
+        egui::Id::unique("library details title"),
         Sense::hover(),
     );
-    heading.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, TITLE));
+    heading.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, words));
     ui.ctx().accesskit_node_builder(heading.id, |node| {
         node.set_role(egui::accesskit::Role::Heading);
-        node.set_label(TITLE);
+        node.set_label(words);
     });
     ui.painter().galley(at, title, palette.text_primary);
     let close = Rect::from_min_size(pos2(row.right() - HEAD, row.top()), Vec2::splat(HEAD));
-    let closed = ui_widgets::within(ui, close, |ui| Button::icon(icons::X, CLOSE).head().show(ui));
+    let closed = ui_widgets::within(ui, close, |ui| {
+        Button::icon(icons::X, t!("details.close")).head().show(ui)
+    });
     if closed.clicked() {
         page.state.details.set_open(false);
     }
@@ -217,10 +226,11 @@ fn label(ui: &mut Ui, words: &str) {
 fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = LABEL_GAP;
-        label(ui, "Name");
+        label(ui, t!("details.name_label"));
         let width = ui.available_width();
         let details = &mut page.state.details;
-        let id = ui.make_persistent_id(("text field", NAME));
+        let name = t!("details.name");
+        let id = ui.make_persistent_id(("text field", name));
         if details.focus == Some(Focus::Name) {
             // Rename and F2 select the whole name, so typing replaces it.
             let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
@@ -231,7 +241,7 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
             details.focus = None;
         }
         let size = egui::vec2(width, tokens::FIELD_HEIGHT);
-        let response = field::text_field(ui, &mut details.name, (NAME, NAME), size);
+        let response = field::text_field(ui, &mut details.name, (name, name), size);
         let entered = response.lost_focus();
         let (escaped, keyed) = ui.input(|input| {
             let escaped = input.key_pressed(Key::Escape);
@@ -263,7 +273,7 @@ fn tags_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
         page.tags.suggestions(&own, SUGGESTIONS).map(str::to_owned).collect();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = LABEL_GAP;
-        label(ui, "Tags");
+        label(ui, t!("details.tags"));
         let palette = theme::palette(ui.ctx());
         let width = ui.available_width();
         let top = ui.cursor().top();
@@ -340,7 +350,7 @@ fn tag_field(ui: &mut Ui, slot: Rect, page: &mut Page<'_>, (id, own): (ClipId, &
         ui.add(
             TextEdit::singleline(&mut details.tag)
                 .id(Id::unique("library add tag"))
-                .hint_text("Add a tag")
+                .hint_text(t!("details.add_tag"))
                 .font(TypeRole::Body.font())
                 .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(TAG_FIELD_PAD, 0)))
                 .align(egui::Align2::LEFT_CENTER)
@@ -348,7 +358,7 @@ fn tag_field(ui: &mut Ui, slot: Rect, page: &mut Page<'_>, (id, own): (ClipId, &
                 .desired_width(slot.width()),
         )
     });
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Add a tag"));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(t!("details.add_tag")));
     if details.focus == Some(Focus::Tag) {
         response.request_focus();
         details.focus = None;
@@ -386,15 +396,22 @@ fn box_height(ui: &Ui, own: &[String], width: f32) -> f32 {
     2.0 * BOX_PAD + rows_f * tokens::CONTROL_HEIGHT_SMALL + (rows_f - 1.0) * CHIP_GAP
 }
 
-/// Game, Recorded, Length and Size.
-fn facts(ui: &mut Ui, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
+/// Game, Recorded, Length and Size: those that end above `end`, the footer's top, in a low window.
+fn facts(ui: &mut Ui, end: f32, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let sidecar = &entry.sidecar;
-        panel::detail_row(ui, "Game", &sidecar.game_name);
-        panel::detail_row(ui, "Recorded", &words::recorded(sidecar.created, offset_minutes, today));
-        panel::detail_row(ui, "Length", &sidecar.duration.to_string());
-        panel::detail_row(ui, "Size", &entry.size.to_string());
+        let recorded = words::recorded(sidecar.created, offset_minutes, today);
+        for (name, value) in [
+            (t!("details.game"), sidecar.game_name.as_str()),
+            (t!("details.recorded"), recorded.as_str()),
+            (t!("details.length"), &sidecar.duration.to_string()),
+            (t!("details.size"), &entry.size.to_string()),
+        ] {
+            if ui.cursor().top() + tokens::DETAIL_ROW <= end {
+                panel::detail_row(ui, name, value);
+            }
+        }
     });
 }
 
@@ -416,7 +433,7 @@ fn footer(ui: &mut Ui, inner: Rect, page: &mut Page<'_>, (order, clip): (&[ClipI
         if previous.is_none() {
             ui.disable();
         }
-        Button::secondary("Previous clip")
+        Button::secondary(t!("details.previous"))
             .outlined()
             .key_hint("Up")
             .hint_gap(FOOTER_HINT_GAP)
@@ -429,7 +446,7 @@ fn footer(ui: &mut Ui, inner: Rect, page: &mut Page<'_>, (order, clip): (&[ClipI
         if next.is_none() {
             ui.disable();
         }
-        Button::secondary("Next clip")
+        Button::secondary(t!("details.next"))
             .outlined()
             .key_hint("Down")
             .hint_gap(FOOTER_HINT_GAP)

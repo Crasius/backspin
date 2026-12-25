@@ -16,6 +16,7 @@
 //! Keys: Up and Down walk the rows, Enter and Space tick, Escape closes and gives the focus back
 //! to the value; a press outside closes it as every popup of the app does.
 
+use bsp_i18n::{inside, t};
 use bsp_model::clip::{ClipKind, PlaceKind};
 use bsp_model::collection::{ClipFilter, CollectionId};
 use bsp_model::game::GameId;
@@ -178,15 +179,16 @@ fn draw(
         Item::Heading(words) => rows::heading(ui, rect, words),
         Item::Line => rows::line(ui, rect),
         Item::Mode(is_all) => {
-            rows::heading(ui, rect, "A clip needs");
+            rows::heading(ui, rect, t!("rule.edit.needs"));
+            let modes = [t!("rule.edit.all"), t!("rule.edit.any")];
             let mut picked = usize::from(!*is_all);
-            let width = tabs::segmented_width(ui, Segments::Toolbar, &["All", "Any"], picked);
+            let width = tabs::segmented_width(ui, Segments::Toolbar, &modes, picked);
             let place = Rect::from_center_size(
                 pos2(rect.right() - width / 2.0 - 6.0, rect.center().y),
                 vec2(width, 28.0),
             );
             let changed = ui_widgets::within(ui, place, |ui| {
-                tabs::segmented(ui, Segments::Toolbar, &["All", "Any"], &mut picked)
+                tabs::segmented(ui, Segments::Toolbar, &modes, &mut picked)
             });
             if changed {
                 acts.push(Act::AllTags(picked == 0));
@@ -194,7 +196,7 @@ fn draw(
         }
         Item::Row { lead, label, act, at_least } => {
             let is_danger = *act == Act::Clear;
-            let tail = if at_least.is_some() { "at least" } else { "" };
+            let tail = if at_least.is_some() { t!("rule.edit.at_least") } else { "" };
             let mut row = rect;
             if at_least.is_some() {
                 row.max.x -= 3.0 * STEP;
@@ -210,14 +212,14 @@ fn draw(
                 acts.push(act.clone());
             }
             if let Some((kind, count)) = at_least {
-                stepper(ui, rect, (kind, *count), acts);
+                stepper(ui, rect, (kind, label, *count), acts);
             }
         }
     }
 }
 
-/// "at least" − 3 +: the least count of a ticked moment.
-fn stepper(ui: &Ui, rect: Rect, (kind, count): (&str, u32), acts: &mut Vec<Act>) {
+/// "at least" − 3 +: the least count of a ticked moment, `kind` shown as `label`.
+fn stepper(ui: &Ui, rect: Rect, (kind, label, count): (&str, &str, u32), acts: &mut Vec<Act>) {
     let palette = theme::palette(ui.ctx());
     let size = vec2(STEP, STEP);
     let plus = Rect::from_center_size(pos2(rect.right() - STEP / 2.0 - 2.0, rect.center().y), size);
@@ -232,13 +234,13 @@ fn stepper(ui: &Ui, rect: Rect, (kind, count): (&str, u32), acts: &mut Vec<Act>)
         STEP,
     );
     ui.painter().galley(value.center() - galley.size() / 2.0, galley, palette.text_strong);
-    let less = format!("Fewer {kind}");
-    let more = format!("More {kind}");
+    let less = t!("rule.edit.fewer", kind = inside(label));
+    let more = t!("rule.edit.more", kind = inside(label));
     for (rect, icon, name, next) in [
         (minus, icons::MINUS, less.as_str(), count.saturating_sub(1).max(1)),
         (plus, icons::PLUS, more.as_str(), count.saturating_add(1)),
     ] {
-        let response = ui.interact(rect, id().with((kind, name)), Sense::click());
+        let response = ui.interact(rect, id().with((kind, icon)), Sense::click());
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, name));
         if response.hovered() {
@@ -263,7 +265,7 @@ fn plain(label: impl Into<String>, act: Act, lead: Lead) -> Item {
 /// The popover's parts for `rule` over `filter` (module doc).
 fn items(page: &Page<'_>, filter: &ClipFilter, rule: Option<Rule>) -> Vec<Item> {
     let Some(rule) = rule else {
-        let mut items = vec![Item::Heading("Add a rule".to_owned())];
+        let mut items = vec![Item::Heading(t!("rule.edit.add").to_owned())];
         let free = Rule::EDITABLE.into_iter().filter(|rule| !rule.is_set(filter));
         items.extend(free.map(|rule| plain(rule.name(), Act::Start(rule), Lead::None)));
         return items;
@@ -308,7 +310,8 @@ fn items(page: &Page<'_>, filter: &ClipFilter, rule: Option<Rule>) -> Vec<Item> 
             }),
         ),
         Rule::Favourite => {
-            items.extend([(true, "Starred"), (false, "Not starred")].map(|(is_starred, label)| {
+            let stars = [(true, t!("rule.edit.starred")), (false, t!("rule.edit.not_starred"))];
+            items.extend(stars.map(|(is_starred, label)| {
                 plain(
                     label,
                     Act::Favourite(is_starred),
@@ -319,7 +322,7 @@ fn items(page: &Page<'_>, filter: &ClipFilter, rule: Option<Rule>) -> Vec<Item> 
         Rule::Created => items.extend(LAST_DAYS.map(|days| {
             let is_on =
                 filter.created == Some(bsp_model::collection::filter::DateRule::LastDays(days));
-            plain(format!("Last {days} days"), Act::LastDays(days), check(is_on))
+            plain(t!("rule.edit.last_days", days), Act::LastDays(days), check(is_on))
         })),
         Rule::Places => items.extend(Where::ALL.map(|place| {
             plain(
@@ -331,22 +334,22 @@ fn items(page: &Page<'_>, filter: &ClipFilter, rule: Option<Rule>) -> Vec<Item> 
         Rule::Facets | Rule::Duration | Rule::Title => {}
     }
     items.push(Item::Line);
-    items.push(plain("Remove this rule", Act::Clear, Lead::Icon(icons::TRASH)));
+    items.push(plain(t!("rule.edit.remove"), Act::Clear, Lead::Icon(icons::TRASH)));
     items
 }
 
 fn heading(rule: Rule) -> &'static str {
     match rule {
-        Rule::Games => "Games",
-        Rule::Moments => "Moments",
-        Rule::Tags => "Tags",
-        Rule::SavedAs => "Saved as",
-        Rule::Favourite => "Favourites",
-        Rule::Created => "Date",
-        Rule::Places => "Where",
-        Rule::Facets => "Session",
-        Rule::Duration => "Length",
-        Rule::Title => "Title",
+        Rule::Games => t!("rule.edit.games"),
+        Rule::Moments => t!("rule.edit.moments"),
+        Rule::Tags => t!("rule.edit.tags"),
+        Rule::Favourite => t!("rule.edit.favourites"),
+        Rule::SavedAs
+        | Rule::Created
+        | Rule::Places
+        | Rule::Facets
+        | Rule::Duration
+        | Rule::Title => rule.name(),
     }
 }
 

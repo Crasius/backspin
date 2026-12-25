@@ -45,6 +45,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 
+use bsp_i18n::t;
 use bsp_model::clip::ClipPlace;
 use bsp_model::collection::Edit as MemberEdit;
 use bsp_model::ids::ClipId;
@@ -115,19 +116,15 @@ impl Failure {
     /// The reason as a plain sentence (UW-03).
     pub fn reason(&self) -> String {
         match self {
-            Self::Exists => "A clip with that name is already in its folder.".to_owned(),
-            Self::Gone => "Its files were moved or deleted outside Backspin.".to_owned(),
-            Self::Denied => "Windows denied access; another program may have it open.".to_owned(),
-            Self::BadTitle => "The title has no characters a file name can use.".to_owned(),
-            Self::Kept(KeptReason::NoStandingCopy) => {
-                "No copy stands for its video, so it stays.".to_owned()
-            }
-            Self::Kept(KeptReason::Failed(_)) => {
-                "Windows kept its files; another program may have them open.".to_owned()
-            }
+            Self::Exists => t!("why.exists").to_owned(),
+            Self::Gone => t!("why.gone").to_owned(),
+            Self::Denied => t!("why.denied").to_owned(),
+            Self::BadTitle => t!("why.bad_title").to_owned(),
+            Self::Kept(KeptReason::NoStandingCopy) => t!("why.no_copy").to_owned(),
+            Self::Kept(KeptReason::Failed(_)) => t!("why.kept").to_owned(),
             Self::Busy(why) => why.clone(),
-            Self::Lost => "The write stopped unexpectedly.".to_owned(),
-            Self::Other(detail) => format!("Windows reported: {detail}."),
+            Self::Lost => t!("why.lost").to_owned(),
+            Self::Other(detail) => t!("why.other", detail),
         }
     }
 
@@ -288,11 +285,7 @@ impl Model {
                 let known = self.base.iter().find(|e| e.id == edit.id);
                 let title = known.map(|entry| words::title(&entry.sidecar));
                 let folder = known.and_then(|entry| entry.video_path.parent()).map(PathBuf::from);
-                let text = format!(
-                    "Could not {}: {}",
-                    doing(&edit.change, title.as_deref()),
-                    failure.reason()
-                );
+                let text = failed(&edit.change, title, &failure.reason());
                 let retry = failure.can_retry().then_some((edit.id, edit.change));
                 self.recompute();
                 Some(Notice { text, folder, retry })
@@ -389,18 +382,17 @@ fn apply_written(base: &mut Vec<ClipEntry>, id: ClipId, written: &Written) {
     }
 }
 
-/// `rename "Ancient overtime"`: the change in the words of a failure notice; "the clip" when it
-/// left the library meanwhile.
-fn doing(change: &Change, title: Option<&str>) -> String {
-    let clip =
-        title.map_or_else(|| "the clip".to_owned(), |title| format!("\u{201c}{title}\u{201d}"));
+/// "Could not rename “Ancient overtime”: ...": the notice of a change that failed for `reason`;
+/// "the clip" when it left the library meanwhile.
+fn failed(change: &Change, title: Option<String>, reason: &str) -> String {
+    let (named, title) = (title.is_some(), title.unwrap_or_default());
     match change {
-        Change::Favourite(true) => format!("add {clip} to favourites"),
-        Change::Favourite(false) => format!("remove {clip} from favourites"),
-        Change::Title(_) => format!("rename {clip}"),
-        Change::Tags(_) => format!("change the tags of {clip}"),
-        Change::Membership(_) => format!("change the collections of {clip}"),
-        Change::Delete => format!("delete {clip}"),
+        Change::Favourite(true) => t!("fail.star", named, title, reason),
+        Change::Favourite(false) => t!("fail.unstar", named, title, reason),
+        Change::Title(_) => t!("fail.rename", named, title, reason),
+        Change::Tags(_) => t!("fail.tags", named, title, reason),
+        Change::Membership(_) => t!("fail.collections", named, title, reason),
+        Change::Delete => t!("fail.delete", named, title, reason),
     }
 }
 

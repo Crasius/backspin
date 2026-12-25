@@ -17,6 +17,7 @@
 //! list: its answers stand one below the other as rows, the detail at the right end, and the
 //! suggested one has the focus as it opens, so Enter takes it and Up and Down walk the others.
 
+use bsp_i18n::t;
 use bsp_model::clip::ClipPlace;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
@@ -62,9 +63,6 @@ impl Asking {
     }
 }
 
-/// The sentence of one clip's delete (module doc).
-const GONE_FOR_GOOD: &str = "The clip is deleted permanently. This can't be undone.";
-
 /// What the dialog says: its question, its sentence and its button.
 struct Said {
     heading: String,
@@ -77,21 +75,18 @@ fn said(entries: &[&ClipEntry]) -> Option<Said> {
     match entries {
         [] => None,
         [entry] => Some(Said {
-            heading: format!("Delete \u{201c}{}\u{201d}?", words::title(&entry.sidecar)),
-            body: GONE_FOR_GOOD.to_owned(),
-            button: "Delete clip".to_owned(),
+            heading: t!("delete.one.title", title = words::title(&entry.sidecar)),
+            body: t!("delete.one.body").to_owned(),
+            button: t!("delete.one.yes").to_owned(),
         }),
         several => {
             let count = several.len();
             let size =
                 several.iter().fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
             Some(Said {
-                heading: format!("Delete {count} clips?"),
-                body: format!(
-                    "The {count} clips, {size} together, are deleted permanently. This can't be \
-                     undone."
-                ),
-                button: format!("Delete {count} clips"),
+                heading: t!("delete.many.title", count),
+                body: t!("delete.many.body", count, size = size.to_string()),
+                button: t!("delete.many.yes", count),
             })
         }
     }
@@ -119,7 +114,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         }
         dialog::foot(ui, |ui| {
             let delete = Button::danger(&said.button).show(ui);
-            let cancel = Button::secondary("Cancel").show(ui);
+            let cancel = Button::secondary(t!("delete.cancel")).show(ui);
             if confirming.is_new {
                 delete.request_focus();
             }
@@ -170,9 +165,9 @@ fn there(page: &Page<'_>, view: &View<'_>, entries: &[&ClipEntry]) -> Option<Cop
     let refused = delete.as_ref().and_then(|offer| offer.disabled.clone());
     let offer = delete.filter(|offer| offer.disabled.is_none());
     let body = if is_only_there {
-        format!("Its sidecar and picture are deleted permanently. Its video is only on {label}.")
+        t!("delete.copy.only_there", place = &label)
     } else {
-        GONE_FOR_GOOD.to_owned()
+        t!("delete.one.body").to_owned()
     };
     Some(Copy { offer, refused, place: label, is_only_there, body })
 }
@@ -182,18 +177,18 @@ fn also_there(ui: &mut Ui, copy: &Copy, confirming: &mut Confirming) {
     let palette = theme::palette(ui.ctx());
     if copy.offer.is_some() {
         let mut on = *confirming.also_there.get_or_insert(copy.is_only_there);
-        let label = format!("Also delete the copy on {}", copy.place);
+        let label = t!("delete.copy.also", place = &copy.place);
         ui.add_space(tokens::SPACE_S);
         if checkbox(ui, &mut on, &label).changed() {
             confirming.also_there = Some(on);
         }
         if on {
-            let gone = format!("The copy on {} is deleted permanently too.", copy.place);
+            let gone = t!("delete.copy.gone", place = &copy.place);
             dialog::text_in(ui, &gone, palette.warning);
         }
     } else {
-        let why = copy.refused.as_deref().unwrap_or("Its add-on has not answered yet.");
-        dialog::text(ui, &format!("The copy on {} stays. {why}", copy.place));
+        let why = copy.refused.as_deref().unwrap_or(t!("delete.copy.no_answer"));
+        dialog::text(ui, &t!("delete.copy.stays", place = &copy.place, why));
     }
 }
 
@@ -209,7 +204,8 @@ fn ask(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         let answers = &asking.confirm.answers;
         if answers.iter().any(|answer| answer.detail.is_some()) {
             let picked = list(ui, answers, asking.is_new);
-            let cancel = dialog::foot(ui, |ui| Button::secondary("Cancel").show(ui).clicked());
+            let cancel =
+                dialog::foot(ui, |ui| Button::secondary(t!("delete.cancel")).show(ui).clicked());
             return (picked, cancel);
         }
         dialog::foot(ui, |ui| {
@@ -226,7 +222,7 @@ fn ask(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
                     picked = Some(answer.id.clone());
                 }
             }
-            (picked, Button::secondary("Cancel").show(ui).clicked())
+            (picked, Button::secondary(t!("delete.cancel")).show(ui).clicked())
         })
     });
     let should_close = modal.should_close();

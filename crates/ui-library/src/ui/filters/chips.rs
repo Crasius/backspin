@@ -6,6 +6,7 @@
 //! what it leaves. While the first scan runs the game's name is not known yet, so its chip is a
 //! placeholder, not the game's id.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Id, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -129,10 +130,10 @@ fn chip(ui: &mut Ui, chip: &Chip) -> Response {
 fn clear_all(ui: &mut Ui) -> Response {
     let palette = theme::palette(ui.ctx());
     let ink = palette.text_secondary;
-    let words = text::line(ui, "Clear all", TypeRole::Chip.font(), ink, f32::INFINITY);
+    let words = text::line(ui, t!("filters.clear_all"), TypeRole::Chip.font(), ink, f32::INFINITY);
     let size = vec2(words.size().x + 2.0 * CLEAR_PAD, HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Clear all"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("filters.clear_all")));
     if ui.is_rect_visible(rect) {
         let fill = row::state_fill(ui, &response, Color32::TRANSPARENT);
         ui.painter().rect_filled(rect, tokens::RADIUS_LARGE, fill);

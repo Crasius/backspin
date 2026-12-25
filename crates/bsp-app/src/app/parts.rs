@@ -200,7 +200,7 @@ pub(super) fn unplayable(error: StillError) -> Unplayable {
         StillError::Media(error) => Unplayable::of(&error),
         StillError::Decode(error) => {
             tracing::info!(%error, "library: the GPU's decoder gave no picture");
-            Unplayable::NoDecoder { sentence: error.sentence() }
+            Unplayable::NoDecoder(error)
         }
     }
 }
@@ -256,7 +256,7 @@ mod tests {
             let still =
                 bsp_decode::stills::thumbnail_on(&gpu, &path, TimeSpan::ZERO, TimeSpan::ZERO, 160);
             let card = still.map_err(unplayable).err().unwrap();
-            assert_eq!(card, Unplayable::NoDecoder { sentence: error.sentence() }, "{error:?}");
+            assert_eq!(card, Unplayable::NoDecoder(error), "{error:?}");
             assert_eq!((card.headline(), card.sentence()), ("Can't play", error.sentence()));
         }
         let moment = Moment { at: TimeSpan::ZERO, earliest: TimeSpan::ZERO };

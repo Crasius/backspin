@@ -41,6 +41,7 @@ mod tile_size;
 
 use std::collections::{HashMap, HashSet};
 
+use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::HoverPreview as Mode;
@@ -180,7 +181,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
             // The tiles are one grid a screen reader knows several can be selected in.
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(Role::Grid);
-                node.set_label("Clips");
+                node.set_label(t!("wall.name"));
                 node.set_multiselectable();
             });
             // Under the sticky day line nothing takes the pointer: the tiles are cut off there,
@@ -629,9 +630,8 @@ fn skeleton(ui: &mut Ui, page: &mut Page<'_>, area: Rect, library: LibrarySettin
         skeleton::paint(ui, rect, tokens::RADIUS_SMALL.into(), loading);
         // The page says "Loading" once, not per placeholder.
         let response = ui.interact(rect, Id::unique("library loading"), Sense::hover());
-        response.widget_info(|| {
-            WidgetInfo::labeled(Role::ProgressIndicator, true, "Loading clips\u{2026}")
-        });
+        response
+            .widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, t!("wall.loading")));
     }
     for place in wall.places() {
         let Some((rect, is_hero)) = wall.tile_rect(place, origin) else {

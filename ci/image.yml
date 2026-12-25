@@ -11,7 +11,7 @@ variables:
   WINDOWS_TARGET: x86_64-pc-windows-msvc
 
 # The files the image is made from: this file, the image's build, its tools, the dating of the
-# clone its builds rely on, and the toolchain. A merge request that changes one of them builds an
+# clone its builds rely on, the split of its layers, and the toolchain. A merge request that changes one of them builds an
 # image of its own from the base, and main builds `latest` from the base (ci-image). Any other
 # change, a dependency, a manifest, a profile, a pass's flags or the rest of the pipeline's
 # config, is the incremental update's job: cargo builds again what it changed (ci-image-update).
@@ -20,6 +20,7 @@ variables:
   - ci/image.sh
   - ci/install-build-deps.sh
   - ci/restore-mtimes.sh
+  - ci/split-builds.py
   - rust-toolchain.toml
 
 # The paths and variables of the CI image's builds (ci/image.sh). The image job and the jobs that

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the CI image: the cargo-xwin image ($XWIN_IMAGE) plus three layers that hold everything a
+# Builds the CI image: the cargo-xwin image ($XWIN_IMAGE) plus four layers that hold everything a
 # job would otherwise install, download or compile first: cargo-about
 # (ci/install-build-deps.sh), the toolchain rust-toolchain.toml pins with the Windows target, the
 # MSVC CRT and Windows SDK, the crates of Cargo.lock, and the three cargo passes of
@@ -63,11 +63,12 @@ curl --fail --silent --show-error --location --proto '=https' --output "$work/cr
 echo "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  $work/crane.tar.gz" | sha256sum -c -
 tar --no-same-owner -xzf "$work/crane.tar.gz" -C "$work" crane
 rm "$work/crane.tar.gz"
-# Three layers, the ones that change least first: the tools (toolchain, CRT and SDK, cargo-about),
-# the crates of Cargo.lock, and the builds. The first two are packed so that the same files give the
-# same bytes: sorted, without owners, access or change times, every file dated 2000-01-01. After a
-# change that touches neither, the registry has them already, and so has every machine that ran a
-# job before, which then pulls only the builds. No crate's freshness hangs on their times; cargo only
+# Four layers, the ones that change least first: the tools (toolchain, CRT and SDK, cargo-about),
+# the crates of Cargo.lock, the builds of those crates, and the builds of the workspace's own
+# (ci/split-builds.py). The same files give the same bytes: sorted, without owners, access or change
+# times, the first two with every file dated 2000-01-01. So after a change to the workspace's crates
+# alone the registry has the first three already, and so has every machine that ran a job before,
+# which then pulls only the last. No crate's freshness hangs on their times; cargo only
 # asks rustc for its version once more after a cold build.
 # The builds keep their modification times to the nanosecond, which cargo's freshness checks
 # compare, hence the POSIX format. Paths are relative to /, as the layers lay them over the base.
@@ -85,9 +86,13 @@ pack tools --mtime=@946684800 "${XWIN_CACHE_DIR#/}" "${BUILD_DEPS#/}" \
 tools=$!
 pack crates --mtime=@946684800 "${CARGO_HOME#/}/registry" &
 crates=$!
-pack builds "${CARGO_TARGET_DIR#/}"
+python3 -I ci/split-builds.py "$CARGO_TARGET_DIR" "$work/dependencies" "$work/workspace"
+pack dependencies --null --no-recursion --files-from="$work/dependencies" &
+dependencies=$!
+pack workspace --null --no-recursion --files-from="$work/workspace"
 wait "$tools"
 wait "$crates"
+wait "$dependencies"
 [ ! -e "$work/failed" ] || { echo "image: packing a layer failed" >&2; exit 1; }
 ls -l "$work"/*.tar.gz
 
@@ -100,7 +105,8 @@ else
 fi
 printf '%s' "$password" | "$work/crane" auth login "${CI_REGISTRY:?}" --username "$user" --password-stdin
 "$work/crane" append --platform linux/amd64 --base "$base" --new_layer "$work/tools.tar.gz" \
-    --new_layer "$work/crates.tar.gz" --new_layer "$work/builds.tar.gz" --new_tag "$image"
+    --new_layer "$work/crates.tar.gz" --new_layer "$work/dependencies.tar.gz" \
+    --new_layer "$work/workspace.tar.gz" --new_tag "$image"
 "$work/crane" mutate --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" "$image" > /dev/null
 "$work/crane" digest "$image"
 rm -rf "$work"

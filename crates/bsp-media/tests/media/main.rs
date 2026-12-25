@@ -21,5 +21,6 @@ mod fragmented;
 mod join;
 #[cfg(test)]
 mod nal;
+mod resound;
 #[cfg(test)]
 mod trim;

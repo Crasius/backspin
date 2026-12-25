@@ -31,6 +31,7 @@ mod error;
 pub mod join;
 pub mod probe;
 pub mod read;
+pub mod resound;
 #[cfg(any(test, feature = "test-support"))]
 #[expect(
     clippy::unwrap_used,
@@ -53,6 +54,7 @@ pub use error::{MediaError, Result};
 pub use join::{JoinReport, Part, Placed, join};
 pub use probe::{ClipProbe, probe};
 pub use read::{ByteSource, FileSource, Layout, Mp4File, SampleInfo, SourceIdentity, Track};
+pub use resound::{Sound, resound, sound};
 pub use thumbnail::{
     RgbaImage, StillDecoder, box_means, filmstrip_from, filmstrip_with, thumbnail_with,
 };

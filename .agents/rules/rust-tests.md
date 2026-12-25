@@ -9,8 +9,8 @@ paths:
 - Must-test: domain logic with branches, parsers of outside data, state machines, persistence formats (one fixture
   per schema version that must still load), and every fixed bug (one regression test at the lowest level that
   reproduces it, named after the behaviour).
-- Skip: getters, newtypes, derives, constants, glue and wiring, layout code. Decisions of UI code live in
-  plain functions, and those get the tests.
+- Skip: getters, newtypes, derives, constants, glue and wiring, layout code, and tombstone tests asserting a removed feature is still gone. Decisions of UI code live in
+  plain functions, and those get the tests. Keep thin wiring or schema-fixture tests only when their expected value justifies them ([test policy](../skills/work/references/tests.md)).
 - Assert observable behaviour through the public functions, never private helpers, call order or internal fields.
 - Near-duplicates become one table test: a list of `(input, expected)` cases in one loop, each assertion naming its case.
 
@@ -33,11 +33,18 @@ paths:
 - A port that must refuse connections stays bound and not listening for the test's length; a freed port can be taken
   by the test's own connect.
 - Ids, lock names and file names a test creates are unique per process and call: other test processes run beside it.
-- Never the maintainer's real data, audio device, screen, windows or focus. A test on real data is
+- Prepare shared fixtures, schemas and helper binaries once per suite (`O(1)` setup). Prefer synthetic in-process
+  fixtures. Nextest runs each test in a separate process, so a process-local static cannot share work across tests.
+- Fail if mandatory infrastructure is missing. Mark optional checks explicitly (rule `testing`), never return early.
+- Never the maintainer's real data, credential store, audio device, screen, windows or focus. A test on real data is
   `#[ignore = "local: <what it reads>"]`, reads its path from an environment variable and never runs in the check.
 - Test files are found with `std::env::var_os("CARGO_MANIFEST_DIR")` at run time, never `env!("CARGO_MANIFEST_DIR")`.
   Why: `env!` compiles the building checkout's path into the test binary, so a binary run from another checkout
   reads that checkout's files.
+
+## Enforcement
+- Enforce clock and sleep restrictions mechanically, without per-test waivers. Process-call exemptions for test
+  drivers follow rule `rust`. Prove complexity bounds by counting operations.
 
 ## Placement
 - Unit tests live next to the code in `#[cfg(test)] mod tests`, or in a sibling `<module>_tests.rs` when large.

@@ -25,9 +25,8 @@ default:
       - no_updates_running
       - no_updates_canceling
 
-# What a cargo pass can depend on, a coarse filter: cargo's fingerprints decide what builds again
-# (ci/rust-check.sh). A merge request that changes none of them, a docs-only one, runs no cargo
-# pass.
+# Inputs for the incremental image update on main. The check jobs below also cover scripts,
+# configuration and unfamiliar paths that do not change the builds stored in the image.
 .rust-inputs:
   - crates/**/*
   - tools/**/*
@@ -65,24 +64,18 @@ default:
       changes:
         paths: !reference [.image-inputs]
       variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
+    # GitLab tests each changed path. One path outside the documentation list selects all
+    # regular Rust checks, including on mixed requests and moves out of a source folder.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: !reference [.rust-inputs]
+        regexp: '\A(?!(?:README\.md|CHANGELOG\.md|CONTRIBUTING\.md|SECURITY\.md|docs/[^/]+\.md)\z)'
     - if: $CI_PIPELINE_SOURCE != "merge_request_event"
 
 lint:
   stage: check
-  extends: .rust
-  rules:
-    - !reference [.checks-not-on-main-push]
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        paths: !reference [.image-inputs]
-      variables: {CI_IMAGE_TAG: mr-$CI_MERGE_REQUEST_IID-$CI_PIPELINE_ID}
-    - when: on_success
+  extends: [.rust, .check-rules]
   script:
     - cargo fmt --all --check
-    - sh .agents/hooks/repo-check.sh
     - sh ci/repo-lint-base.sh
     - cargo test --locked -p repo-lint
 
@@ -135,3 +128,5 @@ secret-scan:
       variables: {GIT_DEPTH: "0"}
   script:
     - sh ci/secret-scan.sh
+    # These checks need only git and the shell tools here. A docs-only request skips the Rust image.
+    - sh .agents/hooks/repo-check.sh

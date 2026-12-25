@@ -35,7 +35,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 - Before PR/MR creation, edits or follow-up pushes, read `.agents/skills/git-mr-description/SKILL.md`.
 - `main` is public: GitLab mirrors it to GitHub, where contributors open pull requests. Commit messages, authors, tags and pull requests from GitHub follow rule `git-flow`.
 - Stage and commit explicit paths. Why: agents that share a worktree share one index.
-- Never rewrite history (amend, rebase, reset to another commit, force push); the history guard denies it. A sole writer whose HEAD is its own commit may add the shell comment `# history-rewrite-ok: <reason>`.
+- Protect shared history and uncommitted work across worktrees; the guard denies rewrites (sole writer, own HEAD: `# history-rewrite-ok: <reason>`) and bulk discards (`# discard-ok: <reason>`).
 - Imperative subject; the body says why and what you checked.
 - End each commit message with the attribution line your harness supplies.
 

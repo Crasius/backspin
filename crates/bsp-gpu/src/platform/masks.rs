@@ -106,6 +106,12 @@ impl MaskBuffers {
         unsafe { device.context().CopyResource(staging, &self.output) };
     }
 
+    /// Blocks until the copy into staging slot `slot` can be read (`finish.rs`).
+    #[cfg(test)]
+    pub(crate) fn finish(&self, device: &GpuDevice, slot: usize) {
+        device.finish_copy(&self.staging[slot].cast().expect("a buffer is a resource"));
+    }
+
     /// Runs `read` on the words of staging slot `slot` if the GPU has finished its copy; `None`
     /// when it has not (never waits).
     pub(crate) fn read<R>(

@@ -68,7 +68,7 @@ pub(super) fn thumbnail_range(
     tag: i64,
 ) -> ([u8; 3], [u8; 3]) {
     pass.submit(device, source, Timestamp::from_hns(tag)).unwrap();
-    device.finish();
+    pass.finish(device);
     let read = pass.poll(device, channel_range).unwrap();
     let (at, range) = read.expect("the thumbnail of a finished pass");
     assert_eq!(at, Timestamp::from_hns(tag));
@@ -164,7 +164,7 @@ fn the_alpha_byte_is_the_blocks_brightest_channel_in_hundredths_of_the_white() {
     let mut alpha = |pass: &mut Thumbnails, texture: &CaptureTexture| {
         tag += 1;
         pass.submit(&device, texture, Timestamp::from_hns(tag)).unwrap();
-        device.finish();
+        pass.finish(&device);
         pass.poll(&device, brightest).unwrap().expect("the thumbnail of a finished pass").1
     };
     let light = |pixels: &[[f32; 3]]| {

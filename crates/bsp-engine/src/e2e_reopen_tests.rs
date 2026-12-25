@@ -536,8 +536,13 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
     let (clip_size, clip_back) = size_and_counters(&clip);
     describe("clip over the change", &clip_back);
     assert_eq!(clip_size, large);
-    let first_counter = clip_back.counters.first().copied().unwrap_or(0);
-    assert!(first_counter >= 7 * FPS / 2, "the clip starts after the change: {first_counter}");
+    // The stop goes out before arrival 3.5 s, which hands on the slot before it (doc above): the
+    // first frame at the new size, and the clip's first.
+    assert_eq!(
+        clip_back.counters.first(),
+        Some(&(7 * FPS / 2 - 1)),
+        "the clip starts at the change"
+    );
     assert!(stats.frames_encoded > 0 && stats.encoder_queue_max <= 2);
 }
 

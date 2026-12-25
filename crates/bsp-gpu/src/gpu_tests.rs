@@ -492,7 +492,7 @@ pub(super) fn read_masks(
     stats: &mut RegionStats,
     masks: &mut [ClassMasks],
 ) -> Timestamp {
-    device.finish();
+    stats.finish(device);
     stats.poll(device, masks).unwrap().expect("the masks of a finished pass")
 }
 

@@ -167,6 +167,13 @@ impl Thumbnails {
         Ok(())
     }
 
+    /// Blocks until the oldest pending thumbnail can be read; the tests' only.
+    #[cfg(test)]
+    pub(crate) fn finish(&self, device: &GpuDevice) {
+        let (slot, _) = self.pending.oldest().expect("a pending pass");
+        self.target.as_ref().expect("a target").finish(device, slot);
+    }
+
     /// Hands the oldest finished thumbnail to `read` and returns its tag with what `read`
     /// returned; `None` while the GPU has not finished it or nothing is pending. Never waits.
     pub fn poll<R>(

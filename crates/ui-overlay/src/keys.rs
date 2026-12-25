@@ -22,6 +22,7 @@
 //! - **Cost.** The states, the mesh and the labels are built into
 //!   buffers the part keeps, and only when what they are made from changes (`Key`).
 
+use bsp_i18n::text;
 use std::sync::{Arc, OnceLock};
 
 use bsp_input::keys::{self, CapState, KeyNames, Layout};
@@ -310,8 +311,8 @@ const fn spec(extent: Extent) -> Spec {
         part: Part::Keys,
         id: KEYS,
         handle: "overlay keyboard handle",
-        name: "Keyboard overlay. The arrows move it, Shift and the arrows size it.",
-        handle_name: "Size the keyboard overlay",
+        name: text!("part.keyboard"),
+        handle_name: text!("part.size_keyboard"),
         extent,
     }
 }

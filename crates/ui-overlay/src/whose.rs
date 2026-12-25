@@ -11,6 +11,7 @@
 //!   Counter-Strike 2"). Ctrl+Z on the page brings it back.
 //! - **Built-in look**: the overlay for all games while it is the look the app ships.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{Id, Rect, Sense, Ui, WidgetInfo, pos2};
 use ui_theme::text;
@@ -21,11 +22,11 @@ use ui_theme::theme::{
 use ui_widgets::controls::buttons;
 
 /// The words of an own look.
-pub const OWN: &str = "Own look";
+pub const OWN: Text = text!("whose.own");
 /// The words of the overlay for all games while it is the shipped one.
-pub const BUILT_IN: &str = "Built-in look";
+pub const BUILT_IN: Text = text!("whose.built_in");
 /// The reset of the overlay for all games, as screen readers name it.
-pub const RESET_BUILT_IN: &str = "Reset to the built-in look";
+pub const RESET_BUILT_IN: Text = text!("whose.reset_built_in");
 
 /// What the line says (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,12 +41,12 @@ pub enum Line<'a> {
 
 /// "Follows `name`".
 pub fn follows(name: &str) -> String {
-    format!("Follows {name}")
+    t!("whose.follows", name)
 }
 
 /// "Reset to `name`".
 pub fn reset_to(name: &str) -> String {
-    format!("Reset to {name}")
+    t!("whose.reset_to", name)
 }
 
 /// The line in `rect`, its words centred on the rect's middle; whether its reset was clicked.
@@ -61,13 +62,17 @@ pub fn line(ui: &mut Ui, rect: Rect, line: Line<'_>) -> bool {
             let dot = tokens::STATUS_DOT;
             ui.painter().circle_filled(pos2(left + dot / 2.0, middle), dot / 2.0, palette.accent);
             left += dot + tokens::GAP_6;
-            OWN
+            OWN.get()
         }
-        Line::BuiltIn => BUILT_IN,
+        Line::BuiltIn => BUILT_IN.get(),
     };
     let galley = text::line(ui, words, font, ink, (rect.right() - left).max(0.0));
     let label = Rect::from_min_size(pos2(left, middle - galley.size().y / 2.0), galley.size());
-    let told = ui.interact(label, Id::unique(("overlay whose line", words)), Sense::hover());
+    let told = ui.interact(
+        label,
+        Id::unique(("overlay whose line", std::mem::discriminant(&line))),
+        Sense::hover(),
+    );
     told.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     ui.painter().galley(label.min, galley, ink);
     let Line::Own { reset, name } = line else { return false };
@@ -87,10 +92,10 @@ pub fn width(ui: &Ui, line: Line<'_>) -> f32 {
     };
     match line {
         Line::Follows(words) => measure(words),
-        Line::BuiltIn => measure(BUILT_IN),
+        Line::BuiltIn => measure(BUILT_IN.get()),
         Line::Own { reset, .. } => {
             let action = buttons::inline_action_width(ui, reset);
-            tokens::STATUS_DOT + tokens::GAP_6 + measure(OWN) + tokens::SPACE_S + action
+            tokens::STATUS_DOT + tokens::GAP_6 + measure(OWN.get()) + tokens::SPACE_S + action
         }
     }
 }

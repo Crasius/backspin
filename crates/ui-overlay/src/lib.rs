@@ -40,8 +40,14 @@ pub mod tray;
 pub mod view;
 pub mod whose;
 
+bsp_i18n::catalog!("en", "de");
+
+#[cfg(test)]
+mod language_tests;
+
 use std::io;
 
+use bsp_i18n::t;
 use bsp_input::file::{ChunkIndex, Overview, ReadError};
 use bsp_input::look::HISTORY_MS;
 use bsp_model::clip::InputOverlay;
@@ -62,6 +68,14 @@ impl Part {
         match self {
             Self::Mouse => 0,
             Self::Keys => 1,
+        }
+    }
+
+    /// What the user reads of it: the inspector's title, the tray's tile and its tag.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Mouse => t!("part.mouse"),
+            Self::Keys => t!("part.keys"),
         }
     }
 

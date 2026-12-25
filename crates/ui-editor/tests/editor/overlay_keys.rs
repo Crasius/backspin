@@ -719,7 +719,7 @@ fn the_inspector_head_switches_whose_look_and_says_what_follows() {
 
     // All games: the built-in look.
     choose(&mut rig, "Look of", "All games");
-    assert_eq!(count(&rig, ui_overlay::whose::BUILT_IN), 1);
+    assert_eq!(count(&rig, ui_overlay::whose::BUILT_IN.get()), 1);
 
     // The tabs: Keys steps into the keys, Layout out again; the inspector stays.
     choose(&mut rig, "Look of", "This clip");

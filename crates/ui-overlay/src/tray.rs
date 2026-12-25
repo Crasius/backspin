@@ -384,17 +384,22 @@ fn tile<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, part: Part, rect: Rect) {
     panel::thumbnail(ui, ctx, part, preview);
     let room = (rect.right() - TILE_PAD - left).max(0.0);
     let title = text::line(ui, name, TypeRole::Label.font(), palette.text_primary, room);
+    let mut is_cut = title.elided;
     ui.painter().galley(pos2(left, rect.top() + 12.0), title, palette.text_primary);
     let (sums_up, sized) = summary(ctx, part);
     let font = TypeRole::Small.font();
     let ink = palette.text_secondary;
-    for (words, top) in [(sums_up, 36.0), (sized, 54.0)] {
-        let galley = text::line(ui, &words, font.clone(), ink, room);
+    for (words, top) in [(&sums_up, 36.0), (&sized, 54.0)] {
+        let galley = text::line(ui, words, font.clone(), ink, room);
+        is_cut |= galley.elided;
         ui.painter().galley(pos2(left, rect.top() + top), galley, ink);
     }
     ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
     if response.clicked() {
         ctx.edit.select(part);
+    }
+    if is_cut {
+        response.on_hover_text(format!("{name}\n{sums_up}\n{sized}"));
     }
 }
 

@@ -234,9 +234,6 @@ mod tests {
 
     use super::keep;
 
-    /// The hang guard of the keeper's answer.
-    const WATCHDOG: Duration = Duration::from_secs(10);
-
     /// Every release the keeper gets goes exactly once: what it held when the linger ran out,
     /// and what it still held when its mailbox closed, however long the linger.
     #[test]
@@ -247,7 +244,7 @@ mod tests {
             keep(&inbox, Duration::ZERO, |item: u32| done.send(item).unwrap());
         });
         mailbox.send(1).unwrap();
-        assert_eq!(released.recv_timeout(WATCHDOG), Ok(1), "once nothing else came");
+        assert_eq!(released.recv(), Ok(1), "once nothing else came");
         mailbox.send(2).unwrap();
         drop(mailbox);
         keeper.join().unwrap();

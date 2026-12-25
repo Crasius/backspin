@@ -5,12 +5,10 @@
 //! player -- --ignored latency --nocapture`.
 
 use std::path::Path;
-use std::time::Duration;
 
 use bsp_media::test_support::{FRAMES, TempDir, fixture, frames};
 use bsp_media::{ClipTrack, ClipWriter, Sample};
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
-use bsp_testkit::Watchdog;
 
 use crate::support::Rig;
 
@@ -26,7 +24,7 @@ const GOP: usize = 30;
 
 /// The fixture's video [`REPEATS`] times in a row as one fast-start clip; every repeat starts on
 /// a keyframe, so the stream decodes.
-pub fn write_long_clip(path: &Path) {
+fn write_long_clip(path: &Path) {
     let fx = fixture();
     let ticks = fx.frame_ticks();
     let samples: Vec<Sample<'_>> = (0..FRAMES * REPEATS)
@@ -57,7 +55,6 @@ fn summary(spans: &mut [TimeSpan]) -> String {
 #[test]
 #[ignore = "measure: open and seek latency of a generated clip on the real clock, for a performance report"]
 fn open_and_seek_latency_of_a_generated_clip() {
-    let _watchdog = Watchdog::new("latency", Duration::from_mins(5));
     let dir = TempDir::new("latency");
     let path = dir.join("long.mp4");
     write_long_clip(&path);

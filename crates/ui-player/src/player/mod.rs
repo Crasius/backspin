@@ -202,7 +202,8 @@ impl Player {
 
     /// Says whether too little of the clip lies ahead of the position at its source: a
     /// forward play holds while it is so (`transport`, A starved source). Whoever sets it
-    /// clears it; a clip that closes clears it too.
+    /// clears it, in a frame of its own: a held play asks for none. A clip that closes clears it
+    /// too.
     pub fn set_starved(&mut self, starved: bool) {
         transport::starve(self, starved);
     }

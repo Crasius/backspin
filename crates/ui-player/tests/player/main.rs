@@ -11,7 +11,9 @@ mod codecs;
 #[cfg(test)]
 mod gpu;
 #[cfg(test)]
-mod latency;
+mod measure_latency;
+#[cfg(test)]
+mod measure_rates;
 #[cfg(test)]
 mod playback;
 #[cfg(test)]

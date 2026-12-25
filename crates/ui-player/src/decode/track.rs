@@ -152,7 +152,7 @@ impl TrackDecode {
         self.top_up(file, target, shared);
         #[cfg(feature = "test-support")]
         if self.written != before {
-            shared.null_filled();
+            shared.null_notify();
         }
     }
 

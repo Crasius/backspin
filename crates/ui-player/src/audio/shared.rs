@@ -18,11 +18,12 @@
 //!   change of speed is a new segment, like a change of rate.
 //! - **Gains** are `f32` bits per track, written by the UI and ramped by the callback. The
 //!   listening gain (`master`) is one more: what the user hears of the mix, never part of it.
-//! - **The tests' null output** (feature `test-support`, `NullDrive`): each update of the
-//!   player is a look that wakes the null output at once, so is each fill of a ring by the decode
-//!   thread (the null output waits for the mix it is due), and a take of the null output that
-//!   stamped a new moment wakes the UI, so a test that moves the clock waits on the two events,
-//!   not on the output's period.
+//! - **The tests' null output** (feature `test-support`, `NullDrive`) blocks until something it
+//!   acts on changed: an update of the player (it looked at the clock, or plays or pauses), a
+//!   segment that began, a ring the decode thread filled or a track it finished (the null output
+//!   waits for the mix it is due), the output's own end. Each changes the state first and notifies
+//!   then. A take of the null output that stamped a new moment wakes the UI, so a test that moves
+//!   the clock waits on that event.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
@@ -73,9 +74,8 @@ pub(crate) struct Shared {
     null: NullDrive,
 }
 
-/// The UI's looks, the decode thread's fills and the null output's takes (module doc, The
-/// tests' null output). Locks are
-/// fine here: the null output is no realtime callback.
+/// What the null output waits on, and the wake of its takes (module doc, The tests' null output).
+/// Locks are fine here: the null output is no realtime callback.
 #[cfg(feature = "test-support")]
 #[derive(Default)]
 pub(crate) struct NullDrive {
@@ -135,26 +135,27 @@ impl Shared {
     #[cfg(feature = "test-support")]
     pub(crate) fn null_look(&self, wake: &crate::decode::Wake) {
         let _first_kept = self.null.ui.set(std::sync::Arc::clone(wake));
-        self.null_filled();
+        self.null_notify();
     }
 
-    /// The decode thread wrote to a ring, or the player looked: the null output looks again.
+    /// Something the null output acts on changed (module doc, The tests' null output): it looks
+    /// again.
     #[cfg(feature = "test-support")]
-    pub(crate) fn null_filled(&self) {
+    pub(crate) fn null_notify(&self) {
         let mut looks = self.null.looks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *looks += 1;
         self.null.looked.notify_all();
     }
 
-    /// The null output's wait for the next look or fill after `seen`, at most `period` (a device's
-    /// callback keeps coming while nobody looks); the looks so far.
+    /// Blocks the null output until the next change after `seen` ([`Self::null_notify`]); the
+    /// changes so far.
     #[cfg(feature = "test-support")]
-    pub(crate) fn null_wait(&self, seen: u64, period: std::time::Duration) -> u64 {
+    pub(crate) fn null_wait(&self, seen: u64) -> u64 {
         let looks = self.null.looks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (looks, _period_over) = self
+        let looks = self
             .null
             .looked
-            .wait_timeout_while(looks, period, |looks| *looks == seen)
+            .wait_while(looks, |looks| *looks == seen)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *looks
     }
@@ -208,6 +209,8 @@ impl Shared {
         }
         self.base_hns.store(base.as_hns(), Ordering::Relaxed);
         self.epoch.store(epoch, Ordering::Release);
+        #[cfg(feature = "test-support")]
+        self.null_notify();
     }
 
     /// The newest segment, for the callback; the fields `begin_segment` stored before it are
@@ -236,6 +239,8 @@ impl Shared {
         if let Some(slot) = self.finished.get(track) {
             slot.store(finished, Ordering::Release);
         }
+        #[cfg(feature = "test-support")]
+        self.null_notify();
     }
 
     pub(crate) fn finished(&self, track: usize) -> bool {

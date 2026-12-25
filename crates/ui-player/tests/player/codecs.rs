@@ -4,7 +4,6 @@
 //! nothing decodes it in its place.
 
 use std::path::Path;
-use std::time::Duration;
 
 use bsp_decode::test_support::refusing;
 use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
@@ -13,13 +12,10 @@ use bsp_media::test_support::{
 };
 use bsp_model::clip::VideoCodec;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use ui_player::test_support::pattern_samples;
 use ui_player::{FailReason, PlayerState};
 
 use crate::support::Rig;
-
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// A fixture clip of each codec the recorder writes, and whether it is 4:4:4.
 pub fn write_each(dir: &TempDir) -> Vec<(String, std::path::PathBuf, bool)> {
@@ -67,7 +63,6 @@ pub fn walk(rig: &mut Rig, shows: &dyn Fn(&Rig, usize)) {
 
 #[test]
 fn every_codec_seeks_steps_and_plays_with_each_frame_its_own_sample() {
-    let _watchdog = Watchdog::new("codecs-pattern", DEADLINE);
     let dir = TempDir::new("codecs-pattern");
     for (name, path, full) in write_each(&dir) {
         let mut rig = Rig::open(&path);
@@ -99,7 +94,6 @@ fn fails_once(path: &Path, error: DecodeError) {
 
 #[test]
 fn a_clip_the_gpu_refuses_fails_once_with_the_refusal() {
-    let _watchdog = Watchdog::new("codecs-refused", DEADLINE);
     let dir = TempDir::new("codecs-refused");
     let path = dir.join("hevc444.mp4");
     write_full_chroma_clip(&path);

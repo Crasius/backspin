@@ -54,6 +54,7 @@ use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::target::{RemoteRef, Target};
 use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_i18n::Language;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
@@ -225,6 +226,7 @@ fn child_addon_program() {
         instance: launch.instance,
         keys: KeyStore::for_tests(&launch.key_root),
         pacing: Pacing::Stepped(steps),
+        system_language: Language::of_tag("en").expect("the app speaks English"),
         own_process: true,
     };
     let _ended = addon_cloud_s3::serve(setup);

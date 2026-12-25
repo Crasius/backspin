@@ -5,11 +5,13 @@
 use bsp_addon::message::Status;
 use bsp_addon::message::status::{Activity, InFlight};
 use bsp_cloud::settings::AfterUpload;
+use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::test_support::shots;
 use ui_theme::theme;
 
@@ -205,7 +207,7 @@ fn what_is_wrong_is_said_once_with_what_helps() {
     assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
 
     let page = shown(&state("held"));
-    page.get_by_label(crate::target::HELD);
+    page.get_by_label(crate::target::HELD.source());
     assert!(page.query_by_label("Get more space").is_none(), "nothing to buy");
 
     let mut page = shown(&state("payment-failed"));
@@ -256,4 +258,18 @@ fn every_state_is_shot_in_both_palettes() {
             shots::save(&mut page, &format!("cloud-{name}-{palette}")).unwrap();
         }
     }
+}
+
+/// The German words are longer: every state holds them in each window of the audit.
+#[test]
+fn the_page_holds_its_german_words() {
+    let [english, german] = &LANGUAGES;
+    set_language(german);
+    let mut findings = Vec::new();
+    for (name, model) in states() {
+        let mut page = shown(&model);
+        findings.extend(audit(&mut page, name, &WINDOWS));
+    }
+    set_language(english);
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
 }

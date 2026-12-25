@@ -4,12 +4,15 @@
 //! shipped from this crate's folder) before it starts the program, and `Hello`'s answer repeats
 //! it. A test holds the file and [`manifest`] to the same value, so the two never differ.
 
+use std::collections::BTreeMap;
+
 use bsp_addon::CONTRACT;
 use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, PagePlace, Playback, TargetAbilities, TargetDecl, ViewDecl,
-    ViewKind,
+    Capability, Hosts, Manifest, ManifestWords, PagePlace, Playback, TargetAbilities, TargetDecl,
+    ViewDecl, ViewKind,
 };
 use bsp_addon_kit::copies::Words;
+use bsp_i18n::{t, text};
 use bsp_model::addon::AddonId;
 
 use crate::hosts::{SERVICE, STORES};
@@ -28,16 +31,16 @@ pub(crate) const LABEL: &str = "Backspin Cloud";
 
 /// What the add-on says about the place.
 pub(crate) const WORDS: Words = Words {
-    addon: "The Backspin Cloud add-on",
-    place: LABEL,
-    place_first: LABEL,
-    at: "in Backspin Cloud",
-    send: "Upload to",
+    addon: text!("words.addon"),
+    place: text!("words.place"),
+    place_first: text!("words.place"),
+    at: text!("words.at"),
+    send: |place| t!("menu.send", place),
     icon: "cloud",
-    stop: "Stop upload",
-    going: "Uploading to",
-    went: "Uploaded to",
-    no_delete: "Clips in Backspin Cloud cannot be deleted now.",
+    stop: text!("menu.stop"),
+    going: |place| t!("card.going", place),
+    went: |place| t!("card.went", place),
+    no_delete: text!("words.no_delete"),
 };
 
 /// [`BACKSPIN_CLOUD`] as an id.
@@ -67,6 +70,13 @@ pub fn manifest() -> Manifest {
     };
     let stores = STORES.iter().flat_map(|store| [(*store).to_owned(), format!("*.{store}")]);
     let hosts = std::iter::once(SERVICE.to_owned()).chain(stores).collect();
+    // Its name is the same in every language.
+    let german = ManifestWords {
+        description: Some(
+            "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab.".to_owned(),
+        ),
+        ..ManifestWords::default()
+    };
     Manifest {
         id: BACKSPIN_CLOUD.to_owned(),
         name: LABEL.to_owned(),
@@ -79,6 +89,6 @@ pub fn manifest() -> Manifest {
         own_window: false,
         views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
         capabilities: vec![Capability::Target { targets: vec![cloud] }],
-        translations: std::collections::BTreeMap::new(),
+        translations: BTreeMap::from([("de".to_owned(), german)]),
     }
 }

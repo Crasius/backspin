@@ -24,6 +24,8 @@
 //! and `ETag`s need no others.
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+use bsp_i18n::{Kept, Text, kept, text};
+
 use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
@@ -98,34 +100,31 @@ pub(super) fn said(message: &str) -> Option<String> {
 
 /// The text of a failed call (module doc, Failures); `message` is the service's own.
 pub(super) fn describe(
-    what: &str,
+    what: Text,
     problem: Problem,
     status: u16,
     (code, message): (Option<&str>, Option<&str>),
-) -> String {
-    let words = match problem {
-        Problem::Busy => "the target is busy or failed inside",
-        Problem::Damaged => "the bytes arrived damaged",
-        Problem::KeysRefused => "the target refuses the keys or they lack the right",
-        Problem::NoBucket => "the bucket is not there, or in another place than the settings say",
-        Problem::Missing => "the object or the upload is not there",
-        Problem::Replaced => "the object was replaced since it was stored",
-        Problem::Unsupported => "the target lacks the call",
-        Problem::Rejected => "the target does not take the request",
-        Problem::PastEnd => "the read starts past the object's end",
+) -> Kept {
+    let why = match problem {
+        Problem::Busy => text!("s3.busy"),
+        Problem::Damaged => text!("s3.damaged"),
+        Problem::KeysRefused => text!("s3.keys_refused"),
+        Problem::NoBucket => text!("s3.no_bucket"),
+        Problem::Missing => text!("s3.missing"),
+        Problem::Replaced => text!("s3.replaced"),
+        Problem::Unsupported => text!("s3.lacks_call"),
+        Problem::Rejected => text!("s3.rejected"),
+        Problem::PastEnd => text!("s3.past_end"),
         Problem::Unreachable | Problem::Stopped | Problem::BadSetup | Problem::Full => {
-            "the call failed"
+            text!("s3.failed")
         }
     };
     let code: String =
         code.unwrap_or_default().chars().filter(char::is_ascii_alphanumeric).take(48).collect();
-    let named = if code.is_empty() {
-        format!("{what}: {words} (HTTP {status})")
-    } else {
-        format!("{what}: {words} (HTTP {status}, {code})")
-    };
+    let code = if code.is_empty() { status.to_string() } else { format!("{status}, {code}") };
+    let named = kept!("s3.answered", what, why, code);
     match message.and_then(said) {
-        Some(said) => format!("{named}. The storage says: {said}"),
+        Some(said) => kept!("s3.says", named, said),
         None => named,
     }
 }
@@ -318,7 +317,7 @@ fn escape(text: &str) -> String {
 }
 
 /// The failure an answer's body names, when the body is an S3 error document.
-pub(super) fn error_in(what: &str, status: u16, body: &str) -> Option<TargetError> {
+pub(super) fn error_in(what: Text, status: u16, body: &str) -> Option<TargetError> {
     if !body.contains("<Error>") {
         return None;
     }

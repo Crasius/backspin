@@ -24,6 +24,7 @@
 //! `Target::delete` the object lists 0 versions and 0
 //! delete markers, and no run leaves anything under `backspin-e2e/`.
 
+use bsp_i18n::{Text, text};
 use rusty_s3::S3Action as _;
 
 use super::wire::Payload;
@@ -58,7 +59,7 @@ fn not_listed(error: &TargetError) -> bool {
 
 /// `ListObjectVersions` of the name `object`, every page: the ids of its versions and markers.
 fn versions_of(target: &S3Target, object: &str) -> Result<Vec<String>, TargetError> {
-    const WHAT: &str = "Listing the object's versions";
+    const WHAT: Text = text!("call.versions");
     let mut ids = Vec::new();
     let mut markers: Option<(String, String)> = None;
     loop {
@@ -73,7 +74,7 @@ fn versions_of(target: &S3Target, object: &str) -> Result<Vec<String>, TargetErr
         }
         let text = target.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
         let page =
-            answer::versions_page(&text).ok_or_else(|| odd(WHAT, "not a list of versions"))?;
+            answer::versions_page(&text).ok_or_else(|| odd(WHAT, text!("odd.no_version_list")))?;
         // A prefix also matches longer names; the object's versions are the ones of its name.
         ids.extend(page.versions.into_iter().filter(|(key, _)| key == object).map(|(_, id)| id));
         markers = page.next;
@@ -87,7 +88,7 @@ fn versions_of(target: &S3Target, object: &str) -> Result<Vec<String>, TargetErr
 /// target names none.
 fn current_version(target: &S3Target, object: &str) -> Result<Option<String>, TargetError> {
     let action = target.bucket.head_object(Some(target.wire.credentials()), object);
-    match target.call("Asking for the object", action, &[], Payload::None) {
+    match target.call(text!("call.ask"), action, &[], Payload::None) {
         Ok(answer) => Ok(answer.header(VERSION_HEADER).map(str::to_owned)),
         Err(error) if error.is(Problem::Missing) => Ok(None),
         Err(error) => Err(error),
@@ -100,7 +101,7 @@ fn delete(target: &S3Target, object: &str, version: Option<&str>) -> Result<(), 
     if let Some(version) = version {
         action.query_mut().insert("versionId", version);
     }
-    match target.call("Deleting the object", action, &[], Payload::None) {
+    match target.call(text!("call.delete"), action, &[], Payload::None) {
         Err(error) if error.is(Problem::Missing) => Ok(()),
         other => other.map(|_| ()),
     }

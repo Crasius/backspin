@@ -2,6 +2,7 @@
 //! so their words are tested without a context.
 
 use bsp_addon::message::status::Activity;
+use bsp_i18n::{decimal, t};
 use bsp_model::units::ByteSize;
 use ui_widgets::controls::chips::Tone;
 
@@ -10,34 +11,30 @@ use super::{Found, Model, Test};
 /// The status in one line and its tone (`super`, module doc).
 pub(super) fn status(model: &Model) -> (String, Tone) {
     let status = &model.status;
-    let waiting = match status.waiting {
-        0 => String::new(),
-        1 => " 1 clip waits.".to_owned(),
-        count => format!(" {count} clips wait."),
-    };
+    let waiting = status.waiting;
     match status.activity {
         Activity::Working => {
             let (done, total) =
                 status.in_flight.as_ref().map_or((0, 0), |flight| (flight.done, flight.total));
             let percent = done.saturating_mul(100) / total.max(1);
-            (format!("Copying a clip, {percent} % done.{waiting}"), Tone::Accent)
+            (t!("status.working", percent, waiting), Tone::Accent)
         }
-        Activity::Paused => (format!("Moves are paused.{waiting}"), Tone::Neutral),
+        Activity::Paused => (t!("status.paused", waiting), Tone::Neutral),
         Activity::Stopped => {
             let why = status
                 .last_problem
                 .as_ref()
-                .map_or("A problem stops the moves.", |problem| problem.message.as_str());
+                .map_or(t!("status.stopped"), |problem| problem.message.as_str());
             (why.to_owned(), Tone::Error)
         }
         Activity::Waiting => match &status.waits_for {
-            Some(why) => (format!("Waiting: {why}{waiting}"), Tone::Warning),
-            None => ("Up to date. Nothing waits.".to_owned(), Tone::Success),
+            Some(why) => (t!("status.waiting", why, waiting), Tone::Warning),
+            None => (t!("status.up_to_date").to_owned(), Tone::Success),
         },
-        Activity::Off => match &status.waits_for {
-            Some(why) => (why.clone(), Tone::Neutral),
-            None => ("Set up where clips go to start.".to_owned(), Tone::Neutral),
-        },
+        Activity::Off => {
+            let why = status.waits_for.as_deref().unwrap_or(t!("waits.no_place"));
+            (why.to_owned(), Tone::Neutral)
+        }
     }
 }
 
@@ -45,12 +42,10 @@ pub(super) fn status(model: &Model) -> (String, Tone) {
 pub(super) fn test(model: &Model) -> Option<(String, Tone)> {
     let passed_before = model.place().and_then(|place| place.last_check);
     match (&model.test, passed_before) {
-        (Some(Test::Waiting), _) => {
-            Some(("Saved. The test runs when no game is running.".to_owned(), Tone::Neutral))
-        }
-        (Some(Test::Testing), _) => Some(("Testing the folder…".to_owned(), Tone::Accent)),
+        (Some(Test::Waiting), _) => Some((t!("test.saved").to_owned(), Tone::Neutral)),
+        (Some(Test::Testing), _) => Some((t!("test.testing").to_owned(), Tone::Accent)),
         (Some(Test::Passed(found)), _) => Some(passed(*found)),
-        (Some(Test::Failed(why)), _) => Some((format!("The test failed: {why}"), Tone::Error)),
+        (Some(Test::Failed(why)), _) => Some((t!("test.failed", why), Tone::Error)),
         (None, Some(check)) => Some(passed(Found { can_delete: check.can_delete, free: None })),
         (None, None) => None,
     }
@@ -58,37 +53,31 @@ pub(super) fn test(model: &Model) -> Option<(String, Tone)> {
 
 /// A passed test in words: reachable and writable, the free space, the delete right.
 fn passed(found: Found) -> (String, Tone) {
-    let free = found.free.map_or(String::new(), |free| format!(" {} free.", size(free)));
-    let delete = if found.can_delete {
-        ""
-    } else {
-        " Files there cannot be deleted, so clips are deleted on this PC only."
+    let line = match (found.free.map(size), found.can_delete) {
+        (None, true) => t!("test.passed").to_owned(),
+        (None, false) => t!("test.passed_no_delete").to_owned(),
+        (Some(free), true) => t!("test.passed_free", free),
+        (Some(free), false) => t!("test.passed_free_no_delete", free),
     };
-    (format!("Reachable and writable.{free}{delete}"), Tone::Success)
+    (line, Tone::Success)
 }
 
 /// A size in the largest unit that keeps a number of at least one ("1.8 TB", "640 GB").
 pub(super) fn size(bytes: ByteSize) -> String {
-    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes.as_bytes() < 1000 {
+        return t!("size.bytes", count = bytes.as_bytes());
+    }
     #[expect(clippy::cast_precision_loss, reason = "a size for the user's eyes")]
-    let mut value = bytes.as_bytes() as f64;
+    let mut value = bytes.as_bytes() as f64 / 1000.0;
     let mut unit = 0;
     while value >= 1000.0 && unit + 1 < UNITS.len() {
         value /= 1000.0;
         unit += 1;
     }
     let name = UNITS.get(unit).copied().unwrap_or("TB");
-    if unit == 0 || value >= 10.0 {
-        format!("{value:.0} {name}")
-    } else {
-        format!("{value:.1} {name}")
-    }
+    format!("{} {name}", decimal(value, usize::from(value < 10.0)))
 }
-
-/// What Remove does, said before and after it is set.
-pub(super) const REMOVE_EXPLAINED: &str = "After a checked copy the video is deleted from this \
-     PC to free the disk; the share's copy is the backup. The clip stays in your library with \
-     its picture, title and tags, and plays from the share.";
 
 #[cfg(test)]
 mod tests {

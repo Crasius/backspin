@@ -27,6 +27,7 @@ use bsp_cloud::settings::{
     AfterUpload, CloudSettings, CloudTarget, LineMeasurement, S3Target, TargetCheck, TargetKind,
 };
 use bsp_cloud::{KeyStore, TargetId, files};
+use bsp_i18n::Language;
 use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipKind, Sidecar};
@@ -216,6 +217,7 @@ impl Rig {
             instance: self.instance.clone(),
             keys: self.keys(),
             pacing,
+            system_language: Language::of_tag("en").expect(OWN),
             own_process: false,
         }
     }

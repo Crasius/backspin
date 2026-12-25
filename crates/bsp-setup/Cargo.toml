@@ -20,6 +20,9 @@ path = "src/main.rs"
 bsp-model.workspace = true
 # An add-on's manifest, read from the payload and from an installed package.
 bsp-addon.workspace = true
+# The language the user chose in the app, when its settings are there (src/language.rs).
+bsp-store.workspace = true
+bsp-i18n.workspace = true
 serde_json.workspace = true
 # The payload is a gzip'd tar (src/payload/); the decoder the workspace already links.
 flate2.workspace = true
@@ -44,6 +47,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # The walkthrough of the two views and their shots (src/ui/tests.rs).
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

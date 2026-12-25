@@ -5,6 +5,7 @@
 use bsp_addon::message::status::{Activity, InFlight, Problem};
 use bsp_cloud::settings::{AfterUpload, TargetCheck};
 use bsp_cloud::target::share::ShareLogin;
+use bsp_i18n::{LANGUAGES, set_language, text};
 use bsp_model::settings::Theme;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -12,6 +13,7 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
@@ -146,7 +148,7 @@ fn the_test_says_reachable_writable_and_free_space_and_failures_say_why() {
     harness.run();
     harness.get_by_label("Testing the folder…");
     let unreachable = r"The share \\nas\clips cannot be reached".to_owned();
-    harness.state_mut().1.test = Some(Test::Failed(unreachable));
+    harness.state_mut().1.test = Some(Test::Failed(unreachable.into()));
     harness.state_mut().1.status = bsp_addon::message::Status {
         activity: Activity::Waiting,
         waiting: 3,
@@ -184,4 +186,22 @@ fn the_moves_pause_and_the_rules_set_age_and_remove() {
     let place = rules.place.as_ref().unwrap();
     assert_eq!(place.after_upload, AfterUpload::Remove);
     assert_eq!(place.folder, r"\\nas\clips\backspin", "the rest of the settings stays");
+}
+
+/// The German words are longer: every state holds them in each window of the audit.
+#[test]
+fn the_page_holds_its_german_words() {
+    let [english, german] = &LANGUAGES;
+    set_language(german);
+    let mut failed = set_up();
+    failed.test = Some(Test::Failed(text!("missing.folder").into()));
+    failed.settings.place.as_mut().unwrap().after_upload = AfterUpload::Remove;
+    let mut findings = Vec::new();
+    for (name, model) in [("off", Model::default()), ("set up", set_up()), ("failed", failed)] {
+        let mut page = harness(model, Theme::Dark);
+        page.run();
+        findings.extend(audit(&mut page, name, &WINDOWS));
+    }
+    set_language(english);
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
 }

@@ -8,6 +8,8 @@
 
 use std::io;
 
+use bsp_i18n::{Kept, kept};
+
 use crate::target::{Problem, TargetError};
 
 /// Win32 codes by what they mean for a share \[docs: System Error Codes\].
@@ -41,19 +43,14 @@ mod code {
 }
 
 /// What a failed call on the share means (module doc); `what` says which call, in words.
-pub(crate) fn of_io(error: &io::Error, what: &str) -> TargetError {
-    let problem = problem_of(error);
-    let words = match error.raw_os_error() {
-        Some(code::DISK_FULL | code::HANDLE_DISK_FULL) => "the share is full".to_owned(),
-        Some(code::SESSION_CREDENTIAL_CONFLICT) => "Windows is already connected to this server \
-            with another user; disconnect that connection or use Windows' own access"
-            .to_owned(),
-        Some(code::LOGON_FAILURE | code::INVALID_PASSWORD) => {
-            "the user name or password is wrong".to_owned()
-        }
-        _ => error.to_string(),
+pub(crate) fn of_io(error: &io::Error, what: impl Into<Kept>) -> TargetError {
+    let why = match error.raw_os_error() {
+        Some(code::DISK_FULL | code::HANDLE_DISK_FULL) => kept!("share.full"),
+        Some(code::SESSION_CREDENTIAL_CONFLICT) => kept!("share.other_user"),
+        Some(code::LOGON_FAILURE | code::INVALID_PASSWORD) => kept!("share.wrong_login"),
+        _ => error.to_string().into(),
     };
-    TargetError::new(problem, format!("{what}: {words}"))
+    TargetError::of_call(problem_of(error), what, why)
 }
 
 /// The class of `error` (module doc).
@@ -125,9 +122,9 @@ mod tests {
             assert_eq!(problem_of(&os(code)), problem, "Win32 code {code}");
         }
         let full = of_io(&os(code::DISK_FULL), "Writing the clip");
-        assert_eq!(full.what, "Writing the clip: the share is full");
+        assert_eq!(full.what.said(), "Writing the clip: the share is full");
         let wrong = of_io(&os(code::LOGON_FAILURE), "Connecting");
-        assert_eq!(wrong.what, "Connecting: the user name or password is wrong");
+        assert_eq!(wrong.what.said(), "Connecting: the user name or password is wrong");
         let other = io::Error::other("odd");
         assert_eq!(problem_of(&other), Problem::Busy, "tried again later");
     }

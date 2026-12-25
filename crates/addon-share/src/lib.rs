@@ -27,6 +27,8 @@ mod run;
 mod settings;
 mod ui;
 
+bsp_i18n::catalog!("en", "de");
+
 pub use addon::{EXE, MANIFEST_JSON, SETTINGS_VIEW, manifest};
 pub use bsp_addon_kit::copies::run::{Ended, Setup};
 pub use run::{ADDON_LOG, run, serve};

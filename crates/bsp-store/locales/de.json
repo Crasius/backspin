@@ -8,12 +8,6 @@
     "changed": "das Video des Clips hat sich geändert, während der Ersatz erstellt wurde",
     "title": "der Titel hat keine verwendbaren Zeichen"
   },
-  "addon": {
-    "closed": "sein Manifest lässt sich nicht öffnen: {error}",
-    "unread": "sein Manifest lässt sich nicht lesen: {error}",
-    "too_large": "sein Manifest ist zu groß",
-    "refused": "sein Manifest wird abgelehnt: {problem}"
-  },
   "picture": {
     "no_picture": "die Datei ist weder JPEG noch PNG"
   }

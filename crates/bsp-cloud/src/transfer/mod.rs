@@ -37,12 +37,14 @@ pub mod release;
 pub mod retry;
 pub mod upload;
 
+use std::fmt;
 use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::CloudCopy;
+use bsp_i18n::{Text, kept};
 use bsp_model::units::ByteSize;
 
 pub use clip::ClipUpload;
@@ -55,7 +57,7 @@ pub use retry::{Backoff, Next, TRIES};
 pub use upload::{FileUpload, Uploaded};
 
 use crate::pace::{Pace, Progress};
-use crate::target::{Problem, Target, TargetError};
+use crate::target::{Target, TargetError};
 use crate::verify::{FileStamp, Mismatch};
 
 /// A target with the pace and the progress of one clip's transfers (module doc).
@@ -79,25 +81,39 @@ pub struct Transfer<'a> {
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
     /// The target failed in a way a retry does not mend.
-    #[error("{0}")]
     Target(#[from] TargetError),
-    /// A file on this PC could not be read or written.
-    #[error("{what}: {source}")]
-    File { what: &'static str, source: io::Error },
+    /// A file on this PC could not be read or written; `what` was to be done with it.
+    File { what: bsp_i18n::Kept, source: io::Error },
     /// The file changed while it was read; nothing of it stays on the target as a copy.
-    #[error("the file changed while it was uploaded")]
     FileChanged,
     /// The target holds something else than what was sent or recorded.
-    #[error("the copy on the target is not the file: {0}")]
     WrongCopy(Mismatch),
     /// The transfer was told to stop; an upload's journal stays for the resume.
-    #[error("the transfer was stopped")]
     Stopped,
 }
 
 impl TransferError {
-    fn file(what: &'static str) -> impl FnOnce(io::Error) -> Self {
-        move |source| Self::File { what, source }
+    fn file(what: Text) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self::File { what: what.into(), source }
+    }
+
+    /// Why, for the user.
+    pub fn words(&self) -> bsp_i18n::Kept {
+        match self {
+            Self::Target(error) => error.what.clone(),
+            Self::File { what, source } => {
+                kept!("call.failed", what = what, why = source.to_string())
+            }
+            Self::FileChanged => kept!("transfer.file_changed"),
+            Self::WrongCopy(mismatch) => kept!("transfer.wrong_copy", why = mismatch.words()),
+            Self::Stopped => kept!("transfer.stopped"),
+        }
+    }
+}
+
+impl fmt::Display for TransferError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.words().source())
     }
 }
 
@@ -156,7 +172,7 @@ impl<'a> Transfer<'a> {
     fn attempt<T>(
         &self,
         backoff: &mut Backoff,
-        what: &str,
+        what: Text,
         mut call: impl FnMut() -> Result<T, TargetError>,
     ) -> Result<T, TransferError> {
         loop {
@@ -177,12 +193,13 @@ impl<'a> Transfer<'a> {
             let wait = match backoff.after(&error) {
                 Next::RetryIn(wait) => wait,
                 Next::GiveUp => {
+                    let what = what.source();
                     tracing::warn!("{what} failed {TRIES} times in a row, giving up: {error}");
                     return Err(TransferError::Target(error));
                 }
                 Next::StopTarget | Next::SkipClip(_) => return Err(TransferError::Target(error)),
             };
-            tracing::warn!("{what} failed, trying again in {wait}: {error}");
+            tracing::warn!("{} failed, trying again in {wait}: {error}", what.source());
             self.progress.set_problem(Some(error.what));
             if self.pace.wait.wait(self.pace.clock.now(), wait) {
                 return Err(TransferError::Stopped);
@@ -195,12 +212,12 @@ impl<'a> Transfer<'a> {
     fn attempt_on_lane<T>(
         &self,
         backoff: &mut Backoff,
-        what: &str,
+        what: Text,
         mut call: impl FnMut() -> Result<T, TargetError>,
     ) -> Result<T, TransferError> {
         self.attempt(backoff, what, || {
             let Some(_lane) = self.lanes.take(self.pace.wait, self.first) else {
-                return Err(TargetError::new(Problem::Stopped, format!("{what}: stopped")));
+                return Err(TargetError::stopped(what));
             };
             call()
         })
@@ -233,3 +250,28 @@ pub(crate) mod test_support;
 mod throughput_measure;
 #[cfg(test)]
 mod upload_tests;
+
+#[cfg(test)]
+mod tests {
+    use bsp_i18n::{LANGUAGES, set_language, text};
+
+    use super::TransferError;
+    use crate::target::{Problem, TargetError};
+
+    /// A cause a caller keeps is told in the language in use each time, with the causes in it;
+    /// its log line stays English.
+    #[test]
+    fn a_kept_cause_follows_a_switch_of_the_language() {
+        let [english, german] = &LANGUAGES;
+        let (what, why) = (text!("call.part"), text!("why.no_connection"));
+        let cause = TransferError::from(TargetError::of_call(Problem::Unreachable, what, why));
+        let kept = cause.words();
+        let in_english = "Sending a part: no connection to the endpoint";
+        assert_eq!(kept.said(), in_english);
+        set_language(german);
+        assert_eq!(kept.said(), "Teil senden: keine Verbindung zum Endpunkt");
+        assert_eq!(cause.to_string(), in_english, "the log's line");
+        set_language(english);
+        assert_eq!(kept.said(), in_english);
+    }
+}

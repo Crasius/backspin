@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
 use egui::Ui;
@@ -37,11 +38,11 @@ pub(super) const TICK: Duration = Duration::from_secs(1);
 pub(super) const MOMENT_HOLD: f64 = 2.4;
 
 /// The button's words at rest, running and after a failure.
-pub(super) const TEST: &str = "Test speed";
-pub(super) const TESTING: &str = "Testing…";
-pub(super) const TRY_AGAIN: &str = "Try again";
+pub(super) const TEST: Text = text!("speed.test");
+pub(super) const TESTING: Text = text!("speed.testing");
+pub(super) const TRY_AGAIN: Text = text!("speed.again");
 /// The moment's words.
-pub(super) const TESTED: &str = "Tested";
+pub(super) const TESTED: Text = text!("speed.tested");
 
 /// What the page shows of the speed test (module doc); the control thread fills it
 /// (`crate::upload::measure::Measuring::shown`).
@@ -113,14 +114,16 @@ impl Row {
             self.moment = None;
         }
         let measured = words::measured(model.cloud.network.measured, speed);
-        rows.setting(ui, ("Speed test", Some(&measured)), |ui| {
+        rows.setting(ui, (t!("speed.title"), Some(&measured)), |ui| {
             let label = match (&run, &speed.failed) {
                 (Some(_), _) => TESTING,
                 (None, Some(_)) => TRY_AGAIN,
                 (None, None) => TEST,
             };
-            let width = Button::secondary(TEST).width(ui).max(Button::secondary(TESTING).width(ui));
-            let button = Button::secondary(label).min_width(width);
+            let width = Button::secondary(TEST.get())
+                .width(ui)
+                .max(Button::secondary(TESTING.get()).width(ui));
+            let button = Button::secondary(label.get()).min_width(width);
             if ui.add_enabled_ui(run.is_none(), |ui| button.show(ui)).inner.clicked() {
                 self.clicked = Some(speed.asks);
                 asks.push(Ask::Measure);
@@ -141,7 +144,7 @@ impl Row {
                 ui.ctx().request_repaint_after(TICK);
             }
             (None, Some(why)) => {
-                message(ui, &format!("The speed test failed: {why}"), Tone::Error, None);
+                message(ui, &t!("speed.failed", why), Tone::Error, None);
             }
             (None, None) => {}
         }
@@ -153,7 +156,7 @@ fn tested(ui: &mut Ui, opacity: f32) {
     let ink = theme::palette(ui.ctx()).success;
     ui.scope(|ui| {
         ui.multiply_opacity(opacity);
-        let label = egui::RichText::new(TESTED).color(ink);
+        let label = egui::RichText::new(TESTED.get()).color(ink);
         ui.label(label);
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(icons::SIZE_SMALL, icons::SIZE_SMALL),

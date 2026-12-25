@@ -126,11 +126,8 @@ fn the_library_is_read_again_only_when_something_may_have_changed() {
 fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
     let (one, two) = (ClipId::from_u128(1), ClipId::from_u128(2));
     let mut due = due_over(vec![clip(1, 40), clip(2, 50)], &[one], &[]);
-    let failure = |clip, text: &str| FailedUpload {
-        clip,
-        reason: text.to_owned(),
-        retry_after: later(24 * 60),
-    };
+    let failure =
+        |clip, text: &str| FailedUpload { clip, reason: text.into(), retry_after: later(24 * 60) };
     due.ended(one, Some(failure(one, "The bucket said no.")));
     assert!(due.asked.is_empty() && due.stale, "the ask is used up; the plan is old");
     due.ended(two, Some(failure(two, "The file changed.")));
@@ -167,7 +164,7 @@ fn an_ended_clip_leaves_the_plan_without_a_new_read() {
 #[test]
 fn a_failed_clip_is_skipped_by_the_plan_until_its_time() {
     let one = ClipId::from_u128(1);
-    let failed = [FailedUpload { clip: one, reason: "No.".to_owned(), retry_after: later(60) }];
+    let failed = [FailedUpload { clip: one, reason: "No.".into(), retry_after: later(60) }];
     let due = due_over(vec![clip(1, 40)], &[], &failed);
     assert_eq!(due.next(), None, "skipped");
     assert_eq!(due.next_read(NOW), TimeSpan::from_secs(15 * 60), "read again before the hour");

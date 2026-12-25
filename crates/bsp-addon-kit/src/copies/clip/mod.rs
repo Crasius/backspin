@@ -18,6 +18,7 @@ use std::sync::{Arc, OnceLock};
 use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::source::Cache;
 use bsp_cloud::wait::Timing;
+use bsp_i18n::Kept;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -60,7 +61,7 @@ impl Site {
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.
-    pub(crate) fn entry(&self, clip: &str) -> Result<ClipEntry, String> {
+    pub(crate) fn entry(&self, clip: &str) -> Result<ClipEntry, Kept> {
         library::entry(&self.paths, |id| self.facts.video_path(id), clip)
     }
 
@@ -69,7 +70,7 @@ impl Site {
     pub(crate) fn entries<'a>(
         &self,
         clips: impl IntoIterator<Item = &'a str>,
-    ) -> Vec<Result<ClipEntry, String>> {
+    ) -> Vec<Result<ClipEntry, Kept>> {
         library::entries(&self.paths, |id| self.facts.video_path(id), clips)
     }
 }

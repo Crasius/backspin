@@ -1,0 +1,250 @@
+{
+  "call": {
+    "failed": "{what}: {why}",
+    "begin": "Upload beginnen",
+    "resume": "Upload fortsetzen",
+    "part": "Teil senden",
+    "object": "Objekt senden",
+    "file": "Datei senden",
+    "parts": "Teile des Uploads abfragen",
+    "ask": "Objekt abfragen",
+    "read": "Objekt lesen",
+    "finish": "Upload abschließen",
+    "abort": "Upload abbrechen",
+    "sweep": "Unfertige Uploads abbrechen",
+    "unfinished": "Unfertige Uploads auflisten",
+    "versions": "Versionen des Objekts auflisten",
+    "delete": "Objekt löschen",
+    "read_test": "Testobjekt lesen",
+    "ask_test": "Testobjekt abfragen"
+  },
+  "why": {
+    "stopped": "gestoppt",
+    "timeout": "Zeitüberschreitung ({phase})",
+    "no_name": "der Name des Endpunkts lässt sich nicht auflösen",
+    "no_connection": "keine Verbindung zum Endpunkt",
+    "tls": "TLS ist fehlgeschlagen: {error}",
+    "not_http": "die Antwort war kein HTTP",
+    "no_call": "der Endpunkt lässt sich nicht aufrufen",
+    "no_request": "die Anfrage ließ sich nicht erstellen",
+    "request_failed": "die Anfrage ist fehlgeschlagen",
+    "answer_broke_off": "die Antwort brach ab"
+  },
+  "line": {
+    "timed_out": "Zeitüberschreitung",
+    "refused": "Verbindung abgelehnt",
+    "reset": "Verbindung zurückgesetzt",
+    "aborted": "Verbindung abgebrochen",
+    "not_connected": "nicht verbunden",
+    "host_unreachable": "Server nicht erreichbar",
+    "network_unreachable": "Netzwerk nicht erreichbar",
+    "network_down": "Netzwerk ausgefallen",
+    "broken_pipe": "Verbindung unterbrochen",
+    "ended": "unerwartetes Ende der Daten"
+  },
+  "s3": {
+    "answered": "{what}: {why} (HTTP {code})",
+    "says": "{named}. Der Speicher meldet: {said}",
+    "busy": "das Ziel ist überlastet oder hat einen internen Fehler",
+    "damaged": "die Daten kamen beschädigt an",
+    "keys_refused": "das Ziel lehnt die Schlüssel ab oder ihnen fehlt das Recht",
+    "no_bucket": "den Bucket gibt es nicht, oder er liegt woanders, als die Einstellungen sagen",
+    "missing": "das Objekt oder den Upload gibt es nicht",
+    "replaced": "das Objekt wurde seit dem Speichern ersetzt",
+    "lacks_call": "das Ziel kennt den Aufruf nicht",
+    "rejected": "das Ziel nimmt die Anfrage nicht an",
+    "past_end": "der gelesene Bereich beginnt hinter dem Ende des Objekts",
+    "failed": "der Aufruf ist fehlgeschlagen",
+    "no_ranges": "das Ziel kann keine Teilbereiche lesen",
+    "too_many_parts": "ein Upload hat höchstens 10.000 Teile"
+  },
+  "odd": {
+    "answer": "die Antwort war nicht zu verstehen ({why})",
+    "other_bytes": "ein gelesener Teilbereich enthielt andere Daten",
+    "not_written": "Größe oder ETag stimmen nicht mit dem Geschriebenen überein",
+    "no_version_list": "keine Liste von Versionen",
+    "no_part_list": "keine Liste von Teilen",
+    "no_upload_list": "keine Liste von Uploads",
+    "no_etag": "kein ETag",
+    "no_length": "keine Länge oder kein ETag",
+    "no_upload_id": "keine Upload-ID"
+  },
+  "place": {
+    "no_url": "der Endpunkt ist keine URL",
+    "no_host": "im Endpunkt fehlt der Servername",
+    "too_much": "der Endpunkt enthält mehr als Servername und Port",
+    "plain_http": "der Endpunkt muss https sein; einfaches http geht nur mit einer Loopback-Adresse",
+    "no_https": "der Endpunkt muss mit https:// beginnen",
+    "no_bucket": "der Bucket hat keinen Namen",
+    "no_address": "Endpunkt und Bucket-Name ergeben mit dieser Adressierung keine URL",
+    "unresolved": "der Name des Ziels ließ sich nicht auflösen",
+    "no_object_name": "der Dateiname taugt nicht als Name eines Objekts"
+  },
+  "share": {
+    "full": "die Freigabe ist voll",
+    "other_user": "Windows ist mit diesem Server schon unter einem anderen Benutzer verbunden; trenne diese Verbindung oder nutze den Zugriff von Windows",
+    "wrong_login": "Benutzername oder Passwort ist falsch",
+    "no_path": "der Ordner muss ein Netzwerkpfad wie \\\\server\\freigabe\\ordner oder ein Laufwerksordner wie Z:\\clips sein",
+    "connecting": "Mit {share} verbinden",
+    "free_space": "Freien Speicher abfragen",
+    "unreachable": "der Ordner {folder} ist nicht erreichbar",
+    "gone": "der Ordner {folder} ist nicht erreichbar oder nicht mehr da",
+    "no_file_name": "{name} ist kein Dateiname",
+    "no_folder": "{folder} ist kein Ordner",
+    "not_found": "Der Ordner {folder} wurde nicht gefunden",
+    "opening": "{folder} öffnen",
+    "writing_test": "Testdatei in {folder} schreiben",
+    "reading_test": "Testdatei in {folder} lesen",
+    "may_not_write": "Windows darf nicht in {folder} schreiben: {error}",
+    "test_differs": "Die Testdatei in {folder} enthält etwas anderes, als geschrieben wurde",
+    "not_begun": "der Upload wurde nicht auf diesem Ziel begonnen",
+    "no_cut": "der Upload lässt sich so nicht aufteilen",
+    "unfinished_gone": "die unfertige Kopie ist nicht mehr da",
+    "damaged": "er kam beschädigt an",
+    "other_size": "auf der Freigabe liegen {held} Bytes, die Teile haben {sent}",
+    "past_end": "der gelesene Bereich beginnt hinter dem Ende der Kopie",
+    "writing_part": "Teil {part} schreiben",
+    "make_folder": "Ordner des Clips anlegen",
+    "start": "Kopie beginnen",
+    "finish": "Kopie abschließen",
+    "name": "Kopie umbenennen",
+    "remove": "Kopie entfernen",
+    "list_folder": "Ordner auflisten",
+    "list_unfinished": "Unfertige Kopien auflisten",
+    "read_unfinished": "Unfertige Kopie lesen",
+    "open": "Kopie öffnen",
+    "read": "Kopie lesen",
+    "read_back": "Kopie zurücklesen",
+    "delete": "Kopie löschen"
+  },
+  "file": {
+    "open": "Datei öffnen",
+    "stamp": "Länge und Zeit der Datei lesen",
+    "read": "Datei lesen",
+    "name": "Datei benennen",
+    "make_folder": "Ordner des Clips anlegen",
+    "place": "Datei an ihren Platz legen",
+    "create": "Datei anlegen",
+    "write": "Datei schreiben",
+    "finish": "Datei abschließen",
+    "pace": "Download bremsen",
+    "write_journal": "Upload-Protokoll schreiben",
+    "remove_journal": "Upload-Protokoll entfernen",
+    "start_thread": "Upload eines Teils starten"
+  },
+  "transfer": {
+    "file_changed": "die Datei hat sich während des Uploads geändert",
+    "wrong_copy": "die Kopie auf dem Ziel ist nicht die Datei: {why}",
+    "stopped": "die Übertragung wurde gestoppt",
+    "no_object_name": "Ordner und Name der Clip-Datei taugen nicht als Name eines Objekts"
+  },
+  "copy": {
+    "size": "ihre Größe weicht von der Datei ab",
+    "etag": "ihr ETag weicht von dem der gesendeten Daten ab",
+    "checksum": "ihre CRC64NVME weicht von der der gesendeten Daten ab",
+    "ends_early": "das Objekt ist kürzer, als die Kopie verzeichnet",
+    "layout_ends_early": "das Layout-Objekt endet zu früh"
+  },
+  "keep": {
+    "no_proof": "das Ziel kann nicht belegen, dass die Kopie unverändert ist",
+    "set_so": "das Ziel ist so eingestellt, dass die Datei auf diesem PC bleibt",
+    "not_verified": "die Kopie in der Cloud ist nicht geprüft",
+    "file_changed": "die Datei hat sich seit dem Upload geändert",
+    "target_changed": "das Ziel hat die Kopie nicht mehr so, wie sie hochgeladen wurde"
+  },
+  "fetch": {
+    "stopped": "er wurde gestoppt",
+    "not_written": "die Datei ließ sich nicht schreiben ({error})",
+    "other_bytes": "die Daten im Cloud-Speicher sind nicht die des Clips"
+  },
+  "measure": {
+    "stopped": "die Messung wurde gestoppt",
+    "no_counters": "Die Zähler des Netzwerkadapters lassen sich nicht lesen: {error}.",
+    "nothing_sent": "Beim Upload zum Ziel kamen keine Daten an.",
+    "nothing_read": "Beim Lesen vom Ziel kamen keine Daten an."
+  },
+  "stream": {
+    "buffering": "Puffert",
+    "lost": "Der Cloud-Speicher ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
+    "replaced": "Dieser Clip wurde im Cloud-Speicher ersetzt und lässt sich von dort nicht abspielen.",
+    "gone": "Dieser Clip ist nicht mehr im Cloud-Speicher.",
+    "refused": "Der Cloud-Speicher hat den Zugriff verweigert. Teste die Verbindung in den Cloud-Einstellungen.",
+    "cache_failed": "Der Cache-Ordner für Cloud-Clips ließ sich nicht beschreiben. Prüfe das Laufwerk."
+  },
+  "age": {
+    "days": "Tage",
+    "weeks": "Wochen",
+    "months": "Monate"
+  },
+  "wait": {
+    "off": {
+      "text": "Cloud-Uploads sind ausgeschaltet.",
+      "badge": "Wartet: Uploads aus",
+      "until": "Schalte Cloud-Uploads ein, um hochzuladen."
+    },
+    "no_target": {
+      "text": "Es ist kein Cloud-Ziel eingerichtet.",
+      "badge": "Wartet: kein Ziel",
+      "until": "Richte ein Cloud-Ziel ein, um hochzuladen."
+    },
+    "no_keys": {
+      "text": "Die Schlüssel des Ziels fehlen.",
+      "badge": "Wartet: Schlüssel fehlen",
+      "until": "Gib die Schlüssel in den Einstellungen des Ziels ein, um hochzuladen."
+    },
+    "not_tested": {
+      "text": "Der Verbindungstest steht noch aus.",
+      "badge": "Wartet: Verbindungstest",
+      "until": "Der Upload startet nach bestandenem Test; der Test läuft, wenn kein Spiel läuft."
+    },
+    "no_recorder": {
+      "text": "Der Recorder läuft nicht.",
+      "badge": "Wartet: Recorder",
+      "until": "Automatische Uploads brauchen den Recorder, um zu wissen, dass kein Spiel läuft; starte Backspin Recorder. „Jetzt hochladen“ wartet nicht darauf."
+    },
+    "game": {
+      "text": "Ein Spiel läuft.",
+      "badge": "Wartet: Spiel läuft",
+      "until": "Automatische Uploads starten eine Minute nach Spielende; „Jetzt hochladen“ wartet nicht darauf."
+    },
+    "after_game": {
+      "text": "Wartet auf eine Minute ohne Spiel.",
+      "badge": "Wartet: Spiel gerade beendet",
+      "until": "Automatische Uploads starten nach einer Minute ohne Spiel; „Jetzt hochladen“ wartet nicht darauf."
+    },
+    "offline": {
+      "text": "Keine Internetverbindung.",
+      "badge": "Wartet: offline",
+      "until": "Der Upload startet, sobald die Verbindung wieder da ist."
+    },
+    "metered": {
+      "text": "Die Verbindung ist getaktet.",
+      "badge": "Wartet: getaktete Verbindung",
+      "until": "Der Upload startet mit einer nicht getakteten Verbindung oder sobald du getaktete erlaubst."
+    },
+    "hours": {
+      "text": "Außerhalb der Upload-Zeiten.",
+      "badge": "Wartet: Upload-Zeiten",
+      "until": "Automatische Uploads starten mit Beginn der Upload-Zeiten; „Jetzt hochladen“ wartet nicht darauf."
+    },
+    "checking_line": {
+      "text": "Prüft, ob die Leitung frei ist.",
+      "badge": "Wartet: Leitung wird geprüft"
+    },
+    "line_busy": {
+      "text": "Dieser PC nutzt gerade die Verbindung.",
+      "badge": "Wartet: Leitung belegt",
+      "until": "Automatische Uploads starten, wenn die Leitung 30 s frei war; „Jetzt hochladen“ wartet nicht darauf."
+    },
+    "line_unreadable": {
+      "text": "Die Zähler des Netzwerkadapters lassen sich nicht lesen.",
+      "badge": "Wartet: Leitung nicht lesbar",
+      "until": "Automatische Uploads starten, sobald sich die Zähler wieder lesen lassen; „Jetzt hochladen“ wartet nicht."
+    },
+    "paused": {
+      "text": "Uploads sind pausiert.",
+      "badge": "Wartet: pausiert",
+      "until": "Setze die Uploads fort, um ihn zu starten."
+    }
+  }
+}

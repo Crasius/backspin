@@ -8,12 +8,6 @@
     "changed": "the clip's video changed while the replacement was made",
     "title": "the title has no usable characters"
   },
-  "addon": {
-    "closed": "its manifest does not open: {error}",
-    "unread": "its manifest does not read: {error}",
-    "too_large": "its manifest is too large",
-    "refused": "its manifest is refused: {problem}"
-  },
   "picture": {
     "no_picture": "the file is no JPEG or PNG"
   }

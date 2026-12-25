@@ -9,6 +9,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use bsp_i18n::text;
+
 use super::{PartPlan, TransferError};
 use crate::journal::{self, Journal};
 use crate::target::PieceDone;
@@ -49,8 +51,7 @@ impl<'r> Book<'r> {
         let Some(journal) = kept.journal.as_mut() else { return };
         journal.record(done);
         if let Err(error) = journal.save(self.journal_file) {
-            kept.failure
-                .get_or_insert(TransferError::File { what: "write the journal", source: error });
+            kept.failure.get_or_insert(TransferError::file(text!("file.write_journal"))(error));
         }
     }
 
@@ -87,7 +88,7 @@ pub(super) fn read_part(
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
             return Err(TransferError::FileChanged);
         }
-        Err(error) => return Err(TransferError::File { what: "read the file", source: error }),
+        Err(error) => return Err(TransferError::file(text!("file.read"))(error)),
     }
     let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
     Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes })

@@ -22,6 +22,8 @@ use fixed_decimal::Decimal;
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralOperands, PluralRules};
 
+use crate::catalog::Text;
+use crate::kept::Kept;
 use crate::language::Language;
 use crate::number;
 
@@ -31,12 +33,22 @@ pub enum Value<'a> {
     Text(Cow<'a, str>),
     /// A number's digits, with a point before its decimals.
     Number(String),
+    /// Words said in the language of the message they stand in.
+    Kept(Kept),
 }
 
 impl Value<'_> {
     /// `value` rounded to `places` decimals.
     pub fn decimal(value: f64, places: usize) -> Self {
         Self::Number(format!("{value:.places$}"))
+    }
+
+    pub(crate) fn into_owned(self) -> Value<'static> {
+        match self {
+            Self::Text(text) => Value::Text(Cow::Owned(text.into_owned())),
+            Self::Number(digits) => Value::Number(digits),
+            Self::Kept(words) => Value::Kept(words),
+        }
     }
 }
 
@@ -62,6 +74,24 @@ impl From<bool> for Value<'_> {
     /// `true` or `false`, for a `select`.
     fn from(is: bool) -> Self {
         Self::Text(Cow::Borrowed(if is { "true" } else { "false" }))
+    }
+}
+
+impl From<Kept> for Value<'_> {
+    fn from(words: Kept) -> Self {
+        Self::Kept(words)
+    }
+}
+
+impl From<&Kept> for Value<'_> {
+    fn from(words: &Kept) -> Self {
+        Self::Kept(words.clone())
+    }
+}
+
+impl From<Text> for Value<'_> {
+    fn from(words: Text) -> Self {
+        Self::Kept(words.into())
     }
 }
 
@@ -131,7 +161,7 @@ impl Message {
 
     /// The message in `language` with `values` in their places; a value nobody gave shows as
     /// its name in braces.
-    pub fn write(&self, values: &[(&str, Value<'_>)], language: &Language) -> String {
+    pub fn write(&self, values: &[(&str, Value<'_>)], language: &'static Language) -> String {
         if self.parts.is_empty() {
             return self.words.to_string();
         }
@@ -182,7 +212,7 @@ fn each_part<'a>(parts: &'a [Part], each: &mut impl FnMut(&'a Part)) {
 fn write_parts(
     parts: &[Part],
     values: &[(&str, Value<'_>)],
-    language: &Language,
+    language: &'static Language,
     written: &mut String,
 ) {
     for part in parts {
@@ -204,6 +234,7 @@ fn write_parts(
                 }
             }
             (_, Value::Text(text)) => written.push_str(text),
+            (_, Value::Kept(words)) => written.push_str(&words.said_in(language)),
             (Part::Number(_), Value::Number(digits)) => {
                 written.push_str(&number::grouped(digits, language));
             }
@@ -222,6 +253,8 @@ fn chosen<'a>(
     let case = |wanted: &str| cases.iter().find(|(case, _)| case == wanted).map(|(_, parts)| parts);
     let picked = match value {
         Value::Text(text) => case(text),
+        // Its words differ between languages, so no case names them.
+        Value::Kept(_) => None,
         Value::Number(digits) => case(&format!("={digits}")).or_else(|| {
             let amount = PluralOperands::from(&Decimal::from_str(digits).ok()?);
             case(form(rules(language, by)?.category_for(amount)))

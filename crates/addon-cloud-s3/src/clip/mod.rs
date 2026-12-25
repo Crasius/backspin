@@ -23,6 +23,7 @@ use bsp_cloud::target::Target;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::wait::Timing;
 use bsp_cloud::{CloudCopy, KeyStore, TargetId, files};
+use bsp_i18n::{Kept, kept};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -67,7 +68,7 @@ impl Site {
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.
-    pub(crate) fn entry(&self, clip: &str) -> Result<ClipEntry, String> {
+    pub(crate) fn entry(&self, clip: &str) -> Result<ClipEntry, Kept> {
         library::entry(&self.paths, |id| self.facts.video_path(id), clip)
     }
 
@@ -76,7 +77,7 @@ impl Site {
     pub(crate) fn entries<'a>(
         &self,
         clips: impl IntoIterator<Item = &'a str>,
-    ) -> Vec<Result<ClipEntry, String>> {
+    ) -> Vec<Result<ClipEntry, Kept>> {
         library::entries(&self.paths, |id| self.facts.video_path(id), clips)
     }
 
@@ -99,20 +100,16 @@ impl Site {
         &self,
         settings: &CloudSettings,
         id: &TargetId,
-    ) -> Result<Arc<dyn Target>, String> {
-        let config = settings.target(id).ok_or_else(|| {
-            "The clip's cloud storage is not in the settings any more.".to_owned()
-        })?;
+    ) -> Result<Arc<dyn Target>, Kept> {
+        let config = settings.target(id).ok_or_else(|| kept!("target.gone"))?;
         let name = &config.name;
         let keys = self
             .keys
             .load(&config.id)
-            .map_err(|error| format!("Windows did not return the keys of {name}: {error}."))?
-            .ok_or_else(|| {
-                format!("The keys of {name} are missing. Enter them in the settings.")
-            })?;
+            .map_err(|error| kept!("target.not_returned", name, error = error.to_string()))?
+            .ok_or_else(|| kept!("target.no_keys_of", name))?;
         let line = S3Target::of(config, &keys)
-            .map_err(|error| format!("{name} cannot be used as it is set up: {error}."))?;
+            .map_err(|error| kept!("target.unusable", name, error = error.what))?;
         Ok(Arc::new(line))
     }
 }

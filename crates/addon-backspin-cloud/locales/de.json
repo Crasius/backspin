@@ -1,0 +1,232 @@
+{
+  "words": {
+    "addon": "Das Add-on für Backspin Cloud",
+    "place": "Backspin Cloud",
+    "at": "in Backspin Cloud",
+    "no_delete": "Clips in Backspin Cloud lassen sich gerade nicht löschen."
+  },
+  "menu": {
+    "send": "In {place} hochladen",
+    "stop": "Upload stoppen",
+    "stop_sharing": "Teilen beenden",
+    "copy_link": "Link kopieren",
+    "share_link": "Link teilen"
+  },
+  "card": {
+    "going": "Wird in {place} hochgeladen",
+    "went": "In {place} hochgeladen"
+  },
+  "place": {
+    "sign_in": "Melde dich in den Einstellungen bei Backspin Cloud an, um diesen Clip zu nutzen.",
+    "other_account": "Dieser Clip liegt in einem anderen Konto von Backspin Cloud."
+  },
+  "stream": {
+    "lost": "Backspin Cloud ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
+    "replaced": "Dieser Clip wurde in Backspin Cloud ersetzt und lässt sich von dort nicht abspielen.",
+    "gone": "Dieser Clip ist nicht mehr in Backspin Cloud.",
+    "refused": "Backspin Cloud hat den Clip nicht herausgegeben. Sieh auf der Seite in den Einstellungen nach.",
+    "cache_failed": "Der Ordner für Clips, die aus der Cloud abgespielt werden, ließ sich nicht beschreiben."
+  },
+  "note": {
+    "not_saved": "Die Einstellungen wurden nicht gespeichert: {error}.",
+    "not_started": "Die Anmeldung ist nicht gestartet: {error}.",
+    "cancelled": "Die Anmeldung wurde abgebrochen.",
+    "ended": "Deine Anmeldung ist abgelaufen. Melde dich erneut an, um weiterzumachen.",
+    "no_browser": "Dein Browser ließ sich nicht öffnen: {error}.",
+    "nobody_back": "Aus dem Browser kam nichts zurück. Starte erneut."
+  },
+  "waits": {
+    "signed_out": "Melde dich bei Backspin Cloud an, um hochzuladen.",
+    "no_answer": "Backspin Cloud antwortet nicht. Backspin versucht es von selbst erneut.",
+    "unread": "Backspin Cloud hat noch nicht geantwortet.",
+    "no_plan": "Wähle einen Plan, um hochzuladen.",
+    "no_recorder": "Der Recorder hat noch nicht gemeldet, dass kein Spiel läuft."
+  },
+  "badge": {
+    "signed_out": "Wartet: Anmeldung",
+    "unread": "Wartet: noch keine Antwort",
+    "no_plan": "Wartet: kein Plan"
+  },
+  "call": {
+    "account": "Konto abfragen",
+    "storage": "Belegten Speicher abfragen",
+    "links": "Links abfragen",
+    "make_link": "Link erstellen",
+    "end_link": "Link beenden",
+    "delete": "Clip löschen",
+    "list": "Clips auflisten",
+    "start": "Upload beginnen",
+    "finish": "Upload abschließen",
+    "unfinished": "Unfertige Uploads auflisten",
+    "clear": "Unfertigen Upload entfernen",
+    "resume": "Upload fortsetzen",
+    "part": "Teil senden",
+    "where": "Ziel der Teile abfragen",
+    "ask": "Clip anfordern",
+    "read": "Clip lesen",
+    "sign_in": "Anmelden"
+  },
+  "why": {
+    "answered": "{what}: {why} (HTTP {status})",
+    "not_by_name": "Uploads lassen sich nicht nach dem Namen eines Clips auflisten",
+    "no_clip": "diesen Clip gibt es nicht",
+    "signed_out": "du bist bei Backspin Cloud abgemeldet",
+    "foreign_link": "seine Adresse gehört nicht zu Backspin Cloud",
+    "unreadable": "die Antwort war nicht zu verstehen",
+    "no_call": "diesen Aufruf gibt es nicht",
+    "broke_off": "die Antwort brach ab",
+    "no_plan": "es läuft kein Plan",
+    "no_links": "der Plan enthält keine Links",
+    "full": "der Speicher ist voll",
+    "too_many_uploads": "zu viele Uploads sind gleichzeitig unfertig",
+    "expired": "die Zeit für den Upload ist abgelaufen",
+    "lacks_part": "dem Speicher fehlt ein Teil des Uploads",
+    "other_content": "im Speicher lag etwas anderes als der Clip",
+    "store_refused_call": "der Speicher hat den Aufruf abgelehnt",
+    "too_many_calls": "zu viele Aufrufe auf einmal",
+    "service_busy": "der Dienst kann das gerade nicht",
+    "missing": "in Backspin Cloud nicht vorhanden",
+    "service_refused": "der Dienst hat es abgelehnt",
+    "no_address": "die Adresse des Dienstes lässt sich nicht aufrufen",
+    "no_refresh_token": "in der Antwort des Dienstes fehlt der Schlüssel zum Erneuern der Anmeldung",
+    "no_sign_in": "der Dienst kann dich gerade nicht anmelden",
+    "foreign_address": "der Dienst nannte eine Adresse, die nicht zu Backspin Cloud gehört",
+    "not_open": "der Upload ist nicht mehr offen",
+    "no_part_address": "der Dienst nannte die Adresse eines Teils nicht",
+    "finished_before": "der Upload wurde schon abgeschlossen",
+    "stopped": "gestoppt",
+    "bytes_not_taken": "der Speicher hat die Daten nicht angenommen",
+    "address_not_taken": "der Speicher hat die Adresse nicht angenommen",
+    "replaced": "wurde ersetzt",
+    "ends_before": "endet vor dieser Stelle",
+    "store_busy": "der Speicher kann das gerade nicht",
+    "store_refused": "der Speicher hat es abgelehnt",
+    "other_length": "der Dienst erwartet eine andere Länge",
+    "whole_clip": "der Speicher hat statt eines Teils den ganzen Clip gesendet"
+  },
+  "sign_in": {
+    "could_not_wait": "Die Anmeldung konnte nicht warten: {error}.",
+    "not_finished": "Der Dienst hat die Anmeldung nicht abgeschlossen. Starte sie erneut.",
+    "not_accepted": "Die Anmeldung wurde nicht angenommen. Starte sie erneut.",
+    "failed": "Die Anmeldung wurde nicht abgeschlossen: {error}.",
+    "no_token": "{error}.",
+    "not_stored": "Die Windows-Anmeldeinformationsverwaltung hat die Anmeldung nicht angenommen."
+  },
+  "browser": {
+    "done": {
+      "title": "Du bist angemeldet",
+      "line": "Du kannst diese Seite schließen und zu Backspin zurückkehren."
+    },
+    "cancelled": {
+      "title": "Du hast dich nicht angemeldet",
+      "line": "Du kannst diese Seite schließen. Starte in Backspin erneut, wann du möchtest."
+    },
+    "failed": {
+      "title": "Die Anmeldung wurde nicht abgeschlossen",
+      "line": "Kehre zu Backspin zurück, um den Grund zu sehen, und starte sie erneut."
+    }
+  },
+  "space": {
+    "full": "Dein Speicher ist voll. Neue Clips bleiben auf diesem PC.",
+    "held": "Nie abgeschlossene Uploads belegen den Platz, den dieser Clip braucht. Backspin entfernt sie und versucht es innerhalb einer Stunde erneut.",
+    "title": "Speicher",
+    "change_plan": "Plan ändern",
+    "used": "{used} von {limit} belegt",
+    "more": "Mehr Speicher holen",
+    "almost_full": "Fast voll: {used}."
+  },
+  "quality": {
+    "original": "Originalqualität"
+  },
+  "link": {
+    "copied": "Link kopiert.",
+    "copied_stale": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}.",
+    "not_allowed": "Dein Plan enthält das Teilen von Links nicht.",
+    "not_allowed_none": "Dein Plan enthält das Teilen von Links nicht. Es wurde kein Link erstellt.",
+    "signed_out": "Melde dich in den Einstellungen bei Backspin Cloud an, um Clips zu teilen.",
+    "watched": "über seinen Link wird er dort noch angesehen",
+    "still_works": "Der Link funktioniert noch: {error}.",
+    "not_made": "Es wurde kein Link erstellt: {error}.",
+    "being_made": "Ein Link zu diesem Clip wird gerade erstellt.",
+    "none": "Dieser Clip hat keinen Link.",
+    "ended": "Der Link funktioniert nicht mehr. Dein Clip bleibt.",
+    "blocked": "Dieser Link wurde gesperrt und spielt nichts ab.",
+    "title": "Links",
+    "quality": "Link-Qualität"
+  },
+  "share": {
+    "title": "Diesen Clip teilen?",
+    "anyone": "Jeder mit dem Link kann diesen Clip im Browser ansehen, bis du das Teilen beendest.",
+    "edited": "Der Clip wurde geändert, deshalb endet sein früherer Link.",
+    "hdr": "Dieser Clip ist in HDR und lässt sich deshalb nur in Originalqualität teilen, die ältere Geräte eventuell nicht abspielen.",
+    "quality": "Originalqualität läuft auf älteren Geräten eventuell nicht. {balanced} und {small} laufen auf jedem Handy und PC."
+  },
+  "make": {
+    "stopped": "Es wurde kein Link erstellt.",
+    "not_begun": "Die Datei für den Link ließ sich nicht anlegen: {error}.",
+    "not_uploaded": "Der Clip wurde nicht hochgeladen, deshalb wurde kein Link erstellt.",
+    "not_read": "Die Datei für den Link ließ sich nicht lesen: {error}.",
+    "unknown": "Das Video dieses Clips lässt sich nicht im Browser abspielen.",
+    "full": "Dein Speicher ist voll, deshalb wurde kein Link erstellt. Schaffe Platz oder hol dir mehr Speicher.",
+    "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
+    "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
+    "hdr": "Dieser Clip ist in HDR, das nicht jedes Gerät abspielt.",
+    "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
+    "failed": "Die Datei für den Link ließ sich nicht erstellen.",
+    "original_instead": "{why} Teile den Clip stattdessen in Originalqualität."
+  },
+  "rules": {
+    "what": "Was hochgeladen wird",
+    "age": "Clips hochladen, älter als",
+    "after": "Nach dem Upload",
+    "kept": "Das Video bleibt auf diesem PC; in Backspin Cloud liegt eine Kopie.",
+    "remove_explained": "Nach einem geprüften Upload wird das Video von diesem PC gelöscht, um Platz zu schaffen, und der Clip liegt nur noch in Backspin Cloud. Er bleibt mit Bild, Titel und Tags in deiner Bibliothek und wird von dort abgespielt, solange dein Plan läuft.",
+    "question": "Videos nach geprüftem Upload entfernen?",
+    "confirm": "Nach dem Upload entfernen"
+  },
+  "account": {
+    "title": "Konto",
+    "invited": "Zurzeit im geschlossenen Test, nur mit Einladung oder Geschenk.",
+    "start": "Loslegen",
+    "in_browser": "Mach in deinem Browser weiter. Diese Seite folgt von selbst.",
+    "open_again": "Erneut öffnen",
+    "unread": "Angemeldet. Dein Plan erscheint hier gleich.",
+    "plan": "Plan",
+    "no_plan": "Angemeldet. Noch kein Plan.",
+    "open_page": "Kontoseite öffnen",
+    "no_answer": "Backspin Cloud hat nicht geantwortet: {trouble}. Backspin versucht es von selbst erneut.",
+    "sign_out_ask": "Abmelden?",
+    "sign_out": "Abmelden",
+    "stay": "Angemeldet bleiben",
+    "signed_in_as": "Angemeldet als",
+    "signed_in": "Angemeldet",
+    "open": "Konto öffnen",
+    "leaving": "{only, plural, one {{only} Clip liegt nur in Backspin Cloud. Er lässt sich wieder abspielen, wenn du dich anmeldest.} other {{only} Clips liegen nur in Backspin Cloud. Sie lassen sich wieder abspielen, wenn du dich anmeldest.}}"
+  },
+  "status": {
+    "title": "Status",
+    "upload": "Clips hochladen",
+    "last_problem": "Letztes Problem: {problem}",
+    "working": "Lädt einen Clip hoch, {percent} % fertig.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "paused": "Uploads sind pausiert.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "no_space": "Uploads warten auf freien Speicher.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "stopped": "Ein Problem hält die Uploads an.",
+    "waits": "{why}{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
+    "up_to_date": "Alles erledigt. Nichts wartet."
+  },
+  "payment": {
+    "failed": "Deine letzte Zahlung ist fehlgeschlagen. Prüfe sie auf deiner Kontoseite.",
+    "check": "Zahlung prüfen"
+  },
+  "ended": {
+    "deleting": "Dein Plan ist beendet. Deine Clips in Backspin Cloud werden gerade gelöscht.",
+    "until": "Dein Plan ist beendet. Deine Clips lassen sich bis {until} abspielen, danach werden sie aus Backspin Cloud gelöscht.",
+    "none_left": "Dein Plan ist beendet. In Backspin Cloud sind keine Clips mehr."
+  },
+  "plays": {
+    "original": "Links spielen deinen Clip genau so ab, wie er aufgenommen wurde. Manche älteren Geräte spielen ihn eventuell nicht ab.",
+    "high": "Links spielen eine Kopie mit bis zu 1440p und 40 Mbps ab. Sie belegt etwas von deinem Speicher.",
+    "balanced": "Links spielen eine 1080p60-Kopie mit 16 Mbps ab, die auf jedem Handy und PC läuft. Sie belegt etwas von deinem Speicher.",
+    "small": "Links spielen eine 1080p60-Kopie mit 8 Mbps ab, die auf jedem Handy und PC läuft und am schnellsten startet. Sie belegt etwas von deinem Speicher."
+  }
+}

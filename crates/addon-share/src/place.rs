@@ -18,6 +18,7 @@ use bsp_addon_kit::copies::{Place, Words};
 use bsp_cloud::target::Target;
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -66,31 +67,29 @@ impl Place for SharePlaces {
         CloudCopy::on_addon(&entry.sidecar, SHARE, &place_id())
     }
 
-    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {
         self.place().ok_or_else(gone)?;
         Ok(self.copy_of(entry))
     }
 
-    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
+    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
         Ok(Arc::new(target(&self.place().ok_or_else(gone)?, &self.keys)?))
     }
 }
 
 /// Why nothing is reached without a folder in the settings.
-fn gone() -> String {
-    "The network share is not in the settings any more.".to_owned()
+fn gone() -> Kept {
+    kept!("problem.no_place")
 }
 
 /// The share of `place` (module doc); why not, in the user's words.
-pub(crate) fn target(place: &SharePlace, keys: &KeyStore) -> Result<ShareTarget, String> {
+pub(crate) fn target(place: &SharePlace, keys: &KeyStore) -> Result<ShareTarget, Kept> {
     let login = match place.access {
         Access::Windows => None,
         Access::Saved => Some(
             ShareLogin::load(keys, &place_id())
-                .map_err(|error| format!("Windows did not return the share's password: {error}."))?
-                .ok_or_else(|| {
-                    "The share's password is missing. Type it in the settings.".to_owned()
-                })?,
+                .map_err(|error| kept!("problem.not_returned", error = error.to_string()))?
+                .ok_or_else(|| kept!("problem.no_password"))?,
         ),
     };
     ShareTarget::new(&place.folder, login).map_err(|error| error.what)

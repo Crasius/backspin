@@ -22,14 +22,15 @@ use bsp_cloud::source::{RemoteSource, StreamSetup, StreamedClip, fetch_layout};
 use bsp_cloud::transfer::Transfer;
 use bsp_cloud::wait::StopSignal;
 use bsp_decode::stills;
-use bsp_media::Mp4File;
+use bsp_i18n::{Kept, Text, kept};
+use bsp_media::{MediaError, Mp4File};
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::strip::Strip;
 
-use super::clip::{Site, stream};
+use super::clip::{Site, actions, stream};
 use crate::export::InFront;
 
 /// Hears how far a job is, on whichever thread moved it.
@@ -40,7 +41,7 @@ pub type Told = Arc<dyn Fn(u64, u64) + Send + Sync>;
 pub struct Finished {
     pub outcome: Outcome,
     /// The toast's sentence.
-    pub sentence: Option<String>,
+    pub sentence: Option<Kept>,
     /// A text for the clipboard (`bsp_addon::message::FromAddon::Done`, `copies`).
     pub copies: Option<String>,
 }
@@ -60,20 +61,20 @@ pub trait Own: Send + Sync {
         hands: &Hands<'_>,
         entry: &ClipEntry,
         asked: (&str, Option<&str>),
-    ) -> Result<Finished, String>;
+    ) -> Result<Finished, Kept>;
 
     /// Why the copy of `entry` stays at the place when the clip comes back to this PC.
-    fn keeps(&self, entry: &ClipEntry) -> Option<&'static str>;
+    fn keeps(&self, entry: &ClipEntry) -> Option<Text>;
 
     /// The user deletes the copy of `entry`: what the add-on made on it goes first. Why it could
     /// not, in the user's words; then nothing is deleted.
-    fn ends(&self, entry: &ClipEntry) -> Result<(), String>;
+    fn ends(&self, entry: &ClipEntry) -> Result<(), Kept>;
 }
 
 /// What a job works with (module doc).
 pub struct Hands<'a> {
     pub(super) site: &'a Site,
-    pub(super) send: &'a dyn Fn(ClipId) -> Result<(), String>,
+    pub(super) send: &'a dyn Fn(ClipId) -> Result<(), Kept>,
     /// Stops the job; [`StopSignal::on_stop`] ends what blocks.
     pub stop: &'a StopSignal,
     pub told: &'a Told,
@@ -89,22 +90,22 @@ impl Hands<'_> {
     }
 
     /// The clip as its sidecar says now.
-    pub fn entry(&self, clip: ClipId) -> Result<ClipEntry, String> {
+    pub fn entry(&self, clip: ClipId) -> Result<ClipEntry, Kept> {
         self.site.entry(&clip.to_string())
     }
 
     /// Has the clip uploaded as one the user asked for, and blocks until it is or why it is not
     /// (module doc).
-    pub fn send_clip(&self, clip: ClipId) -> Result<(), String> {
+    pub fn send_clip(&self, clip: ClipId) -> Result<(), Kept> {
         (self.send)(clip)
     }
 
     /// The clip's file (module doc).
-    pub fn open(&self, entry: &ClipEntry) -> Result<Mp4File, String> {
-        let unread =
-            |error: &dyn std::fmt::Display| format!("The clip could not be read: {error}.");
+    pub fn open(&self, entry: &ClipEntry) -> Result<Mp4File, Kept> {
+        let unread = |error: Kept| kept!("clip.not_read", error);
+        let bad_file = |error: MediaError| unread(error.to_string().into());
         if entry.video_path.exists() {
-            return Mp4File::open(&entry.video_path).map_err(|error| unread(&error));
+            return Mp4File::open(&entry.video_path).map_err(bad_file);
         }
         let copy = self.copy(entry)?;
         let line = self.site.place.reach(&copy)?;
@@ -115,7 +116,7 @@ impl Hands<'_> {
             }
         });
         let layout = if entry.sidecar.kind == ClipKind::Recording {
-            fetch_layout(line.as_ref(), &copy).map_err(|error| unread(&error))?
+            fetch_layout(line.as_ref(), &copy).map_err(|error| unread(error.what))?
         } else {
             None
         };
@@ -127,18 +128,18 @@ impl Hands<'_> {
         };
         let env = stream::env(self.site, StreamSetup::near());
         let (source, _handle) = RemoteSource::open(line, self.site.cache(), &streamed, env)
-            .map_err(|error| unread(&error))?;
+            .map_err(|error| unread(error.to_string().into()))?;
         let source = Box::new(source);
         let opened = match layout {
             Some(layout) => Mp4File::from_layout(source, &layout),
             None => Mp4File::from_source(source),
         };
-        opened.map_err(|error| unread(&error))
+        opened.map_err(bad_file)
     }
 
-    fn copy(&self, entry: &ClipEntry) -> Result<CloudCopy, String> {
-        let words = self.site.place.words();
-        self.site.place.copy_of(entry).ok_or_else(|| format!("This clip has no copy {}.", words.at))
+    fn copy(&self, entry: &ClipEntry) -> Result<CloudCopy, Kept> {
+        let copy = self.site.place.copy_of(entry);
+        copy.ok_or_else(|| actions::no_copy(self.site.place.words()))
     }
 
     /// Downloads the video of the copy of `entry` to `dest`; `told` hears how far it is.
@@ -147,7 +148,7 @@ impl Hands<'_> {
         entry: &ClipEntry,
         dest: &Path,
         told: &dyn Fn(u64, u64),
-    ) -> Result<(), String> {
+    ) -> Result<(), Kept> {
         let copy = self.copy(entry)?;
         let line = self.site.place.reach(&copy)?;
         let hung = Arc::downgrade(&line);
@@ -161,7 +162,7 @@ impl Hands<'_> {
         Transfer::new(line.as_ref(), &pace, &progress)
             .download_told(&copy, dest, told)
             .map(|_proven| ())
-            .map_err(|error| format!("The clip was not downloaded: {error}."))
+            .map_err(|error| kept!("clip.not_downloaded", error = error.words()))
     }
 }
 

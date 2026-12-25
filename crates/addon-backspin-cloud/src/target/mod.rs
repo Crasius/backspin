@@ -45,6 +45,7 @@ use bsp_cloud::target::{
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_cloud::wait::{StopSignal, Timing, Wait as _};
+use bsp_i18n::{Text, kept, text};
 use bsp_model::time::{Clock, TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use serde_json::json;
@@ -65,9 +66,8 @@ const LEAST_PART: u64 = 5 * 1024 * 1024;
 const LONGEST_PAUSE: TimeSpan = TimeSpan::from_secs(60);
 
 /// What a clip that does not fit says.
-pub(crate) const FULL: &str = "Your storage is full. New clips stay on this PC.";
-pub(crate) const HELD: &str = "Uploads that never finished hold the space this clip needs. \
-     Backspin clears them and tries again within the hour.";
+pub(crate) const FULL: Text = text!("space.full");
+pub(crate) const HELD: Text = text!("space.held");
 
 /// What the targets of one program share: the sign-in, the read addresses, the way for news.
 #[derive(Clone)]
@@ -121,7 +121,7 @@ impl CloudTarget {
         let mut all = Vec::new();
         let mut path = "/api/v1/storage/objects".to_owned();
         loop {
-            let page: StoredPage = self.api.ask(&Ask::new("Listing the clips", "GET", &*path))?;
+            let page: StoredPage = self.api.ask(&Ask::new(text!("call.list"), "GET", &*path))?;
             all.extend(page.objects);
             let Some(next) = page.next else { return Ok(all) };
             path = format!("/api/v1/storage/objects?after={}", id_of(&next)?);
@@ -129,7 +129,7 @@ impl CloudTarget {
     }
 
     fn start(&self, object: &ObjectPlan) -> Result<Begun, Refused> {
-        self.api.ask(&Ask::new("Starting the upload", "POST", "/api/v1/storage/uploads").with(
+        self.api.ask(&Ask::new(text!("call.start"), "POST", "/api/v1/storage/uploads").with(
             json!({
                 "name": object.name,
                 "size": object.size.as_bytes(),
@@ -140,14 +140,14 @@ impl CloudTarget {
 
     fn complete(&self, upload: &str) -> Result<Stored, Refused> {
         let path = format!("/api/v1/storage/uploads/{upload}/complete");
-        let stored: Stored = self.api.ask(&Ask::new("Finishing the upload", "POST", path))?;
+        let stored: Stored = self.api.ask(&Ask::new(text!("call.finish"), "POST", path))?;
         *lock(&self.finished) = Some(stored.clone());
         Ok(stored)
     }
 
     /// The uploads whose time ran out.
     fn ended(&self) -> Result<Vec<Unfinished>, TargetError> {
-        let ask = Ask::new("Listing the unfinished uploads", "GET", "/api/v1/storage/uploads");
+        let ask = Ask::new(text!("call.unfinished"), "GET", "/api/v1/storage/uploads");
         let list: UnfinishedList = self.api.ask(&ask)?;
         Ok(list.uploads.into_iter().filter(|upload| upload.ended).collect())
     }
@@ -171,7 +171,7 @@ impl CloudTarget {
     /// The upload `resume` names, which the service gave up (module doc, A reservation).
     fn given_up(&self, upload: &str, refused: Refused) -> TargetError {
         if self.complete(upload).is_ok() {
-            return TargetError::new(Problem::Missing, "the upload was finished before");
+            return TargetError::new(Problem::Missing, text!("why.finished_before"));
         }
         if refused.why != Why::Missing
             && let Err(error) = self.clear(upload)
@@ -184,14 +184,14 @@ impl CloudTarget {
     /// Clears an unfinished upload; a store that is busy is waited out once (module doc).
     fn clear(&self, upload: &str) -> Result<(), TargetError> {
         let path = format!("/api/v1/storage/uploads/{upload}");
-        let ask = Ask::new("Clearing an unfinished upload", "DELETE", path);
+        let ask = Ask::new(text!("call.clear"), "DELETE", path);
         let busy = match self.api.ask(&ask) {
             Err(refused) if refused.error.is(Problem::Busy) => refused.error,
             cleared => return cleared.map_err(TargetError::from),
         };
         let pause = busy.retry_after.unwrap_or(TimeSpan::from_secs(1)).min(LONGEST_PAUSE);
         if self.stop.wait(self.ways.clock.now(), pause) {
-            return Err(TargetError::new(Problem::Stopped, "stopped"));
+            return Err(TargetError::new(Problem::Stopped, text!("why.stopped")));
         }
         self.api.ask(&ask).map_err(TargetError::from)
     }
@@ -205,12 +205,12 @@ impl CloudTarget {
     /// names, with its status.
     fn store(
         &self,
-        what: &str,
+        what: Text,
         request: ureq::http::request::Builder,
         body: SendBody<'_>,
     ) -> Result<Response<ureq::Body>, (u16, TargetError)> {
         let request = request.body(body).map_err(|_error| {
-            (0, TargetError::new(Problem::BadSetup, format!("{what}: no such call")))
+            (0, TargetError::of_call(Problem::BadSetup, what, text!("why.no_call")))
         })?;
         let answer = self.store.agent().run(request);
         let answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
@@ -219,17 +219,17 @@ impl CloudTarget {
             return Ok(answer);
         }
         let (problem, words) = match status.as_u16() {
-            400 => (Problem::Damaged, "the storage did not take the bytes"),
+            400 => (Problem::Damaged, text!("why.bytes_not_taken")),
             // The address ran out, 401 or 403 by the store; the caller asks for a new one.
-            401 | 403 => (Problem::Busy, "the storage did not take the address"),
-            404 => (Problem::Missing, "it is not in Backspin Cloud"),
-            412 => (Problem::Replaced, "it was replaced"),
-            416 => (Problem::PastEnd, "it ends before that"),
-            408 | 429 | 500.. => (Problem::Busy, "the storage cannot do it now"),
-            _ => (Problem::Rejected, "the storage refused it"),
+            401 | 403 => (Problem::Busy, text!("why.address_not_taken")),
+            404 => (Problem::Missing, text!("why.missing")),
+            412 => (Problem::Replaced, text!("why.replaced")),
+            416 => (Problem::PastEnd, text!("why.ends_before")),
+            408 | 429 | 500.. => (Problem::Busy, text!("why.store_busy")),
+            _ => (Problem::Rejected, text!("why.store_refused")),
         };
-        let mut error =
-            TargetError::new(problem, format!("{what}: {words} (HTTP {})", status.as_u16()));
+        let answered = kept!("why.answered", what, why = words, status = status.as_u16());
+        let mut error = TargetError::new(problem, answered);
         let wait = answer.headers().get("retry-after").and_then(|value| value.to_str().ok());
         error.retry_after = retry_after(wait);
         Err((status.as_u16(), error))
@@ -257,7 +257,7 @@ impl Target for CloudTarget {
         let (upload, count, held) = if let Some(resume) = resume {
             let upload = id_of(&resume.upload_id)?;
             let path = format!("/api/v1/storage/uploads/{upload}/parts");
-            let list = match self.api.ask(&Ask::new("Resuming the upload", "GET", path)) {
+            let list = match self.api.ask(&Ask::new(text!("call.resume"), "GET", path)) {
                 Ok(HeldParts { parts }) => parts,
                 Err(refused)
                     if matches!(refused.why, Why::Expired | Why::Missing | Why::StoreRefused) =>
@@ -288,11 +288,10 @@ impl Target for CloudTarget {
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
-        const WHAT: &str = "Sending a part";
+        const WHAT: Text = text!("call.part");
         let address = self.parts.address(&self.api, &session.object, piece.number)?;
         if address.length != piece.len {
-            let what = format!("{WHAT}: the service expects another length");
-            return Err(TargetError::new(Problem::Rejected, what));
+            return Err(TargetError::of_call(Problem::Rejected, WHAT, text!("why.other_length")));
         }
         let request = Request::builder()
             .method("PUT")
@@ -346,7 +345,7 @@ impl Target for CloudTarget {
     /// tell: a name is a label here, and another PC may be sending one of the same name.
     fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
         if object.is_some() {
-            let what = "uploads are not listed by a clip's name";
+            let what = text!("why.not_by_name");
             return Err(TargetError::new(Problem::Unsupported, what));
         }
         let session = |upload: Unfinished| Session {
@@ -377,7 +376,7 @@ impl Target for CloudTarget {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        const WHAT: &str = "Reading the clip";
+        const WHAT: Text = text!("call.read");
         let id = id_of(&remote.object)?;
         let gone = |error: TargetError| {
             if error.is(Problem::Missing) {
@@ -409,8 +408,7 @@ impl Target for CloudTarget {
         };
         let answer = answer.map_err(|(_status, error)| gone(error))?;
         if answer.status() != StatusCode::PARTIAL_CONTENT && range.start > 0 {
-            let what = format!("{WHAT}: the storage sent the whole clip for a part of it");
-            return Err(TargetError::new(Problem::Unsupported, what));
+            return Err(TargetError::of_call(Problem::Unsupported, WHAT, text!("why.whole_clip")));
         }
         read_into(WHAT, answer.into_body(), into)
     }

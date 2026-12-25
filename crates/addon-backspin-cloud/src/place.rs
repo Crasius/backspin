@@ -12,6 +12,7 @@ use bsp_addon_kit::copies::{Place, Words};
 use bsp_cloud::source::StreamState;
 use bsp_cloud::target::Target;
 use bsp_cloud::{CloudCopy, TargetId};
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::addon::AddonId;
 use bsp_store::library::ClipEntry;
 
@@ -19,7 +20,7 @@ use crate::addon::{BACKSPIN_CLOUD, LABEL, WORDS, addon_id};
 use crate::share::{Quality, Shares};
 use crate::target::{CloudTarget, Ways};
 
-const SIGN_IN: &str = "Sign in to Backspin Cloud in the settings to use this clip.";
+const SIGN_IN: Text = text!("place.sign_in");
 
 /// What the control thread knows, for the other threads.
 #[derive(Clone, Debug, Default)]
@@ -77,18 +78,18 @@ impl Place for CloudPlaces {
         copies().find(own).or_else(|| copies().next())
     }
 
-    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {
         let account = self.standing().account.filter(|_| self.ways.tokens.is_signed_in());
-        let account = account.ok_or_else(|| SIGN_IN.to_owned())?;
+        let account = account.ok_or(SIGN_IN)?;
         Ok(CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, &account))
     }
 
-    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
+    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
         if !self.ways.tokens.is_signed_in() {
-            return Err(SIGN_IN.to_owned());
+            return Err(SIGN_IN.into());
         }
         if self.standing().account.as_ref() != Some(&copy.target) {
-            return Err("This clip is in another Backspin Cloud account.".to_owned());
+            return Err(kept!("place.other_account"));
         }
         Ok(Arc::new(CloudTarget::new(self.ways.clone())))
     }
@@ -97,22 +98,14 @@ impl Place for CloudPlaces {
         Some(self.shares.as_ref())
     }
 
-    fn ended(&self, state: StreamState) -> Option<&'static str> {
+    fn ended(&self, state: StreamState) -> Option<Text> {
         match state {
             StreamState::Ready | StreamState::Buffering => None,
-            StreamState::Lost => {
-                Some("Backspin Cloud cannot be reached. Check the connection and try again.")
-            }
-            StreamState::Replaced => {
-                Some("This clip was replaced in Backspin Cloud and cannot be played from there.")
-            }
-            StreamState::Gone => Some("This clip is no longer in Backspin Cloud."),
-            StreamState::Refused => {
-                Some("Backspin Cloud did not give the clip. Look at its page in the settings.")
-            }
-            StreamState::CacheFailed => {
-                Some("The folder for clips that play from the cloud could not be written.")
-            }
+            StreamState::Lost => Some(text!("stream.lost")),
+            StreamState::Replaced => Some(text!("stream.replaced")),
+            StreamState::Gone => Some(text!("stream.gone")),
+            StreamState::Refused => Some(text!("stream.refused")),
+            StreamState::CacheFailed => Some(text!("stream.cache_failed")),
         }
     }
 }

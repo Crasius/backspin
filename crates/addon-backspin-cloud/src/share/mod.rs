@@ -37,6 +37,7 @@ use bsp_addon_kit::copies::own::{FilmStrip, Finished, Hands, Own};
 use bsp_addon_kit::export::Exporter;
 use bsp_cloud::wait::Wait as _;
 use bsp_cloud::{CloudCopy, TargetId};
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ClipFacts, Recode, RecordingSettings, Template, clip_facts};
@@ -55,11 +56,11 @@ use crate::target::Ways;
 const COPY_LINK: &str = "copy_link";
 const STOP_SHARING: &str = "stop_sharing";
 
-const COPIED: &str = "Link copied.";
-const NOT_ALLOWED: &str = "Your plan does not include sharing links.";
-const NOT_SIGNED_IN: &str = "Sign in to Backspin Cloud in the settings to share clips.";
+const COPIED: Text = text!("link.copied");
+const NOT_ALLOWED: Text = text!("link.not_allowed");
+const NOT_SIGNED_IN: Text = text!("link.signed_out");
 /// Why the copy of a clip stays in the cloud (`Own::keeps`).
-const WATCHED: &str = "people with its link still watch it there";
+const WATCHED: Text = text!("link.watched");
 
 /// What a link plays: the clip as recorded, or a smaller copy by one of the Re-encode menu's own
 /// templates ([`Template`]). A copy is H.264 whatever the user records in, the one codec every
@@ -83,7 +84,7 @@ impl Quality {
 
     pub(crate) fn label(self) -> &'static str {
         match self.template() {
-            None => "Original quality",
+            None => t!("quality.original"),
             Some(template) => template.name(),
         }
     }
@@ -226,11 +227,11 @@ impl Shares {
     }
 
     /// Ends `link` at the service and deletes the files made for it.
-    fn end(&self, api: &Api, link: &Link) -> Result<(), String> {
+    fn end(&self, api: &Api, link: &Link) -> Result<(), Kept> {
         match api.unshare(&link.id) {
             Ok(()) => {}
             Err(refused) if refused.why == Why::Missing => {}
-            Err(refused) => return Err(format!("The link still works: {}.", refused.error)),
+            Err(refused) => return Err(kept!("link.still_works", error = refused.error.what)),
         }
         self.book.end(&link.id);
         self.clear_leftovers(api, &link.account);
@@ -261,12 +262,12 @@ impl Shares {
     }
 
     /// Why the service did not do it, in the user's words; a plan that changed is read again.
-    fn refusal(&self, refused: &Refused) -> String {
+    fn refusal(&self, refused: Refused) -> Kept {
         if refused.why == Why::NotAllowed {
             (self.ways.tell)(News::Changed);
-            return format!("{NOT_ALLOWED} No link was made.");
+            return kept!("link.not_allowed_none");
         }
-        format!("No link was made: {}.", refused.error)
+        kept!("link.not_made", error = refused.error.what)
     }
 
     /// Makes the link of `entry` in `quality`.
@@ -275,13 +276,13 @@ impl Shares {
         hands: &Hands<'_>,
         entry: &ClipEntry,
         (account, quality): (&TargetId, Quality),
-    ) -> Result<Finished, String> {
+    ) -> Result<Finished, Kept> {
         if !self.making.lock().unwrap_or_else(PoisonError::into_inner).insert(entry.id) {
-            return Err("A link to this clip is being made.".to_owned());
+            return Err(kept!("link.being_made"));
         }
         let _making = Making(self, entry.id);
         if !self.standing().can_share {
-            return Err(NOT_ALLOWED.to_owned());
+            return Err(NOT_ALLOWED.into());
         }
         let maker = Maker {
             ways: &self.ways,
@@ -296,7 +297,7 @@ impl Shares {
         let mut extras = Vec::new();
         let made = maker.make(entry, quality, &mut extras).and_then(|Ready { played, entry }| {
             if hands.stop.stopped() {
-                return Err(make::STOPPED.to_owned());
+                return Err(make::STOPPED.into());
             }
             // One the edit left behind (module doc).
             if let Some(old) = self.link_of(account, &entry)
@@ -306,7 +307,7 @@ impl Shares {
             }
             let (clip, video) = (entry.id, Video::of(&entry));
             let made = Made { clip, video, played, extras: extras.clone(), sent: String::new() };
-            self.publish(&api, account, (made, &entry)).map_err(|refused| self.refusal(&refused))
+            self.publish(&api, account, (made, &entry)).map_err(|refused| self.refusal(refused))
         });
         let url = match made {
             Ok(url) => url,
@@ -318,25 +319,24 @@ impl Shares {
         };
         // The extra files take space.
         (self.ways.tell)(News::Changed);
-        let sentence = Some(COPIED.to_owned());
+        let sentence = Some(COPIED.into());
         Ok(Finished { outcome: Outcome::Nothing, sentence, copies: Some(url) })
     }
 
     /// Tells the service the words of `entry` as they are now and copies the link (module doc).
-    fn copy(&self, link: Link, entry: &ClipEntry) -> Result<Finished, String> {
+    fn copy(&self, link: Link, entry: &ClipEntry) -> Result<Finished, Kept> {
         let Link { account, url, made, .. } = link;
-        let mut sentence = COPIED.to_owned();
+        let mut sentence = Kept::from(COPIED);
         let mut copied = url;
         if let Some(made) = made {
             match self.publish(&self.api(), &account, (made, entry)) {
                 Ok(url) => copied = url,
                 Err(refused) if refused.why == Why::NotAllowed => {
                     (self.ways.tell)(News::Changed);
-                    return Err(NOT_ALLOWED.to_owned());
+                    return Err(NOT_ALLOWED.into());
                 }
                 Err(refused) => {
-                    sentence =
-                        format!("{COPIED} Its page shows the earlier details: {}.", refused.error);
+                    sentence = kept!("link.copied_stale", error = refused.error.what);
                 }
             }
         }
@@ -361,7 +361,7 @@ impl Own for Shares {
             actions.push(share_entry(entry, link_quality, link.is_some()));
         }
         if link.is_some() {
-            actions.push(entry_of(STOP_SHARING, "Stop sharing", Does::Runs));
+            actions.push(entry_of(STOP_SHARING, t!("menu.stop_sharing"), Does::Runs));
         }
         actions
     }
@@ -375,23 +375,23 @@ impl Own for Shares {
         hands: &Hands<'_>,
         entry: &ClipEntry,
         (action, choice): (&str, Option<&str>),
-    ) -> Result<Finished, String> {
+    ) -> Result<Finished, Kept> {
         let account = self.account().ok_or(NOT_SIGNED_IN)?;
         if action == SHARE_LINK {
             let picked = Quality::ALL.into_iter().find(|quality| Some(quality.id()) == choice);
             let quality = picked.unwrap_or_else(|| self.standing().link_quality);
             return self.share(hands, entry, (&account, quality));
         }
-        let link = self.link_of(&account, entry).ok_or("This clip has no link.")?;
+        let link = self.link_of(&account, entry).ok_or(text!("link.none"))?;
         if action == COPY_LINK {
             return self.copy(link, entry);
         }
         self.end(&self.api(), &link)?;
-        let sentence = Some("The link works no more. Your clip stays.".to_owned());
+        let sentence = Some(kept!("link.ended"));
         Ok(Finished { outcome: Outcome::Nothing, sentence, copies: None })
     }
 
-    fn keeps(&self, entry: &ClipEntry) -> Option<&'static str> {
+    fn keeps(&self, entry: &ClipEntry) -> Option<Text> {
         let account = self.account()?;
         let copy = CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, &account)?;
         let link = self.link_of(&account, entry)?;
@@ -402,7 +402,7 @@ impl Own for Shares {
         is_shown.then_some(WATCHED)
     }
 
-    fn ends(&self, entry: &ClipEntry) -> Result<(), String> {
+    fn ends(&self, entry: &ClipEntry) -> Result<(), Kept> {
         let Some(account) = self.account() else { return Ok(()) };
         self.link_of(&account, entry).map_or(Ok(()), |link| self.end(&self.api(), &link))
     }
@@ -423,31 +423,29 @@ fn copy_entry(link: &Link, entry: &ClipEntry, copies_text: bool) -> Action {
     let is_told =
         link.made.as_ref().is_none_or(|made| made.sent == digest_of(&body(&made.played, entry)));
     let does = if is_told || !copies_text {
-        Does::CopiesText { text: link.url.clone(), sentence: Some(COPIED.to_owned()) }
+        Does::CopiesText { text: link.url.clone(), sentence: Some(COPIED.get().to_owned()) }
     } else {
         Does::Runs
     };
-    let blocked = "This link was blocked and does not play.";
-    let disabled = link.is_blocked.then(|| blocked.to_owned());
-    Action { disabled, ..entry_of(COPY_LINK, "Copy link", does) }
+    let disabled = link.is_blocked.then(|| t!("link.blocked").to_owned());
+    Action { disabled, ..entry_of(COPY_LINK, t!("menu.copy_link"), does) }
 }
 
 /// "Share link" with its question, a list of the qualities; `suggested` is the settings' quality, and `is_edited` says that
 /// a link to the clip before its edit ends with it.
 fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action {
-    let mut text =
-        "Anyone with the link can watch this clip in a browser until you stop sharing. ".to_owned();
+    let mut text = vec![t!("share.anyone").to_owned()];
     if is_edited {
-        text.push_str("The clip changed, so its earlier link ends. ");
+        text.push(t!("share.edited").to_owned());
     }
     let is_hdr = entry.sidecar.video.hdr;
-    text.push_str(if is_hdr {
-        "This clip is in HDR, so it can only be shared in original quality, which older devices \
-         may not play."
+    text.push(if is_hdr {
+        t!("share.hdr").to_owned()
     } else {
-        "Original quality may not play on older devices. Balanced and Small play on every phone \
-         and PC."
+        let (balanced, small) = (Quality::Balanced.label(), Quality::Small.label());
+        t!("share.quality", balanced, small)
     });
+    let text = text.join(" ");
     let suggested = if is_hdr { Quality::Original } else { suggested };
     let offered = Quality::ALL.into_iter().filter(|quality| !is_hdr || *quality == suggested);
     let choices = offered
@@ -459,6 +457,6 @@ fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action
             detail: Some(quality.detail(entry)),
         })
         .collect();
-    let title = "Share this clip?".to_owned();
-    entry_of(SHARE_LINK, "Share link", Does::Confirms { title, text, choices })
+    let title = t!("share.title").to_owned();
+    entry_of(SHARE_LINK, t!("menu.share_link"), Does::Confirms { title, text, choices })
 }

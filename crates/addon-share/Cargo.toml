@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 bsp-addon.workspace = true
 bsp-addon-kit.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 bsp-ipc.workspace = true
@@ -34,6 +35,7 @@ ui-theme.workspace = true
 ui-widgets.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
 # The settings page's walkthrough and shots (src/ui/tests.rs).

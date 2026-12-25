@@ -180,7 +180,7 @@ fn an_upload_by_hand_waits_for_the_module_the_connection_and_the_pause_alone() {
     assert_eq!(check(&Facts { connection: metered, ..closed }), Err(WaitReason::Metered));
     assert_eq!(check(&Facts { paused: true, ..closed }), Err(WaitReason::Paused));
     for reason in WaitReason::ALL {
-        let said = reason.until().contains("Upload now does not wait");
+        let said = reason.until().get().contains("Upload now does not wait");
         assert_eq!(said, reason.automatic_only(), "{reason:?} says whom it holds");
     }
 }

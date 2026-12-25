@@ -66,10 +66,12 @@ mod jobs;
 use std::sync::Arc;
 
 use bsp_addon::message::Status;
+use bsp_addon_kit::language::Said;
 use bsp_cloud::KeyStore;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
 use bsp_cloud::wait::Timing;
+use bsp_i18n::Text;
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
@@ -108,6 +110,8 @@ pub(crate) struct ControlSetup {
     pub(crate) board: Board,
     /// What the front and the settings page read.
     pub(crate) facts: Arc<Facts>,
+    /// Has the open views drawn again (`bsp_addon_kit::language`).
+    pub(crate) draw_again: Box<dyn Fn()>,
 }
 
 enum Flow {
@@ -163,6 +167,11 @@ pub(crate) struct Control {
     uploaded: Vec<ClipId>,
     /// The waits the log has told (`wait`).
     waits: wait::WaitLog,
+    /// Why nothing goes up, as the last round's status says it.
+    waits_for: Option<Text>,
+    /// The language the last round spoke (`bsp_addon_kit::language`).
+    said: Said,
+    draw_again: Box<dyn Fn()>,
 }
 
 impl Control {
@@ -179,6 +188,7 @@ impl Control {
             gates,
             board,
             facts,
+            draw_again,
         } = setup;
         let due = Due::new(paths.clone().with_storage(&settings.storage));
         let started = clock.now();
@@ -212,6 +222,9 @@ impl Control {
             rates: Rates::default(),
             uploaded: Vec::new(),
             waits: wait::WaitLog::default(),
+            waits_for: None,
+            said: Said::now(),
+            draw_again,
         };
         control.apply(&settings, cloud);
         control
@@ -252,7 +265,7 @@ impl Control {
             // An app is connected and may set a target up on the settings page. Its leaving is mail
             // (`Mail::Gone`), and the pipe names it no more by then.
             jobs::stop(self, Which::All);
-            status::publish(self, module.err());
+            self.publish(module.err());
             return Flow::Wait(new);
         }
         if self.quit || ends {
@@ -271,11 +284,21 @@ impl Control {
         // refused (`crate::clip::actions`).
         self.gates.recorder.connect(self.clock.now());
         let (reason, wait) = self.advance(module);
-        status::publish(self, reason);
+        self.publish(reason);
         if self.gates.recorder.connected() {
             return Flow::Wait(wait);
         }
         Flow::Wait(Some(wait.map_or(RECONNECT, |wait| wait.min(RECONNECT))))
+    }
+
+    /// Step 5 of a round: the status, the slots and the page's model, and in another language
+    /// than the last round's the open views once more (`bsp_addon_kit::language`).
+    fn publish(&mut self, reason: Option<WaitReason>) {
+        let another_language = self.said.changes();
+        status::publish(self, reason);
+        if another_language {
+            (self.draw_again)();
+        }
     }
 
     /// Steps 2 to 4 of a round: the reason nothing more goes up, and how long to sleep.

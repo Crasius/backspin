@@ -85,6 +85,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+bsp_i18n::catalog!("en", "de");
+
 mod app;
 mod platform;
 mod second_start;

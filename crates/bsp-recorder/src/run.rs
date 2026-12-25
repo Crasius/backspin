@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn only_background_add_ons_that_are_switched_on_and_run_here_start() {
         let mut refused = found("refused", true);
-        refused.manifest = Err("its manifest does not read".to_owned());
+        refused.manifest = Err(addons::Refusal::TooLarge);
         let mut newer = found("newer", true);
         if let Ok(manifest) = &mut newer.manifest {
             manifest.contract += 1;

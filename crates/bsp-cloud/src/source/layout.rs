@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use crate::CloudCopy;
+use bsp_i18n::text;
 use bsp_media::{FileSource, Layout, MediaError, SourceIdentity};
 
 use crate::target::{ByteRange, Problem, RemoteRef, Target, TargetError};
@@ -73,7 +74,7 @@ pub fn fetch_layout(target: &dyn Target, copy: &CloudCopy) -> Result<Option<Layo
         let range = ByteRange { start: u64::try_from(got).unwrap_or(0), len };
         let read = target.read(&remote, range, into)?;
         if read == 0 {
-            return Err(TargetError::new(Problem::PastEnd, "the layout object ends early"));
+            return Err(TargetError::new(Problem::PastEnd, text!("copy.layout_ends_early")));
         }
         got += read;
     }

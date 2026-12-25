@@ -17,8 +17,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, Standing};
-use bsp_i18n::t;
+use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, ManifestProblem, Standing};
 use bsp_model::addon::AddonSettings;
 
 /// The folder beside the base's executables that holds the add-on packages.
@@ -29,8 +28,20 @@ pub const ADDONS_FOLDER: &str = "addons";
 pub struct Discovered {
     /// The package folder, `addons\<folder name>`.
     pub folder: PathBuf,
-    /// The manifest, or why the base does not accept it, in the user's words.
-    pub manifest: Result<Manifest, String>,
+    /// The manifest, or why the base does not accept it.
+    pub manifest: Result<Manifest, Refusal>,
+}
+
+/// Why the base does not accept the manifest of an installed add-on; the app has the words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The file does not open, with the system's reason.
+    NotOpened(String),
+    /// It does not read, with the reason.
+    NotRead(String),
+    TooLarge,
+    /// It reads and is not one the base accepts.
+    Refused(ManifestProblem),
 }
 
 impl Discovered {
@@ -65,22 +76,22 @@ pub fn discover(base_dir: &Path) -> Vec<Discovered> {
 }
 
 /// The manifest in `folder`, checked against the folder's name (`Manifest::problem`).
-fn read_manifest(folder: &Path) -> Result<Manifest, String> {
+fn read_manifest(folder: &Path) -> Result<Manifest, Refusal> {
     let path = folder.join(MANIFEST_FILE);
-    let file = fs::File::open(&path).map_err(|e| t!("addon.closed", error = e.to_string()))?;
+    let file = fs::File::open(&path).map_err(|e| Refusal::NotOpened(e.to_string()))?;
     let mut bytes = Vec::new();
     // One byte past the bound tells a file that is too large from one that fits exactly.
     file.take(MAX_MANIFEST_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| t!("addon.unread", error = e.to_string()))?;
+        .map_err(|e| Refusal::NotRead(e.to_string()))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
-        return Err(t!("addon.too_large").to_owned());
+        return Err(Refusal::TooLarge);
     }
     let manifest: Manifest =
-        serde_json::from_slice(&bytes).map_err(|e| t!("addon.unread", error = e.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|e| Refusal::NotRead(e.to_string()))?;
     let name = folder.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     match manifest.problem(&name) {
-        Some(problem) => Err(t!("addon.refused", problem = problem.to_string())),
+        Some(problem) => Err(Refusal::Refused(problem)),
         None => Ok(manifest),
     }
 }
@@ -148,8 +159,11 @@ mod tests {
         let names: Vec<_> =
             found.iter().map(|f| f.folder.file_name().unwrap().to_owned()).collect();
         assert_eq!(names, ["broken", "cloud-s3", "renamed", "upcoming"]);
-        assert!(found[0].manifest.as_ref().unwrap_err().contains("does not read"));
-        assert!(found[2].manifest.as_ref().unwrap_err().contains("not the name of its folder"));
+        assert!(matches!(found[0].manifest, Err(Refusal::NotRead(_))));
+        assert!(matches!(
+            found[2].manifest,
+            Err(Refusal::Refused(ManifestProblem::IdIsNotFolder { .. }))
+        ));
         assert!(found[1].runs_here() && !found[3].runs_here(), "a contract this build lacks");
 
         let mut switches = AddonSettings::default();
@@ -166,6 +180,6 @@ mod tests {
         let padding = " ".repeat(usize::try_from(MAX_MANIFEST_BYTES).unwrap());
         package(scratch.path(), "cloud-s3", &format!("{}{padding}", manifest("cloud-s3", 1)));
         let found = discover(scratch.path());
-        assert_eq!(found[0].manifest, Err("its manifest is too large".to_owned()));
+        assert_eq!(found[0].manifest, Err(Refusal::TooLarge));
     }
 }

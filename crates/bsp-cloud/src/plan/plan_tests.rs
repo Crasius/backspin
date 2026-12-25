@@ -205,7 +205,7 @@ fn a_copy_of_the_video_as_it_is_ends_the_clips_turn_and_a_replaced_video_is_due_
 fn a_clip_the_target_refused_is_skipped_until_its_retry_time() {
     let entries = [clip(1, ClipKind::Auto, 3), clip(2, ClipKind::Auto, 2)];
     let refused = |retry_after| {
-        [FailedUpload { clip: ClipId::from_u128(1), reason: "refused".to_owned(), retry_after }]
+        [FailedUpload { clip: ClipId::from_u128(1), reason: "refused".into(), retry_after }]
     };
     let later = WallTime::from_unix_millis(NOW.as_unix_millis() + 60 * MINUTE);
     let skipped = refused(later);
@@ -225,7 +225,7 @@ fn upload_now_puts_a_clip_first_whatever_its_age_kind_or_refusal() {
     let id = ClipId::from_u128;
     let asked = [id(4), id(2), id(4), id(99)];
     let skipped =
-        [FailedUpload { clip: id(4), reason: "refused".to_owned(), retry_after: days_ago(-1) }];
+        [FailedUpload { clip: id(4), reason: "refused".into(), retry_after: days_ago(-1) }];
     let plan = Case { asked: &asked, skipped: &skipped, ..Case::of(&entries) }.plan();
     assert_eq!(
         plan.due,

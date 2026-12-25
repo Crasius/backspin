@@ -50,6 +50,7 @@ use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{ErrorClass, Problem, Target};
 use bsp_cloud::transfer::Lanes;
 use bsp_cloud::wait::StopSignal;
+use bsp_i18n::{Kept, kept};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, ByteSize};
@@ -228,7 +229,7 @@ pub(super) fn stop(control: &mut Control, which: Which) {
     }
 }
 
-pub(super) fn halt(control: &mut Control, why: String) {
+pub(super) fn halt(control: &mut Control, why: Kept) {
     stop(control, Which::All);
     control.halted = control.live.as_ref().map(|live| live.config.clone());
     control.board.problem(control.clock.wall_now(), why);
@@ -279,7 +280,9 @@ pub(super) fn finished(control: &mut Control, id: u64, outcome: Outcome) {
                 Err(MeasureError::Target(error)) if error.class() == ErrorClass::Refused => {
                     halt(control, error.what);
                 }
-                Err(error) => control.board.problem(wall, format!("Measuring the line: {error}")),
+                Err(error) => {
+                    control.board.problem(wall, kept!("speed.problem", error = error.words()));
+                }
             }
         }
         Outcome::Swept(Ok(_)) => control.sweep_at = Some(after(wall, SWEEP_EVERY)),

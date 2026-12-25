@@ -4,6 +4,7 @@
 //!
 //! - [`program`]: the process frame: one program per add-on and session, its log, its control
 //!   pipe and the answer to the app's `Hello`.
+//! - [`language`]: the app's language, at the start and from its messages.
 //! - [`recorder`]: the recorder's word on games, which binds every add-on that connects past
 //!   this machine (the contract's clause While a game runs).
 //! - [`threads`]: the placement of the add-on's work threads: below normal priority, background
@@ -35,6 +36,7 @@ mod platform;
 pub mod check;
 pub mod copies;
 pub mod export;
+pub mod language;
 pub mod library;
 pub mod menu;
 pub mod pacing;
@@ -42,6 +44,8 @@ pub mod program;
 pub mod recorder;
 pub mod stream;
 pub mod view;
+
+bsp_i18n::catalog!("en", "de");
 
 /// The placement of an add-on's work threads (PL-07): [`NetworkThreads`](threads::NetworkThreads)
 /// for a thread that talks to the remote side, [`lower_thread_priority`](threads::lower_thread_priority)

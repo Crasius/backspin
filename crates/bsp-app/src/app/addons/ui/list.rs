@@ -23,7 +23,7 @@ use ui_widgets::layout::panel::{self, card, group_title};
 
 use super::super::Addons;
 use super::super::link::LinkState;
-use super::{page_icon, settings_pages};
+use super::{page_icon, settings_pages, standing};
 
 /// The page's title, which the app's page head shows.
 pub const TITLE: &str = "Add-ons";
@@ -95,15 +95,15 @@ fn addon(
     group_title(ui, &name);
     card(ui, None, |ui, rows| {
         let Ok(manifest) = manifest else {
-            let why = found.manifest.as_ref().err().map_or("", String::as_str);
-            rows.setting(ui, ("Cannot run", Some(why)), |ui| switch_disabled(ui, false, &name));
+            let why = found.manifest.as_ref().err().map(standing::refused).unwrap_or_default();
+            rows.setting(ui, ("Cannot run", Some(&why)), |ui| switch_disabled(ui, false, &name));
             return;
         };
         let about = match manifest.author.trim() {
             "" => format!("Version {}", manifest.version),
             author => format!("Version {} by {author}", manifest.version),
         };
-        let standing = manifest.standing().sentence();
+        let standing = standing::sentence(manifest.standing());
         let is_on = settings.settings().addons.enabled(&manifest.id);
         rows.setting(ui, ("On", Some(standing.unwrap_or(&about))), |ui| {
             if standing.is_some() {

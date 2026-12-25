@@ -79,6 +79,24 @@ fn without_a_target_the_add_on_stays_while_an_app_is_connected() {
     assert_eq!(addon.ended(), Ended::Stopped, "the app went: it ends");
 }
 
+/// The app switches its language while nothing else happens: the reason that stands is said in the
+/// new one at once, and in English again after the switch back.
+#[test]
+fn a_switch_of_the_apps_language_says_the_standing_reason_anew() {
+    let rig = Rig::new("language");
+    rig.save(&CloudSettings::default());
+    let steps = steps();
+    let addon = rig.serve(&steps);
+    let app = FakeApp::connect(&rig.addon_pipe, &steps);
+    app.waits_for("No cloud target is set up.");
+    app.send(&ToAddon::SetLanguage { tag: "de".to_owned() });
+    app.waits_for("Es ist kein Cloud-Ziel eingerichtet.");
+    app.send(&ToAddon::SetLanguage { tag: "en".to_owned() });
+    app.waits_for("No cloud target is set up.");
+    app.send(&ToAddon::Shutdown);
+    assert_eq!(addon.ended(), Ended::Stopped);
+}
+
 #[test]
 fn a_second_uploader_steps_aside_and_the_first_ends_on_shutdown() {
     let rig = Rig::new("instance");

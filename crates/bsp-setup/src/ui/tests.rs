@@ -7,9 +7,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use bsp_i18n::{LANGUAGES, set_language, t};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_check::inspect;
 
 use super::{Loaded, Page, Runner, Setup, Work, view};
 use crate::install::{Progress, Request};
@@ -187,4 +189,44 @@ fn a_start_from_apps_and_features_opens_on_the_uninstall_question_and_cancel_clo
     click(&mut harness, Role::Button, "Cancel");
     assert!(harness.state().wants_close);
     assert!(fake.asked.lock().unwrap().is_empty());
+}
+
+/// In German every page fits its words into the window, whose size is fixed.
+#[test]
+fn every_page_holds_its_german_words() {
+    let [english, german] = &LANGUAGES;
+    set_language(german);
+    let existing = |version: &str| Existing {
+        dir: PathBuf::from(r"C:\Users\you\AppData\Local\Programs\Backspin"),
+        version: Some(version.to_owned()),
+        addons: ids(&["cloud-s3"]),
+    };
+    let mut findings = Vec::new();
+    for found in [None, Some(existing(env!("CARGO_PKG_VERSION"))), Some(existing("0.1.0"))] {
+        let fake = Arc::new(Fake { existing: found, asked: Mutex::new(Vec::new()) });
+        let mut harness = harness(&fake, false);
+        harness.run();
+        let asked = t!("refusal.foreign_folder", folder = r"D:\Apps");
+        for page in [
+            Page::Choose,
+            Page::ConfirmUninstall,
+            Page::Broken(t!("archive.damaged").to_owned()),
+            Page::Working(Work::Install, Progress::Copying(0.5)),
+            Page::Working(Work::Change, Progress::Stopping),
+            Page::Working(Work::Uninstall, Progress::Finishing),
+            Page::Done(Work::Install),
+            Page::Done(Work::Change),
+            Page::Done(Work::Uninstall),
+            Page::Failed(Work::Install, asked.clone()),
+            Page::Failed(Work::Uninstall, asked),
+        ] {
+            let name = format!("{page:?}");
+            harness.state_mut().page = page;
+            harness.run();
+            let found = inspect(&mut harness);
+            findings.extend(found.into_iter().map(|finding| format!("{name}: {finding}")));
+        }
+    }
+    set_language(english);
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
 }

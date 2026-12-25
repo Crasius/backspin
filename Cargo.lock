@@ -126,6 +126,7 @@ dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
  "bsp-cloud",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -154,6 +155,7 @@ dependencies = [
  "bsp-addon-kit",
  "bsp-cloud",
  "bsp-decode",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -174,6 +176,7 @@ dependencies = [
  "bsp-addon",
  "bsp-addon-kit",
  "bsp-cloud",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-model",
  "bsp-store",
@@ -659,6 +662,7 @@ dependencies = [
  "bsp-addon",
  "bsp-cloud",
  "bsp-decode",
+ "bsp-i18n",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
@@ -735,6 +739,7 @@ name = "bsp-cloud"
 version = "0.7.3"
 dependencies = [
  "base64 0.23.1",
+ "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "bsp-store",
@@ -999,7 +1004,9 @@ name = "bsp-setup"
 version = "0.7.3"
 dependencies = [
  "bsp-addon",
+ "bsp-i18n",
  "bsp-model",
+ "bsp-store",
  "eframe",
  "egui",
  "egui_kittest",

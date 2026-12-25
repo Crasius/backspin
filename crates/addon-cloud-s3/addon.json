@@ -31,5 +31,13 @@
         }
       ]
     }
-  ]
+  ],
+  "translations": {
+    "de": {
+      "name": "Cloud-Speicher (S3)",
+      "description": "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab.",
+      "titles": { "settings": "Cloud-Speicher" },
+      "labels": { "s3": "S3-kompatibler Speicher" }
+    }
+  }
 }

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use bsp_i18n::{Kept, Text, kept, language, text};
 use oauth2::url::Url;
 use oauth2::{AuthorizationCode, CsrfToken, PkceCodeChallenge, PkceCodeVerifier, Scope};
 
@@ -46,7 +47,7 @@ pub(crate) enum Outcome {
     /// The user pressed Cancel in the browser.
     Cancelled,
     /// Why not, as a sentence.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// A sign-in the browser has not come back from.
@@ -89,11 +90,12 @@ struct Waiting {
 pub(crate) fn start(
     tokens: &Arc<Tokens>,
     said: impl FnOnce(Outcome) + Send + 'static,
-) -> io::Result<Attempt> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = listener.local_addr()?.port();
+) -> Result<Attempt, Kept> {
+    let unstarted = |error: io::Error| Kept::from(error.to_string());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unstarted)?;
+    let port = listener.local_addr().map_err(unstarted)?.port();
     let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
-    let client = tokens.client(Some(redirect)).map_err(io::Error::other)?;
+    let client = tokens.client(Some(redirect)).map_err(|error| error.what)?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let (address, state) = client
         .authorize_url(CsrfToken::new_random)
@@ -103,11 +105,13 @@ pub(crate) fn start(
     let is_over = Arc::new(AtomicBool::new(false));
     let over = Arc::clone(&is_over);
     let waiting = Waiting { tokens: Arc::clone(tokens), client, state, verifier };
-    std::thread::Builder::new().name("cloud-sign-in".to_owned()).spawn(move || {
+    let waiter = std::thread::Builder::new().name("cloud-sign-in".to_owned());
+    let spawned = waiter.spawn(move || {
         if let Some(outcome) = wait(&listener, waiting, &over) {
             said(outcome);
         }
-    })?;
+    });
+    spawned.map_err(unstarted)?;
     Ok(Attempt { address: address.into(), port, is_over })
 }
 
@@ -123,7 +127,8 @@ fn wait(listener: &TcpListener, waiting: Waiting, over: &AtomicBool) -> Option<O
             Ok((browser, _)) => browser,
             Err(error) => {
                 over.store(true, Ordering::Release);
-                return Some(Outcome::Failed(format!("The sign-in could not wait: {error}.")));
+                let why = kept!("sign_in.could_not_wait", error = error.to_string());
+                return Some(Outcome::Failed(why));
             }
         };
         let Some(address) = asked_for(&mut browser, read) else {
@@ -141,8 +146,7 @@ fn wait(listener: &TcpListener, waiting: Waiting, over: &AtomicBool) -> Option<O
                 (Page::Says(CANCELLED), Outcome::Cancelled)
             }
             Came::Refused(_other) => {
-                let why = "The service did not finish the sign-in. Start it again.";
-                (Page::Says(FAILED), Outcome::Failed(why.to_owned()))
+                (Page::Says(FAILED), Outcome::Failed(kept!("sign_in.not_finished")))
             }
             Came::Code(code) => finish(waiting, code),
         };
@@ -215,12 +219,10 @@ fn came_back(path: &str, state: &CsrfToken) -> Option<Came> {
 }
 
 /// What a small page says: its title and its line.
-type Says = (&'static str, &'static str);
-const DONE: Says = ("You are signed in", "You can close this page and go back to Backspin.");
-const CANCELLED: Says =
-    ("You did not sign in", "You can close this page. Start again in Backspin when you like.");
-const FAILED: Says =
-    ("The sign-in did not finish", "Go back to Backspin to see why, and start it again.");
+type Says = (Text, Text);
+const DONE: Says = (text!("browser.done.title"), text!("browser.done.line"));
+const CANCELLED: Says = (text!("browser.cancelled.title"), text!("browser.cancelled.line"));
+const FAILED: Says = (text!("browser.failed.title"), text!("browser.failed.line"));
 
 /// What the browser gets.
 enum Page {
@@ -234,7 +236,7 @@ enum Page {
 
 fn answer(browser: &mut TcpStream, page: &Page) {
     let (status, location, body) = match page {
-        Page::Says((title, line)) => ("200 OK", String::new(), html(title, line)),
+        Page::Says((title, line)) => ("200 OK", String::new(), html(title.get(), line.get())),
         Page::Moved(to) => ("302 Found", format!("Location: {to}\r\n"), String::new()),
         Page::Unknown => ("404 Not Found", String::new(), String::new()),
     };
@@ -252,8 +254,9 @@ fn answer(browser: &mut TcpStream, page: &Page) {
 
 /// A page of a title and a line, in the browser's own light or dark colours.
 fn html(title: &str, line: &str) -> String {
+    let language = language().tag;
     format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"{language}\"><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width\"><title>Backspin</title>\
          <style>:root{{color-scheme:light dark}}body{{font:16px/1.5 system-ui,sans-serif;\
          max-width:28rem;margin:20vh auto;padding:0 1rem}}h1{{font-size:1.5rem}}</style>\

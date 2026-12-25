@@ -15,6 +15,8 @@
 //! - **[`text!`] names a message for later**: a [`Text`] fits a `const` table and says its words
 //!   when asked ([`Text::get`]). Words kept across frames (a cache, a state built once) store a
 //!   [`Text`] or are built again when [`language`] differs from the one they were built in.
+//! - **[`kept!`] keeps a message with its values** ([`Kept`]): a cause that is told again and
+//!   again, in the language in use each time and in English to the log.
 //! - **One language per process** ([`set_language`]), an atomic every thread reads. It starts as
 //!   English and moves only when the program says so, so a test reads English on every machine.
 //! - **What is missing** falls back to English, then to the key itself; neither ships, because
@@ -30,12 +32,14 @@
 mod catalog;
 #[cfg(any(test, feature = "test-support"))]
 pub mod check;
+mod kept;
 mod language;
 pub mod message;
 mod number;
 mod platform;
 
 pub use catalog::{Catalog, Text};
+pub use kept::Kept;
 pub use language::{LANGUAGES, Language, inside, language, set_language, system_language};
 pub use message::Value;
 pub use number::{decimal, integer};
@@ -81,6 +85,17 @@ macro_rules! t {
 macro_rules! text {
     ($key:literal) => {
         $crate::Text::new(&crate::WORDS, $key)
+    };
+}
+
+/// A message of the calling crate's catalog with its values as a [`Kept`], written like [`t!`].
+#[macro_export]
+macro_rules! kept {
+    ($key:literal $(,)?) => {
+        $crate::Kept::from($crate::text!($key))
+    };
+    ($key:literal, $($args:tt)+) => {
+        $crate::Kept::new($crate::text!($key), $crate::args!([] $($args)+))
     };
 }
 

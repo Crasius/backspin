@@ -41,11 +41,12 @@
 //! `ureq`'s own error texts can hold the request's URL, which may carry a signature or a
 //! session. So [`transport_error`] builds the text from the error's kind alone.
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::time::TimeSpan;
 use ureq::config::Config;
 use ureq::http::Uri;
@@ -200,7 +201,7 @@ pub fn read_text(body: &mut Body) -> Option<String> {
 }
 
 /// Fills `into` from `body`; how many bytes came. `what` names the call.
-pub fn read_into(what: &str, body: Body, into: &mut [u8]) -> Result<usize, TargetError> {
+pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<usize, TargetError> {
     let mut reader = body.into_reader();
     let mut filled = 0;
     while let Some(rest) = into.get_mut(filled..).filter(|rest| !rest.is_empty()) {
@@ -221,36 +222,47 @@ pub fn retry_after(header: Option<&str>) -> Option<TimeSpan> {
 
 /// A failure before any answer, in our own words (module doc, No secret in an error). `what`
 /// names the call ("Sending a part").
-pub fn transport_error(what: &str, error: &ureq::Error) -> TargetError {
-    match error {
-        ureq::Error::Io(error) => io_error(what, error),
-        ureq::Error::Timeout(phase) => unreachable_error(what, &format!("timed out ({phase})")),
-        ureq::Error::HostNotFound => {
-            unreachable_error(what, "the endpoint's name does not resolve")
-        }
-        ureq::Error::ConnectionFailed => unreachable_error(what, "no connection to the endpoint"),
-        ureq::Error::Rustls(error) => unreachable_error(what, &format!("TLS failed: {error}")),
-        ureq::Error::Tls(reason) => unreachable_error(what, &format!("TLS failed: {reason}")),
-        ureq::Error::Protocol(_) | ureq::Error::BodyStalled => {
-            unreachable_error(what, "the answer was not HTTP")
-        }
+pub fn transport_error(what: impl Into<Kept>, error: &ureq::Error) -> TargetError {
+    let why = match error {
+        ureq::Error::Io(error) => return io_error(what, error),
+        ureq::Error::Timeout(phase) => kept!("why.timeout", phase = phase.to_string()),
+        ureq::Error::HostNotFound => kept!("why.no_name"),
+        ureq::Error::ConnectionFailed => kept!("why.no_connection"),
+        ureq::Error::Rustls(error) => kept!("why.tls", error = error.to_string()),
+        ureq::Error::Tls(reason) => kept!("why.tls", error = *reason),
+        ureq::Error::Protocol(_) | ureq::Error::BodyStalled => kept!("why.not_http"),
         ureq::Error::RequireHttpsOnly(_) | ureq::Error::BadUri(_) | ureq::Error::Http(_) => {
-            TargetError::new(Problem::BadSetup, format!("{what}: the endpoint cannot be called"))
+            return TargetError::of_call(Problem::BadSetup, what, text!("why.no_call"));
         }
-        _ => unreachable_error(what, "the request failed"),
-    }
+        _ => kept!("why.request_failed"),
+    };
+    TargetError::of_call(Problem::Unreachable, what, why)
 }
 
 /// A failed read or write of a body: a stop the transfer was told, or a broken line.
-pub fn io_error(what: &str, error: &std::io::Error) -> TargetError {
+pub fn io_error(what: impl Into<Kept>, error: &std::io::Error) -> TargetError {
     if is_stopped(error) {
-        return TargetError::new(Problem::Stopped, format!("{what}: stopped"));
+        return TargetError::stopped(what);
     }
-    unreachable_error(what, &error.kind().to_string())
+    TargetError::of_call(Problem::Unreachable, what, broken_line(error.kind()))
 }
 
-fn unreachable_error(what: &str, why: &str) -> TargetError {
-    TargetError::new(Problem::Unreachable, format!("{what}: {why}"))
+/// How a line breaks, in the words of the standard library; a kind a line does not break with
+/// stays as the library names it.
+fn broken_line(kind: ErrorKind) -> Kept {
+    match kind {
+        ErrorKind::TimedOut => kept!("line.timed_out"),
+        ErrorKind::ConnectionRefused => kept!("line.refused"),
+        ErrorKind::ConnectionReset => kept!("line.reset"),
+        ErrorKind::ConnectionAborted => kept!("line.aborted"),
+        ErrorKind::NotConnected => kept!("line.not_connected"),
+        ErrorKind::HostUnreachable => kept!("line.host_unreachable"),
+        ErrorKind::NetworkUnreachable => kept!("line.network_unreachable"),
+        ErrorKind::NetworkDown => kept!("line.network_down"),
+        ErrorKind::BrokenPipe => kept!("line.broken_pipe"),
+        ErrorKind::UnexpectedEof => kept!("line.ended"),
+        other => other.to_string().into(),
+    }
 }
 
 #[cfg(test)]
@@ -286,6 +298,26 @@ mod tests {
         let config = config(true, Timeouts::PRODUCT);
         let answer = Ipv4First(Fixed(system)).resolve(&uri, &config, NextTimeout::default());
         answer.unwrap().to_vec()
+    }
+
+    /// The kinds with a message of ours say in English what the standard library says.
+    #[test]
+    fn a_broken_line_reads_as_the_standard_library_names_it() {
+        for kind in [
+            ErrorKind::TimedOut,
+            ErrorKind::ConnectionRefused,
+            ErrorKind::ConnectionReset,
+            ErrorKind::ConnectionAborted,
+            ErrorKind::NotConnected,
+            ErrorKind::HostUnreachable,
+            ErrorKind::NetworkUnreachable,
+            ErrorKind::NetworkDown,
+            ErrorKind::BrokenPipe,
+            ErrorKind::UnexpectedEof,
+            ErrorKind::PermissionDenied,
+        ] {
+            assert_eq!(broken_line(kind).source(), kind.to_string());
+        }
     }
 
     #[test]

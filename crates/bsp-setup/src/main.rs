@@ -16,7 +16,8 @@ use bsp_setup::install::{Progress, Request};
 use bsp_setup::layout::{self, Places};
 use bsp_setup::platform::System;
 use bsp_setup::ui::{Loaded, Runner};
-use bsp_setup::{handover, install, session, uninstall};
+use bsp_setup::{handover, install, language, session, uninstall};
+use bsp_store::AppPaths;
 
 fn main() -> ExitCode {
     let args = match cli::parse(std::env::args_os().skip(1)) {
@@ -44,6 +45,11 @@ fn main() -> ExitCode {
     if args.is_quiet {
         return report(session::run_quiet(&args, &exe, &host, &places).map_err(|e| e.to_string()));
     }
+    // Only the window: what a script reads stays English.
+    let system = bsp_i18n::system_language();
+    let language = AppPaths::for_user()
+        .map_or(system, |paths| language::of_the_user(&paths.settings_file(), system));
+    bsp_i18n::set_language(language);
     let runner = Arc::new(Live { exe, places, host: System::default(), args: args.clone() });
     report(bsp_setup::ui::run(runner, args.is_uninstall).map(|()| String::new()))
 }

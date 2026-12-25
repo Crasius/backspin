@@ -4,8 +4,8 @@
 //!    add-on steps aside at once, before it opens the log the first one writes.
 //! 2. In its own process ([`Setup::own_process`]): the log ([`Package::log`]) and below-normal
 //!    priority for the control thread.
-//! 3. The base's `settings.json` (the add-on's switch, the library) and the add-on's own part
-//!    ([`Parts`]). Switched off, the control thread ends in its first round.
+//! 3. The base's `settings.json` (the language, the add-on's switch, the library) and the add-on's
+//!    own part ([`Parts`]). Switched off, the control thread ends in its first round.
 //! 4. The add-on's pipe for the app, served by the front (`super::front`).
 //! 5. The control thread's rounds on the calling thread (`super::control`), until the add-on is
 //!    switched off or the app sent `Shutdown`.
@@ -19,6 +19,7 @@ use std::sync::Arc;
 use bsp_addon::manifest::Manifest;
 use bsp_cloud::KeyStore;
 use bsp_cloud::wait::Timing;
+use bsp_i18n::Language;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -65,6 +66,8 @@ pub struct Setup {
     /// Whether a game is in front, by Windows' word on the window there or a test's
     /// (`crate::export`).
     pub in_front: Arc<InFront>,
+    /// Windows' language, for a user who chose none in the app (`crate::language`).
+    pub system_language: &'static Language,
     /// The program runs in its own process: it opens its log and lowers its thread.
     pub own_process: bool,
 }
@@ -82,6 +85,7 @@ impl Setup {
             keys: KeyStore::owner(),
             pacing: Pacing::real(),
             in_front: Arc::default(),
+            system_language: bsp_i18n::system_language(),
             own_process: true,
         })
     }
@@ -137,6 +141,7 @@ pub fn serve<D: Desk>(
     if let Some(note) = &base.note {
         warn!("settings.json: {note:?}");
     }
+    crate::language::start(&base.settings, setup.system_language);
     let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
     let facts = Arc::new(Facts::new(Arc::clone(&in_front)));
@@ -158,6 +163,7 @@ pub fn serve<D: Desk>(
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
+    let shown = Arc::clone(&front);
     let recorder = RecorderLink::new(setup.recorder_pipe, post.clone(), in_front);
     Control::new(ControlSetup {
         paths,
@@ -173,6 +179,7 @@ pub fn serve<D: Desk>(
         recorder,
         notices: server.as_ref().map(|server| server.notices().clone()),
         facts,
+        draw_again: Box::new(move || shown.draw_again()),
     })
     .run();
     front.close_all();

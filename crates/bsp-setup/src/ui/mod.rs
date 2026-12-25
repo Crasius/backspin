@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use bsp_i18n::t;
 use egui::Context;
 
 use crate::install::{Progress, Request};
@@ -257,7 +258,10 @@ impl Setup {
         match self.runner.start_app(&dir) {
             Ok(()) => self.wants_close = true,
             Err(error) => {
-                self.page = Page::Failed(Work::Install, format!("Backspin did not start: {error}"));
+                self.page = Page::Failed(
+                    Work::Install,
+                    t!("failed.not_started", error = error.to_string()),
+                );
             }
         }
     }

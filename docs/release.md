@@ -6,7 +6,7 @@ The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`
 
 1. In a worktree, run `pwsh -NoProfile -File scripts/set-version.ps1 -Version X.Y.Z`. It sets `version` in `[workspace.package]` of the root `Cargo.toml` and in every `crates/addon-*/addon.json`, and runs `cargo update --workspace --offline` so that `Cargo.lock` follows (it changes only the workspace crates' versions and compiles nothing). In the same change, add the section `## vX.Y.Z` to the top of `CHANGELOG.md`: what changed for players, in plain words. Merge through a green merge request.
 2. When the merge commit's `main` pipeline is green, tag it and push the tag: `git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`. Green means its child pipeline passed: either its checks passed, or job `merge-request-checked` found the merge commit's tree equal to the head of the merge request whose pipeline passed (Checks, main).
-3. The tag's pipeline runs every check and the release build on the tagged tree, then job `creative-downloads` publishes. No `main` pipeline builds the release programs: the tag's pipeline is the one that publishes, so it builds its own. Its artifacts `publish.json` and `release-notes.md` show what went out.
+3. The tag's pipeline runs every check and the release build on the tagged tree, then job `creative-downloads` publishes. No push to `main` builds the release programs: the tag's pipeline is the one that publishes, so it builds its own. Its artifacts `publish.json` and `release-notes.md` show what went out.
 
 The tag must equal the version in `Cargo.toml`: the build job stops otherwise (`ci/build-release.sh`). The programs carry that version in their file properties: `winresource` takes it from Cargo (`crates/*/build.rs`). An add-on is built from the same commit and carries the same version: its program reports it in `Hello` and its `addon.json` names it. The build job stops when a manifest names another version than `Cargo.toml`. Only a protected tag publishes; `v*` tags are protected, so only Maintainers can create one. The release notes are the tag's section of `CHANGELOG.md` (`ci/release-notes.sh`); a tag without its section stops the publish.
 
@@ -31,7 +31,7 @@ There is no Windows arm64 build. The recorder encodes only through NVENC, AMF an
 
 ## Packages
 
-The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base, and places them as two folders, one of them without `addons/backspin-cloud/`. Then it builds `bsp-setup`. The publish appends each folder to a copy of it as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
+The base and each add-on are packages of their own, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds the base in one `cargo xwin build -p bsp-app -p bsp-recorder` and each add-on in a build of its own, so that an add-on's features never unify into the base. The base, each add-on, `bsp-setup` and the store build are parallel jobs (`release-part`); `build-windows-x64` places their files as two folders, one of them without `addons/backspin-cloud/`. The publish appends each folder to a copy of it as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
 
 ```text
 dist/windows-x64/
@@ -51,7 +51,7 @@ dist/windows-x64/
 
 **The store folder** `BackspinStore/` is the portable folder with `Backspin.exe` built a second time with `BSP_CHANNEL=store`. That build shows no tip link; the rest is byte for byte the portable folder's. It carries no setup. It is not published to Creative Downloads.
 
-`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins every download with no change here. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
+`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new `crates/addon-<id>` with its `addon.json` joins every download once it is in the list of `release-part` in `.gitlab-ci.yml`; `build-windows-x64` stops while it is not. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
 
 ## Checks
 

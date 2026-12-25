@@ -1,7 +1,8 @@
 //! Line-anchored rules on one lexed file: role-suffix type names and vague module names
 //! (RS-DONT-08), unsafe outside platform modules (RS-DONT-03), `deny(warnings)` in source
 //! (RS-DONT-07), TODO comments (AGENTS.md, Done), `block_on` in shipped app and hot-path code
-//! (RS-DONT-06), and Win32 APIs that reach into another process (AC-01, `anticheat`).
+//! (RS-DONT-06), Win32 APIs that reach into another process (AC-01, `anticheat`), and tests that
+//! wait on time (RS-TEST-08, `test_clock`).
 //! A finding of these rules can be waived at its line with
 //! `// repo-lint: expect(RL007) <reason>` on that line or the line above; an expectation that
 //! matches nothing is itself a finding, so waivers can only shrink.
@@ -9,6 +10,7 @@
 use crate::boundary::anticheat;
 use crate::finding::{Finding, Rule};
 use crate::items::attribute;
+use crate::test_clock;
 use crate::tree::Source;
 
 const ROLE_SUFFIXES: &[&str] = &["Manager", "Service", "Helper", "Handler"];
@@ -43,6 +45,7 @@ pub fn check_source(path: &str, source: &Source, file_is_test: bool) -> Vec<Find
         block_on(path, source, &mut findings);
     }
     anticheat::check(path, source, &mut findings);
+    test_clock::check(path, source, file_is_test, &mut findings);
     apply_expectations(path, source, findings)
 }
 

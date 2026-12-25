@@ -27,22 +27,35 @@ impl Catalog {
 
     /// The words of `key` in the language in use; the key itself for one no file has.
     pub fn say(&'static self, key: &'static str) -> &'static str {
-        self.find(key).map_or(key, |(message, _)| message.words())
+        self.find(language(), key).map_or(key, |(message, _)| message.words())
     }
 
     /// The words of `key` with `values` in their places.
     pub fn say_with(&'static self, key: &str, values: &[(&str, Value<'_>)]) -> String {
-        self.find(key)
+        self.say_in(language(), key, values)
+    }
+
+    fn say_in(
+        &'static self,
+        wanted: &'static Language,
+        key: &str,
+        values: &[(&str, Value<'_>)],
+    ) -> String {
+        self.find(wanted, key)
             .map_or_else(|| key.to_owned(), |(message, language)| message.write(values, language))
     }
 
-    /// The message of `key` and the language it is written in: the one in use, else the source.
-    fn find(&'static self, key: &str) -> Option<(&'static Message, &'static Language)> {
+    /// The message of `key` and the language it is written in: `wanted`, else the source.
+    fn find(
+        &'static self,
+        wanted: &'static Language,
+        key: &str,
+    ) -> Option<(&'static Message, &'static Language)> {
         let [source, ..] = &LANGUAGES;
         let said_in = |language: &'static Language| {
             self.messages(language).and_then(|messages| messages.get(key)).map(|m| (m, language))
         };
-        said_in(language()).or_else(|| said_in(source))
+        said_in(wanted).or_else(|| said_in(source))
     }
 
     fn messages(&'static self, language: &'static Language) -> Option<&'static Messages> {
@@ -116,6 +129,14 @@ impl Text {
         let [source, ..] = &LANGUAGES;
         let messages = self.catalog.messages(source);
         messages.and_then(|messages| messages.get(self.key)).map_or(self.key, Message::words)
+    }
+
+    pub(crate) fn said_in(
+        self,
+        language: &'static Language,
+        values: &[(&str, Value<'_>)],
+    ) -> String {
+        self.catalog.say_in(language, self.key, values)
     }
 }
 

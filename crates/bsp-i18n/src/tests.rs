@@ -1,5 +1,6 @@
 use crate::catalog::{Catalog, Text};
 use crate::check::{calls_in, faults};
+use crate::kept::Kept;
 use crate::language::{LANGUAGES, Language, inside, language, set_language};
 use crate::message::{Message, Value};
 use crate::number;
@@ -8,12 +9,14 @@ static WORDS: Catalog = Catalog::new(&[
     (
         "en",
         r#"{ "save": "Save", "only_en": "English", "clips": "{count, plural, =0 {No clips} one {# clip} other {# clips}}",
-             "moved": "{count, plural, one {# clip} other {# clips}} moved to {place}" }"#,
+             "moved": "{count, plural, one {# clip} other {# clips}} moved to {place}",
+             "failed": "not saved: {why}", "full": "the disk {name} is full" }"#,
     ),
     (
         "de",
         r#"{ "save": "Speichern", "clips": "{count, plural, =0 {Keine Clips} one {# Clip} other {# Clips}}",
-             "moved": "Nach {place} verschoben: {count, plural, one {# Clip} other {# Clips}}" }"#,
+             "moved": "Nach {place} verschoben: {count, plural, one {# Clip} other {# Clips}}",
+             "failed": "nicht gespeichert: {why}", "full": "die Platte {name} ist voll" }"#,
     ),
 ]);
 
@@ -46,6 +49,17 @@ fn a_switch_changes_every_word_from_the_next_call_on() {
         ("headshots", "-1,234,567".to_owned())
     );
     assert_eq!(language().tag, "en");
+}
+
+#[test]
+fn a_kept_cause_follows_the_switch_with_everything_in_it() {
+    let full = Kept::new(Text::new(&WORDS, "full"), &[("name", "D:".into())]);
+    let failed = |why: Kept| Kept::new(Text::new(&WORDS, "failed"), &[("why", why.into())]);
+    let (ours, theirs) = (failed(full).sentence(), failed("HTTP 500".into()));
+    assert_eq!(ours.said_in(of("de")), "Nicht gespeichert: die Platte D: ist voll.");
+    assert_eq!(theirs.said_in(of("de")), "nicht gespeichert: HTTP 500", "as it came");
+    assert_eq!(ours.source(), "Not saved: the disk D: is full.");
+    assert_eq!(Kept::from("Done.").sentence().source(), "Done.", "no second full stop");
 }
 
 #[test]
@@ -105,12 +119,14 @@ fn the_check_names_every_fault() {
             "n", n, m = 2,
         );
         const C: Text = text!("a.none");
+        let d = kept!("n", k = 1);
     "#;
     let mut found = faults(&[("en", en), ("de", de)], &calls_in(code));
     found.sort();
     assert_eq!(
         found,
         [
+            "code: `n` takes {\"n\"}, given {\"k\"}",
             "code: `n` takes {\"n\"}, given {\"m\", \"n\"}",
             "code: no message `a.none`",
             "de: `a.gone` is missing",

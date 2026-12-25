@@ -179,7 +179,13 @@
     "try_again_tip": "Upload it again",
     "not_here": "Not on this PC",
     "no_addon_here": "{place}. No add-on runs here.",
-    "needs_addon": "Needs its add-on"
+    "needs_addon": "Needs its add-on",
+    "link": {
+      "shared": "Shared by link",
+      "shared_long": "Shared: anyone with the link can watch it",
+      "blocked": "Link blocked",
+      "blocked_long": "Its link was blocked and does not play"
+    }
   },
   "fail": {
     "star": "Could not add {named, select, true {“{title}”} other {the clip}} to favourites: {reason}",

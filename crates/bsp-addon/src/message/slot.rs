@@ -17,12 +17,64 @@
 //! **Started at once.** The app shows a clip queued from the moment the user picks
 //! [`super::action::UPLOAD_NOW`] until the add-on's next `Slots`, so an add-on that queues the
 //! clip pushes its slots with the clip in them after its `Done`.
+//!
+//! **Links** ([`Links`]) are what lasts: which clips have a public link, and whether the add-on
+//! makes new ones. Pushed as the slots are, so a card carries its mark and a menu knows its
+//! entries before the add-on answered for the clip.
+//!
+//! **A job in steps** ([`Step`]): a job that does one thing after the other names the one it is at,
+//! and its progress counts that step alone.
 
 use serde::{Deserialize, Serialize};
 
 /// Clips one [`super::FromAddon::Slots`] names at most (our own bound: the message crosses
 /// whole).
 pub const MAX_SLOTS: usize = 2048;
+
+/// Clips one [`super::FromAddon::Links`] names at most (our own bound, as [`MAX_SLOTS`]).
+pub const MAX_LINKS: usize = 8192;
+
+/// The public links to the user's clips (module doc, Links).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Links {
+    /// The add-on makes links now: the user's plan has them.
+    pub can_share: bool,
+    pub clips: Vec<ClipLink>,
+}
+
+/// A clip with a public link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipLink {
+    /// The clip's id as text.
+    pub clip: String,
+    /// The service blocked it: it plays for nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
+}
+
+/// What a job does now, and which of its steps that is (module doc, A job in steps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub does: Doing,
+    /// From 1.
+    pub at: u8,
+    pub of: u8,
+}
+
+/// The kinds of a [`Step`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Doing {
+    /// The clip comes from its copy.
+    Downloading,
+    /// A file with the same picture is written.
+    Preparing,
+    /// The picture is encoded again.
+    Encoding,
+    Uploading,
+    /// The link itself is made.
+    Linking,
+}
 
 /// What an add-on has to say about one clip now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

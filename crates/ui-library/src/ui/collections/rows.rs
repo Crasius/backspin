@@ -1,6 +1,5 @@
 //! The rows the collections' popovers share (the rule popover; the quick add; the tag add of a
-//! selection, `crate::ui::select::tagging`) and the answers of an add-on's question
-//! (`crate::ui::dialog`): a row in the menu's look with a three-state check or
+//! selection, `crate::ui::select::tagging`): a row in the menu's look with a three-state check or
 //! an icon before its words, muted words before the strong ones ("For video / Raw"), and a small
 //! text at its right end ("1 of 3"). The popovers walk their rows with Up and Down ([`arrows`]).
 
@@ -81,8 +80,7 @@ pub fn row(ui: &Ui, (id, rect): (Id, Rect), look: &Look<'_>) -> Response {
     }
     let mut right = rect.right() - PAD;
     if !look.tail.is_empty() {
-        let room = (right - left) * 0.5;
-        let tail = text::line(ui, look.tail, TypeRole::Small.font(), palette.text_secondary, room);
+        let tail = text::line(ui, look.tail, TypeRole::Small.font(), palette.text_secondary, 80.0);
         right -= tail.size().x;
         ui.painter().galley(
             pos2(right, middle - tail.size().y / 2.0),

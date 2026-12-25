@@ -1,12 +1,13 @@
-//! A clip's public link in the library, with the add-on in memory: "Share link" lists the
-//! qualities with the focus on the one the add-on suggests, the clip's card shows how far the link is, the menu
-//! stops it, and the address the job ends with is on the clipboard with the toast that says so. On
-//! a selection the clicked clip alone is shared.
+//! A clip's public link in the library, with the add-on in memory: "Share link" stands under Play and
+//! shares in the quality the add-on suggests, the others stand beside it, the clip's card names each
+//! step of the job, the menu stops it, and the address the job ends with is on the clipboard with
+//! the toast that says so. The card then carries the link's mark. On a selection the clicked clip
+//! alone is shared.
 
 use std::sync::Arc;
 
-use bsp_addon::message::action::{Action, Choice, Does, SHARE_LINK};
-use bsp_addon::message::{FromAddon, Outcome, Progress, ToAddon};
+use bsp_addon::message::action::{Action, COPY_LINK, Choice, Does, SHARE_LINK, STOP_SHARING};
+use bsp_addon::message::{ClipLink, Doing, FromAddon, Links, Outcome, Progress, Step, ToAddon};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -18,28 +19,26 @@ use super::addons_walkthrough::{ready_with, with_copy};
 use super::{Clip, Stage, World, shots_on};
 use crate::app::addons::fake::{self, FakeDial};
 
+const SHARE: &str = "Share link";
 const LINK: &str = "https://example.com/s/abc";
-const QUESTION: &str = "Anyone with the link can watch this clip in a browser until you stop \
-                        sharing. Original quality may not play on older devices. Balanced and \
-                        Small play on every phone and PC.";
+const NOTE: &str = "Original quality may not play on older devices.";
 
-/// "Share link" with its question, the original suggested.
+/// "Share link" with the qualities beside it, Balanced suggested.
 fn entry() -> Action {
     let choice = |id: &str, label: &str, detail: &str| Choice {
         id: id.to_owned(),
         label: label.to_owned(),
         destructive: false,
-        suggested: id == "original",
+        suggested: id == "balanced",
         detail: Some(detail.to_owned()),
     };
     Action {
         id: SHARE_LINK.to_owned(),
-        label: "Share link".to_owned(),
+        label: SHARE.to_owned(),
         icon: None,
         disabled: None,
-        does: Does::Confirms {
-            title: "Share this clip?".to_owned(),
-            text: QUESTION.to_owned(),
+        does: Does::Picks {
+            note: Some(NOTE.to_owned()),
             choices: vec![
                 choice("original", "Original quality", "1440p120 · 212 MB"),
                 choice("high", "High", "1440p120 · 101 MB"),
@@ -60,6 +59,9 @@ fn sharing_dial() -> Arc<FakeDial> {
         ToAddon::ClipActions { ask, clips, copies_text: true } => {
             fake::offers(*ask, clips, |_| Some(vec![entry()]))
         }
+        ToAddon::Watch { on: true } => {
+            vec![FromAddon::Links(Links { can_share: true, clips: Vec::new() })]
+        }
         ToAddon::Cancel { job } => {
             vec![FromAddon::Failed { job: *job, sentence: "No link was made.".to_owned() }]
         }
@@ -72,17 +74,19 @@ fn open_menu(stage: &mut Stage) {
     stage.settle();
 }
 
-/// Shares the clip as Small, by the keyboard; the job's number once it runs.
-fn share(stage: &mut Stage, clip: &str) -> u64 {
+/// Shares the clip as Small, or with a click on the entry itself; the job's number once it runs.
+fn share(stage: &mut Stage, clip: &str, as_small: bool) -> u64 {
     open_menu(stage);
-    shoot(stage, "share-menu");
-    stage.harness.get_by_role_and_label(Role::MenuItem, "Share link").click();
-    stage.settle();
-    shoot(stage, "share-question");
-    // The original has the focus, so Up goes round to the last.
-    stage.harness.key_press(egui::Key::ArrowUp);
-    stage.settle();
-    stage.harness.key_press(egui::Key::Enter);
+    if as_small {
+        stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).hover();
+        stage.settle();
+        stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, "Balanced").hover();
+        stage.settle();
+        shoot(stage, "share-menu");
+        stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, "Small").click();
+    } else {
+        stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).click();
+    }
     stage.until("the job to run", |app| app.addons.job_on(clip).is_some());
     stage.settle();
     stage.harness.state().addons.job_on(clip).unwrap().1
@@ -115,7 +119,7 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let clip = ClipId::from_u128(2).to_string();
     stage.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     stage.settle();
-    let job = share(&mut stage, &clip);
+    let job = share(&mut stage, &clip, true);
     let sent = dial.sent().into_iter().filter_map(|sent| match sent {
         ToAddon::Invoke { action, clip, choice, .. } => Some((action, clip, choice)),
         _ => None,
@@ -123,12 +127,18 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let wanted = (SHARE_LINK.to_owned(), Some(clip.clone()), Some("small".to_owned()));
     assert_eq!(sent.collect::<Vec<_>>(), [wanted], "the clicked clip alone");
 
-    dial.push(FromAddon::Progress { job, progress: Progress { done: 42, total: 100 } });
-    stage.settle();
-    let card = stage.harness.get_by_label_contains("Round 2,");
-    let said = card.accesskit_node().label().unwrap_or_default();
-    assert!(said.contains(", making the link: 42 %"), "{said}");
-    shoot(&mut stage, "share-making");
+    for (at, does, said) in [
+        (1, Doing::Encoding, "re-encoding the video: 42 %"),
+        (2, Doing::Uploading, "uploading: 42 %"),
+        (3, Doing::Linking, "creating the link: 42 %"),
+    ] {
+        let (progress, step) = (Progress { done: 42, total: 100 }, Some(Step { does, at, of: 3 }));
+        dial.push(FromAddon::Progress { job, progress, step });
+        stage.settle();
+        let wanted = format!(", sharing, step {at} of 3: {said}");
+        assert!(card_says(&stage).contains(&wanted), "{}", card_says(&stage));
+        shoot(&mut stage, &format!("share-step-{at}"));
+    }
 
     let sentence = Some("Link copied.".to_owned());
     let copies = Some(LINK.to_owned());
@@ -145,8 +155,78 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     }
     assert_eq!(clipboard, [LINK], "the address is on the clipboard");
     assert_eq!(toasts(&stage), [(Severity::Success, "Link copied.".to_owned())]);
+    let shared = "shared: anyone with the link can watch it";
+    assert!(!card_says(&stage).contains(shared));
+    let link = |blocked| ClipLink { clip: clip.clone(), blocked };
+    dial.push(FromAddon::Links(Links { can_share: true, clips: vec![link(false)] }));
     stage.settle();
+    assert!(card_says(&stage).contains(shared), "{}", card_says(&stage));
     shoot(&mut stage, "share-copied");
+    dial.push(FromAddon::Links(Links { can_share: true, clips: vec![link(true)] }));
+    stage.settle();
+    assert!(card_says(&stage).contains("its link was blocked"), "{}", card_says(&stage));
+}
+
+/// The entries about the link stand under Play from the menu's first frame: until the add-on
+/// answered they rest, in the same places, so nothing below them moves.
+#[test]
+fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
+    let world = World::new("link-places");
+    let _entry = with_copy(&world);
+    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
+        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
+            contract: bsp_addon::CONTRACT,
+            manifest: Box::new(fake::manifest("cloud-s3")),
+        }],
+        ToAddon::Watch { on: true } => {
+            let clip = ClipId::from_u128(2).to_string();
+            let clips = vec![ClipLink { clip, blocked: false }];
+            vec![FromAddon::Links(Links { can_share: true, clips })]
+        }
+        _ => Vec::new(),
+    }));
+    let mut stage = ready_with(world, &dial);
+    stage.harness.get_by_label_contains("Round 2,").click_secondary();
+    stage.harness.run_steps(4);
+    let (ask, clips) = dial
+        .sent()
+        .into_iter()
+        .find_map(|sent| match sent {
+            ToAddon::ClipActions { ask, clips, .. } => Some((ask, clips)),
+            _ => None,
+        })
+        .unwrap();
+    let tops = |stage: &Stage| {
+        ["Play", "Copy link", "Stop sharing", "Select"].map(|label| {
+            let item = stage.harness.get_by_role_and_label(Role::MenuItem, label);
+            (item.rect().top(), item.accesskit_node().is_disabled())
+        })
+    };
+    let before = tops(&stage);
+    assert!(before.is_sorted_by(|a, b| a.0 < b.0), "{before:?}");
+    assert_eq!(before.map(|(_, rests)| rests), [false, true, true, false]);
+    let entry = |id: &str, label: &str| Action {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        does: Does::Runs,
+        ..entry()
+    };
+    for message in fake::offers(ask, &clips, |_| {
+        Some(vec![entry(COPY_LINK, "Copy link"), entry(STOP_SHARING, "Stop sharing")])
+    }) {
+        dial.push(message);
+    }
+    stage.settle();
+    let after = tops(&stage);
+    assert_eq!(after.map(|(top, _)| top), before.map(|(top, _)| top), "nothing moved");
+    assert!(after.iter().all(|(_, rests)| !rests), "{after:?}");
+    shoot(&mut stage, "share-menu-linked");
+}
+
+/// What a screen reader hears of the card of clip 2.
+fn card_says(stage: &Stage) -> String {
+    let card = stage.harness.get_by_label_contains("Round 2,");
+    card.accesskit_node().label().unwrap_or_default()
 }
 
 #[test]
@@ -156,7 +236,7 @@ fn a_link_that_is_being_made_stops_from_the_clips_menu() {
     let dial = sharing_dial();
     let mut stage = ready_with(world, &dial);
     let clip = ClipId::from_u128(2).to_string();
-    let job = share(&mut stage, &clip);
+    let job = share(&mut stage, &clip, false);
     open_menu(&mut stage);
     stage.harness.get_by_role_and_label(Role::MenuItem, "Stop making the link").click();
     stage.until("the job to end", |app| app.addons.job_on(&clip).is_none());

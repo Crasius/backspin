@@ -179,6 +179,7 @@ fn a_job_ends_with_its_outcome_or_with_the_addon_and_a_switch_off_shuts_it_down(
         ToAddon::Invoke { job, .. } => vec![FromAddon::Progress {
             job: *job,
             progress: bsp_addon::message::Progress { done: 3, total: 9 },
+            step: None,
         }],
         _ => Vec::new(),
     }));

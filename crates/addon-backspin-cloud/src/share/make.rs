@@ -5,6 +5,11 @@
 //!   audio track at most and is no recording; else the exporter writes the same picture bytes with
 //!   the sound mixed. A smaller copy is made by the exporter, unless the clip is already what it
 //!   would be ([`is_already`]).
+//! - **4:4:4.** Firefox, Safari and phones play 4:2:0 alone, not 4:4:4 and not 4:2:2 either. So
+//!   Original of a clip in another layout is encoded again in H.264 and 4:2:0, at the clip's own
+//!   size, frame rate and bitrate.
+//! - **Steps.** The job names what it does ([`Maker::begin`]): fetching the clip, making the file,
+//!   the upload, the link; each step's progress is its own.
 //! - **A clip only in the cloud** is downloaded into the job's folder first when a file is made
 //!   of it; to be shared as it lies there, only its index and its keyframes are read.
 //! - **The job's folder** ([`WorkFolder`]) holds everything the job writes on this PC and goes with
@@ -18,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bsp_addon::message::{Doing, Step};
 use bsp_addon_kit::copies::own::{FilmStrip, Hands, Told};
 use bsp_addon_kit::export::{Exporter, NotMade, export};
 use bsp_cloud::journal::Journal;
@@ -30,6 +36,7 @@ use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
 use bsp_media::Mp4File;
 use bsp_media::codec::av1::Chroma;
+use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Limit, Picture, RateCap, RateControl, Recode};
 use bsp_model::units::Bitrate;
@@ -111,13 +118,24 @@ fn is_for_browsers(file: &Mp4File) -> bool {
     file.audio_tracks().count() <= 1 && !file.is_fragmented()
 }
 
-/// `told` for the part `from` to `to`, in percent, of the whole job.
-fn part_of(told: &Told, (from, to): (u64, u64)) -> impl Fn(u64, u64) + Send + Sync + use<> {
-    let told = Arc::clone(told);
-    move |done, total| {
-        let total = total.max(1);
-        let share = u128::from(to - from) * 100 * u128::from(done.min(total)) / u128::from(total);
-        told(from * 100 + u64::try_from(share).unwrap_or(0), 10_000);
+/// Whether `file` is in a chroma layout browsers play (module doc, 4:4:4).
+fn has_browser_chroma(file: &Mp4File) -> bool {
+    video_of(file)
+        .is_none_or(|video| matches!(video.config.info().chroma, Chroma::Yuv420 | Chroma::Mono))
+}
+
+/// What the exporter makes for `quality` of the clip of `entry`; `is_converted` for an Original in
+/// 4:4:4 (module doc).
+fn video_ask(quality: Quality, entry: &ClipEntry, is_converted: bool) -> VideoAsk {
+    match quality.recode() {
+        Some(recode) => ask_of(&recode),
+        None if is_converted => VideoAsk::Preset {
+            codec: VideoCodec::H264,
+            limit: Limit::Bitrate(facts_of(entry).bitrate),
+            picture: Picture::Source,
+            frame_rate: RateCap::Source,
+        },
+        None => VideoAsk::Keep,
     }
 }
 
@@ -126,6 +144,8 @@ pub(super) struct Ready {
     pub(super) played: Played,
     /// The clip after the job's own upload of it.
     pub(super) entry: ClipEntry,
+    /// Original was encoded again (module doc, 4:4:4).
+    pub(super) is_converted: bool,
 }
 
 /// The making of one link's file (module doc).
@@ -152,14 +172,21 @@ impl Maker<'_> {
         let work = WorkFolder::make(self.folder)
             .map_err(|error| kept!("make.not_begun", error = error.to_string()))?;
         let file = self.hands.open(entry)?;
+        let is_converted = quality == Quality::Original && !has_browser_chroma(&file);
         let is_as_it_lies = is_for_browsers(&file)
+            && !is_converted
             && quality.recode().is_none_or(|recode| is_already(entry, &file, &recode));
         if is_as_it_lies {
             self.as_it_lies(entry, (quality, file), &work, extras)
         } else {
             drop(file);
-            self.a_new_file(entry, quality, &work, extras)
+            self.a_new_file(entry, (quality, is_converted), &work, extras)
         }
+    }
+
+    /// The job is at step `at` of `of`, which `does` that (module doc, Steps).
+    fn begin(&self, does: Doing, (at, of): (u8, u8)) {
+        self.hands.begin(Step { does, at, of });
     }
 
     /// The clip's own object plays.
@@ -171,6 +198,8 @@ impl Maker<'_> {
         extras: &mut Vec<String>,
     ) -> Result<Ready, Kept> {
         let shape = Shape::of(&file).ok_or(UNKNOWN)?;
+        let steps = if self.copy(entry).is_none() { 2 } else { 1 };
+        self.begin(if steps == 2 { Doing::Uploading } else { Doing::Linking }, (1, steps));
         let strip = self.strip(&file);
         // Its upload may take the video off this PC, which an open file would hold here.
         drop(file);
@@ -180,6 +209,7 @@ impl Maker<'_> {
                 .send_clip(entry.id)
                 .map_err(|why| if self.hands.stop.stopped() { STOPPED.into() } else { why })?;
             entry = self.hands.entry(entry.id)?;
+            self.begin(Doing::Linking, (steps, steps));
         }
         let copy = self.copy(&entry).ok_or(text!("make.not_uploaded"))?;
         let preview = self.preview(entry.id, strip, work, extras);
@@ -191,7 +221,7 @@ impl Maker<'_> {
             quality: Plays::of(quality),
             shape,
         };
-        Ok(Ready { played, entry })
+        Ok(Ready { played, entry, is_converted: false })
     }
 
     /// The checked copy of the clip as its video is now.
@@ -205,21 +235,25 @@ impl Maker<'_> {
     fn a_new_file(
         &self,
         entry: &ClipEntry,
-        quality: Quality,
+        (quality, is_converted): (Quality, bool),
         work: &WorkFolder,
         extras: &mut Vec<String>,
     ) -> Result<Ready, Kept> {
-        let told = self.hands.told;
+        let told: &Told = self.hands.told;
         let is_here = entry.video_path.exists();
+        let (fetched, steps) = if is_here { (0, 3) } else { (1, 4) };
         let source = if is_here {
             entry.video_path.clone()
         } else {
             let source = work.0.join("clip.mp4");
-            self.hands.download(entry, &source, &part_of(told, (0, 25)))?;
+            self.begin(Doing::Downloading, (1, steps));
+            self.hands.download(entry, &source, told.as_ref())?;
             source
         };
         let made = work.0.join("link.mp4");
-        let video = quality.recode().map_or(VideoAsk::Keep, |recode| ask_of(&recode));
+        let video = video_ask(quality, entry, is_converted);
+        let making = if video == VideoAsk::Keep { Doing::Preparing } else { Doing::Encoding };
+        self.begin(making, (fetched + 1, steps));
         let job = ExportJob {
             source,
             destination: made.clone(),
@@ -228,18 +262,20 @@ impl Maker<'_> {
             sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
             overlay: None,
         };
-        let from = if is_here { 0 } else { 25 };
-        let heard = part_of(told, (from, 60));
-        export((self.exporter, self.hands.in_front()), &work.0, &job, (self.hands.stop, &heard))
-            .map_err(|why| not_made(why, quality))?;
+        let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
+        export((self.exporter, self.hands.in_front()), &work.0, &job, hears)
+            .map_err(|why| not_made(why, quality, is_converted))?;
         let file = Mp4File::open(&made)
             .map_err(|error| kept!("make.not_read", error = error.to_string()))?;
         let shape = Shape::of(&file).ok_or(UNKNOWN)?;
         let strip = self.strip(&file);
         drop(file);
-        let up = part_of(told, (60, 100));
+        self.begin(Doing::Uploading, (fetched + 2, steps));
+        let sent = Arc::clone(told);
+        let up = move |done, total| sent(done, total);
         let name = format!("{}/{} (link).mp4", entry.sidecar.game_name, stem(entry));
         let object = self.upload(entry.id, (&made, &name), (Box::new(up), work), extras)?;
+        self.begin(Doing::Linking, (steps, steps));
         let preview = self.preview(entry.id, strip, work, extras);
         let picture = picture::picture_path(&entry.video_path);
         let poster = match self.copy(entry).and_then(|copy| copy.sibling("jpg")) {
@@ -254,10 +290,10 @@ impl Maker<'_> {
             poster_id: poster,
             preview_count: if preview.is_some() { PREVIEWS } else { 0 },
             preview_id: preview,
-            quality: Plays::of(quality),
+            quality: if is_converted { Plays::Everywhere } else { Plays::of(quality) },
             shape,
         };
-        Ok(Ready { played, entry: entry.clone() })
+        Ok(Ready { played, entry: entry.clone(), is_converted })
     }
 
     /// The preview strip of `file`; none while a game is in front, whose graphics card it would
@@ -372,10 +408,11 @@ fn not_sent(error: &TransferError) -> Kept {
 }
 
 /// Why the exporter made no file, and what helps.
-fn not_made(why: NotMade, quality: Quality) -> Kept {
+fn not_made(why: NotMade, quality: Quality, is_converted: bool) -> Kept {
     let what = match why {
         NotMade::Stopped => return STOPPED.into(),
         NotMade::Failed(ExportFailure::DiskFull) => return kept!("make.disk_full"),
+        NotMade::Failed(ExportFailure::TenBit) if is_converted => text!("make.hdr_full_chroma"),
         NotMade::Failed(ExportFailure::TenBit) => text!("make.hdr"),
         NotMade::Failed(
             ExportFailure::Undecodable(_) | ExportFailure::NoEncoder | ExportFailure::NoCodec,

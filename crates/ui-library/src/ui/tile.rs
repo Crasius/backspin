@@ -155,7 +155,7 @@ pub(super) enum Ask {
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
     /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
-    Addon(usize),
+    Addon(usize, Option<usize>),
     /// A click on a clip that needs its add-on: the way to the add-ons.
     Blocked,
     /// "Try again" on a failed upload: the add-on that failed it uploads it again.
@@ -452,7 +452,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if keys::plain_key(ctx, Key::X) {
         if menu::allows(&facts, Ask::Export(0)) {
             let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more);
+            menu::open_export_below(ui, response, more, &facts);
         }
         return None;
     }

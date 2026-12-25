@@ -20,7 +20,7 @@
 //! by a number the app picked when it asked, so an answer needs no pairing: the add-on repeats
 //! the number. Numbers are never reused within one connection.
 //!
-//! **Pushed, never polled.** [`FromAddon::Status`], [`FromAddon::Slots`],
+//! **Pushed, never polled.** [`FromAddon::Status`], [`FromAddon::Slots`], [`FromAddon::Links`],
 //! [`FromAddon::Progress`] and [`FromAddon::ClipChanged`] come when something changed. The
 //! app's link thread keeps the last state and the app's frame reads that; no frame calls the
 //! pipe.
@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::Manifest;
 pub use action::{Action, ClipOffer, Outcome};
-pub use slot::{ClipSlot, Phase, Progress};
+pub use slot::{ClipLink, ClipSlot, Doing, Links, Phase, Progress, Step};
 pub use status::Status;
 pub use stream::{StreamState, Track};
 
@@ -66,7 +66,8 @@ pub enum ToAddon {
     Resume,
     /// End the program: the add-on was switched off, or the base updates it.
     Shutdown,
-    /// The library shows (`on`) or no longer does: push [`FromAddon::Slots`] while it shows.
+    /// The library shows (`on`) or no longer does: push [`FromAddon::Slots`] and, from an add-on
+    /// that makes links, [`FromAddon::Links`] while it shows.
     Watch {
         on: bool,
     },
@@ -166,6 +167,8 @@ pub enum FromAddon {
     /// Every clip the add-on has something live to say about; a clip that is no longer in the
     /// list has nothing. Pushed while the app watches.
     Slots(Vec<ClipSlot>),
+    /// Every public link to a clip, and whether new ones can be made. Pushed while the app watches.
+    Links(Links),
     /// The answer to [`ToAddon::ClipActions`] `ask`: one offer per clip it named, in one
     /// message or in several under the same number (`action`, One ask per menu).
     Actions {
@@ -180,6 +183,9 @@ pub enum FromAddon {
         job: u64,
         #[serde(flatten)]
         progress: Progress,
+        /// The step the progress counts, of a job in steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<Step>,
     },
     /// Job `job` ended well: what it did to the clip, and a sentence for the toast.
     Done {

@@ -210,7 +210,8 @@ impl Addons {
         let invoke = ToAddon::Invoke { job, action: action.to_owned(), clip: clip.clone(), choice };
         // On the board before it is sent: the add-on may answer before `send` returns.
         let queues = clip.clone().filter(|_| matches!(action, UPLOAD_NOW | UPLOAD_EDITED));
-        let running = link::Job { number: job, clip, action: action.to_owned(), progress: None };
+        let action = action.to_owned();
+        let running = link::Job { number: job, clip, action, progress: None, step: None };
         let mut board = link.board();
         board.jobs.push(running);
         // Queued from this frame on (`link`, An upload's first and last moment).
@@ -268,6 +269,22 @@ impl Addons {
         let (id, job, _) = self.job_on(clip)?;
         self.cancel(&id, job);
         Some(job)
+    }
+
+    /// Whether `clip` has a public link; `Some(true)` for one the service blocked.
+    pub fn link_on(&self, clip: &str) -> Option<bool> {
+        self.links.iter().find_map(|link| link.board().links.get(clip).copied())
+    }
+
+    /// The add-on that makes public links now and did not say yet what it offers for `clip`: its
+    /// id, whether it makes new ones and whether the clip has one.
+    pub fn sharing(&self, clip: &str) -> Option<(String, bool, bool)> {
+        self.links.iter().find_map(|link| {
+            let board = link.board();
+            let has_link = board.links.contains_key(clip);
+            let is_open = (board.can_share || has_link) && !board.actions.contains_key(clip);
+            is_open.then(|| (link.addon.id.clone(), board.can_share, has_link))
+        })
     }
 
     /// What the links noted since the last call; a failed view is marked here. A link that

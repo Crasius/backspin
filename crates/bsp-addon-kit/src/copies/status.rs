@@ -1,8 +1,9 @@
 //! What the apps see of the copies: the status (`bsp_addon::message::Status`) and the clips' slots
 //! for their cards (`ClipSlot`), built once per round ([`publish`]) and sent only when they
-//! changed; the settings page gets the same status (`super::Desk::show`). What is kept from round
-//! to round (the last problem, why a clip was skipped) keeps its cause and is said here, so after a
-//! switch of the language the next round's differ and go out (`crate::language`).
+//! changed; the settings page gets the same status (`super::Desk::show`). The public links
+//! (`super::Desk::links`) go the way of the slots. What is kept from round to round (the last
+//! problem, why a clip was skipped) keeps its cause and is said here, so after a switch of the
+//! language the next round's differ and go out (`crate::language`).
 //!
 //! **The clip's state** says what the user can act on: the clip in flight with
 //! how far it is, the clips asked for and what holds them, the skipped ones with why (the place
@@ -10,9 +11,9 @@
 
 use std::collections::HashSet;
 
-use bsp_addon::message::slot::{ClipSlot, MAX_SLOTS, Phase, Tone};
+use bsp_addon::message::slot::{ClipSlot, MAX_LINKS, MAX_SLOTS, Phase, Tone};
 use bsp_addon::message::status::{Activity, FailedClip, InFlight, MAX_FAILED_LISTED, Problem};
-use bsp_addon::message::{FromAddon, Progress, Status};
+use bsp_addon::message::{FromAddon, Links, Progress, Status};
 use bsp_cloud::gate::WaitReason;
 use bsp_i18n::{Kept, t};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
@@ -32,6 +33,7 @@ pub(super) struct Board {
     shown: Status,
     slots: Vec<ClipSlot>,
     owes_slots: bool,
+    links: Links,
     problem: Option<(WallTime, Kept)>,
     /// The clips moved since the start, the newest first.
     moved: Vec<ClipId>,
@@ -45,6 +47,7 @@ impl Board {
             shown: Status::default(),
             slots: Vec::new(),
             owes_slots: false,
+            links: Links::default(),
             problem: None,
             moved: Vec::new(),
         }
@@ -54,6 +57,9 @@ impl Board {
         if on {
             self.watching.insert(client);
             self.send(client, &FromAddon::Slots(self.slots.clone()));
+            if self.links != Links::default() {
+                self.send(client, &FromAddon::Links(self.links.clone()));
+            }
         } else {
             self.watching.remove(&client);
         }
@@ -96,6 +102,17 @@ impl Board {
         self.slots = slots;
         for client in &self.watching {
             self.send(*client, &FromAddon::Slots(self.slots.clone()));
+        }
+    }
+
+    fn show_links(&mut self, mut links: Links) {
+        links.clips.truncate(MAX_LINKS);
+        if links == self.links {
+            return;
+        }
+        self.links = links;
+        for client in &self.watching {
+            self.send(*client, &FromAddon::Links(self.links.clone()));
         }
     }
 
@@ -187,6 +204,7 @@ pub(super) fn publish<D: Desk>(
         can_delete: desk.can_delete(),
     };
     desk.show(&status, moves.paused);
+    moves.board.show_links(desk.links());
     moves.board.show(status);
 }
 

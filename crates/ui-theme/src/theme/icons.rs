@@ -205,7 +205,7 @@ icon_set! {
     INFO = "info", "Information, file details.";
     KEYBOARD = "keyboard", "Keys.";
     LIGHTNING = "lightning", "Speed, power.";
-    LINK_SIMPLE = "link_simple", "Copy path.";
+    LINK_SIMPLE = "link_simple", "Copy path; a clip's public link.";
     MAGNIFYING_GLASS = "magnifying_glass", "Search.";
     MICROPHONE = "microphone", "The microphone on.";
     MICROPHONE_SLASH = "microphone_slash", "The microphone off.";

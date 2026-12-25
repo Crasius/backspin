@@ -29,7 +29,7 @@ use bsp_ipc::{
     AddonClient, AddonEvent, Command, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice,
     IpcServer, Notice, NoticeSender, VideoAsk,
 };
-use bsp_media::test_support::{write_clip, write_nal_clip};
+use bsp_media::test_support::{write_clip, write_full_chroma_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, Sidecar, VideoCodec};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -299,6 +299,13 @@ impl Rig {
         let kinds = vec![AudioTrackKind::Game; sounds];
         self.clip_of(id, |video| {
             write_clip(video, &kinds, None);
+        })
+    }
+
+    /// A clip in 4:4:4.
+    pub fn full_chroma(&self, id: u128) -> PathBuf {
+        self.clip_of(id, |video| {
+            write_full_chroma_clip(video);
         })
     }
 

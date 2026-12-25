@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(body, wanted);
     }
 
-    /// The list of "Share link" names what each quality makes of this clip: 9 s at 1440p120.
+    /// The menu beside "Share link" names what each quality makes of this clip: 9 s at 1440p120.
     #[test]
     fn each_quality_says_the_picture_and_the_size_of_its_file() {
         let mut clip = a_clip();

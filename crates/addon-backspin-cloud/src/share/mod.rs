@@ -8,10 +8,12 @@
 //! | `book` | the links this PC knows, and the files that have to go |
 //!
 //! - **The menu.** "Share link" for a clip without a link, while the plan allows it and the app
-//!   copies the text a job ends with; "Copy link" and "Stop sharing" for one with a link. A plan
+//!   copies the text a job ends with: a click shares in the quality of the settings, the others
+//!   stand beside it; "Copy link" and "Stop sharing" for one with a link. A plan
 //!   that allows it no more leaves "Stop sharing", so a link can always be ended. The answer comes
 //!   from what this PC knows, so no menu waits for the network; a menu that opens has the
-//!   control thread look at the account again when its word is old (`crate::desk`).
+//!   control thread look at the account again when its word is old (`crate::desk`). The app knows
+//!   the clips with a link before it asks ([`Shares::links`]): their cards carry its mark.
 //! - **Copy link** puts the known address on the clipboard at once. When the clip's words changed
 //!   since the page got them, it runs as a job that tells the service first; the address is copied
 //!   also when that fails.
@@ -31,8 +33,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_addon::message::Outcome;
-use bsp_addon::message::action::{Action, Choice, Does, SHARE_LINK};
+use bsp_addon::message::action::{
+    Action, COPY_LINK, Choice, Does, SHARE_LINK, STOP_SHARING, is_about_a_link,
+};
+use bsp_addon::message::{ClipLink, Links, Outcome};
 use bsp_addon_kit::copies::own::{FilmStrip, Finished, Hands, Own};
 use bsp_addon_kit::export::Exporter;
 use bsp_cloud::wait::Wait as _;
@@ -41,7 +45,8 @@ use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ClipFacts, Recode, RecordingSettings, Template, clip_facts};
-use bsp_store::library::ClipEntry;
+use bsp_store::library::{self, ClipEntry};
+use bsp_store::{AppPaths, settings_file};
 use serde::{Deserialize, Serialize};
 
 use self::book::{Book, Link, Made, Video};
@@ -52,9 +57,6 @@ use crate::place::Standing;
 use crate::service::answers::Shared;
 use crate::service::{Api, News, Refused, Why};
 use crate::target::Ways;
-
-const COPY_LINK: &str = "copy_link";
-const STOP_SHARING: &str = "stop_sharing";
 
 const COPIED: Text = text!("link.copied");
 const NOT_ALLOWED: Text = text!("link.not_allowed");
@@ -68,7 +70,8 @@ const WATCHED: Text = text!("link.watched");
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
-    /// The picture as it was recorded (`raw` in a settings file of 0.7.3).
+    /// The picture as it was recorded (`raw` in a settings file of 0.7.3); one in 4:4:4, which
+    /// browsers do not play, in 4:2:0 at the same size, rate and bitrate.
     #[default]
     #[serde(alias = "raw")]
     Original,
@@ -188,19 +191,51 @@ impl Shares {
         self.book.find(account, entry.id, copy.as_ref().map(|copy| copy.object.as_str()))
     }
 
-    /// Whether a link to the clip of `entry` can be begun: its video is within reach, and none is
-    /// being made.
-    fn is_free(&self, entry: &ClipEntry, account: &TargetId) -> bool {
-        let is_reached = entry.video_path.exists()
+    /// Whether a file of the clip of `entry` is within reach for a link.
+    fn is_reached(entry: &ClipEntry, account: &TargetId) -> bool {
+        entry.video_path.exists()
             || CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, account)
-                .is_some_and(|copy| copy.verified);
-        is_reached
-            && !self.making.lock().unwrap_or_else(PoisonError::into_inner).contains(&entry.id)
+                .is_some_and(|copy| copy.verified)
+    }
+
+    /// Whether a link to `clip` is being made.
+    fn is_making(&self, clip: ClipId) -> bool {
+        self.making.lock().unwrap_or_else(PoisonError::into_inner).contains(&clip)
+    }
+
+    /// The clips of this PC with a link, and whether a new one can be made now.
+    pub(crate) fn links(&self) -> Links {
+        let Some(account) = self.account() else { return Links::default() };
+        let clip_link =
+            |(clip, blocked): (ClipId, bool)| ClipLink { clip: clip.to_string(), blocked };
+        let clips = self.book.clips(&account).into_iter().map(clip_link).collect();
+        Links { can_share: self.standing().can_share, clips }
+    }
+
+    /// Finds the clips of the links made elsewhere (`book`, A link made elsewhere).
+    fn place_links(&self, paths: &AppPaths, account: &TargetId) {
+        let unplaced = self.book.unplaced(account);
+        if unplaced.is_empty() {
+            return;
+        }
+        let storage = settings_file::load(paths).settings.storage;
+        let scan = library::scan(&paths.clone().with_storage(&storage));
+        for entry in scan.entries.iter().chain(&scan.remote_only) {
+            let copy = CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, account);
+            if let Some(copy) = copy.filter(|copy| unplaced.contains(&copy.object)) {
+                self.book.place(account, &copy.object, entry.id);
+            }
+        }
     }
 
     /// Asks for the links of `account` and deletes the files none uses, as part of the add-on's own
     /// read of the account; nothing for an account that has no links and may make none.
-    pub(crate) fn refresh(&self, api: &Api, account: &TargetId, can_share: bool) {
+    pub(crate) fn refresh(
+        &self,
+        api: &Api,
+        paths: &AppPaths,
+        (account, can_share): (&TargetId, bool),
+    ) {
         if !can_share && !self.book.knows(account) {
             return;
         }
@@ -209,6 +244,7 @@ impl Shares {
             Ok(rows) => self.book.take_list(account, &before, rows),
             Err(refused) => tracing::info!("The links were not listed: {}", refused.error),
         }
+        self.place_links(paths, account);
         self.clear_leftovers(api, account);
     }
 
@@ -257,6 +293,7 @@ impl Shares {
             object: made.played.object_id.clone(),
             is_blocked: false,
             made: Some(made),
+            clip: None,
         });
         Ok(url)
     }
@@ -295,7 +332,12 @@ impl Shares {
         };
         let api = self.api();
         let mut extras = Vec::new();
-        let made = maker.make(entry, quality, &mut extras).and_then(|Ready { played, entry }| {
+        let mut copied = text!("link.shared");
+        let made = maker.make(entry, quality, &mut extras).and_then(|ready| {
+            let Ready { played, entry, is_converted } = ready;
+            if is_converted {
+                copied = text!("link.converted");
+            }
             if hands.stop.stopped() {
                 return Err(make::STOPPED.into());
             }
@@ -319,7 +361,7 @@ impl Shares {
         };
         // The extra files take space.
         (self.ways.tell)(News::Changed);
-        let sentence = Some(COPIED.into());
+        let sentence = Some(copied.into());
         Ok(Finished { outcome: Outcome::Nothing, sentence, copies: Some(url) })
     }
 
@@ -357,8 +399,12 @@ impl Own for Shares {
             if can_share {
                 actions.push(copy_entry(link, entry, copies_text));
             }
-        } else if can_share && copies_text && self.is_free(entry, &account) {
-            actions.push(share_entry(entry, link_quality, link.is_some()));
+        } else if can_share && copies_text && !self.is_making(entry.id) {
+            // Shown and resting, not left out: the app keeps its place in the menu.
+            let disabled =
+                (!Self::is_reached(entry, &account)).then(|| t!("link.out_of_reach").to_owned());
+            let share = share_entry(entry, link_quality, link.is_some());
+            actions.push(Action { disabled, ..share });
         }
         if link.is_some() {
             actions.push(entry_of(STOP_SHARING, t!("menu.stop_sharing"), Does::Runs));
@@ -367,7 +413,7 @@ impl Own for Shares {
     }
 
     fn serves(&self, action: &str) -> bool {
-        matches!(action, SHARE_LINK | COPY_LINK | STOP_SHARING)
+        is_about_a_link(action)
     }
 
     fn run(
@@ -431,21 +477,16 @@ fn copy_entry(link: &Link, entry: &ClipEntry, copies_text: bool) -> Action {
     Action { disabled, ..entry_of(COPY_LINK, t!("menu.copy_link"), does) }
 }
 
-/// "Share link" with its question, a list of the qualities; `suggested` is the settings' quality, and `is_edited` says that
-/// a link to the clip before its edit ends with it.
+/// "Share link", which shares in the settings' quality, `suggested`, with every quality beside it;
+/// `is_edited` says that a link to the clip before its edit ends with it. A clip in HDR has its own
+/// quality alone: no copy of it can be made.
 fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action {
-    let mut text = vec![t!("share.anyone").to_owned()];
-    if is_edited {
-        text.push(t!("share.edited").to_owned());
-    }
     let is_hdr = entry.sidecar.video.hdr;
-    text.push(if is_hdr {
-        t!("share.hdr").to_owned()
-    } else {
-        let (balanced, small) = (Quality::Balanced.label(), Quality::Small.label());
-        t!("share.quality", balanced, small)
-    });
-    let text = text.join(" ");
+    let note = match (is_edited, is_hdr) {
+        (true, _) => t!("share.edited"),
+        (false, true) => t!("share.hdr"),
+        (false, false) => t!("share.older_devices"),
+    };
     let suggested = if is_hdr { Quality::Original } else { suggested };
     let offered = Quality::ALL.into_iter().filter(|quality| !is_hdr || *quality == suggested);
     let choices = offered
@@ -457,6 +498,6 @@ fn share_entry(entry: &ClipEntry, suggested: Quality, is_edited: bool) -> Action
             detail: Some(quality.detail(entry)),
         })
         .collect();
-    let title = t!("share.title").to_owned();
-    entry_of(SHARE_LINK, t!("menu.share_link"), Does::Confirms { title, text, choices })
+    let does = Does::Picks { choices, note: Some(note.to_owned()) };
+    entry_of(SHARE_LINK, t!("menu.share_link"), does)
 }

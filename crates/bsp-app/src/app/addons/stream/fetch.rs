@@ -93,7 +93,8 @@ impl FetchJob {
             if inner.wanted == Some(block) {
                 inner.wanted = None;
             }
-            inner.lost |= got.is_none();
+            let is_lost = got.is_none();
+            inner.lost |= is_lost;
             if let Some(slot) = inner.slots.iter_mut().find(|slot| slot.data.is_none()) {
                 slot.data = Some(data);
                 slot.block = got.map(|_| block);
@@ -101,6 +102,11 @@ impl FetchJob {
                 slot.used = Some(shared.clock.now());
             }
             shared.changed.notify_all();
+            if is_lost {
+                drop(inner);
+                (shared.wake)();
+                inner = shared.inner();
+            }
         }
     }
 }

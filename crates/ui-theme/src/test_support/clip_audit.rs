@@ -2,13 +2,10 @@
 //! at the minimum window above 100 % zoom, with [`super::clip_check`]'s checks at each. The screens
 //! and their long data are the calling crate's.
 
-use std::time::Duration;
-
 use egui::{Vec2, vec2};
 use egui_kittest::Harness;
 
 use super::clip_check;
-use super::wait::Watchdog;
 
 /// One window to check: its size in points and its pixel density.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,13 +42,11 @@ pub fn resize<S>(harness: &mut Harness<'_, S>, window: Window) {
     harness.set_size(window.size);
     // A resize can move a popup or start a picture read. Follow the immediate
     // repaint requests, regardless of how many layout passes they take.
-    let mut watchdog = Watchdog::new(Duration::from_secs(10));
     loop {
         harness.step();
         if !harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero() {
             return;
         }
-        assert!(!watchdog.expired(), "layout kept repainting: {:?}", harness.ctx.repaint_causes());
     }
 }
 

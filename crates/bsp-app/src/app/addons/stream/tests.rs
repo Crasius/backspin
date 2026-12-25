@@ -90,7 +90,8 @@ fn every_byte_crosses_one_pipe_or_two_and_a_seek_reads_from_its_place() {
 }
 
 /// An add-on that holds its pipe open and never answers costs the deadline, never a hang: the
-/// read waits while the deadline has not come, and returns, timed out, once it has.
+/// read waits while the deadline has not come, and returns, timed out, once it has. The UI is woken
+/// for both states, or "Buffering" would stand until something else drew a frame.
 #[test]
 fn an_addon_that_never_answers_loses_the_stream_after_the_deadline() {
     let bytes = pattern(BLOCK_LEN);
@@ -99,14 +100,19 @@ fn an_addon_that_never_answers_loses_the_stream_after_the_deadline() {
     let hang = Serve::Hang(Arc::new(move || asked.send(()).unwrap()));
     serve_track(&pipe, Arc::clone(&bytes), hang);
     let clock = clock();
-    let (source, stream) = PipeSource::open(setup(vec![pipe], bytes.len(), &clock)).unwrap();
+    let (wake, wakes) = mpsc::channel();
+    let wake: Wake = Arc::new(move || wake.send(()).unwrap());
+    let setup = Setup { wake, ..setup(vec![pipe], bytes.len(), &clock) };
+    let (source, stream) = PipeSource::open(setup).unwrap();
     let reader = std::thread::spawn(move || source.read_at(0, &mut [0; 16]).unwrap_err());
+    wakes.recv().unwrap();
+    assert_eq!(stream.state(), PipeState::Buffering, "the deadline has not come");
     asks.recv().unwrap();
-    assert_ne!(stream.state(), PipeState::Lost, "the deadline has not come");
     clock.advance(DEADLINE);
     stream.clock_moved();
     let failed = reader.join().unwrap();
     assert_eq!(failed.kind(), io::ErrorKind::TimedOut, "{failed}");
+    wakes.recv().unwrap();
     assert_eq!(stream.state(), PipeState::Lost);
 }
 

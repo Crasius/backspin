@@ -22,13 +22,14 @@ const CLOCK_NAMES: &[&str] = &[
     "set_write_timeout",
     "yield_now",
     "spin_loop",
-    "elapsed",
     "Instant",
     "SystemTime",
     "QpcClock",
     "Stopwatch",
     "Watchdog",
 ];
+/// A clock only as a call: `RecorderState::Recording` has a field of this name.
+const CLOCK_CALL: &str = "elapsed";
 const MEASURE_REASON: &str = "measure: ";
 
 /// Checks one file; `file_is_test` says the whole file is test-only code (module tree).
@@ -41,9 +42,11 @@ pub fn check(path: &str, source: &Source, file_is_test: bool, findings: &mut Vec
         unmarked_measurements(path, source, findings);
         return;
     }
-    for token in &source.tokens {
+    for (index, token) in source.tokens.iter().enumerate() {
         let name = token.text.as_str();
-        if CLOCK_NAMES.contains(&name) && (file_is_test || source.is_test_line(token.line)) {
+        let is_call = || source.tokens.get(index + 1).is_some_and(|next| next.text == "(");
+        let is_clock = CLOCK_NAMES.contains(&name) || (name == CLOCK_CALL && is_call());
+        if is_clock && (file_is_test || source.is_test_line(token.line)) {
             findings.push(Finding::at(
                 Rule::TestClock,
                 path,
@@ -130,13 +133,15 @@ mod tests {
             fn u() { log(\"elapsed\", r#\"Watchdog\"#); /* yield_now */ }\n\
             fn v() { std::thread::sleep(PAUSE); }\n\
             fn w() { let sleeper = asleep(); }\n\
+            fn x() { let state = Recording { elapsed: SPAN }; }\n\
+            fn y() { print(start.elapsed()); }\n\
             }\n";
         let cases: [(&str, bool, &[usize]); 5] = [
-            ("crates/bsp-store/src/lib.rs", false, &[7]),
-            ("crates/bsp-store/tests/flow.rs", true, &[1, 7]),
-            ("tools/render-icon/src/main.rs", false, &[7]),
+            ("crates/bsp-store/src/lib.rs", false, &[7, 10]),
+            ("crates/bsp-store/tests/flow.rs", true, &[1, 7, 10]),
+            ("tools/render-icon/src/main.rs", false, &[7, 10]),
             // A shipped module may be called `measure`; its tests are tests.
-            ("crates/bsp-cloud/src/measure.rs", false, &[7]),
+            ("crates/bsp-cloud/src/measure.rs", false, &[7, 10]),
             ("ci/probe.rs", true, &[]),
         ];
         for (path, file_is_test, expected) in cases {

@@ -19,7 +19,6 @@
 
 use std::fmt::Write as _;
 use std::process::Command;
-use std::time::Duration;
 
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -225,7 +224,7 @@ fn megabytes(bytes: usize) -> String {
 /// and every player decode thread ended; then the heap is read once.
 fn left_bytes(stage: &mut Stage) -> usize {
     stage.settle();
-    assert!(ui_player::test_support::decoders_ended(Duration::MAX), "waits until they ended");
+    ui_player::test_support::decoders_ended();
     live_bytes()
 }
 

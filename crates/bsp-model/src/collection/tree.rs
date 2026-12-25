@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use bsp_i18n::t;
+use bsp_i18n::{t, text};
 use serde::{Deserialize, Serialize};
 
 use super::CollectionId;
@@ -341,7 +341,7 @@ impl Collections {
             stored.into_iter().filter(|held| seen.insert(held.id)).collect();
         for held in &mut list {
             held.name = collection_name(&held.name)
-                .unwrap_or_else(|_| t!("collection.nameless").to_owned());
+                .unwrap_or_else(|_| text!("collection.nameless").source().to_owned());
             held.filter = held.filter.take().map(ClipFilter::cleaned).filter(|f| !f.is_empty());
         }
         let mut repaired = Self { version: DEFINITIONS_VERSION, collections: Vec::new() };

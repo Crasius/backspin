@@ -1,7 +1,7 @@
 use crate::catalog::{Catalog, Text};
 use crate::check::{calls_in, faults};
 use crate::kept::Kept;
-use crate::language::{LANGUAGES, Language, inside, language, set_language};
+use crate::language::{LANGUAGES, Language, in_english, inside, language, set_language};
 use crate::message::{Message, Value};
 use crate::number;
 
@@ -37,6 +37,8 @@ fn a_switch_changes_every_word_from_the_next_call_on() {
     assert!(!set_language(of("de")), "the same language is no switch");
     assert_eq!((SAVE.get(), moved().as_str()), ("Speichern", "Nach D: verschoben: 1 Clip"));
     assert_eq!(SAVE.source(), "Save", "what a file keeps stays English");
+    assert_eq!(in_english(moved), "1 clip moved to D:");
+    assert_eq!(moved(), "Nach D: verschoben: 1 Clip", "only what in_english says is English");
     assert_eq!(WORDS.say("only_en"), "English", "a missing message falls back to the source");
     assert_eq!(WORDS.say("nowhere"), "nowhere");
     assert_eq!(

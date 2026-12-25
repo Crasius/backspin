@@ -1,5 +1,6 @@
 //! The languages the app speaks and the one in use.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::platform;
@@ -29,6 +30,11 @@ pub static LANGUAGES: [Language; 2] = [
 /// ordering is enough: a frame that reads the old value is drawn again after the switch.
 static IN_USE: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// Whether this thread says everything in English for now ([`in_english`]).
+    static ENGLISH: Cell<bool> = const { Cell::new(false) };
+}
+
 impl Language {
     /// The language of `tag`, by its whole tag or else by its first part: `de-AT` is German.
     pub fn of_tag(tag: &str) -> Option<&'static Self> {
@@ -44,6 +50,9 @@ impl Language {
 /// The language in use.
 pub fn language() -> &'static Language {
     let [source, ..] = &LANGUAGES;
+    if ENGLISH.get() {
+        return source;
+    }
     LANGUAGES.get(IN_USE.load(Ordering::Relaxed)).unwrap_or(source)
 }
 
@@ -52,6 +61,19 @@ pub fn language() -> &'static Language {
 pub fn set_language(language: &'static Language) -> bool {
     let place = language.place();
     IN_USE.swap(place, Ordering::Relaxed) != place
+}
+
+/// What `say` says in English, whatever language is in use: words that a file name, another
+/// computer or a comparison keeps. Only this thread's words, and only until `say` returns.
+pub fn in_english<T>(say: impl FnOnce() -> T) -> T {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            ENGLISH.set(self.0);
+        }
+    }
+    let _before = Before(ENGLISH.replace(true));
+    say()
 }
 
 /// The first language of the user's Windows list the app speaks, else English.

@@ -14,7 +14,7 @@
 //!   so a word said with `t!` while drawing follows a switch of the language with the next frame.
 //! - **[`text!`] names a message for later**: a [`Text`] fits a `const` table and says its words
 //!   when asked ([`Text::get`]). Words kept across frames (a cache, a state built once) store a
-//!   [`Text`] or are built again when [`language`] differs from the one they were built in.
+//!   [`Text`] or are built again when [`language()`] differs from the one they were built in.
 //! - **[`kept!`] keeps a message with its values** ([`Kept`]): a cause that is told again and
 //!   again, in the language in use each time and in English to the log.
 //! - **One language per process** ([`set_language`]), an atomic every thread reads. It starts as
@@ -40,7 +40,9 @@ mod platform;
 
 pub use catalog::{Catalog, Text};
 pub use kept::Kept;
-pub use language::{LANGUAGES, Language, inside, language, set_language, system_language};
+pub use language::{
+    LANGUAGES, Language, in_english, inside, language, set_language, system_language,
+};
 pub use message::Value;
 pub use number::{decimal, integer};
 

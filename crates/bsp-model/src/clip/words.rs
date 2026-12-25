@@ -81,8 +81,9 @@ mod tests {
 
     use crate::clip::kinds::{self, MarkerKind, describe};
     use crate::clip::test_markers::{marker, valued};
-    use crate::clip::{ClipKind, FacetKind, event_title};
+    use crate::clip::{ClipKind, FacetKind, clip_file_stem, event_title};
     use crate::game::ModeDef;
+    use crate::time::WallTime;
 
     /// The words follow the language, the kept ones stay: a title joins them with German nouns
     /// in capitals, a word nobody declares and one the file spells its own way read as kept.
@@ -95,6 +96,10 @@ mod tests {
         assert_eq!(title().as_deref(), Some("3 kills, 1 headshot"));
         set_language(Language::of_tag("de").unwrap());
         assert_eq!(title().as_deref(), Some("3 Kills, 1 Kopfschuss"));
+        let file =
+            |kind| clip_file_stem("Game", WallTime::default(), kind, None, (&markers, &kinds));
+        assert!(file(ClipKind::Auto).ends_with(" 3 kills, 1 headshot"), "a file's name is English");
+        assert!(file(ClipKind::Recording).ends_with(" Recording"));
         assert_eq!([label("multi_kill", 5), label("multi_kill", 3)], ["Ace", "3K"]);
         assert_eq!(label("round_win", 0), "Runde gewonnen");
         let own = MarkerKind { many: "Frags".to_owned(), ..kinds[0].clone() };

@@ -39,7 +39,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use bsp_i18n::t;
+use bsp_i18n::{t, text};
 use bsp_ipc::{ClientId, Notice};
 use bsp_model::control::PipelineCommand;
 use bsp_model::exe;
@@ -151,7 +151,7 @@ fn game_name(path: &Path, names: &ProgramNames) -> String {
     let stem = path.file_stem().and_then(OsStr::to_str);
     let texts = [names.product.as_deref(), names.description.as_deref(), folder, stem];
     let name = texts.into_iter().flatten().find_map(DetectedGame::name_from);
-    name.unwrap_or_else(|| t!("game.unnamed").to_owned())
+    name.unwrap_or_else(|| text!("game.unnamed").source().to_owned())
 }
 
 /// The user changed the list (module doc, Every change the user makes); a failed write goes to

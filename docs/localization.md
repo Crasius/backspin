@@ -51,7 +51,7 @@ kept!("delete.done", count, folder = name) // Kept: said() later, source() for t
 - Say words where they are drawn. A state that is kept holds a `Text`, a `Kept`, an enum or the values, never finished words; a cache of words carries the language it was built in and is built again after a switch.
 - Never compare words or branch on them, and never build a key at run time: `match` over `t!`.
 - Numbers, sizes and dates go through `bsp_i18n::{integer, decimal}` or a message.
-- What a file keeps (a sidecar, the settings, a log) stays in English or is an id. Only a `Kept` in a state file of the app, such as why a move waits, is written as it was said.
+- What a file keeps (a sidecar, the settings, a log) stays in English or is an id. `bsp_i18n::in_english` says a built title so. Only a reason that comes from elsewhere is written as it was said: why a move waits in the app's state file, why a command failed in a log.
 
 Each `catalog!` adds a test to its crate. It fails when a message does not read, a key or a value is missing in a language, the code asks for a key no file has, or a key is not used any more: `cargo test -p <crate> locales`.
 

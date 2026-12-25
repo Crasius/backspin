@@ -10,9 +10,9 @@
     "tooltip": "Bild einpassen"
   },
   "part": {
-    "keyboard": "Tasten-Overlay. Pfeiltasten verschieben es, mit Shift ändern sie die Größe.",
+    "keyboard": "Tasten-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",
     "size_keyboard": "Größe des Tasten-Overlays ändern",
-    "pad": "Maus-Overlay. Pfeiltasten verschieben es, mit Shift ändern sie die Größe.",
+    "pad": "Maus-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",
     "size_pad": "Größe des Maus-Overlays ändern",
     "corner": "{handle}, Ecke {corner, select, top_left {oben links} top_right {oben rechts} bottom_left {unten links} other {unten rechts}}",
     "mouse": "Maus",

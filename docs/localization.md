@@ -78,8 +78,9 @@ The embedded font, Inter, covers Latin, Greek and Cyrillic scripts.
 | recorder, recording | Recorder, Aufnahme |
 | settings, add-on, storage | Einstellungen, Add-on, Speicher |
 | kill, headshot, assist, death | Kill, Kopfschuss, Assist, Tod |
-| multi-kill, ace, clutch, knock | Multikill, Ass, Clutch, Knock |
+| multi-kill, ace, clutch, knock | Multikill, Ace, Clutch, Knock |
 | bitrate, frame rate, hotkey | Bitrate, Bildrate, Tastenkürzel |
+| preset | Vorlage |
 | trim, export, upload | zuschneiden, exportieren, hochladen |
 | tray | Infobereich |
 

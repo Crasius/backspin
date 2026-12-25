@@ -20,7 +20,7 @@
     "not_installed": "Nur auf {place} · Add-on nicht installiert",
     "needed": "Nur auf {place} · braucht das Add-on {name}",
     "off": "Das Add-on {id} ist nicht eingeschaltet.",
-    "no_copy": "Keine Kopie steht für diesen Clip.",
+    "no_copy": "Dieser Clip hat keine Kopie.",
     "no_view": "Das Add-on {id} hat keine Ansicht {view}.",
     "no_section": "Der Speicher der Ansicht fehlt: {error}.",
     "view_unopened": "Die Ansicht ließ sich nicht öffnen: {error}.",
@@ -213,7 +213,7 @@
   "notice": {
     "fix": {
       "recording": "Aufnahme einstellen",
-      "audio": "Audio einstellen",
+      "audio": "Ton einstellen",
       "hotkeys": "Tastenkürzel einstellen",
       "games": "Spiele einstellen",
       "storage": "Speicher einstellen",
@@ -311,10 +311,10 @@
     "unplayable": "Die Kopie ließ sich nicht abspielen.",
     "connecting": "Verbindet…",
     "buffering": "Puffert…",
-    "buffering_part": "Puffert {percent} %"
+    "buffering_part": "Puffert {percent}\u00a0%"
   },
   "exports": {
-    "several_presets": "Mehrere Voreinstellungen",
+    "several_presets": "Mehrere Vorlageen",
     "step": {
       "cancelling": "Wird abgebrochen",
       "starting": "Startet",
@@ -331,14 +331,14 @@
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
     "stopped": "Der Export brach mit einem Fehler ab.",
     "no_worker": "Backspin Recorder.exe macht den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
-    "no_preset": "Die Voreinstellung gibt es nicht mehr. Wähle eine andere.",
+    "no_preset": "Die Vorlage gibt es nicht mehr. Wähle eine andere.",
     "no_name": "Im Export-Ordner sind alle Namen für diesen Export vergeben. Verschiebe oder lösche einige Exporte.",
-    "codec_unnamed": "Diese Grafikkarte kodiert den Codec der Voreinstellung nicht. Wähle dort einen anderen.",
+    "codec_unnamed": "Diese Grafikkarte kodiert den Codec der Vorlage nicht. Wähle dort einen anderen.",
     "the_clip": "Der Clip",
-    "the_size": "die Größe der Voreinstellung",
+    "the_size": "die Größe der Vorlage",
     "no_folder": "Der Export-Ordner lässt sich nicht anlegen: {folder}.",
-    "too_long": "{length} passt nicht in {limit}. Kürze den Teil beim Zuschneiden oder nimm eine größere Voreinstellung.",
-    "no_codec": "Diese Grafikkarte kodiert kein {codec}. Wähle {first} oder {second} in der Voreinstellung.",
+    "too_long": "{length} passt nicht in {limit}. Kürze den Teil beim Zuschneiden oder nimm eine größere Vorlage.",
+    "no_codec": "Diese Grafikkarte kodiert kein {codec}. Wähle {first} oder {second} in der Vorlage.",
     "close": {
       "keep": "Weiter exportieren",
       "cancel": "Schließen und abbrechen",
@@ -418,7 +418,7 @@
     "failed": "Das automatische Löschen konnte keine Clips löschen: {error}.",
     "deleted": "{count, plural, one {1 Clip} other {{count} Clips}} automatisch gelöscht ({freed}): {why}.",
     "kept": "{count, plural, one {1 Clip} other {{count} Clips}} nicht automatisch gelöscht: Windows hat die Dateien behalten, vielleicht hat sie ein anderes Programm geöffnet.",
-    "old": "{old} älter als {days} Tage",
+    "old": "{old} älter als {days}\u00a0Tage",
     "over": "{over} über dem Speicherlimit"
   },
   "split": {

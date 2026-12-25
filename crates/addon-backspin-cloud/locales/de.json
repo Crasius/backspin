@@ -225,8 +225,8 @@
   },
   "plays": {
     "original": "Links spielen deinen Clip genau so ab, wie er aufgenommen wurde. Manche älteren Geräte spielen ihn eventuell nicht ab.",
-    "high": "Links spielen eine Kopie mit bis zu 1440p und 40 Mbps ab. Sie belegt etwas von deinem Speicher.",
-    "balanced": "Links spielen eine 1080p60-Kopie mit 16 Mbps ab, die auf jedem Handy und PC läuft. Sie belegt etwas von deinem Speicher.",
-    "small": "Links spielen eine 1080p60-Kopie mit 8 Mbps ab, die auf jedem Handy und PC läuft und am schnellsten startet. Sie belegt etwas von deinem Speicher."
+    "high": "Links spielen eine Kopie mit bis zu 1440p und 40 Mbit/s ab. Sie belegt etwas von deinem Speicher.",
+    "balanced": "Links spielen eine 1080p60-Kopie mit 16 Mbit/s ab, die auf jedem Handy und PC läuft. Sie belegt etwas von deinem Speicher.",
+    "small": "Links spielen eine 1080p60-Kopie mit 8 Mbit/s ab, die auf jedem Handy und PC läuft und am schnellsten startet. Sie belegt etwas von deinem Speicher."
   }
 }

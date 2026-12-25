@@ -33,7 +33,7 @@
     "no_app": "{game} hat keine Steam-App",
     "no_library": "der Statistikordner von {game} liegt in keiner Steam-Bibliothek",
     "no_local_low": "AppData\\LocalLow wurde nicht gefunden",
-    "no_run": "{game} hat unter {folder} noch keinen Durchlauf gespeichert",
+    "no_run": "{game} hat unter {folder} noch keinen Run gespeichert",
     "wait": "der Statistik-Thread kann nicht warten: {error}",
     "never_read": "{file}: nie vollständig gelesen: {why}"
   }

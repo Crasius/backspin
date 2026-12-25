@@ -276,7 +276,7 @@
       "no_tip": "Behalten (Esc)"
     },
     "quick": {
-      "hint": "{count, plural, one {1 Clip} other {{count} Clips}} hinzufügen zu …",
+      "hint": "{count, plural, one {1 Clip} other {{count} Clips}} hinzufügen zu…",
       "recent": "Zuletzt benutzt",
       "create": "„{name}“ anlegen",
       "create_tip": "Anlegen und die Clips hinzufügen (Enter im Feld)",
@@ -286,7 +286,7 @@
   },
   "wall": {
     "name": "Clips",
-    "loading": "Clips werden geladen …"
+    "loading": "Clips werden geladen…"
   },
   "details": {
     "title": "Clip-Details",
@@ -402,7 +402,7 @@
     "star": "Zu Favoriten hinzufügen",
     "unstar": "Aus Favoriten entfernen",
     "tag": "Tag hinzufügen",
-    "collect": "Zu Sammlung hinzufügen …",
+    "collect": "Zu Sammlung hinzufügen…",
     "copy": "Datei kopieren",
     "export": "Exportieren",
     "recode": "Neu kodieren",
@@ -415,13 +415,13 @@
     "trim": "Zuschneiden",
     "reveal": "Im Ordner anzeigen",
     "split": "In Clips aufteilen",
-    "edit_presets": "Vorlagen bearbeiten …",
+    "edit_presets": "Vorlagen bearbeiten…",
     "own_settings": "Die des jeweiligen Spiels",
     "many": {
       "star": "{count} Clips zu Favoriten hinzufügen",
       "unstar": "{count} Clips aus Favoriten entfernen",
       "tag": "Tag zu {count} Clips hinzufügen",
-      "collect": "{count} Clips zu Sammlung hinzufügen …",
+      "collect": "{count} Clips zu Sammlung hinzufügen…",
       "copy": "{count} Dateien kopieren",
       "export": "{count} Clips exportieren",
       "recode": "{count} Clips neu kodieren",

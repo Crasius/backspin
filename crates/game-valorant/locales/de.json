@@ -5,7 +5,7 @@
       "many": "Multikills",
       "title": "Multikill",
       "count": "{n}K",
-      "ace": "Ass"
+      "ace": "Ace"
     },
     "kill": {
       "one": "Kill",
@@ -29,9 +29,9 @@
       "hint": "Runde gewonnen, obwohl aus deinem Team nur noch du gelebt hast"
     },
     "team_ace": {
-      "one": "Team-Ass",
-      "many": "Team-Asse",
-      "title": "Team-Ass",
+      "one": "Team-Ace",
+      "many": "Team-Aces",
+      "title": "Team-Ace",
       "hint": "Jeder aus deinem Team hatte einen Kill in einer gewonnenen Runde"
     },
     "flawless": {

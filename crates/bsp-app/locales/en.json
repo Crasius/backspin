@@ -418,7 +418,7 @@
     "failed": "Retention could not delete clips: {error}.",
     "deleted": "Retention deleted {count, plural, one {1 clip} other {{count} clips}} ({freed}): {why}.",
     "kept": "Retention left {count, plural, one {1 clip} other {{count} clips}} in place: Windows kept the files, another program may have them open.",
-    "old": "{old} older than {days} days",
+    "old": "{old} older than {days}\u00a0days",
     "over": "{over} over their storage budget"
   },
   "split": {

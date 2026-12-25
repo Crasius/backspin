@@ -35,7 +35,7 @@
       "many": "Multikills",
       "title": "Multikill",
       "count": "{n}K",
-      "ace": "Ass"
+      "ace": "Ace"
     },
     "clutch": {
       "one": "Clutch",
@@ -196,31 +196,31 @@
     "shift": "Umschalt",
     "win": "Win",
     "mouse": {
-      "middle": "Mittlere Maustaste",
-      "x1": "Maus 4",
-      "x2": "Maus 5"
+      "middle": "Mittlere\u00a0Maustaste",
+      "x1": "Maus\u00a04",
+      "x2": "Maus\u00a05"
     },
     "backspace": "Rücktaste",
     "tab": "Tab",
-    "enter": "Eingabe",
+    "enter": "Enter",
     "pause": "Pause",
     "caps_lock": "Feststelltaste",
     "esc": "Esc",
     "space": "Leertaste",
-    "page_up": "Bild auf",
-    "page_down": "Bild ab",
+    "page_up": "Bild\u00a0auf",
+    "page_down": "Bild\u00a0ab",
     "end": "Ende",
     "home": "Pos1",
     "left": "Links",
-    "up": "Oben",
+    "up": "Hoch",
     "right": "Rechts",
-    "down": "Unten",
+    "down": "Runter",
     "print_screen": "Druck",
     "insert": "Einfg",
     "delete": "Entf",
     "num_lock": "Num",
     "scroll_lock": "Rollen",
-    "other": "Taste {code}"
+    "other": "Taste\u00a0{code}"
   },
   "change": {
     "next_use": "Gilt ab der nächsten Nutzung",

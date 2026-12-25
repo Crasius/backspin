@@ -67,7 +67,7 @@ fn start(world: World, mut settings: Settings) -> (Stage, Arc<FakeDial>) {
 }
 
 /// Chooses the language `tag` as the settings page does.
-fn choose(stage: &mut Stage, tag: &str) {
+pub(super) fn choose(stage: &mut Stage, tag: &str) {
     let choice = LanguageChoice::Of(Language::of_tag(tag).unwrap());
     let now = stage.harness.ctx.input(|input| input.time);
     ui_settings::quick::set_language(&mut stage.harness.state_mut().settings, choice, now);

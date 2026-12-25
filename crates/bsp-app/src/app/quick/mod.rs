@@ -425,7 +425,7 @@ pub fn follow(app: &mut App, ctx: &Context, refused: Option<&str>) {
     let failure = match refused {
         Some(reason) => Some(pending.switch.failed(pending.wanted, reason)),
         None if now - pending.since >= ANSWER_BOUND => {
-            Some(pending.switch.failed(pending.wanted, "the recorder did not answer"))
+            Some(pending.switch.failed(pending.wanted, t!("quick.no_answer")))
         }
         None => None,
     };

@@ -123,7 +123,7 @@ fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
 
 pub fn on_notice(app: &mut App, ctx: &egui::Context, choice: Choice) {
     match choice {
-        Choice::Hide => app.words.hidden = Some(app.words.alerts.clone()),
+        Choice::Hide => app.words.hidden = Some(app.words.problems.clone()),
         Choice::Fix(Fix::Settings(section)) => open_settings(app, section),
         Choice::Fix(Fix::OpenFolder(folder)) => open_folder(&mut app.toasts, ctx, &folder),
         Choice::Fix(Fix::StartRecorder) => app.link.start_recorder(),

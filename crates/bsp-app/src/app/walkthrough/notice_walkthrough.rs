@@ -12,6 +12,7 @@ use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use ui_widgets::feedback::status_line::Dot;
 
+use super::language_walkthrough::choose;
 use super::recorder::buffering;
 use super::{Stage, World, clips};
 use crate::app::App;
@@ -98,4 +99,19 @@ fn a_hidden_notice_comes_back_when_the_issues_change_and_goes_when_they_clear() 
     assert!(!shows(&stage, HOTKEY), "a cleared issue leaves the notice");
     assert_eq!(stage.harness.state().words.state.dot, Dot::Live);
     assert_eq!(stage.cards(), without, "the notice is gone, room and all");
+}
+
+/// A switch of the language changes the notice's words and the settings, not the problem.
+#[test]
+fn a_hidden_notice_stays_hidden_in_another_language() {
+    let mut stage = started("notice-hide-language");
+    let without = stage.cards();
+    stage.world.recorder.set_status(buffering(), vec![hotkey_taken()]);
+    stage.until("the issue to arrive", |app| health_count(app) == 1);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Hide until something changes").click();
+    stage.settle();
+    assert_eq!(stage.cards(), without, "hidden");
+    choose(&mut stage, "de");
+    assert_eq!(stage.cards(), without, "still hidden");
 }

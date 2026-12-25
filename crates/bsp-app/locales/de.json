@@ -260,6 +260,7 @@
       "stop": "Die Aufnahme hat nicht gestoppt: {why}.",
       "game": "Die Aufnahme des Spiels ließ sich nicht einschalten: {why}."
     },
+    "no_answer": "der Recorder hat nicht geantwortet",
     "no_game": "Kein Spiel läuft",
     "buffer": "Replay-Puffer",
     "on": "An",

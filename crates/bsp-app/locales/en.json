@@ -260,6 +260,7 @@
       "stop": "The recording did not stop: {why}.",
       "game": "The game's recording did not switch on: {why}."
     },
+    "no_answer": "the recorder did not answer",
     "no_game": "No game running",
     "buffer": "Replay buffer",
     "on": "On",

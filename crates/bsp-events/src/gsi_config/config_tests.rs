@@ -133,11 +133,23 @@ fn uninstall_removes_only_a_file_with_our_token_and_accepts_its_absence() {
     install(cs2(), &dir.0, 52_317, "abc123").unwrap();
     uninstall(&dir.0, "other456").unwrap();
     assert!(dir.0.join(CONFIG_FILE).exists(), "another data folder's file stays");
-    fs::write(dir.0.join(TEMP_FILE), b"\"Backsp").unwrap();
+    fs::write(dir.0.join(format!("{CONFIG_FILE}.tmp")), b"\"Backsp").unwrap();
     uninstall(&dir.0, "abc123").unwrap();
     assert!(!dir.0.join(CONFIG_FILE).exists());
-    assert!(!dir.0.join(TEMP_FILE).exists(), "a failed write's leftover goes too");
+    assert!(
+        !dir.0.join(format!("{CONFIG_FILE}.tmp")).exists(),
+        "a failed write's leftover goes too"
+    );
     uninstall(&dir.0, "abc123").unwrap();
+}
+
+#[test]
+fn a_second_program_keeps_its_own_file_beside_ours() {
+    let dir = TempDir::new("second");
+    let ours = install(cs2(), &dir.0, 1, "abc").unwrap();
+    let other = install_as("gamestate_integration_other.cfg", cs2(), &dir.0, 2, "def").unwrap();
+    uninstall_as("gamestate_integration_other.cfg", &dir.0, "def").unwrap();
+    assert!(ours.exists() && !other.exists());
 }
 
 #[test]

@@ -128,6 +128,11 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
 - Why: every video frame is decoded by the graphics card through its vendor's SDK (`bsp-decode`), never on the CPU, not as a fallback and not in tests; a clip the card cannot decode is refused with the reason. Media Foundation's decoder transforms fall back to the CPU by themselves, so the category that finds them is banned too. AAC (symphonia) and JPEG (WIC) are no video and stay; `tools/detect-eval` runs `ffmpeg` as a program of its own and ships nowhere.
 - Enforced by: repo-lint on the base's and the add-ons' `cargo tree`, and on code tokens (identifiers; strings and comments excluded) under `crates/`.
 
+### RL021 test-clock
+- Rule (`src/test_clock.rs`): test code under `crates/` and `tools/` never names a bounded wait, a pause or a clock (`CLOCK_NAMES`): `sleep`, `recv_timeout`, `recv_deadline`, `wait_timeout`, `wait_timeout_while`, `wait_timeout_ms`, `park_timeout`, `set_read_timeout`, `set_write_timeout`, `yield_now`, `spin_loop`, `elapsed`, `Instant`, `SystemTime`, `QpcClock`, `Stopwatch`, `Watchdog`. The one exception is a measurement file: a test-only file whose stem starts with `measure` or ends in `_measure` or `measure_tests`. It may read the clock, and every test in it carries `#[ignore = "measure: <what it measures>"]`. `bsp-testkit`'s own `src/` is no test code by cfg, so its pattern window and load generators, which stand for a game, keep their pacing. Not waivable.
+- Why: a wall-clock bound runs on while the machine is busy, so a test that has one fails at random under load. A test blocks on the event instead, and nextest ends a hung one (`.config/nextest.toml`).
+- Enforced by: repo-lint on code tokens (identifiers; strings and comments excluded). A timeout handed to a Win32 wait as a number has no name to match and is left to review.
+
 ## Adding a rule
 
 Add a `Rule` variant with the next free id in `src/finding.rs`, a check with focused tests for its parsing or decision logic, and an entry here (Rule, Why, Enforced by). Land it together with the fixes or registry entries for its existing findings, so the repository stays clean.

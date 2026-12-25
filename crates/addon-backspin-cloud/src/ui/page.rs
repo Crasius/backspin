@@ -121,7 +121,7 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
                 if model.trouble.is_none() {
                     message(
                         ui,
-                        "Signed in. Your plan shows here in a moment.",
+                        "Signed in. Your plan shows here within a minute, or after your game ends.",
                         Tone::Neutral,
                         None,
                     );

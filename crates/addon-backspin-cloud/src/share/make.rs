@@ -1,10 +1,10 @@
 //! Making the file a link plays and bringing it to the cloud, for one job ([`Maker`]).
 //!
 //! - **Whether a file is made.** A browser plays the first audio track alone, and a recording's
-//!   file is one of fragments. So Raw takes the clip as it lies in the cloud when it has one audio
-//!   track at most and is no recording; else the exporter writes the same picture bytes with the
-//!   sound mixed. Plays everywhere takes the clip as it is when it is already what every
-//!   device plays ([`plays_everywhere`]), else the exporter makes it.
+//!   file is one of fragments. So Original takes the clip as it lies in the cloud when it has one
+//!   audio track at most and is no recording; else the exporter writes the same picture bytes with
+//!   the sound mixed. A smaller copy is made by the exporter, unless the clip is already what it
+//!   would be ([`is_already`]).
 //! - **A clip only in the cloud** is downloaded into the job's folder first when a file is made
 //!   of it; to be shared as it lies there, only its index and its keyframes are read.
 //! - **The job's folder** ([`WorkFolder`]) holds everything the job writes on this PC and goes with
@@ -29,15 +29,14 @@ use bsp_cloud::{CloudCopy, TargetId};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
 use bsp_media::Mp4File;
 use bsp_media::codec::av1::Chroma;
-use bsp_model::clip::VideoCodec;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{Limit, Picture, RateCap};
+use bsp_model::settings::{Limit, Picture, RateCap, RateControl, Recode};
 use bsp_model::units::Bitrate;
 use bsp_store::library::{ClipEntry, picture};
 
-use super::Quality;
 use super::book::Book;
-use super::details::{Played, Shape, video_of};
+use super::details::{Played, Plays, Shape, video_of};
+use super::{Quality, facts_of};
 use crate::addon::BACKSPIN_CLOUD;
 use crate::target::{CloudTarget, Ways};
 
@@ -46,10 +45,6 @@ const PREVIEWS: u32 = 20;
 const PREVIEW_WIDTH: u32 = 320;
 /// The one mixed sound track.
 const SOUND: Bitrate = Bitrate::from_kbps(192);
-/// The picture of Plays everywhere (our own: 1080p60 of a game at H.264, and a file that starts
-/// at once on a phone's line).
-const EVERYWHERE: Bitrate = Bitrate::from_mbps(8);
-
 /// What a job says that the user stopped.
 pub(super) const STOPPED: &str = "No link was made.";
 
@@ -82,18 +77,32 @@ pub(super) fn clear_left_folders(under: &Path) {
     }
 }
 
-/// Whether every browser plays `file` as it is: H.264 with 8 bits and 4:2:0, at most 1080p60, one
-/// sound track at most, in one piece.
-fn plays_everywhere(file: &Mp4File) -> bool {
+/// Whether the clip of `entry` is already what `recode` would make of it, in a picture every
+/// browser plays (8 bits and 4:2:0).
+fn is_already(entry: &ClipEntry, file: &Mp4File, recode: &Recode) -> bool {
     let Some(video) = video_of(file) else { return false };
     let info = video.config.info();
-    video.config.codec() == VideoCodec::H264
-        && info.bit_depth == 8
+    info.bit_depth == 8
         && info.chroma == Chroma::Yuv420
-        && video.width.max(video.height) <= 1920
-        && video.width.min(video.height) <= 1080
-        && video.frame_rate.num <= video.frame_rate.den.saturating_mul(60)
-        && is_for_browsers(file)
+        && recode.gains_nothing(video.config.codec(), &facts_of(entry))
+}
+
+/// What the exporter is asked for a copy by `recode`: a preset's values, because a re-encode is
+/// for a library clip and refuses 4:4:4, which a copy for a browser gives up.
+fn ask_of(recode: &Recode) -> VideoAsk {
+    let Recode { codec, rate, lines, fps } = *recode;
+    let RateControl::Bitrate(rate) = rate else {
+        return VideoAsk::Recode { codec, rate, lines, fps };
+    };
+    let picture =
+        Picture::ALL.into_iter().find(|picture| lines.is_some() && picture.lines() == lines);
+    let frame_rate = RateCap::ALL.into_iter().find(|cap| fps.is_some() && cap.fps() == fps);
+    VideoAsk::Preset {
+        codec,
+        limit: Limit::Bitrate(rate),
+        picture: picture.unwrap_or(Picture::Source),
+        frame_rate: frame_rate.unwrap_or(RateCap::Source),
+    }
 }
 
 /// Whether a browser gets all of `file` (module doc, Whether a file is made).
@@ -142,10 +151,8 @@ impl Maker<'_> {
         let work = WorkFolder::make(self.folder)
             .map_err(|error| format!("The link's file could not be begun: {error}."))?;
         let file = self.hands.open(entry)?;
-        let is_as_it_lies = match quality {
-            Quality::Raw => is_for_browsers(&file),
-            Quality::Everywhere => plays_everywhere(&file),
-        };
+        let is_as_it_lies = is_for_browsers(&file)
+            && quality.recode().is_none_or(|recode| is_already(entry, &file, &recode));
         if is_as_it_lies {
             self.as_it_lies(entry, (quality, file), &work, extras)
         } else {
@@ -180,7 +187,7 @@ impl Maker<'_> {
             poster_id: copy.sibling("jpg"),
             preview_count: if preview.is_some() { PREVIEWS } else { 0 },
             preview_id: preview,
-            quality,
+            quality: Plays::of(quality),
             shape,
         };
         Ok(Ready { played, entry })
@@ -211,15 +218,7 @@ impl Maker<'_> {
             source
         };
         let made = work.0.join("link.mp4");
-        let video = match quality {
-            Quality::Raw => VideoAsk::Keep,
-            Quality::Everywhere => VideoAsk::Preset {
-                codec: VideoCodec::H264,
-                limit: Limit::Bitrate(EVERYWHERE),
-                picture: Picture::P1080,
-                frame_rate: RateCap::Fps60,
-            },
-        };
+        let video = quality.recode().map_or(VideoAsk::Keep, |recode| ask_of(&recode));
         let job = ExportJob {
             source,
             destination: made.clone(),
@@ -254,7 +253,7 @@ impl Maker<'_> {
             poster_id: poster,
             preview_count: if preview.is_some() { PREVIEWS } else { 0 },
             preview_id: preview,
-            quality,
+            quality: Plays::of(quality),
             shape,
         };
         Ok(Ready { played, entry: entry.clone() })
@@ -391,7 +390,9 @@ fn not_made(why: NotMade, quality: Quality) -> String {
         }
     };
     match quality {
-        Quality::Raw => what.to_owned(),
-        Quality::Everywhere => format!("{what} Share the clip as Raw instead."),
+        Quality::Original => what.to_owned(),
+        Quality::High | Quality::Balanced | Quality::Small => {
+            format!("{what} Share the clip in original quality instead.")
+        }
     }
 }

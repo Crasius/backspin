@@ -52,7 +52,7 @@ const PILLS_GAP: f32 = tokens::SPACE_XS;
 /// The "Try again" plate's words.
 pub const TRY_AGAIN: &str = "Try again";
 
-/// One button of an add-on's confirmation.
+/// One answer to an add-on's confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub id: String,
@@ -60,6 +60,8 @@ pub struct Answer {
     pub destructive: bool,
     /// The add-on suggests it: the dialog's main button.
     pub suggested: bool,
+    /// What the answer comes to; it makes the question a list (`super::dialog`).
+    pub detail: Option<String>,
 }
 
 /// An add-on's question before its action runs.

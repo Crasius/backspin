@@ -1,5 +1,5 @@
-//! A clip's public link in the library, with the add-on in memory: "Share link" asks which quality
-//! and leads with the one the add-on suggests, the clip's card shows how far the link is, the menu
+//! A clip's public link in the library, with the add-on in memory: "Share link" lists the
+//! qualities with the focus on the one the add-on suggests, the clip's card shows how far the link is, the menu
 //! stops it, and the address the job ends with is on the clipboard with the toast that says so. On
 //! a selection the clicked clip alone is shared.
 
@@ -20,16 +20,17 @@ use crate::app::addons::fake::{self, FakeDial};
 
 const LINK: &str = "https://example.com/s/abc";
 const QUESTION: &str = "Anyone with the link can watch this clip in a browser until you stop \
-                        sharing. Raw looks exactly like your recording but may not play on older \
-                        devices; Plays everywhere is a smaller 1080p copy for every phone and PC.";
+                        sharing. Original quality may not play on older devices. Balanced and \
+                        Small play on every phone and PC.";
 
-/// "Share link" with its question, Raw suggested.
+/// "Share link" with its question, the original suggested.
 fn entry() -> Action {
-    let choice = |id: &str, label: &str, suggested| Choice {
+    let choice = |id: &str, label: &str, detail: &str| Choice {
         id: id.to_owned(),
         label: label.to_owned(),
         destructive: false,
-        suggested,
+        suggested: id == "original",
+        detail: Some(detail.to_owned()),
     };
     Action {
         id: SHARE_LINK.to_owned(),
@@ -40,8 +41,10 @@ fn entry() -> Action {
             title: "Share this clip?".to_owned(),
             text: QUESTION.to_owned(),
             choices: vec![
-                choice("everywhere", "Plays everywhere", false),
-                choice("raw", "Raw", true),
+                choice("original", "Original quality", "1440p120 · 212 MB"),
+                choice("high", "High", "1440p120 · 101 MB"),
+                choice("balanced", "Balanced", "1080p60 · 41 MB"),
+                choice("small", "Small", "1080p60 · 21 MB"),
             ],
         },
     }
@@ -69,14 +72,17 @@ fn open_menu(stage: &mut Stage) {
     stage.settle();
 }
 
-/// Shares the clip as Raw; the job's number once it runs.
+/// Shares the clip as Small, by the keyboard; the job's number once it runs.
 fn share(stage: &mut Stage, clip: &str) -> u64 {
     open_menu(stage);
     shoot(stage, "share-menu");
     stage.harness.get_by_role_and_label(Role::MenuItem, "Share link").click();
     stage.settle();
     shoot(stage, "share-question");
-    stage.harness.get_by_role_and_label(Role::Button, "Raw").click();
+    // The original has the focus, so Up goes round to the last.
+    stage.harness.key_press(egui::Key::ArrowUp);
+    stage.settle();
+    stage.harness.key_press(egui::Key::Enter);
     stage.until("the job to run", |app| app.addons.job_on(clip).is_some());
     stage.settle();
     stage.harness.state().addons.job_on(clip).unwrap().1
@@ -114,7 +120,7 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
         ToAddon::Invoke { action, clip, choice, .. } => Some((action, clip, choice)),
         _ => None,
     });
-    let wanted = (SHARE_LINK.to_owned(), Some(clip.clone()), Some("raw".to_owned()));
+    let wanted = (SHARE_LINK.to_owned(), Some(clip.clone()), Some("small".to_owned()));
     assert_eq!(sent.collect::<Vec<_>>(), [wanted], "the clicked clip alone");
 
     dial.push(FromAddon::Progress { job, progress: Progress { done: 42, total: 100 } });

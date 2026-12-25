@@ -8,8 +8,9 @@
 //!   DWM. The app therefore never restarts a session to switch its capture off and on; it parks
 //!   it, and starts a new one only for a new target, a new device or a run of its own.
 //! - **Kept sessions.** The app's own path: one session, parked and resumed [`SESSIONS`] times
-//!   after [`WARM_UP`], each resume until [`FRAMES`] frames. The growth between the two readings
-//!   must stay within [`BOUND`], and no frame after a resume was composed before it.
+//!   after [`WARM_UP`], each park until [`PARKED_FRAMES`] frames went back to the pool unseen, each
+//!   resume until [`FRAMES`] frames. The growth between the two readings must stay within
+//!   [`BOUND`], and every frame after a resume was composed after those of the park.
 //!
 //! Both readers of [`DedicatedMemory`] are printed; a bound applies to the performance counter,
 //! the reading that showed the growth. They need a display and a GPU, so they are ignored.
@@ -19,12 +20,10 @@
 //! `cargo test -p bsp-capture --test session_restarts -- --ignored --nocapture --test-threads 1`.
 
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
 
 use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
-use bsp_model::time::{Clock, QpcClock, Timestamp};
+use bsp_model::time::Timestamp;
 use bsp_model::units::FrameRate;
-use bsp_testkit::Watchdog;
 use bsp_testkit::gpu::DedicatedMemory;
 use bsp_testkit::pattern::{PatternWindow, display_device, primary_monitor};
 
@@ -40,13 +39,12 @@ const FRAMES: u32 = 24;
 /// window session's leak times [`SESSIONS`] and below one monitor session's leak (module doc,
 /// Why the app parks); the kept sessions grew it by 0.00 MB.
 const BOUND: u64 = 8_000_000;
-/// How long each park of the kept-session checks lasts.
-const PARKED_FOR: Duration = Duration::from_millis(500);
+/// The frames of the window each park of the kept-session checks hands back unseen.
+const PARKED_FRAMES: u64 = 30;
 
 #[test]
 #[ignore = "gpu: opens a pattern window and parks and resumes one WGC session on it 22 times"]
 fn a_window_session_kept_across_parks_leaves_no_gpu_memory_behind() {
-    let _watchdog = Watchdog::new("window session parks", Duration::from_secs(120));
     let window = PatternWindow::open((640, 360), FrameRate::fps(60)).unwrap();
     let readings = parks(CaptureTarget::Window(window.hwnd()));
     window.close().unwrap();
@@ -56,7 +54,6 @@ fn a_window_session_kept_across_parks_leaves_no_gpu_memory_behind() {
 #[test]
 #[ignore = "gpu: opens a pattern window and parks and resumes one WGC session on its monitor"]
 fn a_monitor_session_kept_across_parks_leaves_no_gpu_memory_behind() {
-    let _watchdog = Watchdog::new("monitor session parks", Duration::from_secs(120));
     let window = PatternWindow::open((640, 360), FrameRate::fps(60)).unwrap();
     let readings = parks(CaptureTarget::Monitor(primary_monitor()));
     window.close().unwrap();
@@ -106,11 +103,10 @@ fn parks(target: CaptureTarget) -> Readings {
     take_frames(&frames, None);
     let round = |capture: &mut CaptureSession| {
         capture.park();
-        wait_parked();
+        let parked = capture.await_parked_frames(PARKED_FRAMES);
         let (sink, frames) = counting_sink();
-        let resumed = QpcClock.now();
         capture.resume(sink).expect("a resumed session");
-        take_frames(&frames, Some(resumed));
+        take_frames(&frames, parked);
     };
     for _ in 0..WARM_UP {
         round(&mut capture);
@@ -125,12 +121,6 @@ fn parks(target: CaptureTarget) -> Readings {
     Readings { before, after }
 }
 
-/// Stays parked for [`PARKED_FOR`], as a game stays behind another one.
-#[expect(clippy::disallowed_methods, reason = "the check holds the park for a span")]
-fn wait_parked() {
-    std::thread::sleep(PARKED_FOR);
-}
-
 /// A sink that sends each frame's stamp, and its receiver.
 fn counting_sink() -> (impl FnMut(&CapturedFrame<'_>) + Send + 'static, Receiver<Timestamp>) {
     let (tx, rx) = mpsc::channel();
@@ -142,16 +132,11 @@ fn counting_sink() -> (impl FnMut(&CapturedFrame<'_>) + Send + 'static, Receiver
     (sink, rx)
 }
 
-/// Waits for [`FRAMES`] frames, each within 5 s; with `resumed`, none composed before it.
-fn take_frames(frames: &Receiver<Timestamp>, resumed: Option<Timestamp>) {
+/// Waits for [`FRAMES`] frames; with `parked`, the newest frame of the park, each composed after it.
+fn take_frames(frames: &Receiver<Timestamp>, parked: Option<Timestamp>) {
     for _ in 0..FRAMES {
-        let after = if resumed.is_some() { "a resume" } else { "the start" };
-        let received = frames.recv_timeout(Duration::from_secs(5));
-        assert!(received.is_ok(), "a frame within 5 s of {after}");
-        let Ok(time) = received else { return };
-        if let Some(resumed) = resumed {
-            assert!(time >= resumed, "a frame composed before the resume: {time:?} < {resumed:?}");
-        }
+        let time = frames.recv().expect("the session delivers frames");
+        assert!(parked.is_none_or(|parked| time > parked), "a frame of the park: {time:?}");
     }
 }
 

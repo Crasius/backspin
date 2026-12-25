@@ -32,7 +32,7 @@
     "paused": "Verschieben ist pausiert."
   },
   "test": {
-    "saved": "Gespeichert. Der Test startet, wenn kein Spiel läuft.",
+    "saved": "Gespeichert. Der Test startet jetzt.",
     "testing": "Ordner wird getestet…",
     "failed": "Der Test ist fehlgeschlagen: {why}",
     "again": "Erneut testen",

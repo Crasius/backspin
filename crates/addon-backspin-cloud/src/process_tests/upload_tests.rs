@@ -26,7 +26,7 @@ use super::service::Object;
 use crate::addon::addon_id;
 use crate::platform::await_files;
 use crate::target::CloudTarget;
-use crate::ui::{Ask, Stand};
+use crate::ui::Stand;
 
 const GB: u64 = 1_000_000_000;
 /// The parts the transfers cut (`bsp_cloud::transfer`).
@@ -224,22 +224,24 @@ fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
     running.stop();
 }
 
-/// Without the recorder's word, and while a game runs, nothing connects by itself: no read of the
-/// account, no upload, no clearing. What the user asked for by hand goes on in a game: an upload
-/// and a clip that plays.
+/// Regression: the account was read only without a game. Without the recorder's word and while a
+/// game runs the plan is read at once, the clock standing still, and only the automatic upload
+/// waits. What the user asks for by hand goes up.
 #[test]
-fn net_in_a_game_only_the_users_own_asks_connect() {
+fn net_in_a_game_only_the_automatic_upload_waits() {
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
-    let running = rig.run(None);
-    running.ask(Ask::Opened);
-    running.pass(1000);
-    assert_eq!(rig.service.now().opened, 0, "no word from the recorder, no connection");
-    running.stop();
+    for state in [None, Some(in_game())] {
+        let (reads, running) = (rig.service.calls("GET /api/v1/account"), rig.run(state));
+        running.until(|page| matches!(page.stand, Stand::Running { .. }));
+        rig.service.until("the account is read", |state| {
+            state.calls.iter().filter(|call| *call == "GET /api/v1/account").count() > reads
+        });
+        running.pass(1000);
+        assert_eq!(rig.service.calls("/store/"), 0, "no clip goes up by itself");
+        running.stop();
+    }
     let running = rig.run(Some(in_game()));
-    running.ask(Ask::Opened);
-    running.pass(1000);
-    assert_eq!(rig.service.now().opened, 0, "a game runs, no connection");
 
     let job = running.invoke(UPLOAD_NOW, 1);
     let done = running.done(job);
@@ -292,9 +294,9 @@ fn net_in_a_game_a_stopped_upload_stays_stopped() {
     running.stop();
 }
 
-/// A game that starts ends the upload on its way and closes every connection.
+/// A game that starts ends the automatic upload on its way and closes its connections.
 #[test]
-fn net_a_game_that_starts_closes_every_connection() {
+fn net_a_game_that_starts_ends_the_automatic_upload() {
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
     rig.service.set(|state| state.stalls_from = Some(1));
@@ -305,9 +307,9 @@ fn net_a_game_that_starts_closes_every_connection() {
     running.recorder_says(in_game());
     // The store answers nothing and no call has a bound: only hanging up closes them.
     rig.service.until("every connection closes", |state| state.open == 0);
-    let opened = rig.service.now().opened;
+    let sent = rig.service.calls("/store/");
     running.pass(1000);
-    assert_eq!(rig.service.now().opened, opened, "nothing connects while the game runs");
+    assert_eq!(rig.service.calls("/store/"), sent, "nothing goes up while the game runs");
     running.stop();
 }
 

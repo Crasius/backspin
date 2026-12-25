@@ -28,10 +28,8 @@
 //! own choice of the moment, so it also needs no recorder to say that no game runs.
 //! [`WaitReason::automatic_only`] names the reasons such an upload never waits for.
 //!
-//! A Bring back the user started ("Bring back to this PC" on a clip or a selection) is the user's
-//! hand in the same sense and passes the game gate as well. It is a job of the add-on's own and not
-//! an upload, so it is not asked here: the add-on's action says which actions on a copy wait for
-//! the game (`addon-cloud-s3`, `clip::actions`, While a game runs).
+//! Nothing but an upload asks here. What else an add-on does, such as a Bring back, a delete or a
+//! question to the place, waits for no game.
 //!
 //! # Not gates
 //! Nothing due is not a closed gate (`crate::plan`), and a failure that is waited out is the

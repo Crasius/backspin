@@ -22,7 +22,8 @@
 //! - **Failures** (`super::work`, Failures): a refusal stops the copies until the place's own word
 //!   ends it ([`Moves::go_on`]); the others skip the clip for a while and show on the page and the
 //!   clip's card.
-//! - **The place's own work** ([`Desk::is_due`]) runs once no game runs and no copy is on its way.
+//! - **The place's own work** ([`Desk::is_due`]) runs once no copy is on its way, whatever the
+//!   recorder says: a game holds the copies the add-on starts by itself and nothing else.
 //!
 //! [`Moves`] is the loop's state, which the desk reaches in its own messages; `Control` is the
 //! loop around both.
@@ -600,7 +601,7 @@ impl<D: Desk> Control<D> {
         let now = self.moves.clock.now();
         self.recorder.connect(now);
         let module = self.closed();
-        if self.desk.is_due() || module.is_none() {
+        if module.is_none() {
             self.recorder.ask(now);
         }
         self.moves.facts.set_no_game(self.recorder.no_game());
@@ -612,8 +613,8 @@ impl<D: Desk> Control<D> {
             tracing::info!("A game: the copy the add-on started stops.");
             running.stop();
         }
-        self.desk.round(game.is_some(), &mut self.moves);
-        if self.desk.is_due() && game.is_none() && self.moves.running.is_none() {
+        self.desk.round(&mut self.moves);
+        if self.desk.is_due() && self.moves.running.is_none() {
             self.desk.start_due(&mut self.moves);
         }
         let open = module.is_none() && self.moves.halted.is_none();

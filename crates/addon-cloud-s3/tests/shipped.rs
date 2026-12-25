@@ -48,7 +48,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use addon_cloud_s3::{Setup, TestLaunch};
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockStatus};
-use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE, UPLOAD_NOW};
+use bsp_addon::message::action::{BRING_BACK, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::WaitReason;
@@ -379,8 +379,7 @@ fn the_owners_upload_goes(
 
 /// "Move back to this PC" on the clip at `video`, which is up and whose video then leaves this PC,
 /// while the recorder reports a game: the video comes back through `proxy` as it was, and the clip
-/// is moved: its copy is gone from `target` and from the sidecar. "Delete in the cloud storage" is
-/// refused then and dials nothing.
+/// is moved: its copy is gone from `target` and from the sidecar.
 fn the_owners_bring_back_goes(
     app: &FakeApp,
     (proxy, target): (&Proxy, &dyn Target),
@@ -399,17 +398,12 @@ fn the_owners_bring_back_goes(
     };
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     assert_eq!(app.message(sentence_of), moved);
-    let opened = proxy.now().opened;
-    assert!(opened > before, "the user's Bring back went through the proxy");
+    assert!(proxy.now().opened > before, "the user's Bring back went through the proxy");
     assert!(std::fs::read(video).expect("the video is back") == was, "the clip's own bytes");
     assert_eq!(Rig::sidecar(video).copies, [], "moved back: the sidecar names no copy");
     let gone = |object: String| target.stat(&RemoteRef::named(object)).is_err();
     assert!(gone(copy.object.clone()), "moved back: the video is gone from the bucket");
     assert!(gone(copy.sibling("json").expect("a video's name has a sibling")), "its sidecar too");
-    app.invoke(DELETE_REMOTE, Some(own));
-    let refused = app.message(sentence_of);
-    assert!(refused.starts_with("Not while a game runs"), "{refused}");
-    assert_eq!(proxy.now().opened, opened, "a refused action dials nothing");
 }
 
 /// The contract's game clause for `cloud-s3` (module doc): an automatic upload under way when the

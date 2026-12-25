@@ -74,7 +74,7 @@ fn net_one_trip_to_the_browser_signs_in_and_the_page_follows() {
 
 /// Regression: after each start the page said "Your plan shows here within a minute, or after your
 /// game ends", and no clip could be shared. What was read last holds from the first round, also
-/// while a game runs and with nothing asked of the service, and goes with the sign-out.
+/// while the service does not answer, and goes with the sign-out.
 #[test]
 fn net_the_plan_stands_on_the_page_from_the_start() {
     let rig = Rig::signed_in(250 * GB);
@@ -88,9 +88,11 @@ fn net_the_plan_stands_on_the_page_from_the_start() {
     });
     running.stop();
 
-    let calls = rig.service.calls("/api/v1/account");
+    rig.service.set(|state| {
+        state.once = vec![("GET", "/api/v1/account", 502, problem("store-refused")); 2];
+    });
     let running = rig.run(Some(in_game()));
-    let page = running.page();
+    let page = running.until(|page| page.trouble.is_some());
     assert_eq!((page.stand, page.email), (read.stand, read.email));
     running.send(&ToAddon::Watch { on: true });
     let can_share = running.message("the links", |message| match message {
@@ -98,7 +100,6 @@ fn net_the_plan_stands_on_the_page_from_the_start() {
         _ => None,
     });
     assert!(can_share, "the first word on the links");
-    assert_eq!(rig.service.calls("/api/v1/account"), calls, "nothing was asked");
     let kept = rig.paths.addon_dir(&addon_id()).join("account.json");
     assert!(kept.is_file());
     running.ask(Ask::SignOut);

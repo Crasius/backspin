@@ -21,7 +21,6 @@
     "moved_back": "Der Clip ist wieder auf diesem PC und im Cloud-Speicher gelöscht.",
     "moved_back_still_named": "Der Clip ist wieder auf diesem PC und im Cloud-Speicher gelöscht, aber seine Begleitdatei nennt die Kopie noch: {error}.",
     "stopped": "Der Download wurde gestoppt; auf diesem PC hat sich nichts geändert.",
-    "not_in_game": "Nicht während ein Spiel läuft. Versuche es nach dem Spiel noch einmal.",
     "not_verified": "Die Kopie im Cloud-Speicher ist noch nicht geprüft.",
     "no_right": "Der Schlüssel dieses Cloud-Speichers darf nicht löschen.",
     "not_brought_back": "Der Clip wurde nicht zurückgeholt: {error}.",
@@ -107,7 +106,7 @@
     "off": "Richte zuerst ein, wohin Clips sollen."
   },
   "test": {
-    "saved": "Gespeichert. Der Test startet, wenn kein Spiel läuft.",
+    "saved": "Gespeichert. Der Test startet jetzt.",
     "testing": "Verbindung wird getestet…",
     "failed": "Der Test ist fehlgeschlagen: {why}",
     "passed": "Verbunden. Der Schlüssel darf löschen, Clips lassen sich also auch dort löschen.",

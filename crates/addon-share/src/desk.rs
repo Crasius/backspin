@@ -3,7 +3,7 @@
 //!
 //! - **The gates**, in order: a folder is set, its login stored when it needs one, its test
 //!   passed. A refusal of the share stops the moves until a test passes.
-//! - **The test** (`crate::place`) runs on a thread of its own once no game runs, after each save
+//! - **The test** (`crate::place`) runs on a thread of its own, at once after each save
 //!   and on the user's ask; also for a folder saved before its test passed.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,7 +36,7 @@ pub(crate) enum Mail {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TestRun {
     Idle,
-    /// It runs once no game runs.
+    /// It starts in the next round without a copy on its way.
     Due,
     Running,
 }
@@ -61,7 +61,7 @@ impl ShareDesk {
             tracing::warn!("The add-on's settings: {note:?}");
         }
         let settings = loaded.settings;
-        // A place saved before its test passed is tested once no game runs.
+        // A place saved before its test passed is tested at the start.
         let untested = settings.place.as_ref().is_some_and(|place| place.last_check.is_none());
         Self {
             stored_user: place::stored_user(&keys),

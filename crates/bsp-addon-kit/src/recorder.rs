@@ -111,7 +111,7 @@ impl RecorderLink {
     }
 
     /// Whether the recorder is there and last said that no game runs. While this is false, an
-    /// add-on bound to the clause opens no connection past this machine (module doc).
+    /// add-on uploads nothing by itself (module doc).
     pub fn no_game(&self) -> bool {
         self.connected() && self.no_game
     }

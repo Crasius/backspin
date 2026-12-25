@@ -5,8 +5,8 @@
 //! - [`program`]: the process frame: one program per add-on and session, its log, its control
 //!   pipe and the answer to the app's `Hello`.
 //! - [`language`]: the app's language, at the start and from its messages.
-//! - [`recorder`]: the recorder's word on games, which binds every add-on that connects past
-//!   this machine (the contract's clause While a game runs).
+//! - [`recorder`]: the recorder's word on games, which hold the uploads an add-on starts by itself
+//!   (the contract's clause While a game runs).
 //! - [`threads`]: the placement of the add-on's work threads: below normal priority, background
 //!   I/O, and the recorder's processors while a game runs (PL-07).
 //! - [`stream`]: the stream server: a clip's bytes in blocks on data pipes for the app's player.

@@ -20,8 +20,9 @@
 //!   "Uploading 42 %", "Creating link" ([`linking`]). A clip that has a link carries the link mark
 //!   for good ([`ui_library::Copies::link`]).
 //! - The entries of a link stand at the top of the menu, so they must not come in late and move
-//!   what is under the pointer: until the add-on answered for the clip, resting entries hold their
-//!   places ([`awaited`]).
+//!   what is under the pointer, and a click never waits: until the add-on answered for the clip,
+//!   the app's own entries stand in their places ([`awaited`]) and run at once. The add-on then
+//!   shares in the quality of its settings, and a job it cannot do ends with its reason.
 //! - `list`: the settings' Add-ons page.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
 //! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
@@ -165,14 +166,13 @@ fn shared(addons: &Addons, clip: &str) -> Option<SharedClip> {
     addons.link_on(clip).map(|is_blocked| SharedClip { is_blocked })
 }
 
-/// The resting entries that hold the places of a link's own (module doc) in the menu of a clip its
-/// add-on `(id, can_share, has_link)` has not answered for.
+/// The app's own entries about a link (module doc) in the menu of a clip its add-on
+/// `(id, can_share, has_link)` has not answered for.
 fn awaited((addon, can_share, has_link): (String, bool, bool)) -> Vec<Offer> {
     let entry = |action: &str, label: &str| Offer {
         addon: addon.clone(),
         action: action.to_owned(),
         label: label.to_owned(),
-        disabled: Some(t!("copies.one_moment").to_owned()),
         is_sharing: true,
         ..Offer::default()
     };

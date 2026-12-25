@@ -82,6 +82,10 @@ pub enum ToAddon {
         /// ends in one.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         copies_text: bool,
+        /// Where the video of the first of `clips` is, or was for one that is only on a copy: an
+        /// add-on that has not read the library since the clip was made finds it without a scan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video: Option<String>,
     },
     /// Run action `action` as job `job`: on `clip`, or on none for an action of the add-on
     /// itself, with the `choice` of its confirmation when it asked one.

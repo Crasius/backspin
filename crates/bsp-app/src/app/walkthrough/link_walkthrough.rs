@@ -56,7 +56,7 @@ fn sharing_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest("cloud-s3")),
         }],
-        ToAddon::ClipActions { ask, clips, copies_text: true } => {
+        ToAddon::ClipActions { ask, clips, copies_text: true, .. } => {
             fake::offers(*ask, clips, |_| Some(vec![entry()]))
         }
         ToAddon::Watch { on: true } => {
@@ -167,8 +167,8 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     assert!(card_says(&stage).contains("its link was blocked"), "{}", card_says(&stage));
 }
 
-/// The entries about the link stand under Play from the menu's first frame: until the add-on
-/// answered they rest, in the same places, so nothing below them moves.
+/// The entries about the link stand under Play from the menu's first frame and can be picked:
+/// nothing below them moves when the add-on answers.
 #[test]
 fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
     let world = World::new("link-places");
@@ -204,7 +204,7 @@ fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
     };
     let before = tops(&stage);
     assert!(before.is_sorted_by(|a, b| a.0 < b.0), "{before:?}");
-    assert_eq!(before.map(|(_, rests)| rests), [false, true, true, false]);
+    assert_eq!(before.map(|(_, rests)| rests), [false; 4]);
     let entry = |id: &str, label: &str| Action {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -221,6 +221,42 @@ fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
     assert_eq!(after.map(|(top, _)| top), before.map(|(top, _)| top), "nothing moved");
     assert!(after.iter().all(|(_, rests)| !rests), "{after:?}");
     shoot(&mut stage, "share-menu-linked");
+}
+
+/// Regression ("One moment." on a resting entry): a click on "Share link" before the add-on
+/// answered for the clip shares it, in the quality of the add-on's settings.
+#[test]
+fn a_clip_is_shared_before_the_add_on_answers() {
+    let world = World::new("link-at-once");
+    let _entry = with_copy(&world);
+    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
+        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
+            contract: bsp_addon::CONTRACT,
+            manifest: Box::new(fake::manifest("cloud-s3")),
+        }],
+        ToAddon::Watch { on: true } => {
+            vec![FromAddon::Links(Links { can_share: true, clips: Vec::new() })]
+        }
+        _ => Vec::new(),
+    }));
+    let mut stage = ready_with(world, &dial);
+    let clip = ClipId::from_u128(2).to_string();
+    stage.harness.get_by_label_contains("Round 2,").click_secondary();
+    stage.harness.run_steps(4);
+    shoot(&mut stage, "share-at-once");
+    stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).click();
+    stage.until("the job to run", |app| app.addons.job_on(&clip).is_some());
+    let sent = dial.sent();
+    let told = sent.iter().find_map(|sent| match sent {
+        ToAddon::ClipActions { video, .. } => Some(video.is_some()),
+        _ => None,
+    });
+    assert_eq!(told, Some(true), "the add-on is told where the clip lies");
+    let picked = sent.into_iter().find_map(|sent| match sent {
+        ToAddon::Invoke { action, clip, choice, .. } => Some((action, clip, choice)),
+        _ => None,
+    });
+    assert_eq!(picked, Some((SHARE_LINK.to_owned(), Some(clip), None)));
 }
 
 /// What a screen reader hears of the card of clip 2.

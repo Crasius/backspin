@@ -23,6 +23,7 @@ fn every_to_addon() -> Vec<ToAddon> {
             ask: 4,
             clips: vec![clip(), "0190f3c2a1b04c5e9d7a6b5c4d3e2f11".to_owned()],
             copies_text: true,
+            video: Some("C:\\clips\\a.mp4".to_owned()),
         },
         ToAddon::Invoke {
             job: 7,
@@ -193,7 +194,7 @@ fn the_wire_shape_of_a_message_is_as_documented() {
     );
     // A menu's ask names every clip at once, and its answer holds an offer per clip.
     let clips = vec!["07".to_owned(), "08".to_owned()];
-    let ask = ToAddon::ClipActions { ask: 3, clips, copies_text: false };
+    let ask = ToAddon::ClipActions { ask: 3, clips, copies_text: false, video: None };
     let wire = serde_json::json!({"type":"clip_actions","body":{"ask":3,"clips":["07","08"]}});
     assert_eq!(serde_json::to_value(&ask).unwrap(), wire);
     assert_eq!(serde_json::from_value::<ToAddon>(wire).unwrap(), ask, "an older app's ask");

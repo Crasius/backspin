@@ -338,8 +338,8 @@ impl Addons {
     /// new number, in parts of [`MAX_ASKED`] clips; the answers come in through the links and
     /// [`Self::offers`] reads them. The offers kept for other clips go: they are from an earlier
     /// menu, and a clip may have changed since; those of a clip asked again stay until its new
-    /// offer comes.
-    pub fn ask_offers(&mut self, clips: &[String]) {
+    /// offer comes. `video` is where the video of the first of `clips` is or was.
+    pub fn ask_offers(&mut self, clips: &[String], video: Option<&str>) {
         let ask = self.next_ask;
         self.next_ask += 1;
         let named: HashSet<&String> = clips.iter().collect();
@@ -350,8 +350,10 @@ impl Addons {
             board.actions.retain(|kept, _| named.contains(kept));
             board.asked = clips.iter().cloned().collect();
             drop(board);
-            for part in clips.chunks(MAX_ASKED) {
-                let message = ToAddon::ClipActions { ask, clips: part.to_vec(), copies_text: true };
+            for (at, part) in clips.chunks(MAX_ASKED).enumerate() {
+                let video = video.filter(|_| at == 0).map(str::to_owned);
+                let clips = part.to_vec();
+                let message = ToAddon::ClipActions { ask, clips, copies_text: true, video };
                 // A link that went meanwhile answers nothing; the menu keeps the app's entries.
                 if link.send(&message).is_err() {
                     let mut board = link.board();

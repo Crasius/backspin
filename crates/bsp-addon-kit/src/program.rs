@@ -10,7 +10,7 @@
 //!   descriptor, a thread per client. Each message goes to the add-on's handler with the
 //!   client that sent it, and behind a client's last one that it left; a pipe that does not start
 //!   leaves the add-on working without the app. Once it listens, an app that started this program
-//!   and waits hears of it ([`crate::platform::announce_served`]).
+//!   and waits hears of it (`crate::platform::announce_served`).
 //! - **`Hello`** is answered by [`welcome`] with the contract number and the manifest the
 //!   program was built with, or refused.
 //! - **The end** is the add-on's own: on `Shutdown`, when it is switched off, or when its

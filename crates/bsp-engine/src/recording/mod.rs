@@ -6,7 +6,8 @@
 //! and hands the producers back for the encoder and audio threads. Stopping is the producers'
 //! end: the control thread tells both threads to drop them, the writer reads what is left,
 //! finishes and reports through the callback, and the control thread joins it when the report
-//! arrives. Events during the recording go to [`RecordingRun::mark`], the game's round states
+//! arrives. A writer that panics reports a failed recording, so whoever waits for the report
+//! gets one. Events during the recording go to [`RecordingRun::mark`], the game's round states
 //! to [`RecordingRun::mark_round`] (only a change) and the start of each match with its facets to
 //! [`RecordingRun::mark_match`] (the recording's course; `bsp_model::clip::course`): at
 //! most [`MAX_MARKERS`] of each, later ones are dropped and logged. The facets the file is filed under are
@@ -22,6 +23,7 @@ pub(crate) mod input;
 pub(crate) mod state;
 pub(crate) mod writer;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -76,16 +78,25 @@ impl RecordingRun {
         build: impl FnOnce(feed::FeedConsumer, feed::FeedConsumer, Arc<Mutex<Marks>>) -> WriterParts,
         report: impl FnOnce(RecordingOutcome) + Send + 'static,
     ) -> Result<(Self, Feeds), String> {
-        let (video, video_out) = feed::feed(video_feed_bytes);
-        let (audio, audio_out) = feed::feed(audio_feed_bytes);
+        let (mut video, video_out) = feed::feed(video_feed_bytes);
+        let (mut audio, audio_out) = feed::feed(audio_feed_bytes);
         let markers = Arc::new(Mutex::new(Marks::default()));
         let parts = build(video_out, audio_out, Arc::clone(&markers));
         let facets = Arc::clone(&parts.facets);
         let rate_changed = Arc::clone(&parts.rate_changed);
         let thread = thread::Builder::new()
             .name("bsp-engine recording".to_owned())
-            .spawn(move || report(writer::run(parts)))
+            .spawn(move || {
+                // The parts are gone after a panic, so nothing sees them half changed.
+                let outcome = catch_unwind(AssertUnwindSafe(|| writer::run(parts)));
+                report(outcome.unwrap_or_else(|_| RecordingOutcome {
+                    entry: Err("the recording writer failed".to_owned()),
+                    cut_short: None,
+                }));
+            })
             .map_err(|e| format!("the recording writer thread: {e}"))?;
+        video.wakes(thread.thread().clone());
+        audio.wakes(thread.thread().clone());
         let run = Self { markers, facets, rate_changed, thread: Some(thread) };
         Ok((run, Feeds { video, audio }))
     }

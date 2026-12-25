@@ -555,6 +555,8 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
         let (outcome, allocations) = count_allocations(|| writer::run(parts));
         (outcome, thread_cpu(), thread_priorities(), allocations)
     });
+    video.wakes(writer.thread().clone());
+    audio.wakes(writer.thread().clone());
     let clock = QpcClock;
     let io = process_io();
     let start = clock.now();

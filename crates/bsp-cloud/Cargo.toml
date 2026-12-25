@@ -16,6 +16,7 @@ workspace = true
 test-support = ["bsp-model/test-support"]
 
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 # The byte source the player reads a clip in the cloud through, and a recording's layout
@@ -54,6 +55,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The real-MP4 fixtures the streaming tests read through the remote source.
 bsp-media = { workspace = true, features = ["test-support"] }

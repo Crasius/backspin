@@ -40,6 +40,11 @@
 //! S3 target builds every message from its own words and the target's error code, and scrubs
 //! the keys out of what a server echoed (`target::s3`, module doc).
 //!
+//! # Words
+//! A failure is told again long after it came, so it holds its cause as a message
+//! ([`bsp_i18n::Kept`]): the user hears it in the language in use, `Display` writes it in
+//! English for the log. A service's own text and Windows' stay as they came.
+//!
 //! # Nothing deletes in a bucket by itself
 //! [`Target::delete`] exists for the user's own delete in the app. No transfer calls it; the
 //! connection test removes only its own probe object.
@@ -60,6 +65,8 @@ pub mod target;
 pub mod transfer;
 pub mod verify;
 pub mod wait;
+
+bsp_i18n::catalog!("en", "de");
 
 pub use copy::CloudCopy;
 pub use platform::KeyStore;

@@ -65,6 +65,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use bsp_i18n::{Text, kept, text};
 use rusty_s3::{Bucket, S3Action};
 
 use crate::settings::{CloudTarget, S3Target as S3Settings, TargetKind};
@@ -135,7 +136,7 @@ impl S3Target {
 
     /// `CreateMultipartUpload`; the answer's text.
     fn create(&self, object: &str, checksum: bool) -> Result<String, TargetError> {
-        const WHAT: &str = "Beginning the upload";
+        const WHAT: Text = text!("call.begin");
         let headers: &[(&str, &str)] = if checksum {
             &[("x-amz-checksum-algorithm", "CRC64NVME"), ("x-amz-checksum-type", "FULL_OBJECT")]
         } else {
@@ -156,7 +157,7 @@ impl S3Target {
 
     fn call<'a, A: S3Action<'a>>(
         &self,
-        what: &'static str,
+        what: Text,
         mut action: A,
         headers: &'a [(&'a str, &'a str)],
         payload: Payload<'a>,
@@ -187,17 +188,18 @@ impl S3Target {
         let payload = Payload::Stream(body, len);
         let answer = if let Some((upload_id, number)) = part {
             let action = self.bucket.upload_part(credentials, object, number, upload_id);
-            self.call("Sending a part", action, &headers, payload)?
+            self.call(text!("call.part"), action, &headers, payload)?
         } else {
             let action = self.bucket.put_object(credentials, object);
-            self.call("Sending the object", action, &headers, payload)?
+            self.call(text!("call.object"), action, &headers, payload)?
         };
-        answer.header("etag").map(str::to_owned).ok_or_else(|| odd("Sending a part", "no ETag"))
+        let etag = answer.header("etag").map(str::to_owned);
+        etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))
     }
 
     /// `ListParts`, every page.
     fn held(&self, object: &str, upload_id: &str) -> Result<Vec<HeldPiece>, TargetError> {
-        const WHAT: &str = "Asking for the upload's parts";
+        const WHAT: Text = text!("call.parts");
         let mut held = Vec::new();
         let mut marker = None;
         loop {
@@ -207,7 +209,8 @@ impl S3Target {
                 action.set_part_number_marker(marker);
             }
             let text = self.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
-            let page = answer::held_page(&text).ok_or_else(|| odd(WHAT, "not a part list"))?;
+            let page =
+                answer::held_page(&text).ok_or_else(|| odd(WHAT, text!("odd.no_part_list")))?;
             held.extend(page.held);
             marker = page.next;
             if marker.is_none() {
@@ -218,7 +221,7 @@ impl S3Target {
 
     /// `HeadObject`, asking for the stored checksum when `with_checksum`.
     fn head(&self, object: &str, with_checksum: bool) -> Result<RemoteStat, TargetError> {
-        const WHAT: &str = "Asking for the object";
+        const WHAT: Text = text!("call.ask");
         let headers: &[(&str, &str)] =
             if with_checksum { &[("x-amz-checksum-mode", "ENABLED")] } else { &[] };
         let action = self.bucket.head_object(Some(self.wire.credentials()), object);
@@ -226,7 +229,7 @@ impl S3Target {
         let size = answer.header("content-length").and_then(|len| len.parse::<u64>().ok());
         let etag = answer.header("etag").map(str::to_owned);
         let (Some(size), Some(etag)) = (size, etag) else {
-            return Err(odd(WHAT, "no length or ETag"));
+            return Err(odd(WHAT, text!("odd.no_length")));
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme })
@@ -239,7 +242,7 @@ impl S3Target {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        const WHAT: &str = "Reading the object";
+        const WHAT: Text = text!("call.read");
         let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
         let Some(last) = range.start.checked_add(len).and_then(|end| end.checked_sub(1)) else {
             return Ok(0);
@@ -257,17 +260,13 @@ impl S3Target {
             Err(error) => return Err(error),
         };
         if answer.status != 206 && range.start > 0 {
-            return Err(TargetError::new(
-                Problem::Unsupported,
-                format!("{WHAT}: the target does not read ranges"),
-            ));
+            return Err(TargetError::of_call(Problem::Unsupported, WHAT, text!("s3.no_ranges")));
         }
         // Module doc, A replaced object.
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
         {
-            let what = format!("{WHAT}: the object was replaced since it was stored");
-            return Err(TargetError::new(Problem::Replaced, what));
+            return Err(TargetError::of_call(Problem::Replaced, WHAT, text!("s3.replaced")));
         }
         let wanted = usize::try_from(len).unwrap_or(usize::MAX);
         answer.read_into(WHAT, into.get_mut(..wanted).unwrap_or_default())
@@ -285,8 +284,8 @@ fn takes_no_header(error: &TargetError) -> bool {
 }
 
 /// An answer this module does not understand: the target is not speaking S3 as expected.
-fn odd(what: &str, why: &str) -> TargetError {
-    TargetError::new(Problem::Unsupported, format!("{what}: the answer was not understood ({why})"))
+fn odd(what: Text, why: Text) -> TargetError {
+    TargetError::of_call(Problem::Unsupported, what, kept!("odd.answer", why))
 }
 
 impl Target for S3Target {
@@ -306,7 +305,7 @@ impl Target for S3Target {
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
-        const WHAT: &str = "Beginning the upload";
+        const WHAT: Text = text!("call.begin");
         let name = place::full_name(&self.prefix, &object.name)?;
         let checksum = object.checksum && self.sends_checksums();
         let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
@@ -330,7 +329,8 @@ impl Target for S3Target {
         };
         let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
         let upload_id = answer::field(&text, "UploadId").filter(|id| !id.is_empty());
-        Ok(session(Some(upload_id.ok_or_else(|| odd(WHAT, "no upload id"))?), Vec::new()))
+        let upload_id = upload_id.ok_or_else(|| odd(WHAT, text!("odd.no_upload_id")))?;
+        Ok(session(Some(upload_id), Vec::new()))
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
@@ -338,9 +338,8 @@ impl Target for S3Target {
         let crc64nvme = piece.crc64nvme.filter(|_| session.checksum);
         let part = match &session.upload_id {
             Some(upload_id) => {
-                let number = u16::try_from(number).map_err(|_| {
-                    TargetError::new(Problem::Rejected, "an upload has at most 10,000 parts")
-                })?;
+                let number = u16::try_from(number)
+                    .map_err(|_| TargetError::new(Problem::Rejected, text!("s3.too_many_parts")))?;
                 Some((upload_id.as_str(), number))
             }
             None => None,
@@ -355,7 +354,7 @@ impl Target for S3Target {
         pieces: &[PieceDone],
         crc64nvme: Option<u64>,
     ) -> Result<RemoteRef, TargetError> {
-        const WHAT: &str = "Finishing the upload";
+        const WHAT: Text = text!("call.finish");
         let Some(upload_id) = &session.upload_id else {
             let etag = pieces.first().map(|piece| piece.etag.clone());
             return Ok(RemoteRef { object: session.object.clone(), etag });
@@ -378,7 +377,7 @@ impl Target for S3Target {
         if let Some(error) = answer::error_in(WHAT, 200, &text) {
             return Err(error);
         }
-        let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, "no ETag"))?;
+        let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, text!("odd.no_etag")))?;
         Ok(RemoteRef { object: session.object.clone(), etag: Some(etag) })
     }
 
@@ -388,11 +387,11 @@ impl Target for S3Target {
         };
         let credentials = Some(self.wire.credentials());
         let action = self.bucket.abort_multipart_upload(credentials, &session.object, upload_id);
-        self.call("Aborting the upload", action, &[], Payload::None).map(|_| ())
+        self.call(text!("call.abort"), action, &[], Payload::None).map(|_| ())
     }
 
     fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
-        const WHAT: &str = "Listing the unfinished uploads";
+        const WHAT: Text = text!("call.unfinished");
         let prefix = match object {
             Some(name) => place::full_name(&self.prefix, name)?,
             None if self.prefix.is_empty() => String::new(),
@@ -411,8 +410,8 @@ impl Target for S3Target {
                 query.insert("upload-id-marker", upload_id.as_str());
             }
             let text = self.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
-            let page =
-                answer::unfinished_page(&text).ok_or_else(|| odd(WHAT, "not a list of uploads"))?;
+            let page = answer::unfinished_page(&text)
+                .ok_or_else(|| odd(WHAT, text!("odd.no_upload_list")))?;
             // A prefix also matches longer names; an object's uploads are the ones of its name.
             let of_object = |upload: &Session| object.is_none() || upload.object == prefix;
             uploads.extend(page.uploads.into_iter().filter(of_object));

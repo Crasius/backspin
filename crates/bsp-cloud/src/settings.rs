@@ -38,6 +38,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
@@ -175,11 +176,11 @@ pub enum AgeUnit {
 impl AgeUnit {
     pub const ALL: [Self; 3] = [Self::Days, Self::Weeks, Self::Months];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Days => "Days",
-            Self::Weeks => "Weeks",
-            Self::Months => "Months",
+            Self::Days => t!("age.days"),
+            Self::Weeks => t!("age.weeks"),
+            Self::Months => t!("age.months"),
         }
     }
 }

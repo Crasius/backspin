@@ -225,7 +225,7 @@ fn a_folder_that_is_gone_is_unreachable_and_never_made_anew() {
     let target = ShareTarget::new(&gone.to_string_lossy(), None).unwrap();
     let checked = target.check().unwrap_err();
     assert_eq!(checked.problem, Problem::Unreachable);
-    assert!(checked.what.contains("was not found"), "{}", checked.what);
+    assert!(checked.what.source().contains("was not found"), "{checked}");
     let plan = ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
         size: ByteSize::from_bytes(10),

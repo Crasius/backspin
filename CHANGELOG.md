@@ -2,6 +2,10 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.7.3
+
+- **Share a clip by a link.** With a Backspin Cloud plan that includes it, right-click a clip and choose "Share link". Backspin uploads the clip and copies the link, and anyone who has it can watch the clip in a browser. Pick **Raw** for the picture exactly as you recorded it, or **Plays everywhere** for a smaller 1080p copy that works on every phone and PC. "Copy link" and "Stop sharing" are in the same menu.
+
 ## v0.7.2
 
 - Backspin Cloud can now keep clips at more than one storage provider in the EU. If you use Backspin Cloud, install this version: a later change of the provider then needs nothing from you.

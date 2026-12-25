@@ -12,6 +12,7 @@
 //!
 //! Escape, a click on the scrim and Cancel leave the clip as it is.
 
+use bsp_i18n::t;
 use egui::{Id, Ui};
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
@@ -21,8 +22,6 @@ use super::overlay::Removal;
 use super::session::{Cut, Delete};
 
 /// Delete's line (module doc).
-const DELETE_BODY: &str = "The clip is deleted permanently. This can't be undone.";
-
 /// A question's words.
 struct Words<'a> {
     id: &'static str,
@@ -40,9 +39,13 @@ pub(super) fn show(ui: &Ui, stage: &mut Stage<'_>) {
 
 fn delete(ui: &Ui, stage: &mut Stage<'_>) {
     let Delete::Asking { is_new } = stage.session.delete else { return };
-    let heading = format!("Delete \u{201c}{}\u{201d}?", stage.session.shown_title());
-    let words =
-        Words { id: "editor delete", heading: &heading, body: DELETE_BODY, yes: "Delete clip" };
+    let heading = t!("delete.title", title = stage.session.shown_title());
+    let words = Words {
+        id: "editor delete",
+        heading: &heading,
+        body: t!("delete.body"),
+        yes: t!("delete.yes"),
+    };
     match ask(ui, &words, is_new) {
         Answer::Yes => stage.intents.push(Intent::ConfirmDelete),
         Answer::No => stage.intents.push(Intent::CancelDelete),
@@ -52,15 +55,10 @@ fn delete(ui: &Ui, stage: &mut Stage<'_>) {
 
 fn cut(ui: &Ui, stage: &mut Stage<'_>) {
     let Cut::Asking { is_new } = stage.session.cut else { return };
-    let heading = format!("Trim \u{201c}{}\u{201d}?", stage.session.shown_title());
+    let heading = t!("cut.title", title = stage.session.shown_title());
     let drops_sound = stage.session.keep.iter().any(|is_kept| !is_kept);
-    let body = if drops_sound {
-        "Everything outside the kept part and the sound tracks switched off are removed from \
-         its file. This cannot be undone."
-    } else {
-        "Everything outside the kept part is removed from its file. This cannot be undone."
-    };
-    let words = Words { id: "editor cut", heading: &heading, body, yes: "Trim clip" };
+    let body = if drops_sound { t!("cut.body_sound") } else { t!("cut.body") };
+    let words = Words { id: "editor cut", heading: &heading, body, yes: t!("cut.yes") };
     match ask(ui, &words, is_new) {
         Answer::Yes => stage.intents.push(Intent::ConfirmCut),
         Answer::No => stage.intents.push(Intent::CancelCut),
@@ -72,14 +70,12 @@ fn cut(ui: &Ui, stage: &mut Stage<'_>) {
 fn remove_input(ui: &Ui, stage: &mut Stage<'_>) {
     let Some(overlay) = stage.session.overlay.as_ref() else { return };
     let Removal::Asking { is_new } = overlay.removal else { return };
-    let heading =
-        format!("Remove the input data of \u{201c}{}\u{201d}?", stage.session.shown_title());
+    let heading = t!("remove_input.title", title = stage.session.shown_title());
     let words = Words {
         id: "editor remove input",
         heading: &heading,
-        body: "The mouse movement and key presses recorded with this clip are deleted, and its \
-               overlay with them. The video stays. This cannot be undone.",
-        yes: "Remove data",
+        body: t!("remove_input.body"),
+        yes: t!("remove_input.yes"),
     };
     let answer = ask(ui, &words, is_new);
     let Some(overlay) = stage.session.overlay.as_mut() else { return };

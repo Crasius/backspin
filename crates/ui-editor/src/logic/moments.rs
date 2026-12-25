@@ -26,6 +26,7 @@
 //! - **Groups.** Moments at one time are one group ([`groups`]): one plate on the strip, one
 //!   place for the full-screen pill's "Moment 2 of 3", one preview label ("Kill, round won").
 
+use bsp_i18n::{inside, t};
 use bsp_model::clip::ClipMarker;
 use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::time::TimeSpan;
@@ -71,7 +72,7 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
         .map(|marker| {
             let label = kinds::label_of(kinds, marker);
             let time = timecode::clock(marker.at);
-            let name = format!("Jump to the {} at {time}", label.to_lowercase());
+            let name = t!("moments.jump", moment = inside(&label), time = &time);
             Moment { at: marker.at, mark: kinds::mark_of(kinds, &marker.kind), label, time, name }
         })
         .collect();
@@ -102,7 +103,7 @@ pub fn groups(moments: &[Moment]) -> Vec<Group> {
                 words.push_str(&moment.label);
             } else {
                 words.push_str(", ");
-                words.push_str(&moment.label.to_lowercase());
+                words.push_str(&inside(&moment.label));
             }
         }
         groups.push(Group { at: first.at, moments: start..end, words });

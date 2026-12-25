@@ -5,7 +5,7 @@ use egui::epaint::{ClippedShape, Shape};
 use egui::{Color32, Key, Rect};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::Labels;
-use ui_theme::test_support::clip_audit::{self, WINDOWS};
+use ui_theme::test_support::clip_audit::WINDOWS;
 
 use crate::rig::Rig;
 
@@ -61,34 +61,43 @@ fn save_as_new_clip_is_the_one_primary_button_after_cancel_and_trim_this_clip() 
 
 #[test]
 fn the_stages_states_fit_every_window() {
-    let mut rig = Rig::open("audit", Labels::Off);
-    let mut found = clip_audit::audit(&mut rig.harness, "viewer", &WINDOWS);
+    audit_stages("en");
+}
+
+#[test]
+fn the_stages_states_fit_every_window_in_german() {
+    audit_stages("de");
+}
+
+fn audit_stages(tag: &str) {
+    let mut rig = Rig::open(&format!("audit-{tag}"), Labels::Off);
+    let mut found = rig.audit(tag, "viewer", &WINDOWS);
 
     rig.press(Key::F2);
     rig.harness.run_steps(2);
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer renaming", &WINDOWS));
+    found.extend(rig.audit(tag, "viewer renaming", &WINDOWS));
     rig.press(Key::Escape);
     rig.harness.run_steps(2);
 
     rig.press(Key::C);
     rig.harness.run_steps(3);
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer collections", &WINDOWS));
+    found.extend(rig.audit(tag, "viewer collections", &WINDOWS));
     rig.press(Key::Escape);
     rig.press(Key::Period);
     rig.settle_on(1);
     rig.press(Key::I);
     rig.harness.run_steps(2);
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer cutting", &WINDOWS));
+    found.extend(rig.audit(tag, "viewer cutting", &WINDOWS));
     rig.press(Key::Escape);
     rig.press(Key::Delete);
     rig.harness.run_steps(2);
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer asking to delete", &WINDOWS));
+    found.extend(rig.audit(tag, "viewer asking to delete", &WINDOWS));
     rig.press(Key::Escape);
     rig.harness.run_steps(2);
 
     rig.press(Key::E);
     rig.press(Key::I);
     rig.harness.run_steps(2);
-    found.extend(clip_audit::audit(&mut rig.harness, "trim", &WINDOWS));
+    found.extend(rig.audit(tag, "trim", &WINDOWS));
     assert!(found.is_empty(), "{found:#?}");
 }

@@ -35,6 +35,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::time::TimeSpan;
 use egui::{Align, Color32, Layout, Rect, RichText, Ui, vec2};
 use ui_player::{ClipSource, FailReason, Player, PlayerState, Wake};
@@ -54,7 +55,7 @@ pub enum Fare {
     /// The player waits for bytes.
     Buffering,
     /// The stream ended; why, in the user's words.
-    Lost(String),
+    Lost(Kept),
 }
 
 /// The parts of a copy that play without a fetch (module doc, What is buffered).
@@ -107,7 +108,7 @@ pub trait RemoteStream: Send {
 }
 
 /// What an opener hands over: the player's source and the stream's handle.
-pub type Opened = Result<(ClipSource, Box<dyn RemoteStream>), String>;
+pub type Opened = Result<(ClipSource, Box<dyn RemoteStream>), Kept>;
 
 /// Opens a clip's copy; it blocks, so the stage calls it on a thread of its own.
 pub type Opener = Arc<dyn Fn() -> Opened + Send + Sync>;
@@ -115,7 +116,7 @@ pub type Opener = Arc<dyn Fn() -> Opened + Send + Sync>;
 /// A clip only on a copy, as the app hands it to [`super::Editor::open_remote`].
 pub struct RemoteClip {
     /// Where the copy is ("Backblaze B2").
-    pub label: String,
+    pub label: Kept,
     pub open: Opener,
     /// Makes the clip's timeline strip from the copy when none was kept (`crate::strips`).
     pub strip: Option<StripMaker>,
@@ -124,12 +125,12 @@ pub struct RemoteClip {
 enum Phase {
     Connecting(Receiver<Opened>),
     Playing(Box<dyn RemoteStream>),
-    Failed(String),
+    Failed(Kept),
 }
 
 /// The open clip's copy (module doc).
 pub(super) struct Remote {
-    label: String,
+    label: Kept,
     open: Opener,
     /// Wakes the UI once an open has its answer.
     wake: Wake,
@@ -147,10 +148,10 @@ pub(super) struct Remote {
 fn unplayable(reason: FailReason) -> &'static str {
     match reason {
         FailReason::Missing | FailReason::Locked | FailReason::Unreadable => {
-            "The copy could not be read."
+            t!("remote.unread")
         }
-        FailReason::Damaged => "The copy is damaged and cannot be played.",
-        FailReason::NoVideo => "The copy has no video.",
+        FailReason::Damaged => t!("remote.damaged"),
+        FailReason::NoVideo => t!("remote.no_video"),
         FailReason::Unsupported | FailReason::Decoder | FailReason::Video(_) => reason.sentence(),
     }
 }
@@ -200,7 +201,7 @@ impl Remote {
             }
             Ok(Err(sentence)) => Phase::Failed(sentence),
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Phase::Failed("The copy did not open.".to_owned()),
+            Err(TryRecvError::Disconnected) => Phase::Failed(text!("remote.unopened").into()),
         };
     }
 
@@ -222,12 +223,12 @@ impl Remote {
     /// What the picture says now, and whether it is a failure; `None` while the copy plays
     /// well (module doc, One message). `player` is the player's state.
     fn words(&self, player: PlayerState) -> Option<(String, bool)> {
-        let buffering = || Some(("Buffering\u{2026}".to_owned(), false));
+        let buffering = || Some((t!("remote.buffering").to_owned(), false));
         match &self.phase {
-            Phase::Connecting(_) => Some((format!("Connecting to {}\u{2026}", self.label), false)),
-            Phase::Failed(sentence) => Some((sentence.clone(), true)),
+            Phase::Connecting(_) => Some((t!("remote.connecting", place = &self.label), false)),
+            Phase::Failed(sentence) => Some((sentence.said(), true)),
             Phase::Playing(stream) => match (stream.fare(), player) {
-                (Fare::Lost(sentence), _) => Some((sentence, true)),
+                (Fare::Lost(sentence), _) => Some((sentence.said(), true)),
                 (_, PlayerState::Failed(reason)) => Some((unplayable(reason).to_owned(), true)),
                 (Fare::Buffering, _) => buffering(),
                 (Fare::Ready, _) if self.ahead.starved => buffering(),
@@ -263,7 +264,7 @@ impl Drop for WokenLast {
 /// takes any more (the clip closed while its copy opened) is a stream nobody would ever close: it
 /// is closed here, so its add-on stops fetching the clip (such a stream once went on fetching the
 /// whole clip until the app ended).
-pub fn open_on_thread(open: &Opener, wake: Wake) -> Result<Receiver<Opened>, String> {
+pub fn open_on_thread(open: &Opener, wake: Wake) -> Result<Receiver<Opened>, Kept> {
     let (answer, waiting) = mpsc::channel();
     let open = Arc::clone(open);
     let started = std::thread::Builder::new().name("remote-open".to_owned()).spawn(move || {
@@ -275,7 +276,9 @@ pub fn open_on_thread(open: &Opener, wake: Wake) -> Result<Receiver<Opened>, Str
             stream.close();
         }
     });
-    started.map(|_| waiting).map_err(|error| format!("The copy did not open: {error}."))
+    started
+        .map(|_| waiting)
+        .map_err(|error| kept!("remote.unopened_why", error = error.to_string()))
 }
 
 fn connect(open: &Opener, wake: &Wake) -> Phase {
@@ -315,7 +318,7 @@ fn plate(ui: &mut Ui, picture: Rect, (words, failed): (&str, bool)) -> bool {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.label(RichText::new(words).font(TypeRole::Body.font()).color(ink));
                 ui.add_space(tokens::SPACE_S);
-                failed && Button::secondary("Try again").show(ui).clicked()
+                failed && Button::secondary(t!("try_again")).show(ui).clicked()
             })
             .inner
         })
@@ -332,7 +335,7 @@ mod tests {
     #[test]
     fn an_open_wakes_the_ui_once_its_answer_is_there_also_when_the_opener_panicked() {
         let why = "Cloud storage (S3) is switched off.";
-        let fails: Opener = Arc::new(move || Err(why.to_owned()));
+        let fails: Opener = Arc::new(move || Err(why.into()));
         let panics: Opener = Arc::new(|| panic!("the opener fails"));
         for (open, expected) in [(fails, Some(why)), (panics, None)] {
             let (woken, wakes) = mpsc::channel();
@@ -344,7 +347,7 @@ mod tests {
             wakes.recv().unwrap();
             let answer = waiting.try_recv();
             match expected {
-                Some(why) => assert!(matches!(answer, Ok(Err(said)) if said == why)),
+                Some(why) => assert!(matches!(answer, Ok(Err(said)) if said.said() == why)),
                 None => assert!(matches!(answer, Err(TryRecvError::Disconnected))),
             }
         }

@@ -25,6 +25,7 @@
 //!   of the playhead in black at 52 %, the cut parts at 66 %, and the preview as the 384 wide card
 //!   with the moment within [`NEAR_CARD`] of the pointer.
 
+use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::{self, tokens};
@@ -73,8 +74,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let dragging = stage.session.drag.map(|drag| drag.grab);
     let hover = stage.session.hover.at.filter(|_| dragging.is_none());
     let popup = match dragging {
-        Some(Grab::Start) => Some((kept_at.0, Some("Start"), kept.start())),
-        Some(Grab::End) => Some((kept_at.1, Some("End"), kept.kept_end(&grid))),
+        Some(Grab::Start) => Some((kept_at.0, Some(Grab::Start), kept.start())),
+        Some(Grab::End) => Some((kept_at.1, Some(Grab::End), kept.kept_end(&grid))),
         Some(Grab::Scrub) => None,
         None => rested(ui, stage).map(|at| (at, None, stage.session.time_at(at))),
     };
@@ -103,11 +104,12 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         band(ui.painter(), rect, (&buffered.spans, raised), palette.accent);
     }
 
-    let Some((at, word, time)) = popup else { return };
+    let Some((at, edge, time)) = popup else { return };
     let frame = held.and_then(|strip| strip.cell_at(at));
     let session = &mut *stage.session;
-    let time_text = match word {
-        Some(word) => session.texts.popup.labelled(word, time, i64::from(word == "End")),
+    let time_text = match edge {
+        Some(Grab::End) => session.texts.popup.labelled(t!("trim.end"), time, 1),
+        Some(_) => session.texts.popup.labelled(t!("trim.start"), time, 0),
         None => session.texts.hover.of(time),
     };
     let x = filmstrip::x_at(rect, at);
@@ -179,7 +181,7 @@ fn input(
     let area = rect.expand2(vec2(tokens::HANDLE_WIDTH, look.handle_overhang()));
     let response = ui.interact(area, Id::unique(SURFACE), Sense::click_and_drag());
     response.widget_info(|| {
-        WidgetInfo::slider(response.enabled(), f64::from(playhead * 100.0), "Position in the clip")
+        WidgetInfo::slider(response.enabled(), f64::from(playhead * 100.0), t!("strip.name"))
     });
     press(stage, &response, rect, (kept_at, look));
     rest(stage, &response, rect);

@@ -11,6 +11,7 @@
 //! - **The gains** are in percent of a track's level, one per track in file order, 0 for a track
 //!   left out (`bsp_ipc::SoundAsk::Mix`); the app turns them into the preset's sound.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::{AudioTrackKind, Sidecar};
 use bsp_model::settings::{ClipFacts, clip_facts};
 use bsp_model::time::TimeSpan;
@@ -18,7 +19,7 @@ use bsp_model::time::TimeSpan;
 use crate::logic::timecode;
 
 /// The line under the list: a re-encoding export says so before it runs (rule `ui`).
-pub const NOTE: &str = "Re-encodes a copy into the Exports folder.";
+pub const NOTE: Text = text!("export.note");
 
 /// What an export from the stage takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +48,8 @@ pub fn facts(sidecar: &Sidecar, part: Part, gains: &[u16]) -> ClipFacts {
 /// The head line, left and right: what is taken and its tracks (module doc).
 pub fn head(part: Part, kinds: &[AudioTrackKind], gains: &[u16]) -> [String; 2] {
     let taken = match part {
-        Part::Whole(length) => format!("Whole clip, {}", timecode::clock(length)),
-        Part::Kept(length) => format!("Kept part, {}", timecode::hundredths(length)),
+        Part::Whole(length) => t!("export.whole", length = timecode::clock(length)),
+        Part::Kept(length) => t!("export.kept", length = timecode::hundredths(length)),
     };
     let kept: Vec<&str> = kinds
         .iter()
@@ -57,8 +58,8 @@ pub fn head(part: Part, kinds: &[AudioTrackKind], gains: &[u16]) -> [String; 2] 
         .map(|(_, kind)| kind.label())
         .collect();
     let sound = match kept.as_slice() {
-        [] => "No sound".to_owned(),
-        [one] if kinds.len() > 1 => format!("{one} only"),
+        [] => t!("export.no_sound").to_owned(),
+        [one] if kinds.len() > 1 => t!("export.one_track", track = *one),
         all => all.join(", "),
     };
     [taken, sound]

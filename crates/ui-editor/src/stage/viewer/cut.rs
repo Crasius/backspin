@@ -1,6 +1,7 @@
 //! The time row and the actions revealed by the first edit. Both already have their
 //! space when a clip opens so neither the picture nor the handle under the pointer moves.
 
+use bsp_i18n::t;
 use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -30,14 +31,14 @@ pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
         painter.text(
             pos2(left, y),
             Align2::LEFT_CENTER,
-            "Start",
+            t!("trim.start"),
             TypeRole::Body.font(),
             palette.text_secondary,
         );
         painter.text(
             pos2(right, y),
             Align2::RIGHT_CENTER,
-            "End",
+            t!("trim.end"),
             TypeRole::Body.font(),
             palette.text_secondary,
         );
@@ -48,7 +49,7 @@ pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
         {
             painter.text(pos2(x, y), align, value, TypeRole::Control.font(), palette.text_strong);
         }
-        let hint = if wide { "Drag either end to trim" } else { "Drag ends to trim" };
+        let hint = if wide { t!("trim.drag") } else { t!("trim.drag_short") };
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
@@ -68,13 +69,12 @@ pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
     );
     let width = tokens::ROW_STEPPER_WIDTH;
     let edges = [
-        (left + inset, "Start", start, "Start one frame earlier", "Start one frame later"),
-        (right - width - inset, "End", end, "End one frame earlier", "End one frame later"),
+        (left + inset, start, (t!("trim.start_less"), t!("trim.start_more")), true),
+        (right - width - inset, end, (t!("trim.end_less"), t!("trim.end_more")), false),
     ];
-    for (x, label, value, less, more) in edges {
+    for (x, value, tips, is_start) in edges {
         let area = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
-        let steps =
-            ui_widgets::within(ui, area, |ui| stepper::stepper(ui, value, (less, more), width));
+        let steps = ui_widgets::within(ui, area, |ui| stepper::stepper(ui, value, tips, width));
         let delta = if steps.less.clicked() {
             -1
         } else if steps.more.clicked() {
@@ -82,7 +82,7 @@ pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
         } else {
             continue;
         };
-        stage.intents.push(if label == "Start" {
+        stage.intents.push(if is_start {
             Intent::StepStart(delta)
         } else {
             Intent::StepEnd(delta)
@@ -105,36 +105,30 @@ pub(super) fn actions(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let snap = stage.switches.snaps;
     let looping = stage.switches.loops;
     let busy = stage.session.cut == Cut::Writing;
-    let cut = Button::secondary("Trim this clip").bar();
+    let cut = Button::secondary(t!("save.cut")).bar();
     let cut = if busy { cut.busy(true) } else { cut };
-    let save = Button::primary("Save as new clip").bar();
+    let save = Button::primary(t!("save.new")).bar();
     let save = if stage.is_saving { save.busy(true) } else { save };
     let save = if wide { save.key_hint("Enter") } else { save };
     ui_widgets::within(ui, row, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if Button::subtle("Cancel").bar().tooltip("Discard this trim (Esc)").show(ui).clicked()
+            if Button::subtle(t!("cancel")).bar().tooltip(t!("trim.discard_tip")).show(ui).clicked()
             {
                 stage.intents.push(Intent::Cancel);
             }
             let moments = if wide {
-                Button::secondary("Snap to moments").with_icon(icons::MOMENTS)
+                Button::secondary(t!("trim.snap")).with_icon(icons::MOMENTS)
             } else {
-                Button::icon(icons::MOMENTS, "Snap to moments")
+                Button::icon(icons::MOMENTS, t!("trim.snap"))
             };
-            if moments
-                .bar()
-                .pressed(snap)
-                .tooltip("Snap to moments (hold Alt to bypass)")
-                .show(ui)
-                .clicked()
-            {
+            if moments.bar().pressed(snap).tooltip(t!("trim.snap_tip")).show(ui).clicked() {
                 stage.intents.push(Intent::Snap(!snap));
             }
-            if Button::secondary("Loop")
+            if Button::secondary(t!("trim.loop"))
                 .bar()
                 .pressed(looping)
-                .tooltip("Repeat the kept part")
+                .tooltip(t!("trim.repeat_tip"))
                 .show(ui)
                 .clicked()
             {

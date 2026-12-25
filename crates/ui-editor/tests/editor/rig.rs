@@ -19,6 +19,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
 use bsp_store::library::ClipEntry;
@@ -29,6 +30,7 @@ use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
 use ui_player::{Env, Picture, Player, Sound, Surface};
+use ui_theme::test_support::clip_audit::{self, Window};
 use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
 
@@ -286,6 +288,22 @@ impl Rig {
             EditorAction::Updated(entry) => Some(entry.clone()),
             _ => None,
         })
+    }
+
+    /// The clip audit of what is up, in the language `tag`; the words are English again after it,
+    /// so a test goes on by the English names.
+    pub fn audit(&mut self, tag: &str, screen: &str, windows: &[Window]) -> Vec<String> {
+        self.speak(tag);
+        let found = clip_audit::audit(&mut self.harness, &format!("{screen} ({tag})"), windows);
+        self.speak("en");
+        found
+    }
+
+    /// Says everything in the language `tag` from the next frame on, as the app's switch does.
+    pub fn speak(&mut self, tag: &str) {
+        if set_language(Language::of_tag(tag).expect("a language of the app")) {
+            self.harness.run_steps(2);
+        }
     }
 
     pub fn clip_path(&self) -> &Path {

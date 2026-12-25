@@ -25,6 +25,7 @@
 //! blurs, darkened to about 42 % and with a darker edge. It changes only when the playhead enters
 //! another cell, and nothing is decoded for it.
 
+use bsp_i18n::t;
 use egui::{Color32, Id, Rect, Response, Sense, Ui, pos2};
 use ui_player::{FailReason, PlayerState, fit};
 use ui_theme::theme::tokens;
@@ -186,21 +187,20 @@ fn placeholder(ui: &Ui, stage: &Stage<'_>, rect: Rect) {
 
 /// The clip does not play: the reason in a plain sentence and the way out that fits it.
 fn failed(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, reason: FailReason) {
+    let (again, show) = ([t!("try_again")], [t!("show_in_folder")]);
     let ways = match reason {
-        FailReason::Missing => Ways::with("Open folder", &["Try again"]),
-        FailReason::Locked | FailReason::Unreadable => Ways::with("Try again", &["Show in folder"]),
+        FailReason::Missing => Ways::with(t!("open_folder"), &again),
+        FailReason::Locked | FailReason::Unreadable => Ways::with(again[0], &show),
         FailReason::Damaged
         | FailReason::Unsupported
         | FailReason::NoVideo
         | FailReason::Decoder
-        | FailReason::Video(_) => Ways::one("Show in folder"),
+        | FailReason::Video(_) => Ways::one(show[0]),
     };
     // Centred in the picture, where the frame would stand.
     let chosen = ui_widgets::within(ui, rect, |ui| {
-        ui.vertical_centered(|ui| {
-            states::error(ui, ("This clip does not play", reason.sentence()), ways)
-        })
-        .inner
+        ui.vertical_centered(|ui| states::error(ui, (t!("video.failed"), reason.sentence()), ways))
+            .inner
     });
     let intent = match (reason, chosen) {
         (FailReason::Missing, Some(0)) => Intent::OpenFolder,

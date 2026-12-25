@@ -96,7 +96,7 @@ pub(super) struct Full {
     /// The button the preview stands by.
     pub peek_anchor: Anchor,
     pub sheet: bool,
-    said: Option<(Pill, f64)>,
+    said: Option<(Said, Pill, f64)>,
     flash: Option<(Icon, f64)>,
     pub end: Option<End>,
     /// The Moments popup's count and the Sound popup's levels, rewritten when they change
@@ -135,6 +135,15 @@ impl Full {
         }
     }
 
+    /// Writes its kept words again, in the language in use now.
+    pub fn write_words(&mut self) {
+        self.count = Default::default();
+        self.levels = Default::default();
+        if let Some((said, pill, _)) = &mut self.said {
+            *pill = feedback::pill(*said);
+        }
+    }
+
     /// Stops the end card's countdown (a key, Stay here); the card stays.
     pub fn stop(&mut self) {
         if let Some(end) = self.end.as_mut() {
@@ -157,7 +166,7 @@ impl Full {
 
     /// Answers with the pill of `said` from `now`, in place of the one before.
     fn say(&mut self, said: Said, now: f64) {
-        self.said = Some((feedback::pill(said), now));
+        self.said = Some((said, feedback::pill(said), now));
     }
 
     /// X in full screen (`super::presets`): the chrome comes back as on a pointer move, since the

@@ -31,6 +31,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::{Value, t};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_store::library::ClipEntry;
@@ -41,7 +42,7 @@ use ui_theme::text;
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::toasts::{Toasts, WaysOut};
-use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::slider;
 
 use super::section::{self, GAP};
@@ -59,13 +60,6 @@ const ROW: f32 = tokens::HEAD_CONTROL;
 const NOTE: f32 = 22.0;
 /// How long the line of an ended export stays, in seconds. Ours: long enough to read it.
 const FRESH: f64 = 8.0;
-const SAVE: &str = "Save with overlay";
-const TIP: &str = "Write a new clip with the overlay in its picture. This re-encodes the video; \
-                   the clip itself stays as it is.";
-const REENCODES: &str = "Re-encodes the video into a new clip.";
-const CANCEL_TIP: &str = "Stop the save. Nothing is kept of it.";
-/// What screen readers call the bar.
-const PROGRESS: &str = "Save with overlay";
 
 /// The stage's export and how the last one ended (module doc).
 #[derive(Default)]
@@ -89,11 +83,11 @@ pub(in crate::stage) enum Told {
 }
 
 impl Told {
-    const fn line(self) -> &'static str {
+    fn line(self) -> &'static str {
         match self {
-            Self::Done => "Saved as a new clip.",
-            Self::Cancelled => "The save was cancelled.",
-            Self::Failed => "The clip was not saved.",
+            Self::Done => t!("overlay.save.done"),
+            Self::Cancelled => t!("overlay.save.cancelled"),
+            Self::Failed => t!("overlay.save.failed"),
         }
     }
 }
@@ -130,11 +124,11 @@ impl Row {
     }
 
     /// The line under the bar, or the result's.
-    const fn note(self) -> &'static str {
+    fn note(self) -> &'static str {
         match self.below {
             Below::Told(told, _) => told.line(),
-            Below::Running { is_cancelling: true, .. } => "Cancelling the save\u{2026}",
-            Below::Running { .. } | Below::Nothing => REENCODES,
+            Below::Running { is_cancelling: true, .. } => t!("overlay.save.cancelling"),
+            Below::Running { .. } | Below::Nothing => t!("overlay.save.reencodes"),
         }
     }
 }
@@ -173,23 +167,23 @@ impl Exports {
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
                 (running.watch.fraction(), running.watch.is_cancelled());
-            let blocker = Some("The clip is being saved with the overlay.");
+            let blocker = Some(t!("overlay.save.busy"));
             return Some(Row { blocker, below: Below::Running { fraction, is_cancelling } });
         }
         let game = &session.entry.sidecar.game;
         let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
         let blocker = if self.running.is_some() {
-            Some("Another clip is being saved with the overlay.")
+            Some(t!("overlay.save.other_busy"))
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
-            Some("The clip is being changed.")
+            Some(t!("overlay.save.changing"))
         } else if !shown.on {
-            Some("Switch the overlay on to save it.")
+            Some(t!("overlay.save.is_off"))
         } else if !shown.mouse.on && !shown.keys.on {
-            Some("Switch Mouse or Keys on to save it.")
+            Some(t!("overlay.save.no_part"))
         } else {
             match overlay.layer.state {
-                State::Loading => Some("The input data is still loading."),
-                State::Unreadable(_) => Some("The input data cannot be read."),
+                State::Loading => Some(t!("overlay.save.loading")),
+                State::Unreadable(_) => Some(t!("overlay.save.unreadable")),
                 State::Ready(_) => None,
             }
         };
@@ -251,14 +245,14 @@ pub(in crate::stage) fn ended(
     let told = match result {
         Ok(entry) => {
             if !is_open {
-                toasts.success(now, "Saved with the overlay as a new clip.", Some(folder));
+                toasts.success(now, t!("overlay.save.saved"), Some(folder));
             }
             editor.actions.push(EditorAction::Saved(*entry));
             Told::Done
         }
         Err(ExportFailure::Cancelled) => Told::Cancelled,
         Err(failure) => {
-            let text = format!("The clip was not saved with the overlay. {}", failure.sentence());
+            let text = t!("overlay.save.failed_why", reason = failure.sentence());
             toasts.error(now, text, WaysOut::new(folder));
             Told::Failed
         }
@@ -266,14 +260,25 @@ pub(in crate::stage) fn ended(
     editor.exports.told = Some((source, told, now + FRESH));
 }
 
+/// What the head's action says: fewer words in a narrow panel.
+fn head_words(ui: &Ui) -> &'static str {
+    let is_narrow = ui.available_width() < tokens::viewer::PANEL;
+    if is_narrow { t!("overlay.save.short") } else { t!("overlay.save.name") }
+}
+
+/// The width [`head`] takes; none where the clip has no such export.
+pub(super) fn head_width(ui: &Ui, stage: &Stage<'_>) -> f32 {
+    stage.overlay_export.map_or(0.0, |_| buttons::inline_action_width(ui, head_words(ui)))
+}
+
 /// "Save with overlay" at the right end of the head's `room` (module doc).
 pub(super) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
     let Some(row) = stage.overlay_export else { return };
     let is_free = row.blocker.is_none();
-    let words = if ui.available_width() < tokens::viewer::PANEL { "Save" } else { SAVE };
-    let (_, shown) = section::action(ui, room, (words, SAVE), is_free);
+    let (name, words) = (t!("overlay.save.name"), head_words(ui));
+    let (_, shown) = section::action(ui, room, (words, name), is_free);
     // A greyed action tells its reason on hover too, as a disabled widget's own tip.
-    let tip = row.blocker.unwrap_or(TIP);
+    let tip = row.blocker.unwrap_or_else(|| t!("overlay.save.tip"));
     if shown.on_hover_text(tip).on_disabled_hover_text(tip).clicked() && is_free {
         stage.intents.push(Intent::ExportOverlay);
     }
@@ -317,19 +322,22 @@ fn progress(ui: &mut Ui, stage: &mut Stage<'_>, fraction: Option<f32>, is_cancel
     let palette = theme::palette(ui.ctx());
     let font = TypeRole::Small.font();
     let ink = palette.text_primary;
-    let widest = text::line(ui, "100%", font.clone(), ink, f32::INFINITY).size();
-    let cancel = Button::subtle("Cancel");
+    let widest =
+        text::line(ui, &t!("overlay.save.percent", part = 100), font.clone(), ink, f32::INFINITY)
+            .size();
+    let cancel = Button::subtle(t!("cancel"));
     let bar = (ui.available_width() - widest.x - cancel.width(ui) - 2.0 * GAP).max(0.0);
-    slider::progress_bar(ui, fraction, bar, PROGRESS);
+    slider::progress_bar(ui, fraction, bar, t!("overlay.save.name"));
     let (slot, _) = ui.allocate_exact_size(widest, Sense::hover());
     if let Some(fraction) = fraction {
-        let percent = format!("{:.0}%", (fraction * 100.0).floor());
+        let part = Value::decimal(f64::from((fraction * 100.0).floor()), 0);
+        let percent = t!("overlay.save.percent", part);
         let galley = text::line(ui, &percent, font, ink, f32::INFINITY);
         let at = pos2(slot.right() - galley.size().x, slot.top());
         ui.painter().galley(at, galley, ink);
     }
     let shown = ui.add_enabled_ui(!is_cancelling, |ui| cancel.show(ui)).inner;
-    if shown.on_hover_text(CANCEL_TIP).clicked() {
+    if shown.on_hover_text(t!("overlay.save.cancel_tip")).clicked() {
         stage.intents.push(Intent::CancelExport);
     }
 }

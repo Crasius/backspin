@@ -11,6 +11,7 @@
 //! - **The favourite**: "Added to Favourites" or "Removed from Favourites".
 //! - **Trim**: "Trim saved".
 
+use bsp_i18n::{language, t};
 use bsp_model::time::TimeSpan;
 
 use super::timecode;
@@ -77,28 +78,28 @@ pub fn pill(said: Said) -> Pill {
     match said {
         Said::Seek { seconds, at } => Pill {
             lead: Lead::Glyph(if seconds < 0 { Glyph::Back } else { Glyph::Forward }),
-            words: format!("{} s", signed(seconds)),
+            words: t!("time.seconds", seconds = signed(seconds)),
             aside: Some(timecode::clock(at)),
         },
         Said::Step { frames, at } => Pill {
             lead: Lead::Glyph(if frames < 0 { Glyph::FrameBack } else { Glyph::FrameOn }),
-            words: format!("Frame {}", signed(frames)),
+            words: t!("full.frame", frames = signed(frames)),
             aside: Some(timecode::millis(at)),
         },
-        Said::Speed(percent) => glyph(Glyph::Speed, &format!("Speed {}", speed(percent))),
+        Said::Speed(percent) => glyph(Glyph::Speed, &t!("full.speed", speed = speed(percent))),
         Said::Volume(volume) => {
             let shown = volume.clamp(0.0, 1.0);
             Pill { lead: Lead::Volume(shown), words: percent(shown), aside: None }
         }
-        Said::Mute(true) => glyph(Glyph::Muted, "Muted"),
-        Said::Mute(false) => glyph(Glyph::Sound, "Sound on"),
+        Said::Mute(true) => glyph(Glyph::Muted, t!("full.muted")),
+        Said::Mute(false) => glyph(Glyph::Sound, t!("full.sound_on")),
         Said::Moment { index, count, from } => Pill {
             lead: Lead::Plate(index),
-            words: format!("Moment {} of {count}", index + 1),
-            aside: Some(format!("from {}", timecode::clock(from))),
+            words: t!("full.moment", moment = index + 1, count),
+            aside: Some(t!("full.moment_from", time = timecode::clock(from))),
         },
-        Said::Favourite(true) => glyph(Glyph::Favourite, "Added to Favourites"),
-        Said::Favourite(false) => glyph(Glyph::Unfavourite, "Removed from Favourites"),
+        Said::Favourite(true) => glyph(Glyph::Favourite, t!("full.favourite_added")),
+        Said::Favourite(false) => glyph(Glyph::Unfavourite, t!("full.favourite_removed")),
     }
 }
 
@@ -111,12 +112,13 @@ fn signed(value: i64) -> String {
 pub fn speed(percent: u16) -> String {
     let whole = percent / 100;
     let part = percent % 100;
+    let sign = language().decimal;
     if part == 0 {
         format!("{whole}\u{d7}")
     } else if part.is_multiple_of(10) {
-        format!("{whole}.{}\u{d7}", part / 10)
+        format!("{whole}{sign}{}\u{d7}", part / 10)
     } else {
-        format!("{whole}.{part:02}\u{d7}")
+        format!("{whole}{sign}{part:02}\u{d7}")
     }
 }
 

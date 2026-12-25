@@ -11,6 +11,7 @@
 //!   while the clip has a look of its own, "Reset" before it, which takes it away (its name and
 //!   tooltip say what the clip follows then: "Reset to Counter-Strike 2"). Before them stands
 //!   "Save with overlay", which writes the clip again with the overlay burnt in ([`super::export`]).
+//!   Where a language's words leave no room for both, "Reset" stands in the line below.
 //! - **Whose look** the clip shows, in one line with the words of the inspector's head
 //!   (`ui_overlay::whose`): "Own look", "Follows Counter-Strike 2" or "Follows All games".
 //! - **A part's row** (Mouse, Keys): its preset ("Custom" once a value of the inspector differs;
@@ -23,9 +24,10 @@
 //!   add rows below the parts.
 //! - A track this build cannot read shows the head and the reason in place of the rows.
 
+use bsp_i18n::t;
 use bsp_model::clip::overlay::{KeysPreset, KeysStyle, MousePreset, MouseStyle};
 use egui::accesskit::Role;
-use egui::{Align, Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Align, Color32, Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_overlay::Part;
 use ui_overlay::rules::{self, Whose};
 use ui_theme::text;
@@ -45,8 +47,6 @@ const WHOSE: f32 = tokens::CONTROL_HEIGHT_SMALL;
 /// A part's name column and the gaps of its row.
 const NAME: f32 = 44.0;
 pub(super) const GAP: f32 = tokens::GAP_10;
-/// The reset of a clip whose game has no look of its own.
-const RESET_ALL: &str = "Reset to All games";
 
 /// The section keeps its rows' space even if the input data cannot be read.
 pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
@@ -55,7 +55,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
         State::Unreadable(reason) => Some(reason),
         State::Loading | State::Ready(_) => None,
     });
-    let head = detail_heading(ui, "Overlay");
+    let head = detail_heading(ui, t!("overlay.name"));
     if let Some(reason) = unreadable {
         let (rect, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), WHOSE + 2.0 * DETAIL_ROW),
@@ -79,15 +79,19 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
     let mut is_on = look.is_on;
     let place = Rect::from_center_size(centre, size);
     let room = Rect::from_min_max(head.min, pos2(place.left() - GAP, head.bottom()));
-    let left = reset(ui, stage, look, room);
+    let has_room = head_holds_reset(ui, stage, room);
+    let left = if has_room { reset(ui, stage, look, room) } else { room.right() };
     super::export::head(ui, stage, Rect::from_min_max(room.min, pos2(left, room.bottom())));
     let switch = ui_widgets::within(ui, place, |ui| {
-        toggles::switch_compact(ui, &mut is_on, "Show the input overlay on this clip")
+        toggles::switch_compact(ui, &mut is_on, t!("overlay.show"))
     });
     if switch.changed() {
         super::change(stage, |overlay| overlay.on = is_on);
     }
-    whose(ui, stage, look);
+    let line = whose(ui, stage, look);
+    if !has_room {
+        reset(ui, stage, look, line);
+    }
     mouse(ui, stage, look);
     keys(ui, stage, look);
     super::export::show(ui, stage);
@@ -107,16 +111,26 @@ pub(super) fn action(
     (response.rect.width(), response)
 }
 
-/// "Reset" at the right end of the head's `room`, while the clip has a look of its own (module
-/// doc); where the room left of it ends.
+/// Whether the head's `room` holds its title, "Save with overlay" and "Reset" side by side.
+fn head_holds_reset(ui: &Ui, stage: &Stage<'_>, room: Rect) -> bool {
+    let font = TypeRole::Heading.font();
+    let title = text::line(ui, t!("overlay.name"), font, Color32::PLACEHOLDER, f32::INFINITY);
+    let reset = buttons::inline_action_width(ui, t!("overlay.reset"));
+    let save = super::export::head_width(ui, stage);
+    SIDE_PAD + title.size().x + GAP + save + GAP + reset <= room.width()
+}
+
+/// "Reset" at the right end of `room`, while the clip has a look of its own (module doc); where
+/// the room left of it ends.
 fn reset(ui: &mut Ui, stage: &mut Stage<'_>, look: Look, room: Rect) -> f32 {
     if look.whose != Whose::Clip {
         return room.right();
     }
     let has_game = stage.overlay_defaults.game_has_own(&stage.session.entry.sidecar.game);
     let Some(overlay) = stage.session.overlay.as_mut() else { return room.right() };
-    let name = if has_game { overlay.words.reset_to_game.as_str() } else { RESET_ALL };
-    let (width, response) = action(ui, room, ("Reset", name), true);
+    let name =
+        if has_game { overlay.words.reset_to_game.as_str() } else { t!("overlay.reset_all") };
+    let (width, response) = action(ui, room, (t!("overlay.reset"), name), true);
     if response.on_hover_text(name).clicked() {
         overlay.own = None;
         overlay.close();
@@ -124,23 +138,24 @@ fn reset(ui: &mut Ui, stage: &mut Stage<'_>, look: Look, room: Rect) -> f32 {
     room.right() - width - GAP
 }
 
-/// Whose look the clip shows.
-fn whose(ui: &mut Ui, stage: &Stage<'_>, look: Look) {
+/// Whose look the clip shows; the line's place.
+fn whose(ui: &mut Ui, stage: &Stage<'_>, look: Look) -> Rect {
     let palette = theme::palette(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), WHOSE), Sense::hover());
-    let Some(overlay) = stage.session.overlay.as_ref() else { return };
+    let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
+    let Some(overlay) = stage.session.overlay.as_ref() else { return inner };
     let words = match look.whose {
         Whose::Game => overlay.words.follows_game.as_str(),
-        Whose::All => "Follows All games",
+        Whose::All => t!("overlay.follows_all"),
         Whose::Clip => ui_overlay::whose::OWN,
     };
-    let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
     let ink = palette.text_secondary;
     let galley = text::line(ui, words, TypeRole::Small.font(), ink, inner.width());
     let label = Rect::from_min_size(pos2(inner.left(), inner.top() + 2.0), galley.size());
     let told = ui.interact(label, Id::unique("overlay whose"), Sense::hover());
     told.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
     ui.painter().galley(label.min, galley, ink);
+    inner
 }
 
 /// What a part's row shows and what its controls are called.
@@ -221,11 +236,11 @@ fn mouse(ui: &mut Ui, stage: &mut Stage<'_>, look: Look) {
     let listed = if chosen < presets.len() { &options[..presets.len()] } else { &options[..] };
     let row = PartRow {
         part: Part::Mouse,
-        name: "Mouse",
-        presets: Ok((listed, chosen, "Mouse look")),
+        name: t!("overlay.mouse"),
+        presets: Ok((listed, chosen, t!("overlay.mouse_look"))),
         is_on: look.mouse.on,
-        switch: "Mouse",
-        customize: "Customize the mouse overlay",
+        switch: t!("overlay.mouse"),
+        customize: t!("overlay.mouse_customize"),
     };
     let asked = part_row(ui, stage, &row);
     if let Some(preset) = asked.preset.and_then(|index| MousePreset::ALL.get(index)) {
@@ -246,15 +261,15 @@ fn keys(ui: &mut Ui, stage: &mut Stage<'_>, look: Look) {
     let has_keys = ready.is_none_or(|ready| ready.overview.has_keys);
     let row = PartRow {
         part: Part::Keys,
-        name: "Keys",
+        name: t!("overlay.keys"),
         presets: if has_keys {
-            Ok((listed, chosen, "Keys look"))
+            Ok((listed, chosen, t!("overlay.keys_look")))
         } else {
-            Err("No key data for this clip")
+            Err(t!("overlay.no_keys"))
         },
         is_on: look.keys.on,
-        switch: "Keys",
-        customize: "Customize the keys overlay",
+        switch: t!("overlay.keys"),
+        customize: t!("overlay.keys_customize"),
     };
     let asked = part_row(ui, stage, &row);
     if let Some(preset) = asked.preset.and_then(|index| KeysPreset::ALL.get(index)) {

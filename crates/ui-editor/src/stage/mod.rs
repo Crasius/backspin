@@ -48,6 +48,7 @@ mod full;
 mod head;
 pub(crate) mod jobs;
 mod kept;
+mod language;
 pub mod layout;
 mod mode;
 mod on_copy;
@@ -67,6 +68,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::{Language, language};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::KeySet;
 use bsp_model::clip::tags::TagIndex;
@@ -118,6 +120,8 @@ struct Tick {
 
 pub struct Editor {
     env: EditorEnv,
+    /// The language its kept words are written in ([`language::follow`]).
+    language: &'static Language,
     player: Player,
     session: Option<Session>,
     mode: Mode,
@@ -174,6 +178,7 @@ impl Editor {
         let writes = Writes::new(Arc::clone(&env.files));
         Self {
             env,
+            language: language(),
             player,
             session: None,
             mode: Mode::default(),
@@ -295,6 +300,11 @@ impl Editor {
         self.copy_job = job;
     }
 
+    /// The titles of the open clip and its neighbours anew, after a switch of the language.
+    pub fn retitle(&mut self, title: impl Fn(&ClipEntry) -> String) {
+        language::retitle(self, title);
+    }
+
     /// The app cut the video of `clip` (`on_copy`): its points are in the file now, and an open
     /// clip's page is the one the app opened, as after a cut of a clip on this PC.
     pub fn was_cut(&mut self, clip: ClipId) {
@@ -330,6 +340,7 @@ impl Editor {
     pub fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
+        language::follow(self);
         receive::receive(self, &ctx, toasts, tick);
         if let Some(remote) = self.remote.as_mut() {
             remote.poll(&mut self.player);
@@ -560,8 +571,7 @@ impl Editor {
         jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));
         let now = self.env.clock.wall_now();
         let offset = self.env.utc_offset_minutes;
-        let mut session = Session::new((entry, old.title, None), old.neighbours, now, offset);
-        session.place = old.place;
+        let session = Session::new((entry, old.title, old.place_at), old.neighbours, now, offset);
         self.session = Some(session);
         overlay::attach(self);
         self.mode = self.opened_as;

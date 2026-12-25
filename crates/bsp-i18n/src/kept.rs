@@ -3,13 +3,17 @@
 //! in the language in use, and a log writes the same ones in English.
 //!
 //! Words from outside (a server's own text, a name) have no other language and stay as they came.
+//! A file holds the words as they were said when it was written.
+
+use serde::{Deserialize, Serialize};
 
 use crate::catalog::Text;
 use crate::language::{LANGUAGES, Language, language};
 use crate::message::Value;
 
 /// A message with its values, or words from outside ([`crate::kept!`], module doc).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub struct Kept(Form);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +75,12 @@ impl From<Text> for Kept {
 impl From<String> for Kept {
     fn from(words: String) -> Self {
         Self(Form::AsItCame(words))
+    }
+}
+
+impl From<Kept> for String {
+    fn from(words: Kept) -> Self {
+        words.said()
     }
 }
 

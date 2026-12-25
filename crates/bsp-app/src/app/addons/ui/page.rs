@@ -14,6 +14,7 @@
 //! - **The keyboard.** The view's place is a stop in the app's focus order: Tab from the
 //!   sidebar reaches it and hands the view the keyboard (`super::super::view`, Focus).
 
+use bsp_i18n::t;
 use egui::{Rect, Ui, pos2, vec2};
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
@@ -38,7 +39,7 @@ pub struct Held {
 pub fn head(ui: &mut Ui, content: Rect, at: Option<usize>, pages: &[(usize, String)]) -> Rect {
     let title = at
         .and_then(|at| pages.iter().find(|(place, _)| *place == at))
-        .map_or(super::list::TITLE, |(_, title)| title.as_str());
+        .map_or(super::list::TITLE.get(), |(_, title)| title.as_str());
     let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
     panel::page_head_in(ui, band, |ui| panel::head_title(ui, title));
     Rect::from_min_max(pos2(content.left(), band.bottom()), content.max)
@@ -58,7 +59,7 @@ pub fn show(
     }
     let Some((_, view, _)) = settings_pages(addons).into_iter().find(|(place, ..)| *place == at)
     else {
-        words(ui, rect, "This add-on is switched off.");
+        words(ui, rect, t!("addons.page_off"));
         return;
     };
     let Some(found) = addons.listed().get(at) else { return };
@@ -72,13 +73,13 @@ pub fn show(
     let ready = addons.link(&id).is_some_and(|link| link.state() == LinkState::Ready);
     if held.is_none() {
         if !ready {
-            words(ui, rect, "Starting the add-on…");
+            words(ui, rect, t!("addons.page_starting"));
             return;
         }
         match addons.open_view(&id, &view, None) {
             Ok(open) => *held = Some(Held { at, open }),
             Err(sentence) => {
-                words(ui, rect, &sentence);
+                words(ui, rect, &sentence.said());
                 return;
             }
         }
@@ -90,7 +91,8 @@ pub fn show(
     {
         let size = vec2(160.0, tokens::ROW_CONTROL);
         let below = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 40.0), size);
-        let again = ui_widgets::within(ui, below, |ui| Button::secondary("Start again").show(ui));
+        let again =
+            ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));
         if again.clicked() {
             leave(ui.ctx(), addons, held);
             addons.restart(&id);

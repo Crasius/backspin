@@ -369,17 +369,17 @@ fn closing_the_window_while_exports_run_asks_and_keep_exporting_is_the_default()
         "3 exports are still running",
         "Closing now cancels them. Finished files stay in the Exports folder.",
     ]);
-    let keep = scene.stage.harness.get_by_role_and_label(Role::Button, KEEP);
+    let keep = scene.stage.harness.get_by_role_and_label(Role::Button, KEEP.get());
     assert!(keep.is_focused(), "Enter keeps exporting");
     scene.shot("export-queue-close-question");
-    scene.click(KEEP);
+    scene.click(KEEP.get());
     assert!(!scene.shows("3 exports are still running"));
     assert_eq!(scene.workers.said(), [], "nothing was cancelled");
     assert_eq!(scene.stage.harness.state().exports.queue.pending(), 3);
     // Asked again, the user closes: every export is cancelled and the close passes.
     scene.close_window();
     scene.frames();
-    scene.click(CLOSE_AND_CANCEL);
+    scene.click(CLOSE_AND_CANCEL.get());
     assert_eq!(scene.workers.said(), [Word::Cancel]);
     let exports = &scene.stage.harness.state().exports;
     assert_eq!((exports.close, exports.queue.pending()), (Close::Leaving, 1), "its worker ends");

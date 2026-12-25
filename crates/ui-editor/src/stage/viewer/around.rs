@@ -12,6 +12,7 @@
 //!   chevron stays, dimmed and disabled, and says why.
 //! - **The hint line** shows navigation, playback and cut keys below the player.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Popup, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -31,18 +32,20 @@ fn hints(editing: bool) -> [Hint; 10] {
     [
         Hint::Key("Left"),
         Hint::Key("Right"),
-        Hint::Words("Switch clips     "),
-        Hint::Key("Space"),
-        Hint::Words("Play / pause     "),
+        Hint::Words(t!("hint.switch"), true),
+        Hint::Key(t!("keys.space")),
+        Hint::Words(t!("hint.play"), true),
         Hint::Key("I"),
         Hint::Key("O"),
-        Hint::Words("Set start / end     "),
+        Hint::Words(t!("hint.ends"), true),
         Hint::Key("Esc"),
-        Hint::Words(if editing { "Back" } else { "Back to clips" }),
+        Hint::Words(if editing { t!("hint.back") } else { t!("hint.back_to_clips") }, false),
     ]
 }
 
 /// Between the hint's parts (our own: about a space of its words).
+/// The room after a hint: the width of these spaces.
+const BETWEEN: &str = "     ";
 const HINT_GAP: f32 = tokens::SPACE_XS + 1.0;
 /// A chevron's hover and press shades of the scrim's ink (our own).
 const CHEVRON_HOVER: f32 = 0.12;
@@ -52,7 +55,8 @@ const CHEVRON_DISABLED: f32 = 0.35;
 
 #[derive(Clone, Copy)]
 enum Hint {
-    Words(&'static str),
+    /// Words, and whether the next key keeps [`BETWEEN`] to them.
+    Words(&'static str, bool),
     Key(&'static str),
 }
 
@@ -141,10 +145,13 @@ pub(in super::super) fn hint(ui: &mut Ui, rect: Rect, editing: bool) {
     let ink = palette.on_scrim;
     let font = TypeRole::Small.font();
     let parts = hints(editing);
+    let wide = |words: &str| text::line(ui, words, font.clone(), ink, f32::INFINITY).size().x;
     let widths: Vec<f32> = parts
         .iter()
         .map(|part| match part {
-            Hint::Words(words) => text::line(ui, words, font.clone(), ink, f32::INFINITY).size().x,
+            Hint::Words(words, is_followed) => {
+                wide(words) + if *is_followed { wide(BETWEEN) } else { 0.0 }
+            }
             Hint::Key(key) => chips::key_hint_width(ui, key, TextWeight::Regular),
         })
         .collect();
@@ -152,18 +159,14 @@ pub(in super::super) fn hint(ui: &mut Ui, rect: Rect, editing: bool) {
     if whole > rect.width() {
         return;
     }
-    let said = if editing {
-        "Left and Right switch clips. Space plays or pauses. I and O set start and end. Esc goes back."
-    } else {
-        "Left and Right switch clips. Space plays or pauses. I and O set start and end. Esc returns to clips."
-    };
+    let said = if editing { t!("hint.said_editing") } else { t!("hint.said") };
     let response = ui.interact(rect, ui.scope_id().with("viewer hint"), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
     let mut left = rect.center().x - whole / 2.0;
     let middle = rect.center().y;
     for (part, width) in parts.iter().zip(widths) {
         match part {
-            Hint::Words(words) => {
+            Hint::Words(words, _) => {
                 let galley = text::line(ui, words, font.clone(), ink, f32::INFINITY);
                 let top = middle - galley.size().y / 2.0;
                 ui.painter().galley(pos2(left, top), galley, ink);

@@ -41,6 +41,7 @@ pub(super) mod inspector;
 pub(super) mod lane;
 pub(super) mod section;
 
+use bsp_i18n::{Text, text};
 use bsp_model::clip::overlay::MousePart;
 use bsp_model::clip::{InputOverlay, Sidecar};
 use bsp_model::game::GameId;
@@ -63,7 +64,7 @@ use crate::input::{self, Arrived, Layer};
 use crate::logic::keys::Command;
 
 /// The picture while it is the canvas, as screen readers name it.
-pub(super) const PICTURE: &str = "Clip picture with the overlay";
+pub(super) const PICTURE: Text = text!("overlay.picture");
 
 /// The overlays before a drag: Escape puts them back (UI-07).
 #[derive(Clone, Debug)]
@@ -83,7 +84,8 @@ pub(super) enum Removal {
     Writing,
 }
 
-/// The words the section and the inspector write every frame, made once per clip (UR-02).
+/// The words the section and the inspector write every frame, made once per clip and language
+/// (UR-02).
 pub(super) struct Words {
     /// "Counter-Strike 2".
     pub game: String,
@@ -112,9 +114,18 @@ pub(super) struct Overlay {
     pub words: Words,
 }
 
+impl Words {
+    fn of(game: &str) -> Self {
+        Self {
+            game: game.to_owned(),
+            reset_to_game: ui_overlay::whose::reset_to(game),
+            follows_game: ui_overlay::whose::follows(game),
+        }
+    }
+}
+
 impl Overlay {
     fn new(layer: Layer, sidecar: &Sidecar) -> Self {
-        let game = &sidecar.game_name;
         Self {
             layer,
             own: sidecar.overlay.clone(),
@@ -125,12 +136,13 @@ impl Overlay {
             scope: Whose::Clip,
             removal: Removal::Idle,
             lane: lane::Drawn::default(),
-            words: Words {
-                game: game.clone(),
-                reset_to_game: ui_overlay::whose::reset_to(game),
-                follows_game: ui_overlay::whose::follows(game),
-            },
+            words: Words::of(&sidecar.game_name),
         }
+    }
+
+    /// Writes its words again, in the language in use now.
+    pub(super) fn write_words(&mut self) {
+        self.words = Words::of(&self.words.game);
     }
 
     /// Closes the inspector; the next one aims at the clip again.
@@ -275,7 +287,7 @@ pub(super) fn parts(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame
         let Some(fit) = picture_in(stage, room) else { return };
         let Some(mut ctx) = ctx(stage) else { return };
         let frame = ui_overlay::canvas::Frame { room, fit };
-        let shown = ui_overlay::canvas::show(ui, &mut ctx, frame, (Ground::Video, PICTURE));
+        let shown = ui_overlay::canvas::show(ui, &mut ctx, frame, (Ground::Video, PICTURE.get()));
         let is_in = ctx.edit.is_in_keys();
         if !is_in && shown.ground.double_clicked() {
             stage.intents.push(Intent::Fullscreen);

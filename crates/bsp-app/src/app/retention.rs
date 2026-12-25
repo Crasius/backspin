@@ -25,6 +25,7 @@
 use std::io;
 use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
@@ -224,7 +225,7 @@ impl Retention {
             TaskPoll::Done(outcome) => outcome,
             TaskPoll::Lost => {
                 self.run = Run::Done;
-                let line = (Level::Error, "Retention stopped before it finished.".to_owned());
+                let line = (Level::Error, t!("retention.stopped").to_owned());
                 return Some(Finished { lines: vec![line], changed: true });
             }
         };
@@ -243,7 +244,7 @@ fn report(
     let done = match result {
         Ok(done) => done,
         Err(error) => {
-            let line = format!("Retention could not delete clips: {error}.");
+            let line = t!("retention.failed", error = error.to_string());
             return vec![(Level::Error, line)];
         }
     };
@@ -261,31 +262,27 @@ fn report(
     if old + over > 0 {
         lines.push((
             Level::Info,
-            format!(
-                "Retention deleted {} ({freed}): {}.",
-                clips(old + over),
-                why(old, over, max_age_days)
+            t!(
+                "retention.deleted",
+                count = old + over,
+                freed = freed.to_string(),
+                why = why(old, over, max_age_days)
             ),
         ));
     }
     let held = done.kept.len();
     if held > 0 {
-        lines.push((
-            Level::Warning,
-            format!(
-                "Retention left {} in place: Windows kept the files, another program may have \
-                 them open.",
-                clips(held)
-            ),
-        ));
+        lines.push((Level::Warning, t!("retention.kept", count = held)));
     }
     lines
 }
 
-/// The rule a plan enforces, for the log: the activity log's reasons, over the whole plan.
+/// The rule a plan enforces, for the log, over the whole plan.
 fn rule(plan: &RetentionPlan, max_age_days: Option<u32>) -> String {
     let count = |wanted| plan.remove.iter().filter(|removal| removal.reason == wanted).count();
-    why(count(Reason::TooOld), count(Reason::OverBudget), max_age_days)
+    let (old, over) = (count(Reason::TooOld), count(Reason::OverBudget));
+    let days = max_age_days.unwrap_or_default();
+    format!("{old} older than {days} days, {over} over their storage budget")
 }
 
 /// "1 older than 30 days, 2 over their storage budget": the parts that are not zero.
@@ -293,16 +290,12 @@ fn why(old: usize, over: usize, max_age_days: Option<u32>) -> String {
     let mut parts = Vec::new();
     if old > 0 {
         let days = max_age_days.unwrap_or_default();
-        parts.push(format!("{old} older than {days}\u{a0}days"));
+        parts.push(t!("retention.old", old, days));
     }
     if over > 0 {
-        parts.push(format!("{over} over their storage budget"));
+        parts.push(t!("retention.over", over));
     }
     parts.join(", ")
-}
-
-fn clips(count: usize) -> String {
-    if count == 1 { "1 clip".to_owned() } else { format!("{count} clips") }
 }
 
 #[cfg(test)]

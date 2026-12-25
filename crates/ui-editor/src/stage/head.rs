@@ -7,6 +7,7 @@
 //! The head is the window's title bar: its row ends the gap before the caption buttons, and a cut
 //! line keeps the pointer for its tooltip (`title_bar::hole`).
 
+use bsp_i18n::t;
 use egui::{Rect, Response, Ui};
 use ui_base::platform::title_bar;
 use ui_theme::text;
@@ -23,10 +24,10 @@ pub(super) fn trim(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let palette = theme::palette(ui.ctx());
     let events = stage.session.events.clone();
     panel::page_head_in(ui, rect, |ui| {
-        if Button::icon(icons::CARET_LEFT, "Back to the clip (Esc)").head().show(ui).clicked() {
+        if Button::icon(icons::CARET_LEFT, t!("trim.back")).head().show(ui).clicked() {
             stage.intents.push(Intent::Back);
         }
-        panel::head_title(ui, "Trim");
+        panel::head_title(ui, t!("trim.title"));
         let room = ui.available_width();
         elided(ui, &events, (TypeRole::Body, palette.text_secondary), room);
     });

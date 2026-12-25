@@ -11,6 +11,7 @@
 
 use bsp_addon::manifest::{Hosts, Manifest};
 use bsp_addon::message::status::{Activity, Status};
+use bsp_i18n::{Text, language, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::addons::Discovered;
 use egui::{Ui, vec2};
@@ -26,9 +27,8 @@ use super::super::link::LinkState;
 use super::{page_icon, settings_pages, standing};
 
 /// The page's title, which the app's page head shows.
-pub const TITLE: &str = "Add-ons";
-const NONE: &str = "No add-ons are installed. An add-on is a folder of its own in the addons \
-                    folder beside Backspin.";
+pub const TITLE: Text = text!("addons.title");
+const NONE: Text = text!("addons.none");
 
 /// What the user asked of the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64)
     frame::area("addons page").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         if addons.listed().is_empty() {
-            line(ui, NONE, false);
+            line(ui, NONE.get(), false);
         }
         // Two add-ons to a line, as the settings pages pair their groups, the line gap between.
         let mut listed = addons.listed().iter().enumerate();
@@ -90,22 +90,27 @@ fn addon(
 ) -> Option<Asked> {
     let folder = found.folder.file_name().map(|name| name.to_string_lossy().into_owned());
     let manifest = found.manifest.as_ref();
-    let name = manifest.map_or_else(|_| folder.clone().unwrap_or_default(), |m| m.name.clone());
+    let name = manifest.map_or_else(
+        |_| folder.clone().unwrap_or_default(),
+        |m| m.name_in(language().tag).to_owned(),
+    );
     let mut asked = None;
     group_title(ui, &name);
     card(ui, None, |ui, rows| {
         let Ok(manifest) = manifest else {
             let why = found.manifest.as_ref().err().map(standing::refused).unwrap_or_default();
-            rows.setting(ui, ("Cannot run", Some(&why)), |ui| switch_disabled(ui, false, &name));
+            rows.setting(ui, (t!("addons.cannot_run"), Some(&why)), |ui| {
+                switch_disabled(ui, false, &name)
+            });
             return;
         };
         let about = match manifest.author.trim() {
-            "" => format!("Version {}", manifest.version),
-            author => format!("Version {} by {author}", manifest.version),
+            "" => t!("addons.version", version = &manifest.version),
+            author => t!("addons.version_by", version = &manifest.version, author = author),
         };
         let standing = standing::sentence(manifest.standing());
         let is_on = settings.settings().addons.enabled(&manifest.id);
-        rows.setting(ui, ("On", Some(standing.unwrap_or(&about))), |ui| {
+        rows.setting(ui, (t!("addons.on"), Some(standing.unwrap_or(&about))), |ui| {
             if standing.is_some() {
                 switch_disabled(ui, false, &name);
             } else {
@@ -117,21 +122,21 @@ fn addon(
                 }
             }
         });
-        rows.setting(ui, ("Connects", Some(reach(manifest))), |_| {});
+        rows.setting(ui, (t!("addons.connects"), Some(reach(manifest))), |_| {});
         if !is_on || standing.is_some() {
             return;
         }
         let (words, stopped) = doing(addons, &manifest.id);
         if stopped {
             rows.setting(ui, ("", None), |ui| {
-                if Button::secondary("Start again").show(ui).clicked() {
+                if Button::secondary(t!("start_again")).show(ui).clicked() {
                     asked = Some(Asked::Restart(manifest.id.clone()));
                 }
             });
         }
         if let Some(page) = page {
-            rows.setting(ui, ("Settings", Some(page)), |ui| {
-                let open = Button::secondary("Open");
+            rows.setting(ui, (t!("addons.settings"), Some(page)), |ui| {
+                let open = Button::secondary(t!("addons.open"));
                 let open = match page_icon(addons, at) {
                     Some(icon) => open.with_icon(icon),
                     None => open,
@@ -150,44 +155,45 @@ fn addon(
 /// Where the add-on connects, in words.
 fn reach(manifest: &Manifest) -> &'static str {
     match manifest.hosts {
-        Hosts::Nowhere => "Nowhere: it stays on this PC.",
-        Hosts::Loopback => "Only to programs on this PC.",
+        Hosts::Nowhere => t!("addons.nowhere"),
+        Hosts::Loopback => t!("addons.this_pc"),
         Hosts::Configured => {
-            "Only to the place you set up in its settings, never while a game runs."
+            t!("addons.configured")
         }
-        Hosts::List { .. } => "Only to the hosts it names, never while a game runs.",
+        Hosts::List { .. } => t!("addons.hosts"),
     }
 }
 
 /// What the add-on `id` does now, and whether it stopped (module doc).
 fn doing(addons: &Addons, id: &str) -> (String, bool) {
     let Some(link) = addons.link(id) else {
-        return ("Not running.".to_owned(), true);
+        return (t!("addons.idle").to_owned(), true);
     };
     match link.state() {
-        LinkState::Connecting => ("Starting\u{2026}".to_owned(), false),
-        LinkState::Refused(why) => (format!("It refused to run: {why}"), true),
-        LinkState::Gone(why) => (format!("It stopped: {why}"), true),
-        LinkState::Ready => {
-            (addons.status(id).map_or_else(|| "Running.".to_owned(), |s| status(&s)), false)
-        }
+        LinkState::Connecting => (t!("starting").to_owned(), false),
+        LinkState::Refused(why) => (t!("addons.refused", why = &why), true),
+        LinkState::Gone(why) => (t!("addons.stopped_why", why = &why), true),
+        LinkState::Ready => (
+            addons.status(id).map_or_else(|| t!("addons.running").to_owned(), |s| status(&s)),
+            false,
+        ),
     }
 }
 
 /// A running add-on's status in a sentence.
 fn status(status: &Status) -> String {
     match status.activity {
-        Activity::Working => "Running: working on a clip.".to_owned(),
+        Activity::Working => t!("addons.working").to_owned(),
         Activity::Waiting => match &status.waits_for {
-            Some(why) => format!("Running: waiting. {why}"),
-            None => "Running. Nothing to do.".to_owned(),
+            Some(why) => t!("addons.waiting", why = why),
+            None => t!("addons.nothing_to_do").to_owned(),
         },
-        Activity::Paused => "Paused.".to_owned(),
+        Activity::Paused => t!("addons.paused").to_owned(),
         Activity::Stopped => status.last_problem.as_ref().map_or_else(
-            || "Stopped.".to_owned(),
-            |problem| format!("Stopped: {}", problem.message),
+            || t!("addons.stopped").to_owned(),
+            |problem| t!("addons.stopped_problem", problem = &problem.message),
         ),
-        Activity::Off => "Nothing set up yet.".to_owned(),
+        Activity::Off => t!("addons.not_set_up").to_owned(),
     }
 }
 

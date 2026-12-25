@@ -45,6 +45,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
+use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
 use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
@@ -72,7 +73,7 @@ pub trait ClipFiles: Send + Sync {
     fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Writes the trimmed clip of `plan` from `source` beside it, with its sidecar and picture; the
     /// user's sentence when it fails (UW-03).
-    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, String>;
+    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept>;
     /// Writes the clip of each plan from `source` beside it as [`ClipFiles::save_trimmed`] does,
     /// from one opening of the source, every sound track kept: a long recording's split. `made`
     /// hears each clip once it is written; the user's sentence when one fails, the clips before it
@@ -82,11 +83,11 @@ pub trait ClipFiles: Send + Sync {
         plans: Vec<ExportPlan>,
         source: &Path,
         made: &mut dyn FnMut(ClipEntry),
-    ) -> Result<(), String>;
+    ) -> Result<(), Kept>;
     /// Cuts the video of `entry` down to the kept part of `plan` and rewrites its sidecar and
     /// picture (module doc, The cut); the user's sentence when it fails, the clip then as it was
     /// (UW-03).
-    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, String>;
+    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept>;
     /// "Remove input data": deletes the companion file of `entry` and takes the clip's own
     /// overlay out of its sidecar; the clip's video stays.
     fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
@@ -123,7 +124,7 @@ impl ClipFiles for DiskFiles {
         Ok(library::delete_clips(entries, trigger))
     }
 
-    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, String> {
+    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
         let trimmer = bsp_media::Trimmer::open(source).map_err(|error| save_sentence(&error))?;
         run_save(&trimmer, plan, source)
     }
@@ -133,7 +134,7 @@ impl ClipFiles for DiskFiles {
         plans: Vec<ExportPlan>,
         source: &Path,
         made: &mut dyn FnMut(ClipEntry),
-    ) -> Result<(), String> {
+    ) -> Result<(), Kept> {
         let trimmer = bsp_media::Trimmer::open(source).map_err(|error| save_sentence(&error))?;
         for mut plan in plans {
             plan.keep_audio = vec![true; trimmer.audio_tracks()];
@@ -142,7 +143,7 @@ impl ClipFiles for DiskFiles {
         Ok(())
     }
 
-    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, String> {
+    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept> {
         run_cut(entry, plan)
     }
 
@@ -195,12 +196,12 @@ pub enum Done {
     },
     Saved {
         source: ClipId,
-        result: Result<Box<ClipEntry>, String>,
+        result: Result<Box<ClipEntry>, Kept>,
     },
     Wrote {
         id: ClipId,
         op: OpKind,
-        result: Result<Written, String>,
+        result: Result<Written, Kept>,
     },
     /// "Save with overlay" of the clip `source` ended.
     Exported {
@@ -296,7 +297,7 @@ impl Writes {
     pub fn finished(
         &mut self,
         id: ClipId,
-        result: &Result<Written, String>,
+        result: &Result<Written, Kept>,
         jobs: (&Spawner, &Sender<Done>),
     ) {
         self.is_busy = false;
@@ -336,7 +337,7 @@ impl Writes {
     }
 }
 
-fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, String> {
+fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Kept> {
     let labelled = |entry: &ClipEntry, label: Option<Label>| match label {
         Some(label) => {
             files.update_sidecar(entry, &mut |sidecar| sidecar.labels.push(label.clone()))
@@ -369,17 +370,15 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, St
 }
 
 /// The plain reason a write to a clip's files failed (UW-03).
-fn write_sentence(error: &io::Error) -> String {
+fn write_sentence(error: &io::Error) -> Kept {
     match error.kind() {
-        io::ErrorKind::AlreadyExists => "Another clip in this folder already has that name.".to_owned(),
-        io::ErrorKind::InvalidInput => "That name has no characters a file name can use.".to_owned(),
-        io::ErrorKind::NotFound => "The clip's files are gone from their folder.".to_owned(),
-        io::ErrorKind::PermissionDenied => {
-            "Windows did not let Backspin change the clip's files. Another program may have them open.".to_owned()
-        }
+        io::ErrorKind::AlreadyExists => text!("write.name_taken").into(),
+        io::ErrorKind::InvalidInput => text!("write.name_empty").into(),
+        io::ErrorKind::NotFound => text!("write.gone").into(),
+        io::ErrorKind::PermissionDenied => text!("write.denied").into(),
         // Another part of the app needs the clip as it is, and says why.
-        io::ErrorKind::ResourceBusy if error.get_ref().is_some() => error.to_string(),
-        _ => "Backspin could not change the clip's files. Check the drive and try again.".to_owned(),
+        io::ErrorKind::ResourceBusy if error.get_ref().is_some() => error.to_string().into(),
+        _ => text!("write.unwritten").into(),
     }
 }
 
@@ -441,10 +440,9 @@ fn run_save(
     trimmer: &bsp_media::Trimmer,
     plan: ExportPlan,
     source: &Path,
-) -> Result<ClipEntry, String> {
-    let dst = plan.output_path(Path::exists).ok_or_else(|| {
-        "Every name for the trimmed clip is taken in its folder. Rename or move some clips and try again.".to_owned()
-    })?;
+) -> Result<ClipEntry, Kept> {
+    let dst =
+        plan.output_path(Path::exists).ok_or_else(|| Kept::from(text!("write.trim_names")))?;
     let report = trimmer
         .cut(&dst, plan.in_at, plan.out_at, &plan.keep_audio)
         .map_err(|error| save_sentence(&error))?;
@@ -456,15 +454,14 @@ fn run_save(
     sidecar.duration = report.duration;
     let entry = library::write_new(&sidecar, &dst).map_err(|error| {
         tracing::warn!(%error, "editor: the trimmed clip's sidecar was not written");
-        "The trimmed clip was written, but its details were not. Check the drive and try again."
-            .to_owned()
+        Kept::from(text!("write.trim_details"))
     })?;
     save_picture(&entry);
     Ok(entry)
 }
 
 /// [`DiskFiles::cut`] (module doc, The cut).
-fn run_cut(entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, String> {
+fn run_cut(entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept> {
     let source = entry.video_path.as_path();
     let kept = bsp_store::atomic::temp_path(source).map_err(|error| cut_sentence(&error))?;
     let cut = bsp_media::trim(source, &kept, plan.in_at, plan.out_at, &plan.keep_audio)
@@ -499,12 +496,10 @@ fn remove_temp(video: &Path) {
 
 /// Reads the kept part back before it takes the clip's place: it opens, is complete, and holds
 /// the frames, the length and the sound tracks the trim reported.
-fn check_cut(kept: &Path, report: &bsp_media::TrimReport) -> Result<(), String> {
+fn check_cut(kept: &Path, report: &bsp_media::TrimReport) -> Result<(), Kept> {
     let wrong = |what: &str| {
         tracing::warn!("editor: the kept part read back wrong ({what}); the clip stays whole");
-        "The kept part did not read back as it was written, so the clip was left as it is. \
-         Check the drive and try again."
-            .to_owned()
+        Kept::from(text!("write.read_back"))
     };
     let probe = bsp_media::probe(kept).map_err(|error| wrong(&error.to_string()))?;
     let tracks = report.audio_samples.iter().filter(|samples| **samples > 0).count();
@@ -522,15 +517,15 @@ fn check_cut(kept: &Path, report: &bsp_media::TrimReport) -> Result<(), String> 
 }
 
 /// The plain reason the swap of a cut failed (UW-03).
-fn cut_sentence(error: &io::Error) -> String {
+fn cut_sentence(error: &io::Error) -> Kept {
     tracing::warn!(%error, "editor: the clip's video was not replaced");
     // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_UNABLE_TO_REMOVE_REPLACED, which
     // `ReplaceFileW` gives for a video held open without the share to delete it.
     let is_held = matches!(error.raw_os_error(), Some(32 | 33 | 1175));
     if is_held {
-        "Another program has the clip open. Close it there and try again.".to_owned()
+        Kept::from(text!("write.held"))
     } else if library::VideoChanged::is(error) {
-        "The clip changed while it was cut. Open it again and cut it once more.".to_owned()
+        Kept::from(text!("write.changed"))
     } else {
         write_sentence(error)
     }
@@ -555,24 +550,20 @@ fn save_picture(entry: &ClipEntry) {
 }
 
 /// The plain reason a trimmed save failed (UW-03).
-fn save_sentence(error: &MediaError) -> String {
+fn save_sentence(error: &MediaError) -> Kept {
     tracing::warn!(%error, "editor: trimmed save failed");
     let MediaError::Io { source, .. } = error else {
-        return "The original clip is damaged, so its trimmed copy could not be made.".to_owned();
+        return text!("write.damaged").into();
     };
     // ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL.
     let is_full = source.kind() == io::ErrorKind::StorageFull
         || matches!(source.raw_os_error(), Some(39 | 112));
     if is_full {
-        return "The drive is full. Free some space and try again.".to_owned();
+        return text!("write.full").into();
     }
     match source.kind() {
-        io::ErrorKind::NotFound => {
-            "The original clip is gone from its folder. Move it back and try again.".to_owned()
-        }
-        io::ErrorKind::PermissionDenied => {
-            "Windows did not let Backspin write into the clip's folder.".to_owned()
-        }
-        _ => "Backspin could not write the trimmed clip. Check the drive and try again.".to_owned(),
+        io::ErrorKind::NotFound => text!("write.source_gone").into(),
+        io::ErrorKind::PermissionDenied => text!("write.folder_denied").into(),
+        _ => text!("write.trim_unwritten").into(),
     }
 }

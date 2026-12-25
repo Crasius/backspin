@@ -33,6 +33,7 @@ pub mod storage;
 
 use super::stream::PipeState;
 use super::stream::open::Streamed;
+use bsp_i18n::{Text, language, t, text};
 use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
 
 use bsp_addon::manifest::{PagePlace, ViewKind};
@@ -68,7 +69,7 @@ pub struct Kept {
 }
 
 /// What a lost stream says when its add-on gave no reason (it stopped or did not answer).
-pub const LOST: &str = "The connection to the copy was lost.";
+pub const LOST: Text = text!("copies.lost");
 
 /// The editor's handle on a copy's stream (`ui_editor::RemoteStream`).
 pub struct Streaming(Option<Streamed>);
@@ -87,7 +88,10 @@ impl RemoteStream for Streaming {
             // The add-on's own sentence (the storage refused, cannot be reached, the clip
             // is gone there); ours only when it went without a word.
             Some(PipeState::Lost) | None => Fare::Lost(
-                self.0.as_ref().and_then(Streamed::why_lost).unwrap_or_else(|| LOST.to_owned()),
+                self.0
+                    .as_ref()
+                    .and_then(Streamed::why_lost)
+                    .map_or_else(|| LOST.into(), bsp_i18n::Kept::from),
             ),
         }
     }
@@ -105,7 +109,7 @@ impl RemoteStream for Streaming {
 }
 
 /// Why an entry that opens an add-on's own window is disabled (module doc).
-const NO_WINDOWS: &str = "This version of Backspin does not show an add-on's own window.";
+const NO_WINDOWS: Text = text!("copies.no_windows");
 
 /// The library's view of the add-ons (module doc).
 pub struct HostCopies<'a> {
@@ -121,7 +125,7 @@ impl ui_library::Copies for HostCopies<'_> {
     }
 
     fn unreachable(&self, entry: &ClipEntry) -> Option<String> {
-        self.addons.serves(entry).err()
+        self.addons.serves(entry).err().map(|why| why.said())
     }
 
     fn offers(&self, clip: ClipId) -> Vec<Offer> {
@@ -155,12 +159,12 @@ fn live_on(addons: &Addons, clip: &str) -> Option<Live> {
 /// The Bring back that runs on `clip` (module doc): a pill with how far the download is, once
 /// the add-on says, and the bar.
 pub fn bringing_back(addons: &Addons, clip: &str) -> Option<Live> {
-    job_live(addons, clip, (BRING_BACK, "Bringing back", "Bringing back to this PC"))
+    job_live(addons, clip, (BRING_BACK, t!("copies.back_short"), t!("copies.back_long")))
 }
 
 /// The link that is being made for `clip`, as [`bringing_back`] shows its job.
 fn linking(addons: &Addons, clip: &str) -> Option<Live> {
-    job_live(addons, clip, (SHARE_LINK, "Making link", "Making the link"))
+    job_live(addons, clip, (SHARE_LINK, t!("copies.link_short"), t!("copies.link_long")))
 }
 
 /// The app's job `action` on `clip` as a pill that says `short`, and `long` where there is room.
@@ -264,13 +268,13 @@ pub const STOP: &str = "bsp-app.stop-job";
 /// The Stop entry's words for a job running `action`: the verb of what it stops.
 fn stop_label(action: &str) -> &'static str {
     match action {
-        BRING_BACK => "Stop bringing back",
-        FETCH_VIDEO => "Stop getting the clip",
-        UPLOAD_NOW => "Stop upload",
-        REMOVE_FROM_PC => "Stop removing from this PC",
-        DELETE_REMOTE => "Stop deleting",
-        SHARE_LINK => "Stop making the link",
-        _ => "Stop",
+        BRING_BACK => t!("copies.stop_back"),
+        FETCH_VIDEO => t!("copies.stop_fetch"),
+        UPLOAD_NOW => t!("copies.stop_upload"),
+        REMOVE_FROM_PC => t!("copies.stop_remove"),
+        DELETE_REMOTE => t!("copies.stop_delete"),
+        SHARE_LINK => t!("copies.stop_link"),
+        _ => t!("copies.stop"),
     }
 }
 
@@ -292,7 +296,9 @@ fn offer_of(addon: String, action: Action) -> Offer {
             (action.disabled, Some(Confirm { title, text, answers }))
         }
         Does::Runs | Does::OpensSheet { .. } | Does::CopiesText { .. } => (action.disabled, None),
-        Does::OpensOwnWindow => (action.disabled.or_else(|| Some(NO_WINDOWS.to_owned())), None),
+        Does::OpensOwnWindow => {
+            (action.disabled.or_else(|| Some(NO_WINDOWS.get().to_owned())), None)
+        }
     };
     Offer { addon, action: action.id, label: action.label, disabled, confirm, for_selection }
 }
@@ -318,8 +324,9 @@ pub fn settings_pages(addons: &Addons) -> Vec<(usize, String, String)> {
         .filter_map(|(at, found)| {
             let manifest = found.manifest.as_ref().ok()?;
             manifest.views.iter().find_map(|view| match &view.kind {
-                ViewKind::Page { title, place: PagePlace::Settings, .. } => {
-                    Some((at, view.id.clone(), title.clone()))
+                ViewKind::Page { place: PagePlace::Settings, .. } => {
+                    let title = manifest.title_in(&view.id, language().tag)?;
+                    Some((at, view.id.clone(), title.to_owned()))
                 }
                 _ => None,
             })
@@ -356,7 +363,7 @@ mod tests {
         let confirm = asks.confirm.unwrap();
         assert_eq!((confirm.title.as_str(), confirm.answers[0].destructive), ("Sure?", true));
         let window = offer_of("cloud-s3".to_owned(), action(Does::OpensOwnWindow));
-        assert_eq!(window.disabled.as_deref(), Some(NO_WINDOWS));
+        assert_eq!(window.disabled.as_deref(), Some(NO_WINDOWS.get()));
         let sheet = offer_of("share".to_owned(), action(Does::OpensSheet { view: "u".into() }));
         assert_eq!((sheet.disabled, sheet.confirm), (None, None));
         let text = Does::CopiesText { text: "https://example.invalid".to_owned(), sentence: None };

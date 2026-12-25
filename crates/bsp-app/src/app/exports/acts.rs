@@ -15,6 +15,7 @@
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
 use egui::Context;
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_widgets::feedback::job_card::Act;
@@ -76,8 +77,9 @@ pub fn reveal(app: &mut App, files: &[PathBuf]) {
 
 fn explorer_failed(app: &mut App, path: &Path, error: &std::io::Error) {
     let now = app.exports.ctx.input(|input| input.time);
-    let text = format!("Explorer did not open: {error}.");
-    let ways_out = WaysOut::new(ToastAction::copy("Copy path", path.display().to_string()));
+    let text = t!("files.no_explorer", error = error.to_string());
+    let ways_out =
+        WaysOut::new(ToastAction::copy(t!("files.copy_path"), path.display().to_string()));
     app.toasts.error(now, text, ways_out);
 }
 
@@ -114,7 +116,7 @@ fn open_in_trim(app: &mut App, ctx: &Context) {
     });
     let Some(clip) = clip else {
         let now = ctx.input(|input| input.time);
-        app.toasts.warning(now, "The clip is no longer in the library.", None);
+        app.toasts.warning(now, t!("clip_gone"), None);
         return;
     };
     navigate(app, ctx, Move::Open(Page::Library));

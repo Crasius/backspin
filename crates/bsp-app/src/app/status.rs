@@ -5,6 +5,7 @@
 //! the warning ring, and a recorder that does not run, cannot be found or cannot be reached says so
 //! in the line's error form ("Recorder not running"). Red stays for errors (rule `ui`, Direction).
 
+use bsp_i18n::t;
 use bsp_model::game::{GameCatalog, GameId};
 use bsp_model::stats::RecorderState;
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
@@ -23,12 +24,12 @@ pub fn line(link: &LinkState, status: Option<&Status>, games: &GameCatalog) -> S
             words
         }
         (LinkState::Connecting | LinkState::Connected, _) => {
-            StatusLine::plain("Connecting to the recorder", Dot::Quiet)
+            StatusLine::plain(t!("state.connecting"), Dot::Quiet)
         }
-        (LinkState::Starting, _) => StatusLine::plain("Starting the recorder", Dot::Quiet),
-        (LinkState::Offline, _) => StatusLine::plain("Recorder not running", Dot::Error),
-        (LinkState::Missing, _) => StatusLine::plain("Recorder not found", Dot::Error),
-        (LinkState::Failed(_), _) => StatusLine::plain("Recorder not available", Dot::Error),
+        (LinkState::Starting, _) => StatusLine::plain(t!("state.starting"), Dot::Quiet),
+        (LinkState::Offline, _) => StatusLine::plain(t!("state.offline"), Dot::Error),
+        (LinkState::Missing, _) => StatusLine::plain(t!("state.missing"), Dot::Error),
+        (LinkState::Failed(_), _) => StatusLine::plain(t!("state.unavailable"), Dot::Error),
     }
 }
 
@@ -39,14 +40,14 @@ fn state_line(status: &Status, games: &GameCatalog) -> StatusLine {
         dot,
     };
     match &status.state {
-        RecorderState::WaitingForGame => StatusLine::plain("Waiting for a game", Dot::Quiet),
-        RecorderState::Idle { game } => with_game(game, "replay buffer off".to_owned(), Dot::Quiet),
+        RecorderState::WaitingForGame => StatusLine::plain(t!("state.waiting"), Dot::Quiet),
+        RecorderState::Idle { game } => with_game(game, t!("state.idle").to_owned(), Dot::Quiet),
         RecorderState::Buffering { game } => {
-            let rest = format!("keeping the last {}", time_text::clock(status.buffer));
+            let rest = t!("state.keeping", length = time_text::clock(status.buffer));
             with_game(game, rest, Dot::Live)
         }
         RecorderState::Recording { game, elapsed, .. } => {
-            let rest = format!("recording {}", time_text::clock(*elapsed));
+            let rest = t!("state.recording", time = time_text::clock(*elapsed));
             with_game(game, rest, Dot::Live)
         }
     }
@@ -123,7 +124,7 @@ mod tests {
             (LinkState::Starting, Dot::Quiet),
             (LinkState::Offline, Dot::Error),
             (LinkState::Missing, Dot::Error),
-            (LinkState::Failed("denied".to_owned()), Dot::Error),
+            (LinkState::Failed("denied".into()), Dot::Error),
         ];
         for (link, dot) in cases {
             assert_eq!(shown(&link, None).1, dot, "{link:?}");

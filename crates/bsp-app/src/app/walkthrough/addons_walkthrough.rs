@@ -249,7 +249,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     let said = line(1, gone);
     assert!(shows(&stage, &said), "the target's line: {said}");
     assert!(!shows(&stage, "Network share · NAS"), "another add-on's copy is not this page's");
-    assert!(!shows(&stage, storage::NONE_YET));
+    assert!(!shows(&stage, storage::NONE_YET.get()));
 
     for (width, name) in [(1280.0, "addon-storage-1280"), (1920.0, "addon-storage-1920")] {
         stage.harness.set_size(egui::vec2(width, 900.0));

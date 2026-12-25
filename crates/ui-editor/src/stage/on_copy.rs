@@ -16,8 +16,9 @@
 //!   say.
 //! - **A failure** stays on the line in the app's words with "Try again"
 //!   ([`EditorAction::CopyTrimAgain`]) and "Dismiss" (the stop's action).
-//! - **Meanwhile** Trim's saves rest for the clip ([`BUSY`]): one job a clip.
+//! - **Meanwhile** Trim's saves rest for the clip: one job a clip.
 
+use bsp_i18n::t;
 use egui::{Align, Color32, Layout, Rect, RichText, Ui, pos2, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self};
@@ -26,8 +27,6 @@ use ui_widgets::controls::buttons::Button;
 use super::{Editor, EditorAction};
 use crate::logic::export::{CutPlan, ExportPlan};
 
-/// Why Trim's saves rest while the app's job on the clip runs.
-pub(super) const BUSY: &str = "This clip is being trimmed. Wait for it or stop it.";
 /// The line's height, its plate and its hairline (our own). The plate is nearly opaque: its
 /// words must read over a white picture too.
 const LINE: f32 = 56.0;
@@ -104,16 +103,16 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui, picture: Rect) {
             ui.horizontal_centered(|ui| {
                 ui.label(RichText::new(&job.words).font(TypeRole::Body.font()).color(ink));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| match job.state {
-                    JobState::Running { stops: true } => Button::secondary("Stop")
-                        .tooltip("Stop here. The copy in the cloud stays as it is")
+                    JobState::Running { stops: true } => Button::secondary(t!("copy.stop"))
+                        .tooltip(t!("copy.stop_tip"))
                         .show(ui)
                         .clicked()
                         .then_some(EditorAction::StopCopyTrim(clip)),
                     JobState::Failed => {
                         // Secondary, as on the copy's plate (`super::remote`): the light
                         // theme's primary button is as dark as the plate.
-                        let again = Button::secondary("Try again").show(ui).clicked();
-                        let dismiss = Button::secondary("Dismiss").show(ui).clicked();
+                        let again = Button::secondary(t!("try_again")).show(ui).clicked();
+                        let dismiss = Button::secondary(t!("copy.dismiss")).show(ui).clicked();
                         if again {
                             Some(EditorAction::CopyTrimAgain(clip))
                         } else {

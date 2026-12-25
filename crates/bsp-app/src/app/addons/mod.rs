@@ -64,6 +64,7 @@ use std::sync::mpsc;
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
+use bsp_i18n::{Kept, kept, language, text};
 use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipCopy;
 use bsp_model::time::Clock;
@@ -111,20 +112,21 @@ const MOMENT_KEPT: f64 = ui_library::logic::upload::MOMENT_HOLD + 1.0;
 fn addon_of(found: &Discovered) -> Option<Addon> {
     let manifest = found.manifest.as_ref().ok()?;
     let exe = manifest.exe.as_ref().map(|exe| found.folder.join(exe));
-    Some(Addon { id: manifest.id.clone(), name: manifest.name.clone(), exe })
+    Some(Addon { id: manifest.id.clone(), manifest: Arc::new(manifest.clone()), exe })
 }
 
 /// The sentence for what needs `copy`'s add-on while it is not running here (module doc): an
 /// installed add-on by its name; one that is not installed by no name at all, since its id may
 /// belong to an add-on that no longer exists.
-pub fn needs_addon(copy: &ClipCopy, found: &[Discovered]) -> String {
+pub fn needs_addon(copy: &ClipCopy, found: &[Discovered]) -> Kept {
     let id = copy.addon.as_str();
     let installed = found.iter().find(|found| found.id() == Some(id));
     match installed {
-        None => format!("Only on {} · its add-on isn't installed", copy.label),
+        None => kept!("addons.not_installed", place = &copy.label),
         Some(found) => {
-            let name = found.manifest.as_ref().map_or(id, |manifest| manifest.name.as_str());
-            format!("Only on {} · needs the add-on {name}", copy.label)
+            let tag = language().tag;
+            let name = found.manifest.as_ref().map_or(id, |manifest| manifest.name_in(tag));
+            kept!("addons.needed", place = &copy.label, name = name)
         }
     }
 }
@@ -202,8 +204,8 @@ impl Addons {
         action: &str,
         clip: Option<String>,
         choice: Option<String>,
-    ) -> Result<u64, String> {
-        let link = self.link(id).ok_or_else(|| format!("The add-on {id} is not switched on."))?;
+    ) -> Result<u64, Kept> {
+        let link = self.link(id).ok_or_else(|| kept!("addons.off", id = id))?;
         let job = self.next_job;
         let invoke = ToAddon::Invoke { job, action: action.to_owned(), clip: clip.clone(), choice };
         // On the board before it is sent: the add-on may answer before `send` returns.
@@ -273,6 +275,7 @@ impl Addons {
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<Note> {
         let mut notes = Vec::new();
         let now = ctx.input(|input| input.time);
+        let language = language().tag;
         self.moments.retain(|(_, at)| now - *at < MOMENT_KEPT);
         for link in &self.links {
             let mut board = link.board();
@@ -281,11 +284,26 @@ impl Addons {
                 self.moments.retain(|(held, _)| *held != clip);
                 self.moments.push((clip, now));
             }
-            let watch = board.state == Some(LinkState::Ready) && !board.watching;
+            let is_ready = board.state == Some(LinkState::Ready);
+            let watch = is_ready && !board.watching;
             board.watching |= watch;
+            let tells = is_ready && board.language != Some(language);
+            if tells {
+                board.language = Some(language);
+            }
             drop(board);
+            if tells
+                && let Err(error) = link.send(&ToAddon::SetLanguage { tag: language.to_owned() })
+            {
+                tracing::info!(
+                    "add-on {}: not told the language: {}",
+                    link.addon.id,
+                    error.source()
+                );
+                link.board().language = None;
+            }
             if watch && let Err(error) = link.send(&ToAddon::Watch { on: true }) {
-                tracing::info!("add-on {}: no watch: {error}", link.addon.id);
+                tracing::info!("add-on {}: no watch: {}", link.addon.id, error.source());
                 link.board().watching = false;
             }
         }
@@ -403,7 +421,7 @@ impl Addons {
 
     /// Whether an add-on that runs here serves a copy that stands for `entry`'s video; else the
     /// sentence of what it needs ([`needs_addon`]).
-    pub fn serves(&self, entry: &ClipEntry) -> Result<(), String> {
+    pub fn serves(&self, entry: &ClipEntry) -> Result<(), Kept> {
         let mut first = None;
         for copy in entry.sidecar.copies.iter().filter(|copy| copy.stands_for_video) {
             first.get_or_insert(copy);
@@ -412,10 +430,8 @@ impl Addons {
                 return Ok(());
             }
         }
-        Err(first.map_or_else(
-            || "No copy stands for this clip.".to_owned(),
-            |copy| needs_addon(copy, &self.found),
-        ))
+        Err(first
+            .map_or_else(|| text!("addons.no_copy").into(), |copy| needs_addon(copy, &self.found)))
     }
 
     /// Starts add-on `id` again: its link dials anew when the connection is gone.
@@ -439,14 +455,12 @@ impl Addons {
     /// Opens add-on `id`'s declared view `view` (for `clip` or none); its number, or why not.
     /// The section is made and `OpenView` sent off the UI thread (`view::page`). A sheet is
     /// drawn in the foreground and takes the keyboard once it is open.
-    pub fn open_view(&mut self, id: &str, view: &str, clip: Option<String>) -> Result<u32, String> {
-        let link = Arc::clone(
-            self.link(id).ok_or_else(|| format!("The add-on {id} is not switched on."))?,
-        );
+    pub fn open_view(&mut self, id: &str, view: &str, clip: Option<String>) -> Result<u32, Kept> {
+        let link = Arc::clone(self.link(id).ok_or_else(|| kept!("addons.off", id = id))?);
         let declared = self.found.iter().find(|found| found.id() == Some(id));
         let declared = declared.and_then(|found| found.manifest.as_ref().ok()?.view(view));
         let Some(declared) = declared else {
-            return Err(format!("The add-on {id} has no view {view}."));
+            return Err(kept!("addons.no_view", id = id, view = view));
         };
         let is_sheet = declared.kind == ViewKind::Sheet;
         let open = self.next_view;
@@ -460,7 +474,7 @@ impl Addons {
                 Ok((token, hosted))
             });
             let result = hosted
-                .map_err(|error| format!("The view's section failed: {error}."))
+                .map_err(|error| kept!("addons.no_section", error = error.to_string()))
                 .and_then(|(section, hosted)| {
                     link.board().views.push(open);
                     link.send(&ToAddon::OpenView { open, view, clip, section })?;
@@ -472,7 +486,7 @@ impl Addons {
                 wake();
             }
         });
-        made.map_err(|error| format!("The view did not open: {error}."))?;
+        made.map_err(|error| kept!("addons.view_unopened", error = error.to_string()))?;
         let order = if is_sheet { egui::Order::Foreground } else { egui::Order::Middle };
         let mut opened =
             OpenView::opening((id.to_owned(), open), readied, Arc::clone(&self.clock), order);
@@ -529,17 +543,17 @@ pub struct Streamer {
 
 impl Streamer {
     /// `entry`'s video from a copy whose add-on plays it. It blocks: call it on a worker.
-    pub fn open(&self, entry: &ClipEntry) -> Result<Prepared, String> {
+    pub fn open(&self, entry: &ClipEntry) -> Result<Prepared, Kept> {
         self.open_as(entry, false)
     }
 
     /// [`Streamer::open`] for a preview of parts of the clip (the hover): its add-on fetches
     /// near what the preview reads, never the clip whole.
-    pub fn open_near(&self, entry: &ClipEntry) -> Result<Prepared, String> {
+    pub fn open_near(&self, entry: &ClipEntry) -> Result<Prepared, Kept> {
         self.open_as(entry, true)
     }
 
-    fn open_as(&self, entry: &ClipEntry, near: bool) -> Result<Prepared, String> {
+    fn open_as(&self, entry: &ClipEntry, near: bool) -> Result<Prepared, Kept> {
         let plays = entry.sidecar.copies.iter().filter(|copy| copy.plays);
         let mut first = None;
         for copy in plays {
@@ -552,7 +566,7 @@ impl Streamer {
         }
         match first {
             Some(copy) => Err(needs_addon(copy, &self.found)),
-            None => Err("No add-on can play this clip.".to_owned()),
+            None => Err(text!("addons.no_player").into()),
         }
     }
 }

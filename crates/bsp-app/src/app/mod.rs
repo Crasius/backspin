@@ -13,6 +13,7 @@ mod addons;
 mod drag_out;
 mod exports;
 mod frame;
+mod language;
 mod link;
 mod nav;
 mod notice;
@@ -33,6 +34,7 @@ mod words;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_i18n::{Language, set_language};
 use bsp_ipc::Notice;
 use bsp_model::game::GameId;
 use bsp_model::time::Clock;
@@ -160,6 +162,8 @@ pub struct App {
     was_focused: bool,
     /// The number of clips the settings' storage figures were counted from.
     usage_of: Option<usize>,
+    /// The machine's language, for "Match system" (`language`).
+    system_language: &'static Language,
     /// What tells a second start that the window is up, until it did.
     window_up: Option<WindowUp>,
 }
@@ -167,6 +171,8 @@ pub struct App {
 impl App {
     pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
         let ctx = &cc.egui_ctx;
+        // Before the first word.
+        set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
@@ -239,6 +245,7 @@ impl App {
             quick: quick::Quick::default(),
             was_focused: true,
             usage_of: None,
+            system_language: parts.language,
             window_up: parts.window_up,
         }
     }
@@ -308,6 +315,7 @@ impl App {
             self.library.refresh(&self.background);
         }
         self.settings.poll(ctx, &self.link);
+        language::follow(self, ctx);
         self.stage.set_game(retention::game_may_run(&self.link));
         self.follow_settings();
         self.take_addons(ctx);

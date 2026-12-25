@@ -33,6 +33,7 @@
 //!   the typing guard, "Look of" and its resets, "Remove input data", the section's height.
 //! - [`remote`]: a clip only on a copy: connecting, playing, buffering, a lost stream and a
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
+//! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -52,6 +53,8 @@ mod fixture;
 mod full;
 #[cfg(test)]
 mod full_shots;
+#[cfg(test)]
+mod language;
 #[cfg(test)]
 mod moments;
 #[cfg(test)]

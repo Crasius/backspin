@@ -895,6 +895,7 @@ dependencies = [
  "fixed_decimal",
  "icu_locale_core",
  "icu_plurals",
+ "serde",
  "serde_json",
  "windows-sys 0.61.2",
 ]
@@ -5015,6 +5016,7 @@ dependencies = [
 name = "ui-editor"
 version = "0.7.3"
 dependencies = [
+ "bsp-i18n",
  "bsp-input",
  "bsp-media",
  "bsp-model",

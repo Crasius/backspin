@@ -152,7 +152,10 @@ fn condition(
     Condition::Least {
         count: streak.least,
         name: t!("rules.least", many = inside(of.many.get()), title = def.words.title.get()),
-        signs: (t!("rules.fewer", title = of.title.get()), t!("rules.more", title = of.title.get())),
+        signs: (
+            t!("rules.fewer", title = of.title.get()),
+            t!("rules.more", title = of.title.get()),
+        ),
     }
 }
 

@@ -1,7 +1,7 @@
 //! What the app's quick settings (the popover under the library head's recorder state) ask of the
 //! settings: a game's page or the Add a game dialog opened from outside, a game's picture, the few
 //! settings they edit in place ([`Knob`]), what an hour of play takes with them ([`per_hour`]), the
-//! microphone chosen in one dropdown, and the restart that waits for Apply.
+//! microphone chosen in one dropdown, the app's language, and the restart that waits for Apply.
 //!
 //! **One write path.** A knob is the Settings page's own row control (`crate::ui::bind`), drawn
 //! with the page's widgets, values and ranges, and committed through the page's commit: saved at
@@ -20,7 +20,7 @@
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
-use bsp_model::settings::{GameField, Settings};
+use bsp_model::settings::{GameField, LanguageChoice, Settings};
 use egui::{Context, Id, TextureHandle, Ui};
 
 use super::{Page, SettingsPage};
@@ -290,6 +290,14 @@ pub fn set_microphone(
     settings.commit(field, When::Now, now);
     settings.last_game = game;
     MicrophoneSet::Changed
+}
+
+/// The user chose the app's language: saved at once; the app follows the page's settings.
+pub fn set_language(settings: &mut SettingsPage, choice: LanguageChoice, now: f64) {
+    if settings.draft.general.language != choice {
+        settings.draft.general.language = choice;
+        settings.commit(Field::Language, When::Now, now);
+    }
 }
 
 /// Whether a change waits for Apply or Undo (`logic::live`), on any page or in the popover.

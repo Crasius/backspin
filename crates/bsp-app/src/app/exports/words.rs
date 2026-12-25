@@ -12,6 +12,7 @@
 //!   acts on is [`target`]: the first failed one that offers it.
 
 use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+use bsp_i18n::t;
 use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, SoundAsk, Undecodable, VideoAsk};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Plan};
@@ -184,8 +185,11 @@ fn ended(jobs: &[Job]) -> Option<Card> {
     }
     let first = jobs.first()?;
     let one_preset = jobs.iter().all(|job| job.order.preset_name == first.order.preset_name);
-    let preset =
-        if one_preset { first.order.preset_name.clone() } else { "Several presets".to_owned() };
+    let preset = if one_preset {
+        first.order.preset_name.clone()
+    } else {
+        t!("exports.several_presets").to_owned()
+    };
     let (mut bytes, mut took, mut failures) = (0_u64, TimeSpan::ZERO, Vec::new());
     for job in jobs {
         match &job.state {
@@ -242,20 +246,24 @@ fn size_limit(order: &Order) -> Option<ByteSize> {
 
 fn step_words(order: &Order, run: &Run) -> String {
     if run.is_cancelled {
-        return "Cancelling".to_owned();
+        return t!("exports.step.cancelling").to_owned();
     }
     match (run.step, run.plan) {
-        (None, _) => "Starting".to_owned(),
-        (Some(ExportStep::Reading), _) => "Reading".to_owned(),
-        (Some(ExportStep::Writing), _) => "Writing".to_owned(),
+        (None, _) => t!("exports.step.starting").to_owned(),
+        (Some(ExportStep::Reading), _) => t!("exports.step.reading").to_owned(),
+        (Some(ExportStep::Writing), _) => t!("exports.step.writing").to_owned(),
         (Some(ExportStep::Encoding), _) if run.pass > 1 => match size_limit(order) {
-            Some(size) => format!("Encoding again to fit {}", size_words(size)),
-            None => "Encoding again".to_owned(),
+            Some(size) => t!("exports.step.again_to_fit", size = size_words(size)),
+            None => t!("exports.step.again").to_owned(),
         },
         (Some(ExportStep::Encoding), Some(plan)) => {
-            format!("Encoding {} at {}", shape(&plan), tenths_mbit(plan.video_bitrate))
+            t!(
+                "exports.step.encoding_at",
+                picture = shape(&plan),
+                rate = tenths_mbit(plan.video_bitrate)
+            )
         }
-        (Some(ExportStep::Encoding), None) => "Encoding".to_owned(),
+        (Some(ExportStep::Encoding), None) => t!("exports.step.encoding").to_owned(),
     }
 }
 
@@ -308,32 +316,24 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
             (too_long(order), vec![Act::OpenInTrim, Act::EditPreset])
         }
         Fault::Worker(ExportFailure::NoCodec) => (no_codec(order), vec![Act::EditPreset]),
-        Fault::Worker(ExportFailure::NoEncoder) => plain(
-            "The graphics card's encoder is not available. Another program may be using it, or \
-             the graphics driver is too old.",
-            &[Act::TryAgain],
-        ),
-        Fault::Worker(ExportFailure::DiskFull) => plain(
-            "The drive of the Exports folder is full. Nothing was left behind.",
-            &[Act::TryAgain, Act::OpenFolder],
-        ),
+        Fault::Worker(ExportFailure::NoEncoder) => {
+            plain(t!("exports.no_encoder"), &[Act::TryAgain])
+        }
+        Fault::Worker(ExportFailure::DiskFull) => {
+            plain(t!("exports.disk_full"), &[Act::TryAgain, Act::OpenFolder])
+        }
         Fault::Worker(ExportFailure::Destination) => (
-            format!("The Exports folder cannot be made: {}.", order.folder.display()),
+            t!("exports.no_folder", folder = order.folder.display().to_string()),
             vec![Act::ChangeFolder],
         ),
-        Fault::Worker(ExportFailure::TenBit) => {
-            plain("A 10-bit clip cannot be exported.", &[Act::ShowInFolder])
-        }
+        Fault::Worker(ExportFailure::TenBit) => plain(t!("exports.ten_bit"), &[Act::ShowInFolder]),
         Fault::Worker(ExportFailure::Undecodable(Undecodable::Failed)) => {
             plain(decoder_sentence(Undecodable::Failed), &[Act::TryAgain])
         }
         Fault::Worker(ExportFailure::Undecodable(why)) => {
             plain(decoder_sentence(why), &[Act::ShowInFolder])
         }
-        Fault::Worker(ExportFailure::Source) => plain(
-            "The clip could not be read. It may be damaged or gone from its folder.",
-            &[Act::ShowInFolder],
-        ),
+        Fault::Worker(ExportFailure::Source) => plain(t!("exports.source"), &[Act::ShowInFolder]),
         // A preset's export leaves an overlay out that shows nothing and makes 4:2:0 of a 4:4:4
         // clip, and a cancelled export leaves the batch: these reach the card only from a
         // worker of another version.
@@ -345,26 +345,18 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
             | ExportFailure::Other
             | ExportFailure::Cancelled,
         )
-        | Fault::Crashed => plain("The export stopped with an error.", &[Act::TryAgain]),
-        Fault::NoWorker => plain(
-            "Backspin Recorder.exe does the export and did not start. It belongs beside \
-             Backspin.exe.",
-            &[Act::TryAgain],
-        ),
-        Fault::NoPreset => plain("Its preset is gone. Choose another one.", &[Act::EditPreset]),
-        Fault::NoName => plain(
-            "Every name for this export is taken in the Exports folder. Move or delete some \
-             exports.",
-            &[Act::OpenFolder],
-        ),
+        | Fault::Crashed => plain(t!("exports.stopped"), &[Act::TryAgain]),
+        Fault::NoWorker => plain(t!("exports.no_worker"), &[Act::TryAgain]),
+        Fault::NoPreset => plain(t!("exports.no_preset"), &[Act::EditPreset]),
+        Fault::NoName => plain(t!("exports.no_name"), &[Act::OpenFolder]),
     }
 }
 
 /// "12:40 does not fit into 20 MB. Shorten it in Trim or use a larger preset."
 fn too_long(order: &Order) -> String {
-    let length = order.length.map_or_else(|| "The clip".to_owned(), time_text::clock);
-    let limit = size_limit(order).map_or_else(|| "the preset's size".to_owned(), size_words);
-    format!("{length} does not fit into {limit}. Shorten it in Trim or use a larger preset.")
+    let length = order.length.map_or_else(|| t!("exports.the_clip").to_owned(), time_text::clock);
+    let limit = size_limit(order).map_or_else(|| t!("exports.the_size").to_owned(), size_words);
+    t!("exports.too_long", length, limit)
 }
 
 /// "This graphics card does not encode AV1. Choose H.264 or HEVC in the preset."
@@ -372,9 +364,7 @@ fn no_codec(order: &Order) -> String {
     let codec = match order.make.as_ref().map(|make| make.video) {
         Some(VideoAsk::Preset { codec, .. } | VideoAsk::Recode { codec, .. }) => codec,
         Some(VideoAsk::AsSource | VideoAsk::Keep) | None => {
-            return "This graphics card does not encode the preset's codec. Choose another one \
-                    in the preset."
-                .to_owned();
+            return t!("exports.codec_unnamed").to_owned();
         }
     };
     let others = match codec {
@@ -383,10 +373,7 @@ fn no_codec(order: &Order) -> String {
         VideoCodec::H264 => [VideoCodec::Hevc, VideoCodec::Av1],
     };
     let [first, second] = others.map(VideoCodec::label);
-    format!(
-        "This graphics card does not encode {}. Choose {first} or {second} in the preset.",
-        codec.label()
-    )
+    t!("exports.no_codec", codec = codec.label(), first, second)
 }
 
 #[cfg(test)]

@@ -189,7 +189,11 @@ fn source(inputs: &Inputs<'_>, about: &SourceAbout, report_runs: bool) -> Source
         GameSource::MatchReport => t!("source.reads.report", provider),
         GameSource::ScreenRules => {
             let part = |element: &HudElement| {
-                t!("source.reads.element", element = lower(element.name.get()), place = element.place.get())
+                t!(
+                    "source.reads.element",
+                    element = lower(element.name.get()),
+                    place = element.place.get()
+                )
             };
             let elements: Vec<String> = game.hud_elements.iter().map(part).collect();
             t!("source.reads.hud", elements = all_of(&elements))

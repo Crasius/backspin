@@ -31,6 +31,7 @@
 //! [`WIDTH`], [`TILE_NAME`], the three tiles to a line and the cards' numbers are our own; the
 //! others are tokens.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
     Align, Area, Color32, Context, Id, Key, Layout, Modifiers, Order, Rect, Response, ScrollArea,
@@ -104,36 +105,40 @@ const LIVE_DOT: f32 = 8.0;
 const LIVE_TINT: f32 = 0.12;
 /// The Replay buffer card's name and its sub lines: while on without a known length, while off,
 /// while it cannot switch.
-pub const REPLAY_BUFFER: &str = "Replay buffer";
-const BUFFER_ON: &str = "On";
-const BUFFER_OFF: &str = "Off";
-const NO_GAME_HINT: &str = "Switches while a game runs";
+pub const REPLAY_BUFFER: Text = text!("quick.buffer");
+const BUFFER_ON: Text = text!("quick.on");
+const BUFFER_OFF: Text = text!("quick.off");
+const NO_GAME_HINT: Text = text!("quick.no_game_buffer");
 /// The Replay buffer card's sub line while only a switched-off game runs.
-pub const NOT_RECORDED: &str = "Not recorded";
+pub const NOT_RECORDED: Text = text!("quick.not_recorded");
 /// What a switched-off game's tile says of it.
-pub const RECOGNIZED_OFF: &str = "recognized, not recorded";
+pub const RECOGNIZED_OFF: Text = text!("quick.recognized_off");
 
 /// The switch's name while it records a switched-off game again: "Record larp".
 pub fn record_game(name: &str) -> String {
-    format!("Record {name}")
+    t!("quick.record_game", name)
 }
 /// The Recording card's name, its node's names (ready, running) and its sub lines: ready, running
 /// without a known time, while it cannot start one.
-const RECORDING: &str = "Recording";
-pub const START_RECORDING: &str = "Start recording";
-pub const STOP_RECORDING: &str = "Stop recording";
-const CLICK_TO_START: &str = "Click to start";
-const CLICK_TO_STOP: &str = "Click to stop";
-const NO_GAME_RECORDING_HINT: &str = "Records while a game runs";
+const RECORDING: Text = text!("quick.recording");
+pub const START_RECORDING: Text = text!("quick.start");
+pub const STOP_RECORDING: Text = text!("quick.stop");
+const CLICK_TO_START: Text = text!("quick.click_start");
+const CLICK_TO_STOP: Text = text!("quick.click_stop");
+const NO_GAME_RECORDING_HINT: Text = text!("quick.no_game_recording");
 /// The Add tile's words: the gallery's dialog title.
-pub const ADD_GAME: &str = "Add a game";
-pub const MICROPHONE: &str = "Microphone";
-pub const APPLIES_TO: &str = "Applies to";
-pub const ALL_GAMES: &str = "All games";
-pub const ALL_SETTINGS: &str = "All settings";
+pub const ADD_GAME: Text = text!("quick.add_game");
+pub const MICROPHONE: Text = text!("quick.microphone");
+pub const APPLIES_TO: Text = text!("quick.applies_to");
+pub const ALL_GAMES: Text = text!("quick.all_games");
+pub const ALL_SETTINGS: Text = text!("quick.all_settings");
 /// The bar's buttons: the pages' words.
-pub const APPLY: &str = "Apply";
-pub const UNDO: &str = "Undo";
+pub const APPLY: Text = text!("quick.apply");
+pub const UNDO: Text = text!("quick.undo");
+
+/// A row of the body: its number from the top, which names its nodes in every language, and its
+/// place.
+type Row = (usize, Rect);
 
 fn id() -> Id {
     Id::unique("bsp-app quick settings")
@@ -146,17 +151,17 @@ pub fn hide(ctx: &Context) {
 
 /// "Only Counter-Strike 2".
 pub fn only(name: &str) -> String {
-    format!("Only {name}")
+    t!("quick.only", name)
 }
 
 /// The Replay buffer card's sub line while on: "Keeps the last 2 minutes".
 pub fn keeps(length: &str) -> String {
-    format!("Keeps the last {length}")
+    t!("quick.keeps", length)
 }
 
 /// The own-value dot's name: "Set for Counter-Strike 2".
 pub fn own(name: &str) -> String {
-    format!("Set for {name}")
+    t!("quick.own", name)
 }
 
 /// What one frame of the popover did.
@@ -332,23 +337,23 @@ fn buffer_card(ui: &mut Ui, rect: Rect, facts: &Facts, by_keyboard: bool) -> Opt
     };
     let card = &mut card_ui(ui, rect, "buffer", (can, own), facts);
     let sub = match (facts.buffer, &facts.keeps) {
-        (None, _) if off.is_some() => NOT_RECORDED.to_owned(),
-        (None, _) => NO_GAME_HINT.to_owned(),
-        (Some(false), _) => BUFFER_OFF.to_owned(),
+        (None, _) if off.is_some() => NOT_RECORDED.get().to_owned(),
+        (None, _) => NO_GAME_HINT.get().to_owned(),
+        (Some(false), _) => BUFFER_OFF.get().to_owned(),
         (Some(true), Some(length)) => keeps(length),
-        (Some(true), None) => BUFFER_ON.to_owned(),
+        (Some(true), None) => BUFFER_ON.get().to_owned(),
     };
     let ground = (palette.field, palette.line_strong);
     let face = (sub.as_str(), palette.text_secondary, 0.0);
-    let (middle, line) = card_face(card, rect, ground, REPLAY_BUFFER, face);
+    let (middle, line) = card_face(card, rect, ground, REPLAY_BUFFER.get(), face);
     let node = card.interact(line, id().with("buffer sub"), Sense::hover());
     node.widget_info(|| WidgetInfo::labeled(Role::Label, true, &sub));
     let right = rect.right() - CARD_PAD.x - tokens::SWITCH.x / 2.0;
     let switch = Rect::from_center_size(pos2(right, middle), tokens::SWITCH);
     let waits = facts.pending == Some(Switch::Game);
     let mut shown = facts.buffer.unwrap_or(waits);
-    let name =
-        off.map_or_else(|| REPLAY_BUFFER.to_owned(), |game| record_game(&facts.name_of(game)));
+    let name = off
+        .map_or_else(|| REPLAY_BUFFER.get().to_owned(), |game| record_game(&facts.name_of(game)));
     let response = ui_widgets::within(card, switch, |ui| toggles::switch(ui, &mut shown, &name));
     if by_keyboard && can {
         response.request_focus();
@@ -370,15 +375,15 @@ fn record_card(ui: &mut Ui, rect: Rect, facts: &Facts) -> Option<bool> {
     let card = &card_ui(ui, rect, "record", (can, Switch::Recording), facts);
     let is_on = facts.recording.is_some_and(|recording| recording.is_on);
     let sub = match facts.recording {
-        None => NO_GAME_RECORDING_HINT.to_owned(),
-        Some(Recording { is_on: false, .. }) => CLICK_TO_START.to_owned(),
+        None => NO_GAME_RECORDING_HINT.get().to_owned(),
+        Some(Recording { is_on: false, .. }) => CLICK_TO_START.get().to_owned(),
         Some(Recording { elapsed: Some(elapsed), .. }) => {
-            format!("{} \u{b7} click to stop", time_text::clock(elapsed))
+            t!("quick.running", time = time_text::clock(elapsed))
         }
-        Some(Recording { elapsed: None, .. }) => CLICK_TO_STOP.to_owned(),
+        Some(Recording { elapsed: None, .. }) => CLICK_TO_STOP.get().to_owned(),
     };
     let response = card.interact(rect, id().with("record"), Sense::click());
-    let name = if is_on { STOP_RECORDING } else { START_RECORDING };
+    let name = if is_on { STOP_RECORDING.get() } else { START_RECORDING.get() };
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, response.enabled(), name);
         info.current_text_value = Some(sub.clone());
@@ -392,7 +397,7 @@ fn record_card(ui: &mut Ui, rect: Rect, facts: &Facts) -> Option<bool> {
         (palette.field, palette.line_strong, palette.text_secondary, 0.0)
     };
     let fill = ui_widgets::layout::row::state_fill(card, &response, resting);
-    let (middle, line) = card_face(card, rect, (fill, edge), RECORDING, (&sub, ink, indent));
+    let (middle, line) = card_face(card, rect, (fill, edge), RECORDING.get(), (&sub, ink, indent));
     let painter = card.painter();
     if is_on {
         let dot = pos2(line.left() - indent + LIVE_DOT / 2.0, line.center().y);
@@ -428,10 +433,12 @@ fn body_ui(
     let line = Stroke::new(1.0, palette.line);
     ui.painter().hline(rect.x_range(), top + RULE / 2.0, line);
     top += RULE;
+    let mut count = 0;
     let mut next = || {
         let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ROW));
         top += ROW;
-        row
+        count += 1;
+        (count, row)
     };
     if let Some(only) = scope_row(ui, next(), facts, &palette) {
         asked = Some(Asked::Only(only));
@@ -443,7 +450,7 @@ fn body_ui(
         let label = quick::label(settings, knob, scope);
         let is_own = quick::is_own(settings, knob, scope);
         let (label_end, label_id) = lead(ui, row, label, game.filter(|_| is_own), &palette);
-        let mut child = control_room(ui, row, label_end, label);
+        let mut child = control_room(ui, row, label_end);
         quick::knob(&mut child, settings, knob, (scope, label_id), now);
         if knob == Knob::Rate {
             per_hour_row(ui, next(), &quick::per_hour(settings, scope), &palette);
@@ -457,14 +464,14 @@ fn body_ui(
 }
 
 /// The room of a row's control: right of its label, laid out from the right end.
-fn control_room(ui: &mut Ui, row: Rect, label_end: f32, salt: &str) -> Ui {
+fn control_room(ui: &mut Ui, (at, row): Row, label_end: f32) -> Ui {
     let room = Rect::from_min_max(
         pos2(label_end + LABEL_GAP, row.top()),
         pos2(row.right() - ROW_PAD, row.bottom()),
     );
     ui.new_child(
         UiBuilder::new()
-            .id_salt(("bsp-app quick row", salt))
+            .id_salt(("bsp-app quick row", at))
             .max_rect(room)
             .layout(Layout::right_to_left(Align::Center)),
     )
@@ -473,12 +480,18 @@ fn control_room(ui: &mut Ui, row: Rect, label_end: f32, salt: &str) -> Ui {
 /// Paints a row's label at its left, with the own-value dot before it when `owner` names the
 /// game whose value it is (module doc); where the label ends, and its node for the control's
 /// name.
-fn lead(ui: &Ui, rect: Rect, label: &str, owner: Option<&str>, palette: &Palette) -> (f32, Id) {
+fn lead(
+    ui: &Ui,
+    (row, rect): Row,
+    label: &str,
+    owner: Option<&str>,
+    palette: &Palette,
+) -> (f32, Id) {
     let middle = rect.center().y;
     let ink = palette.text_control;
     let words = text::line(ui, label, TypeRole::Body.font(), ink, f32::INFINITY);
     let at = pos2(rect.left() + ROW_PAD, middle - words.size().y / 2.0);
-    let label_id = id().with(("label", label));
+    let label_id = id().with(("label", row));
     let node = ui.interact(Rect::from_min_size(at, words.size()), label_id, Sense::hover());
     node.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
     let right = at.x + words.size().x;
@@ -488,7 +501,7 @@ fn lead(ui: &Ui, rect: Rect, label: &str, owner: Option<&str>, palette: &Palette
         ui.painter().circle_filled(center, tokens::STATUS_DOT / 2.0, palette.accent);
         let dot = Rect::from_center_size(center, Vec2::splat(ROW_PAD));
         let words = own(game);
-        let mark = ui.interact(dot, id().with(("own", label)), Sense::hover());
+        let mark = ui.interact(dot, id().with(("own", row)), Sense::hover());
         mark.widget_info(|| WidgetInfo::labeled(Role::Label, true, &words));
         mark.on_hover_text(words);
     }
@@ -497,35 +510,35 @@ fn lead(ui: &Ui, rect: Rect, label: &str, owner: Option<&str>, palette: &Palette
 
 /// "Applies to": All games, or Only the picked game, in a dropdown; the plain words while no game
 /// runs. The user's choice: true for Only.
-fn scope_row(ui: &mut Ui, rect: Rect, facts: &Facts, palette: &Palette) -> Option<bool> {
-    let (label_end, _) = lead(ui, rect, APPLIES_TO, None, palette);
-    let mut child = control_room(ui, rect, label_end, APPLIES_TO);
+fn scope_row(ui: &mut Ui, row: Row, facts: &Facts, palette: &Palette) -> Option<bool> {
+    let (label_end, _) = lead(ui, row, APPLIES_TO.get(), None, palette);
+    let mut child = control_room(ui, row, label_end);
     let Some((_, name)) = &facts.game else {
         let ink = palette.text_secondary;
-        let words = text::line(&child, ALL_GAMES, TypeRole::Body.font(), ink, f32::INFINITY);
+        let words = text::line(&child, ALL_GAMES.get(), TypeRole::Body.font(), ink, f32::INFINITY);
         let (at, node) = child.allocate_exact_size(words.size(), Sense::hover());
-        node.widget_info(|| WidgetInfo::labeled(Role::Label, true, ALL_GAMES));
+        node.widget_info(|| WidgetInfo::labeled(Role::Label, true, ALL_GAMES.get()));
         child.painter().galley(at.min, words, ink);
         return None;
     };
-    let choices = [ALL_GAMES.to_owned(), only(name)];
+    let choices = [ALL_GAMES.to_string(), only(name)];
     let labels: Vec<&str> = choices.iter().map(String::as_str).collect();
     let mut selected = usize::from(facts.only);
     let width = tokens::PANEL_DROPDOWN_WIDTH.min(child.available_width());
     let picked =
-        dropdown::choose(&mut child, Look::Panel(width), &labels, &mut selected, APPLIES_TO);
+        dropdown::choose(&mut child, Look::Panel(width), &labels, &mut selected, APPLIES_TO.get());
     picked.then_some(selected == 1)
 }
 
 /// What an hour of play takes with the rows above ("About 27 GB"), as plain words at the right
 /// end.
-fn per_hour_row(ui: &mut Ui, rect: Rect, words: &str, palette: &Palette) {
-    let (label_end, label_id) = lead(ui, rect, quick::PER_HOUR.get(), None, palette);
-    let child = control_room(ui, rect, label_end, quick::PER_HOUR.get());
+fn per_hour_row(ui: &mut Ui, row: Row, words: &str, palette: &Palette) {
+    let (label_end, label_id) = lead(ui, row, quick::PER_HOUR.get(), None, palette);
+    let child = control_room(ui, row, label_end);
     let ink = palette.text_secondary;
     let galley = text::line(&child, words, TypeRole::Body.font(), ink, child.available_width());
     let at =
-        pos2(child.max_rect().right() - galley.size().x, rect.center().y - galley.size().y / 2.0);
+        pos2(child.max_rect().right() - galley.size().x, row.1.center().y - galley.size().y / 2.0);
     let node = child.interact(
         Rect::from_min_size(at, galley.size()),
         label_id.with("value"),
@@ -538,18 +551,18 @@ fn per_hour_row(ui: &mut Ui, rect: Rect, words: &str, palette: &Palette) {
 /// The microphone's row: its label and the dropdown at its right end; the entry picked.
 fn microphone_row(
     ui: &mut Ui,
-    rect: Rect,
+    row: Row,
     (facts, own): (&Facts, Option<&str>),
     palette: &Palette,
 ) -> Option<usize> {
     let list = &facts.microphones;
-    let (label_end, _) = lead(ui, rect, MICROPHONE, own, palette);
+    let (label_end, _) = lead(ui, row, MICROPHONE.get(), own, palette);
     let labels: Vec<&str> = list.labels.iter().map(String::as_str).collect();
     let mut selected = list.selected;
-    let mut child = control_room(ui, rect, label_end, MICROPHONE);
+    let mut child = control_room(ui, row, label_end);
     let width = tokens::PANEL_DROPDOWN_WIDTH.min(child.available_width());
     let picked =
-        dropdown::choose(&mut child, Look::Panel(width), &labels, &mut selected, MICROPHONE);
+        dropdown::choose(&mut child, Look::Panel(width), &labels, &mut selected, MICROPHONE.get());
     picked.then_some(selected)
 }
 
@@ -582,8 +595,8 @@ fn held_bar(ui: &mut Ui, rect: Rect, words: &str, palette: &Palette) -> Option<A
             .layout(Layout::right_to_left(Align::Center)),
     );
     buttons.spacing_mut().item_spacing.x = tokens::SPACE_S;
-    let apply = Button::primary(APPLY).show(&mut buttons).clicked();
-    let undo = Button::secondary(UNDO).show(&mut buttons).clicked();
+    let apply = Button::primary(APPLY.get()).show(&mut buttons).clicked();
+    let undo = Button::secondary(UNDO.get()).show(&mut buttons).clicked();
     let middle = rect.center().y;
     let icon = pos2(rect.left() + ROW_PAD + tokens::ICON / 2.0, middle);
     glyph::paint(ui, icons::WARNING, icon, tokens::ICON, palette.warning);
@@ -615,11 +628,11 @@ fn row_fill(response: &Response, palette: &Palette) -> Color32 {
 /// All settings: the one link left, its label at the left and the caret at the right.
 fn all_settings_row(ui: &Ui, rect: Rect, palette: &Palette) -> Response {
     let response = ui.interact(rect, id().with("all settings"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, ALL_SETTINGS));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, ALL_SETTINGS.get()));
     ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, row_fill(&response, palette));
     let middle = rect.center().y;
     let ink = palette.text_control;
-    let words = text::line(ui, ALL_SETTINGS, TypeRole::Body.font(), ink, f32::INFINITY);
+    let words = text::line(ui, ALL_SETTINGS.get(), TypeRole::Body.font(), ink, f32::INFINITY);
     ui.painter().galley(pos2(rect.left() + ROW_PAD, middle - words.size().y / 2.0), words, ink);
     let caret = pos2(rect.right() - ROW_PAD - tokens::ICON / 2.0, middle);
     glyph::paint(ui, icons::CARET_RIGHT, caret, tokens::ICON, palette.text_secondary);

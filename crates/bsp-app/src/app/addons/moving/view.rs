@@ -9,6 +9,7 @@
 //! - **A move** says one thing at a time: why it holds or waits, else what it does with the clip on
 //!   its way. The clips that failed follow, the latest [`FAILED_SHOWN`] with their reasons.
 
+use bsp_i18n::t;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use egui::Context;
@@ -106,7 +107,7 @@ fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -
         from,
         to,
         is_delete: delete,
-        amount: "Reading your clips\u{2026}".to_owned(),
+        amount: t!("moves.reading").to_owned(),
         can_start: false,
         warning: None,
         question: Vec::new(),
@@ -120,19 +121,17 @@ fn plan(app: &App, places: Vec<(AddonId, String)>, (from, to): (usize, usize)) -
     };
     let load = load(app, (x, y));
     if load.clips.is_empty() {
-        plan.amount = format!("No clips to move from {x_name}");
+        plan.amount = t!("moves.nothing", from = x_name);
         return plan;
     }
-    let amount = format!("{}, {}", clips(load.clips.len()), size(load.bytes));
+    let amount = t!("moves.amount", count = load.clips.len(), size = size(load.bytes));
     let trouble = trouble(app, (x, x_name), (y, y_name), &load);
     let can_start = trouble.is_none();
-    let unread = app.moves.is_unread.then(|| UNREAD.to_owned());
+    let unread = app.moves.is_unread.then(|| UNREAD.get().to_owned());
     let warning = trouble.or(unread).or_else(|| note(app, (y, y_name), &load));
     let question = vec![
-        format!("Move {} to {y_name}?", clips(load.clips.len())),
-        format!(
-            "Each copy in {x_name} is deleted for good once {y_name} has a checked copy of the clip."
-        ),
+        t!("moves.question", count = load.clips.len(), to = y_name),
+        t!("moves.question_deletes", from = x_name, to = y_name),
     ];
     MovePlan { amount, can_start, warning, question, ..plan }
 }
@@ -148,42 +147,34 @@ fn trouble(
         app.addons.link(id.as_str()).map(|link| link.state()) == Some(LinkState::Ready)
     };
     if let Some((_, name)) = [(x, x_name), (y, y_name)].into_iter().find(|(id, _)| !is_ready(id)) {
-        return Some(format!("{name} isn't running."));
+        return Some(t!("moves.not_running", name = name));
     }
     let may_delete = app.addons.status(x.as_str()).and_then(|status| status.can_delete);
     if app.moves.choice.delete && may_delete == Some(false) {
-        return Some(format!(
-            "Backspin may not delete in {x_name}, so its copies can't go. Keep them, or give it \
-             the right to delete."
-        ));
+        return Some(t!("moves.may_not_delete", from = x_name));
     }
     let free = app.addons.status(y.as_str()).as_ref().and_then(free_in)?;
     (free < load.new_bytes).then(|| {
         let (free, needs) = (size(free), size(load.new_bytes));
-        format!("Too little space: {y_name} has {free} free, and this needs {needs}.")
+        t!("moves.too_little", name = y_name, free = free, needs = needs)
     })
 }
 
 /// What the user should know of the move of `load` to the place `y` before it starts.
 fn note(app: &App, (y, y_name): (&AddonId, &str), load: &Load) -> Option<String> {
-    let recorded = (load.recorded > 0).then(|| {
-        let are = if load.recorded == 1 { "is" } else { "are" };
-        format!(
-            "{} {are} in {y_name} already. Backspin checks that and copies only what is missing.",
-            clips(load.recorded)
-        )
-    });
+    let recorded = (load.recorded > 0)
+        .then(|| t!("moves.already_there", count = load.recorded, name = y_name));
     let is_unsaid = app.addons.status(y.as_str()).as_ref().and_then(free_in).is_none();
     let space = (is_unsaid && load.new_bytes > 0).then(|| {
         let needs = size(load.new_bytes);
-        format!("{y_name} doesn't say how much space it has. This needs {needs}.")
+        t!("moves.space_unsaid", name = y_name, needs = needs)
     });
     let notes: Vec<String> = [recorded, space].into_iter().flatten().collect();
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 fn shown(app: &App, run: &Run) -> MoveRun {
-    let names = [&run.from, &run.to].map(|id| name_of(&app.addons, id));
+    let [from, to] = [&run.from, &run.to].map(|id| name_of(&app.addons, id));
     #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
     let fraction = if run.bytes == 0 { 1.0 } else { run.done_bytes as f32 / run.bytes as f32 };
     let mut lines = Vec::new();
@@ -196,7 +187,7 @@ fn shown(app: &App, run: &Run) -> MoveRun {
     } else if run.held.is_some() || (run.ended && has_more(run)) {
         let fix = Some(if run.ended { close() } else { stop() });
         let words = if run.ended && run.waiting.is_empty() && run.current.is_none() {
-            "What was not moved stays where it is.".to_owned()
+            t!("moves.stay").to_owned()
         } else {
             left(run)
         };
@@ -204,19 +195,19 @@ fn shown(app: &App, run: &Run) -> MoveRun {
     }
     lines.extend(left_here(app, run));
     for failed in run.failed.iter().rev().take(FAILED_SHOWN) {
-        let words = format!("\u{201c}{}\u{201d}: {}", failed.title, failed.reason);
+        let words = t!("moves.failed_clip", clip = &failed.title, reason = &failed.reason);
         lines.push(MoveLine { words, tone: PlaceTone::Warning, fix: None });
     }
     let more = run.failed.len().saturating_sub(FAILED_SHOWN);
     if more > 0 {
-        let words = format!("{} more were not moved.", clips(more));
+        let words = t!("moves.more_failed", count = more);
         lines.push(MoveLine { words, tone: PlaceTone::Warning, fix: None });
     }
     MoveRun {
-        title: format!("{} of {} moved", number(run.done), clips(run.clips)),
-        places: names.join(" to "),
+        title: t!("moves.title", done = run.done, count = run.clips),
+        places: t!("moves.places", from = from, to = to),
         fraction,
-        amount: format!("{} of {}", size(run.done_bytes), size(run.bytes)),
+        amount: t!("moves.bytes", done = size(run.done_bytes), all = size(run.bytes)),
         lines,
     }
 }
@@ -227,15 +218,15 @@ fn left_here(app: &App, run: &Run) -> Option<MoveLine> {
     let here = run.fetched.iter().filter(|clip| run.ended && app.library.is_here(**clip));
     let names: Vec<String> = here
         .filter_map(|clip| app.library.entry(*clip))
-        .map(|entry| format!("\u{201c}{}\u{201d}", title(&entry.sidecar)))
+        .map(|entry| t!("moves.quoted", clip = title(&entry.sidecar)))
         .collect();
     let (shown, more) = names.split_at(names.len().min(FAILED_SHOWN));
-    let more = (!more.is_empty()).then(|| format!(" and {} more", number(more.len())));
-    let words = format!(
-        "Fetched for the move and still on this PC: {}{}.",
-        shown.join(", "),
-        more.unwrap_or_default()
-    );
+    let clips = shown.join(", ");
+    let words = if more.is_empty() {
+        t!("moves.left_here", clips = clips)
+    } else {
+        t!("moves.left_here_more", clips = clips, more = more.len())
+    };
     (!names.is_empty()).then_some(MoveLine { words, tone: PlaceTone::Warning, fix: None })
 }
 
@@ -246,75 +237,67 @@ fn has_more(run: &Run) -> bool {
 /// How many clips wait.
 fn left(run: &Run) -> String {
     let left = run.waiting.len() + run.failed.len() + usize::from(run.current.is_some());
-    if left == 1 {
-        "1 clip is left.".to_owned()
-    } else {
-        format!("{} clips are left.", number(left))
-    }
+    t!("moves.left", count = left)
 }
 
 fn close() -> (&'static str, String, MoveAsked) {
-    ("Close", "Close the move".to_owned(), MoveAsked::Close)
+    (t!("close"), t!("moves.close").to_owned(), MoveAsked::Close)
 }
 
 fn stop() -> (&'static str, String, MoveAsked) {
-    ("Stop", "Stop moving clips".to_owned(), MoveAsked::Stop)
+    (t!("copies.stop"), t!("moves.stop").to_owned(), MoveAsked::Stop)
 }
 
 /// The first line: what the move does, or why not, with the button that fits.
 fn state(app: &App, run: &Run) -> MoveLine {
     let line = |words: String, tone, fix| MoveLine { words, tone, fix };
-    let go_on =
-        |label: &'static str| Some((label, format!("{label}: move clips"), MoveAsked::Continue));
+    let go_on = |label: &'static str| Some((label, t!("moves.go_on", label), MoveAsked::Continue));
     let (quiet, warning) = (PlaceTone::Quiet, PlaceTone::Warning);
     if run.ended {
         return if !run.waiting.is_empty() || run.current.is_some() {
-            line(
-                "Stopped. The clips that are left stay where they are.".to_owned(),
-                quiet,
-                go_on("Continue"),
-            )
+            line(t!("moves.stopped").to_owned(), quiet, go_on(t!("moves.continue")))
         } else if run.failed.is_empty() {
-            line("Every clip is moved.".to_owned(), PlaceTone::Good, Some(close()))
+            line(t!("moves.all_done").to_owned(), PlaceTone::Good, Some(close()))
         } else {
-            let words = format!("{} not moved.", were(run.failed.len()));
-            line(words, warning, go_on("Try again"))
+            let words = t!("moves.failed", count = run.failed.len());
+            line(words, warning, go_on(t!("try_again")))
         };
     }
     if let Some(why) = &run.held {
-        return line(why.clone(), warning, go_on("Continue"));
+        return line(why.said(), warning, go_on(t!("moves.continue")));
     }
     if let Some(wait) = &app.moves.waits {
         let fix = match &wait.fix {
             Some(Fix::StartAgain(id)) => {
-                let name = format!("Start again {}", name_of(&app.addons, id));
-                Some(("Start again", name, MoveAsked::StartAgain(id.clone())))
+                let name = t!("start_again_name", name = name_of(&app.addons, id));
+                Some((t!("start_again"), name, MoveAsked::StartAgain(id.clone())))
             }
-            Some(Fix::StartRecorder) => {
-                Some(("Start", "Start the recorder".to_owned(), MoveAsked::StartRecorder))
-            }
+            Some(Fix::StartRecorder) => Some((
+                t!("moves.start"),
+                t!("moves.start_recorder").to_owned(),
+                MoveAsked::StartRecorder,
+            )),
             None if run.stopping => None,
             None => Some(stop()),
         };
         let tone = if wait.fix.is_some() || wait.is_trouble { warning } else { quiet };
-        let words =
-            if run.stopping { format!("Stopping. {}", wait.words) } else { wait.words.clone() };
+        let words = if run.stopping {
+            t!("moves.stopping_why", why = &wait.words)
+        } else {
+            wait.words.clone()
+        };
         return line(words, tone, fix);
     }
     if run.stopping {
-        return line("Stopping\u{2026}".to_owned(), quiet, None);
+        return line(t!("moves.stopping").to_owned(), quiet, None);
     }
     line(doing(app, run), quiet, Some(stop()))
-}
-
-fn were(count: usize) -> String {
-    if count == 1 { "1 clip was".to_owned() } else { format!("{} clips were", number(count)) }
 }
 
 /// What the move does with the clip on its way.
 fn doing(app: &App, run: &Run) -> String {
     let Some(clip) = run.current.filter(|clip| holds(app, *clip)) else {
-        return "Starting\u{2026}".to_owned();
+        return t!("starting").to_owned();
     };
     let name = app.library.entry(clip).map_or_else(String::new, |entry| title(&entry.sidecar));
     let (x, y) = (place_name(app, Place::X), place_name(app, Place::Y));
@@ -326,25 +309,23 @@ fn doing(app: &App, run: &Run) -> String {
         None => words,
     };
     match app.moves.way.step {
-        Some(Step::Fetch(_)) => {
-            with_part(format!("Getting \u{201c}{name}\u{201d} from {x}\u{2026}"))
-        }
+        Some(Step::Fetch(_)) => with_part(t!("moves.getting", clip = name, from = x)),
         Some(Step::Upload) => {
             use bsp_addon::message::Phase;
             // The add-on's own words for what holds the upload back ("Your storage is full.").
             let waits = slot.filter(|slot| slot.phase == Some(Phase::Waiting));
             match waits.and_then(|slot| slot.line.as_ref()) {
-                Some(said) => format!("\u{201c}{name}\u{201d} waits: {}", said.text),
-                None => with_part(format!("Copying \u{201c}{name}\u{201d} to {y}\u{2026}")),
+                Some(said) => t!("moves.waits", clip = name, why = &said.text),
+                None => with_part(t!("moves.copying", clip = name, to = y)),
             }
         }
-        Some(Step::Prove) => format!("Checking \u{201c}{name}\u{201d} in {y}\u{2026}"),
-        Some(Step::Delete) => format!("Deleting \u{201c}{name}\u{201d} from {x}\u{2026}"),
+        Some(Step::Prove) => t!("moves.checking_in", clip = name, place = y),
+        Some(Step::Delete) => t!("moves.deleting", clip = name, from = x),
         Some(Step::Remove(_)) => {
-            format!("Removing \u{201c}{name}\u{201d} from this PC again\u{2026}")
+            t!("moves.removing", clip = name)
         }
         Some(Step::Done | Step::Nowhere) | None => {
-            format!("Checking \u{201c}{name}\u{201d}\u{2026}")
+            t!("moves.checking", clip = name)
         }
     }
 }
@@ -429,22 +410,4 @@ fn start(app: &mut App) {
         stopping: false,
         ended: false,
     });
-}
-
-/// "1 clip", "1,290 clips".
-pub fn clips(count: usize) -> String {
-    if count == 1 { "1 clip".to_owned() } else { format!("{} clips", number(count)) }
-}
-
-/// A count with its thousands apart: "1,290".
-pub fn number(count: usize) -> String {
-    let digits = count.to_string();
-    let mut words = String::new();
-    for (at, digit) in digits.char_indices() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            words.push(',');
-        }
-        words.push(digit);
-    }
-    words
 }

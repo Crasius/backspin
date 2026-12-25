@@ -535,24 +535,30 @@ fn the_overlays_states_fit_every_window() {
     // Viewer to Trim and the density change in the same editor.
     std::thread::scope(|scope| {
         for (index, pair) in WINDOWS.chunks(2).enumerate() {
-            scope.spawn(move || audit_overlay(index, pair));
+            scope.spawn(move || audit_overlay(index, pair, "en"));
         }
     });
 }
 
-fn audit_overlay(index: usize, windows: &[Window]) {
-    let mut rig = open_on(&format!("overlay-audit-{index}"));
-    let mut found = clip_audit::audit(&mut rig.harness, "viewer with the overlay", windows);
+#[test]
+fn the_overlays_states_fit_every_window_in_german() {
+    // One editor for every window: the language is the process's.
+    audit_overlay(0, &WINDOWS, "de");
+}
+
+fn audit_overlay(index: usize, windows: &[Window], tag: &str) {
+    let mut rig = open_on(&format!("overlay-audit-{tag}-{index}"));
+    let mut found = rig.audit(tag, "viewer with the overlay", windows);
     reach(&mut rig, CUSTOMIZE);
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer customizing", windows));
+    found.extend(rig.audit(tag, "viewer customizing", windows));
     rig.press(Key::Escape);
     rig.settle_on_label(CUSTOMIZE_KEYS);
     reach(&mut rig, CUSTOMIZE_KEYS);
     let at = rig.harness.get_by_label("Back to clip details").rect();
     assert!(rig.places().aside.contains_rect(at));
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer customizing the keys", windows));
+    found.extend(rig.audit(tag, "viewer customizing the keys", windows));
     click(&mut rig, Role::RadioButton, "Keys");
-    found.extend(clip_audit::audit(&mut rig.harness, "viewer inside the keys", windows));
+    found.extend(rig.audit(tag, "viewer inside the keys", windows));
     assert!(in_keys(&rig), "the inspector stays open through a resize");
     assert!(rig.places().aside.contains_rect(rig.harness.get_by_label("Zoom").rect()));
     click(&mut rig, Role::Button, "Back to clip details");
@@ -564,7 +570,7 @@ fn audit_overlay(index: usize, windows: &[Window]) {
     let aside = rig.places().aside.center();
     rig.harness.hover_at(aside);
     rig.harness.run_steps(2);
-    found.extend(clip_audit::audit(&mut rig.harness, "trim with the lane", windows));
+    found.extend(rig.audit(tag, "trim with the lane", windows));
     assert!(found.is_empty(), "{found:#?}");
 }
 

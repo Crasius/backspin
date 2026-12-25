@@ -59,7 +59,7 @@ fn dial(heard: &Heard) -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(manifest()),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let actions = vec![
                 entry(STOP_UPLOAD, "Stop upload", Does::Runs),
                 entry(
@@ -86,6 +86,7 @@ fn dial(heard: &Heard) -> Arc<FakeDial> {
             job: *job,
             outcome: Outcome::Nothing,
             sentence: Some("The upload was stopped.".to_owned()),
+            copies: None,
         }],
         _ => Vec::new(),
     }))

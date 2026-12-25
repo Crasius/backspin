@@ -45,6 +45,9 @@ pub enum Video {
     /// A re-encode in place: resolved with `bsp_model::settings::Recode::plan`. Its
     /// result replaces a library clip, so a 4:4:4 clip is refused as for [`Video::AsSource`].
     Recode { codec: VideoCodec, rate: RateControl, lines: Option<u32>, fps: Option<u32> },
+    /// The clip's picture as bytes, whatever its codec, depth and chroma (`keep`): nothing is
+    /// decoded, so no overlay is burnt in and no graphics card is asked.
+    Keep,
 }
 
 /// The sound a job asks for.
@@ -119,7 +122,7 @@ pub struct Report {
     /// How long the export took.
     pub elapsed: TimeSpan,
     pub bytes: ByteSize,
-    /// The encode passes: 1, or more for a size the first did not fit.
+    /// The encode passes: 1, more for a size the first did not fit, 0 for a kept picture.
     pub passes: u8,
     /// What the job was resolved to.
     pub plan: Plan,

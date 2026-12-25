@@ -172,6 +172,7 @@ fn a_job_ends_with_its_outcome_or_with_the_addon_and_a_switch_off_shuts_it_down(
                 job: 1,
                 outcome: Outcome::Changed,
                 sentence: Some("Done".to_owned()),
+                copies: None,
             },
             FromAddon::ClipChanged { clip: "07".to_owned() },
         ],
@@ -548,7 +549,7 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
         .sent()
         .into_iter()
         .filter_map(|sent| match sent {
-            ToAddon::ClipActions { ask, clips } => Some((ask, clips.len())),
+            ToAddon::ClipActions { ask, clips, .. } => Some((ask, clips.len())),
             _ => None,
         })
         .collect();

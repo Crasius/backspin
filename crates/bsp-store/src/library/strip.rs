@@ -81,7 +81,8 @@ impl Strip {
         Some(Self { cell_width, height, cells: self.cells, pixels })
     }
 
-    fn jpeg(&self) -> io::Result<Vec<u8>> {
+    /// The strip as one JPEG.
+    pub fn to_jpeg(&self) -> io::Result<Vec<u8>> {
         platform::encode_jpeg(self.cell_width * self.cells, self.height, &self.pixels, QUALITY)
     }
 }
@@ -94,10 +95,10 @@ pub fn kept_path(dir: &Path, clip: ClipId, video_bytes: u64) -> PathBuf {
 /// Keeps `strip` for `clip` in `dir`, atomically, within the budget (module doc, Size); the
 /// bytes it wrote.
 pub fn write(dir: &Path, clip: ClipId, video_bytes: u64, strip: &Strip) -> io::Result<usize> {
-    let mut jpeg = strip.jpeg()?;
+    let mut jpeg = strip.to_jpeg()?;
     if jpeg.len() > KEPT_BUDGET {
         let small = strip.halved().ok_or_else(|| io::Error::other("the strip is too small"))?;
-        jpeg = small.jpeg()?;
+        jpeg = small.to_jpeg()?;
     }
     if jpeg.len() > KEPT_BUDGET {
         return Err(io::Error::other("the strip is over its budget"));

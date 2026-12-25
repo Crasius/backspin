@@ -316,7 +316,7 @@ impl Addons {
             board.asked = clips.iter().cloned().collect();
             drop(board);
             for part in clips.chunks(MAX_ASKED) {
-                let message = ToAddon::ClipActions { ask, clips: part.to_vec() };
+                let message = ToAddon::ClipActions { ask, clips: part.to_vec(), copies_text: true };
                 // A link that went meanwhile answers nothing; the menu keeps the app's entries.
                 if link.send(&message).is_err() {
                     let mut board = link.board();

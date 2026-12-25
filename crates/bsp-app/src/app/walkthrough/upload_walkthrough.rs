@@ -44,7 +44,7 @@ fn dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let upload = Action {
                 id: UPLOAD_NOW.to_owned(),
                 label: UPLOAD.to_owned(),
@@ -55,7 +55,12 @@ fn dial() -> Arc<FakeDial> {
             fake::offers(*ask, clips, |_| Some(vec![upload.clone()]))
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))

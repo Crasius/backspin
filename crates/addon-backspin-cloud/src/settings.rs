@@ -8,8 +8,8 @@
 //! token and no e-mail address is in the file.
 //!
 //! **Defaults** (our own, as the other storage add-ons'): clips go after a month, auto clips and
-//! the user's own clips, no long recordings, the video kept on this PC. Every field has a default,
-//! so a file without a field reads as before.
+//! the user's own clips, no long recordings, the video kept on this PC, links in the recorded
+//! quality. Every field has a default, so a file without a field reads as before.
 
 use std::io;
 use std::path::PathBuf;
@@ -21,6 +21,7 @@ use ring::digest;
 use serde::{Deserialize, Serialize};
 
 use crate::addon::addon_id;
+use crate::share::Quality;
 
 /// The add-on's settings (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +33,8 @@ pub struct CloudStorageSettings {
     pub kinds: UploadKinds,
     /// What happens to the video after a proven upload.
     pub after_upload: AfterUpload,
+    /// What a link plays unless the user picks the other quality.
+    pub link_quality: Quality,
     /// The account of the last sign-in; `None` before the first.
     pub account: Option<TargetId>,
 }

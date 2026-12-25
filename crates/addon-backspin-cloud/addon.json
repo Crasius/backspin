@@ -2,7 +2,7 @@
   "id": "backspin-cloud",
   "name": "Backspin Cloud",
   "description": "Keeps your clips in Backspin Cloud and plays them from there.",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "author": "Backspin",
   "contract": 2,
   "exe": "Backspin Cloud Storage.exe",

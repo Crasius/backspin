@@ -19,7 +19,9 @@
 //!
 //! **The copy's own entries** lead the menu: the one that stops it while the clip is copied
 //! (`Words::stop`), the one that sends it (`Words::send`) for a clip whose video is here without a
-//! checked copy, once the place takes clips (the user's hand passes the game gate).
+//! checked copy, once the place takes clips (the user's hand passes the game gate). **The add-on's
+//! own entries** (`super::super::own`) stand between it and those of the copy; what the add-on made
+//! on a copy keeps the copy there when the clip comes back, and ends with the copy.
 
 use bsp_addon::message::action::{
     Action, BRING_BACK, DELETE_REMOTE, Does, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
@@ -92,7 +94,11 @@ fn upload_place(place: &dyn Place, entry: &ClipEntry) -> Option<String> {
 /// own entry, then the entries of a copy of ours; none for a clip that is not found. The clip
 /// being copied and the recorder's word are read once for the whole ask, the
 /// clips with one scan at most (`Site::entries`).
-pub(in crate::copies) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer> {
+pub(in crate::copies) fn offered(
+    site: &Site,
+    clips: &[String],
+    copies_text: bool,
+) -> Vec<ClipOffer> {
     let place = site.place.as_ref();
     let copying = site.facts.copying().map(|copying| copying.to_string());
     let in_game = !site.facts.no_game();
@@ -102,6 +108,7 @@ pub(in crate::copies) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer
         let upload = upload_entry(place, (copying.as_ref() == Some(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
         if let Some(entry) = &entry {
+            actions.extend(place.own().iter().flat_map(|own| own.offers(entry, copies_text)));
             actions.extend(on_copy(place, in_game, entry));
         }
         ClipOffer { clip: clip.clone(), actions }
@@ -114,6 +121,7 @@ pub(in crate::copies) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer
 fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = place.copy_of(entry) else { return Vec::new() };
     let (can_delete, words) = (place.may_delete(), place.words());
+    let is_kept = keeps(place, entry).is_some();
     let why = |held: bool, sentence: &str| held.then(|| sentence.to_owned());
     let entry_of = |(id, does): (&str, OnCopy), label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
@@ -127,7 +135,7 @@ fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
     let mut actions = vec![if here {
         entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), "Remove from this PC", unverified)
     } else {
-        entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete), None)
+        entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete && !is_kept), None)
     }];
     let no_right = why(!can_delete, words.no_delete);
     let delete = (DELETE_REMOTE, OnCopy::DeleteRemote);
@@ -135,10 +143,15 @@ fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
     actions
 }
 
+/// Why the add-on's own work keeps the copy of `entry` (module doc, The add-on's own entries).
+fn keeps(place: &dyn Place, entry: &ClipEntry) -> Option<&'static str> {
+    place.own().and_then(|own| own.keeps(entry))
+}
+
 /// The words of the Bring back entry (module doc): a move where the copy will go after the
-/// download, which a verified copy and the right to delete allow.
-const fn back_label(copy: &CloudCopy, can_delete: bool) -> &'static str {
-    if copy.verified && can_delete { "Move back to this PC" } else { "Bring back to this PC" }
+/// download, which a verified copy allows that may go (`may_go`).
+const fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
+    if copy.verified && may_go { "Move back to this PC" } else { "Bring back to this PC" }
 }
 
 /// Deletes the objects of `copy` on `line`: sidecar, picture, layout, then the video, so a
@@ -197,6 +210,8 @@ fn bring_back(
         Some("the download could not be checked against it".to_owned())
     } else if !site.place.may_delete() {
         Some("nothing there can be deleted".to_owned())
+    } else if let Some(why) = keeps(site.place.as_ref(), entry) {
+        Some(why.to_owned())
     } else if let Err(error) = marked {
         Some(format!("the clip could not be marked as brought back ({error})"))
     } else {
@@ -329,6 +344,9 @@ pub(in crate::copies) fn run(
         OnCopy::DeleteRemote => {
             if !site.place.may_delete() {
                 return Err(format!("{} Nothing was deleted.", words.no_delete));
+            }
+            if let Some(own) = site.place.own() {
+                own.ends(&entry)?;
             }
             delete_copy(line.as_ref(), &copy)
                 .map_err(|error| format!("{} did not do it: {error}.", words.place_first))?;

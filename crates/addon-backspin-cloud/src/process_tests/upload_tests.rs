@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
-use bsp_addon::message::action::{STOP_UPLOAD, UPLOAD_NOW};
+use bsp_addon::message::action::{SHARE_LINK, STOP_UPLOAD, UPLOAD_NOW};
 use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
@@ -114,6 +114,8 @@ fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
     tracing::subscriber::set_global_default(log).expect("one test runs in this process");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 3_000_000);
+    let _shared = rig.mp4(2, 1);
+    rig.service.set(|state| state.can_share = Some(true));
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
@@ -131,13 +133,19 @@ fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
     let played = first_block(&running, 1, 1);
     assert!(!played.is_empty() && bytes.starts_with(&played), "it plays from there");
     running.send(&ToAddon::CloseStream { stream: 1 });
+    // A link's address opens the clip to whoever reads it: the clipboard gets it, no log does.
+    let job = running.pick((SHARE_LINK, Some("raw")), 2);
+    let (_, link) = running.copied(job).expect("the link is made");
+    assert!(link.expect("it is copied").contains("veiled-"));
+    let job = running.invoke("stop_sharing", 2);
+    assert!(running.done(job).is_ok());
 
     let page = format!("{:?}", running.page());
     running.stop();
     let log = lines.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(!log.is_empty(), "the log was read");
     let log = String::from_utf8_lossy(&log).into_owned();
-    let told = log.lines().find(|line| line.contains("hush-"));
+    let told = log.lines().find(|line| line.contains("hush-") || line.contains("veiled-"));
     assert_eq!(told, None, "the log holds a secret");
     assert!(!page.contains("hush-"));
     for folder in [rig.paths.local_dir(), rig.paths.config_dir(), rig.paths.clips_dir()] {

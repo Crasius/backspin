@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use bsp_addon_kit::copies::Files;
 use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
 use bsp_addon_kit::copies::run::{self, Ended, Package, Parts, Setup};
+use bsp_addon_kit::export::{Exporter, Installed};
 use bsp_cloud::gate::Connection;
 
 use crate::addon::{self, BACKSPIN_CLOUD, addon_id};
@@ -17,6 +19,7 @@ use crate::place::{CloudPlaces, Standing};
 use crate::platform;
 use crate::service::tokens::Tokens;
 use crate::service::{News, Tell};
+use crate::share::Shares;
 use crate::target::Ways;
 use crate::target::addresses::Reads;
 use crate::ui::{self, Model};
@@ -34,15 +37,21 @@ pub struct World {
     pub browser: Browser,
     /// What Windows says of the connection to the internet.
     pub connection: fn() -> io::Result<Connection>,
+    /// Makes the file of a link (`crate::share`).
+    pub exporter: Arc<dyn Exporter>,
+    /// Makes its preview strip.
+    pub film_strip: FilmStrip,
 }
 
 impl World {
-    /// The service, the user's browser and Windows' own word.
+    /// The service, the user's browser, Windows' own word and the recorder's program.
     pub fn product() -> Self {
         Self {
             hosts: Hosts::product(),
             browser: Arc::new(platform::open_in_browser),
             connection: bsp_cloud::connection,
+            exporter: Arc::new(Installed),
+            film_strip,
         }
     }
 }
@@ -90,6 +99,10 @@ pub(crate) fn serve_with(
             tell,
         };
         let standing = Arc::new(Mutex::new(Standing::default()));
+        let makers = (Arc::clone(&world.exporter), world.film_strip);
+        let dir = ground.paths.addon_dir(&addon_id());
+        let shares = Shares::new(ways.clone(), Arc::clone(&standing), makers, &dir);
+        let shares = Arc::new(shares);
         let model = Arc::new(Mutex::new(Model::default()));
         built(&post, &model);
         let shown = Arc::clone(&model);
@@ -99,11 +112,12 @@ pub(crate) fn serve_with(
             world,
             post: post.clone(),
             standing: Arc::clone(&standing),
+            shares: Arc::clone(&shares),
             page: model,
         };
         Parts {
             desk: CloudDesk::new(office),
-            place: Arc::new(CloudPlaces::new(ways, standing)),
+            place: Arc::new(CloudPlaces::new(ways, standing, shares)),
             pages: Box::new(move || ui::page(Arc::clone(&shown), post.clone())),
         }
     })

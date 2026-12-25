@@ -1,5 +1,6 @@
 //! The last step of an export: the new file, written from one pass's encoded video in the
-//! spool and the sound, copied from the clip or mixed (`super::mix`).
+//! spool, or the clip's own ([`keep`]), and the sound, copied from the clip or mixed
+//! (`super::mix`).
 //!
 //! - **Times.** Without a frame-rate cut every frame keeps the clip's own tick; with one, the
 //!   frames last one tick of the new rate each and the file starts at 0.
@@ -7,6 +8,8 @@
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
 //! - **Cancelled** while it writes, the writer removes its `.part` file; the pause does not
 //!   reach this step, which takes seconds.
+
+pub(super) mod keep;
 
 use std::path::Path;
 
@@ -135,14 +138,60 @@ impl NewFile<'_> {
         } else {
             clip.window()
         };
-        let mut tracks = vec![SourcedTrack { spec: &spec, samples: &video }];
+        let picture = (&spec, video.as_slice(), window);
+        self.compose(picture, VideoBytes::Encoded(reader), destination, (clock, control), told)
+    }
+
+    /// Writes the file at `destination` with the clip's own video as bytes, from the keyframe
+    /// its first frame needs; what lies before that frame stays hidden behind the edit.
+    pub(crate) fn write_kept(
+        &self,
+        destination: &Path,
+        watch: (&dyn Clock, &Control),
+        told: &mut dyn FnMut(Event),
+    ) -> Result<ClipSummary, ExportError> {
+        let track = &self.clip.track;
+        let kept = track.samples.get(self.clip.key..=self.clip.last).unwrap_or(&[]);
+        let origin = track.samples.get(self.clip.first).map_or(0, |sample| sample.pts);
+        let video: Vec<SampleMeta> = kept
+            .iter()
+            .map(|sample| SampleMeta {
+                size: sample.size,
+                pts: sample.pts - origin,
+                duration: sample.duration,
+                keyframe: sample.keyframe,
+            })
+            .collect();
+        let picture = (&track.spec, video.as_slice(), self.clip.window());
+        self.compose(picture, VideoBytes::Kept, destination, watch, told)
+    }
+
+    /// Writes the video, given as its samples and the window it presents, and the sound.
+    fn compose(
+        &self,
+        (spec, video, window): (&TrackSpec, &[SampleMeta], Window),
+        bytes: VideoBytes,
+        destination: &Path,
+        (clock, control): (&dyn Clock, &Control),
+        told: &mut dyn FnMut(Event),
+    ) -> Result<ClipSummary, ExportError> {
+        let mut tracks = vec![SourcedTrack { spec, samples: video }];
         tracks.extend(self.tracks.sourced());
         let watch = Watch { clock, control, told, progress: self.progress, last_told: clock.now() };
-        let mut source = Samples { clip, reader, tracks: self.tracks, watch, buf: Vec::new() };
+        let mut source =
+            Samples { clip: self.clip, video: bytes, tracks: self.tracks, watch, buf: Vec::new() };
         let file =
             SourcedClip { tracks: &tracks, window: Some(window), created: Some(clock.wall_now()) };
         Ok(file.write(destination, &mut source)?)
     }
+}
+
+/// Where the new file's video comes from.
+enum VideoBytes {
+    /// One pass's packets.
+    Encoded(SpoolReader),
+    /// The clip's own samples, from its keyframe on.
+    Kept,
 }
 
 /// Who watches the writing: the control that may cancel it, and who hears how far it is.
@@ -154,10 +203,11 @@ struct Watch<'a> {
     last_told: Timestamp,
 }
 
-/// The new file's bytes: track 0 from the spool, the others from the clip or the mix.
+/// The new file's bytes: track 0 from the spool or the clip, the others from the clip or the
+/// mix.
 struct Samples<'a> {
     clip: &'a Clip,
-    reader: SpoolReader,
+    video: VideoBytes,
     tracks: &'a Tracks,
     watch: Watch<'a>,
     buf: Vec<u8>,
@@ -176,12 +226,18 @@ impl SampleSource for Samples<'_> {
                 let frames_done = sample as u64 + 1;
                 (watch.told)(Event::Progress(Progress { frames_done, ..watch.progress }));
             }
-            let path = self.reader.path().to_path_buf();
-            return self.reader.read(sample).map_err(|source| MediaError::Io {
-                action: "read",
-                path,
-                source,
-            });
+            return match &mut self.video {
+                VideoBytes::Encoded(reader) => {
+                    let path = reader.path().to_path_buf();
+                    let action = "read";
+                    reader.read(sample).map_err(|source| MediaError::Io { action, path, source })
+                }
+                VideoBytes::Kept => {
+                    let index = self.clip.key + sample;
+                    self.clip.file.read_sample(self.clip.video, index, &mut self.buf)?;
+                    Ok(&self.buf)
+                }
+            };
         };
         match self.tracks {
             Tracks::Copied(plans) => {

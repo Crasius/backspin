@@ -18,7 +18,8 @@
 //! the clock.
 //!
 //! A stop does not reach a thread blocked in a socket; [`crate::Target::hang_up`] closes the
-//! target's connections for that.
+//! target's connections for that. Whoever has to act at the stop itself, on whichever thread it
+//! comes, leaves the act with the signal ([`StopSignal::on_stop`]).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -88,9 +89,14 @@ pub struct StopSignal {
     timing: Timing,
 }
 
+/// What a stop runs, once.
+type Act = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 struct Flag {
     stopped: Mutex<bool>,
+    /// What the next stop runs ([`StopSignal::on_stop`]).
+    acts: Mutex<Vec<Act>>,
     /// Notified under the lock by the stop, and by every step of a stepped clock.
     wake: Condvar,
 }
@@ -129,6 +135,26 @@ impl StopSignal {
     pub fn stop(&self) {
         *self.flag.stopped() = true;
         self.flag.wake.notify_all();
+        let acts = std::mem::take(&mut *self.acts());
+        for act in acts {
+            act();
+        }
+    }
+
+    /// Runs `act` when the stop comes, on the thread that stops, or at once when it came already.
+    /// An act that is never run goes with the signal.
+    pub fn on_stop(&self, act: impl FnOnce() + Send + 'static) {
+        let mut acts = self.acts();
+        if !*self.flag.stopped() {
+            acts.push(Box::new(act));
+            return;
+        }
+        drop(acts);
+        act();
+    }
+
+    fn acts(&self) -> MutexGuard<'_, Vec<Act>> {
+        self.flag.acts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Lets transfers run again after a stop.
@@ -291,6 +317,22 @@ mod tests {
         assert!(signal.wait(clock.now(), hour) && signal.stopped());
         signal.reset();
         assert!(!signal.stopped());
+    }
+
+    #[test]
+    fn what_was_left_with_the_signal_runs_once_at_the_stop_or_at_once_after_it() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let act = |name: &'static str| {
+            let tell = tell.clone();
+            move || tell.send(name).unwrap()
+        };
+        let signal = StopSignal::new();
+        signal.on_stop(act("before"));
+        assert!(told.try_recv().is_err(), "no stop yet");
+        signal.stop();
+        signal.on_stop(act("after"));
+        signal.stop();
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), ["before", "after"]);
     }
 
     #[test]

@@ -63,14 +63,16 @@ pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAd
         }
         ToAddon::Invoke { job, action, clip, .. } => {
             let job = *job;
-            let answer = match addon::asked(action, clip.as_deref())
-                .and_then(|a| invoked(control, a))
-            {
-                Ok(()) => {
-                    FromAddon::Done { job, outcome: message::Outcome::default(), sentence: None }
-                }
-                Err(sentence) => FromAddon::Failed { job, sentence },
-            };
+            let answer =
+                match addon::asked(action, clip.as_deref()).and_then(|a| invoked(control, a)) {
+                    Ok(()) => FromAddon::Done {
+                        job,
+                        outcome: message::Outcome::default(),
+                        sentence: None,
+                        copies: None,
+                    },
+                    Err(sentence) => FromAddon::Failed { job, sentence },
+                };
             control.board.send(client, &answer);
         }
         ToAddon::Watch { on } => control.board.watch(client, *on),

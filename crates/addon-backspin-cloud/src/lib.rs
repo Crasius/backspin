@@ -16,19 +16,23 @@
 //! | `target` | an upload, a read and a delete on the service's signed addresses |
 //! | `desk` | the control thread's part: the account, the space, the gates, the page's asks |
 //! | `place` | the way to a copy, for the threads that serve the app |
+//! | `share` | the public links: a clip's menu entries, the file a link plays, the links held |
 //! | `purge` | copies whose clip the service holds no more |
 //! | `ui` | the settings page |
 //!
 //! # Threads
 //! The kit's (`bsp_addon_kit::copies`, Threads) and short ones of its own, each ended with its one
 //! task: `cloud-sign-in` while the browser is open, `cloud-account` for a read of the account,
-//! `cloud-purge`, `cloud-sign-out` and `cloud-browser`.
+//! `cloud-purge`, `cloud-sign-out` and `cloud-browser`. A link is made on a clip thread of the
+//! kit's; the file it plays by the recorder's program, a process of its own
+//! (`bsp_addon_kit::export`).
 //!
 //! # Anti-cheat and network
 //! Nothing here touches another process (rule `anticheat`): the game's state is the recorder's
-//! word on its pipe. The program connects to the hosts its manifest names and to no other. While a
+//! word on its pipe, and Windows tells which window is in front. The program connects to the hosts its manifest names and to no other. While a
 //! game runs it connects only for what the user asked for by hand: to sign in or out, to look at
-//! the account after a trip to its page, to play a clip, to upload or bring back one.
+//! the account after a trip to its page, to play a clip, to upload or bring back one, to make,
+//! change or end a link.
 
 mod addon;
 mod desk;
@@ -39,6 +43,7 @@ mod purge;
 mod run;
 mod service;
 mod settings;
+mod share;
 mod target;
 mod ui;
 
@@ -49,6 +54,7 @@ pub use addon::{BACKSPIN_CLOUD, EXE, MANIFEST_JSON, SETTINGS_VIEW, manifest};
 pub use bsp_addon_kit::copies::run::{Ended, Setup};
 pub use run::{ADDON_LOG, Browser, World, run, serve};
 pub use settings::CloudStorageSettings;
+pub use share::Quality;
 
 /// The add-on's settings file under `paths`, for tests that set the rules as the page does.
 pub fn save_settings(

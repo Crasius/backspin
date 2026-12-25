@@ -58,6 +58,8 @@ pub struct Answer {
     pub id: String,
     pub label: String,
     pub destructive: bool,
+    /// The add-on suggests it: the dialog's main button.
+    pub suggested: bool,
 }
 
 /// An add-on's question before its action runs.

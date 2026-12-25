@@ -1,13 +1,15 @@
 //! The export: a clip written again as a new file. It is the one path that
 //! re-encodes; the clip itself and its companion file stay as they are.
 //!
-//! Two kinds of job run through it ([`Job`]):
+//! Three kinds of job run through it ([`Job`]):
 //! - **"Save with overlay"** ([`Video::AsSource`]): the clip at its own codec, size, frame rate
 //!   and bitrate with its input overlay burnt in, every sound track copied as bytes. The result
 //!   is a library clip.
 //! - **An export preset** ([`Video::Preset`]): a copy for sharing. A part of the clip, another
 //!   codec, a smaller picture, fewer frames a second, a bitrate or a file size to stay under,
 //!   one mixed sound track, the overlay burnt in when the clip shows it.
+//! - **A kept picture** ([`Video::Keep`]): the clip's video as bytes, its tracks mixed into one
+//!   (`keep`). Nothing below on decoding and encoding applies to it.
 //!
 //! [`run`] is the whole export, on the thread that calls it:
 //!
@@ -96,6 +98,9 @@ pub fn run(
     control: &Control,
     told: &mut dyn FnMut(Event),
 ) -> Result<Report, ExportError> {
+    if job.video == Video::Keep {
+        return write::keep::run(job, clock, control, told);
+    }
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;

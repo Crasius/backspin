@@ -42,7 +42,7 @@ fn some_notices() -> [FromAddon; 2] {
     };
     [
         FromAddon::Status(status),
-        FromAddon::Done { job: 7, outcome: Outcome::Changed, sentence: None },
+        FromAddon::Done { job: 7, outcome: Outcome::Changed, sentence: None, copies: None },
     ]
 }
 

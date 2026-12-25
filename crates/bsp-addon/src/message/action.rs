@@ -23,7 +23,8 @@
 //! **What picking one does** ([`Does`]): it runs as a job, asks a confirmation first, opens the
 //! add-on's sheet view over the app, or puts the entry's text on the clipboard. The last needs
 //! no job and no window of the add-on's: the clipboard belongs to the app's window, so the app
-//! copies the text the entry carries and says so in a toast.
+//! copies the text the entry carries and says so in a toast. A text that a job has to make first
+//! comes with the job's `Done` (`copies`), and the app copies it then.
 //!
 //! **A selection.** A well-known [`UPLOAD_NOW`] or [`BRING_BACK`] that runs at once
 //! ([`Action::acts_on_selection`]) is an entry for the selection. The menu on a clip of a
@@ -52,6 +53,9 @@ pub const FETCH_VIDEO: &str = "fetch_video";
 /// writing (its trim of a clip on a copy): an add-on that lets a changed video settle before it
 /// uploads it does not wait for this one.
 pub const UPLOAD_EDITED: &str = "upload_edited";
+/// Make a public link to the clip and copy it (`FromAddon::Done`, `copies`): the app names the job
+/// on the clip's card.
+pub const SHARE_LINK: &str = "share_link";
 /// Take the clip's video off this PC; its copy stands for it.
 pub const REMOVE_FROM_PC: &str = "remove_from_pc";
 /// Delete the clip's copy on the target: the choice "also there" of the delete confirmation.
@@ -162,6 +166,9 @@ pub struct Choice {
     /// It destroys something: the app draws it as its own destructive buttons.
     #[serde(default)]
     pub destructive: bool,
+    /// The answer the add-on suggests: the app draws it as its main button. A question needs none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suggested: bool,
 }
 
 /// What a finished job did to the clip, so the app knows what to read again.

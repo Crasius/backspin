@@ -30,7 +30,7 @@ impl RecorderLink {
     pub(crate) fn new(pipe: String, post: Post) -> Self {
         let on = Arc::new(move |heard| {
             post.send(match heard {
-                Heard::State(state) => Mail::Recorder(state),
+                Heard::State { state, .. } => Mail::Recorder(state),
                 Heard::Lost => Mail::RecorderLost,
             });
         });

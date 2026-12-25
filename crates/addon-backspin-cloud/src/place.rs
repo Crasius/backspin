@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_addon_kit::copies::own::Own;
 use bsp_addon_kit::copies::{Place, Words};
 use bsp_cloud::source::StreamState;
 use bsp_cloud::target::Target;
@@ -15,6 +16,7 @@ use bsp_model::addon::AddonId;
 use bsp_store::library::ClipEntry;
 
 use crate::addon::{BACKSPIN_CLOUD, LABEL, WORDS, addon_id};
+use crate::share::{Quality, Shares};
 use crate::target::{CloudTarget, Ways};
 
 const SIGN_IN: &str = "Sign in to Backspin Cloud in the settings to use this clip.";
@@ -26,17 +28,22 @@ pub(crate) struct Standing {
     pub(crate) account: Option<TargetId>,
     /// Signed in and a plan runs: clips can go up.
     pub(crate) takes_clips: bool,
+    /// The plan includes links to clips.
+    pub(crate) can_share: bool,
+    /// What a link plays unless the user picks the other quality.
+    pub(crate) link_quality: Quality,
 }
 
 /// Backspin Cloud for the threads that serve the app (module doc).
 pub(crate) struct CloudPlaces {
     ways: Ways,
     standing: Arc<Mutex<Standing>>,
+    shares: Arc<Shares>,
 }
 
 impl CloudPlaces {
-    pub(crate) fn new(ways: Ways, standing: Arc<Mutex<Standing>>) -> Self {
-        Self { ways, standing }
+    pub(crate) fn new(ways: Ways, standing: Arc<Mutex<Standing>>, shares: Arc<Shares>) -> Self {
+        Self { ways, standing, shares }
     }
 
     fn standing(&self) -> Standing {
@@ -84,6 +91,10 @@ impl Place for CloudPlaces {
             return Err("This clip is in another Backspin Cloud account.".to_owned());
         }
         Ok(Arc::new(CloudTarget::new(self.ways.clone())))
+    }
+
+    fn own(&self) -> Option<&dyn Own> {
+        Some(self.shares.as_ref())
     }
 
     fn ended(&self, state: StreamState) -> Option<&'static str> {

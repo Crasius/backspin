@@ -14,12 +14,15 @@ use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
 use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
+use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
 use super::{Ask, Model, Room, Stand, words};
 use crate::desk::Mail;
+use crate::settings::CloudStorageSettings;
+use crate::share::Quality;
 
 /// Between groups.
 const GROUP_GAP: f32 = frame::LINE_GAP;
@@ -261,4 +264,27 @@ fn rules_group(ui: &mut Ui, form: &mut RulesForm, model: &Model, asks: &mut Vec<
         taken.after_upload = rules.after_upload().unwrap_or_default();
         asks.push(Ask::Rules(Box::new(taken)));
     }
+    if model.can_share {
+        ui.add_space(GROUP_GAP);
+        links(ui, model, asks);
+    }
+}
+
+/// What a link plays.
+fn links(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
+    group_title(ui, "Links");
+    card(ui, None, |ui, rows| {
+        let picked = model.settings.link_quality;
+        let mut at = Quality::ALL.iter().position(|quality| *quality == picked).unwrap_or(0);
+        rows.setting(ui, ("Link quality", None), |ui| {
+            let labels = Quality::ALL.map(Quality::label);
+            if dropdown::choose(ui, Look::PANEL, &labels, &mut at, "Link quality")
+                && let Some(link_quality) = Quality::ALL.get(at).copied()
+            {
+                let taken = CloudStorageSettings { link_quality, ..model.settings.clone() };
+                asks.push(Ask::Rules(Box::new(taken)));
+            }
+        });
+        message(ui, words::plays(picked), Tone::Neutral, None);
+    });
 }

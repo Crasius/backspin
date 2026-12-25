@@ -15,7 +15,9 @@
 //!   `super::mix`'s.
 //! - **Picture.** Eight bits, in 4:2:0 or 4:4:4: the GPU's decoder reads both, and the
 //!   export makes 4:2:0 of a 4:4:4 picture (`super::blend`, Fill). A 10-bit clip would need the
-//!   HDR path and an odd size no hardware encoder takes; both are refused with their reason.
+//!   HDR path and an odd size no hardware encoder takes; both are refused with their reason
+//!   ([`Clip::open`]). An export that keeps the picture's bytes takes every clip
+//!   ([`Clip::find`]).
 //!   "Save with overlay" refuses a 4:4:4 clip too (`super::fit`).
 //! - **Input.** The companion `<stem>.bspinput` is read a window at a time around the frame's
 //!   time ([`Input::track_at`]): the span reaches back as far as any model reads
@@ -56,9 +58,22 @@ pub(crate) struct Clip {
 }
 
 impl Clip {
-    /// Opens the clip at `path` for the part `range` names (`None`: all it presents) and checks
-    /// that its picture can be exported (module doc).
+    /// [`Clip::find`] of a clip whose picture is encoded again: refused when no encoder takes
+    /// it (module doc, Picture).
     pub(crate) fn open(path: &Path, range: Option<Trim>) -> Result<Self, ExportError> {
+        let clip = Self::find(path, range)?;
+        let spec = &clip.spec;
+        if spec.config.info().bit_depth > 8 {
+            return Err(ExportError::TenBit);
+        }
+        if spec.width % 2 != 0 || spec.height % 2 != 0 || spec.width == 0 || spec.height == 0 {
+            return Err(ExportError::Picture("an even size"));
+        }
+        Ok(clip)
+    }
+
+    /// Opens the clip at `path` for the part `range` names (`None`: all it presents).
+    pub(crate) fn find(path: &Path, range: Option<Trim>) -> Result<Self, ExportError> {
         let file = Mp4File::open(path)?;
         if file.truncated() {
             return Err(ExportError::Picture("a complete file"));
@@ -66,12 +81,6 @@ impl Clip {
         let video = file.video_track().ok_or(bsp_media::MediaError::NoVideo)?;
         let track = file.track(video).ok_or(bsp_media::MediaError::NoVideo)?;
         let spec = track.spec.as_video().ok_or(bsp_media::MediaError::NoVideo)?;
-        if spec.config.info().bit_depth > 8 {
-            return Err(ExportError::TenBit);
-        }
-        if spec.width % 2 != 0 || spec.height % 2 != 0 || spec.width == 0 || spec.height == 0 {
-            return Err(ExportError::Picture("an even size"));
-        }
         let (start, end) = track.presented_range();
         let none = ExportError::Picture("a presented frame");
         let first = track.samples.partition_point(|sample| sample.pts < start);

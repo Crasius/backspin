@@ -284,7 +284,7 @@ fn deleting_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let delete = Action {
                 id: DELETE_REMOTE.to_owned(),
                 label: "Delete from Backblaze B2".to_owned(),
@@ -295,14 +295,19 @@ fn deleting_dial() -> Arc<FakeDial> {
             fake::offers(*ask, clips, |_| Some(vec![delete.clone()]))
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))
 }
 
 /// Clip 2 with a copy at the add-on that stands for its video and plays, the add-on switched on.
-fn with_copy(world: &World) -> ClipEntry {
+pub(super) fn with_copy(world: &World) -> ClipEntry {
     let entry = Clip::new(2).write(&world.scratch.paths());
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
@@ -323,7 +328,7 @@ fn with_copy(world: &World) -> ClipEntry {
 }
 
 /// The app started on `world` with the add-on in memory `dial`, once the add-on is ready.
-fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
+pub(super) fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
     let mut parts = world.parts();
     let found = vec![found(ID, "Cloud S3", bsp_addon::CONTRACT)];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
@@ -371,7 +376,7 @@ fn bringing_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let bring = Action {
                 id: BRING_BACK.to_owned(),
                 label: "Bring back to this PC".to_owned(),
@@ -489,7 +494,12 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
     bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.clear()).unwrap();
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     dial.push(FromAddon::ClipChanged { clip: clip.clone() });
-    dial.push(FromAddon::Done { job, outcome: Outcome::Changed, sentence: Some(moved.to_owned()) });
+    dial.push(FromAddon::Done {
+        job,
+        outcome: Outcome::Changed,
+        sentence: Some(moved.to_owned()),
+        copies: None,
+    });
     // The library's rescan and the add-on's `Done` arrive on separate paths, so the wait names
     // both: the clip read again and the job's toast standing.
     stage.until("the library to read the clip again and the job's toast", |app| {
@@ -535,7 +545,7 @@ fn a_bring_back_whose_copy_stays_ends_with_a_warning() {
                 this cloud storage may not delete.";
     dial.push(FromAddon::ClipChanged { clip: clip.clone() });
     let outcome = Outcome::ChangedInPart;
-    dial.push(FromAddon::Done { job, outcome, sentence: Some(kept.to_owned()) });
+    dial.push(FromAddon::Done { job, outcome, sentence: Some(kept.to_owned()), copies: None });
     stage.until("the library to see the video and the job's toast", |app| {
         app.library.is_here(id) && app.toasts.standing().next().is_some()
     });
@@ -556,7 +566,7 @@ fn uploading_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let upload = Action {
                 id: UPLOAD_NOW.to_owned(),
                 label: "Upload to Backblaze B2 (backspin)".to_owned(),
@@ -567,7 +577,12 @@ fn uploading_dial() -> Arc<FakeDial> {
             fake::offers(*ask, clips, |_| Some(vec![upload.clone()]))
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))

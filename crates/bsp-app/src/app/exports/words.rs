@@ -234,7 +234,9 @@ fn mixes(order: &Order) -> bool {
 fn size_limit(order: &Order) -> Option<ByteSize> {
     match order.make.as_ref()?.video {
         VideoAsk::Preset { limit: Limit::Size(size), .. } => Some(size),
-        VideoAsk::Preset { .. } | VideoAsk::AsSource | VideoAsk::Recode { .. } => None,
+        VideoAsk::Preset { .. } | VideoAsk::AsSource | VideoAsk::Recode { .. } | VideoAsk::Keep => {
+            None
+        }
     }
 }
 
@@ -369,7 +371,7 @@ fn too_long(order: &Order) -> String {
 fn no_codec(order: &Order) -> String {
     let codec = match order.make.as_ref().map(|make| make.video) {
         Some(VideoAsk::Preset { codec, .. } | VideoAsk::Recode { codec, .. }) => codec,
-        Some(VideoAsk::AsSource) | None => {
+        Some(VideoAsk::AsSource | VideoAsk::Keep) | None => {
             return "This graphics card does not encode the preset's codec. Choose another one \
                     in the preset."
                 .to_owned();

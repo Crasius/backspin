@@ -49,6 +49,7 @@ use super::asked::{Asked, asked, not_offered};
 use super::front::Facts;
 use super::mailbox::{Mail, Mailbox, Post};
 use super::recorder::RecorderLink;
+use super::sends::Sends;
 use super::status::{self, Board};
 use super::work::{self, Bench, Failure, Job, Outcome};
 use super::{Desk, Files, Words};
@@ -110,6 +111,8 @@ pub struct Moves<M> {
     /// The clips the app moves between two places now, left to it (`bsp_store::library::clip_move`).
     moving: Vec<ClipId>,
     pub(super) skipped: Vec<FailedUpload>,
+    /// The jobs that wait for a clip of these (`super::sends`).
+    sends: Sends,
     pub(super) running: Option<Running>,
     jobs: u64,
     /// What an earlier run left at the place was swept.
@@ -222,6 +225,7 @@ impl<M: Send + 'static> Moves<M> {
                             job: *job,
                             outcome: message::Outcome::default(),
                             sentence: None,
+                            copies: None,
                         }
                     }
                     Err(sentence) => FromAddon::Failed { job: *job, sentence },
@@ -298,6 +302,26 @@ impl<M: Send + 'static> Moves<M> {
         };
         self.asked.retain(planned);
         self.complete.retain(planned);
+    }
+
+    /// Tells the jobs that wait for a clip what became of it (`super::sends`); `gate` says why no
+    /// clip may go now.
+    fn answer_sends(&mut self, gate: Option<&str>) {
+        let running = self.running.as_ref().and_then(|running| running.clip).map(|(clip, _)| clip);
+        for clip in self.sends.clips().into_iter().filter(|clip| running != Some(*clip)) {
+            let skipped = self.skipped.iter().find(|skipped| skipped.clip == clip);
+            let word = if let Some(skipped) = skipped {
+                Err(skipped.reason.clone())
+            } else if self.asked.contains(&clip) {
+                let Some(why) = self.halted.as_deref().or(gate) else { continue };
+                let why = why.to_owned();
+                self.settled(clip);
+                Err(why)
+            } else {
+                Ok(())
+            };
+            self.sends.answer(clip, &word);
+        }
     }
 
     /// A job ended; whether it was a clip's.
@@ -504,6 +528,7 @@ impl<D: Desk> Control<D> {
             held_back: Vec::new(),
             moving: Vec::new(),
             skipped: Vec::new(),
+            sends: Sends::default(),
             running: None,
             jobs: 0,
             swept: false,
@@ -563,7 +588,19 @@ impl<D: Desk> Control<D> {
                     self.desk.copy_ended(&mut self.moves);
                 }
             }
+            Mail::Send(sending) => {
+                self.ask_for(Asked::UploadNow(sending.clip));
+                self.moves.sends.wait_for(sending);
+            }
+            Mail::Unsend(clip) => self.ask_for(Asked::StopUpload(clip)),
             Mail::Own(mail) => self.desk.on(mail, &mut self.moves),
+        }
+    }
+
+    /// An ask of the add-on's own job for a clip, as if the user had made it.
+    fn ask_for(&mut self, asked: Asked) {
+        if let Err(why) = self.moves.invoked(&mut self.desk, asked) {
+            tracing::warn!("A job's ask for its clip was not taken: {why}");
         }
     }
 
@@ -607,6 +644,8 @@ impl<D: Desk> Control<D> {
         if open && line.is_none() && self.moves.running.is_none() && !self.desk.is_busy() {
             self.moves.start_next(&self.desk, game.is_none());
         }
+        let held_by = module.or(line).map(|reason| self.desk.waits_text(reason));
+        self.moves.answer_sends(held_by);
         status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
     }
 

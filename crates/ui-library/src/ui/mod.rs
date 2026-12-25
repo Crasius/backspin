@@ -85,7 +85,8 @@ use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
 pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, Upload, icon_of as upload_icon,
+    Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, SharedClip, Upload, Variant,
+    icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;
 pub use self::head::HEAD_DRAG_ROOM;

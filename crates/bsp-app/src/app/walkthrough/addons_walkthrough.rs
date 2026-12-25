@@ -481,7 +481,7 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
     assert_eq!(bar(&stage), Some(("Bringing back".to_owned(), None)));
 
     for (done, percent) in [(1, 25), (2, 50)] {
-        dial.push(FromAddon::Progress { job, progress: Progress { done, total: 4 } });
+        dial.push(FromAddon::Progress { job, progress: Progress { done, total: 4 }, step: None });
         stage.settle();
         let said = card_says(&stage);
         assert!(said.contains(&format!(", bringing back to this pc: {percent} %")), "{said}");

@@ -9,6 +9,14 @@
 //! selection check while that shows); where the copy is, in words, is its tooltip and what a screen
 //! reader hears.
 //!
+//! **A clip with a public link** carries a second disc beside the cloud (or alone, or after the
+//! pill), a link in the accent colour, for as long as the link is there; the warning colour says
+//! that it was blocked ([`SharedClip`]).
+//!
+//! **A job in steps** (a link that is being made: re-encoding, uploading, creating the link) names
+//! its step in the pill, with the step's own icon, and the bar has a piece per step: the ones that
+//! are done full, the current one as far as it is.
+//!
 //! **While an upload lives** (`crate::logic::upload`) a dark pill stands there instead, its icon
 //! before its words so the colour never carries the meaning alone: a clock and "Queued" from the
 //! frame the user picked the upload, an up arrow and "42 %" with a 3 px bar along the picture's
@@ -25,11 +33,13 @@
 
 pub(super) mod answer;
 
+use std::cmp::Ordering;
+
 use bsp_i18n::{inside, t};
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
-use egui::{Color32, CornerRadius, Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 
@@ -47,20 +57,29 @@ const PILL_ALPHA: u8 = 150;
 const PILL_HOVER_ALPHA: u8 = 200;
 /// The progress bar's height along the picture's bottom edge.
 const BAR: f32 = 3.0;
+/// Between the pieces of a bar in steps.
+const BAR_GAP: f32 = 2.0;
 /// Between a pill's icon and its words, and between two pills.
 const ICON_GAP: f32 = tokens::SPACE_XS;
 const PILLS_GAP: f32 = tokens::SPACE_XS;
 
-/// One answer to an add-on's confirmation.
+/// One button of an add-on's confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub id: String,
     pub label: String,
     pub destructive: bool,
-    /// The add-on suggests it: the dialog's main button.
-    pub suggested: bool,
-    /// What the answer comes to; it makes the question a list (`super::dialog`).
-    pub detail: Option<String>,
+}
+
+/// One of the ways an entry runs, in the menu beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    pub id: String,
+    pub label: String,
+    /// What it comes to ("1080p60 · 12 MB").
+    pub detail: String,
+    /// The one the entry itself runs as; it carries the check mark.
+    pub is_default: bool,
 }
 
 /// An add-on's question before its action runs.
@@ -72,7 +91,7 @@ pub struct Confirm {
 }
 
 /// One entry an add-on offers for a clip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offer {
     pub addon: String,
     pub action: String,
@@ -80,10 +99,35 @@ pub struct Offer {
     /// `Some` says why the entry is shown disabled.
     pub disabled: Option<String>,
     pub confirm: Option<Confirm>,
+    /// The ways the entry runs, for the menu beside it; none for an entry with one way.
+    pub variants: Vec<Variant>,
+    /// The line under `variants`.
+    pub note: Option<String>,
     /// An entry for the selection: the menu of a selected clip shows it as soon as any selected
     /// clip offers it (`super::menu`), and picked there it acts on every selected clip that
     /// offers it, each on its own (`answer`). Any other entry acts on the one clip.
     pub for_selection: bool,
+    /// An entry about the clip's public link: it stands at the top of the menu (`super::menu`).
+    pub is_sharing: bool,
+}
+
+/// The public link of a clip (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedClip {
+    /// The service blocked it.
+    pub is_blocked: bool,
+}
+
+impl SharedClip {
+    /// The short words where there is room for some.
+    pub fn words(self) -> &'static str {
+        if self.is_blocked { t!("card.link.blocked") } else { t!("card.link.shared") }
+    }
+
+    /// The tooltip's sentence and the screen reader's.
+    pub fn sentence(self) -> &'static str {
+        if self.is_blocked { t!("card.link.blocked_long") } else { t!("card.link.shared_long") }
+    }
 }
 
 /// The well-known action that deletes a clip's copy: the delete dialog's "also there" choice,
@@ -103,6 +147,10 @@ pub trait Copies {
     /// Whether the add-on `addon` answered what it offers for `clip` since the page last asked:
     /// only then does a missing entry say that the add-on has nothing to do for the clip.
     fn answered(&self, addon: &str, clip: ClipId) -> bool;
+    /// The public link of `clip`, while it has one.
+    fn link(&self, _clip: ClipId) -> Option<SharedClip> {
+        None
+    }
 }
 
 /// What stands at the picture's top left (module doc).
@@ -134,6 +182,10 @@ pub(super) struct Mark {
     pub moment_left: Option<f64>,
     /// A copy stands elsewhere: the quiet cloud stands under the moment it fades into.
     pub has_place: bool,
+    /// The step the bar is at (`Live::step`).
+    pub step: Option<(u8, u8)>,
+    /// The clip's public link.
+    pub link: Option<SharedClip>,
 }
 
 impl Mark {
@@ -163,6 +215,8 @@ pub(super) fn mark(
         }
     };
     let place = model.place(entry).as_ref().and_then(place::mark);
+    let link = copies.and_then(|copies| copies.link(entry.id));
+    let step = live.as_ref().and_then(|live| live.step);
     let progress = live.as_ref().and_then(Live::fraction);
     let moment_left = live.as_ref().and_then(|live| live.moment_left(now));
     if let Some(why) = blocked {
@@ -170,7 +224,8 @@ pub(super) fn mark(
         let look = Look::Pill { icon: icons::WARNING, words, is_warning: true, retry: false };
         let blocked = Some(why);
         let has_place = place.is_some();
-        return Mark { look, progress, said: None, blocked, is_here, moment_left, has_place };
+        let mark = Mark { look, progress, blocked, is_here, moment_left, ..Mark::default() };
+        return Mark { has_place, step, link, ..mark };
     }
     let has_place = place.is_some();
     let (shown, said) = upload::shown(live.as_ref(), place, now);
@@ -178,12 +233,15 @@ pub(super) fn mark(
         Some(Shown::Pill { upload, words }) => {
             let failed = upload == Some(Upload::Failed);
             let is_warning = failed || upload.is_none();
-            Look::Pill { icon: icon_of(upload), words, is_warning, retry: failed }
+            let icon = live.as_ref().and_then(|live| live.icon);
+            let icon = icon.unwrap_or_else(|| icon_of(upload));
+            Look::Pill { icon, words, is_warning, retry: failed }
         }
         Some(Shown::Quiet) => Look::Quiet,
         None => Look::Nothing,
     };
-    Mark { look, progress, said, blocked: None, is_here, moment_left, has_place }
+    let mark = Mark { look, progress, said, is_here, moment_left, ..Mark::default() };
+    Mark { has_place, step, link, ..mark }
 }
 
 /// The pill's icon for an upload in `phase`; an add-on's warning line's is the warning.
@@ -212,9 +270,14 @@ pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_che
     let at = pos2(left, frame.top() + INSET);
     let mut retried = false;
     let shown = mark.moment_left.map_or(1.0, |left| moment_opacity(ui.ctx(), left));
+    // Where the link's disc stands: after what is before it.
+    let mut after = at;
     match &mark.look {
         Look::Nothing => {}
-        Look::Quiet => quiet(ui, (id, at), mark.said.as_deref()),
+        Look::Quiet => {
+            quiet(ui, (id, at), mark.said.as_deref());
+            after.x += PILL_HEIGHT + PILLS_GAP;
+        }
         Look::Pill { icon, words, is_warning, retry } => {
             let opacity = shown;
             if mark.has_place && shown < 1.0 {
@@ -227,21 +290,59 @@ pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_che
             if let Some(said) = &mark.said {
                 room.on_hover_text(said.as_str());
             }
+            after.x = rect.right() + PILLS_GAP;
             if *retry {
-                let after = pos2(rect.right() + PILLS_GAP, rect.top());
-                retried = try_again(ui, (id, frame, after));
+                let plate = try_again(ui, (id, frame, after));
+                retried = plate.as_ref().is_some_and(Response::clicked);
+                after.x = plate.map_or(after.x, |plate| plate.rect.right() + PILLS_GAP);
             }
         }
     }
-    if let Some(done) = mark.progress {
-        let painter = ui.painter_at(frame);
-        let track = Rect::from_min_max(pos2(frame.left(), frame.bottom() - BAR), frame.max);
-        painter.rect_filled(track, 0, Color32::from_white_alpha(40));
-        let mut filled = track;
-        filled.set_width(track.width() * done.clamp(0.0, 1.0));
-        painter.rect_filled(filled, 0, theme::palette(ui.ctx()).accent);
+    if let Some(link) = mark.link {
+        linked(ui, (id, frame, after), link);
+    }
+    if mark.progress.is_some() || mark.step.is_some() {
+        bar(ui, frame, mark.progress.unwrap_or(0.0), mark.step.unwrap_or((1, 1)));
     }
     retried
+}
+
+/// The bar along the bottom edge of `frame`: `done` of step `at` of `of` (module doc, A job in
+/// steps).
+fn bar(ui: &Ui, frame: Rect, done: f32, (at, of): (u8, u8)) {
+    let painter = ui.painter_at(frame);
+    let accent = theme::palette(ui.ctx()).accent;
+    let pieces = f32::from(of.max(1));
+    let wide = (frame.width() - BAR_GAP * (pieces - 1.0)) / pieces;
+    for piece in 1..=of.max(1) {
+        let left = frame.left() + (wide + BAR_GAP) * f32::from(piece - 1);
+        let track = Rect::from_min_size(pos2(left, frame.bottom() - BAR), vec2(wide, BAR));
+        painter.rect_filled(track, 0, Color32::from_white_alpha(40));
+        let part = match piece.cmp(&at) {
+            Ordering::Less => 1.0,
+            Ordering::Equal => done.clamp(0.0, 1.0),
+            Ordering::Greater => 0.0,
+        };
+        let filled = Rect::from_min_size(track.min, vec2(wide * part, BAR));
+        painter.rect_filled(filled, 0, accent);
+    }
+}
+
+/// The link's disc at `at`, where `frame` has room for it, its sentence as its tooltip.
+fn linked(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2), link: SharedClip) {
+    let disc = Rect::from_min_size(at, vec2(PILL_HEIGHT, PILL_HEIGHT));
+    if !frame.contains_rect(disc) {
+        return;
+    }
+    let (ground, color) = if link.is_blocked {
+        (Color32::from_black_alpha(PILL_ALPHA), theme::DARK.warning)
+    } else {
+        (theme::DARK.accent, white())
+    };
+    let painter = ui.painter();
+    painter.circle_filled(disc.center(), PILL_HEIGHT / 2.0, ground);
+    icons::paint(painter, icons::LINK_SIMPLE, disc.center(), icons::SIZE_SMALL, color);
+    ui.interact(disc, id.with("link"), Sense::hover()).on_hover_text(link.sentence());
 }
 
 /// The "Uploaded" moment's opacity with `left` seconds of it to go: whole until its last
@@ -299,15 +400,15 @@ fn pill(
     rect
 }
 
-/// The "Try again" plate at `at`: a pill that is a button. Whether it was clicked.
-fn try_again(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2)) -> bool {
+/// The "Try again" plate at `at`: a pill that is a button; none where `frame` has no room for it.
+fn try_again(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2)) -> Option<Response> {
     let lead = icons::SIZE_SMALL + ICON_GAP;
     let font = TypeRole::Small.font();
     let galley = ui_theme::text::line(ui, t!("card.try_again"), font, white(), f32::INFINITY);
     let size = vec2(galley.size().x + 2.0 * PILL_PAD + lead, PILL_HEIGHT);
     let rect = Rect::from_min_size(at, size);
     if !frame.contains_rect(rect) {
-        return false;
+        return None;
     }
     let response = ui.interact(rect, id.with("try again"), Sense::CLICK);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("card.try_again")));
@@ -322,7 +423,7 @@ fn try_again(ui: &Ui, (id, frame, at): (Id, Rect, egui::Pos2)) -> bool {
     icons::paint(&painter, icons::ARROW_CLOCKWISE, center, icons::SIZE_SMALL, white());
     let text_at = pos2(rect.left() + PILL_PAD + lead, rect.center().y - galley.size().y / 2.0);
     painter.galley(text_at, galley, white());
-    response.on_hover_text(t!("card.try_again_tip")).clicked()
+    Some(response.on_hover_text(t!("card.try_again_tip")))
 }
 
 /// What a screen reader hears of `mark` after the card's own words.
@@ -337,6 +438,10 @@ pub(super) fn spoken(mark: &Mark) -> String {
     if let Some(sentence) = &mark.said {
         said.push_str(", ");
         said.push_str(&inside(sentence));
+    }
+    if let Some(link) = mark.link {
+        said.push_str(", ");
+        said.push_str(&inside(link.sentence()));
     }
     if let Some(why) = &mark.blocked {
         said.push_str(": ");

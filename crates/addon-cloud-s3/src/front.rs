@@ -330,7 +330,7 @@ impl Front {
             let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0);
             if last.replace(percent) != percent {
                 let progress = Progress { done, total };
-                self.send(client, &FromAddon::Progress { job: number, progress });
+                self.send(client, &FromAddon::Progress { job: number, progress, step: None });
             }
         };
         let answer = match actions::run(&self.site, job.on_copy, &job.clip, (&job.stop, &told)) {

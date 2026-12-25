@@ -20,7 +20,8 @@
 //! are the app's own: it invokes them itself, for a trim of a clip that is only on its copy; so is
 //! [`CHECK_COPY`], for a move of clips to another add-on's place. Any other action appears in the clip's menu under the add-on's label.
 //!
-//! **What picking one does** ([`Does`]): it runs as a job, asks a confirmation first, opens the
+//! **What picking one does** ([`Does`]): it runs as a job, in one of several ways that stand beside
+//! it or in the one the add-on suggests, asks a confirmation first, opens the
 //! add-on's sheet view over the app, or puts the entry's text on the clipboard. The last needs
 //! no job and no window of the add-on's: the clipboard belongs to the app's window, so the app
 //! copies the text the entry carries and says so in a toast. A text that a job has to make first
@@ -54,8 +55,12 @@ pub const FETCH_VIDEO: &str = "fetch_video";
 /// uploads it does not wait for this one.
 pub const UPLOAD_EDITED: &str = "upload_edited";
 /// Make a public link to the clip and copy it (`FromAddon::Done`, `copies`): the app names the job
-/// on the clip's card.
+/// on the clip's card and puts the entries of a link ([`is_about_a_link`]) at the top of its menu.
 pub const SHARE_LINK: &str = "share_link";
+/// Copy the clip's public link again.
+pub const COPY_LINK: &str = "copy_link";
+/// End the clip's public link.
+pub const STOP_SHARING: &str = "stop_sharing";
 /// Take the clip's video off this PC; its copy stands for it.
 pub const REMOVE_FROM_PC: &str = "remove_from_pc";
 /// Delete the clip's copy on the target: the choice "also there" of the delete confirmation.
@@ -70,6 +75,11 @@ pub const CHECK_COPY: &str = "check_copy";
 /// Stop the add-on's own upload of the clip that runs now; the clip waits until the user asks
 /// for it again. An add-on offers it only while it uploads that clip.
 pub const STOP_UPLOAD: &str = "stop_upload";
+
+/// Whether the action `id` is about a clip's public link.
+pub fn is_about_a_link(id: &str) -> bool {
+    matches!(id, SHARE_LINK | COPY_LINK | STOP_SHARING)
+}
 
 /// Clips one [`super::ToAddon::ClipActions`] names at most (our own bound): 4096 ids of 32 hex
 /// digits are about 140 KiB of JSON, well inside a frame. A larger ask goes in parts under one
@@ -142,6 +152,14 @@ pub enum Does {
     /// It runs at once.
     #[default]
     Runs,
+    /// It runs at once, as the suggested one of `choices` when the entry itself is picked; the app
+    /// shows all of them beside the entry, `note` under them, and sends the one picked with the
+    /// `Invoke`.
+    Picks {
+        choices: Vec<Choice>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// The app asks first, in a dialog of its own, and sends the choice with the `Invoke`.
     Confirms { title: String, text: String, choices: Vec<Choice> },
     /// It opens the add-on's sheet view `view`.
@@ -158,7 +176,7 @@ pub enum Does {
     },
 }
 
-/// One button of a confirmation.
+/// One button of a confirmation, or one of the ways an entry runs ([`Does::Picks`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub id: String,
@@ -166,12 +184,10 @@ pub struct Choice {
     /// It destroys something: the app draws it as its own destructive buttons.
     #[serde(default)]
     pub destructive: bool,
-    /// The answer the add-on suggests: the app draws it as its main button. A question needs none.
+    /// The one of [`Does::Picks`] that the entry itself runs as: exactly one is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suggested: bool,
-    /// What the answer comes to, in a few characters ("1080p60 · 12 MB"). A question with one such
-    /// answer is a list: the app shows its answers one below the other in the add-on's order, each
-    /// with its detail at the right end.
+    /// What one of [`Does::Picks`] comes to, in a few characters ("1080p60 · 12 MB").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }

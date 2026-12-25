@@ -185,12 +185,12 @@ fn running_it_shows_the_space_and_takes_the_rules() {
 fn what_a_link_plays_is_picked_while_the_plan_includes_links() {
     let mut page = shown(&state("links"));
     page.get_by_label(super::words::plays(Quality::Original));
-    page.get_by_role_and_label(Role::ComboBox, "Link quality").click();
+    page.get_by_role_and_label(Role::ComboBox, "Default quality").click();
     page.run();
     let asks = asked_of(&mut page, "Balanced");
     let [Ask::Rules(rules)] = asks.as_slice() else { panic!("{asks:?}") };
     assert_eq!(rules.link_quality, Quality::Balanced);
-    assert!(shown(&state("running")).query_by_label("Link quality").is_none());
+    assert!(shown(&state("running")).query_by_label("Default quality").is_none());
 }
 
 /// The one thing that is wrong with the space or the plan stands under the bar with the button

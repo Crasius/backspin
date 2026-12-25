@@ -317,6 +317,50 @@ fn a_sub_menu_opens_on_hover_and_a_digit_picks_its_entry() {
     assert!(harness.query_by_label("Play").is_none(), "a pick closes the menu");
 }
 
+/// An entry with variants is one click: its own click and Enter pick it, while the pointer and Right
+/// open what stands beside it.
+#[test]
+fn an_entry_with_variants_is_picked_itself_or_as_one_of_them() {
+    let picked = Rc::new(Cell::new(None));
+    let shared = Rc::clone(&picked);
+    let mut harness = harness(move |ui| {
+        let owner = Button::icon(icons::DOTS_THREE, "More").show(ui);
+        let variants = [Entry::check("Original", true), Entry::check("Small", false)];
+        let sub = Menu::new(&variants);
+        let menu = [Entry::item("Share link").variants(&sub), Entry::item("Copy file")];
+        if let Some(pick) = show(ui, &owner, &Menu::new(&menu)) {
+            shared.set(Some(pick));
+        }
+    });
+    // Room for the sub menu beside its item.
+    harness.set_size(vec2(900.0, 500.0));
+    harness.run();
+    let open = |harness: &mut Harness<'_>| {
+        picked.set(None);
+        harness.get_by_label("More").focus();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+        harness.run();
+    };
+    let itself = Some(Pick { entry: 0, sub: None });
+    open(&mut harness);
+    press_key(&mut harness, Key::Enter);
+    assert_eq!(picked.get(), itself);
+    open(&mut harness);
+    press_key(&mut harness, Key::ArrowRight);
+    press_key(&mut harness, Key::ArrowDown);
+    press_key(&mut harness, Key::Enter);
+    assert_eq!(picked.get(), Some(Pick { entry: 0, sub: Some(1) }));
+    open(&mut harness);
+    harness.get_by_label("Share link").hover();
+    harness.run();
+    assert!(harness.query_by_label("Small").is_some(), "the pointer shows the variants");
+    harness.get_by_label("Share link").click();
+    harness.run();
+    assert_eq!(picked.get(), itself, "one click");
+    assert!(harness.query_by_label("Small").is_none(), "and the menu is closed");
+}
+
 #[test]
 fn a_click_in_the_sub_menu_picks_and_the_old_call_ignores_it() {
     let (mut harness, seen) = export_menu();

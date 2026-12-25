@@ -140,6 +140,9 @@
   },
   "link": {
     "copied": "Link kopiert.",
+    "shared": "Link kopiert. Jeder mit dem Link kann den Clip ansehen.",
+    "converted": "Link kopiert. Das Bild wurde umgewandelt, weil Browser kein 4:4:4 abspielen.",
+    "out_of_reach": "Das Video dieses Clips ist weder auf diesem PC noch in Backspin Cloud.",
     "copied_stale": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}.",
     "not_allowed": "Dein Plan enthält das Teilen von Links nicht.",
     "not_allowed_none": "Dein Plan enthält das Teilen von Links nicht. Es wurde kein Link erstellt.",
@@ -152,14 +155,12 @@
     "ended": "Der Link funktioniert nicht mehr. Dein Clip bleibt.",
     "blocked": "Dieser Link wurde gesperrt und spielt nichts ab.",
     "title": "Links",
-    "quality": "Link-Qualität"
+    "quality": "Standardqualität"
   },
   "share": {
-    "title": "Diesen Clip teilen?",
-    "anyone": "Jeder mit dem Link kann diesen Clip im Browser ansehen, bis du das Teilen beendest.",
     "edited": "Der Clip wurde geändert, deshalb endet sein früherer Link.",
-    "hdr": "Dieser Clip ist in HDR und lässt sich deshalb nur in Originalqualität teilen, die ältere Geräte eventuell nicht abspielen.",
-    "quality": "Originalqualität läuft auf älteren Geräten eventuell nicht. {balanced} und {small} laufen auf jedem Handy und PC."
+    "hdr": "HDR-Clips lassen sich nur in Originalqualität teilen.",
+    "older_devices": "Originalqualität läuft auf älteren Geräten eventuell nicht."
   },
   "make": {
     "stopped": "Es wurde kein Link erstellt.",
@@ -171,6 +172,7 @@
     "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
     "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
     "hdr": "Dieser Clip ist in HDR, das nicht jedes Gerät abspielt.",
+    "hdr_full_chroma": "Dieser Clip ist in HDR und 4:4:4, was Browser nicht abspielen.",
     "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
     "failed": "Die Datei für den Link ließ sich nicht erstellen.",
     "original_instead": "{why} Teile den Clip stattdessen in Originalqualität."

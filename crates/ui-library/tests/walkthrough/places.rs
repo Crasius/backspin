@@ -60,9 +60,8 @@ fn offer(action: &str, label: &str) -> Offer {
         addon: AddonId::cloud_s3().as_str().to_owned(),
         action: action.to_owned(),
         label: label.to_owned(),
-        disabled: None,
-        confirm: None,
         for_selection: action == "upload_now",
+        ..Offer::default()
     }
 }
 

@@ -179,7 +179,13 @@
     "try_again_tip": "Noch einmal hochladen",
     "not_here": "Nicht auf diesem PC",
     "no_addon_here": "{place}. Hier läuft kein Add-on.",
-    "needs_addon": "Braucht sein Add-on"
+    "needs_addon": "Braucht sein Add-on",
+    "link": {
+      "shared": "Per Link geteilt",
+      "shared_long": "Geteilt: Jeder mit dem Link kann ihn ansehen",
+      "blocked": "Link gesperrt",
+      "blocked_long": "Sein Link wurde gesperrt und spielt nichts ab"
+    }
   },
   "fail": {
     "star": "{named, select, true {„{title}“} other {Der Clip}} ließ sich nicht zu den Favoriten hinzufügen: {reason}",

@@ -3,7 +3,8 @@
 //! - **A link made here** holds what was made for it ([`Made`]): the clip, the video it was made
 //!   of, the file it plays, the objects that exist only for it, and which words its page has.
 //! - **A link made elsewhere** (another PC, or before the file was lost) is known from the
-//!   service's list by its address and its object: a clip whose copy is that object has it.
+//!   service's list by its address and its object: a clip whose copy is that object has it. Which
+//!   one that is stands in no message, so the library is looked through once ([`Book::unplaced`]).
 //! - **Leftovers** are objects that no link uses any more, or that were made for a link that never
 //!   came to be. They are written down before anything else happens to them, so neither a crash
 //!   nor a service that is away leaves a file in the user's space for good. The ones of a job
@@ -63,6 +64,9 @@ pub(super) struct Link {
     /// `None` for one made elsewhere.
     #[serde(default)]
     pub(super) made: Option<Made>,
+    /// The clip here of one made elsewhere, once found.
+    #[serde(default)]
+    pub(super) clip: Option<ClipId>,
 }
 
 /// An object that has to go (module doc, Leftovers).
@@ -80,6 +84,9 @@ struct Pages {
     /// The leftovers of the jobs that run.
     #[serde(skip)]
     working: HashSet<String>,
+    /// The links whose clip was looked for in this run.
+    #[serde(skip)]
+    looked: HashSet<String>,
 }
 
 /// The links (module doc).
@@ -122,6 +129,45 @@ impl Book {
         // The last one written holds.
         let made = of_account().rfind(|link| link.made.as_ref().is_some_and(|m| m.clip == clip));
         made.or_else(|| of_account().find(|link| Some(link.object.as_str()) == object)).cloned()
+    }
+
+    /// The clips of this PC with a link in `account`, each with whether that is blocked.
+    pub(super) fn clips(&self, account: &TargetId) -> Vec<(ClipId, bool)> {
+        let pages = self.pages();
+        let of_account = pages.links.iter().filter(|link| link.account == *account);
+        let clip_of = |link: &Link| link.made.as_ref().map(|made| made.clip).or(link.clip);
+        let mut clips: Vec<(ClipId, bool)> = Vec::new();
+        for link in of_account {
+            if let Some(clip) = clip_of(link) {
+                // The last one written holds, as in `find`.
+                clips.retain(|(held, _)| *held != clip);
+                clips.push((clip, link.is_blocked));
+            }
+        }
+        clips
+    }
+
+    /// The objects of the links of `account` whose clip nobody looked for in this run yet.
+    pub(super) fn unplaced(&self, account: &TargetId) -> Vec<String> {
+        let mut pages = self.pages();
+        let Pages { links, looked, .. } = &mut *pages;
+        links
+            .iter()
+            .filter(|link| link.account == *account && link.made.is_none() && link.clip.is_none())
+            .filter(|link| looked.insert(link.id.clone()))
+            .map(|link| link.object.clone())
+            .collect()
+    }
+
+    /// The copy of `clip` in `account` is the object `object`, which a link plays.
+    pub(super) fn place(&self, account: &TargetId, object: &str, clip: ClipId) {
+        self.change(|pages| {
+            let mut links = pages.links.iter_mut();
+            let link = links.find(|link| link.account == *account && link.object == object);
+            if let Some(link) = link {
+                link.clip = Some(clip);
+            }
+        });
     }
 
     /// Whether anything of `account` is written down.
@@ -190,6 +236,7 @@ impl Book {
                     object: row.object_id,
                     is_blocked: row.blocked,
                     made: None,
+                    clip: None,
                 });
             }
         });
@@ -245,7 +292,7 @@ mod tests {
         let extras = vec![extra.to_owned()];
         let made = Some(Made { clip, video, played, extras, sent: String::new() });
         let (id, object, url) = (id.to_owned(), extra.to_owned(), String::new());
-        Link { account: account.clone(), id, url, object, is_blocked: false, made }
+        Link { account: account.clone(), id, url, object, is_blocked: false, made, clip: None }
     }
 
     /// A link the service no longer lists goes with its files, one made while the list was on its
@@ -272,6 +319,12 @@ mod tests {
         assert_eq!(found(2, None), Some(("kept".to_owned(), true)));
         assert_eq!(found(3, None), Some(("new".to_owned(), false)));
         assert_eq!(found(4, Some("copy-4")), Some(("elsewhere".to_owned(), false)));
+        let clip = ClipId::from_u128;
+        assert_eq!(book.clips(&account), [(clip(2), true), (clip(3), false)]);
+        assert_eq!(book.unplaced(&account), ["copy-4"], "its clip is looked for once");
+        assert_eq!(book.unplaced(&account), Vec::<String>::new());
+        book.place(&account, "copy-4", clip(4));
+        assert_eq!(book.clips(&account).last(), Some(&(clip(4), false)));
         assert_eq!(book.leftovers(&account), ["file-1"]);
         let other = TargetId::new("account-2").unwrap();
         assert!(!book.knows(&other) && book.leftovers(&other).is_empty());

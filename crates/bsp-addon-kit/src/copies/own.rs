@@ -15,7 +15,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bsp_addon::message::{Action, Outcome};
+use bsp_addon::message::{Action, Outcome, Step};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::{RemoteSource, StreamSetup, StreamedClip, fetch_layout};
@@ -78,6 +78,7 @@ pub struct Hands<'a> {
     /// Stops the job; [`StopSignal::on_stop`] ends what blocks.
     pub stop: &'a StopSignal,
     pub told: &'a Told,
+    pub(super) step: &'a dyn Fn(Step),
 }
 
 impl Hands<'_> {
@@ -87,6 +88,11 @@ impl Hands<'_> {
 
     pub fn in_front(&self) -> &Arc<InFront> {
         &self.site.facts.in_front
+    }
+
+    /// The job begins `step`; what [`Self::told`] hears from now on is of it.
+    pub fn begin(&self, step: Step) {
+        (self.step)(step);
     }
 
     /// The clip as its sidecar says now.

@@ -140,6 +140,9 @@
   },
   "link": {
     "copied": "Link copied.",
+    "shared": "Link copied. Anyone with it can watch the clip.",
+    "converted": "Link copied. The picture was converted, because browsers do not play 4:4:4.",
+    "out_of_reach": "This clip's video is not on this PC or in Backspin Cloud.",
     "copied_stale": "Link copied. Its page shows the earlier details: {error}.",
     "not_allowed": "Your plan does not include sharing links.",
     "not_allowed_none": "Your plan does not include sharing links. No link was made.",
@@ -152,14 +155,12 @@
     "ended": "The link works no more. Your clip stays.",
     "blocked": "This link was blocked and does not play.",
     "title": "Links",
-    "quality": "Link quality"
+    "quality": "Default quality"
   },
   "share": {
-    "title": "Share this clip?",
-    "anyone": "Anyone with the link can watch this clip in a browser until you stop sharing.",
     "edited": "The clip changed, so its earlier link ends.",
-    "hdr": "This clip is in HDR, so it can only be shared in original quality, which older devices may not play.",
-    "quality": "Original quality may not play on older devices. {balanced} and {small} play on every phone and PC."
+    "hdr": "HDR clips can only be shared in original quality.",
+    "older_devices": "Original quality may not play on older devices."
   },
   "make": {
     "stopped": "No link was made.",
@@ -171,6 +172,7 @@
     "not_sent": "The link's file was not uploaded: {error}.",
     "disk_full": "The disk is full, so the link's file could not be made.",
     "hdr": "This clip is in HDR, which not every device plays.",
+    "hdr_full_chroma": "This clip is in HDR and 4:4:4, which browsers do not play.",
     "no_encoder": "Your graphics card cannot make this copy now.",
     "failed": "The link's file could not be made.",
     "original_instead": "{why} Share the clip in original quality instead."

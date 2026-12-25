@@ -42,7 +42,11 @@ fn dial(video: PathBuf) -> Arc<FakeDial> {
         }],
         ToAddon::Invoke { job, action, .. } if action == FETCH_VIDEO => vec![
             FromAddon::Started { job: *job },
-            FromAddon::Progress { job: *job, progress: Progress { done: 50, total: 100 } },
+            FromAddon::Progress {
+                job: *job,
+                progress: Progress { done: 50, total: 100 },
+                step: None,
+            },
         ],
         ToAddon::Invoke { job, action, .. } if action == REMOVE_FROM_PC => {
             std::fs::remove_file(&video).unwrap();

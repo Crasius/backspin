@@ -11,6 +11,7 @@
 //! viewer's header carry the sentence ([`sentence`]).
 
 use bsp_i18n::{Value, t};
+use ui_theme::theme::icons;
 
 /// Where an upload stands (`bsp_addon::message::slot::Phase` in the library's words).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,11 @@ pub struct Live {
     /// When the app saw it go up, in the frame clock's seconds (`egui::InputState::time`), while
     /// the "Uploaded" moment may still show.
     pub done_at: Option<f64>,
+    /// The pill's icon, where the phase's own does not say what runs (a job of the app's).
+    pub icon: Option<icons::Icon>,
+    /// The step of a job in several, from 1, and how many there are: `progress` counts that step
+    /// alone, and the bar has a piece for each.
+    pub step: Option<(u8, u8)>,
 }
 
 /// The "Uploaded" moment stands this long before it fades (our own: long enough to be seen after a

@@ -55,8 +55,8 @@ mod work;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_addon::message::Status;
 use bsp_addon::message::status::Space;
+use bsp_addon::message::{Links, Status};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::StreamState;
@@ -211,6 +211,11 @@ pub trait Desk {
     /// The space the place gives, for one that sets a limit.
     fn space(&self) -> Option<Space> {
         None
+    }
+
+    /// The public links to the clips, asked after [`Self::show`]; none, as most.
+    fn links(&self) -> Links {
+        Links::default()
     }
 
     /// Whether copies at the place may be deleted; `None` while that is not known.

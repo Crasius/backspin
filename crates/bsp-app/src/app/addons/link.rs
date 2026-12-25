@@ -31,9 +31,10 @@ use std::time::Duration;
 
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::action::{Action, UPLOAD_NOW};
-use bsp_addon::message::slot::{MAX_SLOTS, Phase};
+use bsp_addon::message::slot::{MAX_LINKS, MAX_SLOTS, Phase};
 use bsp_addon::message::{
-    ClipOffer, ClipSlot, FromAddon, Outcome, Progress, Status, StreamState, ToAddon, Track,
+    ClipOffer, ClipSlot, FromAddon, Links, Outcome, Progress, Status, Step, StreamState, ToAddon,
+    Track,
 };
 use bsp_i18n::{Kept, kept, language};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -117,6 +118,8 @@ pub struct Job {
     pub clip: Option<String>,
     pub action: String,
     pub progress: Option<Progress>,
+    /// The step `progress` counts, of a job in steps.
+    pub step: Option<Step>,
 }
 
 /// The answer to an `OpenStream`: the tracks, or the sentence and whether "Try again" helps.
@@ -128,6 +131,10 @@ pub struct Board {
     pub state: Option<LinkState>,
     pub status: Option<Status>,
     pub slots: Vec<ClipSlot>,
+    /// The add-on makes public links now.
+    pub can_share: bool,
+    /// The clips with a public link, each with whether that is blocked.
+    pub links: HashMap<String, bool>,
     pub jobs: Vec<Job>,
     pub notes: Vec<Note>,
     /// Streams waiting for `Opened`, and the tracks of open ones.
@@ -179,24 +186,15 @@ impl Board {
             }
             FromAddon::Refused { reason } => return self.refuse(reason.into()),
             FromAddon::Status(status) => self.status = Some(status),
-            FromAddon::Slots(mut slots) => {
-                slots.truncate(MAX_SLOTS);
-                if self.slots_came {
-                    let done = |slot: &ClipSlot| slot.phase == Some(Phase::Done);
-                    let was_done =
-                        |clip: &str| self.slots.iter().any(|old| old.clip == clip && done(old));
-                    let fresh = slots.iter().filter(|slot| done(slot) && !was_done(&slot.clip));
-                    let fresh: Vec<String> = fresh.map(|slot| slot.clip.clone()).collect();
-                    self.uploaded.extend(fresh);
-                }
-                self.slots_came = true;
-                self.slots_seen += 1;
-                self.slots = slots;
-                self.queued.clear();
+            FromAddon::Slots(slots) => self.take_slots(slots),
+            FromAddon::Links(Links { can_share, mut clips }) => {
+                clips.truncate(MAX_LINKS);
+                self.can_share = can_share;
+                self.links = clips.into_iter().map(|link| (link.clip, link.blocked)).collect();
             }
-            FromAddon::Progress { job, progress } => {
+            FromAddon::Progress { job, progress, step } => {
                 if let Some(running) = self.jobs.iter_mut().find(|running| running.number == job) {
-                    running.progress = Some(progress);
+                    (running.progress, running.step) = (Some(progress), step);
                 }
             }
             FromAddon::Done { job, outcome, sentence, copies } => {
@@ -237,6 +235,22 @@ impl Board {
             | FromAddon::StreamState { .. } => {}
         }
         true
+    }
+
+    /// The clips' slots as they are now; the ones that got done since the last are noted.
+    fn take_slots(&mut self, mut slots: Vec<ClipSlot>) {
+        slots.truncate(MAX_SLOTS);
+        if self.slots_came {
+            let done = |slot: &ClipSlot| slot.phase == Some(Phase::Done);
+            let was_done = |clip: &str| self.slots.iter().any(|old| old.clip == clip && done(old));
+            let fresh = slots.iter().filter(|slot| done(slot) && !was_done(&slot.clip));
+            let fresh: Vec<String> = fresh.map(|slot| slot.clip.clone()).collect();
+            self.uploaded.extend(fresh);
+        }
+        self.slots_came = true;
+        self.slots_seen += 1;
+        self.slots = slots;
+        self.queued.clear();
     }
 
     /// The offers of ask `ask` (module doc, A menu's ask): only those of the last ask, of a clip
@@ -298,6 +312,8 @@ impl Board {
         self.asked.clear();
         self.watching = false;
         self.slots.clear();
+        self.can_share = false;
+        self.links.clear();
         self.queued.clear();
         self.slots_came = false;
     }

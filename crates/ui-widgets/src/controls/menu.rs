@@ -16,7 +16,9 @@
 //! shows a caret and opens its entries beside it when the pointer comes onto it, on its click, on
 //! Right or Enter; Left and Escape close the sub menu and give the focus back to its item, a second
 //! Escape closes the menu. [`open_sub_below`] opens a menu with one sub menu open and its first
-//! entry focused (the X key).
+//! entry focused (the X key). An item with [`Entry::variants`] is a choice itself as well: its click
+//! and Enter pick it, and its sub menu, which opens on the pointer and on Right, holds the other
+//! ways to do the same ("Share link" with a quality).
 //!
 //! **Values and digits** (the export menu): an item can carry two value columns
 //! ([`Entry::columns`], what a preset makes of this clip) and a digit ([`Entry::digit`]) drawn as a
@@ -73,8 +75,11 @@ pub struct Item<'a> {
     pub columns: Option<[&'a str; 2]>,
     /// 1 to 9: the digit that picks the item, drawn as a key cap.
     pub digit: Option<u8>,
-    /// The menu that opens beside the item; the item itself is then no choice.
+    /// The menu that opens beside the item; the item itself is then no choice, unless
+    /// `is_choice`.
     pub sub: Option<&'a Menu<'a>>,
+    /// The item with a sub menu is a choice itself ([`Entry::variants`]).
+    pub is_choice: bool,
 }
 
 /// A menu with its optional head line (left and right words) and note line.
@@ -109,6 +114,12 @@ impl<'a> Menu<'a> {
             _ => None,
         }
     }
+
+    /// Whether a pick of `entry` itself chooses it: one without a sub menu, or one whose sub
+    /// menu holds its variants.
+    fn chooses(&self, entry: usize) -> bool {
+        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none() || item.is_choice)
+    }
 }
 
 /// What was chosen: the entry, and the entry of its sub menu when it has one.
@@ -132,6 +143,7 @@ impl<'a> Entry<'a> {
             columns: None,
             digit: None,
             sub: None,
+            is_choice: false,
         })
     }
 
@@ -200,6 +212,13 @@ impl<'a> Entry<'a> {
     #[must_use]
     pub fn submenu(self, menu: &'a Menu<'a>) -> Self {
         self.map(|item| Item { sub: Some(menu), ..item })
+    }
+
+    /// The menu beside the item holds other ways to do what the item does when it is picked
+    /// itself (module doc, Sub menus).
+    #[must_use]
+    pub fn variants(self, menu: &'a Menu<'a>) -> Self {
+        self.map(|item| Item { sub: Some(menu), is_choice: true, ..item })
     }
 
     fn map(self, change: impl FnOnce(Item<'a>) -> Item<'a>) -> Self {
@@ -399,7 +418,7 @@ fn draw(
 }
 
 /// The pointer coming onto an item opens its sub menu or closes the open one; a click on an item
-/// with a sub menu opens it (focused from the keyboard), on any other item it is the choice.
+/// is the choice, or opens the sub menu of one that is none (focused from the keyboard).
 fn follow_pointer(
     ctx: &Context,
     menu: &Menu<'_>,
@@ -413,7 +432,7 @@ fn follow_pointer(
             .and_then(|entry| menu.sub_of(entry).map(|_| SubOpen { entry, focus: None }));
     }
     let entry = main.clicked?;
-    if menu.sub_of(entry).is_none() {
+    if menu.chooses(entry) {
         return Some(Pick { entry, sub: None });
     }
     let focus = crate::focus::is_visible(ctx).then_some(0);
@@ -476,7 +495,7 @@ fn steer(
         ctx.request_repaint();
     }
     let entry = digit_pick(menu.entries, keys.digit?)?;
-    menu.sub_of(entry).is_none().then_some(Pick { entry, sub: None })
+    menu.chooses(entry).then_some(Pick { entry, sub: None })
 }
 
 /// The arrow keys move the focus to the next or previous enabled item, wrapping around; the

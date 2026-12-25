@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use bsp_addon::message::{FromAddon, Outcome, Progress, StreamState, ToAddon};
+use bsp_addon::message::{FromAddon, Outcome, Progress, Step, StreamState, ToAddon};
 use bsp_cloud::source::StreamSetup;
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, t};
@@ -351,15 +351,24 @@ impl<M: Send + 'static> Front<M> {
     fn work(self: &Arc<Self>, job: &CopyJob) {
         let (client, number) = (job.client, job.job);
         self.send(client, &FromAddon::Started { job: number });
-        // How far the job is, once per percent.
-        let (front, last) = (Arc::clone(self), AtomicU64::new(u64::MAX));
+        // How far the job, or the step it is at, is: once per percent.
+        let (front, last) = (Arc::clone(self), Arc::new(AtomicU64::new(u64::MAX)));
+        let at: Arc<Mutex<Option<Step>>> = Arc::default();
+        let (said, step_now) = (Arc::clone(&last), Arc::clone(&at));
         let told: Told = Arc::new(move |done, total| {
             let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0);
-            if last.swap(percent, Ordering::Relaxed) != percent {
-                let progress = Progress { done, total };
-                front.send(client, &FromAddon::Progress { job: number, progress });
+            if said.swap(percent, Ordering::Relaxed) != percent {
+                let (progress, step) = (Progress { done, total }, *lock(&step_now));
+                front.send(client, &FromAddon::Progress { job: number, progress, step });
             }
         });
+        let begin = |step: Step| {
+            *lock(&at) = Some(step);
+            last.store(u64::MAX, Ordering::Relaxed);
+            let progress = Progress { done: 0, total: 0 };
+            let step = Some(step);
+            self.send(client, &FromAddon::Progress { job: number, progress, step });
+        };
         let ended = match &job.task {
             Task::OnCopy(on_copy) => {
                 actions::run(&self.site, *on_copy, &job.clip, (&job.stop, told.as_ref())).map(
@@ -368,7 +377,9 @@ impl<M: Send + 'static> Front<M> {
                     },
                 )
             }
-            Task::Own { action, choice } => self.work_own(job, &told, (action, choice.as_deref())),
+            Task::Own { action, choice } => {
+                self.work_own(job, (&told, &begin), (action, choice.as_deref()))
+            }
         };
         let answer = match ended {
             Ok((Finished { outcome, sentence, copies }, changed)) => {
@@ -387,14 +398,19 @@ impl<M: Send + 'static> Front<M> {
     }
 
     /// Runs one of the add-on's own actions (`super::own`).
-    fn work_own(&self, job: &CopyJob, told: &Told, asked: (&str, Option<&str>)) -> Ended {
+    fn work_own(
+        &self,
+        job: &CopyJob,
+        (told, step): (&Told, &dyn Fn(Step)),
+        asked: (&str, Option<&str>),
+    ) -> Ended {
         let words = self.site.place.words();
         let own = self.site.place.own().ok_or_else(|| not_offered(words))?;
         // A courtesy to a game that runs now, as for a Bring back.
         self.site.facts.threads.place_current();
         let entry = self.site.entry(&job.clip)?;
         let send = |clip| sends::send(&self.post, clip, &job.stop);
-        let hands = Hands { site: &self.site, send: &send, stop: &job.stop, told };
+        let hands = Hands { site: &self.site, send: &send, stop: &job.stop, told, step };
         let finished = own.run(&hands, &entry, asked)?;
         let is_changed = finished.outcome != Outcome::Nothing;
         Ok((finished, is_changed.then(|| FromAddon::ClipChanged { clip: job.clip.clone() })))

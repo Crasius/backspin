@@ -24,8 +24,8 @@
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_addon::message::Status;
 use bsp_addon::message::status::Space;
+use bsp_addon::message::{Links, Status};
 use bsp_addon_kit::copies::Desk;
 use bsp_addon_kit::copies::control::Moves;
 use bsp_addon_kit::copies::mailbox::Post;
@@ -322,9 +322,11 @@ impl CloudDesk {
         let api = Arc::new(Api::new(Arc::clone(&self.office.ways.tokens)));
         self.reading = Some((Arc::clone(&api), by_hand));
         let (post, shares) = (self.office.post.clone(), Arc::clone(&self.office.shares));
+        let paths = self.office.paths.clone();
         spawn("cloud-account", move || {
             let read = api.account().and_then(|account| {
-                shares.refresh(&api, &account_id(&account.email), account.can_share());
+                let of = (&account_id(&account.email), account.can_share());
+                shares.refresh(&api, &paths, of);
                 Ok((account, api.storage()?))
             });
             // Its connections close with it.
@@ -637,6 +639,10 @@ impl Desk for CloudDesk {
         let limit = self.storage.limit_bytes.filter(|_| self.has_running_plan())?;
         let full = self.shortage.as_ref().is_some_and(|shortage| !shortage.room.is_held);
         Some(Space { used: self.storage.used_bytes, limit, full })
+    }
+
+    fn links(&self) -> Links {
+        self.office.shares.links()
     }
 
     fn can_delete(&self) -> Option<bool> {

@@ -1,11 +1,14 @@
 //! Links to clips: what the menu offers, the file each quality plays, what goes when a link ends or
 //! is not made, and that nothing of it happens by itself while a game runs.
 
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::Path;
 
-use bsp_addon::message::ToAddon;
-use bsp_addon::message::action::{Action, Does, REMOVE_FROM_PC, SHARE_LINK};
+use bsp_addon::message::action::{
+    Action, COPY_LINK, Does, REMOVE_FROM_PC, SHARE_LINK, STOP_SHARING,
+};
+use bsp_addon::message::{Doing, FromAddon, Links, ToAddon};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
@@ -21,8 +24,6 @@ use crate::addon::addon_id;
 use crate::ui::Ask;
 
 const GB: u64 = 1_000_000_000;
-const COPY_LINK: &str = "copy_link";
-const STOP_SHARING: &str = "stop_sharing";
 
 /// A rig whose plan includes links and whose clips go up by hand alone.
 fn sharing() -> Rig {
@@ -52,7 +53,7 @@ fn ids(menu: &[Action]) -> Vec<&str> {
 fn share(running: &Running<'_>, quality: &str) -> String {
     let job = running.pick((SHARE_LINK, Some(quality)), 1);
     let (sentence, link) = running.copied(job).expect("the link is made");
-    assert_eq!(sentence.as_deref(), Some("Link copied."));
+    assert_eq!(sentence.as_deref(), Some("Link copied. Anyone with it can watch the clip."));
     link.expect("the link is copied")
 }
 
@@ -94,7 +95,7 @@ fn net_a_clip_with_one_sound_track_is_shared_as_it_lies() {
     let running = started(&rig);
     let menu = links(&running);
     assert_eq!(ids(&menu), [SHARE_LINK]);
-    let Does::Confirms { choices, .. } = &menu[0].does else { panic!("{menu:?}") };
+    let Does::Picks { choices, .. } = &menu[0].does else { panic!("{menu:?}") };
     let answers: Vec<_> = choices.iter().map(|c| (c.id.as_str(), c.suggested)).collect();
     let wanted = [("original", true), ("high", false), ("balanced", false), ("small", false)];
     assert_eq!(answers, wanted, "the default is the original");
@@ -166,6 +167,62 @@ fn net_a_clip_with_two_sound_tracks_gets_a_mixed_file() {
     let state = rig.service.now();
     assert!(state.shares.is_empty() && state.objects.is_empty() && video.exists());
     drop(state);
+    running.stop();
+}
+
+/// Blocks until `job` is done and the app heard of links that `are` so, in either order; the job's
+/// sentence.
+fn ends_with_links(running: &Running<'_>, job: u64, are: impl Fn(&Links) -> bool) -> String {
+    let (said, heard) = (RefCell::new(None), Cell::new(false));
+    running.message("the job's end and its links", |message| {
+        match message {
+            FromAddon::Done { job: done, sentence, .. } if *done == job => {
+                said.replace(sentence.clone());
+            }
+            FromAddon::Links(links) => heard.set(are(links)),
+            _ => {}
+        }
+        said.borrow().clone().filter(|_| heard.get())
+    })
+}
+
+/// Browsers do not play 4:4:4: Original of such a clip is encoded again at its own bitrate, the page
+/// is told that it plays everywhere, and the app hears each step and then of the link.
+#[test]
+fn net_a_clip_in_full_chroma_is_encoded_again_for_its_link() {
+    let rig = sharing();
+    let video = rig.full_chroma(1);
+    let running = started(&rig);
+    running.send(&ToAddon::Watch { on: true });
+    let job = running.pick((SHARE_LINK, Some("original")), 1);
+    let steps: Vec<_> = [Doing::Encoding, Doing::Uploading, Doing::Linking]
+        .into_iter()
+        .map(|wanted| {
+            running.message("a step", |message| match message {
+                FromAddon::Progress { step: Some(step), .. } if step.does == wanted => {
+                    Some((step.at, step.of))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(steps, [(1, 3), (2, 3), (3, 3)]);
+    let clip = super::rig::clip_id(1).to_string();
+    let sentence = ends_with_links(&running, job, |links| {
+        links.can_share && links.clips.iter().any(|link| link.clip == clip && !link.blocked)
+    });
+    assert!(sentence.contains("4:4:4"), "{sentence}");
+    let jobs = rig.worker.jobs.lock().expect(OWN).clone();
+    let bitrate = library::read_entry(&video).expect(OWN).sidecar.video.bitrate;
+    let wanted = VideoAsk::Preset {
+        codec: VideoCodec::H264,
+        limit: Limit::Bitrate(bitrate),
+        picture: Picture::Source,
+        frame_rate: RateCap::Source,
+    };
+    assert_eq!((jobs.len(), &jobs[0].video), (1, &wanted));
+    assert_eq!(held(&rig).1["quality"], json!("everywhere"));
+    ends_with_links(&running, running.invoke(STOP_SHARING, 1), |links| links.clips.is_empty());
     running.stop();
 }
 

@@ -61,6 +61,37 @@ fn a_full_status() -> Status {
     }
 }
 
+/// An entry with everything one can hold, and one that copies a text.
+fn actions() -> [Action; 2] {
+    let action = Action {
+        id: action::UPLOAD_NOW.to_owned(),
+        label: "Upload now".to_owned(),
+        icon: Some(Icon::Mask { width: 1, height: 1, alpha: vec![255] }),
+        disabled: Some("No target is set up.".to_owned()),
+        does: Does::Picks {
+            choices: vec![Choice {
+                id: "a".to_owned(),
+                label: "A".to_owned(),
+                destructive: true,
+                suggested: true,
+                detail: Some("1080p60".to_owned()),
+            }],
+            note: Some("n".to_owned()),
+        },
+    };
+    let copies = Action {
+        id: "copy_link".to_owned(),
+        label: "Copy link".to_owned(),
+        icon: None,
+        disabled: None,
+        does: Does::CopiesText {
+            text: "https://example.invalid/v".to_owned(),
+            sentence: Some("The link is copied.".to_owned()),
+        },
+    };
+    [action, copies]
+}
+
 /// Every message of the add-on, every optional field filled, so a walk sees every field name.
 fn every_from_addon() -> Vec<FromAddon> {
     let clip = a_clip;
@@ -79,33 +110,7 @@ fn every_from_addon() -> Vec<FromAddon> {
         phase: Some(super::slot::Phase::Going),
         rate: Some(3_100_000),
     };
-    let action = Action {
-        id: action::UPLOAD_NOW.to_owned(),
-        label: "Upload now".to_owned(),
-        icon: Some(Icon::Mask { width: 1, height: 1, alpha: vec![255] }),
-        disabled: Some("No target is set up.".to_owned()),
-        does: Does::Confirms {
-            title: "t".to_owned(),
-            text: "x".to_owned(),
-            choices: vec![Choice {
-                id: "a".to_owned(),
-                label: "A".to_owned(),
-                destructive: true,
-                suggested: true,
-                detail: Some("1080p60".to_owned()),
-            }],
-        },
-    };
-    let copies = Action {
-        id: "copy_link".to_owned(),
-        label: "Copy link".to_owned(),
-        icon: None,
-        disabled: None,
-        does: Does::CopiesText {
-            text: "https://example.invalid/v".to_owned(),
-            sentence: Some("The link is copied.".to_owned()),
-        },
-    };
+    let [action, copies] = actions();
     let track = Track {
         len: 9,
         identity: "e".to_owned(),
@@ -117,12 +122,20 @@ fn every_from_addon() -> Vec<FromAddon> {
         FromAddon::Refused { reason: "This add-on needs contract 2.".to_owned() },
         FromAddon::Status(a_full_status()),
         FromAddon::Slots(vec![slot]),
+        FromAddon::Links(Links {
+            can_share: true,
+            clips: vec![ClipLink { clip: clip(), blocked: true }],
+        }),
         FromAddon::Actions {
             ask: 4,
             offers: vec![ClipOffer { clip: clip(), actions: vec![action, copies] }],
         },
         FromAddon::Started { job: 7 },
-        FromAddon::Progress { job: 7, progress: Progress { done: 1, total: 2 } },
+        FromAddon::Progress {
+            job: 7,
+            progress: Progress { done: 1, total: 2 },
+            step: Some(Step { does: Doing::Encoding, at: 1, of: 3 }),
+        },
         FromAddon::Done {
             job: 7,
             outcome: Outcome::Changed,
@@ -164,6 +177,7 @@ fn the_wire_shape_of_a_message_is_as_documented() {
     let progress: Value = serde_json::to_value(FromAddon::Progress {
         job: 7,
         progress: Progress { done: 1, total: 2 },
+        step: None,
     })
     .unwrap();
     let expected = serde_json::json!({"type":"progress","body":{"job":7,"done":1,"total":2}});

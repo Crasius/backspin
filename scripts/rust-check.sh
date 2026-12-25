@@ -95,19 +95,25 @@ plan=$({
 # The tests take the whole share, the build nine tenths of it. Why: a build at the whole share leaves no room for the
 # machine's other processes, so the load crossed the limit and the guard paused a cold build; the tests at the whole
 # share never crossed it.
+# Free RAM caps the build as well: one job per GB above the guard's 20 % floor, at least two. Why: below that floor no
+# other guarded task starts, and below 10 % the guard kills the largest one. 12 jobs peaked at 4.8 GB, and 4 jobs at
+# 5.6 GB, because single crates take several GB alone; 1 GB per job covers the first and leaves room for the second.
 guard_jobs() {
     g_file="${LOCALAPPDATA:-}/resource-guard/game.txt"
     [ -r "$g_file" ] || return 0
-    awk -F= -v now="$(date +%s)" '{ sub(/\r$/, ""); v[$1] = $2 }
+    g_ram=$(awk '$1 == "MemTotal:" { t = $2 } $1 == "MemFree:" { f = $2 }
+        END { if (t > 0) { n = int((f - t / 5) / 1048576); print (n < 2 ? 2 : n) } }' /proc/meminfo 2>/dev/null)
+    awk -F= -v now="$(date +%s)" -v ram="$g_ram" '{ sub(/\r$/, ""); v[$1] = $2 }
         END { if (v["lps"] + 0 < 1 || v["limit"] + 0 < 1 || (v["game"] == "on" && v["until"] + 0 < now)) exit
               share = v["lps"] * v["limit"] / 100; t = int(share); b = int(share * 9 / 10)
+              if (ram != "" && ram + 0 < b) b = ram + 0
               print (b < 1 ? 1 : b), (t < 1 ? 1 : t) }' "$g_file"
 }
 jobs=$(guard_jobs)
 if [ -n "$jobs" ]; then
     : "${CARGO_BUILD_JOBS:=${jobs% *}}" "${NEXTEST_TEST_THREADS:=${jobs#* }}"
     export CARGO_BUILD_JOBS NEXTEST_TEST_THREADS
-    echo "rust-check: $CARGO_BUILD_JOBS build jobs, $NEXTEST_TEST_THREADS tests at once (from the resource guard's share)"
+    echo "rust-check: $CARGO_BUILD_JOBS build jobs, $NEXTEST_TEST_THREADS tests at once (from the resource guard's share and free RAM)"
 fi
 
 failed=

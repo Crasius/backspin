@@ -21,9 +21,13 @@
 //! kind's class) and for one with a feed `feed.csv` (the slots that carried each mark and the
 //! columns of their bars, and the slots that held a tile, on every tick a mark was read).
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread;
 
 use bsp_detect::masklog::{self, MaskReader};
 use bsp_detect::profile::Profile;
@@ -52,6 +56,10 @@ fn csv_field(text: &str) -> std::borrow::Cow<'_, str> {
 /// for a game without recorded clips.
 const VIDEO: [&str; 2] = ["mp4", "mkv"];
 
+/// How many clips run at once. Each holds one frame's masks and its traces in memory; the clips
+/// that need the video decoder take turns at it ([`Run::decoder`]).
+const WORKERS: usize = 8;
+
 /// What one run evaluates and where it writes.
 pub struct Run {
     pub profile: Profile,
@@ -65,18 +73,23 @@ pub struct Run {
     pub cache: Option<PathBuf>,
     /// Whether the run writes its contact sheets (a frame decoded per tile).
     pub sheets: bool,
+    /// The turn at the video decoder: one clip decodes at a time.
+    pub decoder: Mutex<()>,
+    /// Set by the first error, so the clips still running end at their next frame.
+    pub stop: AtomicBool,
 }
 
-/// The diagnostics of every tick.
-struct Traces {
-    hits: BufWriter<File>,
-    dead: Option<BufWriter<File>>,
-    marker: Option<BufWriter<File>>,
-    discs: Option<BufWriter<File>>,
-    feed: Option<BufWriter<File>>,
+/// The diagnostics of every tick: the run's files, or one clip's rows in memory until the clips
+/// before it are written.
+struct Traces<W> {
+    hits: W,
+    dead: Option<W>,
+    marker: Option<W>,
+    discs: Option<W>,
+    feed: Option<W>,
 }
 
-impl Traces {
+impl Traces<BufWriter<File>> {
     fn create(run: &Run) -> Result<Self, String> {
         let create = |name: &str| {
             let path = run.out.join(name);
@@ -127,6 +140,47 @@ impl Traces {
             None => None,
         };
         Ok(Self { hits, dead, marker, discs, feed })
+    }
+
+    /// Appends one clip's rows.
+    fn append(&mut self, rows: &Traces<Vec<u8>>) -> Result<(), String> {
+        self.hits.write_all(&rows.hits).map_err(|e| e.to_string())?;
+        let pairs = [
+            (&mut self.dead, &rows.dead),
+            (&mut self.marker, &rows.marker),
+            (&mut self.discs, &rows.discs),
+            (&mut self.feed, &rows.feed),
+        ];
+        for (file, rows) in pairs {
+            if let (Some(file), Some(rows)) = (file, rows) {
+                file.write_all(rows).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        self.hits.flush().map_err(|e| e.to_string())?;
+        let mut rest = self
+            .dead
+            .iter_mut()
+            .chain(self.marker.iter_mut())
+            .chain(self.discs.iter_mut())
+            .chain(self.feed.iter_mut());
+        rest.try_for_each(Write::flush).map_err(|e| e.to_string())
+    }
+}
+
+impl Traces<Vec<u8>> {
+    /// Empty rows for every trace the profile writes.
+    fn rows(profile: &Profile) -> Self {
+        Self {
+            hits: Vec::new(),
+            dead: profile.dead().map(|_| Vec::new()),
+            marker: profile.marker().map(|_| Vec::new()),
+            discs: profile.discs().map(|_| Vec::new()),
+            feed: profile.feed().map(|_| Vec::new()),
+        }
     }
 
     fn tick(&mut self, stem: &str, t: f64, detector: &Detector) -> Result<(), String> {
@@ -180,17 +234,6 @@ impl Traces {
         }
         Ok(())
     }
-
-    fn flush(&mut self) -> Result<(), String> {
-        self.hits.flush().map_err(|e| e.to_string())?;
-        let mut rest = self
-            .dead
-            .iter_mut()
-            .chain(self.marker.iter_mut())
-            .chain(self.discs.iter_mut())
-            .chain(self.feed.iter_mut());
-        rest.try_for_each(Write::flush).map_err(|e| e.to_string())
-    }
 }
 
 /// Runs the evaluation and writes `report.json`, the traces and the contact sheets into `out`.
@@ -206,49 +249,17 @@ pub fn run(run: &Run) -> Result<Report, String> {
         .ok_or_else(|| format!("{}: no game of that id", run.profile.game().as_str()))?;
     let mut traces = Traces::create(run)?;
     let mut clips = Vec::new();
-    for path in &paths {
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-        let label_path = run.labels.join(format!("{stem}.json"));
-        let Ok(text) = fs::read_to_string(&label_path) else {
-            crate::say(&format!("{stem}: no labels, skipped"));
-            continue;
-        };
-        let mut labels: LabelFile =
-            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", label_path.display()))?;
-        labels.resolve(game.events).map_err(|e| format!("{}: {e}", label_path.display()))?;
-        let info = clip::probe(path)?;
-        let window = clip_window(labels.window_s, info.duration_s).ok_or_else(|| {
-            format!("{}: window {:?} is empty", label_path.display(), labels.window_s)
-        })?;
-        let Found { frames, detections, suppressed } =
-            detect_clip(run, (path, game.events), &info, window, &stem, &mut traces)?;
-        let matching = match_events(&labels.events, &detections, run.tolerance_s);
-        let suppressed_matching = match_events(&labels.events, &suppressed, run.tolerance_s);
-        let pick = |ids: &[usize]| ids.iter().filter_map(|&d| detections.get(d).cloned()).collect();
-        crate::say(&format!(
-            "{stem}: {frames} frames, {} events, {} hits, {} misses, {} false alarms, {} leaked, {} suppressed",
-            detections.len(),
-            matching.hits.len(),
-            matching.misses.len(),
-            matching.false_alarms.len(),
-            matching.watched.len(),
-            suppressed.len()
-        ));
-        clips.push(ClipReport {
-            clip: labels.clip.clone(),
-            window_s: window,
-            frames,
-            misses: matching.misses.iter().filter_map(|&l| labels.events.get(l).cloned()).collect(),
-            false_alarms: pick(&matching.false_alarms),
-            ignored: pick(&matching.ignored),
-            leaked: pick(&matching.watched),
-            detections,
-            suppressed,
-            matching,
-            suppressed_matching,
-            labels: labels.events,
-        });
-    }
+    each_in_order(
+        &paths,
+        &run.stop,
+        |path| evaluate(run, game.events, path),
+        |outcome| {
+            outcome.lines.iter().for_each(|line| crate::say(line));
+            traces.append(&outcome.rows)?;
+            clips.extend(outcome.report?);
+            Ok(())
+        },
+    )?;
     traces.flush()?;
     // The sheets show the banner, or the emblem ring of a profile without one.
     let banner = run.profile.banner().map(|banner| banner.region);
@@ -277,6 +288,111 @@ pub fn run(run: &Run) -> Result<Report, String> {
     Ok(report)
 }
 
+/// Runs `work` on every item, at most [`WORKERS`] at once, and hands the results to `take` in the
+/// items' order, each as soon as those before it are taken. An error of `take` sets `stop`, and no
+/// further item starts.
+fn each_in_order<T: Sync, R: Send>(
+    items: &[T],
+    stop: &AtomicBool,
+    work: impl Fn(&T) -> R + Sync,
+    mut take: impl FnMut(R) -> Result<(), String>,
+) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let (send, results) = mpsc::channel();
+    thread::scope(|scope| {
+        for _ in 0..WORKERS.min(items.len()) {
+            let (send, next, work) = (send.clone(), &next, &work);
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else { break };
+                    if send.send((index, work(item))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(send);
+        let mut early = BTreeMap::new();
+        let mut due = 0;
+        for (index, result) in results {
+            early.insert(index, result);
+            while let Some(result) = early.remove(&due) {
+                due += 1;
+                take(result).inspect_err(|_| stop.store(true, Ordering::Relaxed))?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// What the evaluation of one file gave.
+struct Outcome {
+    /// Its progress and result lines.
+    lines: Vec<String>,
+    rows: Traces<Vec<u8>>,
+    /// `None` for a file without labels.
+    report: Result<Option<ClipReport>, String>,
+}
+
+/// Evaluates one file of the clips folder.
+fn evaluate(run: &Run, events: &[&'static EventDef], path: &Path) -> Outcome {
+    let mut lines = Vec::new();
+    let mut rows = Traces::rows(&run.profile);
+    let report = report_clip(run, events, path, &mut lines, &mut rows);
+    Outcome { lines, rows, report }
+}
+
+fn report_clip(
+    run: &Run,
+    events: &[&'static EventDef],
+    path: &Path,
+    lines: &mut Vec<String>,
+    rows: &mut Traces<Vec<u8>>,
+) -> Result<Option<ClipReport>, String> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+    let label_path = run.labels.join(format!("{stem}.json"));
+    let Ok(text) = fs::read_to_string(&label_path) else {
+        lines.push(format!("{stem}: no labels, skipped"));
+        return Ok(None);
+    };
+    let mut labels: LabelFile =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", label_path.display()))?;
+    labels.resolve(events).map_err(|e| format!("{}: {e}", label_path.display()))?;
+    let info = clip::probe(path)?;
+    let window = clip_window(labels.window_s, info.duration_s).ok_or_else(|| {
+        format!("{}: window {:?} is empty", label_path.display(), labels.window_s)
+    })?;
+    let Found { frames, detections, suppressed } =
+        detect_clip(run, (path, events), &info, window, &stem, (&mut *lines, rows))?;
+    let matching = match_events(&labels.events, &detections, run.tolerance_s);
+    let suppressed_matching = match_events(&labels.events, &suppressed, run.tolerance_s);
+    let pick = |ids: &[usize]| ids.iter().filter_map(|&d| detections.get(d).cloned()).collect();
+    lines.push(format!(
+        "{stem}: {frames} frames, {} events, {} hits, {} misses, {} false alarms, {} leaked, {} suppressed",
+        detections.len(),
+        matching.hits.len(),
+        matching.misses.len(),
+        matching.false_alarms.len(),
+        matching.watched.len(),
+        suppressed.len()
+    ));
+    Ok(Some(ClipReport {
+        clip: labels.clip.clone(),
+        window_s: window,
+        frames,
+        misses: matching.misses.iter().filter_map(|&l| labels.events.get(l).cloned()).collect(),
+        false_alarms: pick(&matching.false_alarms),
+        ignored: pick(&matching.ignored),
+        leaked: pick(&matching.watched),
+        detections,
+        suppressed,
+        matching,
+        suppressed_matching,
+        labels: labels.events,
+    }))
+}
+
 /// The labelled window clamped to the clip, `None` when nothing of it is left.
 fn clip_window(window_s: [f64; 2], duration_s: f64) -> Option<[f64; 2]> {
     let [start, end] = window_s;
@@ -301,7 +417,7 @@ fn detect_clip(
     info: &ClipInfo,
     [start_s, end_s]: [f64; 2],
     stem: &str,
-    traces: &mut Traces,
+    (lines, rows): (&mut Vec<String>, &mut Traces<Vec<u8>>),
 ) -> Result<Found, String> {
     let crop = clip::union_box(run.profile.regions(), info);
     let decode_s = (start_s - run.warm_up_s).max(0.0);
@@ -310,12 +426,12 @@ fn detect_clip(
     let mut masks = blank_masks(&run.profile);
     let mut detector = Detector::new(&run.profile);
     let mut found = Found { frames: 0, detections: Vec::new(), suppressed: Vec::new() };
-    let in_window = |Fired { event, banner }: Fired| {
+    let mut in_window = |Fired { event, banner }: Fired| {
         #[expect(clippy::cast_precision_loss, reason = "hns of a clip stay far below 2^52")]
         let seconds = |time: Timestamp| time.as_hns() as f64 / HNS_PER_SEC as f64;
         let time_s = seconds(banner);
         if time_s < start_s || time_s > end_s {
-            crate::say(&format!(
+            lines.push(format!(
                 "{stem}: {} at {time_s:.1} s began outside the window",
                 event.kind.id()
             ));
@@ -326,15 +442,18 @@ fn detect_clip(
         Some(Detection { kind, time_s, kill_s: seconds(event.time), confidence })
     };
     while source.next_into(&run.profile, &mut masks)? {
+        if run.stop.load(Ordering::Relaxed) {
+            return Err(format!("{stem}: stopped by the error of another clip"));
+        }
         #[expect(clippy::cast_precision_loss, reason = "frame counts stay far below 2^52")]
         let t = decode_s + found.frames as f64 / f64::from(run.fps);
         found.frames += 1;
         #[expect(clippy::cast_possible_truncation, reason = "seconds of a clip fit i64 hns")]
         let time = Timestamp::from_hns((t * 1e7).round() as i64);
         let fired = detector.tick(time, &masks).and(detector.last_fired());
-        traces.tick(stem, t, &detector)?;
-        found.detections.extend(fired.and_then(in_window));
-        found.suppressed.extend(detector.last_suppressed().and_then(in_window));
+        rows.tick(stem, t, &detector)?;
+        found.detections.extend(fired.and_then(&mut in_window));
+        found.suppressed.extend(detector.last_suppressed().and_then(&mut in_window));
     }
     while let Some(fired) = detector.finish() {
         found.detections.extend(in_window(fired));
@@ -376,7 +495,7 @@ fn region_boxes(
 
 /// Where a clip's masks come from: the cache, or ffmpeg plus the CPU reduction (recorded into
 /// the cache on the way when one is given).
-enum Source {
+enum Source<'a> {
     Cached(MaskReader<BufReader<File>>),
     Decoded {
         stream: FrameStream,
@@ -384,12 +503,14 @@ enum Source {
         /// Each region's pixel box inside the crop.
         boxes: Vec<(u32, u32, u32, u32)>,
         record: Option<(BufWriter<File>, PathBuf, PathBuf)>,
+        /// Held until the clip is decoded and its ffmpeg has ended.
+        _turn: MutexGuard<'a, ()>,
     },
 }
 
-impl Source {
+impl<'a> Source<'a> {
     fn open(
-        run: &Run,
+        run: &'a Run,
         path: &Path,
         span: Span,
         info: &ClipInfo,
@@ -408,6 +529,7 @@ impl Source {
             }
             return Ok(Self::Cached(reader));
         }
+        let turn = run.decoder.lock().unwrap_or_else(PoisonError::into_inner);
         let window = (span.start_s, Some(span.duration_s));
         let stream = FrameStream::open(path, info.decode.clone()?, window, run.fps, span.crop)?;
         let frame = vec![0; stream.frame_len()];
@@ -427,13 +549,13 @@ impl Source {
             None => None,
         };
         let boxes = region_boxes(&run.profile, info, span.crop);
-        Ok(Self::Decoded { stream, frame, boxes, record })
+        Ok(Self::Decoded { stream, frame, boxes, record, _turn: turn })
     }
 
     fn next_into(&mut self, profile: &Profile, masks: &mut [ClassMasks]) -> Result<bool, String> {
         match self {
             Self::Cached(reader) => reader.read_into(masks).map_err(|e| e.to_string()),
-            Self::Decoded { stream, frame, boxes, record } => {
+            Self::Decoded { stream, frame, boxes, record, .. } => {
                 if !stream.next_into(frame)? {
                     return Ok(false);
                 }
@@ -513,6 +635,8 @@ mod tests {
             tolerance_s: 1.5,
             cache: Some(dir.clone()),
             sheets: false,
+            decoder: Mutex::default(),
+            stop: AtomicBool::default(),
         };
         let refused = Err("gbrp: refused".to_owned());
         let info = ClipInfo { width: 1920, height: 1080, duration_s: 10.0, decode: refused };
@@ -533,6 +657,30 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(missed.as_deref(), Some("gbrp: refused"));
         assert!(first, "the recorded frame was read");
+    }
+
+    #[test]
+    fn results_arrive_in_the_items_order_and_an_error_ends_the_run() {
+        // The first item finishes last: it waits for the word of the second.
+        let (send, second_ran) = mpsc::channel();
+        let second_ran = Mutex::new(second_ran);
+        let work = |&item: &usize| {
+            match item {
+                0 => second_ran.lock().unwrap().recv().unwrap(),
+                1 => send.send(()).unwrap(),
+                _ => {}
+            }
+            item
+        };
+        let stop = AtomicBool::default();
+        let mut taken = Vec::new();
+        let result = each_in_order(&[0, 1, 2, 3], &stop, work, |item| {
+            taken.push(item);
+            if item == 2 { Err("third".to_owned()) } else { Ok(()) }
+        });
+        assert_eq!(result, Err("third".to_owned()));
+        assert_eq!(taken, [0, 1, 2]);
+        assert!(stop.into_inner(), "the clips still running are told");
     }
 
     #[test]

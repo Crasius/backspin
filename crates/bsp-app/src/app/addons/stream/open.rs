@@ -18,8 +18,7 @@
 //!   opens one stream and keeps one cache folder for it.
 
 use std::sync::Arc;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_addon::message::stream::MAX_TRACKS;
@@ -30,13 +29,11 @@ use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::library::ClipEntry;
 use ui_player::{ClipSource, FileBytes};
 
-use super::super::link::{Link, LinkState};
+use super::super::link::{Link, LinkState, Opened, time_left};
 use super::{PipeSource, PipeState, PipeStream, Setup};
 
-/// How long the opener waits for the link and for the add-on's answer (our own).
-const ANSWER_WAIT: Duration = Duration::from_secs(15);
-/// How often it looks whether a link that dials again is ready.
-const LOOK: Duration = Duration::from_millis(20);
+/// How long the opener waits for the link, and for the add-on's answer (our own).
+const ANSWER_WAIT: TimeSpan = TimeSpan::from_secs(15);
 /// The longest round trip of a block before the stream counts as lost (our own: a 2 MiB block
 /// over a slow line, with room).
 pub const DEADLINE: TimeSpan = TimeSpan::from_secs(15);
@@ -79,7 +76,7 @@ impl ByteSource for Shared {
 
 /// The sources of an open stream once more (module doc, One stream a clip). A read through
 /// them moves the track's block window like a seek of the player's, so a second reader waits
-/// until [`Again::is_held`].
+/// for [`Again::wait_held`].
 #[derive(Clone)]
 pub struct Again {
     files: Vec<(Arc<PipeSource>, Option<Layout>)>,
@@ -92,24 +89,11 @@ impl Again {
         clip_of(self.files.clone())
     }
 
-    /// Whether the add-on holds the whole first track, so reads fetch nothing from its target;
-    /// true as well for a track without a map of what is held. The sentence why the stream no
+    /// Blocks until the add-on holds the whole first track, so reads fetch nothing from its
+    /// target; at once for a track without a map of what is held. The sentence why the stream no
     /// longer reads.
-    pub fn is_held(&self) -> Result<bool, String> {
-        let Some(first) = &self.first else { return Err("the copy has no track".to_owned()) };
-        if first.is_closed() {
-            return Err("the clip was closed".to_owned());
-        }
-        if first.state() == PipeState::Lost {
-            return Err("the copy's stream was lost".to_owned());
-        }
-        if !first.has_map() {
-            return Ok(true);
-        }
-        let held = first.held();
-        Ok(held.is_some_and(
-            |(_, spans)| matches!(*spans, [(start, end)] if start <= 0.0 && end >= 1.0),
-        ))
+    pub fn wait_held(&self) -> Result<(), String> {
+        self.first.as_ref().ok_or_else(|| "the copy has no track".to_owned())?.wait_held()
     }
 }
 
@@ -186,22 +170,24 @@ fn bits_per_second(len: u64, duration: TimeSpan) -> u64 {
 }
 
 /// Waits until `link` is ready, dialling again when it is gone; the sentence why not.
-fn ready(link: &Link) -> Result<(), String> {
+fn ready(link: &Link, clock: &dyn Clock) -> Result<(), String> {
     link.redial();
-    let mut waited = Duration::ZERO;
+    match link.settled(clock, ANSWER_WAIT) {
+        LinkState::Ready => Ok(()),
+        LinkState::Refused(why) | LinkState::Gone(why) => Err(why),
+        LinkState::Connecting => Err(format!("{} did not answer.", link.addon.name)),
+    }
+}
+
+/// The add-on's answer to `OpenStream`; `None` when none came within [`ANSWER_WAIT`] on `clock`.
+fn answer_of(answered: &mpsc::Receiver<Opened>, clock: &dyn Clock) -> Option<Opened> {
+    let due = clock.now() + ANSWER_WAIT;
     loop {
-        match link.state() {
-            LinkState::Ready => return Ok(()),
-            LinkState::Refused(why) => return Err(why),
-            LinkState::Gone(why) if waited > LOOK => return Err(why),
-            _ if waited >= ANSWER_WAIT => {
-                return Err(format!("{} did not answer.", link.addon.name));
-            }
-            _ => {}
+        match answered.recv_timeout(time_left(clock, due)?) {
+            Ok(opened) => return Some(opened),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return None,
         }
-        #[expect(clippy::disallowed_methods, reason = "the opener runs on a worker it owns")]
-        std::thread::sleep(LOOK);
-        waited += LOOK;
     }
 }
 
@@ -213,15 +199,15 @@ pub fn open(
     entry: &ClipEntry,
     (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
 ) -> Result<Prepared, String> {
-    ready(link)?;
+    ready(link, &**clock)?;
     let (answer, answered) = mpsc::channel();
     link.board().opening.push((stream, answer));
     let clip = entry.id.to_string();
     link.send(&ToAddon::OpenStream { stream, clip, near })?;
-    let tracks = match answered.recv_timeout(ANSWER_WAIT) {
-        Ok(Ok(tracks)) => tracks,
-        Ok(Err((sentence, _retry))) => return Err(sentence),
-        Err(_) => {
+    let tracks = match answer_of(&answered, &**clock) {
+        Some(Ok(tracks)) => tracks,
+        Some(Err((sentence, _retry))) => return Err(sentence),
+        None => {
             link.board().opening.retain(|(open, _)| *open != stream);
             return Err(format!("{} did not open the clip in time.", link.addon.name));
         }

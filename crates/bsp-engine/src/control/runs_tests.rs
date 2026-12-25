@@ -19,14 +19,12 @@
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_events::stats_files::StatsUpdate;
 use bsp_model::control::RunningGame;
 use bsp_model::event::EventSource;
 use bsp_model::game::GameId;
 use bsp_model::time::{Clock, TimeSpan};
-use bsp_testkit::Watchdog;
 
 use super::detect_tests::{Harness, KILL, at, detected, moments, near, settings};
 use super::push_tests::{cs2, installed, post};
@@ -101,7 +99,6 @@ fn cs2_round(harness: &mut Harness, first: i64) {
 /// under its name and in its own clips folder.
 #[test]
 fn a_push_payload_of_the_game_behind_makes_no_clip_and_in_front_its_own_clip() {
-    let _watchdog = Watchdog::new("push of two runs", Duration::from_secs(60));
     let mut harness = Harness::with_runs("runs-push", Scope::default(), installed(&["cs2"]));
     harness.see(&finals(), 1);
     harness.see(&cs2_id(), 2);
@@ -137,7 +134,6 @@ fn a_push_payload_of_the_game_behind_makes_no_clip_and_in_front_its_own_clip() {
 /// KovaaK's run, never to the holder's.
 #[test]
 fn a_stats_update_after_the_focus_left_its_game_reaches_that_games_policy() {
-    let _watchdog = Watchdog::new("stats of two runs", Duration::from_secs(60));
     let kovaaks = GameId::new("kovaaks");
     let folder = std::env::temp_dir().join(format!("bsp-engine-runs-stats-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -165,7 +161,6 @@ fn a_stats_update_after_the_focus_left_its_game_reaches_that_games_policy() {
 /// detector too; the event, still in the channel, goes to THE FINALS' run by the game it names.
 #[test]
 fn a_detector_event_queued_before_the_focus_moved_reaches_its_own_game() {
-    let _watchdog = Watchdog::new("detector of two runs", Duration::from_secs(60));
     let battlefield = GameId::new("battlefield-6");
     let mut harness = Harness::with_runs("runs-detector", Scope::default(), settings());
     harness.see(&finals(), 1);
@@ -189,7 +184,6 @@ fn a_detector_event_queued_before_the_focus_moved_reaches_its_own_game() {
 /// were.
 #[test]
 fn a_game_that_exits_while_the_other_holds_the_capture_leaves_it_untouched() {
-    let _watchdog = Watchdog::new("exit beside the holder", Duration::from_secs(60));
     let mut harness = Harness::with_runs("runs-exit", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&cs2_id(), 2);
@@ -221,7 +215,6 @@ fn published(harness: &Harness) -> Vec<RunningGame> {
 /// buffer was released after its length no longer buffers.
 #[test]
 fn the_status_names_every_running_game_the_holder_first() {
-    let _watchdog = Watchdog::new("status of two runs", Duration::from_secs(60));
     let mut harness = Harness::with_runs("runs-status", Scope::default(), settings());
     let entry = |game: GameId, pid, buffering, parked| RunningGame { game, pid, buffering, parked };
     harness.see(&finals(), 1);
@@ -267,7 +260,6 @@ fn waiting(harness: &Harness) -> Vec<GameId> {
 /// gets its run again.
 #[test]
 fn a_waiting_game_gets_its_run_by_the_focus_or_by_room_and_its_retarget_ends_nothing() {
-    let _watchdog = Watchdog::new("a third game", Duration::from_secs(60));
     let battlefield = GameId::new("battlefield-6");
     let mut harness = Harness::with_runs("runs-third", Scope::default(), settings());
     harness.see(&finals(), 1);
@@ -313,7 +305,6 @@ fn a_waiting_game_gets_its_run_by_the_focus_or_by_room_and_its_retarget_ends_not
 /// pushed kill each mark their own game's clip once.
 #[test]
 fn each_sources_game_moment_is_one_marker_with_two_runs() {
-    let _watchdog = Watchdog::new("moments of two runs", Duration::from_secs(60));
     let mut harness = Harness::with_runs("runs-moments", Scope::default(), installed(&["cs2"]));
     harness.see(&finals(), 1);
     harness.see(&cs2_id(), 2);

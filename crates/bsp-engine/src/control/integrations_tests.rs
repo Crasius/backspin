@@ -5,13 +5,11 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_events::poll::PollUpdate;
 use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameCatalog;
 use bsp_model::time::Clock;
-use bsp_testkit::Watchdog;
 
 use super::super::ControlMessage;
 use super::super::detect_tests::{Harness, at, settings};
@@ -61,7 +59,6 @@ fn a_source_is_off_before_a_problem_before_not_running_before_receiving_or_waiti
 
 #[test]
 fn the_detectors_ticks_events_and_stop_show_in_its_games_status_and_only_changes_go_out() {
-    let _watchdog = Watchdog::new("integration status, screen rules", Duration::from_secs(60));
     let mut harness = Harness::new("status-hud", "the-finals", settings());
     harness.run_to(at(1));
     let lists = harness.integration_lists();
@@ -127,7 +124,6 @@ fn the_detectors_ticks_events_and_stop_show_in_its_games_status_and_only_changes
 
 #[test]
 fn a_profile_that_does_not_load_is_a_problem_while_the_game_does_not_run() {
-    let _watchdog = Watchdog::new("integration status, profile", Duration::from_secs(60));
     let mut harness = Harness::new("status-profile", "the-finals", settings());
     let mine = GameProfile {
         id: GameId::new("my-game"),
@@ -144,7 +140,6 @@ fn a_profile_that_does_not_load_is_a_problem_while_the_game_does_not_run() {
 
 #[test]
 fn a_push_source_waits_receives_and_waits_again_after_its_bound() {
-    let _watchdog = Watchdog::new("integration status, push", Duration::from_secs(60));
     let mut installed = settings();
     installed.integrations.installed = BTreeSet::from([GameId::new("dota-2")]);
     let mut harness = Harness::new("status-push", "dota-2", installed);
@@ -168,7 +163,6 @@ fn a_push_source_waits_receives_and_waits_again_after_its_bound() {
 #[test]
 fn a_poll_source_follows_its_answers_and_failures_and_the_owners_switch() {
     let api = || GameId::new("league-of-legends");
-    let _watchdog = Watchdog::new("integration status, poll", Duration::from_secs(60));
     let mut harness = Harness::new("status-poll", "league-of-legends", settings());
     harness.run_to(at(1));
     assert_eq!(last(&mut harness, "league-of-legends").state, SourceState::Waiting);

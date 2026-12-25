@@ -14,7 +14,6 @@
 //! `22 + 20 n` s and holds a first blood and a kill.
 
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use bsp_integration::{
     Answer, Game, HeaderValue, LogQuery, ReportError, ReportFetch, ReportFetchDef, ReportIo,
@@ -22,7 +21,6 @@ use bsp_integration::{
 };
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::time::WallTime;
-use bsp_testkit::Watchdog;
 
 use super::super::detect_tests::{Harness, at, edit_rules, markers, settings};
 use super::super::{Scope, clips as control_clips};
@@ -204,7 +202,6 @@ fn await_cut(harness: &mut Harness) {
 
 #[test]
 fn a_valorant_match_reported_by_riot_gives_one_clip_a_round_with_the_owners_kills() {
-    let _watchdog = Watchdog::new("valorant report walkthrough", Duration::from_secs(120));
     // The rounds follow each other closer than the tests' 15 s pause between clips.
     let mut settings = settings();
     // The rules are the test's own, not the shipped defaults (module doc): a change of the

@@ -2,12 +2,10 @@
 //! leftovers of a power loss and the mode a session runs in.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use bsp_model::settings::Settings;
-use bsp_model::time::{QpcClock, Timestamp};
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_ring::FrameKind;
-use bsp_testkit::Watchdog;
 
 use super::*;
 use crate::config::RingPlan;
@@ -62,7 +60,7 @@ fn recording(storage: BufferStorage) -> RecordingSettings {
 }
 
 fn clock() -> SharedClock {
-    SharedClock::new(Arc::new(QpcClock))
+    SharedClock::new(Arc::new(ManualClock::new(Timestamp::default(), WallTime::default())))
 }
 
 /// Pushes the 60 fps frames `frames` of [`FRAME_BYTES`], a keyframe each second.
@@ -152,7 +150,6 @@ fn memory_settings_keep_the_ring_in_ram_and_make_no_file() {
 
 #[test]
 fn ssd_settings_spill_into_the_sessions_file_on_an_ssd_and_stay_in_ram_elsewhere() {
-    let _watchdog = Watchdog::new("ssd session ring", Duration::from_secs(60));
     let root = Root::new("ssd");
     let paths = root.paths();
     leave_behind(&paths);
@@ -205,7 +202,6 @@ fn memory_settings_never_take_the_plan_that_holds_a_match() {
 /// that is no SSD the session runs on the user's plan, in memory as before.
 #[test]
 fn ssd_settings_take_the_plan_that_holds_a_match_on_an_ssd_and_the_owners_elsewhere() {
-    let _watchdog = Watchdog::new("held session ring", Duration::from_secs(60));
     let root = Root::new("held-ssd");
     let paths = root.paths();
     let (owner, held) = plans();
@@ -231,7 +227,6 @@ fn ssd_settings_take_the_plan_that_holds_a_match_on_an_ssd_and_the_owners_elsewh
 /// without room for it in the field) falls back to the user's plan.
 #[test]
 fn a_held_file_that_cannot_be_made_falls_back_to_the_owners_plan() {
-    let _watchdog = Watchdog::new("held ring fallback", Duration::from_secs(60));
     let root = Root::new("held-fallback");
     let paths = root.paths();
     let (owner, held) = plans();

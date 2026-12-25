@@ -59,9 +59,9 @@ impl CaptureSink {
 
     pub(crate) fn on_frame(&mut self, frame: &CapturedFrame<'_>) {
         #[cfg(test)]
-        crate::frame::trace::record(crate::frame::trace::Event::Captured {
+        crate::frame::trace::record(|at| crate::frame::trace::Event::Captured {
             stamp: frame.time,
-            at: crate::frame::trace::now(),
+            at,
         });
         // WGC's thread reads no clock, so it checks in to the CPU meter here.
         #[cfg(test)]

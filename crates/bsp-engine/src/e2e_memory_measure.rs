@@ -22,16 +22,18 @@
 //! It needs a GPU and NVENC and opens no window: `cargo test --release -p bsp-engine --lib
 //! e2e_session_memory -- --ignored --nocapture --test-threads=1`.
 
+use std::time::Duration;
+
 use bsp_audio::{AacEncoder, AudioCapture, CaptureSource, QUEUE_CHUNKS, audio_queue};
 use bsp_encode::{DrainWait, Encoder, EncoderConfig, InputFormat, KeyframeRequest, SubmitOutcome};
 use bsp_gpu::{CapturePool, Converter, GpuDevice, Lease, OutputFormat, OutputPool, OutputTexture};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::settings::RecordingSettings;
+use bsp_model::time::QpcClock;
 use bsp_model::units::{CaptureFormat, FrameSize};
 use bsp_testkit::pattern::paint_pattern;
 
 use super::*;
-use crate::clock::SharedClock;
 use crate::frame::capture::CAPTURE_POOL;
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::convert::OUTPUT_POOL;
@@ -81,9 +83,8 @@ fn mb(bytes: u64) -> f64 {
 /// The breakdown of the module doc. It asserts only that the stages worked; the numbers are
 /// printed.
 #[test]
-#[ignore = "e2e: GPU, NVENC"]
+#[ignore = "measure: a session's memory by stage; GPU, NVENC, the game audio track"]
 fn e2e_session_memory_by_stage_at_the_owners_resolution() {
-    let _watchdog = Watchdog::new("session memory", Duration::from_secs(90));
     let _log = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
     let mut recording = settings().recording;
     recording.frame_rate = RATE;
@@ -171,7 +172,7 @@ fn encode(
     let inputs: Vec<_> =
         filled.iter().map(|lease| encoder.register(lease.texture().texture()).unwrap()).collect();
     steps.step("6 inputs registered");
-    let period = FrameRate::fps(RATE).frame_duration();
+    let period = Duration::from_secs(1) / RATE;
     let (mut packets, mut bytes) = (0_usize, 0_usize);
     for round in 0..2 {
         for input in inputs.iter().cycle().take(2 * usize::try_from(RATE).unwrap()) {
@@ -180,7 +181,7 @@ fn encode(
             let wait = DrainWait::Oldest(TimeSpan::from_secs(1));
             packets += encoder.drain(wait, |packet| bytes += packet.data.len()).unwrap();
             #[expect(clippy::disallowed_methods, reason = "the test paces its frames like a game")]
-            std::thread::sleep(duration(period));
+            std::thread::sleep(period);
         }
         steps.step(&format!("2 s of frames encoded (round {})", round + 1));
     }

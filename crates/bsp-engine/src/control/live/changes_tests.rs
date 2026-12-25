@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use bsp_model::settings::RateControl;
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::super::Live;
@@ -128,7 +128,8 @@ fn live_on_file(name: &str, plan: RingPlan, filled: i64) -> (impl Drop, Live) {
     let _fresh = std::fs::remove_dir_all(&root);
     let paths =
         bsp_store::AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
-    let clock = crate::clock::SharedClock::new(Arc::new(bsp_model::time::QpcClock));
+    let clock = ManualClock::new(Timestamp::default(), WallTime::default());
+    let clock = crate::clock::SharedClock::new(Arc::new(clock));
     let (ring, spill) = file_ring(plan, &paths, &clock, (SSD_BLOCK, FILE_IO)).unwrap();
     let ring = SharedRing::of(ring);
     for n in 0..filled * 60 {

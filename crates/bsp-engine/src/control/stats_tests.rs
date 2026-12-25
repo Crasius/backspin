@@ -12,7 +12,6 @@ use bsp_events::stats_files::{Highscore, Run, StatsPlace, StatsThread, StatsUpda
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::time::WallTime;
-use bsp_testkit::Watchdog;
 
 use super::detect_tests::{Harness, at, markers, near, settings};
 use super::*;
@@ -68,7 +67,6 @@ pub(super) fn watch(harness: &mut Harness, game: &str, folder: &Path) {
 
 #[test]
 fn a_highscore_saves_its_whole_run_named_by_its_scenario_and_score() {
-    let _watchdog = Watchdog::new("stats auto clips", Duration::from_secs(60));
     let folder = std::env::temp_dir().join(format!("bsp-engine-stats-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut harness = Harness::new("stats", KOVAAKS, settings());
@@ -124,7 +122,6 @@ fn a_highscore_saves_its_whole_run_named_by_its_scenario_and_score() {
 /// makes its clip.
 #[test]
 fn a_highscore_whose_run_started_before_the_replay_buffer_makes_no_clip() {
-    let _watchdog = Watchdog::new("stats late buffer", Duration::from_secs(60));
     let folder = std::env::temp_dir().join(format!("bsp-engine-stats-late-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut harness = Harness::session("stats-late", KOVAAKS, settings());
@@ -152,7 +149,6 @@ fn a_highscore_whose_run_started_before_the_replay_buffer_makes_no_clip() {
 /// failure and no event.
 #[test]
 fn an_aim_lab_highscore_saves_the_run_that_ended_before_its_file_was_written() {
-    let _watchdog = Watchdog::new("stats aim lab", Duration::from_secs(60));
     let folder =
         std::env::temp_dir().join(format!("bsp-engine-stats-aimlab-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

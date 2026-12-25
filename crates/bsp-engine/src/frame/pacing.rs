@@ -232,7 +232,7 @@ impl<C: Convert> Pacing<C> {
     ) {
         let seq = self.stage.park(source);
         #[cfg(test)]
-        trace::record(trace::Event::Arrived { seq, stamp: at, at: trace::now() });
+        trace::record(|now| trace::Event::Arrived { seq, stamp: at, at: now });
         let stage = &mut self.stage;
         self.pacer.push(at, seq, &mut |paced| stage.decide(paced, out));
     }
@@ -245,7 +245,7 @@ impl<C: Convert> Pacing<C> {
         self.pacer.advance(now, &mut |paced| stage.decide(paced, out));
         #[cfg(test)]
         if self.pacer.stats() != before {
-            trace::record(trace::Event::Ticked { at: now });
+            trace::record(|_| trace::Event::Ticked { at: now });
         }
     }
 
@@ -296,7 +296,7 @@ impl<C: Convert> Stage<C> {
 
     fn decide(&mut self, paced: Paced<u64>, out: &EncodeHandOff<C::Target>) {
         #[cfg(test)]
-        trace::record(match paced {
+        trace::record(|_| match paced {
             Paced::Frame { slot, at, frame, repeat } => {
                 trace::Event::Shown { slot, pts: at, seq: frame, repeat }
             }

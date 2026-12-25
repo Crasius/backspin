@@ -332,9 +332,7 @@ fn the_frame_step_allocates_nothing_over_10_000_frames_with_events_firing() {
         if n % 60 == 0 {
             detector.publish();
         }
-        while let Ok(ControlMessage::Detected(..)) = links.events.try_recv() {
-            received += 1;
-        }
+        received += u64::try_from(links.events.try_iter().count()).unwrap();
     };
     for n in 0..1_000 {
         step(n);

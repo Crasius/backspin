@@ -62,7 +62,7 @@ The merge request pipeline checks every change before it reaches `main`; the loc
 - `clippy-tests`, `clippy`, `doc` (`ci/rust-check.sh`): the two clippy passes and the doc build against the Windows target, for the whole workspace. `--all-targets` type-checks every test; the plain pass lints the shipped variant (rule `rust`, Check).
 - `secret-scan` runs the secret scan and `sh .agents/hooks/repo-check.sh` for repository hygiene.
 
-A documentation-only merge request outside the Rust inputs runs just `secret-scan` in the check stage. Rust files and module budgets outside the workspace also trigger `lint`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
+Only a merge request limited to Markdown files directly under `docs/` and the root README, changelog, contributing and security guides runs just `secret-scan` in the check stage. Any other path also selects `lint`, both clippy passes and `doc`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
 
 ### Tests
 

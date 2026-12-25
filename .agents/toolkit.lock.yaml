@@ -49,7 +49,7 @@ files:
   .agents/skills/work-writing/SKILL.md: 38cdf38afde80d62396f03b7f65a2c44cc8c81cc
   .agents/skills/work-writing/references/words.md: 991565a8c8ea664e1dc8a7eec3193ad410b684da
   .agents/skills/work/SKILL.md: 0f82d979459b7b7b565fbca7cb736170b1bc40c7
-  .agents/skills/work/references/tests.md: 4988cd9f42a0a433964ed2d9bcbd4700e1330ac5
+  .agents/skills/work/references/tests.md: 8169aa1fa04ce188b5590182c40067b5bc28b0d2
   .claude/rules/change-loop.md: 3bfd80f171b6ff4fb0ddfb60fbba1ce03cc9e898
   .claude/rules/ci.md: 6fc15313ed28d4f7aa8ba6a5f003736cf30f3e44
   .claude/rules/desktop.md: 2d3621dcabafd8da18d8c38b7172c749c909ac03
@@ -71,7 +71,5 @@ files:
   AGENTS.md: faf38c7492787b4746309b6ac36611544787316c
   CLAUDE.md: eba7dd335beb4f9b06570138adb0372f955ca946
   README.md: 642f6581c68d6d055c68d284fe3e49bbe86828d8
-  docs/decisions.md: 43ef225adc997cb1ef928bdab2c4430550b32319
-  docs/queue.md: df802e619bd84b12f4c3cb18d95717cecae09333
   docs/repo-structure.md: 998a4b193d8492debd262dcdac46ea2cc4ff0da6
 applied: 2026-12-25

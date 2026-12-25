@@ -8,62 +8,84 @@
 //! - **In the app** a League clip's menu and details name its match, and the library groups the
 //!   clips of a match, also those of a game whose clips only state their map ([`clips`],
 //!   [`sessions`]).
-//! - **On the user's click** it makes one video of a match's best kills ([`montage`]), one at a
-//!   time on a thread of its own.
+//! - **In Counter-Strike 2** the score comes from the game's own Game State Integration
+//!   ([`cs2`]), once the user switched that on.
+//! - **On the user's click** it makes one video of a match's best kills ([`montage`]) or a copy
+//!   with a clean microphone ([`voice`]), or sends a clip to the user's Discord channel
+//!   ([`discord`]): one job at a time ([`jobs`]).
+//! - **By itself**, each behind a switch that starts off ([`page`], [`prefs`]): tags, the video
+//!   after a match and the recording of whole matches ([`auto`]).
 //!
-//! It opens no window, reaches nothing outside this PC and changes no clip it did not make.
+//! It opens no window. Nothing goes past this PC but a clip the user sends. It changes no video it
+//! did not make, and in a clip's file only the tags.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod accounts;
+mod auto;
 mod client;
 mod clips;
+mod cs2;
+mod discord;
 mod history;
+mod jobs;
 mod league;
 mod matches;
 mod montage;
+mod page;
 mod portraits;
+mod prefs;
 mod sessions;
+mod tagging;
+mod told;
+mod voice;
+mod whole;
 mod words;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use bsp_addon::manifest::Manifest;
-use bsp_addon::message::action::Outcome;
-use bsp_addon::message::{FromAddon, Progress, Status, ToAddon};
+use bsp_addon::message::{FromAddon, Status, ToAddon};
 use bsp_addon_kit::program::{self, Program};
+use bsp_addon_kit::view::OpenView;
 use bsp_addon_kit::{menu, threads};
+use bsp_events::gsi::GsiListener;
 use bsp_events::poll::{PollThread, PollUpdate};
 use bsp_integration::{PollDef, PollTracker, PollTrackerDef};
 use bsp_ipc::{AddonServer, ClientId, addon_instance, addon_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::event::Event;
 use bsp_model::game::GameId;
-use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
 use bsp_store::{AppPaths, settings_file};
 
-use crate::clips::Clip;
+use crate::clips::{Clip, Desktop};
+use crate::jobs::{Asker, Ended};
 use crate::league::{MatchRound, Seen};
-use crate::matches::Matches;
+use crate::page::{Ask, Model};
+use crate::prefs::Prefs;
+use crate::told::Known;
+use crate::whole::{Heard, Whole};
 
 const ID: &str = "matches";
 /// How often the League client is looked for between matches.
 const LOOK: TimeSpan = TimeSpan::from_secs(30);
-/// How often an app hears how far a video is.
-const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(250);
 
 enum Mail {
     App(ClientId, ToAddon),
-    /// The video job `job` of an app ended: the new clip and its sentence, or why not.
-    Made(ClientId, u64, Result<(ClipId, String), String>),
+    /// The running job ended.
+    Ended(Asker, Ended),
     Game(PollUpdate),
+    Cs2(Box<cs2::Report>),
+    Recorder(Heard),
+    /// The user's change on the add-on's page.
+    Page(Ask),
 }
 
 fn main() -> ExitCode {
@@ -108,19 +130,10 @@ fn run() -> io::Result<()> {
     let poll = PollThread::start(game, &def, move |update| drop(post.send(Mail::Game(update))))
         .map_err(io::Error::other)?;
 
-    let mut desk = Desk {
-        manifest,
-        matches: Matches::open(paths.addon_dir(&id)),
-        folder: paths.addon_dir(&id),
-        clips: Vec::new(),
-        paths,
-        server,
-        watching: HashSet::new(),
-        client: None,
-        in_match: false,
-        post: made,
-        making: None,
-    };
+    let folder = paths.addon_dir(&id);
+    let mut desk = Desk { server, ..Desk::new(manifest, paths, folder, made) };
+    desk.apply();
+    desk.show_page();
     let mut next_look = QpcClock.now();
     loop {
         // By the clock, not by silence: a match sends mail every second.
@@ -130,6 +143,7 @@ fn run() -> io::Result<()> {
                 break;
             }
             desk.look();
+            desk.settle();
             next_look = QpcClock.now() + LOOK;
         }
         let left = (next_look - QpcClock.now()).as_millis();
@@ -139,17 +153,26 @@ fn run() -> io::Result<()> {
                     break;
                 }
             }
-            Ok(Mail::Made(client, job, result)) => desk.on_made(client, job, result),
+            Ok(Mail::Ended(asker, ended)) => desk.on_ended(asker, ended),
             Ok(Mail::Game(update)) => desk.on_game(&update),
+            Ok(Mail::Cs2(report)) => desk.on_cs2(&report),
+            Ok(Mail::Recorder(heard)) => desk.whole.hear(&heard),
+            Ok(Mail::Page(ask)) => desk.on_ask(ask),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
     poll.join();
-    desk.keep(Matches::close);
+    desk.keep(|known| known.league.close().and(known.cs2.close()));
+    if desk.is_off() {
+        // Nothing listens any more: the game's folder is left as it was.
+        desk.prefs.cs2 = false;
+        desk.apply();
+    }
+    std::mem::take(&mut desk.views).into_values().for_each(OpenView::close);
     // A video half written would stay behind.
-    if let Some(making) = desk.making.take() {
-        drop(making.join());
+    if let Some(working) = desk.working.take() {
+        drop(working.join());
     }
     Ok(())
 }
@@ -167,7 +190,7 @@ fn paths() -> io::Result<AppPaths> {
 
 struct Desk {
     manifest: Manifest,
-    matches: Matches,
+    known: Known,
     clips: Vec<Clip>,
     paths: AppPaths,
     server: Option<AddonServer>,
@@ -179,11 +202,52 @@ struct Desk {
     folder: PathBuf,
     in_match: bool,
     post: Sender<Mail>,
-    /// The thread that makes a video.
-    making: Option<JoinHandle<()>>,
+    /// The thread of the running job.
+    working: Option<JoinHandle<()>>,
+    prefs: Prefs,
+    /// What the add-on's page shows.
+    page: Arc<Mutex<Model>>,
+    /// The pages open in the apps, by app and its number.
+    views: HashMap<(ClientId, u32), OpenView>,
+    /// Counter-Strike 2's posts, while they are wanted.
+    feed: Option<GsiListener>,
+    cs2_problem: Option<String>,
+    whole: Whole,
+    /// The game and the time of the last match's end, until its video is seen to.
+    over: Option<(&'static str, i64)>,
+    /// Clips may have a match by now that they are not tagged with.
+    is_untagged: bool,
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "its messages; its jobs and what it does by itself have files of their own"
+)]
 impl Desk {
+    fn new(manifest: Manifest, paths: AppPaths, folder: PathBuf, post: Sender<Mail>) -> Self {
+        Self {
+            manifest,
+            known: Known::open(&folder),
+            clips: Vec::new(),
+            paths,
+            server: None,
+            watching: HashSet::new(),
+            client: None,
+            in_match: false,
+            post,
+            working: None,
+            prefs: prefs::read(&folder),
+            page: Arc::default(),
+            views: HashMap::new(),
+            feed: None,
+            cs2_problem: None,
+            whole: Whole::default(),
+            over: None,
+            is_untagged: true,
+            folder,
+        }
+    }
+
     /// One message of the app; whether the program ends.
     fn on_app(&mut self, client: ClientId, command: &ToAddon) -> bool {
         match command {
@@ -203,15 +267,24 @@ impl Desk {
                 if clips.iter().any(|id| self.clips.iter().all(|clip| clip.id != *id)) {
                     self.clips = clips::scan(&self.paths);
                 }
-                let is_making = self.making.is_some();
-                let offer = |id: &String| clips::offer(id, &self.clips, &self.matches, is_making);
+                let desktop =
+                    Desktop { is_working: self.working.is_some(), has_channel: discord::is_set() };
+                let offer = |id: &String| clips::offer(id, &self.clips, &self.known, desktop);
                 for answer in menu::answers(*ask, clips.iter().map(offer).collect()) {
                     self.send(client, &answer);
                 }
             }
-            ToAddon::Invoke { job, action, clip: Some(clip), .. } if action == clips::MONTAGE => {
-                if let Err(sentence) = self.make(client, *job, clip) {
+            ToAddon::Invoke { job, action, clip: Some(clip), .. } => {
+                if let Err(sentence) = self.invoke(client, *job, (action, clip)) {
                     self.send(client, &FromAddon::Failed { job: *job, sentence });
+                }
+            }
+            ToAddon::OpenView { open, view, section, .. } => {
+                self.open_view(client, *open, (view, section));
+            }
+            ToAddon::CloseView { open } => {
+                if let Some(view) = self.views.remove(&(client, *open)) {
+                    view.close();
                 }
             }
             ToAddon::Pause | ToAddon::Resume => {}
@@ -224,68 +297,42 @@ impl Desk {
         false
     }
 
-    /// Starts the video of the match the clip `clip` shows; why not, in the user's words.
-    fn make(&mut self, client: ClientId, job: u64, clip: &str) -> Result<(), String> {
-        if self.making.is_some() {
-            return Err("Another highlights video is being made. Try again when it is done.".into());
-        }
-        self.clips = clips::scan(&self.paths);
-        let (title, sources) = clips::montage(clip, &self.clips, &self.matches)
-            .ok_or("The clips of this match do not hold enough kills for a video.")?;
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let paths = self.paths.clone().with_storage(&storage);
-        let notices = self.server.as_ref().map(|server| server.notices().clone());
-        let post = self.post.clone();
-        let work = move || {
-            if let Err(error) = threads::lower_thread_priority() {
-                tracing::warn!("The thread keeps normal priority: {error}");
-            }
-            let tell = |message: &FromAddon| {
-                // An app that closed hears nothing; the video is made all the same.
-                notices.as_ref().map(|notices| notices.send(client, message));
-            };
-            tell(&FromAddon::Started { job });
-            let mut told = QpcClock.now();
-            let mut progress = |done, total| {
-                if QpcClock.now() - told >= TOLD_EVERY {
-                    told = QpcClock.now();
-                    tell(&FromAddon::Progress { job, progress: Progress { done, total } });
-                }
-            };
-            let made = montage::make(&paths, &sources, &title, &mut progress);
-            let made = made.map_err(|error| {
-                tracing::warn!("The video {title} was not made: {error}");
-                format!("The highlights video was not made: {error}.")
+    /// Opens the add-on's page in the app `client` as its view `open`.
+    fn open_view(&mut self, client: ClientId, open: u32, (view, section): (&str, &str)) {
+        // The pages of apps that closed without a word ended by themselves.
+        self.views.retain(|_, view| view.runs());
+        let answer = if view == page::VIEW {
+            self.show_page();
+            let post = self.post.clone();
+            let draw = page::draw(Arc::clone(&self.page), move |ask| {
+                drop(post.send(Mail::Page(ask)));
             });
-            // Nobody reads it once the program ends.
-            drop(post.send(Mail::Made(client, job, made)));
+            let notices = self.server.as_ref().map(|server| server.notices().clone());
+            let alive =
+                Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
+            OpenView::open(section, format!("matches-view-{open}"), draw, alive)
+                .map_err(|error| format!("The page did not open: {error}."))
+        } else {
+            Err(format!("Matches has no view {view:?}."))
         };
-        let thread = std::thread::Builder::new().name("matches-montage".to_owned()).spawn(work);
-        self.making = Some(thread.map_err(|error| format!("The video did not start: {error}."))?);
-        Ok(())
-    }
-
-    fn on_made(&mut self, client: ClientId, job: u64, made: Result<(ClipId, String), String>) {
-        self.making = None;
-        match made {
-            Ok((clip, sentence)) => {
-                tracing::info!("{sentence}");
-                let clip = clip.to_string();
-                self.send(client, &FromAddon::ClipChanged { clip });
-                let (outcome, sentence) = (Outcome::Nothing, Some(sentence));
-                self.send(client, &FromAddon::Done { job, outcome, sentence });
-                self.push();
+        match answer {
+            Ok(view) => {
+                self.views.insert((client, open), view);
+                self.send(client, &FromAddon::ViewOpened { open });
             }
-            Err(sentence) => self.send(client, &FromAddon::Failed { job, sentence }),
+            Err(sentence) => self.send(client, &FromAddon::ViewFailed { open, sentence }),
         }
     }
 
     fn on_game(&mut self, update: &PollUpdate) {
         match update {
-            PollUpdate::Answering(_) => self.in_match = true,
+            PollUpdate::Answering(_) => {
+                let was_playing = std::mem::replace(&mut self.in_match, true);
+                self.turned(game_league::GAME.id, was_playing, true);
+            }
             PollUpdate::Snapshot(_, snapshot) => {
                 if let Some(seen) = snapshot.get::<Seen>() {
-                    self.keep(|matches| matches.see(seen, now()));
+                    self.keep(|known| known.league.see(seen, now()));
                 }
             }
             PollUpdate::Silent(_) => self.pause(),
@@ -299,9 +346,9 @@ impl Desk {
 
     /// The game's API does not answer: the match is over, or goes on with the next round.
     fn pause(&mut self) {
-        self.in_match = false;
-        self.keep(Matches::close);
-        self.push();
+        let was_playing = std::mem::replace(&mut self.in_match, false);
+        self.keep(|known| known.league.close());
+        self.turned(game_league::GAME.id, was_playing, false);
     }
 
     /// Reads the League client's list when there is something to learn from it (module doc).
@@ -325,7 +372,7 @@ impl Desk {
         let me = client::signed_in(&get)?;
         let run = Some((lockfile.to_owned(), me.riot_id()));
         let is_new = self.client != run;
-        if !is_new && !self.matches.misses_result(now()) {
+        if !is_new && !self.known.league.misses_result(now()) {
             return Ok(());
         }
         let others = if is_new { accounts::read(&self.folder) } else { Vec::new() };
@@ -336,7 +383,8 @@ impl Desk {
         }
         self.client = run;
         portraits::fetch(&self.folder, list.iter().filter_map(|found| found.champion_id), &get);
-        self.keep(|matches| matches.join(list));
+        self.keep(|known| known.league.join(list));
+        self.is_untagged = true;
         self.push();
         Ok(())
     }
@@ -347,8 +395,8 @@ impl Desk {
         !settings_file::load(&self.paths).settings.addons.enabled(ID)
     }
 
-    fn keep(&mut self, change: impl FnOnce(&mut Matches) -> io::Result<()>) {
-        if let Err(error) = change(&mut self.matches) {
+    fn keep(&mut self, change: impl FnOnce(&mut Known) -> io::Result<()>) {
+        if let Err(error) = change(&mut self.known) {
             tracing::warn!("A match was not written: {error}");
         }
     }
@@ -360,7 +408,7 @@ impl Desk {
             return;
         }
         self.clips = clips::scan(&self.paths);
-        let slots = FromAddon::Slots(clips::slots(&self.clips, &self.matches));
+        let slots = FromAddon::Slots(clips::slots(&self.clips, &self.known));
         for client in &self.watching {
             self.send(*client, &slots);
         }
@@ -406,19 +454,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bsp-desk-{}-{name}", std::process::id()));
         drop(fs::remove_dir_all(&root));
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
-        let desk = Desk {
-            manifest: serde_json::from_str(include_str!("../addon.json")).unwrap(),
-            matches: Matches::open(root.join("matches")),
-            folder: root.join("matches"),
-            clips: Vec::new(),
-            paths,
-            server: None,
-            watching: HashSet::new(),
-            client: None,
-            in_match: false,
-            post: mpsc::channel().0,
-            making: None,
-        };
+        let manifest = serde_json::from_str(include_str!("../addon.json")).unwrap();
+        let desk = Desk::new(manifest, paths, root.join("matches"), mpsc::channel().0);
         (root, desk)
     }
 

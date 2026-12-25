@@ -1,14 +1,19 @@
 {
   "id": "matches",
   "name": "Matches",
-  "description": "Shows the champion, score and result of the League of Legends match a clip is from.",
+  "description": "Shows the match a League of Legends or Counter-Strike 2 clip is from, with its score and result, and makes highlights videos.",
   "version": "0.7.1",
   "author": "Nolardz",
   "contract": 2,
   "exe": "Backspin Matches.exe",
   "background": true,
-  "hosts": { "kind": "loopback" },
+  "hosts": {
+    "kind": "list",
+    "hosts": ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"]
+  },
   "own_window": false,
-  "views": [],
+  "views": [
+    { "id": "settings", "kind": "page", "title": "Matches", "icon": "trophy", "place": "settings" }
+  ],
   "capabilities": []
 }

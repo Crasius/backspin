@@ -61,6 +61,12 @@ impl Matches {
         let mut list: Vec<Match> = files
             .map(|file| file.path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            // A match's file is named by its start; the folder holds the add-on's own files too.
+            .filter(|path| {
+                path.file_stem().is_some_and(|name| {
+                    name.to_str().is_some_and(|name| name.parse::<i64>().is_ok())
+                })
+            })
             .filter_map(|path| read(&path))
             .collect();
         list.sort_by_key(|found| found.started);

@@ -43,19 +43,13 @@ fn ordinal(place: u32) -> &'static str {
     }
 }
 
-/// "ARAM: Mayhem, 18 min. 4 clips from this match."
-pub fn details(found: &Match, clips: usize) -> String {
-    let s = if clips == 1 { "" } else { "s" };
-    format!("{}. {clips} clip{s} from this match.", about(found))
-}
-
 /// "ARAM: Mayhem, 18 min"
 pub fn about(found: &Match) -> String {
     format!("{}, {} min", mode(&found.mode), found.seconds / 60)
 }
 
 /// A mode as players call it; one we do not know as the game does.
-fn mode(id: &str) -> &str {
+pub fn mode(id: &str) -> &str {
     match id {
         "CLASSIC" => "Summoner's Rift",
         "ARAM" => "ARAM",
@@ -102,10 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn the_details_say_mode_length_and_clips() {
-        let details = |mode, clips| details(&found(mode, None, None), clips);
-        assert_eq!(details("KIWI", 4), "ARAM: Mayhem, 18 min. 4 clips from this match.");
-        assert_eq!(details("CLASSIC", 1), "Summoner's Rift, 18 min. 1 clip from this match.");
-        assert_eq!(details("NEWMODE", 2), "NEWMODE, 18 min. 2 clips from this match.");
+    fn the_details_say_the_mode_and_the_length() {
+        let about = |mode| about(&found(mode, None, None));
+        assert_eq!(about("KIWI"), "ARAM: Mayhem, 18 min");
+        assert_eq!(about("CLASSIC"), "Summoner's Rift, 18 min");
+        assert_eq!(about("NEWMODE"), "NEWMODE, 18 min");
     }
 }

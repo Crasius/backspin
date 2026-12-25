@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bsp_model::clip::{ClipKind, FacetKind, Sidecar, kinds};
+use bsp_model::clip::streaks::is_kill;
+use bsp_model::clip::{ClipKind, FacetKind, Sidecar};
 
 /// The longest time without a clip inside one match (our own bound: a few rounds without a kill;
 /// the way to the next match, with its queue and warm-up, mostly takes longer).
@@ -22,13 +23,6 @@ pub struct Session {
     pub title: String,
     /// The kills in its clips.
     pub kills: usize,
-}
-
-/// Whether a marker of the kind `id` in `sidecar` is one of the user's kills.
-pub fn is_kill(sidecar: &Sidecar, id: &str) -> bool {
-    let kinds = &sidecar.kinds;
-    let kind = kinds::find(kinds, id).filter(|kind| !kind.is_streak());
-    kind.is_some_and(|kind| kinds::counts_as(kinds, kind, "kill"))
 }
 
 /// When the clip of `sidecar` starts and ends: a recording keeps its start, any other clip the

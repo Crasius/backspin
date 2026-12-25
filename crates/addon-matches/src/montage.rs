@@ -8,10 +8,11 @@
 //!   new clip of the library made from the first clip it shows. No clip it is made of changes.
 
 use std::cmp::Reverse;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use bsp_media::{Part, join};
+use bsp_model::clip::streaks::is_kill;
 use bsp_model::clip::{ClipKind, ClipMarker, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, QpcClock, TimeSpan, utc_offset_minutes};
@@ -53,7 +54,7 @@ pub fn plan(sources: &[Source]) -> Vec<Moment> {
     for at in order {
         let Some(Source { sidecar, .. }) = sources.get(at) else { continue };
         let (start, end) = sessions::span(sidecar);
-        let kills = sidecar.markers.iter().filter(|m| sessions::is_kill(sidecar, &m.kind));
+        let kills = sidecar.markers.iter().filter(|m| is_kill(sidecar, &m.kind));
         let is_new = |at: &TimeSpan| start + at.as_millis() > shown;
         let mut kills: Vec<TimeSpan> = kills.map(|m| m.at).filter(is_new).collect();
         kills.sort();
@@ -87,23 +88,14 @@ pub fn plan(sources: &[Source]) -> Vec<Moment> {
     best.into_iter().filter_map(|at| moments.get(at).copied()).collect()
 }
 
-/// Makes the video `title` of `sources` in the library under `paths`; its id and the sentence for
-/// the user. `progress` hears the bytes read and their total.
-pub fn make(
-    paths: &AppPaths,
-    sources: &[Source],
-    title: &str,
-    progress: &mut dyn FnMut(u64, u64),
-) -> io::Result<(ClipId, String)> {
-    let moments = plan(sources);
-    let of = |moment: &Moment| sources.get(moment.source);
-    let first = moments.first().and_then(of);
-    let first = &first.ok_or_else(|| io::Error::other("there is no kill to show"))?.sidecar;
-    let mut sidecar = Sidecar {
+/// What the library says of the new clip `title` made from the clip `first`: nothing yet of what
+/// it shows beyond the game and the tracks.
+pub fn made_from(first: &Sidecar, title: String) -> Sidecar {
+    Sidecar {
         id: ClipId::new(&QpcClock),
         kind: ClipKind::Export,
         created: QpcClock.wall_now(),
-        title: Some(title.to_owned()),
+        title: Some(title),
         favourite: false,
         trim: None,
         labels: Vec::new(),
@@ -118,9 +110,44 @@ pub fn make(
         rounds: Vec::new(),
         matches: Vec::new(),
         ..first.clone()
-    };
+    }
+}
+
+/// Where the video of the new clip `sidecar` goes.
+pub fn path_of(paths: &AppPaths, sidecar: &Sidecar) -> io::Result<PathBuf> {
     let local = sidecar.created.with_offset_minutes(utc_offset_minutes());
-    let video = library::new_clip_path(paths, &sidecar, local)?;
+    library::new_clip_path(paths, sidecar, local)
+}
+
+/// Adds the written `video` to the library.
+pub fn keep(sidecar: &Sidecar, video: &Path) -> io::Result<()> {
+    // Without its file the video is no clip of the library: it goes again.
+    library::write_new(sidecar, video).map(drop).inspect_err(|_| take_back(video))
+}
+
+/// Removes a new video that is no clip.
+pub fn take_back(video: &Path) {
+    if let Err(error) = fs::remove_file(video)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("{} stays behind: {error}", video.display());
+    }
+}
+
+/// Makes the video `title` of `sources` in the library under `paths`; its id and the sentence for
+/// the user. `progress` hears the bytes read and their total.
+pub fn make(
+    paths: &AppPaths,
+    sources: &[Source],
+    title: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> io::Result<(ClipId, String)> {
+    let moments = plan(sources);
+    let of = |moment: &Moment| sources.get(moment.source);
+    let first = moments.first().and_then(of);
+    let first = &first.ok_or_else(|| io::Error::other("there is no kill to show"))?.sidecar;
+    let mut sidecar = made_from(first, title.to_owned());
+    let video = path_of(paths, &sidecar)?;
     let part = |moment: &Moment| {
         Some(Part { file: &of(moment)?.video, start: moment.start, end: moment.end })
     };
@@ -139,13 +166,7 @@ pub fn make(
         }));
     }
     sidecar.keep_markers(markers);
-    if let Err(error) = library::write_new(&sidecar, &video) {
-        // Without its file the video is no clip of the library: it goes again.
-        if let Err(error) = fs::remove_file(&video) {
-            tracing::warn!("{} stays behind: {error}", video.display());
-        }
-        return Err(error);
-    }
+    keep(&sidecar, &video)?;
     let kills: usize = moments.iter().map(|moment| moment.kills).sum();
     let s = if kills == 1 { "" } else { "s" };
     let seconds = sidecar.duration.as_millis() / 1000;

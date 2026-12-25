@@ -544,8 +544,8 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     addons.follow(&switched_on(ID));
     ready(&addons, ID);
     let clips: Vec<String> = (1..=5000_u128).map(|n| ClipId::from_u128(n).to_string()).collect();
-    addons.ask_offers(&clips[..10]);
-    addons.ask_offers(&clips);
+    addons.ask_offers(&clips[..10], None);
+    addons.ask_offers(&clips, None);
     let asks: Vec<(u64, usize)> = dial
         .sent()
         .into_iter()

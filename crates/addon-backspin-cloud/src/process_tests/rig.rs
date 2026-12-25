@@ -505,7 +505,7 @@ impl Running<'_> {
     pub fn menu(&self, clip: u128, copies_text: bool) -> Vec<Action> {
         let ask = self.jobs.fetch_add(1, Ordering::Relaxed);
         let clips = vec![clip_id(clip).to_string()];
-        self.send(&ToAddon::ClipActions { ask, clips, copies_text });
+        self.send(&ToAddon::ClipActions { ask, clips, copies_text, video: None });
         self.message("the menu", |message| match message {
             FromAddon::Actions { ask: asked, offers } if *asked == ask => {
                 Some(offers.iter().flat_map(|offer| offer.actions.clone()).collect())

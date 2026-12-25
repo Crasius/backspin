@@ -90,6 +90,14 @@ impl Facts {
         *lock(&self.clips) = clips;
     }
 
+    /// The app says that the video of `clip` is, or was, at `video`; a path that is wrong costs the
+    /// scan it cost without one (`bsp_addon_kit::library::entries`).
+    pub(crate) fn learn(&self, clip: Option<&String>, video: Option<String>) {
+        if let (Some(Ok(clip)), Some(video)) = (clip.map(|clip| clip.parse()), video) {
+            lock(&self.clips).insert(clip, video.into());
+        }
+    }
+
     pub(crate) fn page(&self) -> MutexGuard<'_, ui::Model> {
         lock(&self.page)
     }
@@ -211,7 +219,8 @@ impl Front {
                     view.close();
                 }
             }
-            ToAddon::ClipActions { ask, clips, .. } => {
+            ToAddon::ClipActions { ask, clips, video, .. } => {
+                self.site.facts.learn(clips.first(), video);
                 let front = Arc::clone(self);
                 spawn("cloud-s3-menu", move || {
                     let offers = actions::offered(&front.site, &clips);

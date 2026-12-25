@@ -126,7 +126,9 @@ mod tests {
         library::update_sidecar(&entry, |kept| kept.copies = vec![copy]).unwrap();
         std::fs::remove_file(&video).unwrap();
         let facts = Arc::new(Facts::default());
-        facts.set_clips([(entry.id, video.clone())].into());
+        // The app says where a clip lies that no read of the library listed yet.
+        let id = entry.id.to_string();
+        facts.learn(Some(&id), Some(video.to_string_lossy().into_owned()));
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
         let site = Site::new(paths, (Arc::new(clock), Timing::real()), Arc::new(Shelf), facts);
         let found = site.entry(&entry.id.to_string()).expect("read by its known path");

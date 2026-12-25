@@ -161,8 +161,10 @@ pub fn run_library_actions(
                 navigate(app, ctx, Move::Open(Page::Addons));
             }
             Action::AskOffers(clips) => {
+                let first = clips.first().and_then(|&clip| app.library.entry(clip));
+                let video = first.map(|entry| entry.video_path.to_string_lossy().into_owned());
                 let clips: Vec<String> = clips.iter().map(ToString::to_string).collect();
-                app.addons.ask_offers(&clips);
+                app.addons.ask_offers(&clips, video.as_deref());
             }
             Action::Addon(ask) => run_addon(app, ctx, ask),
             // The wall's Ctrl+wheel: saved as General > Library > Tile size.

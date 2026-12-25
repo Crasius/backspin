@@ -279,7 +279,8 @@ fn menus_of<const N: usize>(
     clips: [ClipId; N],
 ) -> [Vec<(String, Option<String>)>; N] {
     let clips = clips.map(|clip| clip.to_string());
-    app.send(&ToAddon::ClipActions { ask: 7, clips: clips.to_vec(), copies_text: true });
+    let named = clips.to_vec();
+    app.send(&ToAddon::ClipActions { ask: 7, clips: named, copies_text: true, video: None });
     let offers = app.message(|message| match message {
         FromAddon::Actions { ask: 7, offers } => Some(offers),
         _ => None,

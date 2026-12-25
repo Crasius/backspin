@@ -99,6 +99,14 @@ impl Facts {
         *lock(&self.clips) = clips;
     }
 
+    /// The app says that the video of `clip` is, or was, at `video`; a path that is wrong costs the
+    /// scan it cost without one (`crate::library::entries`).
+    pub(crate) fn learn(&self, clip: Option<&String>, video: Option<String>) {
+        if let (Some(Ok(clip)), Some(video)) = (clip.map(|clip| clip.parse()), video) {
+            lock(&self.clips).insert(clip, video.into());
+        }
+    }
+
     /// The clip being copied to the place, if one is.
     pub(crate) fn copying(&self) -> Option<ClipId> {
         *lock(&self.copying)
@@ -230,7 +238,8 @@ impl<M: Send + 'static> Front<M> {
                     view.close();
                 }
             }
-            ToAddon::ClipActions { ask, clips, copies_text } => {
+            ToAddon::ClipActions { ask, clips, copies_text, video } => {
+                self.site.facts.learn(clips.first(), video);
                 let front = Arc::clone(self);
                 spawn("copy-menu", move || {
                     let offers = actions::offered(&front.site, &clips, copies_text);

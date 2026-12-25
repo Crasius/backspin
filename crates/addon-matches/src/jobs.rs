@@ -157,13 +157,62 @@ impl Desk {
         }
     }
 
-    /// Tells the apps that show a library, and `also`, to read the clips `ids` again.
-    pub fn changed(&self, ids: &[String], also: Option<ClientId>) {
+    /// Tells the apps that show a library, and `also`, to read the clips `ids` again. While none
+    /// shows, the next that does hears it: it may have read them before.
+    pub fn changed(&mut self, ids: &[String], also: Option<ClientId>) {
+        if self.watching.is_empty() {
+            self.unseen.extend(ids.iter().cloned());
+        }
         let also = also.filter(|client| !self.watching.contains(client));
         for client in self.watching.iter().copied().chain(also) {
             for clip in ids {
                 self.send(client, &FromAddon::ClipChanged { clip: clip.clone() });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use bsp_addon::message::ToAddon;
+    use bsp_ipc::{AddonClient, AddonServer, PipeEvent};
+    use bsp_store::AppPaths;
+
+    use super::*;
+
+    #[test]
+    fn a_library_that_shows_later_hears_which_clips_changed_before() {
+        let root = std::env::temp_dir().join(format!("bsp-jobs-{}", std::process::id()));
+        let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+        let manifest = serde_json::from_str(include_str!("../addon.json")).unwrap();
+        let mut desk = Desk::new(manifest, paths, root.join("matches"), mpsc::channel().0);
+        let pipe = format!(r"\\.\pipe\Backspin.test-jobs-{}", std::process::id());
+        let (post, asked) = mpsc::channel();
+        let server = AddonServer::start(&pipe, move |client, command| {
+            drop(post.send((client, command)));
+        });
+        desk.server = Some(server.unwrap());
+        let (post, heard) = mpsc::channel();
+        let app = AddonClient::connect(&pipe, move |event| {
+            if let PipeEvent::Notice(FromAddon::ClipChanged { clip }) = event {
+                post.send(clip).unwrap();
+            }
+        });
+        let app = app.unwrap();
+        desk.changed(&["one".to_owned(), "two".to_owned()], None);
+        desk.changed(&["one".to_owned()], None);
+        for _ in 0..2 {
+            // The second time there is nothing left to say.
+            app.send(&ToAddon::Watch { on: true }).unwrap();
+            let (client, command) = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!desk.on_app(client, &command));
+        }
+        desk.changed(&["three".to_owned()], None);
+        let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!([next(), next(), next()], ["one", "two", "three"]);
+        drop(std::fs::remove_dir_all(root));
     }
 }

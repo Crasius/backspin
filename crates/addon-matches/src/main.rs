@@ -41,7 +41,7 @@ mod voice;
 mod whole;
 mod words;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -199,6 +199,8 @@ struct Desk {
     server: Option<AddonServer>,
     /// The apps whose library shows.
     watching: HashSet<ClientId>,
+    /// The clips that changed while no library showed.
+    unseen: BTreeSet<String>,
     /// The lockfile of the League client whose lists were read, and the account signed in there.
     client: Option<(String, String)>,
     /// The add-on's own folder.
@@ -235,6 +237,7 @@ impl Desk {
             paths,
             server: None,
             watching: HashSet::new(),
+            unseen: BTreeSet::new(),
             client: None,
             in_match: false,
             post,
@@ -261,6 +264,8 @@ impl Desk {
             ToAddon::Shutdown => return true,
             ToAddon::Watch { on: true } => {
                 self.watching.insert(client);
+                let unseen: Vec<String> = std::mem::take(&mut self.unseen).into_iter().collect();
+                self.changed(&unseen, None);
                 self.push();
             }
             ToAddon::Watch { on: false } => {

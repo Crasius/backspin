@@ -54,8 +54,11 @@ bsp-testkit.workspace = true
 tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
-# GetProcessTimes, for the CPU of the waiting add-on.
-windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+# GetProcessTimes, for the CPU of the waiting add-on, and the change notification of a folder.
+windows-sys = { workspace = true, features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 # The icon and the asInvoker manifest of the add-on's program (build.rs).

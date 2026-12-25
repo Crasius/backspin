@@ -117,9 +117,11 @@ pub struct Rig {
     dir: PathBuf,
     pub paths: AppPaths,
     clock: RefCell<Arc<Steps>>,
+    /// In memory: the Credential Manager is not what these tests are about.
+    keys: KeyStore,
     pub service: StandIn,
-    /// Where the service its runs speak to listens: [`Self::service`]'s, or the real one's.
-    pub port: u16,
+    /// Where the real service listens, for a test whose runs speak to it.
+    pub real: Option<u16>,
 }
 
 impl Rig {
@@ -143,8 +145,15 @@ impl Rig {
         settings::save(&paths, &own).expect(OWN);
         let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
         let service = StandIn::start(limit);
-        let port = service.port();
-        Self { unique, dir, paths, clock: RefCell::new(clock), service, port }
+        Self {
+            unique,
+            dir,
+            paths,
+            clock: RefCell::new(clock),
+            keys: KeyStore::in_memory(),
+            service,
+            real: None,
+        }
     }
 
     /// The clock of the run that goes, or of the last one.
@@ -160,8 +169,19 @@ impl Rig {
         rig
     }
 
+    /// Such a rig whose clips are too young to go up by themselves. A test that sends one by hand
+    /// needs it: a clip that is due goes up in real time as soon as the add-on may, before the
+    /// ask or after it.
+    pub fn by_hand(limit: u64) -> Self {
+        let rig = Self::signed_in(limit);
+        let mut own = settings::load(&rig.paths).settings;
+        own.upload_after = UploadAge { count: 12, unit: AgeUnit::Months };
+        settings::save(&rig.paths, &own).expect(OWN);
+        rig
+    }
+
     pub fn keys(&self) -> KeyStore {
-        KeyStore::for_tests(&format!("BackspinTest/backspin-cloud/{}", self.unique))
+        self.keys.clone()
     }
 
     /// What a target of its own works with, for a test without the add-on's program.
@@ -241,7 +261,7 @@ impl Rig {
         };
         let (opened, browser) = mpsc::channel();
         let world = World {
-            hosts: Hosts::loopback(self.port),
+            hosts: Hosts::loopback(self.real.unwrap_or_else(|| self.service.next_door())),
             browser: Arc::new(move |address| {
                 opened.send(address.to_owned()).map_err(std::io::Error::other)
             }),
@@ -282,7 +302,6 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        let _missing = self.keys().forget_secret(NAME);
         let _in_use = fs::remove_dir_all(&self.dir);
     }
 }
@@ -318,6 +337,7 @@ impl Running<'_> {
     /// Blocks until the page shows what `wanted` holds for, looking each time the add-on rests
     /// after an answer of one of its threads. The clock stands still.
     pub fn until(&self, wanted: impl Fn(&Model) -> bool) -> Model {
+        waits_for("the page");
         for answers in 0.. {
             self.clock.wait_answers(answers);
             let page = self.page();
@@ -353,6 +373,7 @@ impl Running<'_> {
 
     /// Lets the add-on hear that no game runs, for longer than the gate asks.
     pub fn open_the_gate(&self) {
+        waits_for("the recorder is asked");
         let recorder = self.recorder.as_ref().expect(OWN);
         recorder.asked.recv().expect("the add-on asks the recorder");
         self.recorder_says(RecorderState::WaitingForGame);

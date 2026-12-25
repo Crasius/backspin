@@ -8,6 +8,7 @@ use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
 use bsp_testkit::Watchdog;
 
+use super::move_tests::upload;
 use super::rig::{OWN, Rig, Running, in_game};
 use super::service::problem;
 use crate::purge;
@@ -114,13 +115,12 @@ fn net_a_sign_in_ends_with_a_page_with_cancel_or_after_half_an_hour() {
 #[test]
 fn net_another_account_never_takes_the_copies_of_the_one_before() {
     let _watchdog = guard("another account");
-    let rig = Rig::signed_in(250 * GB);
+    let rig = Rig::by_hand(250 * GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
-    running.pass(130);
-    running.changed(1);
+    upload(&running);
     running.ask(Ask::SignOut);
     running.until(|page| page.stand == Stand::Out);
 
@@ -159,19 +159,25 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    // The look for unfinished uploads at the start uses the same tokens: it is over first.
+    rig.service.until("the start is over", |state| {
+        state.called("GET /api/v1/storage/uploads") && state.open == 0
+    });
     let first = rig.stored_token();
     assert_ne!(first.as_deref(), Some("hush-refresh-1"), "the first refresh spent it");
     rig.service.end_access();
-    let read = rig.service.calls("GET /api/v1/account");
+    rig.service.set(|state| state.limit = GB);
     running.ask(Ask::Opened);
     running.pass(1);
-    running.until(|page| page.trouble.is_none() && rig.stored_token() != first);
-    assert!(rig.service.calls("GET /api/v1/account") > read);
+    // Only a read made with a new token brings the new limit.
+    running.until(|page| matches!(page.stand, Stand::Running { limit: GB, .. }));
+    assert_ne!(rig.stored_token(), first, "the new one is kept");
 
     rig.service.end_sign_ins();
     running.ask(Ask::Opened);
     running.pass(1);
-    let page = running.until(|page| page.stand == Stand::Out);
+    // The tokens go a moment before the word on why comes.
+    let page = running.until(|page| page.stand == Stand::Out && page.note.is_some());
     assert_eq!(page.note.as_deref(), Some("Your sign-in ended. Sign in again to go on."));
     assert_eq!(rig.stored_token(), None);
     let opened = rig.service.now().opened;

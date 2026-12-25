@@ -27,7 +27,7 @@ use bsp_testkit::Watchdog;
 use super::rig::{OWN, Rig, Running, in_game};
 use super::service::Object;
 use crate::addon::addon_id;
-use crate::platform::cpu_time;
+use crate::platform::{await_files, cpu_time};
 use crate::target::CloudTarget;
 use crate::ui::{Ask, Stand};
 
@@ -165,24 +165,22 @@ fn kept(folder: &Path) -> Vec<(OsString, Vec<u8>)> {
 fn crash(rig: &Rig) {
     rig.service.set(|state| (state.stalls_from, state.stalled) = (Some(2), 0));
     let journals = Files::new(&rig.paths, &addon_id()).journals_dir();
+    fs::create_dir_all(&journals).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
     rig.service.until("the last parts stall", |state| {
         state.stalled >= 2 && state.uploads.values().any(|upload| upload.parts.len() == 1)
     });
-    // The store has the part a moment before the journal does.
-    let is_written = || {
+    // The store has the part a moment before the journal does. The clock stands still meanwhile:
+    // hours of it would run out the sign-in under the upload.
+    await_files(&journals, || {
         kept(&journals).iter().any(|(name, _)| {
             Journal::load(&journals.join(name)).is_some_and(|journal| journal.bytes_done() > 0)
         })
-    };
-    while !is_written() {
-        running.pass(1);
-    }
+    });
     let written = kept(&journals);
     running.stop();
-    fs::create_dir_all(&journals).expect(OWN);
     for (name, bytes) in written {
         fs::write(journals.join(name), bytes).expect(OWN);
     }

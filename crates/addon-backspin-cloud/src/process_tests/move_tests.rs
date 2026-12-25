@@ -27,7 +27,7 @@ fn guard(name: &'static str) -> Watchdog {
 }
 
 /// Sends clip 1 by hand and waits until its copy is recorded.
-fn upload(running: &Running<'_>) {
+pub fn upload(running: &Running<'_>) {
     let job = running.invoke(UPLOAD_NOW, 1);
     assert_eq!(running.outcome(job), Ok(Outcome::Nothing));
     running.changed(1);
@@ -44,7 +44,7 @@ fn check(running: &Running<'_>) -> Result<Outcome, String> {
 #[test]
 fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
     let _watchdog = guard("check");
-    let rig = Rig::signed_in(GB);
+    let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
@@ -83,7 +83,7 @@ fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
 #[test]
 fn net_a_copy_in_another_account_is_not_there() {
     let _watchdog = guard("another account");
-    let rig = Rig::signed_in(GB);
+    let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
@@ -105,7 +105,7 @@ fn net_a_copy_in_another_account_is_not_there() {
 #[test]
 fn net_an_ask_for_a_clip_that_is_not_here_any_more_ends() {
     let _watchdog = guard("used up");
-    let rig = Rig::signed_in(GB);
+    let rig = Rig::by_hand(GB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
@@ -127,7 +127,7 @@ fn net_an_ask_for_a_clip_that_is_not_here_any_more_ends() {
 #[test]
 fn net_the_recorder_is_found_again_soon_after_it_came_back() {
     let _watchdog = guard("recorder again");
-    let rig = Rig::signed_in(GB);
+    let rig = Rig::by_hand(GB);
     let _video = rig.clip(1, 300_000);
     let mut running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);

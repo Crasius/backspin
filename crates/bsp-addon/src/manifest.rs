@@ -91,9 +91,8 @@ pub struct ManifestWords {
 }
 
 /// Where an add-on's program connects. A promise the add-on's own tests hold; anything but
-/// [`Hosts::Nowhere`] and [`Hosts::Loopback`] binds it to the game clause of the contract: no
-/// connection past this machine while a game runs, except to serve a stream the app opened or
-/// an upload or a Bring back the user started by hand.
+/// [`Hosts::Nowhere`] and [`Hosts::Loopback`] binds it to the game clause of the contract: while a
+/// game runs it uploads nothing by itself. Everything else goes on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Hosts {

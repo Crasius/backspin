@@ -15,14 +15,12 @@
 //! # Saving the target
 //! The page's "Save and test" writes the keys the user typed to the Credential Manager, the
 //! target into the add-on's settings file in place of the first, and applies both at once. The
-//! test follows in a round of its own (below), so a save during a game waits for the game's end
-//! like every other connection.
+//! test follows in the next round (below), also while a game runs.
 //!
 //! # The connection test
 //! The module's gate stays closed for a target without a passing test
 //! (`bsp_cloud::gate::WaitReason::NotTested`). While that is the only thing that holds the
-//! uploads back and the recorder says that no game runs, the control thread tests the target
-//! once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
+//! uploads back, the control thread tests the target once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
 

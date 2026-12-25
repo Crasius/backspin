@@ -32,7 +32,7 @@
     "paused": "Moves are paused."
   },
   "test": {
-    "saved": "Saved. The test runs when no game is running.",
+    "saved": "Saved. The test starts now.",
     "testing": "Testing the folder…",
     "failed": "The test failed: {why}",
     "again": "Test again",

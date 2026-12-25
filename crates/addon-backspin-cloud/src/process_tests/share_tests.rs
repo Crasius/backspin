@@ -1,5 +1,5 @@
 //! Links to clips: what the menu offers, the file each quality plays, what goes when a link ends or
-//! is not made, and that nothing of it happens by itself while a game runs.
+//! is not made, and that a game changes nothing for them.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -21,7 +21,6 @@ use super::move_tests::upload;
 use super::rig::{OWN, Rig, Running, STRIP, Work, in_game};
 use super::upload_tests::ready;
 use crate::addon::addon_id;
-use crate::ui::Ask;
 
 const GB: u64 = 1_000_000_000;
 
@@ -348,27 +347,20 @@ fn net_an_edited_clip_is_shared_anew() {
     running.stop();
 }
 
-/// While a game runs the program neither reads the links nor deletes a file of one; what the user
-/// picks by hand goes on, as an upload does.
+/// A game changes nothing for links: a menu follows a changed plan, and a link is made and ended.
 #[test]
-fn net_in_a_game_a_link_is_made_by_hand_alone() {
+fn net_in_a_game_links_work_as_ever() {
     let rig = sharing();
     let _video = rig.mp4(1, 2);
     let running = started(&rig);
-    // The look for ended uploads, which starts by itself after the first read, is before the game.
-    rig.service.until("the start's own calls", |state| {
-        state.calls.iter().any(|call| call == "GET /api/v1/storage/uploads")
-    });
     running.recorder_says(in_game());
-    let asked = rig.service.now().calls.clone();
-    let _menu = running.menu(1, true);
-    running.ask(Ask::Opened);
-    running.pass(1000);
-    assert_eq!(rig.service.now().calls, asked, "nothing connects by itself");
+    for can_share in [false, true] {
+        rig.service.set(|state| state.can_share = Some(can_share));
+        running.pass(60);
+        let _asks = running.menu(1, true);
+        running.until(|page| page.can_share == can_share);
+    }
     let _link = share(&running, "original");
-    let listed = rig.service.calls("GET /api/v1/shares");
-    running.pass(1000);
-    assert_eq!(rig.service.calls("GET /api/v1/shares"), listed);
     assert!(running.done(running.invoke(STOP_SHARING, 1)).is_ok());
     assert!(rig.service.now().shares.is_empty());
     running.stop();

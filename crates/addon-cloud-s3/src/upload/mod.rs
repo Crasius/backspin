@@ -308,8 +308,11 @@ impl Control {
     ) -> (Option<WaitReason>, Option<TimeSpan>) {
         if let Err(reason) = module {
             jobs::stop(self, Which::All);
-            let wait = if reason == WaitReason::NotTested { self.test_wait() } else { None };
-            return (Some(reason), wait);
+            // Its result comes as mail (`asks`).
+            if reason == WaitReason::NotTested {
+                asks::test_target(self);
+            }
+            return (Some(reason), None);
         }
         match self.live.as_ref().map(|live| &live.s3) {
             Some(Ok(_)) if self.halted.is_none() => {}
@@ -450,18 +453,6 @@ impl Control {
         }
         let read = self.due.next_read(wall).max(TICK);
         Some(wait.map_or(read, |wait| wait.min(read)))
-    }
-
-    /// The target waits for its connection test (`asks`): test it while no game runs. How long
-    /// to sleep: until the test's mail, the recorder's next report or the next try to reach it.
-    fn test_wait(&mut self) -> Option<TimeSpan> {
-        if !self.gates.recorder.connected() {
-            return Some(RECONNECT);
-        }
-        if self.gates.recorder.no_game() {
-            asks::test_target(self);
-        }
-        None
     }
 
     /// How long to sleep with nothing to do: until the library is worth another read or the

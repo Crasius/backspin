@@ -54,8 +54,8 @@ pub fn waits(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
     recorder(app, ctx).or_else(|| places(app))
 }
 
-/// The add-ons take no video off this PC and delete no copy before the recorder told them that no
-/// game runs, so the move needs it as well.
+/// The move sends clip after clip by itself, so it waits for a game as an automatic upload does,
+/// and needs the recorder's word for it.
 fn recorder(app: &mut App, ctx: &egui::Context) -> Option<Wait> {
     match app.link.state() {
         RecorderLink::Connected => {}

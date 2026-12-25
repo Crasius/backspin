@@ -61,7 +61,7 @@ fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
     assert_eq!(check(&running), Ok(Outcome::Nothing));
 
     running.recorder_says(in_game());
-    assert!(check(&running).is_err(), "nothing connects for it while a game runs");
+    assert_eq!(check(&running), Ok(Outcome::Nothing), "a game holds no question");
     running.recorder_says(RecorderState::WaitingForGame);
     running.ask(Ask::SignOutNow);
     running.until(|page| matches!(page.stand, Stand::Out));

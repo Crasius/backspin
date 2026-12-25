@@ -294,14 +294,28 @@ fn menus_of<const N: usize>(
     menus.try_into().expect("one offer per clip")
 }
 
-/// "Bring back to this PC" is the user's own ask of the moment, as "Upload now" is, and passes the
-/// game gate as it does. While the recorder reports a game, the menu of a clip only on its copy
-/// offers Bring back with no word of the game and its job dials the target; "Remove from this PC"
-/// and "Delete in the cloud storage" name the game, are refused and dial nothing, and by itself the
+/// Regression: the connection test of a target waited for the game's end. It dials at once.
+#[test]
+fn a_target_is_tested_during_a_game() {
+    let rig = Rig::new("test-in-game");
+    let target = Untouched::listen();
+    rig.store_keys("test-access", "test-secret-0001");
+    rig.save(&rig.cloud(place(&target.endpoint, "clips", ""), None));
+    let steps = steps();
+    let recorder = FakeRecorder::start(&rig.recorder_pipe, in_game());
+    let uploader = rig.serve(&steps);
+    let app = FakeApp::connect(&rig.addon_pipe, &steps);
+    target.accepted.wait_for(1);
+    recorder.report();
+    app.send(&ToAddon::Shutdown);
+    assert_eq!(uploader.ended(), Ended::Stopped);
+}
+
+/// What the user asks of a copy passes the game gate as "Upload now" does. While the recorder
+/// reports a game, the menus hold back no entry and each pick dials the target; by itself the
 /// add-on dials nothing.
 #[test]
-fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
-    const NOT_IN_GAME: &str = "Not while a game runs: do this once the game has ended.";
+fn every_action_on_a_copy_dials_during_a_game() {
     let rig = Rig::new("bring-back");
     let target = Untouched::listen();
     rig.store_keys("test-access", "test-secret-0001");
@@ -318,29 +332,18 @@ fn a_bring_back_by_hand_dials_during_a_game_and_the_other_copy_actions_wait() {
     recorder.heard(&steps);
     app.waits_for(WaitReason::Game.text());
 
-    // The entries that wait say so, and their jobs are refused before anything is dialled.
-    let game = || Some(NOT_IN_GAME.to_owned());
-    let waiting = [(REMOVE_FROM_PC.to_owned(), game()), (DELETE_REMOTE.to_owned(), game())];
     // One ask for both clips, answered in one message.
-    let offered = [(BRING_BACK.to_owned(), None), (DELETE_REMOTE.to_owned(), game())];
-    assert_eq!(menus_of(&app, [here, away]), [waiting.to_vec(), offered.to_vec()]);
-    for action in [REMOVE_FROM_PC, DELETE_REMOTE] {
-        app.invoke(action, Some(here));
-        let refused = app.message(|message| match message {
-            FromAddon::Failed { sentence, .. } => Some(sentence),
-            _ => None,
-        });
-        assert_eq!(refused, NOT_IN_GAME, "{action}");
-    }
+    let free = |ids: [&str; 2]| ids.map(|id| (id.to_owned(), None)).to_vec();
+    let wanted = [free([REMOVE_FROM_PC, DELETE_REMOTE]), free([BRING_BACK, DELETE_REMOTE])];
+    assert_eq!(menus_of(&app, [here, away]), wanted);
     recorder.report();
     steps.walk(SECOND, 1, || recorder.reports());
-    assert_eq!(target.connections(), 0, "nothing dialled by the actions that wait");
+    assert_eq!(target.connections(), 0, "nothing dialled by itself");
 
-    // Bring back: offered without the game's word, and its job dials during the game.
-    let [away_menu] = menus_of(&app, [away]);
-    assert_eq!(away_menu, offered, "the video is only on its copy");
-    app.invoke(BRING_BACK, Some(away));
+    app.invoke(DELETE_REMOTE, Some(here));
     target.accepted.wait_for(1);
+    app.invoke(BRING_BACK, Some(away));
+    target.accepted.wait_for(2);
     recorder.report();
     app.send(&ToAddon::Shutdown);
     assert_eq!(uploader.ended(), Ended::Stopped);

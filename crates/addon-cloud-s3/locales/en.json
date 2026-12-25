@@ -21,7 +21,6 @@
     "moved_back": "The clip is on this PC again and gone from the cloud storage.",
     "moved_back_still_named": "The clip is on this PC again and gone from the cloud storage, but its sidecar still names the copy: {error}.",
     "stopped": "The download was stopped; nothing changed on this PC.",
-    "not_in_game": "Not while a game runs: do this once the game has ended.",
     "not_verified": "The copy in the cloud storage is not verified yet.",
     "no_right": "The key of this cloud storage may not delete.",
     "not_brought_back": "The clip was not brought back: {error}.",
@@ -107,7 +106,7 @@
     "off": "Set up where clips go to start."
   },
   "test": {
-    "saved": "Saved. The test runs when no game is running.",
+    "saved": "Saved. The test starts now.",
     "testing": "Testing the connection…",
     "failed": "The test failed: {why}",
     "passed": "Connected. The key may delete, so a clip can be deleted there too.",

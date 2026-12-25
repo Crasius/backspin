@@ -187,17 +187,16 @@ pub trait Desk {
     /// One of the add-on's own messages.
     fn on(&mut self, mail: Self::Mail, moves: &mut Moves<Self::Mail>);
 
-    /// Once a round, before anything starts: `in_game` while the game gate is closed. A place
-    /// with work of its own on another thread ends here what it started by itself.
-    fn round(&mut self, _in_game: bool, _moves: &mut Moves<Self::Mail>) {}
+    /// Once a round, before anything starts.
+    fn round(&mut self, _moves: &mut Moves<Self::Mail>) {}
 
-    /// Work of the place's own waits for a time without a game.
+    /// Work of the place's own waits for its start.
     fn is_due(&self) -> bool;
 
     /// Work of the place's own runs, and no copy starts beside it.
     fn is_busy(&self) -> bool;
 
-    /// No game runs and no copy is on its way: starts the work that [`Self::is_due`].
+    /// No copy is on its way: starts the work that [`Self::is_due`].
     fn start_due(&mut self, moves: &mut Moves<Self::Mail>);
 
     /// When to look at [`Self::is_due`] again without any mail; `None` for never.

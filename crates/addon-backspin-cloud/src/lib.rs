@@ -30,9 +30,7 @@
 //! # Anti-cheat and network
 //! Nothing here touches another process (rule `anticheat`): the game's state is the recorder's
 //! word on its pipe, and Windows tells which window is in front. The program connects to the hosts its manifest names and to no other. While a
-//! game runs it connects only for what the user asked for by hand: to sign in or out, to look at
-//! the account after a trip to its page, to play a clip, to upload or bring back one, to make,
-//! change or end a link.
+//! game runs only the uploads it starts by itself wait.
 
 bsp_i18n::catalog!("en", "de");
 

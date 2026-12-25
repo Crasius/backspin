@@ -13,9 +13,8 @@
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
 //!
-//! **While a game runs** Bring back and the fetch run (the user asked for this clip now);
-//! Remove from this PC, Delete at the place and the check are refused ([`NOT_IN_GAME`]). Nothing here runs
-//! unasked: every call is the user's action on one clip.
+//! **While a game runs** all of them run: nothing here runs unasked, every call is the user's
+//! action on one clip.
 //!
 //! **The copy's own entries** lead the menu: the one that stops it while the clip is copied
 //! (`Words::stop`), the one that sends it (`Words::send`) for a clip whose video is here without a
@@ -50,24 +49,9 @@ use crate::library::{mark_brought_back, patch_own_copy};
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
 pub(in crate::copies) const STOPPED: Text = text!("clip.stopped");
 
-/// Why an action that waits for the game ([`OnCopy::waits_for_game`]) is refused while the
-/// recorder reports a game, or has not answered.
-pub(in crate::copies) const NOT_IN_GAME: Text = text!("clip.not_in_game");
-
 /// Why nothing can be done with a copy the clip does not have.
 pub(in crate::copies) fn no_copy(words: &Words) -> Kept {
     kept!("clip.no_copy", at = words.at)
-}
-
-impl OnCopy {
-    /// Whether the action is refused while a game runs or the recorder has not answered (module
-    /// doc, While a game runs).
-    pub(in crate::copies) const fn waits_for_game(self) -> bool {
-        match self {
-            Self::BringBack | Self::Fetch => false,
-            Self::RemoveFromPc | Self::DeleteRemote | Self::Check => true,
-        }
-    }
 }
 
 /// The copy's own entry for a clip (module doc), while it has one: the stop while it is
@@ -96,8 +80,7 @@ fn upload_place(place: &dyn Place, entry: &ClipEntry) -> Option<String> {
 
 /// What the menu's ask gets for each of `clips`, in the order asked (module doc): the copy's
 /// own entry, then the entries of a copy of ours; none for a clip that is not found. The clip
-/// being copied and the recorder's word are read once for the whole ask, the
-/// clips with one scan at most (`Site::entries`).
+/// being copied is read once for the whole ask, the clips with one scan at most (`Site::entries`).
 pub(in crate::copies) fn offered(
     site: &Site,
     clips: &[String],
@@ -105,7 +88,6 @@ pub(in crate::copies) fn offered(
 ) -> Vec<ClipOffer> {
     let place = site.place.as_ref();
     let copying = site.facts.copying().map(|copying| copying.to_string());
-    let in_game = !site.facts.no_game();
     let found = site.entries(clips.iter().map(String::as_str));
     let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
@@ -113,38 +95,36 @@ pub(in crate::copies) fn offered(
         let mut actions: Vec<Action> = upload.into_iter().collect();
         if let Some(entry) = &entry {
             actions.extend(place.own().iter().flat_map(|own| own.offers(entry, copies_text)));
-            actions.extend(on_copy(place, in_game, entry));
+            actions.extend(on_copy(place, entry));
         }
         ClipOffer { clip: clip.clone(), actions }
     };
     clips.iter().zip(found).map(offer).collect()
 }
 
-/// The entries of `entry`'s copy, `in_game` while the recorder reports a game or has not
-/// answered: none for a clip without a copy of ours.
-fn on_copy(place: &dyn Place, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
+/// The entries of `entry`'s copy: none for a clip without a copy of ours.
+fn on_copy(place: &dyn Place, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = place.copy_of(entry) else { return Vec::new() };
     let (can_delete, words) = (place.may_delete(), place.words());
     let is_kept = keeps(place, entry).is_some();
     let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
-    let entry_of = |(id, does): (&str, OnCopy), label: &str, disabled: Option<String>| Action {
+    let entry_of = |id: &str, label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
         label: label.to_owned(),
         icon: None,
-        disabled: disabled.or_else(|| why(in_game && does.waits_for_game(), NOT_IN_GAME)),
+        disabled,
         does: Does::Runs,
     };
     let here = entry.video_path.exists();
     let unverified = (!copy.verified).then(|| t!("clip.not_checked", at = words.at));
     let mut actions = vec![if here {
         let label = t!("clip.remove_from_pc");
-        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), label, unverified)
+        entry_of(REMOVE_FROM_PC, label, unverified)
     } else {
-        entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete && !is_kept), None)
+        entry_of(BRING_BACK, back_label(&copy, can_delete && !is_kept), None)
     }];
     let no_right = why(!can_delete, words.no_delete);
-    let delete = (DELETE_REMOTE, OnCopy::DeleteRemote);
-    actions.push(entry_of(delete, &t!("clip.delete", at = words.at), no_right));
+    actions.push(entry_of(DELETE_REMOTE, &t!("clip.delete", at = words.at), no_right));
     actions
 }
 
@@ -310,9 +290,6 @@ pub(in crate::copies) fn run(
     clip: &str,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
-    if on_copy.waits_for_game() && !site.facts.no_game() {
-        return Err(NOT_IN_GAME.into());
-    }
     let words = site.place.words();
     let entry = site.entry(clip)?;
     // A clip of a selection that needs no Bring back (module doc, A selection).

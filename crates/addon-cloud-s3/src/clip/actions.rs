@@ -35,19 +35,12 @@
 //!   clip: the bucket the uploads go to now is asked whether it holds the copy
 //!   (`bsp_addon_kit::check`).
 //!
-//! **While a game runs** ([`OnCopy::waits_for_game`], the one place that says which): the
-//! contract's game clause lets an add-on connect only to serve a clip the user opened and for an
-//! upload or a Bring back the user started by hand
-//! (`bsp_cloud::gate`, The user's hand).
-//! - **Bring back runs**, with a game, in the minute after one and without the recorder's
-//!   answer, and a game that starts does not stop it: the user asked for this clip now, as with
-//!   "Upload now" (the control thread's, not one of these). Its menu entry never names the game.
-//!   The job's thread is put on the recorder's processors once, at its start, when a game runs
-//!   then (`bsp_addon_kit`, `NetworkThreads`).
-//! - **The fetch runs**: it is a stream of the clip the user has open in the editor and reads
+//! **While a game runs** all of them run, and so without the recorder's answer: the user asked for
+//! this clip now. A game that starts stops none.
+//! - **Bring back**: the job's thread is put on the recorder's processors once, at its start, when
+//!   a game runs then (`bsp_addon_kit`, `NetworkThreads`).
+//! - **The fetch** is a stream of the clip the user has open in the editor and reads
 //!   at the read-ahead's pace beside a game (`bsp_cloud::source`, While a game runs).
-//! - **Remove from this PC, Delete in the bucket and the check are refused** ([`NOT_IN_GAME`]) and
-//!   the entries say so: nothing of theirs is lost by waiting for the match to end.
 //!
 //! Nothing here runs unasked: every call is the user's action on one clip.
 //!
@@ -100,21 +93,6 @@ const MOVED_BACK: Text = text!("clip.moved_back");
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
 pub(crate) const STOPPED: Text = text!("clip.stopped");
 
-/// Why an action that waits for the game ([`OnCopy::waits_for_game`]) is refused while the
-/// recorder reports a game, or has not answered.
-pub(crate) const NOT_IN_GAME: Text = text!("clip.not_in_game");
-
-impl OnCopy {
-    /// Whether the action is refused while a game runs or the recorder has not answered (module
-    /// doc, While a game runs).
-    pub(crate) const fn waits_for_game(self) -> bool {
-        match self {
-            Self::BringBack | Self::Fetch => false,
-            Self::RemoveFromPc | Self::DeleteRemote | Self::Check => true,
-        }
-    }
-}
-
 /// The upload's own entry for a clip (module doc), while it has one: "Stop upload" while it is
 /// `uploading`, else the upload of `entry`, the clip as it was found.
 fn upload_entry(
@@ -145,49 +123,46 @@ fn upload_place(settings: &CloudSettings, entry: &ClipEntry) -> Option<String> {
 
 /// What the menu's ask gets for each of `clips`, in the order asked (module doc): the upload's
 /// own entry, then the entries of a copy of ours; none for a clip that is not found. The
-/// settings, the uploads in flight and the recorder's word are read once for the whole ask, the
+/// settings and the uploads in flight are read once for the whole ask, the
 /// clips with one scan at most (`Site::entries`).
 pub(crate) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer> {
     let settings = site.settings();
     let flights: Vec<String> =
         site.facts.page().flights.iter().map(|flight| flight.clip.clone()).collect();
-    let in_game = !site.facts.no_game();
     let found = site.entries(clips.iter().map(String::as_str));
     let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
         let upload = upload_entry(&settings, (flights.contains(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
         if let Some(entry) = &entry {
-            actions.extend(on_copy(&settings, in_game, entry));
+            actions.extend(on_copy(&settings, entry));
         }
         ClipOffer { clip: clip.clone(), actions }
     };
     clips.iter().zip(found).map(offer).collect()
 }
 
-/// The entries of `entry`'s copy, `in_game` while the recorder reports a game or has not
-/// answered: none for a clip without a copy of ours.
-fn on_copy(settings: &CloudSettings, in_game: bool, entry: &ClipEntry) -> Vec<Action> {
+/// The entries of `entry`'s copy: none for a clip without a copy of ours.
+fn on_copy(settings: &CloudSettings, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = Site::copy_of(settings, entry) else { return Vec::new() };
     let can_delete = may_delete(settings, &copy);
     let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
-    let entry_of = |(id, does): (&str, OnCopy), label: &str, disabled: Option<String>| Action {
+    let entry_of = |id: &str, label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
         label: label.to_owned(),
         icon: None,
-        disabled: disabled.or_else(|| why(in_game && does.waits_for_game(), NOT_IN_GAME)),
+        disabled,
         does: Does::Runs,
     };
     let here = entry.video_path.exists();
     let unverified = why(!copy.verified, text!("clip.not_verified"));
     let mut actions = vec![if here {
-        entry_of((REMOVE_FROM_PC, OnCopy::RemoveFromPc), t!("menu.remove_from_pc"), unverified)
+        entry_of(REMOVE_FROM_PC, t!("menu.remove_from_pc"), unverified)
     } else {
-        entry_of((BRING_BACK, OnCopy::BringBack), back_label(&copy, can_delete), None)
+        entry_of(BRING_BACK, back_label(&copy, can_delete), None)
     }];
     let no_right = why(!can_delete, text!("clip.no_right"));
-    let delete = (DELETE_REMOTE, OnCopy::DeleteRemote);
-    actions.push(entry_of(delete, t!("menu.delete"), no_right));
+    actions.push(entry_of(DELETE_REMOTE, t!("menu.delete"), no_right));
     actions
 }
 
@@ -349,9 +324,6 @@ pub(crate) fn run(
     clip: &str,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
-    if on_copy.waits_for_game() && !site.facts.no_game() {
-        return Err(NOT_IN_GAME.into());
-    }
     let settings = site.settings();
     let entry = site.entry(clip)?;
     // A clip of a selection that needs no Bring back (module doc, A selection).
@@ -641,7 +613,6 @@ mod tests {
         away.bucket.fail_next(Call::Stat, 1, &offline);
         assert_eq!((ask(&away.bucket), stands()), (Err("no answer.".to_owned()), true));
 
-        away.site.facts.set_no_game(true);
         let stop = StopSignal::new();
         let run = || run(&away.site, OnCopy::Check, &clip, (&stop, &|_, _| {})).map(|ran| ran.0);
         assert!(run().expect_err("the test's store holds no keys").source().contains("keys"));
@@ -740,14 +711,13 @@ mod tests {
         let _cleaned = std::fs::remove_dir_all(&dir);
     }
 
-    /// Once the recorder says no game runs, no copy action of a clip's menu is held back, whether
-    /// its video is here or away.
+    /// Without a word of the recorder no copy action of a clip's menu is held back, whether its
+    /// video is here or away.
     #[test]
-    fn without_a_game_every_copy_action_is_offered() {
+    fn every_copy_action_is_offered_whatever_the_recorder_says() {
         let (site, entry, dir) = site_with_clip("game-copy", true);
         let clip = entry.id.to_string();
         with_copy(&entry);
-        site.facts.set_no_game(true);
         let free = || menu(&site, &clip).iter().all(|action| action.disabled.is_none());
         assert!(free(), "the video is here");
         std::fs::remove_file(&entry.video_path).unwrap();

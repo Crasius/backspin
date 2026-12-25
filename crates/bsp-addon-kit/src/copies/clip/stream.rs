@@ -2,8 +2,7 @@
 //! bucket): [`open`] makes the clip's verified copy a `RemoteSource` and serves it on the kit's data
 //! pipes, one track.
 //!
-//! - **Allowed while a game runs.** Serving a stream the app opened is the one exception to the
-//!   contract's game clause: the user opened the clip. The fetch thread runs below normal
+//! - **Allowed while a game runs.** The user opened the clip. The fetch thread runs below normal
 //!   priority and, while a game runs, on the recorder's processors (`crate::threads`).
 //! - **Wanted first.** The track's first pipe reads with `read_at`, its second with
 //!   `read_ahead_at`, so a seek's block is never fetched after the app's read-ahead

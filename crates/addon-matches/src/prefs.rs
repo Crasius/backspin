@@ -1,5 +1,6 @@
 //! What the user switched on in the add-on's page, one JSON file in the add-on's folder. All of it
-//! starts switched off: each one writes into the user's clips, the disk or a game's folder.
+//! starts switched off: each one writes into the user's clips, the disk or a game's folder, or asks
+//! a service.
 
 use std::path::Path;
 use std::{fs, io};
@@ -15,6 +16,8 @@ const FILE: &str = "switches.json";
 pub struct Prefs {
     /// Read the score of Counter-Strike 2 ([`crate::cs2`]).
     pub cs2: bool,
+    /// Follow Deadlock's matches, which asks a public service about each ([`crate::deadlock`]).
+    pub deadlock: bool,
     /// Tag the clips of a match ([`crate::tagging`]).
     pub tags: bool,
     /// Make the highlights video when a match ends.

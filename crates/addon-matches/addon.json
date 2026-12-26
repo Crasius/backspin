@@ -1,7 +1,7 @@
 {
   "id": "matches",
   "name": "Matches",
-  "description": "Shows the match a League of Legends or Counter-Strike 2 clip is from, with its score and result, and makes highlights videos.",
+  "description": "Shows the match a League of Legends, Counter-Strike 2 or Deadlock clip is from, with its score and result, and makes highlights videos.",
   "version": "0.7.3",
   "author": "Nolardz",
   "contract": 2,
@@ -14,13 +14,14 @@
       "discordapp.com",
       "ptb.discord.com",
       "canary.discord.com",
-      "ddragon.leagueoflegends.com"
+      "ddragon.leagueoflegends.com",
+      "api.deadlock-api.com"
     ]
   },
   "permissions": [
     {
       "kind": "network",
-      "rule": "Reads your matches from the games on this PC and names and pictures from Riot's public files. Sends a clip only when you choose Discord or your phone."
+      "rule": "Reads your matches from the games on this PC and names and pictures from Riot's public files. If you switch Deadlock on, asks deadlock-api.com about each match by its number. Sends a clip only when you choose Discord or your phone."
     },
     {
       "kind": "clips",
@@ -57,12 +58,12 @@
   "translations": {
     "de": {
       "name": "Matches",
-      "description": "Zeigt das Match, aus dem ein Clip von League of Legends oder Counter-Strike 2 stammt, mit Punktestand und Ergebnis, und erstellt Highlight-Videos.",
+      "description": "Zeigt das Match, aus dem ein Clip von League of Legends, Counter-Strike 2 oder Deadlock stammt, mit Punktestand und Ergebnis, und erstellt Highlight-Videos.",
       "titles": {
         "settings": "Matches"
       },
       "rules": {
-        "network": "Liest deine Matches aus den Spielen auf diesem PC und Namen und Bilder aus Riots öffentlichen Dateien. Sendet einen Clip nur, wenn du Discord oder dein Handy wählst.",
+        "network": "Liest deine Matches aus den Spielen auf diesem PC und Namen und Bilder aus Riots öffentlichen Dateien. Wenn du Deadlock einschaltest, fragt es deadlock-api.com nach jedem Match, nur mit dessen Nummer. Sendet einen Clip nur, wenn du Discord oder dein Handy wählst.",
         "clips": "Liest deine Clips, taggt sie, wenn du das einschaltest, und erstellt neue Videos daraus.",
         "credentials": "Bewahrt den Webhook deines Discord-Kanals in der Windows-Anmeldeinformationsverwaltung auf.",
         "background": "Verfolgt deine Matches auch bei geschlossenem Backspin-Fenster.",
@@ -71,12 +72,12 @@
     },
     "es": {
       "name": "Partidas",
-      "description": "Muestra de qué partida de League of Legends o Counter-Strike 2 es cada clip, con su KDA y resultado, y crea videos de highlights.",
+      "description": "Muestra de qué partida de League of Legends, Counter-Strike 2 o Deadlock es cada clip, con su KDA y resultado, y crea videos de highlights.",
       "titles": {
         "settings": "Partidas"
       },
       "rules": {
-        "network": "Lee tus partidas de los juegos en esta PC, y nombres e imágenes de los archivos públicos de Riot. Solo envía un clip si eliges Discord o tu teléfono.",
+        "network": "Lee tus partidas de los juegos en esta PC, y nombres e imágenes de los archivos públicos de Riot. Si activas Deadlock, consulta cada partida en deadlock-api.com solo por su número. Solo envía un clip si eliges Discord o tu teléfono.",
         "clips": "Lee tus clips, les pone etiquetas si lo activas y crea videos nuevos con ellos.",
         "credentials": "Guarda el webhook de tu canal de Discord en el Administrador de credenciales de Windows.",
         "background": "Sigue tus partidas aunque la ventana de Backspin esté cerrada.",

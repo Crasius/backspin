@@ -12,14 +12,17 @@
 //!   [`sessions`]).
 //! - **In Counter-Strike 2** the score comes from the game's own Game State Integration
 //!   ([`cs2`]), once the user switched that on.
+//! - **In Deadlock** the game's log tells when a match ran, and a public service how it went
+//!   ([`deadlock`]), once the user switched that on.
 //! - **On the user's click** it makes one video of a match's best kills ([`montage`]) or a copy
 //!   with a clean microphone ([`voice`]), or sends a clip to the user's Discord channel
 //!   ([`discord`]): one job at a time ([`jobs`]).
 //! - **By itself**, each behind a switch that starts off ([`page`], [`prefs`]): tags, the video
 //!   after a match and the recording of whole matches ([`auto`]).
 //!
-//! It opens no window. Nothing goes past this PC but a clip the user sends. It changes no video it
-//! did not make, and in a clip's file only the tags.
+//! It opens no window. Nothing goes past this PC but a clip the user sends and, with its switch on,
+//! the number of a Deadlock match. It changes no video it did not make, and in a clip's file only
+//! the tags.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 bsp_i18n::catalog!("en", "de", "es");
@@ -31,6 +34,7 @@ mod card;
 mod client;
 mod clips;
 mod cs2;
+mod deadlock;
 mod discord;
 mod export;
 mod feeds;
@@ -50,6 +54,7 @@ mod sheet;
 mod tagging;
 mod told;
 mod voice;
+mod vpk;
 mod whole;
 mod words;
 
@@ -100,6 +105,8 @@ enum Mail {
     Ended(Asker, Ended),
     Game(PollUpdate),
     Cs2(Box<cs2::Report>),
+    /// What was asked of Deadlock's last matches.
+    Deadlock(Box<deadlock::follow::Brought>),
     Recorder(Heard),
     /// The kills of the matches were copied but for these.
     Feeds(Vec<(i64, i64)>),
@@ -174,6 +181,7 @@ fn run() -> io::Result<()> {
                 break;
             }
             desk.look();
+            desk.follow_deadlock();
             desk.settle();
             next_look = QpcClock.now() + LOOK;
         }
@@ -247,6 +255,7 @@ struct Desk {
     /// Counter-Strike 2's posts, while they are wanted.
     feed: Option<GsiListener>,
     cs2_problem: Option<Kept>,
+    deadlock: deadlock::follow::State,
     whole: Whole,
     /// The game and the time of every match's end, until its video is seen to.
     over: Vec<(&'static str, i64)>,
@@ -282,6 +291,7 @@ impl Desk {
             views: HashMap::new(),
             feed: None,
             cs2_problem: None,
+            deadlock: deadlock::follow::State::default(),
             whole: Whole::default(),
             over: Vec::new(),
             waiting: Vec::new(),
@@ -298,6 +308,7 @@ impl Desk {
             Mail::Ended(asker, ended) => self.on_ended(asker, ended),
             Mail::Game(update) => self.on_game(&update),
             Mail::Cs2(report) => self.on_cs2(&report),
+            Mail::Deadlock(brought) => self.on_deadlock(*brought),
             Mail::Recorder(heard) => self.whole.hear(&heard),
             Mail::Feeds(missing) => self.on_feeds(missing),
             Mail::Page(ask) => self.on_ask(ask),

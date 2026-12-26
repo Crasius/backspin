@@ -1,6 +1,6 @@
 //! What the add-on does by itself, each only while its switch is on ([`crate::prefs`]): reading
-//! Counter-Strike 2's score, recording whole matches, and tagging and the videos of a match once
-//! it is over. Nothing here goes past this PC.
+//! Counter-Strike 2's score, following Deadlock, recording whole matches, and tagging and the videos of a match once
+//! it is over.
 
 use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
@@ -10,6 +10,7 @@ use bsp_ipc::default_pipe_name;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 
 use crate::cs2::{self, Report};
+use crate::deadlock;
 use crate::page::Ask;
 use crate::prefs::{self, Prefs};
 use crate::told::Known;
@@ -20,13 +21,15 @@ const SETTLES: i64 = 60_000;
 /// How long the game may post nothing before its match counts as left, in milliseconds: it posts
 /// every 30 s at least.
 const SILENT: i64 = 90_000;
+/// How long the video of a Deadlock match waits for its summary, in milliseconds (our own).
+const TELLS: i64 = 15 * 60_000;
 /// How long the program's end waits for the recorder to stop (our own).
 const STOPS: TimeSpan = TimeSpan::from_secs(3);
 
 impl Desk {
     /// Whether a match of any game runs.
     pub fn is_playing(&self) -> bool {
-        self.in_match || self.known.cs2.is_running()
+        self.in_match || self.known.cs2.is_running() || self.known.deadlock.is_running()
     }
 
     /// Takes the user's switches from the page.
@@ -72,6 +75,9 @@ impl Desk {
                 tracing::warn!("The sides' emblems were not copied: {error}");
             }
         }
+        if !self.prefs.deadlock {
+            self.known.deadlock.close();
+        }
         self.record();
     }
 
@@ -81,6 +87,7 @@ impl Desk {
         shown.prefs = self.prefs;
         shown.has_channel = discord::is_set();
         shown.cs2_problem.clone_from(&self.cs2_problem);
+        shown.deadlock_problem.clone_from(&self.deadlock.problem);
     }
 
     pub fn on_cs2(&mut self, report: &Report) {
@@ -90,9 +97,13 @@ impl Desk {
     }
 
     /// When the last match of `game` was over. Counter-Strike 2's is noticed late when the game
-    /// just closed.
+    /// just closed, Deadlock's at the next look.
     fn ended(&self, game: &str) -> i64 {
-        let last = (game == cs2::GAME.id).then(|| self.known.cs2.last_ended()).flatten();
+        let last = match game {
+            _ if game == cs2::GAME.id => self.known.cs2.last_ended(),
+            _ if game == deadlock::GAME.id => self.known.deadlock.last_ended(),
+            _ => None,
+        };
         last.unwrap_or_else(now)
     }
 
@@ -155,7 +166,13 @@ impl Desk {
         }
         // A recorder that was not there yet, or went away.
         self.record();
-        let is_settled = self.over.iter().all(|(_, at)| now() - at >= SETTLES);
+        let is_told = |game: &str, at| {
+            game != deadlock::GAME.id
+                || !self.prefs.deadlock
+                || !self.known.deadlock.is_open(at, now(), TELLS)
+        };
+        let is_settled = |(game, at): &(&str, i64)| now() - at >= SETTLES && is_told(game, *at);
+        let is_settled = self.over.iter().all(is_settled);
         if self.is_playing() || !is_settled {
             return;
         }

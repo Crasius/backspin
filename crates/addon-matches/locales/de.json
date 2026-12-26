@@ -41,6 +41,10 @@
     "listener": "Kein Empfänger: {error}.",
     "file": "Die Datei für Counter-Strike 2 wurde nicht geschrieben: {error}."
   },
+  "deadlock": {
+    "not_found": "Deadlock wurde in keiner Steam-Bibliothek gefunden.",
+    "no_log": "Deadlock hat kein Protokoll geschrieben. In Steam: Deadlock, Eigenschaften, Startoptionen, -condebug eintragen."
+  },
   "export": {
     "no_recorder": "Der Recorder von Backspin wurde nicht gefunden.",
     "no_job": "Der Auftrag wurde nicht geschrieben: {error}.",
@@ -83,6 +87,8 @@
     "title": "Matches",
     "cs2": "Punktestand in Counter-Strike 2",
     "cs2_hint": "Starte das Spiel nach dem Einschalten einmal neu.",
+    "deadlock": "Deadlock-Matches",
+    "deadlock_hint": "Held, KDA und Ergebnis nach dem Match. Fragt deadlock-api.com nur mit der Match-Nummer.",
     "tags": "Clips taggen",
     "tags_hint": "Champion oder Karte, Modus, Ergebnis und beste Kills.",
     "highlights": "Highlights nach jedem Match",
@@ -110,13 +116,17 @@
     "victory": "Sieg",
     "defeat": "Niederlage",
     "draw": "Unentschieden",
-    "place": "{place}. Platz"
+    "place": "{place}. Platz",
+    "deadlock": "Deadlock-Match",
+    "unscored": "Ohne Wertung"
   },
   "mode": {
     "rift": "Kluft der Beschwörer",
     "mayhem": "ARAM: Mayhem",
     "arena": "Arena",
-    "practice": "Übungstool"
+    "practice": "Übungstool",
+    "brawl": "Straßenkampf",
+    "standard": "Standard"
   },
   "role": {
     "top": "Top-Spieler",

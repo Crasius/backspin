@@ -39,6 +39,8 @@ pub struct Model {
     pub has_channel: bool,
     /// Why the score of Counter-Strike 2 is not read although it is switched on.
     pub cs2_problem: Option<Kept>,
+    /// Why Deadlock's matches are not followed although that is switched on.
+    pub deadlock_problem: Option<Kept>,
 }
 
 /// What the user asked for.
@@ -108,9 +110,10 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
     group_title(ui, t!("page.title"));
     card(ui, None, |ui, rows| {
         let mut prefs = model.prefs;
-        let Prefs { cs2, tags, highlights, play, whole } = &mut prefs;
-        let all: [(&str, &str, &mut bool); 5] = [
+        let Prefs { cs2, deadlock, tags, highlights, play, whole } = &mut prefs;
+        let all: [(&str, &str, &mut bool); 6] = [
             (t!("page.cs2"), t!("page.cs2_hint"), cs2),
+            (t!("page.deadlock"), t!("page.deadlock_hint"), deadlock),
             (t!("page.tags"), t!("page.tags_hint"), tags),
             (t!("page.highlights"), t!("page.highlights_hint"), highlights),
             (t!("page.play"), t!("page.play_hint"), play),
@@ -128,7 +131,11 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
                 }
             });
         }
-        if let Some(problem) = model.cs2_problem.as_ref().filter(|_| model.prefs.cs2) {
+        let problems = [
+            model.cs2_problem.as_ref().filter(|_| model.prefs.cs2),
+            model.deadlock_problem.as_ref().filter(|_| model.prefs.deadlock),
+        ];
+        for problem in problems.into_iter().flatten() {
             message(ui, &problem.said(), Tone::Warning, None);
         }
         if prefs != model.prefs {
@@ -169,7 +176,7 @@ mod tests {
     fn harness(model: Model, tone: Theme, width: f32) -> Harness<'static, State> {
         let egui_theme = if tone == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
         Harness::builder()
-            .with_size(vec2(width, 560.0))
+            .with_size(vec2(width, 680.0))
             .with_theme(egui_theme)
             .with_context_setup(move |ctx| {
                 test_support::install_with(ctx, tone);
@@ -240,14 +247,24 @@ mod tests {
 
     #[test]
     fn a_problem_shows_while_its_switch_is_on() {
+        let all = Prefs {
+            cs2: true,
+            deadlock: true,
+            tags: true,
+            highlights: true,
+            play: true,
+            whole: true,
+        };
         let mut model = Model {
-            prefs: Prefs { cs2: true, tags: true, highlights: true, play: true, whole: false },
+            prefs: Prefs { whole: false, ..all },
             has_channel: true,
             cs2_problem: Some(bsp_i18n::kept!("cs2.not_found")),
+            deadlock_problem: Some(bsp_i18n::kept!("deadlock.no_log")),
         };
         let mut on = harness(model.clone(), Theme::Dark, 640.0);
         on.run();
         on.get_by_label_contains("was not found");
+        on.get_by_label_contains("wrote no log");
         shot(&mut on, "on-narrow");
         on.get_by_label("Remove").click();
         on.run();

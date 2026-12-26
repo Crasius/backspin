@@ -81,6 +81,11 @@ pub fn read(stats: &serde_json::Value, shelf: &Shelf) -> Build {
 }
 
 impl Build {
+    /// Of a game that tells the damage alone.
+    pub fn of_damage(damage: u64) -> Self {
+        Self { damage, ..Self::default() }
+    }
+
     /// Its pieces by the folder of their pictures.
     fn sets(&self) -> [(&'static str, &[Piece]); 2] {
         [("augments", &self.augments), ("items", &self.items)]

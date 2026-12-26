@@ -19,7 +19,8 @@ const HEIGHT: f32 = 720.0;
 /// What a title says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Card {
-    /// The champion's art, a JPEG, or the map's picture, a PNG.
+    /// The champion's art, a JPEG, or a PNG that fills the title as it is: a map's picture or
+    /// a Deadlock hero's.
     pub art: Option<PathBuf>,
     /// The emblem of the side the user played on, a PNG.
     pub emblem: Option<PathBuf>,
@@ -60,9 +61,9 @@ impl Card {
             let bytes = BASE64.encode(bytes);
             Some(format!(r#"<image {place} href="data:image/{kind};base64,{bytes}"/>"#))
         };
-        let is_map = self.art.as_ref().is_some_and(|art| art.extension() == Some("png".as_ref()));
+        let is_whole = self.art.as_ref().is_some_and(|art| art.extension() == Some("png".as_ref()));
         // The champion stands in the art's middle; the words need the left side.
-        let (from, kind) = if is_map { (0.0, "png") } else { (width * 0.2, "jpeg") };
+        let (from, kind) = if is_whole { (0.0, "png") } else { (width * 0.2, "jpeg") };
         let place = format!(
             r#"x="{from}" y="0" width="{width}" height="720" preserveAspectRatio="xMidYMid slice""#
         );

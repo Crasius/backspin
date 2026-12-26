@@ -41,6 +41,10 @@
     "listener": "No listener: {error}.",
     "file": "Counter-Strike 2's file was not written: {error}."
   },
+  "deadlock": {
+    "not_found": "Deadlock was not found in a Steam library.",
+    "no_log": "Deadlock wrote no log. In Steam: Deadlock, Properties, Launch Options, add -condebug."
+  },
   "export": {
     "no_recorder": "Backspin's recorder was not found.",
     "no_job": "The job was not written: {error}.",
@@ -83,6 +87,8 @@
     "title": "Matches",
     "cs2": "Counter-Strike 2 score",
     "cs2_hint": "Restart the game once after switching it on.",
+    "deadlock": "Deadlock matches",
+    "deadlock_hint": "Hero, KDA and result after the match. Asks deadlock-api.com by the match number only.",
     "tags": "Tag clips",
     "tags_hint": "Champion or map, mode, result and best kills.",
     "highlights": "Highlights after every match",
@@ -110,13 +116,17 @@
     "victory": "Victory",
     "defeat": "Defeat",
     "draw": "Draw",
-    "place": "{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place"
+    "place": "{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+    "deadlock": "Deadlock match",
+    "unscored": "Not scored"
   },
   "mode": {
     "rift": "Summoner's Rift",
     "mayhem": "ARAM: Mayhem",
     "arena": "Arena",
-    "practice": "Practice Tool"
+    "practice": "Practice Tool",
+    "brawl": "Street Brawl",
+    "standard": "Standard"
   },
   "role": {
     "top": "Top player",

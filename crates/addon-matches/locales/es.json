@@ -41,6 +41,10 @@
     "listener": "No se puede escuchar al juego: {error}.",
     "file": "No se escribió el archivo de Counter-Strike 2: {error}."
   },
+  "deadlock": {
+    "not_found": "No se encontró Deadlock en ninguna biblioteca de Steam.",
+    "no_log": "Deadlock no escribió su registro. En Steam: Deadlock, Propiedades, Opciones de lanzamiento, agrega -condebug."
+  },
   "export": {
     "no_recorder": "No se encontró el grabador de Backspin.",
     "no_job": "No se escribió la tarea: {error}.",
@@ -83,6 +87,8 @@
     "title": "Partidas",
     "cs2": "Marcador de Counter-Strike 2",
     "cs2_hint": "Reinicia el juego una vez después de activarlo.",
+    "deadlock": "Partidas de Deadlock",
+    "deadlock_hint": "Héroe, KDA y resultado al terminar. Consulta deadlock-api.com solo con el número de la partida.",
     "tags": "Etiquetar clips",
     "tags_hint": "Campeón o mapa, modo, resultado y mejores kills.",
     "highlights": "Highlights después de cada partida",
@@ -110,13 +116,17 @@
     "victory": "Victoria",
     "defeat": "Derrota",
     "draw": "Empate",
-    "place": "{place}.º lugar"
+    "place": "{place}.º lugar",
+    "deadlock": "Partida de Deadlock",
+    "unscored": "Sin puntuación"
   },
   "mode": {
     "rift": "Grieta del Invocador",
     "mayhem": "ARAM: Caos",
     "arena": "Arena",
-    "practice": "Herramienta de práctica"
+    "practice": "Herramienta de práctica",
+    "brawl": "Pelea callejera",
+    "standard": "Estándar"
   },
   "role": {
     "top": "Top player",

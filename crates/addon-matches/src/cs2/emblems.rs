@@ -1,24 +1,20 @@
 //! The emblems of the two sides and the pictures of the maps, copied once from the user's own
 //! Counter-Strike 2: none ships with the add-on. The game keeps them inside its package `pak01`:
 //! the emblems as SVG, the maps' loading pictures as PNG behind a header.
-//!
-//! The package's index (Valve's VPK format): a header, then names as zero-ended texts in three
-//! levels (extension, folder, file), each file followed by where its bytes are.
 
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_store::atomic;
 use resvg::{tiny_skia, usvg};
 
 use super::Side;
+use crate::vpk::{find, index};
 
 /// The picture's side in pixels: sharp at the library's size on a scaled display.
 const SIZE: u32 = 128;
-/// The most bytes read of the index, of an emblem and of a map (our own; they are about 20 MB, 9 KB
-/// and 4 MB).
-const MOST_INDEX: u32 = 256 << 20;
+/// The most bytes read of an emblem and of a map (our own; they are about 9 KB and 4 MB).
 const MOST_EMBLEM: u32 = 1 << 20;
 const MOST_MAP: u32 = 32 << 20;
 /// Where the package holds the maps' pictures, 1920 by 1080.
@@ -94,95 +90,6 @@ fn file(folder: &Path, side: Side) -> PathBuf {
         Side::Ct => "ct.png",
         Side::T => "t.png",
     })
-}
-
-/// Where a file of the package lies.
-#[derive(Debug, PartialEq, Eq)]
-struct Entry {
-    archive: u16,
-    offset: u32,
-    length: u32,
-}
-
-impl Entry {
-    /// Its bytes from the archives in the `game` folder, `most` at the most.
-    fn read(&self, game: &Path, most: u32) -> io::Result<Vec<u8>> {
-        let mut archive = File::open(game.join(format!("pak01_{:03}.vpk", self.archive)))?;
-        archive.seek(SeekFrom::Start(self.offset.into()))?;
-        read(&mut archive, self.length, most)
-    }
-}
-
-/// The names part of a package's index file.
-fn index(package: &mut impl Read) -> io::Result<Vec<u8>> {
-    let mut number = || {
-        let mut bytes = [0; 4];
-        package.read_exact(&mut bytes).map(|()| u32::from_le_bytes(bytes))
-    };
-    let (signature, version, length) = (number()?, number()?, number()?);
-    if signature != 0x55AA_1234 || !(1..=2).contains(&version) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "no package of the game"));
-    }
-    if version == 2 {
-        for _ in 0..4 {
-            number()?;
-        }
-    }
-    read(package, length, MOST_INDEX)
-}
-
-fn read(from: &mut impl Read, length: u32, most: u32) -> io::Result<Vec<u8>> {
-    if length > most {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "too large"));
-    }
-    let mut bytes = Vec::new();
-    from.take(length.into()).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// The file `folder`/`name`.`extension` in the names `index` (module doc).
-fn find(index: &[u8], extension: &str, folder: &str, name: &str) -> Option<Entry> {
-    let mut left = index;
-    loop {
-        let of_extension = text(&mut left)?;
-        if of_extension.is_empty() {
-            return None;
-        }
-        loop {
-            let of_folder = text(&mut left)?;
-            if of_folder.is_empty() {
-                break;
-            }
-            loop {
-                let of_name = text(&mut left)?;
-                if of_name.is_empty() {
-                    break;
-                }
-                // Checksum, bytes kept in the index, archive, offset, length, end mark.
-                let (entry, rest) = left.split_first_chunk::<18>()?;
-                let [_, _, _, _, k0, k1, a0, a1, o0, o1, o2, o3, l0, l1, l2, l3, _, _] = *entry;
-                left = rest.get(usize::from(u16::from_le_bytes([k0, k1]))..)?;
-                let is_it = of_extension == extension.as_bytes()
-                    && of_folder == folder.as_bytes()
-                    && of_name == name.as_bytes();
-                if is_it {
-                    return Some(Entry {
-                        archive: u16::from_le_bytes([a0, a1]),
-                        offset: u32::from_le_bytes([o0, o1, o2, o3]),
-                        length: u32::from_le_bytes([l0, l1, l2, l3]),
-                    });
-                }
-            }
-        }
-    }
-}
-
-/// The text at the start of `left`, which moves behind its end.
-fn text<'a>(left: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let end = left.iter().position(|byte| *byte == 0)?;
-    let (text, rest) = left.split_at(end);
-    *left = rest.get(1..)?;
-    Some(text)
 }
 
 /// The PNG of the drawing inside `compiled`, the game's wrapper around an SVG text.

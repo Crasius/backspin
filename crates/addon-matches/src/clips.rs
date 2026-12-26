@@ -231,7 +231,7 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
         _ if play.run < 2 => "",
         // The game's own word is still to come: better none than a wrong one.
         _ if feeds::is_due(clip, known) => "",
-        game if game == game_league::GAME.id => streaks::league_name(play.run),
+        game if game != cs2::GAME.id => streaks::league_name(play.run),
         _ => {
             let runs = streaks::of_clip(&clip.sidecar);
             runs.iter().filter(ends).max_by_key(|run| run.kills).map_or("", |run| run.name)
@@ -441,6 +441,7 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
     // One clip carries its match's pictures for all.
     for group in slots.iter_mut().filter_map(|slot| slot.group.as_mut()) {
         let Some(build) = builds.remove(&group.id).flatten() else { continue };
+        // Only League tells pictures.
         let pictures = build.pictures(known.league.folder());
         if fits(size(&pictures) + PICTURES_KEY) {
             group.pictures = pictures;

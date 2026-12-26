@@ -1,6 +1,6 @@
 [package]
 name = "addon-matches"
-description = "The matches add-on's program: reads the user's score and result from League of Legends' and Counter-Strike 2's own local feeds, groups and tags the clips of a match, makes its highlights video and sends a clip to Discord on the user's click."
+description = "The matches add-on's program: reads the user's score and result from League of Legends' and Counter-Strike 2's own local feeds and Deadlock's log, groups and tags the clips of a match, makes its highlights video and sends a clip to Discord on the user's click."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

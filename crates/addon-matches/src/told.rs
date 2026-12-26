@@ -10,6 +10,7 @@ use bsp_model::clip::{Sidecar, streaks};
 
 use crate::card::Card;
 use crate::cs2::{self, Games, Played};
+use crate::deadlock::{self, summary::Summary};
 use crate::matches::{Match, Matches};
 use crate::{looks, portraits, words};
 
@@ -17,6 +18,7 @@ use crate::{looks, portraits, words};
 pub struct Known {
     pub league: Matches,
     pub cs2: Games,
+    pub deadlock: deadlock::Games,
 }
 
 /// A clip's match (module doc).
@@ -35,7 +37,11 @@ pub struct Told {
 
 impl Known {
     pub fn open(folder: &Path) -> Self {
-        Self { league: Matches::open(folder.to_owned()), cs2: Games::open(folder.join("cs2")) }
+        Self {
+            league: Matches::open(folder.to_owned()),
+            cs2: Games::open(folder.join("cs2")),
+            deadlock: deadlock::Games::open(folder.join("deadlock")),
+        }
     }
 
     /// The match of the game `game` that ran at `at`.
@@ -44,6 +50,8 @@ impl Known {
             self.league.of_clip(at).map(|found| league(found, self.league.folder()))
         } else if game == cs2::GAME.id {
             self.cs2.of_clip(at).map(|found| shooter(found, self.cs2.folder()))
+        } else if game == deadlock::GAME.id {
+            self.deadlock.of_clip(at).map(|found| fought(found, &self.deadlock))
         } else {
             None
         }
@@ -52,6 +60,17 @@ impl Known {
     /// The title of a play in the match of `game` that ran at `at`, without its run: the player,
     /// where they played, and their champion with its skin, as far as it is known.
     pub fn card(&self, game: &str, at: i64) -> Option<Card> {
+        if game == deadlock::GAME.id {
+            let found = self.deadlock.of_clip(at)?;
+            let of = found.summary.as_ref()?;
+            return Some(Card {
+                art: deadlock::art::title(self.deadlock.folder(), of.hero),
+                name: cs2::steam_name().unwrap_or_default(),
+                place: brawl(of).to_owned(),
+                title: fought(found, &self.deadlock).label,
+                ..Card::default()
+            });
+        }
         if game != game_league::GAME.id {
             let found = self.cs2.of_clip(at).filter(|_| game == cs2::GAME.id)?;
             let mut card = self.on_map(&found.map, Some(found.mode.as_str()));
@@ -157,6 +176,63 @@ fn shooter(found: &Played, folder: &Path) -> Told {
     }
 }
 
+/// A Deadlock match; without its summary only that and how long it ran is known.
+fn fought(found: &deadlock::Played, games: &deadlock::Games) -> Told {
+    let minutes = |seconds: i64| format!("{} min", seconds / 60);
+    let group = Group {
+        id: format!("deadlock {}", found.id),
+        at: found.started,
+        title: t!("match.deadlock").to_owned(),
+        result: None,
+        details: minutes((found.ended - found.started) / 1000),
+        pictures: Vec::new(),
+    };
+    let Some(of) = &found.summary else {
+        let label = group.title.clone();
+        return Told { beside_picture: label.clone(), label, picture: None, tags: vec![], group };
+    };
+    let numbers = format!("{}/{}/{}", of.kills, of.deaths, of.assists);
+    let hero = games.heroes().and_then(|heroes| Some(heroes.get(&of.hero)?.name.clone()));
+    let title = [hero.clone().unwrap_or_default(), numbers.clone()].join(" ").trim().to_owned();
+    let word = of.won.map(|won| if won { t!("match.victory") } else { t!("match.defeat") });
+    let result = word.map(|word| {
+        let rounds = of.rounds.map(|(ours, theirs)| format!(" {ours}-{theirs}"));
+        let tone = if of.won == Some(true) { Tone::Good } else { Tone::Bad };
+        SlotLine { text: format!("{word}{}", rounds.unwrap_or_default()), tone }
+    });
+    let with = |text: &str, joint: &str| {
+        let rest = result.as_ref().map(|result| format!("{joint}{}", result.text));
+        format!("{text}{}", rest.unwrap_or_default())
+    };
+    let about = [
+        Some(brawl(of).to_owned()),
+        of.won.is_none().then(|| t!("match.unscored").to_owned()),
+        of.is_mvp.then(|| "MVP".to_owned()),
+        Some(minutes(of.seconds)),
+    ];
+    Told {
+        label: with(&title, ", "),
+        picture: portraits::of(games.folder(), of.hero),
+        beside_picture: with(&numbers, " "),
+        tags: hero
+            .into_iter()
+            .chain([brawl(of).to_owned()])
+            .chain(word.map(str::to_owned))
+            .collect(),
+        group: Group {
+            title,
+            details: about.into_iter().flatten().collect::<Vec<_>>().join(", "),
+            result,
+            ..group
+        },
+    }
+}
+
+/// The mode of the Deadlock match `of`, as the game calls it.
+fn brawl(of: &Summary) -> &'static str {
+    if of.is_brawl { t!("mode.brawl") } else { t!("mode.standard") }
+}
+
 /// The name of the best run of kills in the clip `sidecar`, of two or more.
 pub fn best_run(sidecar: &Sidecar) -> Option<&'static str> {
     let runs = streaks::of_clip(sidecar).into_iter().filter(|run| run.kills > 1);
@@ -182,6 +258,30 @@ mod tests {
             over,
             player: None,
         }
+    }
+
+    #[test]
+    fn a_match_of_deadlock_reads_with_its_hero() {
+        let root = std::env::temp_dir().join(format!("bsp-told-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let games = deadlock::tests::told(root.clone());
+        let found = games.of_clip(1_798_314_312_000).unwrap();
+        let told = fought(found, &games);
+        assert_eq!(told.label, "Talon 5/0/7, Victory 3-0");
+        assert_eq!(told.beside_picture, "5/0/7 Victory 3-0");
+        assert_eq!(told.group.details, "Street Brawl, MVP, 9 min");
+        assert_eq!(told.group.result.unwrap().tone, Tone::Good);
+        assert_eq!(told.tags, ["Talon", "Street Brawl", "Victory"]);
+        let untold = deadlock::Played { summary: None, ..found.clone() };
+        let told = fought(&untold, &games);
+        assert_eq!((told.label.as_str(), &told.group.result), ("Deadlock match", &None));
+        assert_eq!(told.group.details, "9 min");
+        let mut unscored = found.clone();
+        unscored.summary.as_mut().unwrap().won = None;
+        let told = fought(&unscored, &games);
+        assert_eq!(told.label, "Talon 5/0/7");
+        assert_eq!(told.group.details, "Street Brawl, Not scored, MVP, 9 min");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

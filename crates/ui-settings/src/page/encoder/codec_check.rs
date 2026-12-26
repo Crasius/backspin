@@ -18,6 +18,7 @@ use bsp_model::control::EncodeSupport;
 use bsp_model::settings::GpuChoice;
 use ui_base::runtime::Spawner;
 
+use super::recommended;
 use crate::page::SettingsPage;
 
 /// Tries one codec on the saved graphics card; `None` when it could not be tried at all. Blocks.
@@ -26,12 +27,24 @@ pub type CodecProbe = fn(VideoCodec) -> Option<CodecVerdict>;
 /// What the test found, codec by codec.
 pub(crate) type Tried = Vec<(VideoCodec, CodecVerdict)>;
 
+/// Where the test of one codec stands, for the welcome page of a first start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodecTest {
+    NotTested,
+    Running,
+    Found(CodecVerdict),
+}
+
 pub(crate) struct CodecCheck {
     probe: CodecProbe,
     spawner: Spawner,
     state: State,
     /// The graphics card the state is about.
     gpu: Option<GpuChoice>,
+    /// The main monitor's refresh rate, and whether a first start still waits to take what is
+    /// recommended ([`super::recommended`]).
+    pub(super) refresh_hz: Option<u32>,
+    pub(super) takes_advice: bool,
 }
 
 enum State {
@@ -44,8 +57,8 @@ enum State {
 }
 
 impl CodecCheck {
-    pub(crate) fn new(probe: CodecProbe, spawner: Spawner) -> Self {
-        Self { probe, spawner, state: State::NotAsked, gpu: None }
+    pub(crate) fn new(probe: CodecProbe, refresh_hz: Option<u32>, spawner: Spawner) -> Self {
+        Self { probe, spawner, state: State::NotAsked, gpu: None, refresh_hz, takes_advice: false }
     }
 
     /// Asks for a test unless one is under way.
@@ -107,13 +120,26 @@ impl CodecCheck {
     pub(crate) fn tried(&self) -> &[(VideoCodec, CodecVerdict)] {
         if let State::Done(tried) = &self.state { tried } else { &[] }
     }
+
+    /// What is known of `codec` so far.
+    pub(crate) fn of(&self, codec: VideoCodec) -> CodecTest {
+        let (State::Running(_, tried) | State::Done(tried)) = &self.state else {
+            return if self.is_running() { CodecTest::Running } else { CodecTest::NotTested };
+        };
+        match tried.iter().find(|(tested, _)| *tested == codec) {
+            Some((_, verdict)) => CodecTest::Found(*verdict),
+            None if self.is_running() => CodecTest::Running,
+            None => CodecTest::NotTested,
+        }
+    }
 }
 
 /// The page's poll ([`CodecCheck::poll`]); new results change what the Codec row says.
-pub(crate) fn poll(page: &mut SettingsPage) {
+pub(crate) fn poll(page: &mut SettingsPage, now: f64) {
     if page.codec_check.poll(page.draft.general.gpu.as_ref(), page.saver.is_busy()) {
         page.refresh();
     }
+    recommended::poll(page, now);
 }
 
 /// Tests every codec on the graphics card, as the Codec test row's button does.
@@ -125,6 +151,10 @@ pub(crate) fn is_running(page: &SettingsPage) -> bool {
     page.codec_check.is_running()
 }
 
+/// Where the test of `codec` stands.
+pub fn result(page: &SettingsPage, codec: VideoCodec) -> CodecTest {
+    page.codec_check.of(codec)
+}
 /// The row's hint: what the test does, or what it found.
 pub(crate) fn hint(page: &SettingsPage) -> String {
     let check = &page.codec_check;

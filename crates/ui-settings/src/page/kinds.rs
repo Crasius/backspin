@@ -50,6 +50,9 @@ pub struct Setup {
     pub playback: PlaybackProbe,
     /// Tries one codec on the graphics card (`crate::page::encoder::codec_check`).
     pub check_codec: CodecProbe,
+    /// The main monitor's refresh rate (`ui_base::platform::main_refresh_hz`), for what is
+    /// recommended to a new user.
+    pub refresh_hz: Option<u32>,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
     /// the library's picture source in the app, synthetic frames in tests.
     pub frames: Frames,
@@ -159,6 +162,8 @@ pub enum Action {
     OpenSupport,
     /// Storage's "Where clips go": a place was picked, or its line's button pressed.
     Place(PlaceAsked),
+    /// General's "Setup": the shell's setup of a first start again.
+    SetUp,
     /// Storage's "Move clips".
     Move(MoveAsked),
 }

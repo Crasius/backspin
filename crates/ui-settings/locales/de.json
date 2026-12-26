@@ -119,6 +119,9 @@
     "start_with_windows_also": "autostart",
     "theme": "Design",
     "theme_also": "dunkel hell",
+    "set_up": "Einrichtung",
+    "set_up_hint": "Willkommen, was zu diesem PC passt, und deine Spiele.",
+    "set_up_start": "Einrichtung starten",
     "clip_sound": "Ton beim Speichern eines Clips",
     "clip_sound_hint": "Die einzige Rückmeldung, während du spielst.",
     "best_clip": "Besten Clip jedes Tages groß zeigen",
@@ -800,5 +803,13 @@
     "missing": "Nicht auf dieser Grafikkarte: {codecs}.",
     "in_use": "{codec} hat den Test auf dieser Grafikkarte nicht bestanden. Aktualisiere den Treiber und teste noch einmal.",
     "use": "{codec} nutzen"
+  },
+  "setup": {
+    "recommended": "Empfohlen für diesen PC.",
+    "recommends": "Empfohlen: {value}.",
+    "screen": "{width} x {height} bei {hz} Hz",
+    "screen_only": "{width} x {height}",
+    "one_step": "Ein Schritt, einmalig",
+    "ready": "Sofort bereit"
   }
 }

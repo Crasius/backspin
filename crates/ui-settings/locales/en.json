@@ -119,6 +119,9 @@
     "start_with_windows_also": "startup",
     "theme": "Theme",
     "theme_also": "dark light",
+    "set_up": "Setup",
+    "set_up_hint": "The welcome, what suits this PC, and your games.",
+    "set_up_start": "Start the setup",
     "clip_sound": "Sound when a clip is saved",
     "clip_sound_hint": "The only feedback while you play.",
     "best_clip": "Show the best clip of each day big",
@@ -800,5 +803,13 @@
     "missing": "Not on this graphics card: {codecs}.",
     "in_use": "{codec} failed the test on this graphics card. Update its driver and test again.",
     "use": "Use {codec}"
+  },
+  "setup": {
+    "recommended": "Recommended for this PC.",
+    "recommends": "Recommended: {value}.",
+    "screen": "{width} x {height} at {hz} Hz",
+    "screen_only": "{width} x {height}",
+    "one_step": "One step, once",
+    "ready": "Ready to go"
   }
 }

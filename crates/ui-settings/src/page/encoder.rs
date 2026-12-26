@@ -4,6 +4,7 @@
 //! have no board. The rules are `logic::fields`'; this reads the page's state for them.
 
 pub mod codec_check;
+pub mod recommended;
 
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, FullChroma};

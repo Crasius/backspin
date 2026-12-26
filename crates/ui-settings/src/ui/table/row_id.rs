@@ -64,6 +64,8 @@ pub(crate) enum RowId {
     /// The move of clips from one place to another; shown only while there is something to show.
     Move,
     StartWithWindows,
+    /// General's way back to the first start's setup, which the shell frames.
+    SetUp,
     Language,
     Theme,
     ClipSound,
@@ -202,6 +204,7 @@ impl RowId {
             | Self::OwnLicence
             | Self::ThirdParty
             | Self::CodecCheck
+            | Self::SetUp
             | Self::LogFiles
             | Self::SettingsFile
             | Self::Activity

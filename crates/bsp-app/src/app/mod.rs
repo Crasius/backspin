@@ -23,6 +23,7 @@ mod preview;
 mod quick;
 mod recodes;
 mod retention;
+mod setup;
 mod split;
 mod stage;
 mod status;
@@ -39,7 +40,7 @@ use bsp_ipc::Notice;
 use bsp_model::game::GameId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
-use bsp_store::json_file::LoadNote;
+use bsp_store::json_file::JsonLoad;
 use bsp_store::library::view::storage_by_game;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2};
 use ui_base::frame_stats::FrameStats;
@@ -106,6 +107,8 @@ struct PageOut {
     editor: Vec<EditorAction>,
     /// What the Add-ons page asked.
     addons: Option<addons::ui::list::Asked>,
+    /// What the first start's setup was asked.
+    setup: Option<setup::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     state: Option<egui::Response>,
 }
@@ -164,6 +167,8 @@ pub struct App {
     usage_of: Option<usize>,
     /// The machine's language, for "Match system" (`language`).
     system_language: &'static Language,
+    /// Where the first start's setup stands, while it shows (`setup`).
+    setup: Option<setup::Step>,
     /// What tells a second start that the window is up, until it did.
     window_up: Option<WindowUp>,
 }
@@ -208,6 +213,7 @@ impl App {
             free_space: parts.free_space,
             playback: ui_player::hardware::full_chroma,
             check_codec: parts.check_codec,
+            refresh_hz: parts.refresh_hz,
             frames: backdrop_frames(&sources.pictures),
             backdrops: ui_state.value.overlay_backdrops.clone(),
         };
@@ -228,7 +234,8 @@ impl App {
             sources,
             state_file: StateFile::new(paths.ui_state_file(), ui_state.value.clone()),
             paths,
-            settings: settings_page(setup, ui_state.note.as_ref()),
+            settings: settings_page(setup, &ui_state),
+            setup: (!ui_state.value.setup_seen).then_some(setup::Step::Welcome(None)),
             history: History::new(Page::Library),
             section: Section::Recording,
             settings_query: String::new(),
@@ -430,6 +437,9 @@ impl App {
                         frame::behind(&mut under);
                     }
                     match page {
+                        _ if self.setup.is_some() => {
+                            (out.setup, out.settings) = setup::show(&mut under, body, self);
+                        }
                         Page::Library => self.show_library(&mut under, body, &mut out),
                         page => self.show_settings(&mut under, body, page, &mut out),
                     }
@@ -606,6 +616,9 @@ impl eframe::App for App {
         if let Some(action) = out.settings {
             actions::run_settings_action(self, &ctx, action);
         }
+        if let Some(asked) = out.setup {
+            setup::run(self, &ctx, asked);
+        }
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
@@ -653,10 +666,14 @@ fn renderer(cc: &eframe::CreationContext<'_>) -> platform::gl::Renderer {
     cc.gl.as_deref().map(platform::gl::renderer).unwrap_or_default()
 }
 
-/// The settings page on `setup`, its activity log naming a UI state file that could not be read.
-fn settings_page(setup: Setup, note: Option<&LoadNote>) -> SettingsPage {
+/// The settings page on `setup`, its activity log naming a UI state file that could not be read;
+/// on a first start it sets itself up for the PC (`setup`).
+fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage {
     let mut page = SettingsPage::new(setup);
-    if let Some(note) = note {
+    if !ui_state.value.setup_seen {
+        ui_settings::recommended::first_start(&mut page);
+    }
+    if let Some(note) = &ui_state.note {
         page.log(Level::Warning, ui_state::state_note(note));
     }
     page

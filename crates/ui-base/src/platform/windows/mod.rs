@@ -105,6 +105,21 @@ pub fn lower_thread_priority() {
     unsafe { SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
+/// Refresh rate of the main monitor, where games open, as the display settings report it.
+pub fn main_refresh_hz() -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    let mode_size = u16::try_from(size_of::<DEVMODEW>()).unwrap_or(u16::MAX);
+    let mut mode = DEVMODEW { dmSize: mode_size, ..Default::default() };
+    // SAFETY: no name means the main display; `mode` carries its size and lives for the call.
+    let is_read =
+        unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &raw mut mode) }
+            != 0;
+    // 0 and 1 mean "the hardware default", not a rate.
+    (is_read && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
+}
+
 /// Refresh rate of the monitor the window is on, as the display settings report it.
 pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
     use windows_sys::Win32::Graphics::Gdi::{

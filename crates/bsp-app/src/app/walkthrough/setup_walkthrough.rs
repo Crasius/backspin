@@ -56,14 +56,20 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
         (recording.codec, recording.frame_rate, recording.rate_control),
         (VideoCodec::Hevc, 60, rate)
     );
+    let is_held = |stage: &Stage| ui_settings::quick::is_held(&stage.harness.state().settings);
+    assert!(!is_held(&stage), "a game runs, yet nothing waits for an Apply the setup has not");
     assert!(shots::save(&mut stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
     assert!(shows(&stage, "Your games"));
     assert!(shots::save(&mut stage.harness, "setup-3-games").is_ok());
     press(&mut stage, "Back");
     assert!(shows(&stage, "Set for this PC"));
+    stage.harness.get_by_role_and_label(Role::RadioButton, "120").click();
+    stage.settle();
+    assert!(is_held(&stage));
     press(&mut stage, "Next");
     press(&mut stage, "Start playing");
+    assert!(!is_held(&stage), "the setup's end applies what the user chose there");
     assert!(!shows(&stage, "Your games"));
     assert_eq!(stage.page(), Page::Library);
     let mut again = stage.into_world().start();

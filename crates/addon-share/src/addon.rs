@@ -1,20 +1,12 @@
 //! The add-on `share`: its manifest, the one the program was built with, and its words.
 //!
 //! The base reads the file `addons\share\addon.json` beside it ([`MANIFEST_JSON`], shipped from
-//! this crate's folder) before it starts the program, and `Hello`'s answer repeats it. A test
-//! holds the file and [`manifest`] to the same value, so the two never differ.
+//! this crate's folder) before it starts the program, and `Hello`'s answer repeats it: the program
+//! reads the same file ([`manifest`]).
 
-use std::collections::BTreeMap;
-
-use bsp_addon::CONTRACT;
-use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, ManifestWords, PagePlace, Playback, TargetAbilities, TargetDecl,
-    ViewDecl, ViewKind,
-};
+use bsp_addon::manifest::Manifest;
 use bsp_addon_kit::copies::Words;
 use bsp_i18n::{t, text};
-
-use crate::settings::{PLACE_ID, SHARE};
 
 /// The manifest as the package ships it (module doc).
 pub const MANIFEST_JSON: &str = include_str!("../addon.json");
@@ -40,50 +32,12 @@ pub(crate) const WORDS: Words = Words {
 
 /// The manifest the program was built with (module doc).
 pub fn manifest() -> Manifest {
-    let share = TargetDecl {
-        id: PLACE_ID.to_owned(),
-        label: "Network share".to_owned(),
-        abilities: TargetAbilities {
-            reads_ranges: true,
-            proves_copy: true,
-            keeps_bytes: true,
-            resumes: true,
-            needs_sign_in: false,
-            daily_count: false,
-        },
-        playback: Playback::OneTrack,
-    };
-    let page = ViewKind::Page {
-        title: "Network share".to_owned(),
-        icon: "hard_drives".to_owned(),
-        place: PagePlace::Settings,
-    };
-    let german = ManifestWords {
-        name: Some("Netzwerkfreigabe (NAS)".to_owned()),
-        description: Some(
-            "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.".to_owned(),
-        ),
-        titles: BTreeMap::from([(SETTINGS_VIEW.to_owned(), "Netzwerkfreigabe".to_owned())]),
-        labels: BTreeMap::from([(PLACE_ID.to_owned(), "Netzwerkfreigabe".to_owned())]),
-    };
-    Manifest {
-        id: SHARE.to_owned(),
-        name: "Network share (NAS)".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        author: "Backspin".to_owned(),
-        contract: CONTRACT,
-        exe: Some(EXE.to_owned()),
-        background: true,
-        hosts: Hosts::Configured,
-        own_window: false,
-        views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
-        capabilities: vec![Capability::Target { targets: vec![share] }],
-        translations: BTreeMap::from([("de".to_owned(), german)]),
-    }
+    serde_json::from_str(MANIFEST_JSON).expect("the shipped addon.json is a manifest")
 }
 
 #[cfg(test)]
 mod tests {
+    use bsp_addon::manifest::Capability;
     use bsp_cloud::target::Target as _;
     use bsp_cloud::target::share::ShareTarget;
 
@@ -92,7 +46,7 @@ mod tests {
     /// The shipped `addon.json`'s abilities are the share target's own.
     #[test]
     fn the_shipped_manifest_says_what_the_target_can() {
-        let shipped: Manifest = serde_json::from_str(MANIFEST_JSON).unwrap();
+        let shipped = manifest();
         let traits = ShareTarget::new(r"\\nas\clips", None).unwrap().traits();
         let Capability::Target { targets } = &shipped.capabilities[0] else { panic!() };
         let declared = targets[0].abilities;

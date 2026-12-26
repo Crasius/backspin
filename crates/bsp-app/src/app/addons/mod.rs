@@ -165,6 +165,14 @@ impl Addons {
         UsableAddons::of(&self.found, switches)
     }
 
+    /// Uninstalls the add-on at `at` of the list (`bsp_store::addons::uninstall`) and takes it off
+    /// the list; its link closes with the next [`Self::follow`].
+    pub fn uninstall(&mut self, at: usize) -> std::io::Result<Discovered> {
+        let found = self.found.get(at).ok_or(std::io::ErrorKind::NotFound)?;
+        bsp_store::addons::uninstall(&found.folder)?;
+        Ok(self.found.remove(at))
+    }
+
     /// Links every usable add-on and closes the link of one switched off (it gets `Shutdown`).
     /// Cheap when nothing changed.
     pub fn follow(&mut self, switches: &AddonSettings) {

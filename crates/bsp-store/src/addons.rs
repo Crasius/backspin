@@ -9,12 +9,16 @@
 //!   contract this build speaks, and switched on in the settings ([`UsableAddons`]). Retention
 //!   holds a video whose standing copy belongs to an add-on that is not usable
 //!   (`crate::retention`).
-//! - The product never writes into `addons\` (rule `desktop`); an add-on's own data lives in
-//!   [`AppPaths::addon_dir`](crate::AppPaths::addon_dir).
+//! - **Uninstalling** ([`uninstall`]) takes the manifest's name away in one rename, and from then on
+//!   nobody finds the add-on: not discovery, not the setup. Its program may still end, and Windows
+//!   deletes no program that runs, so the files go with a [`sweep`], at the latest at the app's next
+//!   start. Only a folder that carries the renamed manifest is swept. Nothing else writes into
+//!   `addons\`; an add-on's own data lives in
+//!   [`AppPaths::addon_dir`](crate::AppPaths::addon_dir) and stays.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, ManifestProblem, Standing};
@@ -22,6 +26,8 @@ use bsp_model::addon::AddonSettings;
 
 /// The folder beside the base's executables that holds the add-on packages.
 pub const ADDONS_FOLDER: &str = "addons";
+/// What the manifest of an uninstalled add-on is called until its folder is gone (module doc).
+const UNINSTALLED_FILE: &str = "addon.json.uninstalled";
 
 /// One add-on folder as discovery found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +79,35 @@ pub fn discover(base_dir: &Path) -> Vec<Discovered> {
         .into_iter()
         .map(|folder| Discovered { manifest: read_manifest(&folder), folder })
         .collect()
+}
+
+/// Uninstalls the add-on in the package folder `folder` (module doc); the rest goes with
+/// [`sweep_package`].
+pub fn uninstall(folder: &Path) -> io::Result<()> {
+    fs::rename(folder.join(MANIFEST_FILE), folder.join(UNINSTALLED_FILE))
+}
+
+/// Deletes what is left of the uninstalled add-ons in `base_dir\addons` (module doc).
+pub fn sweep(base_dir: &Path) {
+    let Ok(listing) = fs::read_dir(base_dir.join(ADDONS_FOLDER)) else { return };
+    for item in listing.filter_map(Result::ok) {
+        sweep_package(&item.path());
+    }
+}
+
+/// Deletes the package folder `folder` of an uninstalled add-on; an installed one stays. The
+/// renamed manifest goes last, so a folder whose program still runs is found again.
+pub fn sweep_package(folder: &Path) {
+    let mark = folder.join(UNINSTALLED_FILE);
+    if !mark.is_file() || folder.join(MANIFEST_FILE).exists() {
+        return;
+    }
+    let Ok(listing) = fs::read_dir(folder) else { return };
+    let rest = listing.filter_map(Result::ok).map(|item| item.path()).filter(|path| *path != mark);
+    let deleted = rest.map(fs::remove_file).filter(Result::is_err).count() == 0;
+    if deleted && fs::remove_dir_all(folder).is_ok() {
+        tracing::info!("an uninstalled add-on's folder is gone");
+    }
 }
 
 /// The manifest in `folder`, checked against the folder's name (`Manifest::problem`).
@@ -172,6 +207,34 @@ mod tests {
         switches.set_enabled(AddonId::new("upcoming").unwrap(), true);
         let usable = UsableAddons::of(&found, &switches);
         assert!(usable.contains("cloud-s3") && !usable.contains("upcoming"));
+    }
+
+    /// An uninstalled add-on is found no more at once, also while a file of it is held; the sweep
+    /// deletes its folder once nothing holds it, and touches no installed add-on.
+    #[test]
+    fn an_uninstalled_add_on_is_gone_at_once_and_its_folder_with_a_sweep() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let scratch = Scratch::new("addons-uninstall");
+        let base = scratch.path();
+        package(base, "cloud-s3", &manifest("cloud-s3", bsp_addon::CONTRACT));
+        package(base, "share", &manifest("share", bsp_addon::CONTRACT));
+        let folder = base.join(ADDONS_FOLDER).join("cloud-s3");
+        let program = folder.join("Backspin S3 Storage.exe");
+        fs::write(&program, "program").unwrap();
+        // As Windows holds a program that runs: nobody may delete it.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&program).unwrap();
+
+        uninstall(&folder).unwrap();
+        let ids = |base: &Path| -> Vec<String> {
+            discover(base).iter().filter_map(Discovered::id).map(str::to_owned).collect()
+        };
+        assert_eq!(ids(base), ["share"]);
+        sweep(base);
+        assert!(program.is_file(), "a held program stays for the next sweep");
+        drop(held);
+        sweep(base);
+        assert!(!folder.exists());
+        assert_eq!(ids(base), ["share"], "an installed one stays");
     }
 
     #[test]

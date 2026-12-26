@@ -252,11 +252,14 @@ fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
     run_addon(app, ctx, ask);
 }
 
-/// What the Add-ons page asked: an add-on's page, or an add-on started again.
+/// What the Add-ons page asked: an add-on's page, an add-on started again, or the question before
+/// one is uninstalled.
 pub fn on_addons_page(app: &mut App, ctx: &egui::Context, asked: super::addons::ui::list::Asked) {
+    use super::addons::ui::list::Asked;
     match asked {
-        super::addons::ui::list::Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
-        super::addons::ui::list::Asked::Restart(id) => app.addons.restart(&id),
+        Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
+        Asked::Restart(id) => app.addons.restart(&id),
+        Asked::Uninstall(at) => super::addons::ui::uninstall::ask(app, at),
     }
 }
 

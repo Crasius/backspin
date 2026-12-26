@@ -39,7 +39,7 @@ const S3: &str = "cloud-s3";
 const SHARE: &str = "share";
 /// A storage with a limit, as the contract allows one (`bsp_addon::message::status::Space`).
 const CLOUD: &str = "backspin-cloud";
-const S3_NAME: &str = "Cloud storage (S3)";
+const S3_NAME: &str = "Private Cloud";
 const SHARE_NAME: &str = "Network share (NAS)";
 const CLOUD_NAME: &str = "Backspin Cloud";
 const ROW: &str = "Copies off this PC";
@@ -215,7 +215,7 @@ fn a_pick_switches_the_place_on_opens_its_page_and_holds_after_a_restart() {
     open_list(&mut stage);
     let entries = stage.harness.query_all_by_role(Role::MenuItemCheckBox);
     let entries: Vec<String> = entries.filter_map(|entry| entry.accesskit_node().label()).collect();
-    assert_eq!(entries, [ONLY_HERE, CLOUD_NAME, S3_NAME, SHARE_NAME], "what is installed");
+    assert_eq!(entries, [ONLY_HERE, CLOUD_NAME, SHARE_NAME, S3_NAME], "what is installed");
     assert!(stage.harness.query_by_label_contains("add-on").is_none(), "the user reads of places");
 
     stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, CLOUD_NAME).click();

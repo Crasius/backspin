@@ -334,7 +334,7 @@ mod tests {
     /// would leave "Connecting…" standing.
     #[test]
     fn an_open_wakes_the_ui_once_its_answer_is_there_also_when_the_opener_panicked() {
-        let why = "Cloud storage (S3) is switched off.";
+        let why = "Private Cloud is switched off.";
         let fails: Opener = Arc::new(move || Err(why.into()));
         let panics: Opener = Arc::new(|| panic!("the opener fails"));
         for (open, expected) in [(fails, Some(why)), (panics, None)] {

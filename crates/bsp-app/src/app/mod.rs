@@ -608,6 +608,7 @@ impl eframe::App for App {
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
+        addons::ui::uninstall::show(self, &ctx);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);
         }

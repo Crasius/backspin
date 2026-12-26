@@ -112,7 +112,7 @@ fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
 #[test]
 fn a_failed_open_says_why_and_try_again_opens_anew() {
     let mut rig = Rig::new("remote-fails", BOARD, Setup::labels(Labels::Off));
-    let why = "Cloud storage (S3) is switched off.";
+    let why = "Private Cloud is switched off.";
     let copy = Copy { fails: Some(why), ..copy() };
     open(&mut rig, &copy);
     rig.settle_on_label(why);

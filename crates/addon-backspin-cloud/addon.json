@@ -25,6 +25,15 @@
       "*.clips.backspin.northbyte.sh"
     ]
   },
+  "permissions": [
+    { "kind": "network", "rule": "Connects only to the servers of Backspin Cloud." },
+    { "kind": "clips", "rule": "Uploads the clips your rules pick and those you pick yourself. A clip gets a link only when you share it." },
+    { "kind": "remove_videos", "rule": "Only after a checked upload, and only if you set it up or ask for it." },
+    { "kind": "credentials", "rule": "Keeps your sign-in in Windows' Credential Manager." },
+    { "kind": "background", "rule": "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a game runs." },
+    { "kind": "browser", "rule": "Opens the sign-in and your account in your browser when you click them." },
+    { "kind": "graphics_card", "rule": "Converts a clip you share when browsers don't play it or you pick a smaller quality." }
+  ],
   "own_window": false,
   "views": [
     { "id": "settings", "kind": "page", "title": "Backspin Cloud", "icon": "cloud", "place": "settings" }
@@ -51,7 +60,16 @@
   ],
   "translations": {
     "de": {
-      "description": "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab."
+      "description": "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab.",
+      "rules": {
+        "network": "Verbindet sich nur mit den Servern von Backspin Cloud.",
+        "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst. Einen Link bekommt ein Clip nur, wenn du ihn teilst.",
+        "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
+        "credentials": "Bewahrt deine Anmeldung in der Windows-Anmeldeinformationsverwaltung auf.",
+        "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft.",
+        "browser": "Öffnet die Anmeldung und dein Konto im Browser, wenn du darauf klickst.",
+        "graphics_card": "Wandelt einen geteilten Clip um, wenn Browser ihn nicht abspielen oder du eine kleinere Qualität wählst."
+      }
     }
   }
 }

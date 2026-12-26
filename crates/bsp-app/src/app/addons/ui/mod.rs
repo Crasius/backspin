@@ -23,19 +23,22 @@
 //!   what is under the pointer, and a click never waits: until the add-on answered for the clip,
 //!   the app's own entries stand in their places ([`awaited`]) and run at once. The add-on then
 //!   shares in the quality of its settings, and a job it cannot do ends with its reason.
-//! - `list`: the settings' Add-ons page.
+//! - `list`: the settings' Add-ons page, `details` what it shows of the add-on the user opened, and
+//!   `uninstall` its question and what a yes does.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
 //! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
 //! - `storage`: what the clips use on a storage add-on's targets, at the top of its page.
 //! - `sheet`: an add-on's sheet in a modal of the app's over the library or the Viewer.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
+mod details;
 pub mod list;
 pub mod page;
 pub mod places;
 pub mod sheet;
 mod standing;
 pub mod storage;
+pub mod uninstall;
 
 use super::stream::PipeState;
 use super::stream::open::Streamed;
@@ -64,6 +67,8 @@ pub struct Kept {
     pub follow: Option<u64>,
     /// The add-on page whose view is open (`page`).
     pub page: Option<page::Held>,
+    /// The question before an add-on is uninstalled, while it stands (`uninstall`).
+    pub uninstalling: Option<uninstall::Asking>,
     /// The add-on sheet that is open over the app (`sheet`).
     pub sheet: Option<sheet::Held>,
     /// What the clips use on each add-on target, built when the library changed (`storage`).

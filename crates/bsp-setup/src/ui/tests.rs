@@ -47,7 +47,7 @@ impl Runner for Fake {
         let addons: BTreeMap<String, AddonPackage> = [
             package(
                 "cloud-s3",
-                "Cloud storage (S3)",
+                "Private Cloud",
                 "Keeps copies of your clips on S3-compatible storage.",
             ),
             package("share", "Network share (NAS)", "Keeps copies of your clips on Network share."),
@@ -117,7 +117,7 @@ fn first_run_installs_the_base_with_the_add_ons_switched_on_and_starts_the_app()
     assert_eq!(harness.state().page(), &Page::Choose);
     harness.get_by_label("Install Backspin");
     assert!(harness.state().rows.iter().all(|row| !row.is_on), "a first run switches no add-on on");
-    click(&mut harness, Role::Switch, "Cloud storage (S3)");
+    click(&mut harness, Role::Switch, "Private Cloud");
     click(&mut harness, Role::Switch, "Network share (NAS)");
     shot(&mut harness, "first-run");
     click(&mut harness, Role::Button, "Install");

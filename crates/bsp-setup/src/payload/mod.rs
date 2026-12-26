@@ -190,8 +190,8 @@ impl Payload {
 }
 
 /// The add-on `id` from its manifest's `bytes`: checked as the base checks it
-/// (`Manifest::problem`), named by its `name` and described by its optional `description`, a
-/// field the base ignores; without one, by the targets it offers. Its words are the ones of the language
+/// (`Manifest::problem`), named by its `name` and described by its optional `description`;
+/// without one, by the targets it offers. Its words are the ones of the language
 /// in use, where the manifest brings them.
 pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
     let invalid = |why: String| {
@@ -204,13 +204,10 @@ pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
         return Err(invalid(format!("{problem:?}")));
     }
     let tag = language().tag;
-    let translated = manifest.translations.get(tag).and_then(|words| words.description.clone());
-    let own = || {
-        let value = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
-        value.get("description")?.as_str().map(str::to_owned)
+    let line = match manifest.description_in(tag).trim() {
+        "" => targets_line(&manifest),
+        line => line.to_owned(),
     };
-    let description = translated.or_else(own).filter(|line| !line.trim().is_empty());
-    let line = description.unwrap_or_else(|| targets_line(&manifest));
     Ok(AddonPackage {
         id: id.to_owned(),
         name: manifest.name_in(tag).to_owned(),
@@ -265,11 +262,11 @@ mod tests {
         let with = br#"{"id":"share","name":"Network share (NAS)","version":"0.1.0","contract":1,
             "exe":"Backspin Share.exe","description":"Moves old clips to your NAS."}"#;
         assert_eq!(describe("share", with).unwrap().line, "Moves old clips to your NAS.");
-        let without = br#"{"id":"cloud-s3","name":"Cloud storage (S3)","version":"0.1.0",
+        let without = br#"{"id":"cloud-s3","name":"Private Cloud","version":"0.1.0",
             "contract":1,"exe":"Backspin S3 Storage.exe","capabilities":[{"kind":"target",
             "targets":[{"id":"s3","label":"S3-compatible storage"}]}]}"#;
         let package = describe("cloud-s3", without).unwrap();
-        assert_eq!(package.name, "Cloud storage (S3)");
+        assert_eq!(package.name, "Private Cloud");
         assert_eq!(package.line, "Keeps copies of your clips on S3-compatible storage.");
     }
 

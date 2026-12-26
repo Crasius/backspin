@@ -1,6 +1,6 @@
 {
   "id": "cloud-s3",
-  "name": "Cloud storage (S3)",
+  "name": "Private Cloud",
   "description": "Uploads older clips to your own S3 storage and plays them from there.",
   "version": "0.7.3",
   "author": "Backspin",
@@ -8,9 +8,16 @@
   "exe": "Backspin S3 Storage.exe",
   "background": true,
   "hosts": { "kind": "configured" },
+  "permissions": [
+    { "kind": "network", "rule": "Connects only to the S3 storage you enter." },
+    { "kind": "clips", "rule": "Uploads the clips your rules pick and those you pick yourself." },
+    { "kind": "remove_videos", "rule": "Only after a checked upload, and only if you set it up or ask for it." },
+    { "kind": "credentials", "rule": "Keeps the keys of your storage in Windows' Credential Manager." },
+    { "kind": "background", "rule": "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a game runs." }
+  ],
   "own_window": false,
   "views": [
-    { "id": "settings", "kind": "page", "title": "Cloud storage", "icon": "cloud", "place": "settings" }
+    { "id": "settings", "kind": "page", "title": "Private Cloud", "icon": "cloud", "place": "settings" }
   ],
   "capabilities": [
     {
@@ -34,10 +41,15 @@
   ],
   "translations": {
     "de": {
-      "name": "Cloud-Speicher (S3)",
       "description": "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab.",
-      "titles": { "settings": "Cloud-Speicher" },
-      "labels": { "s3": "S3-kompatibler Speicher" }
+      "labels": { "s3": "S3-kompatibler Speicher" },
+      "rules": {
+        "network": "Verbindet sich nur mit dem S3-Speicher, den du einträgst.",
+        "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst.",
+        "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
+        "credentials": "Bewahrt die Schlüssel deines Speichers in der Windows-Anmeldeinformationsverwaltung auf.",
+        "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft."
+      }
     }
   }
 }

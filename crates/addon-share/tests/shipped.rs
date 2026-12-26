@@ -22,7 +22,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
 use addon_share::{Access, Ended, SHARE, Setup, SharePlace, ShareSettings};
-use bsp_addon::manifest::{Manifest, Standing};
+use bsp_addon::CONTRACT;
+use bsp_addon::manifest::Standing;
 use bsp_addon::message::action::UPLOAD_NOW;
 use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
@@ -48,11 +49,13 @@ const DAY: i64 = 86_400_000;
 
 #[test]
 fn ship_the_package_is_the_programs_manifest_and_the_base_accepts_it() {
-    let shipped: Manifest = serde_json::from_str(addon_share::MANIFEST_JSON).unwrap();
-    assert_eq!(shipped, addon_share::manifest());
+    let shipped = addon_share::manifest();
     assert_eq!(shipped.problem(SHARE), None);
     assert_eq!(shipped.standing(), Standing::Usable);
     assert_eq!(shipped.exe.as_deref(), Some(addon_share::EXE));
+    assert_eq!((shipped.contract, shipped.version.as_str()), (CONTRACT, env!("CARGO_PKG_VERSION")));
+    assert!(shipped.view(addon_share::SETTINGS_VIEW).is_some());
+    assert!(shipped.rules("en").iter().all(|(_, rule)| rule.is_some()), "a rule for each");
     let folder = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir");
     let folder = Path::new(&folder);
     assert_eq!(folder.file_name().and_then(|name| name.to_str()), Some("addon-share"));

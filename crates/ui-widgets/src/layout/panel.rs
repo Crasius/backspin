@@ -23,15 +23,15 @@
 
 use egui::accesskit::Role;
 use egui::{
-    Align, CornerRadius, Frame, Layout, Rect, Response, Sense, Stroke, Ui, UiBuilder, WidgetInfo,
-    pos2, vec2,
+    Align, Color32, CornerRadius, Frame, Layout, Rect, Response, Sense, Stroke, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 use ui_theme::caption;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons};
 
-use super::column;
+use super::{column, row};
 use crate::controls::buttons::{Button, width_of};
 use crate::controls::chips::Tone;
 
@@ -39,10 +39,10 @@ use crate::controls::chips::Tone;
 const CORNER: u8 = tokens::RADIUS_MEDIUM;
 /// A card head's padding (`10px 16px`) and a row's (`8px 16px`).
 const HEAD_PAD_Y: f32 = tokens::GAP_10;
-const ROW_PAD_X: f32 = tokens::SPACE_L;
+pub const ROW_PAD_X: f32 = tokens::SPACE_L;
 const ROW_PAD_Y: f32 = tokens::SPACE_S;
 /// The gap between a row's label and its hint (`gap: 3px`) and before the controls (12).
-const HINT_GAP: f32 = 3.0;
+pub const HINT_GAP: f32 = 3.0;
 const CONTROL_GAP: f32 = tokens::SPACE_M;
 /// A group title's height and inset, and its gap to the card (`.grp`: 8).
 const GROUP_TITLE: f32 = 18.0;
@@ -218,14 +218,7 @@ impl Rows {
         let palette = theme::palette(ui.ctx());
         let (rect, response) = ui
             .allocate_exact_size(vec2(ui.available_width(), tokens::SETTINGS_ROW), Sense::hover());
-        let has_line = !std::mem::replace(&mut self.is_first, false);
-        if has_line {
-            ui.painter().hline(
-                rect.x_range(),
-                rect.top() + 0.5,
-                Stroke::new(1.0, palette.line_soft),
-            );
-        }
+        let has_line = self.line_above(ui, rect);
         let inner = row_inner(rect, has_line);
         let mut child = ui.new_child(
             UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)),
@@ -237,6 +230,38 @@ impl Rows {
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
         paint_label(ui, (inner.left(), inner.center().y), (label, hint), room, &palette);
         answer
+    }
+
+    /// A row that is a button as a whole, `height` high, at the card's top or bottom (`ends`), with
+    /// the plate and the focus ring of one; the caller draws inside it ([`row_inner`]) and names it.
+    /// Its rect, whether the soft line stands above it, and the click.
+    pub fn clickable(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
+        (is_top, is_bottom): (bool, bool),
+    ) -> (Rect, bool, Response) {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let corner = |is_end: bool| if is_end { CORNER - 1 } else { 0 };
+        let (top, bottom) = (corner(is_top), corner(is_bottom));
+        let corners = CornerRadius { nw: top, ne: top, sw: bottom, se: bottom };
+        let fill = row::state_fill(ui, &response, Color32::TRANSPARENT);
+        ui.painter().rect_filled(rect, corners, fill);
+        let has_line = self.line_above(ui, rect);
+        crate::focus::ring_control(ui, &response, rect.shrink(tokens::SPACE_XS));
+        (rect, has_line, response)
+    }
+
+    /// Draws the soft line at the top of the row `rect` unless it is the card's first; whether it
+    /// did.
+    fn line_above(&mut self, ui: &Ui, rect: Rect) -> bool {
+        let has_line = !std::mem::replace(&mut self.is_first, false);
+        if has_line {
+            let line = Stroke::new(1.0, theme::palette(ui.ctx()).line_soft);
+            ui.painter().hline(rect.x_range(), rect.top() + 0.5, line);
+        }
+        has_line
     }
 }
 

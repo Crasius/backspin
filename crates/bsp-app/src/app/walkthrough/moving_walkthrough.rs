@@ -42,7 +42,7 @@ use crate::app::parts::AddonParts;
 const S3: &str = "cloud-s3";
 const SHARE: &str = "share";
 const CLOUD: &str = "backspin-cloud";
-const S3_NAME: &str = "Cloud storage (S3)";
+const S3_NAME: &str = "Private Cloud";
 const SHARE_NAME: &str = "Network share (NAS)";
 const START: &str = "Start moving the clips";
 const STOP: &str = "Stop moving clips";
@@ -376,7 +376,7 @@ fn clips_go_from_s3_to_backspin_cloud_and_leave_s3_once_they_are_checked() {
     let status = Status { activity: Activity::Waiting, space: Some(space), ..Status::default() };
     dials.of(CLOUD).push(FromAddon::Status(status));
     stage.settle();
-    assert!(has(&stage, "Copies in Cloud storage (S3)") && has(&stage, "2 clips, 32\u{a0}B"));
+    assert!(has(&stage, "Copies in Private Cloud") && has(&stage, "2 clips, 32\u{a0}B"));
     assert!(stage.harness.query_by_label_contains("add-on").is_none(), "the user reads of places");
     stage.audit("the plan of a move");
     delete_copies(&mut stage);

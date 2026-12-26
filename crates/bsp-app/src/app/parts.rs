@@ -108,6 +108,11 @@ pub struct Parts {
     /// The free space of the clips folder's drive, for the settings' Storage: the disk's in the
     /// app, a fixed 612 GB in the walkthroughs.
     pub free_space: ui_settings::FreeSpace,
+    /// Tries one codec on the graphics card, for the settings' Codec test: a process of the
+    /// recorder's program in the app; every codec works in a shot start and the walkthroughs.
+    pub check_codec: ui_settings::CodecProbe,
+    /// The main monitor's refresh rate, for what the setup recommends.
+    pub refresh_hz: Option<u32>,
     /// The language "Match system" takes: Windows' in the app, English in a shot start and the
     /// walkthroughs.
     pub language: &'static Language,
@@ -130,7 +135,10 @@ impl Parts {
             start: Box::new(move || platform::start_recorder(&start)),
             pause: Pause::default(),
         };
-        Self { language: bsp_i18n::system_language(), ..Self::on_disk(paths, recorder) }
+        let is_first = !paths.ui_state_file().exists();
+        let mut parts = Self::on_disk(paths, recorder);
+        parts.ui_state.value.setup_seen &= !is_first;
+        Self { language: bsp_i18n::system_language(), check_codec: platform::check_codec, ..parts }
     }
 
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
@@ -196,6 +204,8 @@ impl Parts {
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
+            check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
+            refresh_hz: Some(144),
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }

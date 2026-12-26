@@ -41,6 +41,8 @@
     "codec": "Codec",
     "codec_hint": "AV1 makes the smallest files. H.264 plays everywhere.",
     "codec_also": "av1 hevc h.265 h.264 encoder",
+    "codec_check": "Test the codecs",
+    "codec_check_also": "test check driver failed broken encoder graphics card gpu",
     "frame_rate": "Frame rate",
     "frame_rate_also": "fps",
     "resolution": "Resolution",
@@ -117,6 +119,9 @@
     "start_with_windows_also": "startup",
     "theme": "Theme",
     "theme_also": "dark light",
+    "set_up": "Setup",
+    "set_up_hint": "The welcome, what suits this PC, and your games.",
+    "set_up_start": "Start the setup",
     "clip_sound": "Sound when a clip is saved",
     "clip_sound_hint": "The only feedback while you play.",
     "best_clip": "Show the best clip of each day big",
@@ -791,5 +796,23 @@
   },
   "language": {
     "system": "Windows language"
+  },
+  "codec_check": {
+    "hint": "Records a short test in each codec and plays it back.",
+    "test": "Test",
+    "not_run": "The test could not start.",
+    "failed": "Failed: {codecs}.",
+    "works": "Works: {codecs}.",
+    "missing": "Not on this graphics card: {codecs}.",
+    "in_use": "{codec} failed the test on this graphics card. Update its driver and test again.",
+    "use": "Use {codec}"
+  },
+  "setup": {
+    "recommended": "Recommended for this PC.",
+    "recommends": "Recommended: {value}.",
+    "screen": "{width} x {height} at {hz} Hz",
+    "screen_only": "{width} x {height}",
+    "one_step": "One step, once",
+    "ready": "Ready to go"
   }
 }

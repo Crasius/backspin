@@ -29,6 +29,7 @@ use ui_theme::zoom::DEFAULT_UI_SCALE;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts of the views")]
 pub struct UiState {
     pub window: Option<WindowPlacement>,
     pub ui_scale: f32,
@@ -47,6 +48,9 @@ pub struct UiState {
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
+    /// The first start's setup was finished or skipped (`super::setup`). A first start has it false; a
+    /// file from before it is a user's who knows the settings, as the default says.
+    pub setup_seen: bool,
 }
 
 impl Default for UiState {
@@ -62,6 +66,7 @@ impl Default for UiState {
             collections_rail: true,
             without_sub_collections: Vec::new(),
             overlay_backdrops: Backdrops::default(),
+            setup_seen: true,
         }
     }
 }
@@ -80,6 +85,7 @@ impl UiState {
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
+            || self.setup_seen != other.setup_seen
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.

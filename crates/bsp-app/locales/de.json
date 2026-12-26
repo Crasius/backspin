@@ -483,5 +483,34 @@
     "bad_exe": "sein Programm ist kein Dateiname, der mit „{prefix}“ beginnt",
     "bad_view": "die ID {id} seiner Ansicht ist falsch geschrieben oder doppelt",
     "needs_exe": "es nennt kein Programm, braucht aber eins"
+  },
+  "welcome": {
+    "title": "Erst spielen. Dann clippen.",
+    "how": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, drück diese Taste, und die letzten {length} werden zum Clip.",
+    "how_unset": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, speichert eine Taste sie als Clip.",
+    "card": "Kann deine Grafikkarte das aufnehmen?",
+    "testing": "Testet",
+    "works": "Funktioniert",
+    "missing": "Nicht auf dieser Karte",
+    "failed": "Fehlgeschlagen",
+    "not_tested": "Nicht getestet",
+    "av1": "Beste Bildqualität",
+    "hevc": "Kleine Dateien",
+    "h264": "Läuft überall",
+    "start": "Backspin einrichten",
+    "skip": "Überspringen",
+    "clip": "Dein Clip: {length}",
+    "now": "Jetzt"
+  },
+  "setup": {
+    "for_pc": "Für diesen PC eingestellt",
+    "games": "Deine Spiele",
+    "games_words": "In diesen Spielen clippt Backspin Kills, Siege und andere große Momente von selbst.",
+    "take": "Empfohlenes nutzen",
+    "step": "{step} von {count}",
+    "next": "Weiter",
+    "back": "Zurück",
+    "done": "Losspielen",
+    "skip": "Überspringen"
   }
 }

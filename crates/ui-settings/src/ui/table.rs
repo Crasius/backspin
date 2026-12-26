@@ -202,6 +202,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 row(RowId::SharpRegions, text!("row.regions"), Some(text!("row.regions_hint"))),
                 text!("row.regions_also"),
             ),
+            found(
+                hinted(RowId::CodecCheck, text!("row.codec_check"), crate::page::codec_check::hint),
+                text!("row.codec_check_also"),
+            ),
         ],
         section: None,
         per_game: false,
@@ -466,6 +470,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 text!("row.start_with_windows_also"),
             ),
             found(row(RowId::Theme, text!("row.theme"), None), text!("row.theme_also")),
+            row(RowId::SetUp, text!("row.set_up"), Some(text!("row.set_up_hint"))),
             row(RowId::ClipSound, text!("row.clip_sound"), Some(text!("row.clip_sound_hint"))),
         ],
         section: Some(Section::General),

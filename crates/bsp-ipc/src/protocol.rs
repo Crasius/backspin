@@ -21,6 +21,7 @@
 //! - [`export`]: what the app and an export worker tell each other, over the worker's standard
 //!   streams, not this pipe.
 
+pub mod codec_check;
 pub mod export;
 
 use std::fmt;

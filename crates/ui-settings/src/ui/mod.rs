@@ -227,6 +227,12 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     }
 }
 
+/// A page of the first start's setup (`bind::setup`) at `ui`'s cursor.
+pub(crate) fn setup(ui: &mut Ui, page: &mut SettingsPage, which: bind::setup::SetupPage, now: f64) {
+    follow_focus(ui, &mut page.view);
+    bind::setup::show(ui, page, which, now);
+}
+
 /// The page head's row of `which` (module doc): the page's title, the search's, a game page's
 /// own head (its way back, tabs and actions), or the gallery's title with Detection.
 fn head(ui: &mut Ui, page: &mut SettingsPage, (which, query): (Page, &str), now: f64) {

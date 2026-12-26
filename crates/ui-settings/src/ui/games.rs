@@ -26,6 +26,7 @@
 
 pub(crate) mod add;
 pub(crate) mod detection;
+pub(crate) mod setup;
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::game::{GameId, enable_auto_clips};
@@ -81,7 +82,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     };
     let mut opened = None;
     for (index, game) in games.iter().enumerate() {
-        if let Some(open) = tile_ui(ui, page, game, place(index), now) {
+        if let Some(open) = tile_ui(ui, page, game, (place(index), true), now) {
             opened = Some(open);
         }
     }
@@ -173,20 +174,22 @@ fn tile_width(width: f32, per_line: usize, gap: f32) -> f32 {
     (width - gap * (per_line as f32 - 1.0)) / per_line as f32
 }
 
-/// One tile (module doc); the game to open when the user clicked it or its Set up.
+/// One tile in `rect` (module doc), which a click opens if it `opens`; the game to open when the user clicked it or its Set up.
 fn tile_ui(
     ui: &mut Ui,
     page: &mut SettingsPage,
     game: &GameId,
-    rect: Rect,
+    (rect, opens): (Rect, bool),
     now: f64,
 ) -> Option<GameId> {
     let palette = theme::palette(ui.ctx());
     let tile = page.texts.tile(game)?.clone();
     let id = ui.make_persistent_id(("ui-settings game tile", game.as_str()));
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, if opens { Sense::click() } else { Sense::hover() });
     let name = format!("{}, {}", tile.game.name, tile.status.0);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    response.widget_info(|| {
+        WidgetInfo::labeled(if opens { Role::Button } else { Role::Label }, true, &name)
+    });
     let fill = ui_widgets::layout::row::state_fill(ui, &response, palette.panel);
     ui.painter_at(rect).rect_filled(rect, CORNER, fill);
     let inside = rect.width() - 2.0;
@@ -196,7 +199,7 @@ fn tile_ui(
         pos2(rect.left() + 1.0, art.bottom() + 1.0),
         pos2(rect.right() - 1.0, rect.bottom() - 1.0),
     );
-    let (set_up, is_cut) = footer_ui(ui, &tile, footer);
+    let (set_up, is_cut) = footer_ui(ui, &tile, (footer, opens));
     let (edge, kind) = if page.view.last_game.as_ref() == Some(game) {
         (Stroke::new(2.0, palette.text_primary), StrokeKind::Outside)
     } else {
@@ -235,7 +238,7 @@ fn picture(ui: &Ui, page: &mut SettingsPage, text: &Tile, place: Rect) {
 
 /// A tile's footer: the name over the dot and the state at the left, Set up or the chevron at
 /// the right. Whether Set up was pressed, and whether the words were cut.
-fn footer_ui(ui: &mut Ui, text: &Tile, footer: Rect) -> (bool, bool) {
+fn footer_ui(ui: &mut Ui, text: &Tile, (footer, opens): (Rect, bool)) -> (bool, bool) {
     let palette = theme::palette(ui.ctx());
     let inner = footer.shrink2(vec2(tokens::SPACE_L, 0.0));
     let mut child = ui.new_child(
@@ -248,10 +251,12 @@ fn footer_ui(ui: &mut Ui, text: &Tile, footer: Rect) -> (bool, bool) {
             t!("game.set_up"),
             &t!("games.set_up_name", game = &text.game.name),
         )
-    } else {
+    } else if opens {
         let (slot, _) = child.allocate_exact_size(vec2(tokens::ICON, tokens::ICON), Sense::hover());
         let ink = palette.text_secondary;
         ui_widgets::glyph::paint(&child, controls::CHEVRON, slot.center(), tokens::ICON, ink);
+        false
+    } else {
         false
     };
     let room = (inner.width() - child.min_rect().width() - tokens::SPACE_M).max(0.0);

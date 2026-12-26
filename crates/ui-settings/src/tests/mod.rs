@@ -7,6 +7,7 @@ mod audit;
 mod backdrop;
 mod chroma;
 mod codec;
+mod codec_check;
 mod export;
 mod games;
 mod german;
@@ -140,6 +141,9 @@ pub(crate) struct State {
     /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
     /// test's frame says otherwise before the first one.
     pub playback: crate::PlaybackProbe,
+    /// What a codec's test finds (`crate::page::encoder::codec_check`): every codec works, unless a test says
+    /// otherwise before the page is drawn.
+    pub check_codec: crate::CodecProbe,
     /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
     /// (`backdrop::frames`).
     pub frames: crate::Frames,
@@ -236,6 +240,8 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             about: about(),
             free_space: |_| Ok(FREE),
             playback: state.playback,
+            check_codec: state.check_codec,
+            refresh_hz: Some(240),
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };
@@ -304,6 +310,7 @@ pub(crate) fn build(
         drive: |_| Ok(()),
         drive_on_worker: false,
         playback: || Err("no hardware decoder in this test".to_owned()),
+        check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
         frames: backdrop::frames(),
         start: Some(settings),
     };

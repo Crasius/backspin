@@ -42,6 +42,7 @@ pub(crate) mod moving;
 pub(crate) mod overlay;
 pub(crate) mod places;
 pub(crate) mod regions;
+pub(crate) mod setup;
 mod video;
 
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
@@ -179,6 +180,8 @@ pub(crate) fn control(
         | RowId::QualityBy
         | RowId::Bitrate
         | RowId::FullChroma => video::video(ui, page, id, labels),
+        RowId::CodecCheck => video::codec_check(ui, page, name),
+        RowId::SetUp => setup::row(ui, page),
         RowId::KeepLast
         | RowId::StartWithGame
         | RowId::ClipLength

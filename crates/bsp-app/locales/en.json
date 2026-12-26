@@ -483,5 +483,34 @@
     "bad_exe": "its program is not a file name that starts with \"{prefix}\"",
     "bad_view": "its view id {id} is misspelt or used twice",
     "needs_exe": "it names no program but needs one"
+  },
+  "welcome": {
+    "title": "Play first. Clip it after.",
+    "how": "Backspin always keeps the last moments of your game. When something great happens, press this key and the last {length} become a clip.",
+    "how_unset": "Backspin always keeps the last moments of your game. When something great happens, one key saves them as a clip.",
+    "card": "Can your graphics card record it?",
+    "testing": "Testing",
+    "works": "Works",
+    "missing": "Not on this card",
+    "failed": "Failed",
+    "not_tested": "Not tested",
+    "av1": "Best picture for the space",
+    "hevc": "Small files, most cards",
+    "h264": "Plays everywhere",
+    "start": "Set up Backspin",
+    "skip": "Skip",
+    "clip": "Your clip: {length}",
+    "now": "Now"
+  },
+  "setup": {
+    "for_pc": "Set for this PC",
+    "games": "Your games",
+    "games_words": "Backspin clips kills, wins and other big moments on its own in these games.",
+    "take": "Use recommended",
+    "step": "{step} of {count}",
+    "next": "Next",
+    "back": "Back",
+    "done": "Start playing",
+    "skip": "Skip"
   }
 }

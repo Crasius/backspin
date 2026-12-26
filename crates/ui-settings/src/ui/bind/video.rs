@@ -2,15 +2,17 @@
 //! the resolution and 4:4:4, with what the GPU's encoder and the player's decoder leave to
 //! choose (`crate::page::encoder`). The Quality row's entries are `logic::lists::quality`'s.
 
+use bsp_i18n::t;
 use bsp_model::settings::RateControl;
 use egui::{Id, Ui};
 use ui_theme::theme::tokens;
+use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::toggles;
 
 use super::{FRAME_RATES, rate, switch};
 use crate::logic::lists::quality::{QUALITIES, Quality};
 use crate::logic::lists::{self, Choices};
-use crate::page::{SettingsPage, encoder};
+use crate::page::{SettingsPage, codec_check, encoder};
 use crate::save::When;
 use crate::ui::controls;
 use crate::ui::table::RowId;
@@ -80,4 +82,16 @@ pub(super) fn video(
         RowId::FullChroma => switch(ui, &mut recording.full_chroma, (name, label)),
         _ => None,
     }
+}
+
+/// The Codec test row's button, busy while the test runs.
+pub(super) fn codec_check(ui: &mut Ui, page: &mut SettingsPage, name: &str) -> Option<When> {
+    let mut button = Button::secondary(t!("codec_check.test")).named(name);
+    if codec_check::is_running(page) {
+        button = button.busy(true);
+    }
+    if button.show(ui).clicked() {
+        codec_check::start(page);
+    }
+    None
 }

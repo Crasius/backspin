@@ -53,6 +53,7 @@
 //! with everything open; the file's writing is not paused, it takes seconds.
 
 mod blend;
+pub mod codec_check;
 mod control;
 mod encode;
 mod fit;

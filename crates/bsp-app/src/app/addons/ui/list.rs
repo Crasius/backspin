@@ -1,205 +1,282 @@
-//! The settings' Add-ons page: every package discovery found, under the app's page head, in the
-//! settings pages' frame (`ui_widgets::layout::page`): a group per add-on over one card, two to a
-//! line across the page's width once each gets `CARD_MIN`, one under the other below that.
+//! The settings' Add-ons page: every package discovery found, under the app's page head, as one
+//! list by name in the settings pages' frame (`ui_widgets::layout::page`), so that fifteen add-ons
+//! read at a glance.
 //!
-//! A card says, top to bottom: the switch with the version and the author under the name, or
-//! why the add-on cannot run here (a wrong contract, a manifest refused) beside a disabled
-//! switch; where it connects; while it is on, "Start again" when it stopped and "Open", with
-//! the icon its manifest names for it, for the page it brings into the settings; and under the
-//! rows what it does now in words. Nothing here starts or stops a program itself: the switch is
-//! a setting, and the host follows the settings.
+//! - **A row** has the add-on's icon, its name, one line under it, its switch and a chevron. The
+//!   line says what the add-on is for; while the add-on has something to say (it works, waits,
+//!   stopped, or cannot run here) it says that instead. An add-on that stopped has "Start again"
+//!   beside its switch.
+//! - **A click on the row** opens its details under it, one add-on at a time: everything the add-on
+//!   may do with its exact rule (`bsp_addon::manifest`, What it may do) and the servers it connects
+//!   to, its version, the way to its page and "Uninstall" (`super::uninstall`).
+//!
+//! Nothing here starts or stops a program itself: the switch is a setting, and the host follows
+//! the settings.
 
-use bsp_addon::manifest::{Hosts, Manifest};
+use bsp_addon::manifest::{Hosts, Manifest, PermissionKind};
 use bsp_addon::message::status::{Activity, Status};
 use bsp_i18n::{Text, language, t, text};
 use bsp_model::addon::AddonId;
 use bsp_store::addons::Discovered;
-use egui::{Ui, vec2};
+use egui::accesskit::Role;
+use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_settings::SettingsPage;
+use ui_theme::theme::tokens::{self, TypeRole};
+use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::toggles::{switch, switch_disabled};
-use ui_widgets::layout::page::{self as frame, CARD_MIN, LINE_GAP};
-use ui_widgets::layout::panel::{self, card, group_title};
+use ui_widgets::glyph;
+use ui_widgets::layout::page as frame;
+use ui_widgets::layout::panel::{self, Rows, card};
 
 use super::super::Addons;
 use super::super::link::LinkState;
-use super::{page_icon, settings_pages, standing};
+use super::{details, page_icon, settings_pages, standing};
 
 /// The page's title, which the app's page head shows.
 pub const TITLE: Text = text!("addons.title");
 const NONE: Text = text!("addons.none");
+/// Between a row's icon and its words, and between the controls at its right end.
+const GAP: f32 = tokens::SPACE_M;
+/// Between a row's name and the line under it, as in every settings row.
+const HINT_GAP: f32 = panel::HINT_GAP;
 
-/// What the user asked of the page.
+/// What the user asked of the page; a place is one of the host's list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
-    /// Open the add-on page at this place of the host's list.
+    /// Open the add-on page at this place.
     Open(usize),
     /// Start the add-on again.
     Restart(String),
+    /// Uninstall the add-on at this place, after the question.
+    Uninstall(usize),
+}
+
+/// One add-on as the page shows it.
+pub(super) struct Shown<'a> {
+    /// Its place in the host's list.
+    pub at: usize,
+    pub name: String,
+    /// `None` for a manifest the base refused.
+    pub manifest: Option<&'a Manifest>,
+    /// Whether its page can be opened now.
+    pub has_page: bool,
+    found: &'a Discovered,
 }
 
 /// Draws the page into `ui` (module doc); the switches change `settings` at `now`.
 pub fn show(ui: &mut Ui, addons: &Addons, settings: &mut SettingsPage, now: f64) -> Option<Asked> {
-    let pages = settings_pages(addons);
-    // The switches write the settings, and a group's buttons answer what the user asked.
-    let mut state: Answer<'_> = (settings, None);
-    let drawn = |at: usize, found| group(addons, &pages, now, (at, found));
+    let shown = by_name(addons);
+    let mut asked = None;
     frame::area("addons page").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        if addons.listed().is_empty() {
-            line(ui, NONE.get(), false);
-        }
-        // Two add-ons to a line, as the settings pages pair their groups, the line gap between.
-        let mut listed = addons.listed().iter().enumerate();
-        while let Some((at, left)) = listed.next() {
-            if at > 0 {
-                ui.add_space(LINE_GAP);
-            }
-            let right = listed.next().map(|(at, right)| drawn(at, right));
-            frame::columns(ui, &mut state, CARD_MIN, drawn(at, left), right);
-        }
-    });
-    state.1
-}
-
-/// What the groups of the page change: the settings and what the user asked.
-type Answer<'a> = (&'a mut SettingsPage, Option<Asked>);
-
-/// The drawing of the group of the add-on `found` at `at` in the host's list, for a column.
-fn group<'a>(
-    addons: &'a Addons,
-    pages: &'a [(usize, String, String)],
-    now: f64,
-    (at, found): (usize, &'a Discovered),
-) -> impl FnOnce(&mut Ui, &mut Answer<'_>) + 'a {
-    let page = pages.iter().find(|(place, ..)| *place == at).map(|(_, _, title)| title);
-    move |ui, (settings, asked)| {
-        if let Some(picked) = addon(ui, (addons, settings, now), found, (at, page)) {
-            *asked = Some(picked);
-        }
-    }
-}
-
-/// One add-on's group (module doc).
-fn addon(
-    ui: &mut Ui,
-    (addons, settings, now): (&Addons, &mut SettingsPage, f64),
-    found: &Discovered,
-    (at, page): (usize, Option<&String>),
-) -> Option<Asked> {
-    let folder = found.folder.file_name().map(|name| name.to_string_lossy().into_owned());
-    let manifest = found.manifest.as_ref();
-    let name = manifest.map_or_else(
-        |_| folder.clone().unwrap_or_default(),
-        |m| m.name_in(language().tag).to_owned(),
-    );
-    let mut asked = None;
-    group_title(ui, &name);
-    card(ui, None, |ui, rows| {
-        let Ok(manifest) = manifest else {
-            let why = found.manifest.as_ref().err().map(standing::refused).unwrap_or_default();
-            rows.setting(ui, (t!("addons.cannot_run"), Some(&why)), |ui| {
-                switch_disabled(ui, false, &name)
-            });
+        if shown.is_empty() {
+            panel::message(ui, NONE.get(), Tone::Neutral, None);
             return;
-        };
-        let about = match manifest.author.trim() {
-            "" => t!("addons.version", version = &manifest.version),
-            author => t!("addons.version_by", version = &manifest.version, author = author),
-        };
-        let standing = standing::sentence(manifest.standing());
-        let is_on = settings.settings().addons.enabled(&manifest.id);
-        rows.setting(ui, (t!("addons.on"), Some(standing.unwrap_or(&about))), |ui| {
-            if standing.is_some() {
-                switch_disabled(ui, false, &name);
-            } else {
-                let mut on = is_on;
-                if switch(ui, &mut on, &name).changed()
-                    && let Some(id) = AddonId::new(&manifest.id)
-                {
-                    settings.set_addon(id, on, now);
+        }
+        card(ui, None, |ui, rows| {
+            let open_id = Id::unique("add-on details");
+            let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();
+            for (index, addon) in shown.iter().enumerate() {
+                let is_open = open.as_ref() == Some(&addon.name);
+                let ends = (index == 0, index + 1 == shown.len() && !is_open);
+                let state = (addons, &mut *settings, now);
+                let (is_clicked, picked) = row(ui, rows, state, addon, (is_open, ends));
+                if is_clicked {
+                    let next = (!is_open).then(|| addon.name.clone());
+                    ui.data_mut(|data| data.insert_temp(open_id, next));
+                }
+                asked = picked.or(asked.take());
+                if is_open {
+                    asked = details::show(ui, addon, text_left(ui)).or(asked.take());
                 }
             }
         });
-        rows.setting(ui, (t!("addons.connects"), Some(reach(manifest))), |_| {});
-        if !is_on || standing.is_some() {
-            return;
-        }
-        let (words, stopped) = doing(addons, &manifest.id);
-        if stopped {
-            rows.setting(ui, ("", None), |ui| {
-                if Button::secondary(t!("start_again")).show(ui).clicked() {
-                    asked = Some(Asked::Restart(manifest.id.clone()));
-                }
-            });
-        }
-        if let Some(page) = page {
-            rows.setting(ui, (t!("addons.settings"), Some(page)), |ui| {
-                let open = Button::secondary(t!("addons.open"));
-                let open = match page_icon(addons, at) {
-                    Some(icon) => open.with_icon(icon),
-                    None => open,
-                };
-                if open.show(ui).clicked() {
-                    asked = Some(Asked::Open(at));
-                }
-            });
-        }
-        // Under the card's rows, as the settings pages put a card's note, never between them.
-        line(ui, &words, stopped);
     });
     asked
 }
 
-/// Where the add-on connects, in words.
-fn reach(manifest: &Manifest) -> &'static str {
-    match manifest.hosts {
-        Hosts::Nowhere => t!("addons.nowhere"),
-        Hosts::Loopback => t!("addons.this_pc"),
-        Hosts::Configured => {
-            t!("addons.configured")
-        }
-        Hosts::List { .. } => t!("addons.hosts"),
+/// Where the words of every row and its details begin, from the card's left edge.
+fn text_left(ui: &Ui) -> f32 {
+    ui.max_rect().left() + panel::ROW_PAD_X + tokens::ICON_LARGE + GAP
+}
+
+/// The name of the add-on `found`: its folder's when the base refused its manifest.
+pub(super) fn name_of(found: &Discovered) -> String {
+    match &found.manifest {
+        Ok(manifest) => manifest.name_in(language().tag).to_owned(),
+        Err(_) => found.folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
     }
 }
 
-/// What the add-on `id` does now, and whether it stopped (module doc).
-fn doing(addons: &Addons, id: &str) -> (String, bool) {
-    let Some(link) = addons.link(id) else {
-        return (t!("addons.idle").to_owned(), true);
+/// The host's add-ons by name.
+fn by_name(addons: &Addons) -> Vec<Shown<'_>> {
+    let pages = settings_pages(addons);
+    let mut shown: Vec<Shown<'_>> = addons
+        .listed()
+        .iter()
+        .enumerate()
+        .map(|(at, found)| {
+            let has_page = pages.iter().any(|(place, ..)| *place == at);
+            let manifest = found.manifest.as_ref().ok();
+            Shown { at, name: name_of(found), manifest, has_page, found }
+        })
+        .collect();
+    shown.sort_by_key(|addon| addon.name.to_lowercase());
+    shown
+}
+
+/// The row of `addon` (module doc), its details open (`is_open`), at the card's top or bottom
+/// (`ends`): whether the row was clicked, and what the user asked.
+fn row(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    (addons, settings, now): (&Addons, &mut SettingsPage, f64),
+    addon: &Shown<'_>,
+    (is_open, ends): (bool, (bool, bool)),
+) -> (bool, Option<Asked>) {
+    let palette = theme::palette(ui.ctx());
+    let is_on = addon.found.id().is_some_and(|id| settings.settings().addons.enabled(id));
+    let line = line(addons, addon, is_on);
+    let (rect, has_line, response) = rows.clickable(ui, tokens::SETTINGS_ROW, ends);
+    let label = t!("addons.details", name = &addon.name);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
+    let inner = panel::row_inner(rect, has_line);
+    let icon = page_icon(addons, addon.at).unwrap_or(icons::SLIDERS_HORIZONTAL);
+    let center = pos2(inner.left() + tokens::ICON_LARGE / 2.0, inner.center().y);
+    glyph::paint(ui, icon, center, tokens::ICON_LARGE, palette.text_strong);
+
+    let caret = if is_open { icons::CARET_UP } else { icons::CARET_DOWN };
+    let center = pos2(inner.right() - tokens::ICON / 2.0, inner.center().y);
+    glyph::paint(ui, caret, center, tokens::ICON, palette.text_secondary);
+
+    let room = inner.with_max_x(inner.right() - tokens::ICON - GAP);
+    let layout = Layout::right_to_left(Align::Center);
+    let mut controls =
+        ui.new_child(UiBuilder::new().id_salt(&addon.name).max_rect(room).layout(layout));
+    controls.spacing_mut().item_spacing.x = GAP;
+    let mut asked = None;
+    if addon.found.runs_here() {
+        let mut on = is_on;
+        if switch(&mut controls, &mut on, &addon.name).changed()
+            && let Some(id) = addon.found.id().and_then(AddonId::new)
+        {
+            settings.set_addon(id, on, now);
+        }
+    } else {
+        switch_disabled(&mut controls, false, &addon.name);
+    }
+    if line.is_stopped && Button::secondary(t!("start_again")).show(&mut controls).clicked() {
+        asked = addon.found.id().map(|id| Asked::Restart(id.to_owned()));
+    }
+    let right = controls.min_rect().left() - GAP;
+    words(ui, (text_left(ui), right, inner.center().y), &addon.name, &line);
+    (response.clicked(), asked)
+}
+
+/// A row's name and the line under it, from `left` to `right` around `middle`. A line that is cut
+/// says the whole as its tooltip.
+fn words(ui: &Ui, (left, right, middle): (f32, f32, f32), name: &str, line: &Line) {
+    let palette = theme::palette(ui.ctx());
+    let room = (right - left).max(0.0);
+    let ink = if line.is_warning { palette.warning } else { palette.text_secondary };
+    let title = ui_theme::text::line(ui, name, TypeRole::Label.font(), palette.text_primary, room);
+    let below = ui_theme::text::line(ui, &line.words, TypeRole::Small.font(), ink, room);
+    let height = title.size().y + HINT_GAP + below.size().y;
+    let top = middle - height / 2.0;
+    let at = pos2(left, top + title.size().y + HINT_GAP);
+    let place = Rect::from_min_size(at, below.size());
+    let response = ui.interact(place, ui.scope_id().with(("add-on line", name)), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &line.words));
+    if below.elided {
+        response.on_hover_text(&line.words);
+    }
+    ui.painter().galley(pos2(left, top), title, palette.text_primary);
+    ui.painter().galley(at, below, ink);
+}
+
+/// The line under an add-on's name.
+struct Line {
+    words: String,
+    is_warning: bool,
+    /// It runs no more and can be started again.
+    is_stopped: bool,
+}
+
+impl Line {
+    fn quiet(words: String) -> Self {
+        Self { words, is_warning: false, is_stopped: false }
+    }
+
+    fn stopped(words: String) -> Self {
+        Self { words, is_warning: true, is_stopped: true }
+    }
+}
+
+/// What the line under the name of `addon` says (module doc).
+fn line(addons: &Addons, addon: &Shown<'_>, is_on: bool) -> Line {
+    let warning = |words: String| Line { words, is_warning: true, is_stopped: false };
+    let manifest = match &addon.found.manifest {
+        Ok(manifest) => manifest,
+        Err(why) => return warning(standing::refused(why)),
+    };
+    if let Some(why) = standing::sentence(manifest.standing()) {
+        return warning(why.to_owned());
+    }
+    let about = || Line::quiet(manifest.description_in(language().tag).to_owned());
+    if !is_on {
+        return about();
+    }
+    let Some(link) = addons.link(&manifest.id) else {
+        return Line::stopped(t!("addons.idle").to_owned());
     };
     match link.state() {
-        LinkState::Connecting => (t!("starting").to_owned(), false),
-        LinkState::Refused(why) => (t!("addons.refused", why = &why), true),
-        LinkState::Gone(why) => (t!("addons.stopped_why", why = &why), true),
-        LinkState::Ready => (
-            addons.status(id).map_or_else(|| t!("addons.running").to_owned(), |s| status(&s)),
-            false,
-        ),
+        LinkState::Connecting => Line::quiet(t!("starting").to_owned()),
+        LinkState::Refused(why) => Line::stopped(t!("addons.refused", why = &why)),
+        LinkState::Gone(why) => Line::stopped(t!("addons.stopped_why", why = &why)),
+        LinkState::Ready => addons
+            .status(&manifest.id)
+            .and_then(|told| status(&told))
+            .map_or_else(about, Line::quiet),
     }
 }
 
-/// A running add-on's status in a sentence.
-fn status(status: &Status) -> String {
+/// A running add-on's status in a sentence, when it has something to say.
+fn status(status: &Status) -> Option<String> {
     match status.activity {
-        Activity::Working => t!("addons.working").to_owned(),
-        Activity::Waiting => match &status.waits_for {
-            Some(why) => t!("addons.waiting", why = why),
-            None => t!("addons.nothing_to_do").to_owned(),
-        },
-        Activity::Paused => t!("addons.paused").to_owned(),
-        Activity::Stopped => status.last_problem.as_ref().map_or_else(
+        Activity::Working => Some(t!("addons.working").to_owned()),
+        Activity::Waiting => status.waits_for.as_ref().map(|why| t!("addons.waiting", why = why)),
+        Activity::Paused => Some(t!("addons.paused").to_owned()),
+        Activity::Stopped => Some(status.last_problem.as_ref().map_or_else(
             || t!("addons.stopped").to_owned(),
             |problem| t!("addons.stopped_problem", problem = &problem.message),
-        ),
-        Activity::Off => t!("addons.not_set_up").to_owned(),
+        )),
+        Activity::Off => Some(t!("addons.not_set_up").to_owned()),
     }
 }
 
-/// A line of words under a card's rows: the app's one message line (`panel::message`), a warning
-/// when `is_warning`.
-fn line(ui: &mut Ui, words: &str, is_warning: bool) {
-    let tone = if is_warning { Tone::Warning } else { Tone::Neutral };
-    panel::message(ui, words, tone, None);
+/// The name of a kind of permission.
+pub(super) fn kind(kind: PermissionKind) -> &'static str {
+    match kind {
+        PermissionKind::Network => t!("permission.network"),
+        PermissionKind::Clips => t!("permission.clips"),
+        PermissionKind::RemoveVideos => t!("permission.remove_videos"),
+        PermissionKind::Credentials => t!("permission.credentials"),
+        PermissionKind::Background => t!("permission.background"),
+        PermissionKind::Browser => t!("permission.browser"),
+        PermissionKind::GraphicsCard => t!("permission.graphics_card"),
+        PermissionKind::Unknown => t!("permission.other"),
+    }
+}
+
+/// The rule of a kind the add-on says without a sentence of its own.
+pub(super) fn unsaid(kind: PermissionKind, manifest: &Manifest) -> &'static str {
+    match (kind, &manifest.hosts) {
+        (PermissionKind::Background, _) => t!("permission.in_background"),
+        (_, Hosts::Loopback) => t!("permission.this_pc"),
+        (_, Hosts::Configured) => t!("permission.configured"),
+        _ => t!("permission.servers"),
+    }
 }

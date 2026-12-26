@@ -8,6 +8,13 @@
   "exe": "Backspin Share.exe",
   "background": true,
   "hosts": { "kind": "configured" },
+  "permissions": [
+    { "kind": "network", "rule": "Connects only to the folder you enter." },
+    { "kind": "clips", "rule": "Copies the clips your rules pick and those you pick yourself." },
+    { "kind": "remove_videos", "rule": "Only after a checked copy, and only if you set it up or ask for it." },
+    { "kind": "credentials", "rule": "Keeps the folder's password in Windows' Credential Manager." },
+    { "kind": "background", "rule": "Keeps copying when the Backspin window is closed. Automatic copies wait while a game runs." }
+  ],
   "own_window": false,
   "views": [
     { "id": "settings", "kind": "page", "title": "Network share", "icon": "hard_drives", "place": "settings" }
@@ -37,7 +44,14 @@
       "name": "Netzwerkfreigabe (NAS)",
       "description": "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.",
       "titles": { "settings": "Netzwerkfreigabe" },
-      "labels": { "share": "Netzwerkfreigabe" }
+      "labels": { "share": "Netzwerkfreigabe" },
+      "rules": {
+        "network": "Verbindet sich nur mit dem Ordner, den du einträgst.",
+        "clips": "Kopiert die Clips, die deine Regeln auswählen, und die, die du selbst auswählst.",
+        "remove_videos": "Erst nach einer geprüften Kopie, und nur wenn du es einstellst oder selbst auslöst.",
+        "credentials": "Bewahrt das Passwort des Ordners in der Windows-Anmeldeinformationsverwaltung auf.",
+        "background": "Kopiert auch bei geschlossenem Backspin-Fenster. Automatische Kopien warten, solange ein Spiel läuft."
+      }
     }
   }
 }

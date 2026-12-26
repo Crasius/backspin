@@ -3,8 +3,7 @@
 //!
 //! The base reads the file `addons\cloud-s3\addon.json` beside it ([`MANIFEST_JSON`], shipped
 //! from this crate's folder) before it starts the program, and `Hello`'s answer repeats it
-//! (`bsp_addon::message`, The first message). A test holds the file and [`manifest`] to the same
-//! value, so the two never differ.
+//! (`bsp_addon::message`, The first message): the program reads the same file ([`manifest`]).
 //!
 //! **Actions.** The upload's own: [`UPLOAD_NOW`] on a clip asks the plan for it;
 //! [`STOP_UPLOAD`] stops the clip's upload that runs and holds the clip back until the user
@@ -17,19 +16,12 @@
 //!: [`FETCH_VIDEO`] is such a job, and [`UPLOAD_EDITED`] is [`UPLOAD_NOW`] for a
 //! video the app finished writing, which does not wait to settle.
 
-use std::collections::BTreeMap;
-
-use bsp_addon::CONTRACT;
-use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, ManifestWords, PagePlace, Playback, TargetAbilities, TargetDecl,
-    ViewDecl, ViewKind,
-};
+use bsp_addon::manifest::Manifest;
 use bsp_addon::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED,
     UPLOAD_NOW,
 };
 use bsp_i18n::{Kept, Text, kept, text};
-use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
 
 /// The manifest as the package ships it (module doc).
@@ -102,52 +94,14 @@ pub(crate) fn asked(action: &str, clip: Option<&str>) -> Result<Asked, Kept> {
 
 /// The manifest the program was built with (module doc).
 pub fn manifest() -> Manifest {
-    let s3 = TargetDecl {
-        id: "s3".to_owned(),
-        label: "S3-compatible storage".to_owned(),
-        abilities: TargetAbilities {
-            reads_ranges: true,
-            proves_copy: true,
-            keeps_bytes: true,
-            resumes: true,
-            needs_sign_in: false,
-            daily_count: false,
-        },
-        playback: Playback::OneTrack,
-    };
-    let page = ViewKind::Page {
-        title: "Cloud storage".to_owned(),
-        icon: "cloud".to_owned(),
-        place: PagePlace::Settings,
-    };
-    let german = ManifestWords {
-        name: Some("Cloud-Speicher (S3)".to_owned()),
-        description: Some(
-            "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab."
-                .to_owned(),
-        ),
-        titles: BTreeMap::from([(SETTINGS_VIEW.to_owned(), "Cloud-Speicher".to_owned())]),
-        labels: BTreeMap::from([("s3".to_owned(), "S3-kompatibler Speicher".to_owned())]),
-    };
-    Manifest {
-        id: CLOUD_S3.to_owned(),
-        name: "Cloud storage (S3)".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        author: "Backspin".to_owned(),
-        contract: CONTRACT,
-        exe: Some(EXE.to_owned()),
-        background: true,
-        hosts: Hosts::Configured,
-        own_window: false,
-        views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
-        capabilities: vec![Capability::Target { targets: vec![s3] }],
-        translations: BTreeMap::from([("de".to_owned(), german)]),
-    }
+    serde_json::from_str(MANIFEST_JSON).expect("the shipped addon.json is a manifest")
 }
 
 #[cfg(test)]
 mod tests {
-    use bsp_addon::manifest::Standing;
+    use bsp_addon::CONTRACT;
+    use bsp_addon::manifest::{Hosts, Standing};
+    use bsp_model::addon::CLOUD_S3;
 
     use super::*;
 
@@ -172,13 +126,20 @@ mod tests {
         }
     }
 
-    /// The shipped `addon.json` is the manifest the program answers `Hello` with, and the base
-    /// accepts it.
+    /// The base accepts the shipped `addon.json`, which names this program, its version, its page
+    /// and where it connects, and has a rule for everything it may do.
     #[test]
     fn the_shipped_manifest_is_the_programs_and_the_base_accepts_it() {
-        let shipped: Manifest = serde_json::from_str(MANIFEST_JSON).unwrap();
-        assert_eq!(shipped, manifest());
+        let shipped = manifest();
         assert_eq!(shipped.problem(CLOUD_S3), None);
         assert_eq!(shipped.standing(), Standing::Usable);
+        assert_eq!(
+            (shipped.contract, shipped.version.as_str()),
+            (CONTRACT, env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(shipped.exe.as_deref(), Some(EXE));
+        assert!(shipped.view(SETTINGS_VIEW).is_some());
+        assert_eq!(shipped.hosts, Hosts::Configured);
+        assert!(shipped.rules("en").iter().all(|(_, rule)| rule.is_some()));
     }
 }

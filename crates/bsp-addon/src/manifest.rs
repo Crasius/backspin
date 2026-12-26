@@ -9,6 +9,11 @@
 //! - **Compatibility is one number** ([`Manifest::standing`]): a contract this build does not
 //!   speak, or a capability or view kind it does not know, leaves the add-on listed and never
 //!   started.
+//! - **What it may do** ([`Manifest::rules`]): the add-on names each thing it does beyond drawing its
+//!   views ([`Permission`]), of a fixed set of kinds and with its exact rule in its own words. The
+//!   base has the kinds' names, so every add-on reads the same way. Connecting and working in the
+//!   background also stand in `hosts` and `background`: the base lists them whether or not the
+//!   add-on wrote a rule for them.
 //! - **Additions are optional fields.** Every field but `id`, `name`, `version` and `contract`
 //!   has a default, and a field this build does not know is ignored.
 
@@ -45,6 +50,9 @@ pub struct Manifest {
     pub id: String,
     /// What the user reads on the add-ons page.
     pub name: String,
+    /// What it is for, in one sentence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     pub version: String,
     #[serde(default)]
     pub author: String,
@@ -59,6 +67,9 @@ pub struct Manifest {
     /// Where it connects, for the add-ons page.
     #[serde(default)]
     pub hosts: Hosts,
+    /// What it may do, each kind at most once (module doc).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Permission>,
     /// It may open one window of its own, for a sign-in.
     #[serde(default)]
     pub own_window: bool,
@@ -88,6 +99,56 @@ pub struct ManifestWords {
     /// The labels of its targets by the target's id.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
+    /// The rules of its permissions by the permission's kind, spelt as in `permissions`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, String>,
+}
+
+/// One thing an add-on may do, with its exact rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    pub kind: PermissionKind,
+    /// When and to what, in a sentence of the add-on's own.
+    pub rule: String,
+}
+
+/// The kinds of permission, in the order the base lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionKind {
+    /// It connects to something outside this PC; [`Hosts`] says to what.
+    Network,
+    /// It reads clips and what the library knows about them.
+    Clips,
+    /// It deletes videos of clips from this PC.
+    RemoveVideos,
+    /// It keeps a key, a password or a sign-in.
+    Credentials,
+    /// It runs while the app's window is closed.
+    Background,
+    /// It opens pages in the user's browser.
+    Browser,
+    /// It encodes videos on the graphics card.
+    GraphicsCard,
+    /// A kind a newer base has a name for.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PermissionKind {
+    /// The kind as `addon.json` spells it.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Clips => "clips",
+            Self::RemoveVideos => "remove_videos",
+            Self::Credentials => "credentials",
+            Self::Background => "background",
+            Self::Browser => "browser",
+            Self::GraphicsCard => "graphics_card",
+            Self::Unknown => "",
+        }
+    }
 }
 
 /// Where an add-on's program connects. A promise the add-on's own tests hold; anything but
@@ -104,6 +165,21 @@ pub enum Hosts {
     Configured,
     /// These hosts and no other.
     List { hosts: Vec<String> },
+}
+
+impl Hosts {
+    /// The servers to show the user: a host and everything under it (`*.host`) are one entry.
+    pub fn servers(&self) -> impl Iterator<Item = &str> {
+        let hosts = match self {
+            Self::List { hosts } => hosts.as_slice(),
+            Self::Nowhere | Self::Loopback | Self::Configured => &[],
+        };
+        let is_named = |host: &str| hosts.iter().any(|other| other == host);
+        hosts
+            .iter()
+            .map(String::as_str)
+            .filter(move |host| !host.strip_prefix("*.").is_some_and(is_named))
+    }
 }
 
 /// One view an add-on draws.
@@ -296,6 +372,38 @@ impl Manifest {
         let declared = self.targets().find(|declared| declared.id == target)?;
         let told = self.words(tag).and_then(|words| words.labels.get(target));
         Some(told.unwrap_or(&declared.label))
+    }
+
+    /// What the add-on is for in the language `tag`; empty when it does not say.
+    pub fn description_in(&self, tag: &str) -> &str {
+        let told = self.words(tag).and_then(|words| words.description.as_deref());
+        told.unwrap_or(&self.description)
+    }
+
+    /// Everything the add-on may do in the language `tag`, in the kinds' order (module doc). A kind
+    /// without a rule is one the add-on's `hosts` or `background` say and its `permissions` do not.
+    pub fn rules(&self, tag: &str) -> Vec<(PermissionKind, Option<&str>)> {
+        let words = self.words(tag);
+        let told = |permission: &'_ Permission| {
+            words.and_then(|words| words.rules.get(permission.kind.key())).map(String::as_str)
+        };
+        let mut rules: Vec<(PermissionKind, Option<&str>)> = self
+            .permissions
+            .iter()
+            .map(|permission| {
+                (permission.kind, Some(told(permission).unwrap_or(permission.rule.as_str())))
+            })
+            .collect();
+        for (is_so, kind) in [
+            (self.hosts != Hosts::Nowhere, PermissionKind::Network),
+            (self.background, PermissionKind::Background),
+        ] {
+            if is_so && !rules.iter().any(|(declared, _)| *declared == kind) {
+                rules.push((kind, None));
+            }
+        }
+        rules.sort_by_key(|(kind, _)| *kind);
+        rules
     }
 
     fn words(&self, tag: &str) -> Option<&ManifestWords> {

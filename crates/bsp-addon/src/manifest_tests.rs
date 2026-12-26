@@ -3,7 +3,7 @@ use crate::CONTRACT;
 
 const CLOUD_S3: &str = r#"{
     "id": "cloud-s3",
-    "name": "Cloud storage (S3)",
+    "name": "Private Cloud",
     "version": "0.1.0",
     "author": "Backspin",
     "contract": 2,
@@ -116,4 +116,34 @@ fn another_contract_or_an_unknown_kind_leaves_the_add_on_unusable() {
     let view = CLOUD_S3.replace(r#""kind": "sheet""#, r#""kind": "hologram", "depth": 3"#);
     let view: Manifest = serde_json::from_str(&view).unwrap();
     assert_eq!(view.standing(), Standing::NeedsNewerBase);
+}
+
+/// The base lists what an add-on may do in the kinds' order and the language's words, a kind only
+/// its `hosts` or `background` say among them without a rule, and one it has no name for as such.
+#[test]
+fn a_manifests_rules_leave_out_nothing_it_does() {
+    let mut manifest = cloud_s3();
+    let kinds = |manifest: &Manifest| -> Vec<PermissionKind> {
+        manifest.rules("en").iter().map(|(kind, _)| *kind).collect()
+    };
+    assert_eq!(kinds(&manifest), [PermissionKind::Network, PermissionKind::Background]);
+    assert!(manifest.rules("en").iter().all(|(_, rule)| rule.is_none()), "not declared");
+    let declared =
+        r#"[{"kind":"from_the_future","rule":"New."},{"kind":"network","rule":"Yours."}]"#;
+    manifest.permissions = serde_json::from_str(declared).unwrap();
+    let words = r#"{"rules":{"network":"Deiner."}}"#;
+    manifest.translations.insert("de".to_owned(), serde_json::from_str(words).unwrap());
+    let expected = [PermissionKind::Network, PermissionKind::Background, PermissionKind::Unknown];
+    assert_eq!(kinds(&manifest), expected);
+    assert_eq!(manifest.rules("en")[0].1, Some("Yours."));
+    assert_eq!(manifest.rules("de")[0].1, Some("Deiner."));
+    assert_eq!(manifest.rules("de")[2].1, Some("New."));
+}
+
+#[test]
+fn a_host_and_everything_under_it_are_one_server() {
+    let hosts = ["a.example", "*.a.example", "*.b.example"].map(str::to_owned).to_vec();
+    let hosts = Hosts::List { hosts };
+    assert_eq!(hosts.servers().collect::<Vec<_>>(), ["a.example", "*.b.example"]);
+    assert_eq!(Hosts::Configured.servers().count(), 0);
 }

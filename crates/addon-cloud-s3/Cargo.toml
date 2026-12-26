@@ -31,6 +31,8 @@ bsp-ipc.workspace = true
 bsp-cloud.workspace = true
 # The byte source trait the remote source reads through (src/clip/stream.rs).
 bsp-media.workspace = true
+# The shipped `addon.json`, which the program answers the app with (src/addon.rs).
+serde_json.workspace = true
 # The kept timeline strip's pictures, on the GPU's decoder (src/upload/work.rs).
 bsp-decode.workspace = true
 tracing.workspace = true
@@ -49,7 +51,6 @@ bsp-store = { workspace = true, features = ["test-support"] }
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 # The settings page's walkthroughs and shots (src/ui/tests.rs).
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

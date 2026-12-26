@@ -150,7 +150,7 @@ fn where_narrows_the_wall_to_the_clips_only_on_the_copy() {
 fn a_clip_whose_add_on_is_not_there_says_so_and_leads_to_the_add_ons() {
     let scratch = Scratch::new("places-blocked");
     let mut copies = copies();
-    let why = "Cloud storage (S3) is switched off.";
+    let why = "Private Cloud is switched off.";
     copies.unreachable.insert(id(3), why.to_owned());
     let mut harness = started(&scratch, Some(copies));
     let three = spoken(&harness, 3);

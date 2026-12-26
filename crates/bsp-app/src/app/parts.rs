@@ -44,7 +44,12 @@ impl AddonParts {
     pub fn beside_app() -> Self {
         let found = std::env::current_exe()
             .ok()
-            .and_then(|exe| exe.parent().map(bsp_store::addons::discover))
+            .and_then(|exe| {
+                let folder = exe.parent()?;
+                // What is left of an add-on the user uninstalled (`addons::ui::uninstall`).
+                bsp_store::addons::sweep(folder);
+                Some(bsp_store::addons::discover(folder))
+            })
             .unwrap_or_default();
         Self { found, dial: Arc::new(PipeDial::new(Box::new(platform::start_addon))) }
     }

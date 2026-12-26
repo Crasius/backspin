@@ -1,8 +1,8 @@
 //! The settings' Add-ons page and an add-on's page against the add-on in memory: every package
 //! found is listed, one that speaks another contract says it needs an update with its switch
 //! disabled, the switch is the setting the host follows, a running add-on brings its page into the
-//! sidebar, "Open" asks the add-on for its view, and an add-on that ends offers "Start again",
-//! which dials it anew. In the library, the delete dialog's "also delete the copy" asks the add-on
+//! sidebar, its details say what it may do, "Open" asks the add-on for its view, an add-on that ends
+//! offers "Start again", which dials it anew, and "Uninstall" takes it off this PC after a question. In the library, the delete dialog's "also delete the copy" asks the add-on
 //! first and deletes the clip here only once the add-on reports the copy gone, and an add-on's
 //! upload entry picked on a clip of a selection uploads every selected clip. A Bring back shows how
 //! far it is on the clip's card and, once the add-on moved the clip back, the card has no cloud
@@ -56,8 +56,10 @@ fn shipped() -> Discovered {
 }
 
 /// The S3 add-on's name and its page's title in the shipped manifest.
-const NAME: &str = "Cloud storage (S3)";
-const PAGE: &str = "Cloud storage";
+const NAME: &str = "Private Cloud";
+const PAGE: &str = "Private Cloud";
+/// The button that opens its details.
+const DETAILS: &str = "Details of Private Cloud";
 
 /// The add-on in memory: it welcomes the app and opens any view it is asked for.
 fn dial() -> Arc<FakeDial> {
@@ -103,18 +105,125 @@ fn the_add_ons_page_lists_every_package_and_its_switch_starts_one() {
     let saved = settings_file::load(&stage.world.scratch.paths()).settings;
     assert!(saved.addons.enabled(ID), "the switch is the setting");
     assert!(!saved.addons.enabled("share"));
-    assert!(shows(&stage, "Running."), "what it does now");
+    assert!(shows(&stage, "Uploads older clips to your own S3 storage"), "what it is for");
     let item = stage.harness.query_by_role_and_label(Role::Button, PAGE);
     assert!(item.is_some(), "its page in the sidebar");
-    stage.harness.set_size(egui::vec2(1440.0, 900.0));
-    // What the user sees, in both themes: "Open" with the manifest's cloud.
-    for (theme, name) in [(Theme::Dark, "addons-list"), (Theme::Light, "addons-list-light")] {
-        ui_theme::theme::activate(&stage.harness.ctx, theme);
-        stage.settle();
-        if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
-            assert!(path.is_file(), "{}", path.display());
+    // Everything it may do, with its own rules.
+    assert!(!shows(&stage, "Network, "), "closed until asked");
+    details(&mut stage);
+    assert!(shows(&stage, "Network, Connects only to the S3 storage you enter."));
+    assert!(shows(&stage, "Background, Keeps uploading when the Backspin window is closed."));
+    details(&mut stage);
+    assert!(!shows(&stage, "Network, "), "a second click closes them");
+}
+
+/// Opens or closes the S3 add-on's details.
+fn details(stage: &mut Stage) {
+    stage.harness.get_by_role_and_label(Role::Button, DETAILS).click();
+    stage.settle();
+}
+
+/// Fifteen add-ons stand on one page of a 1080p window by their names, and the details of one name
+/// every server it connects to.
+#[test]
+fn fifteen_add_ons_fit_one_page_and_name_their_servers() {
+    let world = World::new("addons-many");
+    let mut parts = world.parts();
+    let cloud: Manifest =
+        serde_json::from_str(include_str!("../../../../addon-backspin-cloud/addon.json")).unwrap();
+    let folder = PathBuf::from(r"C:\nowhere\addons\backspin-cloud");
+    let mut all = vec![Discovered { folder, manifest: Ok(cloud) }, shipped()];
+    all.push(found("share", "Network share (NAS)", 99));
+    for n in 1..=12 {
+        let mut more =
+            found(&format!("more-{n:02}"), &format!("Sample {n:02}"), bsp_addon::CONTRACT);
+        if let Ok(manifest) = &mut more.manifest {
+            manifest.description = "Stands here to fill the list.".to_owned();
         }
+        all.push(more);
     }
+    parts.addons = AddonParts { found: all, dial: dial() as _ };
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    stage.open(Page::Addons);
+    stage.harness.set_size(egui::vec2(1920.0, 1080.0));
+    stage.settle();
+    let top = |stage: &Stage, name: &str| {
+        stage.harness.get_by_role_and_label(Role::Switch, name).rect().top()
+    };
+    let names = ["Backspin Cloud", "Network share (NAS)", NAME, "Sample 01", "Sample 12"];
+    let tops = names.map(|name| top(&stage, name));
+    assert!(tops.is_sorted(), "by name: {tops:?}");
+    assert!(tops[4] < 1040.0, "the last one is in view: {tops:?}");
+    for (theme, name) in [(Theme::Dark, "addons-many"), (Theme::Light, "addons-many-light")] {
+        shot(&mut stage, theme, name);
+    }
+    stage.harness.get_by_role_and_label(Role::Button, "Details of Backspin Cloud").click();
+    stage.settle();
+    assert!(shows(&stage, "cloud.backspin.northbyte.sh"), "each server by its name");
+    assert!(!shows(&stage, "*."), "a host and what is under it are one entry");
+    stage.harness.set_size(egui::vec2(1280.0, 800.0));
+    for (theme, name) in [(Theme::Dark, "addons-details"), (Theme::Light, "addons-details-light")] {
+        shot(&mut stage, theme, name);
+    }
+}
+
+fn shot(stage: &mut Stage, theme: Theme, name: &str) {
+    ui_theme::theme::activate(&stage.harness.ctx, theme);
+    stage.settle();
+    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
+        assert!(path.is_file(), "{}", path.display());
+    }
+}
+
+/// "Uninstall" asks first and says what plays no more; a no changes nothing. A yes takes the add-on
+/// off the page and the sidebar, ends it, switches it off and deletes its package, and the clip that
+/// is only there stays in the library.
+#[test]
+fn uninstall_asks_first_and_takes_the_add_on_off_this_pc() {
+    let world = World::new("addons-uninstall");
+    let entry = with_copy(&world);
+    std::fs::remove_file(&entry.video_path).unwrap();
+    let folder = world.scratch.root.join("program").join("addons").join(ID);
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = include_str!("../../../../addon-cloud-s3/addon.json");
+    std::fs::write(folder.join(bsp_addon::manifest::MANIFEST_FILE), manifest).unwrap();
+    let dial = dial();
+    let mut parts = world.parts();
+    let package = Discovered { folder: folder.clone(), manifest: Ok(shipped_manifest()) };
+    parts.addons = AddonParts { found: vec![package], dial: Arc::clone(&dial) as _ };
+    let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
+    stage.until("the add-on to be ready and the clip read", |app| {
+        app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
+            && app.library.entry(ClipId::from_u128(2)).is_some()
+    });
+    stage.settle();
+    stage.open(Page::Addons);
+    details(&mut stage);
+    let ask = |stage: &mut Stage, answer: &str| {
+        stage.harness.get_by_role_and_label(Role::Button, "Uninstall").click();
+        stage.settle();
+        assert!(shows(stage, "Uninstall Private Cloud?"));
+        assert!(shows(stage, "1 clip is only there."), "what plays no more");
+        shot(stage, Theme::Dark, "addons-uninstall");
+        // The dialog's button is the last one of its name.
+        let buttons = stage.harness.get_all_by_role_and_label(Role::Button, answer);
+        buttons.last().unwrap().click();
+        stage.settle();
+    };
+    ask(&mut stage, "Cancel");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, NAME).is_some());
+    assert!(folder.is_dir());
+
+    ask(&mut stage, "Uninstall");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, NAME).is_none(), "off the page");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, PAGE).is_none(), "and the sidebar");
+    assert!(dial.sent().contains(&ToAddon::Shutdown), "its program ends");
+    let saved = settings_file::load(&stage.world.scratch.paths()).settings;
+    assert!(!saved.addons.enabled(ID), "switched off for the recorder too");
+    stage.until("the package to be deleted", |_| !folder.exists());
+    assert!(stage.harness.state().library.entry(ClipId::from_u128(2)).is_some(), "the clip stays");
 }
 
 #[test]
@@ -126,6 +235,7 @@ fn open_asks_the_add_on_for_its_page_and_start_again_dials_a_stopped_one() {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
     stage.settle();
+    details(&mut stage);
     stage.harness.get_by_role_and_label(Role::Button, "Open").click();
     stage.until("the view to be asked for", |_| {
         dial.sent()

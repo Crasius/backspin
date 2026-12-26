@@ -5,22 +5,25 @@
 //! clips arrive in any count (US-04), the tile size that Ctrl+wheel and Ctrl+Plus/Minus/0 step over
 //! the wall with the tiles in view kept, and an idle page that asks for no frame.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LibrarySettings, Theme, TileSize};
+use bsp_model::time::WallTime;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::Action;
 use ui_library::ui::PAGE_PADDING;
 use ui_library::ui::layout::GAP;
+use ui_library::{Action, Group};
 use ui_theme::test_support::repaint_sources;
 
 use crate::support::{
-    self, App, Clip, Gate, HeldWrites, PREVIEW_AT, Scratch, WINDOW, cards, drawn, rows, settle,
-    wheel,
+    self, App, Clip, FakeCopies, Gate, HeldWrites, NEWEST_MS, PREVIEW_AT, Scratch, WINDOW, cards,
+    drawn, rows, settle, wheel,
 };
 
 /// The app with the day's best clip drawn like every other.
@@ -113,6 +116,51 @@ fn the_days_group_the_clips_newest_first_under_their_headings() {
             < 0.5,
         "a day starts a new row"
     );
+}
+
+/// A match's heading shows what was built as small pictures, as many sets as there is room for.
+#[test]
+fn a_matchs_heading_shows_its_build_and_names_each_piece() {
+    let scratch = Scratch::new("build");
+    support::write_clips(&scratch.paths(), 1..=3);
+    let picture = |name: &str, ink: [u8; 4]| {
+        let file = scratch.paths().addon_dir(&AddonId::new("matches").unwrap()).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba(ink)).save(&file).unwrap();
+        file
+    };
+    let augment = (picture("1.png", [255, 255, 255, 200]), "All For You".to_owned());
+    let item = (picture("2.png", [200, 160, 40, 255]), "Guardian Angel".to_owned());
+    let gone = (PathBuf::from("gone.png"), "Not here".to_owned());
+    let group = Group {
+        id: "1".to_owned(),
+        at: WallTime::from_unix_millis(NEWEST_MS),
+        title: "Talon 23/14/13".to_owned(),
+        result: Some(("Victory".to_owned(), true)),
+        details: "ARAM: Mayhem, 19 min, 32.4k damage".to_owned(),
+        picture: None,
+        pictures: vec![vec![augment; 4], vec![item, gone]],
+    };
+    for (theme, width) in [(Theme::Dark, 1440.0), (Theme::Light, 1440.0), (Theme::Dark, 725.0)] {
+        let mut app = App::new(&scratch, HeldWrites::open());
+        let groups = (1..=3).map(|id| (ClipId::from_u128(id), group.clone())).collect();
+        app.copies = Some(FakeCopies { groups, ..FakeCopies::default() });
+        let mut harness = support::harness(app, vec2(width, WINDOW.y));
+        ui_theme::theme::activate(&harness.ctx, theme);
+        settle(&mut harness);
+        let name = format!("library-build-{theme:?}-{width}").to_lowercase();
+        ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+        let pieces: Vec<String> = harness
+            .query_all_by_role(Role::Image)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect();
+        let whole = [vec!["All For You"; 4], vec!["Guardian Angel"]].concat();
+        assert_eq!(
+            pieces,
+            if width > 1000.0 { whole } else { whole[..4].to_vec() },
+            "{width}: what fits"
+        );
+    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 use serde::Serialize;
 
+use crate::build::Build;
 use crate::jobs::Work;
 use crate::montage::Source;
 use crate::sessions::Session;
@@ -34,6 +35,8 @@ pub const PHONE: &str = "phone";
 const LARGEST: usize = 960 * 1024;
 /// The bytes of a feed's name in its slot.
 const FEED_KEY: usize = r#""feed":"#.len();
+/// The bytes of a group's pictures' name.
+const PICTURES_KEY: usize = r#""pictures":"#.len();
 
 /// A clip of the library.
 pub struct Clip {
@@ -166,6 +169,7 @@ fn group(clip: &Clip, known: &Known) -> Option<Group> {
         result: None,
         // The game told no score here, so this counts what the clips show.
         details: format!("{} kill{s} recorded", session.kills),
+        pictures: Vec::new(),
     })
 }
 
@@ -264,8 +268,14 @@ fn action(id: &str, label: String, disabled: Option<String>, does: Does) -> Acti
 /// The match of every clip that has one, and what is known of it, the newest clips first.
 pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
     let mut feeds = feeds::of_clips(clips, known);
+    // By the match's group; a match without clips here is not read.
+    let mut builds: HashMap<String, Option<Build>> = HashMap::new();
     let slot = |clip: &Clip| {
-        let group = group(clip, known)?;
+        let mut group = group(clip, known)?;
+        let build = builds.entry(group.id.clone()).or_insert_with(|| feeds::build_of(clip, known));
+        if let Some(damage) = build.as_ref().and_then(Build::damage) {
+            group.details = format!("{}, {damage}", group.details);
+        }
         let told = clip.told(known);
         let line =
             told.as_ref().map(|told| SlotLine { text: told.label.clone(), tone: Tone::Neutral });
@@ -293,6 +303,14 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
         .take(MAX_SLOTS)
         .take_while(|slot| fits(size(slot)))
         .collect();
+    // One clip carries its match's pictures for all.
+    for group in slots.iter_mut().filter_map(|slot| slot.group.as_mut()) {
+        let Some(build) = builds.remove(&group.id).flatten() else { continue };
+        let pictures = build.pictures(known.league.folder());
+        if fits(size(&pictures) + PICTURES_KEY) {
+            group.pictures = pictures;
+        }
+    }
     // The kills are the largest part and only an extra: they get the room the matches leave.
     for slot in &mut slots {
         let Some(feed) = feeds.remove(slot.clip.as_str()) else { continue };
@@ -413,6 +431,7 @@ mod tests {
         let feed = feeds::Feed {
             names: names.map(|(id, name)| (id, name.to_owned())).into(),
             fights: vec![fight(35_000, 2), fight(39_020, 3), fight(135_000, 2)],
+            build: None,
         };
         std::fs::write(at.join("7.json"), serde_json::to_vec(&feed).unwrap()).unwrap();
         // They were saved at 100 s and 200 s, the game began at 40 s.
@@ -500,6 +519,27 @@ mod tests {
         let told = many.iter().filter(|slot| slot.feed.is_some()).count();
         assert!((100..many.len()).contains(&told), "{told}");
         assert!(serde_json::to_vec(&many).unwrap().len() < LARGEST);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_matchs_heading_has_its_build_and_only_one_clip_carries_the_pictures() {
+        let (folder, clips, known) = library("build");
+        let own = folder.join("matches");
+        let shelf = crate::build::tests::shelf();
+        let build = crate::build::tests::build(&shelf);
+        build.fetch(&own, &shelf, &|_| Ok(b"\x89PNG\r\n\x1a\n".to_vec()));
+        let feed = feeds::Feed { build: Some(build.clone()), ..feeds::Feed::default() };
+        std::fs::create_dir_all(own.join("feeds")).unwrap();
+        std::fs::write(own.join("feeds").join("7.json"), serde_json::to_vec(&feed).unwrap())
+            .unwrap();
+        let slots = slots(&clips, &known);
+        let groups: Vec<&Group> = slots.iter().filter_map(|slot| slot.group.as_ref()).collect();
+        assert_eq!(groups.len(), 3);
+        assert!(groups.iter().all(|group| group.details == "Arena, 10 min, 32.4k damage"));
+        let carried: Vec<_> = groups.iter().filter(|group| !group.pictures.is_empty()).collect();
+        assert_eq!(carried.len(), 1, "a message holds 1 MiB, so they cross once a match");
+        assert_eq!(carried[0].pictures, build.pictures(&own));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

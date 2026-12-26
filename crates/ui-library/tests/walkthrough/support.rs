@@ -39,7 +39,7 @@ use egui_kittest::kittest::Queryable;
 use ui_base::runtime::{Background, WORKER_THREADS};
 use ui_library::logic::filter::Filter;
 use ui_library::{
-    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources,
+    Action, Copies, DrawnCard, Group, HoverPreview, Library, Live, Offer, PictureSource, Sources,
     Unplayable, View,
 };
 use ui_theme::keys;
@@ -376,9 +376,18 @@ pub struct FakeCopies {
     pub live: HashMap<ClipId, Live>,
     pub unreachable: HashMap<ClipId, String>,
     pub offers: HashMap<ClipId, Vec<Offer>>,
+    pub groups: HashMap<ClipId, Group>,
 }
 
 impl Copies for FakeCopies {
+    fn groups(&self) -> HashMap<ClipId, Group> {
+        self.groups.clone()
+    }
+
+    fn groups_key(&self) -> u64 {
+        1
+    }
+
     fn live(&self, clip: ClipId) -> Option<Live> {
         self.live.get(&clip).cloned()
     }

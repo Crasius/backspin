@@ -416,7 +416,7 @@ impl Addons {
 
     /// The match the add-ons name for each clip, in the library's words.
     pub fn groups(&self) -> HashMap<ClipId, ui_library::Group> {
-        let mut groups = HashMap::new();
+        let mut groups: HashMap<ClipId, ui_library::Group> = HashMap::new();
         for link in &self.links {
             for slot in &link.board().slots {
                 let (Some(group), Ok(clip)) = (&slot.group, slot.clip.parse()) else {
@@ -430,7 +430,21 @@ impl Addons {
                         .map(|result| (result.text.clone(), result.tone == Tone::Good)),
                     details: group.details.clone(),
                     picture: slot.portrait.as_ref().map(|portrait| portrait.file.clone()),
+                    pictures: (group.pictures.iter())
+                        .map(|set| {
+                            set.iter().map(|one| (one.file.clone(), one.words.clone())).collect()
+                        })
+                        .collect(),
                 });
+            }
+        }
+        // One clip carries them for its whole group.
+        let carried = groups.values().filter(|group| !group.pictures.is_empty());
+        let carried: HashMap<String, _> =
+            carried.map(|group| (group.id.clone(), group.pictures.clone())).collect();
+        for group in groups.values_mut() {
+            if let Some(pictures) = carried.get(&group.id) {
+                group.pictures.clone_from(pictures);
             }
         }
         groups

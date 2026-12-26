@@ -107,6 +107,10 @@ pub struct Group {
     pub result: Option<SlotLine>,
     /// "ARAM: Mayhem, 18 min".
     pub details: String,
+    /// Small pictures after the details in sets (the items of a match), each with its name for the
+    /// tooltip. A message holds only so much, so one clip of the group may carry them for all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Vec<Portrait>>,
 }
 
 /// A picture that stands for what a clip shows (who was played), and a few words beside it.

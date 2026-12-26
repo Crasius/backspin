@@ -1,5 +1,5 @@
-//! Who killed whom in a League match, copied once from the client on this PC: one file by the
-//! client's number of the match.
+//! Who killed whom in a League match and what the player built, copied once from the client on this
+//! PC: one file by the client's number of the match.
 //!
 //! **Where a match's kills stand in a clip.** The client counts from the start of the game, a clip
 //! from its own first frame, and nothing states the loading screen between them. The clips' own
@@ -18,6 +18,7 @@ use bsp_model::time::TimeSpan;
 use bsp_store::atomic::write_json;
 use serde::{Deserialize, Serialize};
 
+use crate::build::{self, Build, Shelf};
 use crate::clips::Clip;
 use crate::portraits;
 use crate::told::Known;
@@ -35,6 +36,9 @@ pub struct Feed {
     pub names: BTreeMap<i64, String>,
     /// In time order.
     pub fights: Vec<Fight>,
+    /// `None` in a file from before builds were kept, or copied without the client's lists.
+    #[serde(default)]
+    pub build: Option<Build>,
 }
 
 /// One kill. The numbers are champions' ids.
@@ -57,22 +61,25 @@ pub fn of(folder: &Path, game: i64) -> Option<Feed> {
     serde_json::from_slice(&std::fs::read(file(folder, game)).ok()?).ok()
 }
 
-/// Copies the kills of `games` (a match and the player's number in it) that are not in `folder`
-/// yet; the matches that did not read.
+/// Copies the kills and builds of `games` (a match and the player's number in it) that are not in
+/// `folder` yet; the matches that did not read.
 pub fn fetch(
     folder: &Path,
     games: Vec<(i64, i64)>,
-    names: &HashMap<i64, String>,
+    (names, shelf): (&HashMap<i64, String>, Option<&Shelf>),
     get: Get<'_>,
 ) -> Vec<(i64, i64)> {
     let copy = |(game, me): (i64, i64)| {
         let players = get(&format!("/lol-match-history/v1/games/{game}"))?;
         let timeline = get(&format!("/lol-match-history/v1/game-timelines/{game}"))?;
-        let feed = read(&players, &timeline, me, names).map_err(|error| error.to_string())?;
+        let feed =
+            read(&players, &timeline, me, (names, shelf)).map_err(|error| error.to_string())?;
         write_json(&file(folder, game), &feed).map_err(|error| error.to_string())
     };
     let is_missing = |of: &(i64, i64)| {
-        let copied = if file(folder, of.0).is_file() { Ok(()) } else { copy(*of) };
+        let is_whole = |feed: Feed| feed.build.is_some() || shelf.is_none();
+        let is_here = self::of(folder, of.0).is_some_and(is_whole);
+        let copied = if is_here { Ok(()) } else { copy(*of) };
         copied.inspect_err(|error| tracing::info!("A match's kills did not read: {error}")).is_err()
     };
     games.into_iter().filter(is_missing).collect()
@@ -83,7 +90,7 @@ fn read(
     players: &[u8],
     timeline: &[u8],
     me: i64,
-    names: &HashMap<i64, String>,
+    (names, shelf): (&HashMap<i64, String>, Option<&Shelf>),
 ) -> serde_json::Result<Feed> {
     let players: Players = serde_json::from_slice(players)?;
     let timeline: Timeline = serde_json::from_slice(timeline)?;
@@ -116,7 +123,9 @@ fn read(
     fights.sort_by_key(|fight| fight.at);
     let with_name = |id: i64| Some((id, names.get(&id)?.clone()));
     let names = fights.iter().flat_map(Fight::champions).filter_map(with_name).collect();
-    Ok(Feed { names, fights })
+    let own = players.participants.iter().find(|one| one.participant_id == me);
+    let build = own.zip(shelf).map(|(own, shelf)| build::read(&own.stats, shelf));
+    Ok(Feed { names, fights, build })
 }
 
 impl Feed {
@@ -139,10 +148,18 @@ pub fn best_run(feed: &slot::Feed) -> Option<&'static str> {
 
 /// Whether the kills of `clip`'s match are still to come from the client.
 pub fn is_due(clip: &Clip, known: &Known) -> bool {
+    game(clip, known).is_some_and(|(game, _)| of(known.league.folder(), game).is_none())
+}
+
+/// What the player built in `clip`'s match, once it was copied.
+pub fn build_of(clip: &Clip, known: &Known) -> Option<Build> {
+    of(known.league.folder(), game(clip, known)?.0)?.build
+}
+
+/// The client's numbers of `clip`'s match, if it is one of League.
+fn game(clip: &Clip, known: &Known) -> Option<(i64, i64)> {
     let is_league = clip.sidecar.game.as_str() == game_league::GAME.id;
-    let found = clip.played.filter(|_| is_league).and_then(|at| known.league.of_clip(at));
-    let game = found.and_then(|found| found.game);
-    game.is_some_and(|(game, _)| of(known.league.folder(), game).is_none())
+    known.league.of_clip(clip.played.filter(|_| is_league)?)?.game
 }
 
 impl Fight {
@@ -161,6 +178,8 @@ struct Players {
 struct Player {
     participant_id: i64,
     champion_id: i64,
+    #[serde(default)]
+    stats: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -221,9 +240,8 @@ pub fn pairs(events: &[(&str, i64)], fights: &[Fight], offset: i64) -> Vec<Optio
 /// The kills behind the markers of each of `clips`, by the clip's id.
 pub fn of_clips<'a>(clips: &'a [Clip], known: &Known) -> HashMap<&'a str, slot::Feed> {
     let mut of_match: BTreeMap<(i64, i64), Vec<&Clip>> = BTreeMap::new();
-    for clip in clips.iter().filter(|clip| clip.sidecar.game.as_str() == game_league::GAME.id) {
-        let found = clip.played.and_then(|at| known.league.of_clip(at)).and_then(|of| of.game);
-        if let Some(game) = found {
+    for clip in clips {
+        if let Some(game) = game(clip, known) {
             of_match.entry(game).or_default().push(clip);
         }
     }
@@ -345,7 +363,8 @@ pub mod tests {
             *asked.borrow_mut() += 1;
             let body = match path {
                 "/lol-match-history/v1/games/7" => {
-                    r#"{"participants":[{"participantId":1,"championId":29},
+                    r#"{"participants":[{"participantId":1,"championId":29,
+                         "stats":{"playerAugment1":1141,"totalDamageDealtToChampions":32449}},
                         {"participantId":2,"championId":22},{"participantId":3,"championId":99}]}"#
                 }
                 "/lol-match-history/v1/game-timelines/7" => {
@@ -366,7 +385,8 @@ pub mod tests {
         };
         let names = [(29, "Twitch"), (22, "Ashe"), (99, "Lux"), (5, "Other")];
         let names = names.map(|(id, name)| (id, name.to_owned())).into();
-        assert_eq!(fetch(&folder, vec![(7, 1), (8, 1)], &names, &get), [(8, 1)], "one is not told");
+        let fetch = |games, shelf| super::fetch(&folder, games, (&names, shelf), &get);
+        assert_eq!(fetch(vec![(7, 1), (8, 1)], None), [(8, 1)], "one is not told");
         let feed = of(&folder, 7).expect("the match's kills");
         let told: Vec<_> =
             feed.fights.iter().map(|f| (f.kind.as_str(), f.at, f.killer, f.victim)).collect();
@@ -382,8 +402,17 @@ pub mod tests {
         assert_eq!(feed.fights[0].assists, [99]);
         assert_eq!(feed.names.into_values().collect::<Vec<_>>(), ["Ashe", "Twitch", "Lux"]);
         *asked.borrow_mut() = 0;
-        assert_eq!(fetch(&folder, vec![(7, 1)], &names, &get), []);
+        assert_eq!(fetch(vec![(7, 1)], None), []);
         assert_eq!(*asked.borrow(), 0, "it is here already");
+        assert_eq!(feed.build, None);
+        let shelf = build::tests::shelf();
+        for _ in 0..2 {
+            assert_eq!(fetch(vec![(7, 1)], Some(&shelf)), []);
+            let feed = of(&folder, 7).unwrap();
+            assert_eq!(feed.fights.len(), 3);
+            assert_eq!(feed.build.unwrap().damage().as_deref(), Some("32.4k damage"));
+            assert_eq!(*asked.borrow(), 2, "a file from before the builds is copied once more");
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

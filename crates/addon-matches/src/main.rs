@@ -5,8 +5,8 @@
 //! - **Between matches**, while the League client runs, it reads the finished matches from the
 //!   client's list ([`client`], [`history`]): when it first sees the client, and after a match
 //!   until the list tells how it ended.
-//!   Then it copies each match's kills on a thread of its own ([`feeds`]): the client may fetch
-//!   them first.
+//!   Then it copies each match's kills and the player's build on a thread of its own ([`feeds`],
+//!   [`build`]): the client may fetch them first.
 //! - **In the app** a League clip's menu and details name its match, and the library groups the
 //!   clips of a match, also those of a game whose clips only state their map ([`clips`],
 //!   [`sessions`]).
@@ -24,6 +24,7 @@
 
 mod accounts;
 mod auto;
+mod build;
 mod client;
 mod clips;
 mod cs2;
@@ -428,9 +429,19 @@ impl Desk {
         let copy = move || {
             let missing = client::reach(&lockfile).and_then(|get| {
                 let names = client::names(&get)?;
-                let missing = feeds::fetch(&folder, games.clone(), &names, &get);
-                let copied = games.iter().filter_map(|(game, _)| feeds::of(&folder, *game));
-                let ids: BTreeSet<i64> = copied.flat_map(|feed| feed.names.into_keys()).collect();
+                // The kills do not wait for the lists that only the builds need.
+                let lists = build::shelf(&get)
+                    .inspect_err(|error| tracing::info!("No augments and items: {error}"))
+                    .ok();
+                let known = (&names, lists.as_ref());
+                let missing = feeds::fetch(&folder, games.clone(), known, &get);
+                let mut ids = BTreeSet::new();
+                for feed in games.iter().filter_map(|(game, _)| feeds::of(&folder, *game)) {
+                    if let (Some(build), Some(lists)) = (&feed.build, &lists) {
+                        build.fetch(&folder, lists, &get);
+                    }
+                    ids.extend(feed.names.into_keys());
+                }
                 portraits::fetch(&folder, ids, &get);
                 Ok(missing)
             });
@@ -472,9 +483,10 @@ impl Desk {
         }
         self.client = run;
         portraits::fetch(&self.folder, list.iter().filter_map(|found| found.champion_id), &get);
-        self.feedless = list.iter().filter_map(|found| found.game).collect();
         self.tries = TRIES;
         self.keep(|known| known.league.join(list));
+        // Also older ones than the client lists: it still tells each by its number.
+        self.feedless = self.known.league.games();
         self.is_untagged = true;
         self.push();
         Ok(())

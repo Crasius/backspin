@@ -87,6 +87,8 @@ pub struct Group {
     pub details: String,
     /// A picture on this PC that stands for it.
     pub picture: Option<PathBuf>,
+    /// Small pictures on this PC after the details, in sets, each with its name.
+    pub pictures: Vec<Vec<(PathBuf, String)>>,
 }
 
 /// One active field of the filter as the chip over the wall says it.
@@ -658,6 +660,7 @@ mod tests {
             result: Some(("Victory".to_owned(), true)),
             details: "ARAM, 18 min".to_owned(),
             picture: None,
+            pictures: Vec::new(),
         };
         // Clip 1 is an edit made today of the match that clip 200 is from.
         let (old, new) = (group("old", 3), group("new", 2));

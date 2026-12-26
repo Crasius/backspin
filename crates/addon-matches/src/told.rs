@@ -67,6 +67,7 @@ fn league(found: &Match, folder: &Path) -> Told {
             title: words::title(found),
             result: result.map(|text| SlotLine { text, tone }),
             details: words::about(found),
+            pictures: Vec::new(),
         },
     }
 }
@@ -104,6 +105,7 @@ fn shooter(found: &Played, folder: &Path) -> Told {
             at: found.started,
             title,
             details: format!("{}{}, {minutes} min", found.mode, so_far.unwrap_or_default()),
+            pictures: Vec::new(),
             result,
         },
     }

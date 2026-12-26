@@ -23,14 +23,18 @@ pub fn fetch(
         if of(folder, id).is_some() {
             continue;
         }
-        let kept = get(&format!("/lol-game-data/assets/v1/champion-icons/{id}.png"))
-            .and_then(|png| if png.starts_with(PNG) { Ok(png) } else { Err("no PNG".to_owned()) })
-            .and_then(|png| {
-                atomic::write(&file(folder, id), &png).map_err(|error| error.to_string())
-            });
-        if let Err(error) = kept {
-            tracing::info!("The picture of champion {id} was not kept: {error}");
-        }
+        let path = format!("/lol-game-data/assets/v1/champion-icons/{id}.png");
+        keep(&file(folder, id), &path, get);
+    }
+}
+
+/// Copies the client's picture at `path` to `file`; one that does not read is left out.
+pub fn keep(file: &Path, path: &str, get: &dyn Fn(&str) -> Result<Vec<u8>, String>) {
+    let kept = get(path)
+        .and_then(|png| if png.starts_with(PNG) { Ok(png) } else { Err("no PNG".to_owned()) })
+        .and_then(|png| atomic::write(file, &png).map_err(|error| error.to_string()));
+    if let Err(error) = kept {
+        tracing::info!("The picture {path} was not kept: {error}");
     }
 }
 

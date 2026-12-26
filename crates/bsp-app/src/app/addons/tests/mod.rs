@@ -581,6 +581,40 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     assert!(!addons.answered(ID, &stranger), "a clip the ask did not name");
 }
 
+/// The pictures of a match cross once, with one of its clips: every clip's group has them.
+#[test]
+fn a_groups_pictures_reach_every_clip_of_it() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let item = slot::Portrait { file: "3026.png".into(), words: "Guardian Angel".to_owned() };
+    let slot = |clip: u128, group: &str, pictures| {
+        let group = slot::Group {
+            id: group.to_owned(),
+            at: 0,
+            title: "Talon 23/14/13".to_owned(),
+            result: None,
+            details: "ARAM: Mayhem, 19 min".to_owned(),
+            pictures,
+        };
+        let clip = ClipId::from_u128(clip).to_string();
+        let done = (slot::Phase::Done, slot::Tone::Neutral);
+        bsp_addon::message::ClipSlot {
+            group: Some(group),
+            ..bsp_addon::message::ClipSlot::upload(clip, done.0, String::new(), done.1)
+        }
+    };
+    let slots =
+        vec![slot(1, "a", Vec::new()), slot(2, "a", vec![vec![item]]), slot(3, "b", Vec::new())];
+    dial.push(FromAddon::Slots(slots));
+    let groups = addons.groups();
+    let pictures = |clip| groups[&ClipId::from_u128(clip)].pictures.clone();
+    assert_eq!(pictures(1), [[("3026.png".into(), "Guardian Angel".to_owned())]]);
+    assert_eq!(pictures(2), pictures(1));
+    assert!(pictures(3).is_empty(), "another match");
+}
+
 /// A slot with only a line says what a clip is, not what runs on it: a job on the clip shows.
 #[test]
 fn a_line_that_only_describes_a_clip_hides_no_upload() {

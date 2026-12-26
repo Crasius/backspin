@@ -47,7 +47,7 @@ const INSET: f32 = tokens::SPACE_S;
 const PILL_HEIGHT: f32 = 22.0;
 const PILL_PAD: f32 = tokens::SPACE_S;
 /// The pill's ground, as dark as the plates at rest; a hovered button pill a little darker.
-const PILL_ALPHA: u8 = 150;
+pub(super) const PILL_ALPHA: u8 = 150;
 const PILL_HOVER_ALPHA: u8 = 200;
 /// The progress bar's height along the picture's bottom edge.
 const BAR: f32 = 3.0;

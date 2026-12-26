@@ -34,7 +34,7 @@ Backspin can record your mouse movement and your key presses beside the video. S
 
 The optional cloud add-on moves clips older than an age you pick to your own S3-compatible bucket (Amazon S3, Backblaze B2, Cloudflare R2, MinIO and others), and the network share add-on moves them to a folder on your NAS. Automatic uploads wait until no game runs, every copy is checked, and a clip in the cloud stays in your library and plays from there.
 
-If you have no storage of your own, Backspin Cloud will keep your clips on storage that we rent. This optional add-on is in a closed test: you need an invitation or a gift for an account, and nobody can buy a plan yet. It comes with the downloads that have "WithCloud" in their name. When your plan ends, your clips stay there for at least 30 days. We email you before they are deleted.
+If you have no storage of your own, Backspin Cloud will keep your clips on storage that we rent. This optional add-on is in a closed test: you need an invitation or a gift for an account, and nobody can buy a plan yet. It comes with the downloads that have "WithCloud" in their name. When your plan ends, your clips stay there for 7 days. We email you before they are deleted.
 
 ![The cloud add-on's rules: upload clips older than one week, which kinds, and whether the local copy stays](docs/media/cloud.webp)
 

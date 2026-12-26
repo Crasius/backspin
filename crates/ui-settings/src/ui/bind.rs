@@ -178,7 +178,6 @@ pub(crate) fn control(
         | RowId::Resolution
         | RowId::QualityBy
         | RowId::Bitrate
-        | RowId::Hdr
         | RowId::FullChroma => video::video(ui, page, id, labels),
         RowId::KeepLast
         | RowId::StartWithGame

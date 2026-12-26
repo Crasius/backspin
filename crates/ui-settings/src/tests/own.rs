@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use bsp_ipc::{Command, Notice};
+use bsp_model::clip::VideoCodec;
 use bsp_model::control::RunningGame;
 use bsp_model::game::{DetectedGame, Discovery, GameId, GameStore};
 use bsp_model::settings::{GameField, Settings};
@@ -287,11 +288,12 @@ fn a_games_row_follows_the_default_until_it_has_a_value_of_its_own() {
     // The defaults change: the own row keeps its value, the others follow.
     show_page(&mut harness, Page::Recording);
     set(&mut harness, Role::RadioButton, "30");
-    set(&mut harness, Role::Switch, "HDR");
+    set(&mut harness, Role::Switch, "Mouse cursor");
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     assert!(is_chosen(&harness, "120"), "its own frame rate");
-    let hdr = harness.get_by_role_and_label(Role::Switch, "HDR");
-    assert_eq!(hdr.accesskit_node().toggled(), Some(Toggled::True), "HDR follows");
+    let cursor = harness.get_by_role_and_label(Role::Switch, "Mouse cursor");
+    let default = harness.state().page().settings().recording.cursor;
+    assert_eq!(cursor.accesskit_node().toggled(), Some(Toggled::from(default)), "it follows");
     set(&mut harness, Role::Button, "Reset Frame rate");
     let now = harness.state().page().settings();
     assert!(!now.per_game.is_overridden(&cs2(), GameField::FrameRate));
@@ -554,18 +556,20 @@ fn a_default_says_what_it_does_to_the_running_game_that_follows_it() {
     settle(&mut harness);
     assert_eq!(saved(&scratch).recording.frame_rate, 60, "saved at once");
     // A default it follows restarts it: the note takes the hint's place and the change waits.
-    set(&mut harness, Role::Switch, "HDR");
-    assert_eq!(second(&harness, "HDR").as_deref(), Some("Restarts the replay buffer"));
+    choose(&mut harness, "Codec", "HEVC");
+    assert_eq!(second(&harness, "Codec").as_deref(), Some("Restarts the replay buffer"));
     assert!(has_button(&harness, hold::APPLY.get()));
     settle(&mut harness);
-    assert!(!saved(&scratch).recording.hdr, "it waits");
+    assert_eq!(saved(&scratch).recording.codec, VideoCodec::Av1, "it waits");
     // The bar stands on every settings page while it waits.
     show_page(&mut harness, Page::General);
     assert!(has_button(&harness, hold::APPLY.get()) && has_button(&harness, hold::UNDO.get()));
     set(&mut harness, Role::Button, hold::UNDO.get());
     show_page(&mut harness, Page::Recording);
-    assert_eq!(second(&harness, "HDR").as_deref(), Some("Off: HDR games are saved as SDR."));
-    assert!(!harness.state().page().settings().recording.hdr, "taken back");
+    let hint = "AV1 makes the smallest files. H.264 plays everywhere.";
+    assert_eq!(second(&harness, "Codec").as_deref(), Some(hint));
+    let codec = harness.state().page().settings().recording.codec;
+    assert_eq!(codec, VideoCodec::Av1, "taken back");
 }
 
 #[test]
@@ -734,7 +738,7 @@ fn the_shots_of_a_games_own_settings() {
     shot(&mut harness, "game-settings-note-next-use");
     set(&mut harness, Role::Switch, "Mouse cursor");
     shot(&mut harness, "game-settings-note-live");
-    set(&mut harness, Role::Switch, "HDR");
+    choose(&mut harness, "Codec", "HEVC");
     shot(&mut harness, "game-settings-note-restart");
     set(&mut harness, Role::Button, hold::UNDO.get());
     choose(&mut harness, "Quality", "Custom bitrate");

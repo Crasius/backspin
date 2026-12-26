@@ -317,7 +317,6 @@ pub(crate) fn settings() -> Settings {
     recording.replay_buffer = TimeSpan::from_secs(30);
     recording.buffer_with_game = true;
     recording.capture = CaptureSource::GameWindow;
-    recording.hdr = false;
     recording.codec = codec();
     recording.full_chroma = full_chroma();
     if std::env::var_os(REGIONS).is_some() {

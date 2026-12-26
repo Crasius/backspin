@@ -152,7 +152,6 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 hint: Some(Words::Of(|page| page.rate_words().1.to_owned())),
                 also: Some(text!("row.bitrate_also")),
             },
-            row(RowId::Hdr, text!("row.hdr"), Some(text!("row.hdr_hint"))),
             found(
                 row(
                     RowId::FullChroma,

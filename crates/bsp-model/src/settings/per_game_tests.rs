@@ -39,7 +39,6 @@ fn every_recording_and_audio_field_is_a_game_field() {
         buffer_storage: BufferStorage::Memory,
         clip_length: TimeSpan::from_secs(45),
         short_clip_length: TimeSpan::from_secs(10),
-        hdr: true,
         full_chroma: true,
         capture: CaptureSource::Monitor,
         cursor: true,

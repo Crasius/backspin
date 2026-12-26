@@ -1,5 +1,5 @@
 //! The controls of Recording's Video rows: the codec, the quality and its rate, the frame rate,
-//! the resolution, HDR and 4:4:4, with what the GPU's encoder and the player's decoder leave to
+//! the resolution and 4:4:4, with what the GPU's encoder and the player's decoder leave to
 //! choose (`crate::page::encoder`). The Quality row's entries are `logic::lists::quality`'s.
 
 use bsp_model::settings::RateControl;
@@ -41,8 +41,6 @@ pub(super) fn video(
     // Only what the GPU encodes; a stored codec it lacks stays the row's words until another is
     // picked, and the message under the row says what is recorded instead.
     let codecs = encoder::codecs(page);
-    // HDR needs 10 bits: the row is off, and its hint says why (`table`, the HDR row).
-    let is_hdr_blocked = id == RowId::Hdr && encoder::hdr_block(page).is_some();
     // 4:4:4 only with a codec this GPU records and plays in it: the switch is off for another one,
     // and its hint names the codecs that have it.
     let is_chroma_blocked = id == RowId::FullChroma && encoder::full_chroma_block(page).is_some();
@@ -58,10 +56,6 @@ pub(super) fn video(
             let used = support.and_then(|s| s.resolve(recording.codec)).unwrap_or(recording.codec);
             recording.full_chroma &= offer.has(used);
             now
-        }
-        RowId::Hdr if is_hdr_blocked => {
-            toggles::switch_disabled(ui, false, name).labelled_by(label);
-            None
         }
         RowId::FullChroma if is_chroma_blocked => {
             toggles::switch_disabled(ui, false, name).labelled_by(label);
@@ -83,7 +77,6 @@ pub(super) fn video(
             now
         }
         RowId::Bitrate => rate(ui, page, (name, label)),
-        RowId::Hdr => switch(ui, &mut recording.hdr, (name, label)),
         RowId::FullChroma => switch(ui, &mut recording.full_chroma, (name, label)),
         _ => None,
     }

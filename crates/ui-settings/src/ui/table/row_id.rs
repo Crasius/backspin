@@ -14,7 +14,6 @@ pub(crate) enum RowId {
     QualityBy,
     /// The bitrate, or the quality level while the quality is constant.
     Bitrate,
-    Hdr,
     /// 4:4:4; shown only where the GPU records and plays it (`crate::playback`).
     FullChroma,
     KeepLast,
@@ -121,7 +120,6 @@ impl RowId {
             Self::FrameRate => GameField::FrameRate,
             Self::Resolution => GameField::Resolution,
             Self::QualityBy | Self::Bitrate => GameField::RateControl,
-            Self::Hdr => GameField::Hdr,
             Self::FullChroma => GameField::FullChroma,
             Self::KeepLast => GameField::ReplayBuffer,
             Self::StartWithGame => GameField::BufferWithGame,
@@ -150,7 +148,6 @@ impl RowId {
             Self::Resolution => Field::Resolution,
             Self::QualityBy => Field::RateControl,
             Self::Bitrate => Field::Bitrate,
-            Self::Hdr => Field::Hdr,
             Self::FullChroma => Field::FullChroma,
             Self::KeepLast => Field::ReplayBuffer,
             Self::StartWithGame => Field::BufferWithGame,

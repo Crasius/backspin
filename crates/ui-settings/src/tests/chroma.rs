@@ -111,8 +111,9 @@ fn the_row_shows_where_the_gpu_records_and_plays_it_and_a_codec_without_it_turns
     settle(&mut harness);
     assert_eq!(saved(&scratch).playback, [plays_hevc()], "kept for the recorder");
     assert_eq!(switch(&harness), (false, false), "offered, off until the user turns it on");
-    let (hdr, row) = (rect_of(&harness, Role::Label, "HDR"), rect_of(&harness, Role::Label, ROW));
-    assert!(row.top() >= hdr.bottom(), "{row:?} under {hdr:?}");
+    let quality = rect_of(&harness, Role::Label, "Quality");
+    let row = rect_of(&harness, Role::Label, ROW);
+    assert!(row.top() >= quality.bottom(), "{row:?} under {quality:?}");
     assert_eq!(second(&harness, ROW).as_deref(), Some(HINT));
     shot(&mut harness, "chroma-offered");
 

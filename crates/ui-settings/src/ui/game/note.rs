@@ -38,10 +38,8 @@ pub(crate) fn second_line(page: &SettingsPage, def: &RowDef) -> Second {
         Some(_) => Ink::Note,
         None => Ink::Hint,
     };
-    // An HDR switch that is off says why in the hint's place, on a game's page too. The 4:4:4
-    // switch does the same.
+    // A 4:4:4 switch that is off says why in the hint's place, on a game's page too.
     let blocked = match def.id {
-        RowId::Hdr => encoder::hdr_block(page),
         RowId::FullChroma => encoder::full_chroma_block(page),
         // A GPU whose encoder takes no regions has no board, and the row says why.
         RowId::SharpRegions => encoder::regions_block(page),

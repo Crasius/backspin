@@ -46,7 +46,6 @@ pub enum Field {
     Bitrate,
     /// The quality level of constant-quality rate control.
     Quality,
-    Hdr,
     /// 4:4:4.
     FullChroma,
     /// Keep the last.
@@ -526,17 +525,6 @@ pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
     if offered.is_empty() { EncodeSupport::PREFERENCE.to_vec() } else { offered }
 }
 
-/// Why the HDR row is off for a recording in `codec`, if it is: HDR needs 10 bits, which H.264
-/// never records here (our own rule) and which `encoder` may lack for the codec it records.
-pub fn hdr_block(codec: VideoCodec, encoder: Option<EncodeSupport>) -> Option<String> {
-    let used = encoder.and_then(|e| e.resolve(codec)).unwrap_or(codec);
-    if used == VideoCodec::H264 {
-        return Some(t!("gpu.h264_hdr").to_owned());
-    }
-    let lacks = encoder.is_some_and(|e| e.encodes(used) && !e.ten_bit(used));
-    lacks.then(|| t!("gpu.eight_bits", codec = used.label()))
-}
-
 /// The Codec row and the activity log on a codec the GPU lacks.
 fn fallback_words(wanted: VideoCodec, used: VideoCodec) -> Kept {
     kept!("gpu.codec_fallback", wanted = wanted.label(), used = used.label())
@@ -738,9 +726,9 @@ mod tests {
         assert_eq!(message.remedy.unwrap().fix, Fix::DefaultGpu);
     }
 
-    /// The Codec row's list, its fallback note and the HDR row's reason.
+    /// The Codec row's list and its fallback note.
     #[test]
-    fn the_codec_list_the_fallback_note_and_the_hdr_reason_follow_the_gpus_encoder() {
+    fn the_codec_list_and_the_fallback_note_follow_the_gpus_encoder() {
         use bsp_model::clip::VideoCodec::{Av1, H264, Hevc};
         use bsp_model::control::CodecSupport::{EightBit, No, TenBit};
 
@@ -759,15 +747,6 @@ mod tests {
         assert_eq!(codec_choices(Some(EncodeSupport::default())), [Av1, Hevc, H264]);
         assert_eq!(codec_choices(Some(newest)), [Av1, Hevc, H264]);
         assert_eq!(codec_choices(Some(older)), [Hevc, H264]);
-
-        assert_eq!(hdr_block(Av1, None), None);
-        assert_eq!(hdr_block(Hevc, Some(newest)), None);
-        let h264 = "H.264 has no HDR here. Choose AV1 or HEVC.";
-        assert_eq!(hdr_block(H264, None).as_deref(), Some(h264), "our own rule, any GPU");
-        assert_eq!(hdr_block(H264, Some(newest)).as_deref(), Some(h264));
-        // AV1 falls back to HEVC there, which that GPU records in 8 bits.
-        let eight = "This GPU records HEVC in 8 bits only, without HDR.";
-        assert_eq!(hdr_block(Av1, Some(older)).as_deref(), Some(eight));
 
         // The app's answer is the chosen GPU's, else the one the recorder takes by default.
         let mut settings = Settings::default();

@@ -281,7 +281,7 @@ impl Maker<'_> {
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
         export((self.exporter, self.hands.in_front()), &work.0, &job, hears)
-            .map_err(|why| not_made(why, quality, is_converted))?;
+            .map_err(|why| not_made(why, quality))?;
         let file = Mp4File::open(&made)
             .map_err(|error| kept!("make.not_read", error = error.to_string()))?;
         let shape = Shape::of(&file).ok_or(UNKNOWN)?;
@@ -425,12 +425,10 @@ fn not_sent(error: &TransferError) -> Kept {
 }
 
 /// Why the exporter made no file, and what helps.
-fn not_made(why: NotMade, quality: Quality, is_converted: bool) -> Kept {
+fn not_made(why: NotMade, quality: Quality) -> Kept {
     let what = match why {
         NotMade::Stopped => return STOPPED.into(),
         NotMade::Failed(ExportFailure::DiskFull) => return kept!("make.disk_full"),
-        NotMade::Failed(ExportFailure::TenBit) if is_converted => text!("make.hdr_full_chroma"),
-        NotMade::Failed(ExportFailure::TenBit) => text!("make.hdr"),
         NotMade::Failed(
             ExportFailure::Undecodable(_) | ExportFailure::NoEncoder | ExportFailure::NoCodec,
         ) => text!("make.no_encoder"),

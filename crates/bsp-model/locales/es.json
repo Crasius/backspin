@@ -114,7 +114,7 @@
     },
     "trail": {
       "wrap": "Continuo",
-      "pan": "Centrado",
+      "pan": "Paneo",
       "spring": "Resorte"
     },
     "speed": {
@@ -125,9 +125,9 @@
     "behind": {
       "none": "Ninguno",
       "plate": "Placa",
-      "grid": "Cuadrícula",
+      "grid": "Rejilla",
       "solid": "Sólido",
-      "blurred": "Desenfocado"
+      "blurred": "Blur"
     },
     "pad": {
       "plate": "Placa",

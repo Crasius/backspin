@@ -41,6 +41,8 @@
     "codec": "Codec",
     "codec_hint": "AV1 macht die kleinsten Dateien. H.264 läuft überall.",
     "codec_also": "av1 hevc h.265 h.264 encoder kodierung",
+    "codec_check": "Codecs testen",
+    "codec_check_also": "test prüfen treiber fehler defekt encoder grafikkarte gpu",
     "frame_rate": "Bildrate",
     "frame_rate_also": "fps bilder pro sekunde",
     "resolution": "Auflösung",
@@ -788,5 +790,15 @@
   },
   "language": {
     "system": "Sprache von Windows"
+  },
+  "codec_check": {
+    "hint": "Nimmt mit jedem Codec einen kurzen Test auf und spielt ihn ab.",
+    "test": "Testen",
+    "not_run": "Der Test konnte nicht starten.",
+    "failed": "Fehlgeschlagen: {codecs}.",
+    "works": "Funktioniert: {codecs}.",
+    "missing": "Nicht auf dieser Grafikkarte: {codecs}.",
+    "in_use": "{codec} hat den Test auf dieser Grafikkarte nicht bestanden. Aktualisiere den Treiber und teste noch einmal.",
+    "use": "{codec} nutzen"
   }
 }

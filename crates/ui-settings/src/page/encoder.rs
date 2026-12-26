@@ -3,6 +3,8 @@
 //! offered and why it is off, the native SDK that records or why none does, and why the regions
 //! have no board. The rules are `logic::fields`'; this reads the page's state for them.
 
+pub mod codec_check;
+
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, FullChroma};
 

@@ -202,6 +202,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 row(RowId::SharpRegions, text!("row.regions"), Some(text!("row.regions_hint"))),
                 text!("row.regions_also"),
             ),
+            found(
+                hinted(RowId::CodecCheck, text!("row.codec_check"), crate::page::codec_check::hint),
+                text!("row.codec_check_also"),
+            ),
         ],
         section: None,
         per_game: false,

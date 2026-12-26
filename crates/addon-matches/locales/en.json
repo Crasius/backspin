@@ -88,7 +88,7 @@
     "cs2": "Counter-Strike 2 score",
     "cs2_hint": "Restart the game once after switching it on.",
     "deadlock": "Deadlock matches",
-    "deadlock_hint": "Hero, KDA and result after the match. Asks deadlock-api.com by the match number only.",
+    "deadlock_hint": "Hero, KDA and result after the match. Asks deadlock-api.com by match number, not by account.",
     "tags": "Tag clips",
     "tags_hint": "Champion or map, mode, result and best kills.",
     "highlights": "Highlights after every match",

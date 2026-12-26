@@ -83,8 +83,11 @@ impl Log {
         match state.and_then(|state| state.split(' ').next()) {
             // The hideout between matches has the same states, but no lobby.
             Some("GameInProgress") => {
-                if let Some(id) = self.lobby.filter(|id| self.seen.iter().all(|of| of.id != *id)) {
-                    self.seen.push(Seen { id, started: at, ended: None });
+                let Some(id) = self.lobby else { return };
+                match self.seen.iter_mut().find(|of| of.id == id) {
+                    // The user came back to it.
+                    Some(known) => known.ended = None,
+                    None => self.seen.push(Seen { id, started: at, ended: None }),
                 }
             }
             Some("PostGame") => self.end(at),
@@ -169,6 +172,15 @@ mod tests {
         assert_eq!(say(LINES), [seen], "the hideout is no match");
         seen.ended = Some(START + 559_000);
         assert_eq!(say(END), [seen]);
+    }
+
+    #[test]
+    fn a_match_the_user_comes_back_to_goes_on() {
+        let mut log = Log::default();
+        let back = LINES.lines().skip(2).map(|line| line.replace(" 15:4", " 15:5"));
+        let lines = LINES.lines().chain(END.lines()).map(str::to_owned).chain(back);
+        lines.for_each(|line| log.line(&line, START + 900_000, -240));
+        assert_eq!(log.seen, [Seen { id: 161, started: START, ended: None }]);
     }
 
     #[test]

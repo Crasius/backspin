@@ -35,7 +35,7 @@ use crate::feeds::Feed;
 const AFTER: i64 = 60_000;
 /// How long the log may tell nothing before its match counts as left, in milliseconds (our own:
 /// the longest silence in a real match was three minutes).
-const SILENT: i64 = 15 * 60_000;
+const SILENT: i64 = 6 * 60_000;
 /// The wait before the summary is asked for, which doubles with every try up to [`SELDOM`], in
 /// milliseconds (our own; the service has a limit all its users share).
 const SOON: i64 = 60_000;
@@ -206,9 +206,13 @@ impl Games {
         let file = game.join("console.log");
         let seen = match self.log.look(&file, utc_offset_minutes()) {
             Ok(seen) => seen.to_vec(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
+        // The game was started again since, or its log is gone.
+        for played in &mut self.list {
+            played.over |= seen.iter().all(|of| of.id != played.id);
+        }
         let written = changed(&file).unwrap_or(now);
         for of in seen {
             // A match the game was closed in ends with the log.
@@ -334,6 +338,18 @@ pub mod tests {
         games.follow(&root, now).unwrap();
         assert!(!games.is_running());
         assert_eq!(Games::open(root.join("kept")).list, games.list, "it is kept");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_match_the_new_log_does_not_tell_is_over() {
+        let (root, mut games) = game("crash", false);
+        let now = changed(&root.join("console.log")).unwrap();
+        games.follow(&root, now).unwrap();
+        assert!(games.is_running());
+        fs::write(root.join("console.log"), "12/26 15:50:00 a new start of the game\n").unwrap();
+        games.follow(&root, now).unwrap();
+        assert!(!games.is_running(), "the game crashed and was started again");
         fs::remove_dir_all(root).unwrap();
     }
 

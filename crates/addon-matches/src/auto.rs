@@ -75,6 +75,7 @@ impl Desk {
                 tracing::warn!("The sides' emblems were not copied: {error}");
             }
         }
+        self.deadlock.switch(self.prefs.deadlock);
         if !self.prefs.deadlock {
             self.known.deadlock.close();
         }
@@ -166,12 +167,7 @@ impl Desk {
         }
         // A recorder that was not there yet, or went away.
         self.record();
-        let is_told = |game: &str, at| {
-            game != deadlock::GAME.id
-                || !self.prefs.deadlock
-                || !self.known.deadlock.is_open(at, now(), TELLS)
-        };
-        let is_settled = |(game, at): &(&str, i64)| now() - at >= SETTLES && is_told(game, *at);
+        let is_settled = |(_, at): &(&str, i64)| now() - at >= SETTLES;
         let is_settled = self.over.iter().all(is_settled);
         if self.is_playing() || !is_settled {
             return;
@@ -192,7 +188,7 @@ impl Desk {
         }
         // One a round: the next waits until this one's video is made.
         if self.waiting.is_empty()
-            && let Some(id) = next_over(&mut self.over, &self.known)
+            && let Some(id) = self.next_told()
         {
             self.clips = clips::scan(&self.paths);
             let (clips, known) = (&self.clips, &self.known);
@@ -206,6 +202,19 @@ impl Desk {
         {
             tracing::warn!("{error}");
         }
+    }
+
+    /// Takes the next match that is over; one of Deadlock waits for its summary, and holds up none.
+    fn next_told(&mut self) -> Option<String> {
+        let games = &self.known.deadlock;
+        let is_untold = |(game, at): &(&str, i64)| {
+            self.prefs.deadlock && *game == deadlock::GAME.id && games.is_open(*at, now(), TELLS)
+        };
+        let over = std::mem::take(&mut self.over);
+        let (untold, mut told): (Vec<_>, Vec<_>) = over.into_iter().partition(is_untold);
+        let next = next_over(&mut told, &self.known);
+        self.over = told.into_iter().chain(untold).collect();
+        next
     }
 }
 

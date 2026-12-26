@@ -88,7 +88,7 @@
     "cs2": "Punktestand in Counter-Strike 2",
     "cs2_hint": "Starte das Spiel nach dem Einschalten einmal neu.",
     "deadlock": "Deadlock-Matches",
-    "deadlock_hint": "Held, KDA und Ergebnis nach dem Match. Fragt deadlock-api.com nur mit der Match-Nummer.",
+    "deadlock_hint": "Held, KDA und Ergebnis nach dem Match. Fragt deadlock-api.com mit der Match-Nummer, nie mit deinem Konto.",
     "tags": "Clips taggen",
     "tags_hint": "Champion oder Karte, Modus, Ergebnis und beste Kills.",
     "highlights": "Highlights nach jedem Match",

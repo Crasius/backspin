@@ -1,9 +1,11 @@
 //! Following Deadlock while its switch is on: its log at every look, and what the service tells on
 //! a thread of its own, since it may answer late.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use bsp_i18n::{Kept, kept};
+use bsp_i18n::{Kept, kept, language};
 
 use super::summary::{self, Heroes, Summary};
 use super::{GAME, NO_MATCH, Played, accounts, art, folder, is_silent};
@@ -15,6 +17,15 @@ use crate::{Desk, Mail, now};
 pub struct State {
     pub problem: Option<Kept>,
     is_asking: bool,
+    /// The switch, for the thread that asks.
+    is_on: Arc<AtomicBool>,
+}
+
+impl State {
+    /// Tells a thread that still asks whether to go on.
+    pub fn switch(&self, is_on: bool) {
+        self.is_on.store(is_on, Ordering::Relaxed);
+    }
 }
 
 /// What a thread brought.
@@ -29,59 +40,86 @@ pub struct Brought {
 struct Wanted {
     of_match: Option<Played>,
     /// The heroes known already, in any language.
-    heroes: Option<Heroes>,
+    heroes: Heroes,
     /// The languages to bring them in, the app's last.
     names: Vec<&'static str>,
+    /// The switch is still on.
+    is_on: Arc<AtomicBool>,
     game: PathBuf,
     /// The add-on's folder for Deadlock.
     folder: PathBuf,
 }
 
 impl Wanted {
-    fn bring(self) -> Brought {
+    fn bring(mut self) -> Brought {
         let mut brought = Brought::default();
-        let mut heroes = self.heroes.unwrap_or_default();
-        for tag in self.names {
-            match summary::heroes(&summary::ask, tag) {
-                Ok(list) => {
-                    heroes.clone_from(&list);
-                    brought.heroes.push((tag, list));
-                }
-                Err(error) => tracing::info!("Deadlock's heroes were not told: {error}"),
-            }
+        for tag in std::mem::take(&mut self.names) {
+            self.ask_heroes(tag, &mut brought);
         }
-        // A match without its hero's name would stay so.
-        let Some(of) = self.of_match.filter(|_| !heroes.is_empty()) else { return brought };
+        let Some(of) = self.of_match.take() else { return brought };
+        if !self.is_on.load(Ordering::Relaxed) {
+            return brought;
+        }
         let accounts: Vec<i64> = accounts(&self.game).into_iter().map(|(_, id)| id).collect();
-        let length = Some(of.ended - of.started);
+        let read = |text: &[u8], heroes: &Heroes| {
+            let told = summary::read(text, &accounts, Some(of.ended - of.started), heroes);
+            told.ok_or_else(|| "it does not read".to_owned())
+        };
         let told = summary::ask(&summary::path(of.id)).and_then(|text| {
-            let read = summary::read(&text, &accounts, length, &heroes);
-            read.ok_or_else(|| "it does not read".to_owned())
+            let told = read(&text, &self.heroes)?;
+            // A match kept without a name would stay so: a hero may be newer than the list.
+            if shown(&told.0, &told.1).all(|id| self.heroes.contains_key(&id)) {
+                return Ok(told);
+            }
+            let own = language().tag;
+            for tag in ["en"].into_iter().chain(Some(own).filter(|tag| *tag != "en")) {
+                self.ask_heroes(tag, &mut brought);
+            }
+            if self.heroes.is_empty() {
+                return Err("no heroes".to_owned());
+            }
+            read(&text, &self.heroes)
         });
         match told {
             Ok(told) => {
-                copy_pictures(&self.folder, &self.game, &heroes, (&told.0, &told.1));
+                let ids: Vec<i64> = shown(&told.0, &told.1).collect();
+                let heroes = self.heroes.iter().filter(|(id, _)| ids.contains(id));
+                let heroes = heroes.map(|(id, hero)| (*id, hero));
+                if let Err(error) = art::fetch(&self.folder, &self.game, heroes, told.0.hero) {
+                    tracing::warn!("The heroes' pictures were not copied: {error}");
+                }
                 brought.of_match = Some((of.id, told));
             }
             Err(error) => tracing::info!("Deadlock's match {} is not told yet: {error}", of.id),
         }
         brought
     }
+
+    fn ask_heroes(&mut self, tag: &'static str, brought: &mut Brought) {
+        if !self.is_on.load(Ordering::Relaxed) {
+            return;
+        }
+        match summary::heroes(&summary::ask, tag) {
+            Ok(list) => {
+                self.heroes.clone_from(&list);
+                brought.heroes.push((tag, list));
+            }
+            Err(error) => tracing::info!("Deadlock's heroes were not told: {error}"),
+        }
+    }
 }
 
-/// Copies the pictures of the user's hero and of all they fought.
-fn copy_pictures(folder: &Path, game: &Path, heroes: &Heroes, (of, feed): (&Summary, &Feed)) {
-    let fights = |id| feed.fights.iter().any(|of| of.victim == id || of.killer == Some(id));
-    let shown = heroes.iter().filter(|(id, _)| **id == of.hero || fights(**id));
-    if let Err(error) = art::fetch(folder, game, shown.map(|(id, hero)| (*id, hero)), of.hero) {
-        tracing::warn!("The heroes' pictures were not copied: {error}");
-    }
+/// The user's hero and all they fought.
+fn shown(of: &Summary, feed: &Feed) -> impl Iterator<Item = i64> {
+    let fought = feed.fights.iter().flat_map(|of| [Some(of.victim), of.killer]).flatten();
+    std::iter::once(of.hero).chain(fought)
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "one game's part of what it does by itself")]
 impl Desk {
     /// Reads what Deadlock wrote since the last look, and asks for what is missing.
     pub fn follow_deadlock(&mut self) {
+        self.deadlock.switch(self.prefs.deadlock);
         let had = self.deadlock.problem.take();
         if self.prefs.deadlock {
             match folder() {
@@ -113,9 +151,10 @@ impl Desk {
         for id in of_match.iter().map(|of| of.id).chain(names.first().map(|_| NO_MATCH)) {
             games.asked(id, now());
         }
-        let heroes = games.heroes().cloned();
+        let heroes = games.heroes().cloned().unwrap_or_default();
         let folder = games.folder().to_owned();
-        let wanted = Wanted { of_match, heroes, names, game, folder };
+        let is_on = Arc::clone(&self.deadlock.is_on);
+        let wanted = Wanted { of_match, heroes, names, is_on, game, folder };
         let post = self.post.clone();
         // Fails only once the program ends.
         let bring = move || drop(post.send(Mail::Deadlock(Box::new(wanted.bring()))));
@@ -127,6 +166,9 @@ impl Desk {
 
     pub fn on_deadlock(&mut self, brought: Brought) {
         self.deadlock.is_asking = false;
+        if !self.prefs.deadlock {
+            return;
+        }
         let is_new = !brought.heroes.is_empty() || brought.of_match.is_some();
         for (tag, heroes) in brought.heroes {
             self.keep(|known| known.deadlock.name(tag, heroes));
@@ -144,7 +186,6 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use bsp_i18n::language;
     use bsp_store::AppPaths;
 
     use super::*;
@@ -211,9 +252,10 @@ mod tests {
         let of_match = known.deadlock.due(now()).cloned();
         let folder = known.deadlock.folder().to_owned();
         let names = known.deadlock.lacks_names(now());
-        let heroes = known.deadlock.heroes().cloned();
+        let heroes = known.deadlock.heroes().cloned().unwrap_or_default();
         println!("{of_match:?} in {}, names {names:?}", language().tag);
-        let brought = Wanted { of_match, heroes, names, game, folder }.bring();
+        let brought =
+            Wanted { of_match, heroes, names, is_on: Arc::new(true.into()), game, folder }.bring();
         for (tag, heroes) in brought.heroes {
             known.deadlock.name(tag, heroes).unwrap();
         }

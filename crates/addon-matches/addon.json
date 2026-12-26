@@ -21,7 +21,7 @@
   "permissions": [
     {
       "kind": "network",
-      "rule": "Reads your matches from the games on this PC and names and pictures from Riot's public files. If you switch Deadlock on, asks deadlock-api.com about each match by its number. Sends a clip only when you choose Discord or your phone."
+      "rule": "Reads your matches from the games on this PC and names and pictures from Riot's public files. If you switch Deadlock on, asks deadlock-api.com about each match by its number, never by your account. Sends a clip only when you choose Discord or your phone."
     },
     {
       "kind": "clips",
@@ -63,7 +63,7 @@
         "settings": "Matches"
       },
       "rules": {
-        "network": "Liest deine Matches aus den Spielen auf diesem PC und Namen und Bilder aus Riots öffentlichen Dateien. Wenn du Deadlock einschaltest, fragt es deadlock-api.com nach jedem Match, nur mit dessen Nummer. Sendet einen Clip nur, wenn du Discord oder dein Handy wählst.",
+        "network": "Liest deine Matches aus den Spielen auf diesem PC und Namen und Bilder aus Riots öffentlichen Dateien. Wenn du Deadlock einschaltest, fragt es deadlock-api.com nach jedem Match, mit dessen Nummer, nie mit deinem Konto. Sendet einen Clip nur, wenn du Discord oder dein Handy wählst.",
         "clips": "Liest deine Clips, taggt sie, wenn du das einschaltest, und erstellt neue Videos daraus.",
         "credentials": "Bewahrt den Webhook deines Discord-Kanals in der Windows-Anmeldeinformationsverwaltung auf.",
         "background": "Verfolgt deine Matches auch bei geschlossenem Backspin-Fenster.",
@@ -77,7 +77,7 @@
         "settings": "Partidas"
       },
       "rules": {
-        "network": "Lee tus partidas de los juegos en esta PC, y nombres e imágenes de los archivos públicos de Riot. Si activas Deadlock, consulta cada partida en deadlock-api.com solo por su número. Solo envía un clip si eliges Discord o tu teléfono.",
+        "network": "Lee tus partidas de los juegos en esta PC, y nombres e imágenes de los archivos públicos de Riot. Si activas Deadlock, consulta cada partida en deadlock-api.com por su número, nunca por tu cuenta. Solo envía un clip si eliges Discord o tu teléfono.",
         "clips": "Lee tus clips, les pone etiquetas si lo activas y crea videos nuevos con ellos.",
         "credentials": "Guarda el webhook de tu canal de Discord en el Administrador de credenciales de Windows.",
         "background": "Sigue tus partidas aunque la ventana de Backspin esté cerrada.",

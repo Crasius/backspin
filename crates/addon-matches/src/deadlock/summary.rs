@@ -1,6 +1,7 @@
 //! What a Deadlock match was, from Valve's summary of it. The game keeps none on this PC, so it
 //! comes from deadlock-api.com, a service of the community, by the match's number alone: no
-//! account, no name and no clip leave this PC. Which of the players is the user is found here, by
+//! account, no name of the user and no clip leave this PC. The list of the heroes is asked for in
+//! the languages it is shown in. Which of the players is the user is found here, by
 //! the accounts the game keeps files of.
 
 use std::collections::BTreeMap;
@@ -49,6 +50,10 @@ pub struct Hero {
     pub card: String,
     pub ground: String,
 }
+
+/// The longest match and round, and the latest start, that are believed, in seconds (our own).
+const DAY: i64 = 86_400;
+const LAST_START: i64 = 100_000_000_000;
 
 /// The heroes by number, in one language.
 pub type Heroes = BTreeMap<i64, Hero>;
@@ -126,6 +131,9 @@ pub fn read(
 ) -> Option<(Summary, Feed, i64)> {
     let told: Told = serde_json::from_slice(text).ok()?;
     let of = told.match_info;
+    if !of.is_sound() {
+        return None;
+    }
     let player = |account: &i64| of.players.iter().find(|player| player.account_id == *account);
     let me = accounts.iter().find_map(player)?;
     let rounds = &of.street_brawl_rounds;
@@ -213,6 +221,18 @@ struct Info {
     not_scored: bool,
     players: Vec<Player>,
     street_brawl_rounds: Vec<Round>,
+}
+
+impl Info {
+    /// Whether its times are such as a match can have: they are reckoned with.
+    fn is_sound(&self) -> bool {
+        let rounds = self.street_brawl_rounds.iter().map(|round| round.round_duration_s);
+        let deaths = self.players.iter().flat_map(|player| &player.death_details);
+        let mut times = rounds.chain(deaths.map(|death| death.game_time_s));
+        (0..LAST_START).contains(&self.start_time)
+            && (0..=DAY).contains(&self.duration_s)
+            && times.all(|time| (0..=DAY).contains(&time))
+    }
 }
 
 #[derive(Deserialize)]
@@ -339,6 +359,16 @@ pub mod tests {
         let text = MATCH.replace(r#""not_scored": false"#, r#""not_scored": true"#);
         let (summary, ..) = read(text.as_bytes(), &[11], None, &heroes()).unwrap();
         assert_eq!(summary.won, None);
+    }
+
+    #[test]
+    fn times_no_match_can_have_are_not_read() {
+        let huge = i64::MAX.to_string();
+        for part in ["\"duration_s\": 549", "\"round_duration_s\": 184", "\"game_time_s\": 187"] {
+            let (name, _) = part.split_once(": ").unwrap();
+            let text = MATCH.replace(part, &format!("{name}: {huge}"));
+            assert!(read(text.as_bytes(), &[11], None, &heroes()).is_none(), "{name}");
+        }
     }
 
     #[test]

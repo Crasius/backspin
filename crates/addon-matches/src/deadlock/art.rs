@@ -83,9 +83,10 @@ fn pixels(packed: &[u8]) -> Option<Pixmap> {
     if packed.get(data + 26) != Some(&PLAIN) {
         return None;
     }
-    let mut picture = Pixmap::new(width, height)?;
     // The smaller sizes stand before the largest.
-    let from = packed.len().checked_sub(picture.data().len())?;
+    let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4).ok()?;
+    let from = packed.len().checked_sub(bytes)?;
+    let mut picture = Pixmap::new(width, height)?;
     let (rows, _) = packed.get(from..)?.as_chunks::<4>();
     for (to, [blue, green, red, alpha]) in picture.pixels_mut().iter_mut().zip(rows) {
         let by = |part: &u8| u8::try_from(u16::from(*part) * u16::from(*alpha) / 255);
@@ -161,6 +162,7 @@ mod tests {
         let picture = pixels(&packed(2, 1, PLAIN, &rows)).unwrap();
         assert_eq!(picture.data(), [30, 20, 10, 255, 0, 0, 0, 0]);
         assert!(pixels(&packed(2, 1, 20, &rows)).is_none(), "packed otherwise");
+        assert!(pixels(&packed(u16::MAX, u16::MAX, PLAIN, &rows)).is_none(), "17 GB");
         let whole = packed(2, 1, PLAIN, &rows);
         for end in 0..48 {
             assert!(pixels(&whole[..end]).is_none(), "cut at {end}");

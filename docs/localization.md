@@ -101,4 +101,4 @@ Neutral Latin American Spanish that reads as players talk: what they say in Engl
 | trim, export, upload | recortar, exportar, subir |
 | tray | bandeja del sistema |
 
-The app says "tú". Buttons are infinitives: "Guardar", "Reintentar".
+The app says "tú". Buttons are infinitives: "Guardar", "Reintentar". Translated by [Nolardz](https://github.com/Nolardz).

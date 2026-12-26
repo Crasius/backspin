@@ -231,6 +231,11 @@ impl AppPaths {
     pub fn check_replay_buffer_drive(&self) -> io::Result<()> {
         ssd_check(&self.replay_buffer_dir())
     }
+
+    /// The kind and size of that drive (`crate::disk`).
+    pub fn replay_buffer_disk(&self) -> io::Result<crate::Disk> {
+        crate::disk(&self.replay_buffer_dir())
+    }
 }
 
 fn created(dir: PathBuf) -> io::Result<PathBuf> {

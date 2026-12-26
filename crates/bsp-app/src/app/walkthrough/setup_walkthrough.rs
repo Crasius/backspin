@@ -62,6 +62,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     assert!(!is_held(&stage), "a game runs, yet nothing waits for an Apply the setup has not");
     assert_eq!(recording.buffer_storage, BufferStorage::Memory, "32 GB hold it with ease");
     assert!(shows(&stage, "Processor: AMD Ryzen 7 7800X3D") && shows(&stage, "RAM: 32\u{a0}GB"));
+    assert!(stage.harness.query_by_label_contains("Disk: ").is_some(), "of this very PC");
     assert!(shots::save(&mut stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
     assert!(shows(&stage, "Sound, clips and app"));

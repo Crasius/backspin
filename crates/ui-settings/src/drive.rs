@@ -12,7 +12,7 @@
 use std::io;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_store::AppPaths;
+use bsp_store::{AppPaths, Disk};
 use ui_base::runtime::Spawner;
 
 /// Asks whether the replay buffer's drive is an SSD (module doc); `Ok` when it is.
@@ -23,17 +23,19 @@ pub(crate) struct SsdCheck {
     check: DriveCheck,
     spawner: Spawner,
     state: State,
+    /// The drive's kind and size, for the setup; `None` until it answers.
+    pub(crate) disk: Option<Disk>,
 }
 
 enum State {
     NotAsked,
-    Asking(Receiver<bool>),
+    Asking(Receiver<(bool, Option<Disk>)>),
     Answered(bool),
 }
 
 impl SsdCheck {
     pub(crate) fn new(check: DriveCheck, spawner: Spawner) -> Self {
-        Self { check, spawner, state: State::NotAsked }
+        Self { check, spawner, state: State::NotAsked, disk: None }
     }
 
     /// Starts the check on the first call and takes its answer once it is in; the worker wakes
@@ -45,12 +47,15 @@ impl SsdCheck {
                 let (check, paths) = (self.check, paths.clone());
                 self.spawner.spawn(move || {
                     // The page went away when nobody receives; nothing waits for the answer then.
-                    let _gone = send.send(check(&paths).is_ok());
+                    let _gone = send.send((check(&paths).is_ok(), paths.replay_buffer_disk().ok()));
                 });
                 self.state = State::Asking(answer);
             }
             State::Asking(answer) => match answer.try_recv() {
-                Ok(is_ssd) => self.state = State::Answered(is_ssd),
+                Ok((is_ssd, disk)) => {
+                    self.state = State::Answered(is_ssd);
+                    self.disk = disk;
+                }
                 // A worker that ended without an answer (the app exits): no SSD.
                 Err(TryRecvError::Disconnected) => self.state = State::Answered(false),
                 Err(TryRecvError::Empty) => {}

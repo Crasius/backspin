@@ -1,4 +1,4 @@
-//! A folder's drive: its free space (`GetDiskFreeSpaceExW`), for the Storage page's head ("612 GB
+//! A folder's drive: its size and kind ([`disk`]) for the setup, its free space (`GetDiskFreeSpaceExW`), for the Storage page's head ("612 GB
 //! free on this drive."), and whether it is an SSD (`IOCTL_STORAGE_QUERY_PROPERTY`), for the
 //! replay buffer's SSD mode.
 //!
@@ -49,10 +49,50 @@ pub fn free_space(dir: &Path) -> io::Result<ByteSize> {
     Ok(ByteSize::from_bytes(free))
 }
 
+/// What a drive is built of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskKind {
+    Ssd,
+    Hdd,
+}
+
+/// A folder's drive: its kind, where it says one (an external drive may not), and its whole size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Disk {
+    pub kind: Option<DiskKind>,
+    pub size: ByteSize,
+}
+
+/// The drive of `dir`, read at `dir` or its nearest existing parent. Opens it, which can wait.
+pub fn disk(dir: &Path) -> io::Result<Disk> {
+    let wide = HSTRING::from(nearest_existing(dir)?.as_os_str());
+    let mut size = 0_u64;
+    // SAFETY: as in `free_space`, with the drive's size as the out parameter.
+    unsafe { GetDiskFreeSpaceExW(&wide, None, Some(&raw mut size), None) }
+        .map_err(|error| super::to_io(&error))?;
+    let kind = answers(dir).ok().and_then(|(seek_penalty, bus)| kind(seek_penalty, bus));
+    Ok(Disk { kind, size: ByteSize::from_bytes(size) })
+}
+
+/// The kind a disk's answers name: a seek penalty is a hard disk's, on any bus.
+fn kind(seek_penalty: bool, bus: i32) -> Option<DiskKind> {
+    if seek_penalty {
+        Some(DiskKind::Hdd)
+    } else {
+        classify(false, bus).is_ok().then_some(DiskKind::Ssd)
+    }
+}
+
 /// `Ok` when the drive of `dir` is an SSD (module doc, SSD), read at `dir` or its nearest
 /// existing parent. An [`io::ErrorKind::Unsupported`] error says why it is not one; any other
 /// error means the drive did not answer.
 pub fn ssd_check(dir: &Path) -> io::Result<()> {
+    let (seek_penalty, bus) = answers(dir)?;
+    classify(seek_penalty, bus)
+}
+
+/// Whether the disk under `dir` incurs a seek penalty, and its bus (module doc, SSD).
+fn answers(dir: &Path) -> io::Result<(bool, i32)> {
     let volume = volume_device(nearest_existing(dir)?)?;
     let share = FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0;
     // No access rights: the query needs none (module doc).
@@ -63,7 +103,7 @@ pub fn ssd_check(dir: &Path) -> io::Result<()> {
     let descriptor = query(handle, StorageDeviceProperty)?;
     let bus = field(&descriptor, offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType), 4)?;
     let bus = i32::from_le_bytes(bus.try_into().map_err(|_| io::Error::other("bus type"))?);
-    classify(penalty.first().is_some_and(|&byte| byte != 0), bus)
+    Ok((penalty.first().is_some_and(|&byte| byte != 0), bus))
 }
 
 /// The decision of [`ssd_check`] from the disk's answers.
@@ -152,7 +192,7 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use super::{classify, free_space, ssd_check};
+    use super::{DiskKind, classify, disk, free_space, kind, ssd_check};
 
     #[test]
     fn a_folder_that_does_not_exist_yet_reads_its_drive() {
@@ -188,6 +228,18 @@ mod tests {
                 assert_eq!(error.kind(), io::ErrorKind::Unsupported, "{name}: {error}");
             }
         }
+    }
+
+    #[test]
+    fn a_drive_says_its_kind_and_its_size() {
+        assert_eq!(kind(true, 11), Some(DiskKind::Hdd));
+        assert_eq!(kind(true, 7), Some(DiskKind::Hdd), "a hard disk on USB is one still");
+        assert_eq!(kind(false, 17), Some(DiskKind::Ssd));
+        assert_eq!(kind(false, 7), None, "a stick or an SSD: it does not say");
+        let temp = std::env::temp_dir();
+        let disk = disk(&temp).unwrap();
+        assert!(disk.size.as_bytes() > free_space(&temp).unwrap().as_bytes());
+        assert_eq!(disk.kind == Some(DiskKind::Ssd), ssd_check(&temp).is_ok());
     }
 
     #[test]

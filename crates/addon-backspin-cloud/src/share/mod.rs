@@ -525,20 +525,16 @@ enum About {
 }
 
 /// "Share link", which shares in the settings' quality, `suggested`, with every quality beside it;
-/// its note says what a new link does to the one the clip has. A clip in HDR has its own quality
-/// alone: no copy of it can be made.
+/// its note says what a new link does to the one the clip has.
 fn share_entry(entry: &ClipEntry, suggested: Quality, about: About) -> Action {
-    let is_hdr = entry.sidecar.video.hdr;
     let note = match about {
         About::Edited => t!("share.edited"),
         About::OtherOverlay => t!("share.other_overlay"),
-        About::New | About::ShowsOverlay | About::Current if is_hdr => t!("share.hdr"),
         About::ShowsOverlay => t!("share.shows_overlay"),
         About::New | About::Current => t!("share.older_devices"),
     };
-    let suggested = if is_hdr { Quality::Original } else { suggested };
-    let offered = Quality::ALL.into_iter().filter(|quality| !is_hdr || *quality == suggested);
-    let choices = offered
+    let choices = Quality::ALL
+        .into_iter()
         .map(|quality| Choice {
             id: quality.id().to_owned(),
             label: quality.label().to_owned(),

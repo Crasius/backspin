@@ -248,7 +248,6 @@ pub struct RecordingSettings {
     pub buffer_storage: BufferStorage,
     pub clip_length: TimeSpan,
     pub short_clip_length: TimeSpan,
-    pub hdr: bool,
     /// Record a chroma sample per pixel (4:4:4) instead of one per four. A wish: the
     /// session records it only with a codec this GPU both encodes and hardware-decodes in 4:4:4
     /// ([`crate::control::PlaybackSupport::offered`]), and 4:2:0 otherwise.
@@ -284,7 +283,6 @@ impl Default for RecordingSettings {
             buffer_storage: BufferStorage::default(),
             clip_length: TimeSpan::from_secs(120),
             short_clip_length: TimeSpan::from_secs(30),
-            hdr: false,
             full_chroma: false,
             capture: CaptureSource::GameWindow,
             cursor: false,

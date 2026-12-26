@@ -159,7 +159,6 @@
   },
   "share": {
     "edited": "The clip changed, so its earlier link ends.",
-    "hdr": "HDR clips can only be shared in original quality.",
     "older_devices": "Original quality may not play on older devices.",
     "shows_overlay": "The video shows your input overlay.",
     "other_overlay": "The input overlay changed. A new link follows it, and the earlier link ends."
@@ -173,8 +172,6 @@
     "full": "Your storage is full, so no link was made. Make room or get more space.",
     "not_sent": "The link's file was not uploaded: {error}.",
     "disk_full": "The disk is full, so the link's file could not be made.",
-    "hdr": "This clip is in HDR, which not every device plays.",
-    "hdr_full_chroma": "This clip is in HDR and 4:4:4, which browsers do not play.",
     "no_encoder": "Your graphics card cannot make this copy now.",
     "failed": "The link's file could not be made.",
     "original_instead": "{why} Share the clip in original quality instead."

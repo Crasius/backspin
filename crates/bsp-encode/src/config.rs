@@ -122,11 +122,7 @@ impl EncoderConfig {
             height,
             frame_rate: FrameRate::fps(settings.frame_rate),
             rate_control: settings.rate_control,
-            format: match (settings.hdr, settings.full_chroma) {
-                (true, _) => InputFormat::P010,
-                (false, true) => InputFormat::Ayuv,
-                (false, false) => InputFormat::Nv12,
-            },
+            format: if settings.full_chroma { InputFormat::Ayuv } else { InputFormat::Nv12 },
             queue_depth: DEFAULT_QUEUE_DEPTH,
             regions: settings.sharp_regions,
             level: None,
@@ -220,12 +216,10 @@ mod tests {
         assert_eq!((c.format, c.backend), (InputFormat::Nv12, EncoderBackend::Amf));
         settings.full_chroma = true;
         assert_eq!(of(&settings).format, InputFormat::Ayuv);
-        settings.hdr = true;
         settings.rate_control = RateControl::Quality(0);
         let c = of(&settings);
         let max_bits_per_second = 200_000_000;
         assert_eq!(c.rate_plan(), RatePlan::ConstantQuality { target: 1, max_bits_per_second });
-        assert_eq!(c.format, InputFormat::P010);
     }
 
     /// Regression: a preset was one bitrate whatever the picture the encoder opened for.

@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use bsp_ipc::{Command, Notice};
+use bsp_model::clip::VideoCodec;
 use bsp_model::control::MicLevel;
 use bsp_model::settings::{
     BufferStorage, CaptureSource, Hotkey, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort,
@@ -96,7 +97,7 @@ fn recording_rows_change_and_save_their_settings() {
     press(&mut harness, Role::RadioButton, "60");
     choose(&mut harness, "Keep the last", "5 minutes");
     press(&mut harness, Role::RadioButton, "Whole monitor");
-    press(&mut harness, Role::Switch, "HDR");
+    choose(&mut harness, "Codec", "HEVC");
     choose(&mut harness, "Quality", "Constant quality");
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Slider, "Quality level").is_some());
@@ -105,7 +106,7 @@ fn recording_rows_change_and_save_their_settings() {
     assert_eq!(secs(recording.replay_buffer), 300);
     assert_eq!(secs(recording.clip_length), 300, "a clip length equal to it follows");
     assert_eq!(recording.capture, CaptureSource::Monitor);
-    assert!(recording.hdr);
+    assert_eq!(recording.codec, VideoCodec::Hevc);
     assert_eq!(recording.rate_control, RateControl::Quality(20));
     let hour = |harness: &Harness<'_, State>| {
         let settings = harness.state().page().settings();
@@ -123,7 +124,10 @@ fn recording_rows_change_and_save_their_settings() {
     assert!(shows(&harness, &hour(&harness)));
     settle(&mut harness);
     let file = saved(&scratch).recording;
-    assert_eq!((file.frame_rate, secs(file.replay_buffer), file.hdr), (60, 300, true));
+    assert_eq!(
+        (file.frame_rate, secs(file.replay_buffer), file.codec),
+        (60, 300, VideoCodec::Hevc)
+    );
     assert_eq!(file.capture, CaptureSource::Monitor);
     // Each change commits at once; the changes that land while a write runs share the next one,
     // so how many writes the seven changes take depends on how fast the disk is (one reload each,
@@ -162,10 +166,6 @@ fn keep_it_in_shows_on_an_ssd_and_puts_the_replay_buffer_there() {
     let short = rect_of(&harness, Role::Label, "Short clip length");
     let keep = rect_of(&harness, Role::Label, "Keep it in");
     assert!(keep.top() >= short.bottom(), "{keep:?} under {short:?}");
-    // The card stays no taller than the Video card beside it, so the line under them stays
-    // where it was without the row.
-    let hdr = rect_of(&harness, Role::Label, "HDR");
-    assert!(keep.bottom() <= hdr.bottom(), "{keep:?} above the Video card's end {hdr:?}");
     assert!(shows(&harness, "SSD leaves the RAM to the game."));
     let picture = ui_theme::test_support::shots::save(&mut harness, "settings-keep-it-in");
     assert!(picture.is_ok(), "{picture:?}");

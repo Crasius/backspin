@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | [`ChangeClass::NextUse`] | the clip lengths, the buffer's start with the game, the microphone's device while its track is off, the press depth | Nothing that runs was built from them: a clip length is read when a clip is saved, the start with the game when a game is seen, the depth switch when a session starts. |
 //! | [`ChangeClass::Live`] | the bitrate or quality level and the switch between them, the replay buffer's length, the mouse cursor, the sharper regions, recording input and its capture set | The encoder takes a new rate control in its session and a new region map with its next frame, the ring a new span and byte budget with its packets kept, the capture a new cursor switch, the recorder's window thread a new input gate with its next status refresh. |
-//! | [`ChangeClass::Restart`] | the frame rate, the resolution, the codec, HDR, 4:4:4, the capture source, where the buffer is kept, the audio tracks, the microphone's device while its track is on, the audio bitrate, the GPU | A file holds one video format and one set of audio tracks, and the device, the encoder, the capture and the ring's storage are what the session was built on (the GPU's vendor decides the encoder). |
+//! | [`ChangeClass::Restart`] | the frame rate, the resolution, the codec, 4:4:4, the capture source, where the buffer is kept, the audio tracks, the microphone's device while its track is on, the audio bitrate, the GPU | A file holds one video format and one set of audio tracks, and the device, the encoder, the capture and the ring's storage are what the session was built on (the GPU's vendor decides the encoder). |
 //!
 //! One live change can still restart the pipeline: a bitrate above what the AV1 level of the
 //! running stream allows. The encoder picks that level when the session starts, from the size,
@@ -80,7 +80,6 @@ impl GameField {
             | Self::FrameRate
             | Self::Resolution
             | Self::BufferStorage
-            | Self::Hdr
             | Self::FullChroma
             | Self::Capture
             | Self::SystemAudio

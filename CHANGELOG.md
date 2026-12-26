@@ -5,6 +5,7 @@ What changed for players in each release of Backspin. The newest release is on t
 ## v0.7.3
 
 - **Share a clip by a link.** With a Backspin Cloud plan that includes it, right-click a clip and click "Share link". Backspin uploads the clip and copies the link, and anyone who has it can watch the clip in a browser. One click uses the default quality from the settings of Backspin Cloud. The menu beside it has the others: **Original quality** for the picture as you recorded it, or a smaller copy with the quality levels you know from Re-encode: **High**, **Balanced** or **Small**. It shows the size of each. Balanced and Small play on every phone and PC. "Copy link" and "Stop sharing" are in the same menu, right under Play. The clip's tile shows each step while the link is made, and a link mark for as long as the clip is shared. A clip recorded in 4:4:4 is converted for its link, because browsers do not play 4:4:4.
+- The HDR switch in the recording settings is gone, because it had no effect. Backspin saves every clip in standard colour (SDR), also from a game in HDR.
 
 ## v0.7.2
 

@@ -305,7 +305,7 @@ pub enum CodecSupport {
     /// The encoder does not offer the codec.
     #[default]
     No,
-    /// 8-bit only: no HDR recording with this codec.
+    /// 8-bit only.
     EightBit,
     /// 8-bit and 10-bit.
     TenBit,
@@ -465,7 +465,7 @@ impl EncodeSupport {
         self.of(codec) != CodecSupport::No
     }
 
-    /// Whether the encoder takes 10-bit input for `codec`, which HDR needs.
+    /// Whether the encoder takes 10-bit input for `codec`.
     pub fn ten_bit(self, codec: VideoCodec) -> bool {
         self.of(codec) == CodecSupport::TenBit
     }

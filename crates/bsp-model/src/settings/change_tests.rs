@@ -14,7 +14,7 @@ type Edit = fn(&mut Settings);
 #[test]
 fn each_field_has_the_class_of_what_the_pipeline_built_from_it() {
     use ChangeClass::{Live, NextUse, Restart};
-    let cases: [(GameField, Edit, ChangeClass); 22] = [
+    let cases: [(GameField, Edit, ChangeClass); 21] = [
         // The window thread's gate takes them with the next status refresh.
         (GameField::Input, |s| s.recording.input = false, Live),
         (GameField::InputKeys, |s| s.recording.input_keys.clear(), Live),
@@ -50,7 +50,6 @@ fn each_field_has_the_class_of_what_the_pipeline_built_from_it() {
         ),
         // The default is the SSD.
         (GameField::BufferStorage, |s| s.recording.buffer_storage = BufferStorage::Memory, Restart),
-        (GameField::Hdr, |s| s.recording.hdr = true, Restart),
         (GameField::FullChroma, |s| s.recording.full_chroma = true, Restart),
         (GameField::Capture, |s| s.recording.capture = CaptureSource::Monitor, Restart),
         (GameField::SystemAudio, |s| s.audio.system = true, Restart),

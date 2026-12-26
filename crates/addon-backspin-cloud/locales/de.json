@@ -159,7 +159,6 @@
   },
   "share": {
     "edited": "Der Clip wurde geändert, deshalb endet sein früherer Link.",
-    "hdr": "HDR-Clips lassen sich nur in Originalqualität teilen.",
     "older_devices": "Originalqualität läuft auf älteren Geräten eventuell nicht.",
     "shows_overlay": "Das Video zeigt dein Eingabe-Overlay.",
     "other_overlay": "Das Eingabe-Overlay hat sich geändert. Ein neuer Link übernimmt das, der frühere endet."
@@ -173,8 +172,6 @@
     "full": "Dein Speicher ist voll, deshalb wurde kein Link erstellt. Schaffe Platz oder hol dir mehr Speicher.",
     "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
     "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
-    "hdr": "Dieser Clip ist in HDR, das nicht jedes Gerät abspielt.",
-    "hdr_full_chroma": "Dieser Clip ist in HDR und 4:4:4, was Browser nicht abspielen.",
     "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
     "failed": "Die Datei für den Link ließ sich nicht erstellen.",
     "original_instead": "{why} Teile den Clip stattdessen in Originalqualität."

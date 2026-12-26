@@ -56,8 +56,10 @@ const STRIP: f32 = 88.0;
 const BARS_HEIGHT: f32 = 52.0;
 const BAR: f32 = 3.0;
 const BAR_STEP: f32 = 6.0;
-/// The columns' room over the strip.
+/// The columns' least room over the strip; words that take more lines push it down.
 const COLUMNS_HEIGHT: f32 = 340.0;
+/// The name the words' height is kept under.
+const WORDS: &str = "welcome words";
 const CLIP_SHARE: f32 = 0.62;
 /// The least height of the welcome's room that holds the strip too.
 const STRIP_FROM: f32 = 520.0;
@@ -166,19 +168,21 @@ fn show_welcome(
 ) -> Option<Asked> {
     let since = *since.get_or_insert_with(|| ui.input(|input| input.time));
     let mut room = body.shrink(WELCOME_PAD);
-    let has_strip = room.height() >= STRIP_FROM;
+    let words: Option<f32> = ui.data(|data| data.get_temp(ui.scope_id().with(WORDS)));
+    let columns = words.unwrap_or(0.0).max(COLUMNS_HEIGHT);
+    let gap = tokens::SPACE_3XL;
+    // The words' block and the strip under it stand in the middle together.
+    let block = columns + gap + STRIP;
+    let has_strip = room.height() >= block.max(STRIP_FROM);
     let width = room.width().min(WORDS_WIDTH + COLUMN_GAP + TEST_WIDTH);
     // In a small window all three give way alike.
     let share = width / (WORDS_WIDTH + COLUMN_GAP + TEST_WIDTH);
     let left = room.center().x - width / 2.0;
     if has_strip {
-        // The words' block and the strip under it stand in the middle together.
-        let gap = tokens::SPACE_3XL;
-        let block = COLUMNS_HEIGHT + gap + STRIP;
         let top = (room.center().y - block / 2.0).round();
-        let strip = Rect::from_min_size(pos2(left, top + COLUMNS_HEIGHT + gap), vec2(width, STRIP));
+        let strip = Rect::from_min_size(pos2(left, top + columns + gap), vec2(width, STRIP));
         show_strip(ui, strip, settings, since);
-        room = Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), COLUMNS_HEIGHT));
+        room = Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), columns));
     }
     let words =
         Rect::from_min_max(pos2(left, room.top()), pos2(left + WORDS_WIDTH * share, room.bottom()));
@@ -187,7 +191,7 @@ fn show_welcome(
         pos2(left + width, room.bottom()),
     );
     let mut asked = None;
-    middle(ui, words, "welcome words", |ui| {
+    middle(ui, words, WORDS, |ui| {
         let (mark, _) = ui.allocate_exact_size(vec2(MARK, MARK), Sense::hover());
         ui_widgets::mark::paint(ui, mark, part(ui, since, 0.0, DRAW));
         ui.add_space(tokens::SPACE_XL);

@@ -119,7 +119,7 @@ const SOUND: GroupDef = group(text!("setup.sound"), SOUND_ROWS);
 const SOUND_ROWS: &[RowDef] = &[
     of(RowId::OtherApps, text!("row.other_apps"), Some(|_| t!("setup.other_apps").to_owned())),
     of(RowId::Microphone, text!("row.microphone"), None),
-    of(RowId::MicrophoneDevice, text!("row.microphone_device"), None),
+    of(RowId::MicrophoneDevice, text!("setup.device"), None),
 ];
 const APP: GroupDef = group(text!("group.app"), APP_ROWS);
 const APP_ROWS: &[RowDef] = &[

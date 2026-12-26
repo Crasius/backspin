@@ -220,7 +220,11 @@ impl World {
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
             check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
-            refresh_hz: Some(144),
+            machine: ui_base::platform::Machine {
+                processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
+                memory: Some(bsp_model::units::ByteSize::from_gib(32).as_bytes()),
+                refresh_hz: Some(144),
+            },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }

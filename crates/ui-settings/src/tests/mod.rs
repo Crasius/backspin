@@ -241,7 +241,7 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             free_space: |_| Ok(FREE),
             playback: state.playback,
             check_codec: state.check_codec,
-            refresh_hz: Some(240),
+            machine: ui_base::platform::Machine { refresh_hz: Some(240), ..Default::default() },
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };

@@ -85,8 +85,9 @@ fn whole(value: f64) -> u32 {
 /// The frame rates the segmented choice offers; `normalized` keeps 30 to 240.
 pub const FRAME_RATES: [u32; 6] = [30, 60, 120, 144, 165, 240];
 /// The output sizes: the window's own, or scaled to a height.
-pub const RESOLUTIONS: [OutputResolution; 4] = [
+pub const RESOLUTIONS: [OutputResolution; 5] = [
     OutputResolution::Native,
+    OutputResolution::Height(720),
     OutputResolution::Height(1080),
     OutputResolution::Height(1440),
     OutputResolution::Height(2160),

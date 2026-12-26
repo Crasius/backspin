@@ -50,9 +50,8 @@ pub struct Setup {
     pub playback: PlaybackProbe,
     /// Tries one codec on the graphics card (`crate::page::encoder::codec_check`).
     pub check_codec: CodecProbe,
-    /// The main monitor's refresh rate (`ui_base::platform::main_refresh_hz`), for what is
-    /// recommended to a new user.
-    pub refresh_hz: Option<u32>,
+    /// The PC (`ui_base::platform::Machine::read`), for what is recommended to a new user.
+    pub machine: ui_base::platform::Machine,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
     /// the library's picture source in the app, synthetic frames in tests.
     pub frames: Frames,

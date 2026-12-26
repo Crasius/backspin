@@ -1,19 +1,23 @@
 //! The first start: a welcome, then the few settings worth a look before the first game.
 //!
-//! - **The welcome** fills the window: the mark draws itself, one line says what Backspin does with
+//! - **The welcome** asks for the language and fills the window: the mark draws itself, one line says what Backspin does with
 //!   the key that does it, a strip shows it (the last stretch of a session, and the clip the key
 //!   takes out of it, back from now), and beside the words the codec test runs live, so a driver
 //!   that fails a codec shows before the first game instead of as a lost clip.
-//! - **For this PC**: what suits the graphics card and the monitor is set already
-//!   (`ui_settings::recommended`); the rows are the settings' own, to change.
-//! - **The games** with auto clips, and Set up for those that need one step of the user.
+//! - **Your PC**: what suits it is set already (`ui_settings::recommended`), and the presets are one
+//!   press. **Sound, clips and app**, and **the games** with auto clips. The rows are the settings'
+//!   own, each with an info mark, so nobody has to open Settings before the first game.
+//! - **What you can do** ([`tips`]): the app's features in pictures.
 //! - **When.** On the first start, which has no UI state file yet (`super::parts`), and from
 //!   Settings, General, "Setup". There the values of a user who has chosen stay, and a button takes
 //!   the recommended ones. Done and Skip both end it for good; a window closed in the middle begins
 //!   again.
 //! - **Motion.** The welcome plays once: the mark, then the words and the test rise into place.
 //!   The clip then sweeps back over the strip. Under reduced motion everything stands from the
-//!   first frame, and a window too short for the strip leaves it out.
+//!   first frame, and a window too short for the strip leaves it out. Each page slides in from the
+//!   side it lies on.
+
+mod tips;
 
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::CodecVerdict;
@@ -29,18 +33,18 @@ use ui_theme::text::wrapped;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 use ui_widgets::controls::buttons::{self, Button};
-use ui_widgets::controls::keys;
+use ui_widgets::controls::{info, keys};
 use ui_widgets::layout::panel;
 
 use super::link::Link;
 use super::nav::{Move, Page};
 use super::{App, actions};
 
-/// The codecs the welcome tests, with what each is good for.
-const CODECS: [(VideoCodec, Text); 3] = [
-    (VideoCodec::Av1, text!("welcome.av1")),
-    (VideoCodec::Hevc, text!("welcome.hevc")),
-    (VideoCodec::H264, text!("welcome.h264")),
+/// The codecs the welcome tests, with what each is good for, in short and in full.
+const CODECS: [(VideoCodec, Text, Text); 3] = [
+    (VideoCodec::Av1, text!("welcome.av1"), text!("welcome.av1_how")),
+    (VideoCodec::Hevc, text!("welcome.hevc"), text!("welcome.hevc_how")),
+    (VideoCodec::H264, text!("welcome.h264"), text!("welcome.h264_how")),
 ];
 
 /// The welcome's two columns: the words', the test's, the gap, and the least room around them.
@@ -77,6 +81,9 @@ const CLIP_TAKES: f64 = 0.7;
 /// A setup page's widest, and its title's size.
 const PAGE_WIDTH: f32 = 960.0;
 const PAGE_TITLE: f32 = 28.0;
+/// A page's way in: how far from the side, how long, and how much later the page follows its title.
+const SLIDE_BY: f32 = 28.0;
+const BODY_AT: f64 = 0.06;
 /// The foot's room around its buttons, and its progress line.
 const PAD: f32 = tokens::SPACE_L;
 const LINE: f32 = 3.0;
@@ -87,17 +94,27 @@ pub enum Step {
     /// The welcome, and when it came up (`None` before its first frame).
     Welcome(Option<f64>),
     Page(SetupPage),
+    /// What the user can do.
+    Tips,
 }
 
 impl Step {
-    const COUNT: u8 = 3;
+    const ORDER: [Self; 5] = [
+        Self::Welcome(None),
+        Self::Page(SetupPage::Recording),
+        Self::Page(SetupPage::Extras),
+        Self::Page(SetupPage::Games),
+        Self::Tips,
+    ];
 
-    /// Its place, from 1.
-    const fn number(self) -> u8 {
+    /// Its place in [`Self::ORDER`].
+    const fn place(self) -> usize {
         match self {
-            Self::Welcome(_) => 1,
-            Self::Page(SetupPage::Recording) => 2,
+            Self::Welcome(_) => 0,
+            Self::Page(SetupPage::Recording) => 1,
+            Self::Page(SetupPage::Extras) => 2,
             Self::Page(SetupPage::Games) => 3,
+            Self::Tips => 4,
         }
     }
 }
@@ -119,16 +136,15 @@ pub fn again(app: &mut App) {
 /// Carries out what was asked at the step that shows.
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     let Some(step) = app.setup else { return };
-    app.setup = match (asked, step) {
-        (Asked::Next, Step::Welcome(_)) | (Asked::Back, Step::Page(SetupPage::Games)) => {
-            Some(Step::Page(SetupPage::Recording))
-        }
-        (Asked::Next, Step::Page(SetupPage::Recording)) => Some(Step::Page(SetupPage::Games)),
-        (Asked::Back, _) => Some(Step::Welcome(None)),
-        (Asked::Skip, _) | (Asked::Next, Step::Page(SetupPage::Games)) => None,
+    let place = match asked {
+        Asked::Skip => None,
+        Asked::Back => step.place().checked_sub(1),
+        Asked::Next => Some(step.place() + 1),
     };
+    app.setup = place.and_then(|place| Step::ORDER.get(place).copied());
     if app.setup.is_none() {
         app.ui_state.setup_seen = true;
+        tips::forget(ctx);
         // The setup has no Apply: its last button is it.
         if quick::is_held(&app.settings) {
             quick::apply_held(&mut app.settings, ctx.input(|input| input.time));
@@ -145,10 +161,10 @@ pub fn show(
 ) -> (Option<Asked>, Option<ui_settings::Action>) {
     match &mut app.setup {
         None => (None, None),
-        Some(Step::Welcome(since)) => (show_welcome(ui, body, &app.settings, since), None),
-        Some(Step::Page(which)) => {
-            let which = *which;
-            show_page(ui, body, which, (&mut app.settings, &app.link))
+        Some(Step::Welcome(since)) => (show_welcome(ui, body, &mut app.settings, since), None),
+        Some(step) => {
+            let step = *step;
+            show_page(ui, body, step, (&mut app.settings, &app.link))
         }
     }
 }
@@ -167,7 +183,7 @@ fn part(ui: &Ui, since: f64, from: f64, length: f64) -> f32 {
 fn show_welcome(
     ui: &mut Ui,
     body: Rect,
-    settings: &SettingsPage,
+    settings: &mut SettingsPage,
     since: &mut Option<f64>,
 ) -> Option<Asked> {
     let since = *since.get_or_insert_with(|| ui.input(|input| input.time));
@@ -202,7 +218,12 @@ fn show_welcome(
         risen(ui, part(ui, since, WORDS_AT, RISE), |ui| asked = welcome_words(ui, settings));
     });
     middle(ui, test, "welcome test", |ui| {
-        risen(ui, part(ui, since, TEST_AT, RISE), |ui| codecs(ui, settings));
+        risen(ui, part(ui, since, TEST_AT, RISE), |ui| {
+            panel::group_title(ui, t!("welcome.language"));
+            recommended::language(settings, ui);
+            ui.add_space(tokens::SPACE_XL);
+            codecs(ui, settings);
+        });
     });
     asked
 }
@@ -267,7 +288,7 @@ fn welcome_words(ui: &mut Ui, page: &SettingsPage) -> Option<Asked> {
 fn codecs(ui: &mut Ui, settings: &SettingsPage) {
     let palette = theme::palette(ui.ctx());
     panel::card(ui, Some(t!("welcome.card")), |ui, rows| {
-        for (codec, good_for) in CODECS {
+        for (codec, good_for, how) in CODECS {
             let (word, icon, ink) = match codec_check::result(settings, codec) {
                 CodecTest::Running => (t!("welcome.testing"), None, palette.text_secondary),
                 CodecTest::NotTested => {
@@ -284,6 +305,7 @@ fn codecs(ui: &mut Ui, settings: &SettingsPage) {
                 }
             };
             rows.setting(ui, (codec.label(), Some(good_for.get())), |ui| {
+                info::mark(ui, codec.label(), how.get());
                 let (slot, _) =
                     ui.allocate_exact_size(vec2(icons::SIZE, icons::SIZE), Sense::hover());
                 match icon {
@@ -354,55 +376,103 @@ fn lines(ui: &mut Ui, words: &str, font: FontId, ink: Color32) -> Response {
     response
 }
 
+/// The side the page of `step` slides in from, in points, and when it came up.
+fn way_in(ui: &Ui, step: Step) -> (f32, f64) {
+    let id = ui.scope_id().with("setup page");
+    let now = ui.input(|input| input.time);
+    let place = step.place();
+    let known: Option<(usize, f32, f64)> = ui.data(|data| data.get_temp(id));
+    let (_, side, since) = match known {
+        Some(known) if known.0 == place => known,
+        _ => {
+            let is_back = known.is_some_and(|(last, ..)| last > place);
+            let new = (place, if is_back { -SLIDE_BY } else { SLIDE_BY }, now);
+            ui.data_mut(|data| data.insert_temp(id, new));
+            new
+        }
+    };
+    (side, since)
+}
+
+/// `add` faded in to `t`, the rest of the way `side` beside its place. Only the painting moves.
+fn slid(ui: &mut Ui, (t, side): (f32, f32), add: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.multiply_opacity(t);
+        let shift = egui::emath::TSTransform::from_translation(vec2((1.0 - t) * side, 0.0));
+        ui.with_visual_transform(shift, add);
+    });
+}
+
 /// A page of the setup in `body`: its title and what it is for, the page, scrolling where the
 /// window is short, and the foot with the way on.
 fn show_page(
     ui: &mut Ui,
     body: Rect,
-    which: SetupPage,
+    step: Step,
     (settings, link): (&mut SettingsPage, &Link),
 ) -> (Option<Asked>, Option<ui_settings::Action>) {
-    let palette = theme::palette(ui.ctx());
-    let (above, asked) = foot(ui, body, Step::Page(which));
+    let (above, asked) = foot(ui, body, step);
+    let (side, since) = way_in(ui, step);
     let width = (above.width() - 2.0 * WELCOME_PAD).min(PAGE_WIDTH);
     let left = (above.center().x - width / 2.0).round();
     let mut action = None;
     ui_widgets::within(ui, above.with_min_y(above.top() + tokens::HEADER_HEIGHT), |ui| {
-        let area = ui_widgets::layout::page::area(&format!("setup {which:?}"));
+        let area = ui_widgets::layout::page::area(&format!("setup {}", step.place()));
         area.show(ui, |ui| {
             let top = ui.cursor().top();
             let place = Rect::from_min_size(pos2(left, top), vec2(width, f32::INFINITY));
-            let mut page = ui.new_child(UiBuilder::new().id_salt(which).max_rect(place));
+            let mut page = ui.new_child(UiBuilder::new().id_salt(step.place()).max_rect(place));
             page.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let (title, words) = match which {
-                SetupPage::Recording => (t!("setup.for_pc"), recommended::machine_words(settings)),
-                SetupPage::Games => (t!("setup.games"), t!("setup.games_words").to_owned()),
-            };
-            lines(&mut page, title, TypeRole::Display.font_at(PAGE_TITLE), palette.text_primary);
-            page.add_space(tokens::SPACE_XS);
-            page.horizontal(|ui| {
-                ui.set_min_height(tokens::ROW_CONTROL);
-                ui.spacing_mut().item_spacing.x = tokens::SPACE_L;
-                let button = t!("setup.take");
-                let is_offered = which == SetupPage::Recording && !recommended::is_taken(settings);
-                let taken = if is_offered { buttons::width_of(ui, button, false) } else { 0.0 };
-                let room = (ui.available_width() - taken - tokens::SPACE_L).max(0.0);
-                ui.allocate_ui(vec2(room, 0.0), |ui| {
-                    paragraph(ui, &words, TypeRole::Field, palette.text_secondary);
-                });
-                if is_offered && Button::secondary(button).show(ui).clicked() {
-                    let now = ui.input(|input| input.time);
-                    recommended::take_all(settings, now);
-                }
-            });
+            let slow = f64::from(motion::SLOW);
+            let head = part(&page, since, 0.0, slow);
+            slid(&mut page, (head, side), |ui| page_head(ui, step, settings));
             page.add_space(tokens::SPACE_XL);
-            action = recommended::show(settings, &mut page, which, link);
+            let rest = part(&page, since, BODY_AT, slow);
+            match step {
+                Step::Page(which) => slid(&mut page, (rest, side), |ui| {
+                    action = recommended::show(settings, ui, which, link);
+                }),
+                Step::Tips => tips::show(&mut page, since + BODY_AT),
+                Step::Welcome(_) => {}
+            }
             page.add_space(tokens::SPACE_XL);
             let used = page.min_rect();
             ui.advance_cursor_after_rect(Rect::from_min_size(used.min, used.size()));
         });
     });
     (asked, action)
+}
+
+/// The page's title, what it is for, and for the PC the button that takes what is recommended.
+fn page_head(ui: &mut Ui, step: Step, settings: &mut SettingsPage) {
+    let palette = theme::palette(ui.ctx());
+    let (title, words) = match step {
+        Step::Page(SetupPage::Extras) => (t!("setup.extras"), t!("setup.extras_words").to_owned()),
+        Step::Page(SetupPage::Games) => (t!("setup.games"), t!("setup.games_words").to_owned()),
+        Step::Tips => (t!("setup.tips"), t!("setup.tips_words").to_owned()),
+        Step::Welcome(_) | Step::Page(SetupPage::Recording) => {
+            (t!("setup.for_pc"), recommended::words(settings))
+        }
+    };
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    lines(ui, title, TypeRole::Display.font_at(PAGE_TITLE), palette.text_primary);
+    ui.add_space(tokens::SPACE_XS);
+    ui.horizontal(|ui| {
+        ui.set_min_height(tokens::ROW_CONTROL);
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_L;
+        let button = t!("setup.take");
+        let is_pc = step == Step::Page(SetupPage::Recording);
+        let is_offered = is_pc && !recommended::is_taken(settings);
+        let taken = if is_offered { buttons::width_of(ui, button, false) } else { 0.0 };
+        let room = (ui.available_width() - taken - tokens::SPACE_L).max(0.0);
+        ui.allocate_ui(vec2(room, 0.0), |ui| {
+            paragraph(ui, &words, TypeRole::Field, palette.text_secondary);
+        });
+        if is_offered && Button::secondary(button).show(ui).clicked() {
+            let now = ui.input(|input| input.time);
+            recommended::take_all(settings, now);
+        }
+    });
 }
 
 /// The foot of `step` at the bottom of `body`: a line on its top edge that fills step by step, the
@@ -414,7 +484,9 @@ fn foot(ui: &mut Ui, body: Rect, step: Step) -> (Rect, Option<Asked>) {
     ui.painter().rect_filled(bar, 0, palette.panel);
     let track = bar.with_max_y(bar.top() + LINE);
     ui.painter().rect_filled(track, 0, palette.line);
-    let done = f32::from(step.number()) / f32::from(Step::COUNT);
+    let (number, count) = (step.place() + 1, Step::ORDER.len());
+    #[expect(clippy::cast_precision_loss, reason = "a handful of steps")]
+    let done = number as f32 / count as f32;
     let done = motion::glide(ui.ctx(), ui.scope_id().with("setup line"), done, motion::SLOW);
     ui.painter().rect_filled(
         track.with_max_x(track.left() + track.width() * done),
@@ -423,7 +495,7 @@ fn foot(ui: &mut Ui, body: Rect, step: Step) -> (Rect, Option<Asked>) {
     );
 
     let row = bar.with_min_y(track.bottom()).shrink2(vec2(WELCOME_PAD, 0.0));
-    let is_last = step.number() == Step::COUNT;
+    let is_last = number == count;
     let mut asked = None;
     let layout = Layout::right_to_left(Align::Center);
     let mut child = ui.new_child(UiBuilder::new().max_rect(row).layout(layout));
@@ -438,7 +510,7 @@ fn foot(ui: &mut Ui, body: Rect, step: Step) -> (Rect, Option<Asked>) {
     if !is_last && Button::subtle(t!("setup.skip")).show(&mut child).clicked() {
         asked = Some(Asked::Skip);
     }
-    let count = t!("setup.step", step = step.number(), count = Step::COUNT);
+    let count = t!("setup.step", step = number, count);
     let ink = palette.text_secondary;
     let galley = ui_theme::text::line(ui, &count, TypeRole::Body.font(), ink, f32::INFINITY);
     let at = pos2(row.left(), row.center().y - galley.size().y / 2.0);

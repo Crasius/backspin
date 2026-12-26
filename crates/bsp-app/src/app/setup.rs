@@ -24,7 +24,7 @@ use egui::{
     Align, Align2, Color32, Context, FontId, Layout, Rect, Response, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use ui_settings::{CodecTest, SettingsPage, SetupPage, codec_check, recommended};
+use ui_settings::{CodecTest, SettingsPage, SetupPage, codec_check, quick, recommended};
 use ui_theme::text::wrapped;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
@@ -129,6 +129,10 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     };
     if app.setup.is_none() {
         app.ui_state.setup_seen = true;
+        // The setup has no Apply: its last button is it.
+        if quick::is_held(&app.settings) {
+            quick::apply_held(&mut app.settings, ctx.input(|input| input.time));
+        }
         actions::navigate(app, ctx, Move::Open(Page::Library));
     }
 }

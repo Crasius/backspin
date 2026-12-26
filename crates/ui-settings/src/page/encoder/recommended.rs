@@ -117,6 +117,10 @@ pub(super) fn poll(page: &mut SettingsPage, now: f64) {
     if page.codec_check.takes_advice && !codec_check::is_running(page) && page.gpus().is_some() {
         page.codec_check.takes_advice = false;
         take(page, true, now);
+        // Nobody has a clip to lose yet, and the setup has no Apply.
+        if page.live.is_held() {
+            page.apply_held(now);
+        }
     }
 }
 

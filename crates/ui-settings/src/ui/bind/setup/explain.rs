@@ -1,14 +1,18 @@
 //! What each setting of the setup does, in words for somebody who never set up a recorder: the info
 //! mark beside the row says them (`ui_widgets::controls::info`).
 
+use std::borrow::Cow;
+
 use bsp_i18n::t;
 use bsp_model::settings::HotkeyAction;
 
+use crate::logic::export;
+use crate::page::SettingsPage;
 use crate::ui::table::RowId;
 
 /// The words for `row`, if the setup explains it.
-pub(crate) fn words(row: RowId) -> Option<&'static str> {
-    Some(match row {
+pub(crate) fn words(page: &SettingsPage, row: RowId) -> Option<Cow<'static, str>> {
+    Some(Cow::Borrowed(match row {
         RowId::Codec => t!("explain.codec"),
         RowId::Resolution => t!("explain.resolution"),
         RowId::FrameRate => t!("explain.frame_rate"),
@@ -17,7 +21,7 @@ pub(crate) fn words(row: RowId) -> Option<&'static str> {
         RowId::Key(HotkeyAction::SaveClip) => t!("explain.save_clip"),
         RowId::ClipLength => t!("explain.clip_length"),
         RowId::KeepLast => t!("explain.keep_last"),
-        RowId::KeepItIn => t!("explain.keep_it_in"),
+        RowId::KeepItIn => return Some(Cow::Owned(ram_or_ssd(page))),
         RowId::OtherApps => t!("explain.other_apps"),
         RowId::Microphone => t!("explain.microphone"),
         RowId::MicrophoneDevice => t!("explain.microphone_device"),
@@ -28,5 +32,13 @@ pub(crate) fn words(row: RowId) -> Option<&'static str> {
         RowId::CleanUp => t!("explain.clean_up"),
         RowId::StartWithWindows => t!("explain.start_with_windows"),
         _ => return None,
-    })
+    }))
+}
+
+/// When the replay buffer is better in RAM and when on the SSD, with what it takes now.
+pub(super) fn ram_or_ssd(page: &SettingsPage) -> String {
+    let settings = page.settings();
+    let recording = &settings.recording;
+    let takes = recording.buffer_bytes(&settings.audio, recording.replay_buffer);
+    t!("explain.keep_it_in", size = export::size_words(takes))
 }

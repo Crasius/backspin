@@ -4,14 +4,16 @@
 use bsp_i18n::{language, t};
 use bsp_store::{Disk, DiskKind};
 use egui::accesskit::Role;
-use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_theme::text::{self, wrapped};
 use ui_theme::theme::icons;
 use ui_theme::theme::palette::mix;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, motion};
+use ui_widgets::controls::info;
 use ui_widgets::layout::{panel, row};
 
+use super::explain;
 use crate::page::SettingsPage;
 use crate::page::encoder::recommended;
 
@@ -21,6 +23,8 @@ const CORNER: u8 = 10;
 const ONE_LINE: f32 = 760.0;
 /// The least width of a tile before a line holds one fewer.
 const TILE_MIN: f32 = 104.0;
+/// The room of the info mark beside the RAM.
+const MARK: f32 = 24.0;
 
 /// What this PC is, as far as it is known: in one line, or in two columns where the window is
 /// narrow. There the disk fills the place an odd number of parts leaves empty, under the RAM.
@@ -71,6 +75,12 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
                 .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name}: {value}")));
             let middle = at + vec2(icons::SIZE / 2.0, tall / 2.0);
             ui_widgets::glyph::paint(ui, *icon, middle, icons::SIZE, palette.text_secondary);
+            if *icon == icons::STACK {
+                let beside = words + vec2(name_galley.size().x, name_galley.size().y / 2.0);
+                let mark = Rect::from_center_size(beside + vec2(MARK / 2.0, 0.0), vec2(MARK, MARK));
+                let mut child = ui.new_child(UiBuilder::new().max_rect(mark));
+                info::mark(&mut child, name, &explain::ram_or_ssd(page));
+            }
             ui.painter().galley(words, name_galley, palette.text_secondary);
             ui.painter().galley(under, value_galley, palette.text_primary);
             height = height.max(tall);

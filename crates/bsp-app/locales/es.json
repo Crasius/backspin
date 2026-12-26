@@ -483,5 +483,34 @@
     "bad_exe": "su programa no es un nombre de archivo que empiece con \"{prefix}\"",
     "bad_view": "el id de su vista {id} está mal escrito o repetido",
     "needs_exe": "no indica ningún programa, pero necesita uno"
+  },
+  "welcome": {
+    "title": "Juega primero. Clipea después.",
+    "how": "Backspin siempre guarda los últimos momentos de tu partida. Cuando pase algo épico, presiona esta tecla y los últimos {length} se vuelven un clip.",
+    "how_unset": "Backspin siempre guarda los últimos momentos de tu partida. Cuando pase algo épico, una tecla los guarda como clip.",
+    "card": "¿Tu GPU puede grabarlo?",
+    "testing": "Probando",
+    "works": "Funciona",
+    "missing": "Tu GPU no lo tiene",
+    "failed": "Falló",
+    "not_tested": "Sin probar",
+    "av1": "La mejor imagen",
+    "hevc": "Archivos pequeños",
+    "h264": "Corre en todos lados",
+    "start": "Configurar Backspin",
+    "skip": "Saltar",
+    "clip": "Tu clip: {length}",
+    "now": "Ahora"
+  },
+  "setup": {
+    "for_pc": "Listo para tu PC",
+    "games": "Tus juegos",
+    "games_words": "Backspin clipea solo tus kills, victorias y otros momentos grandes en estos juegos.",
+    "take": "Usar lo recomendado",
+    "step": "{step} de {count}",
+    "next": "Siguiente",
+    "back": "Atrás",
+    "done": "A jugar",
+    "skip": "Saltar"
   }
 }

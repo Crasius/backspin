@@ -41,6 +41,8 @@
     "codec": "Códec",
     "codec_hint": "AV1 crea los archivos más pequeños. H.264 se reproduce en todas partes.",
     "codec_also": "av1 hevc h.265 h.264 encoder",
+    "codec_check": "Probar los codecs",
+    "codec_check_also": "probar revisar driver falló roto encoder tarjeta gráfica gpu",
     "frame_rate": "FPS",
     "frame_rate_also": "fps",
     "resolution": "Resolución",
@@ -117,6 +119,9 @@
     "start_with_windows_also": "inicio",
     "theme": "Tema",
     "theme_also": "oscuro claro",
+    "set_up": "Configuración inicial",
+    "set_up_hint": "La bienvenida, lo que le va a tu PC y tus juegos.",
+    "set_up_start": "Abrir la configuración inicial",
     "clip_sound": "Sonido al guardar un clip",
     "clip_sound_hint": "El único aviso mientras juegas.",
     "best_clip": "Mostrar en grande el mejor clip de cada día",
@@ -409,7 +414,7 @@
     "colour_blind_on": "Modo daltónico activado"
   },
   "report": {
-    "on_ssd": "Guarda la partida en el SSD: hasta {gb} GB para {min} min.",
+    "on_ssd": "Guarda la partida en el SSD: hasta {gb}\u00a0GB para {min}\u00a0min.",
     "in_memory": "Buffer en la RAM: solo sus últimos {length} pueden ser clips.",
     "row": "Datos de la partida de {provider}",
     "hint": "Activado: los clips llegan de {provider} después de cada partida, mediante tu cliente de {provider}. Desactivado: {live, select, true {los clips llegan en vivo} other {sin clips automáticos}}.",
@@ -512,7 +517,7 @@
     "setup": "Un paso en Steam: {step}"
   },
   "size": {
-    "gb": "{gb, number} GB"
+    "gb": "{gb, number}\u00a0GB"
   },
   "button": {
     "close": "Cerrar",
@@ -791,5 +796,23 @@
   },
   "language": {
     "system": "Idioma de Windows"
+  },
+  "codec_check": {
+    "hint": "Graba una prueba corta con cada codec y la reproduce.",
+    "test": "Probar",
+    "not_run": "La prueba no pudo empezar.",
+    "failed": "Falló: {codecs}.",
+    "works": "Funciona: {codecs}.",
+    "missing": "Tu GPU no lo tiene: {codecs}.",
+    "in_use": "{codec} falló la prueba en esta GPU. Actualiza el driver y prueba otra vez.",
+    "use": "Usar {codec}"
+  },
+  "setup": {
+    "recommended": "Recomendado para tu PC.",
+    "recommends": "Recomendado: {value}.",
+    "screen": "{width} x {height} a {hz} Hz",
+    "screen_only": "{width} x {height}",
+    "one_step": "Un paso, una sola vez",
+    "ready": "Listos para jugar"
   }
 }

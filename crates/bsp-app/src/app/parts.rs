@@ -138,7 +138,12 @@ impl Parts {
         let is_first = !paths.ui_state_file().exists();
         let mut parts = Self::on_disk(paths, recorder);
         parts.ui_state.value.setup_seen &= !is_first;
-        Self { language: bsp_i18n::system_language(), check_codec: platform::check_codec, ..parts }
+        Self {
+            language: bsp_i18n::system_language(),
+            check_codec: platform::check_codec,
+            refresh_hz: ui_base::platform::main_refresh_hz(),
+            ..parts
+        }
     }
 
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
@@ -256,6 +261,14 @@ mod tests {
     use bsp_model::time::TimeSpan;
 
     use super::*;
+
+    #[test]
+    fn the_users_app_reads_the_monitor() {
+        let dir = TempDir::new("parts-monitor");
+        let path = |name: &str| dir.path().join(name);
+        let paths = AppPaths::new(path("config"), path("local"), path("clips"));
+        assert_eq!(Parts::for_user(paths).refresh_hz, ui_base::platform::main_refresh_hz());
+    }
 
     /// A clip the GPU's decoder refuses: its card says it cannot play and why, in the refusal's own
     /// sentence, never "Video damaged"; a file that is gone stays "File missing". No other decoder

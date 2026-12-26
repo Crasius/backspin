@@ -1,11 +1,13 @@
-//! The first start: the welcome with the key that saves a clip and the codec test at work, the
-//! settings that suit this PC, taken already, and the games with the one step two of them need. It
+//! The first start: the welcome with the language, the key that saves a clip and the codec test at
+//! work; this PC with the settings that suit it, taken already, and the presets; the sound, the
+//! clips' folder and the app; the games with the one step two of them need; and what the app does. It
 //! does not come back once it was finished or skipped; a user who has used Backspin before never
 //! sees it, and General shows it again without changing what he chose.
 
+use bsp_i18n::Language;
 use bsp_ipc::CodecVerdict;
 use bsp_model::clip::VideoCodec;
-use bsp_model::settings::RateControl;
+use bsp_model::settings::{BufferStorage, LanguageChoice, OutputResolution, RateControl};
 use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
@@ -19,7 +21,7 @@ use crate::app::parts::Parts;
 use crate::app::ui_state::UiState;
 
 /// The welcome's way on.
-const SET_UP: &str = "Set up Backspin";
+const SET_UP: &str = "Continue";
 
 /// The app on its first start, on a PC as `pc` makes it.
 fn first_start(name: &str, pc: impl FnOnce(&mut Parts)) -> Stage {
@@ -48,7 +50,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     assert_eq!(stage.harness.query_all_by_label("Works").count(), 3, "the codec test ran");
     assert!(shots::save(&mut stage.harness, "setup-1-welcome").is_ok());
     press(&mut stage, SET_UP);
-    assert!(shows(&stage, "Set for this PC"));
+    assert!(shows(&stage, "Your PC"));
     assert!(!shows(&stage, "Use recommended"), "it is as recommended already");
     let recording = &stage.harness.state().settings.settings().recording;
     let rate = RateControl::Bitrate(Bitrate::from_mbps(25));
@@ -58,19 +60,29 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     );
     let is_held = |stage: &Stage| ui_settings::quick::is_held(&stage.harness.state().settings);
     assert!(!is_held(&stage), "a game runs, yet nothing waits for an Apply the setup has not");
+    assert_eq!(recording.buffer_storage, BufferStorage::Memory, "32 GB hold it with ease");
+    assert!(shows(&stage, "Processor: AMD Ryzen 7 7800X3D") && shows(&stage, "RAM: 32\u{a0}GB"));
     assert!(shots::save(&mut stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
+    assert!(shows(&stage, "Sound, clips and app"));
+    assert!(shots::save(&mut stage.harness, "setup-3-extras").is_ok());
+    press(&mut stage, "Next");
     assert!(shows(&stage, "Your games"));
-    assert!(shots::save(&mut stage.harness, "setup-3-games").is_ok());
+    assert!(shots::save(&mut stage.harness, "setup-4-games").is_ok());
     press(&mut stage, "Back");
-    assert!(shows(&stage, "Set for this PC"));
+    press(&mut stage, "Back");
+    assert!(shows(&stage, "Your PC"));
     stage.harness.get_by_role_and_label(Role::RadioButton, "120").click();
     stage.settle();
     assert!(is_held(&stage));
-    press(&mut stage, "Next");
-    press(&mut stage, "Start playing");
+    for _ in 0..3 {
+        press(&mut stage, "Next");
+    }
+    assert!(shows(&stage, "What you can do"));
+    assert!(shots::save(&mut stage.harness, "setup-5-tips").is_ok());
+    press(&mut stage, "Done");
     assert!(!is_held(&stage), "the setup's end applies what the user chose there");
-    assert!(!shows(&stage, "Your games"));
+    assert!(!shows(&stage, "What you can do"));
     assert_eq!(stage.page(), Page::Library);
     let mut again = stage.into_world().start();
     again.settle();
@@ -90,7 +102,7 @@ fn skipping_ends_it_for_good() {
 #[test]
 fn a_driver_that_fails_a_codec_and_a_slow_monitor_get_other_settings_on_their_own() {
     let mut stage = first_start("setup-pc", |parts| {
-        parts.refresh_hz = Some(60);
+        parts.machine.refresh_hz = Some(60);
         parts.check_codec = |codec| {
             Some(match codec {
                 VideoCodec::Av1 => CodecVerdict::Missing,
@@ -113,7 +125,7 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
     let world = World::new("setup-again");
     world.recorder.serve();
     let mut parts = world.parts();
-    parts.refresh_hz = Some(60);
+    parts.machine.refresh_hz = Some(60);
     let mut stage = world.start_with(parts);
     stage.settle();
     assert!(!shows(&stage, SET_UP));
@@ -132,6 +144,7 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
 fn a_game_that_needs_a_step_is_set_up_on_the_page() {
     let mut stage = first_start("setup-games", |_| ());
     press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
     press(&mut stage, "Next");
     press(&mut stage, "Set up Dota 2");
     assert!(shows(&stage, "Your games"), "the page stays");
@@ -152,11 +165,61 @@ fn a_game_that_needs_a_step_is_set_up_on_the_page() {
 fn every_step_fits_the_smallest_window() {
     let mut stage = first_start("setup-small", |_| ());
     let small = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
-    for (step, on) in [("welcome", SET_UP), ("recording", "Next"), ("games", "Start playing")] {
+    let steps = [
+        ("welcome", SET_UP),
+        ("recording", "Next"),
+        ("extras", "Next"),
+        ("games", "Next"),
+        ("tips", "Done"),
+    ];
+    for (step, on) in steps {
         stage.audit(&format!("the setup, {step}"));
         stage.harness.set_size(small);
         stage.settle();
         assert!(shots::save(&mut stage.harness, &format!("setup-small-{step}")).is_ok());
         press(&mut stage, on);
     }
+}
+
+#[test]
+fn a_preset_sets_the_picture_and_its_rate_in_one_press() {
+    let mut stage = first_start("setup-preset", |_| ());
+    press(&mut stage, SET_UP);
+    stage.harness.get_by_role_and_label(Role::RadioButton, "720p, 30 FPS, 5\u{a0}Mbps").click();
+    stage.settle();
+    let recording = &stage.harness.state().settings.settings().recording;
+    let rate = RateControl::Bitrate(Bitrate::from_mbps(5));
+    assert_eq!(
+        (recording.resolution, recording.frame_rate, recording.rate_control),
+        (OutputResolution::Height(720), 30, rate)
+    );
+    assert_eq!(recording.codec, VideoCodec::Hevc, "the codec is the user's own matter");
+    press(&mut stage, "Use recommended");
+    assert_eq!(stage.harness.state().settings.settings().recording.frame_rate, 60);
+}
+
+#[test]
+fn the_welcome_asks_for_the_language_and_speaks_it_at_once() {
+    let mut stage = first_start("setup-language", |_| ());
+    stage.harness.get_by_role_and_label(Role::RadioButton, "Deutsch").click();
+    stage.settle();
+    assert!(shows(&stage, "Erst spielen. Dann clippen."));
+    let choice = stage.harness.state().settings.settings().general.language;
+    assert_eq!(choice, LanguageChoice::Of(Language::of_tag("de").unwrap()));
+    stage.harness.get_by_role_and_label(Role::RadioButton, "English").click();
+    stage.settle();
+    assert!(shows(&stage, "Play first. Clip it after."));
+}
+
+#[test]
+fn an_info_mark_explains_a_setting_after_a_click() {
+    let mut stage = first_start("setup-info", |_| ());
+    press(&mut stage, SET_UP);
+    press(&mut stage, "What is this: Codec");
+    assert!(shots::save(&mut stage.harness, "setup-2-info").is_ok());
+    let says =
+        |stage: &Stage| stage.harness.query_by_label_contains("H.264 plays everywhere").is_some();
+    assert!(says(&stage));
+    press(&mut stage, "What is this: Codec");
+    assert!(!says(&stage), "the next click puts it away");
 }

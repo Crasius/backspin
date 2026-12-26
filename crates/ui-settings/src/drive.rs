@@ -64,6 +64,11 @@ impl SsdCheck {
         matches!(self.state, State::Answered(true))
     }
 
+    /// The drive said whether it is one.
+    pub(crate) const fn is_known(&self) -> bool {
+        matches!(self.state, State::Answered(_))
+    }
+
     /// The check runs (the shots wait for it).
     pub(crate) const fn is_checking(&self) -> bool {
         matches!(self.state, State::Asking(_))

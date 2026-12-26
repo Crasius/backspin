@@ -16,6 +16,7 @@ use bsp_ipc::CodecVerdict;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::EncodeSupport;
 use bsp_model::settings::GpuChoice;
+use ui_base::platform::Machine;
 use ui_base::runtime::Spawner;
 
 use super::recommended;
@@ -41,9 +42,9 @@ pub(crate) struct CodecCheck {
     state: State,
     /// The graphics card the state is about.
     gpu: Option<GpuChoice>,
-    /// The main monitor's refresh rate, and whether a first start still waits to take what is
-    /// recommended ([`super::recommended`]).
-    pub(super) refresh_hz: Option<u32>,
+    /// The PC, and whether a first start still waits to take what is recommended
+    /// ([`super::recommended`]).
+    pub(crate) machine: Machine,
     pub(super) takes_advice: bool,
 }
 
@@ -57,8 +58,8 @@ enum State {
 }
 
 impl CodecCheck {
-    pub(crate) fn new(probe: CodecProbe, refresh_hz: Option<u32>, spawner: Spawner) -> Self {
-        Self { probe, spawner, state: State::NotAsked, gpu: None, refresh_hz, takes_advice: false }
+    pub(crate) fn new(probe: CodecProbe, machine: Machine, spawner: Spawner) -> Self {
+        Self { probe, spawner, state: State::NotAsked, gpu: None, machine, takes_advice: false }
     }
 
     /// Asks for a test unless one is under way.

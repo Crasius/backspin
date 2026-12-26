@@ -74,5 +74,8 @@
   "feed": {
     "killed": "{killer} hat {victim} getötet",
     "died": "{victim} ist gestorben"
+  },
+  "info": {
+    "about": "Was ist das: {name}"
   }
 }

@@ -213,7 +213,7 @@ impl App {
             free_space: parts.free_space,
             playback: ui_player::hardware::full_chroma,
             check_codec: parts.check_codec,
-            refresh_hz: parts.refresh_hz,
+            machine: parts.machine,
             frames: backdrop_frames(&sources.pictures),
             backdrops: ui_state.value.overlay_backdrops.clone(),
         };

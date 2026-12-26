@@ -152,7 +152,7 @@ impl SettingsPage {
             free_space,
             playback,
             check_codec,
-            refresh_hz,
+            machine,
             frames,
             backdrops,
         } = setup;
@@ -196,7 +196,7 @@ impl SettingsPage {
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(AppPaths::check_replay_buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
-            codec_check: codec_check::CodecCheck::new(check_codec, refresh_hz, spawner.clone()),
+            codec_check: codec_check::CodecCheck::new(check_codec, machine, spawner.clone()),
             saver: Saver::new(spawner),
             revision: 0,
             last_field: None,

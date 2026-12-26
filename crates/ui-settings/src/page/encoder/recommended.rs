@@ -6,18 +6,20 @@
 //! - **Codec**: HEVC where it recorded and played back in the test, for small files that play in
 //!   most places; else the first of [`ORDER`] that did. Untested, the same by what the encoder
 //!   offers.
-//! - **Frame rate**: [`FRAME_RATE`].
-//! - **Bitrate**: by the picture's height, at most [`MOST`] ([`bitrate`]).
+//! - **Picture**: the tallest of [`PRESETS`] at [`FRAME_RATE`] that the screen shows and that stays
+//!   within [`MOST`].
+//! - **Replay buffer**: in RAM where it takes little of it ([`storage`]), else on the SSD.
 //!
 //! A first start takes them on its own once the test is over and the recorder named the card
 //! ([`first_start`]), each only where the user has not chosen yet. Later the
-//! setup only offers them.
+//! setup only offers them. The presets are the shortcuts to other pictures: one press sets the
+//! size, the frame rate, the bitrate and where the buffer waits.
 
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::GpuInfo;
-use bsp_model::settings::{RateControl, RecordingSettings};
-use bsp_model::units::{Bitrate, FrameSize};
+use bsp_model::settings::{BufferStorage, OutputResolution, RateControl, RecordingSettings};
+use bsp_model::units::{Bitrate, ByteSize, FrameSize};
 
 use super::codec_check::{self, CodecTest};
 use crate::logic::fields::{self, Field};
@@ -28,34 +30,120 @@ use crate::save::When;
 const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H264];
 /// The frame rate recommended: what a shared clip is played at.
 const FRAME_RATE: u32 = 60;
-/// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`bitrate`].
+/// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`PRESETS`].
 const MOST: Bitrate = Bitrate::from_mbps(25);
+/// The buffer goes to RAM where it takes at most this part of it. Ours: with the recommended
+/// picture and two minutes that is from 32 GB of RAM up, and a game needs most of 16 GB.
+const RAM_PART: u64 = 64;
+
+/// A picture to record in one press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Preset {
+    pub height: u32,
+    pub frame_rate: u32,
+    /// The bitrate in Mbit/s, and H.264's, which needs more for the same.
+    mbps: u32,
+    h264_mbps: u32,
+}
+
+const fn preset(height: u32, frame_rate: u32, mbps: u32, h264_mbps: u32) -> Preset {
+    Preset { height, frame_rate, mbps, h264_mbps }
+}
+
+/// The presets, from the smallest files to the largest.
+const PRESETS: [Preset; 6] = [
+    preset(720, 30, 5, 10),
+    preset(1080, 60, 15, 20),
+    preset(1080, 120, 25, 35),
+    preset(1440, 60, 25, 25),
+    preset(1440, 120, 40, 50),
+    preset(2160, 60, 45, 60),
+];
+/// The height every screen is taken to have at least, so a small one has a preset too.
+const LEAST_HEIGHT: u32 = 1080;
+
+impl Preset {
+    pub(crate) const fn bitrate(self, codec: VideoCodec) -> Bitrate {
+        Bitrate::from_mbps(match codec {
+            VideoCodec::H264 => self.h264_mbps,
+            VideoCodec::Av1 | VideoCodec::Hevc => self.mbps,
+        })
+    }
+
+    fn fits(self, screen: FrameSize) -> bool {
+        self.height <= screen.height.max(LEAST_HEIGHT)
+    }
+
+    /// The size to record at: the game's own where no taller preset fits the screen, so a picture
+    /// between two sizes is not scaled for nothing.
+    fn resolution(self, screen: FrameSize) -> OutputResolution {
+        let is_topped =
+            PRESETS.iter().any(|other| other.height > self.height && other.fits(screen));
+        if is_topped { OutputResolution::Height(self.height) } else { OutputResolution::Native }
+    }
+
+    fn is_in(self, recording: &RecordingSettings, screen: FrameSize) -> bool {
+        recording.resolution == self.resolution(screen)
+            && recording.frame_rate == self.frame_rate
+            && recording.rate_control == RateControl::Bitrate(self.bitrate(recording.codec))
+    }
+}
+
+/// The presets the screen can show, at its size and its refresh rate.
+pub(crate) fn presets(page: &SettingsPage) -> impl Iterator<Item = Preset> + use<> {
+    let screen = page.screen();
+    // A monitor of 119.88 Hz says 119.
+    let most = page.codec_check.machine.refresh_hz.map_or(u32::MAX, |hz| hz.max(FRAME_RATE) + 1);
+    PRESETS.into_iter().filter(move |preset| preset.fits(screen) && preset.frame_rate <= most)
+}
+
+/// Whether the settings record `preset`.
+pub(crate) fn is_preset(page: &SettingsPage, preset: Preset) -> bool {
+    preset.is_in(&page.settings().recording, page.screen())
+}
 
 /// What this PC is best served with (module doc).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Recommended {
     pub codec: VideoCodec,
-    pub frame_rate: u32,
-    pub rate_control: RateControl,
-    /// The rate `rate_control` holds.
-    pub bitrate: Bitrate,
+    pub preset: Preset,
+    pub resolution: OutputResolution,
+    pub storage: BufferStorage,
 }
 
 impl Recommended {
-    fn is_in(self, recording: &RecordingSettings) -> bool {
-        recording.codec == self.codec
-            && recording.frame_rate == self.frame_rate
-            && recording.rate_control == self.rate_control
+    pub(crate) const fn bitrate(self) -> Bitrate {
+        self.preset.bitrate(self.codec)
+    }
+
+    pub(crate) const fn rate_control(self) -> RateControl {
+        RateControl::Bitrate(self.bitrate())
     }
 }
 
-/// The bitrate for a picture of `screen` in `codec`.
-fn bitrate(screen: FrameSize, codec: VideoCodec) -> Bitrate {
-    match (screen.height, codec) {
-        (..=1080, VideoCodec::H264) => Bitrate::from_mbps(20),
-        (..=1080, _) => Bitrate::from_mbps(15),
-        _ => MOST,
+/// The preset for a picture of `screen` in `codec`.
+fn best(screen: FrameSize, codec: VideoCodec) -> Preset {
+    let is_small = |preset: &Preset| {
+        preset.fits(screen) && preset.frame_rate == FRAME_RATE && preset.bitrate(codec) <= MOST
+    };
+    let [_, smallest, ..] = PRESETS;
+    PRESETS.into_iter().rfind(is_small).unwrap_or(smallest)
+}
+
+/// Where a buffer of `takes` bytes waits on a PC with `memory` bytes of RAM (module doc).
+fn place(takes: ByteSize, memory: Option<u64>, has_ssd: bool) -> BufferStorage {
+    let is_little = |memory| takes.as_bytes().saturating_mul(RAM_PART) <= memory;
+    if !has_ssd || memory.is_some_and(is_little) {
+        BufferStorage::Memory
+    } else {
+        BufferStorage::Ssd
     }
+}
+
+/// Where the replay buffer of `recording` waits best.
+pub(crate) fn storage(page: &SettingsPage, recording: &RecordingSettings) -> BufferStorage {
+    let takes = recording.buffer_bytes(&page.settings().audio, recording.replay_buffer);
+    place(takes, page.codec_check.machine.memory, page.ssd.is_ssd())
 }
 
 /// The recommended values (module doc).
@@ -70,9 +158,15 @@ pub(crate) fn of(page: &SettingsPage) -> Recommended {
     };
     let codec = ORDER.into_iter().find(worked).or_else(offered);
     let codec = codec.unwrap_or(RecordingSettings::default().codec);
-    let bitrate = bitrate(page.screen(), codec);
-    let rate_control = RateControl::Bitrate(bitrate);
-    Recommended { codec, frame_rate: FRAME_RATE, rate_control, bitrate }
+    let preset = best(page.screen(), codec);
+    let rate_control = RateControl::Bitrate(preset.bitrate(codec));
+    let recording = RecordingSettings { rate_control, ..page.settings().recording };
+    Recommended {
+        codec,
+        preset,
+        resolution: preset.resolution(page.screen()),
+        storage: storage(page, &recording),
+    }
 }
 
 /// The graphics card that records.
@@ -85,36 +179,73 @@ pub(crate) fn hint(is_it: bool, value: &str) -> String {
     if is_it { t!("setup.recommended").to_owned() } else { t!("setup.recommends", value) }
 }
 
-/// Takes the recommended values ; with `only_untouched`, where the user has not chosen.
+/// Puts `wanted` in `value` unless `keeps` a value the user chose, one other than `default`;
+/// whether that changed it.
+fn put<T: PartialEq>(value: &mut T, wanted: T, default: &T, keeps: bool) -> bool {
+    let changes = *value != wanted && (!keeps || value == default);
+    if changes {
+        *value = wanted;
+    }
+    changes
+}
+
+/// Takes the recommended values; with `only_untouched`, where the user has not chosen.
 fn take(page: &mut SettingsPage, only_untouched: bool, now: f64) {
     let wanted = of(page);
-    let defaults = RecordingSettings::default();
+    let base = RecordingSettings::default();
+    let keeps = only_untouched;
     let recording = &mut page.draft.recording;
-    let mut changed = Vec::new();
-    if recording.codec != wanted.codec && (!only_untouched || recording.codec == defaults.codec) {
-        recording.codec = wanted.codec;
-        changed.push(Field::Codec);
-    }
-    if recording.frame_rate != wanted.frame_rate
-        && (!only_untouched || recording.frame_rate == defaults.frame_rate)
-    {
-        recording.frame_rate = wanted.frame_rate;
-        changed.push(Field::FrameRate);
-    }
-    if recording.rate_control != wanted.rate_control
-        && (!only_untouched || recording.rate_control == defaults.rate_control)
-    {
-        recording.rate_control = wanted.rate_control;
-        changed.push(Field::RateControl);
-    }
-    for field in changed {
+    let rate_control = wanted.rate_control();
+    let changed = [
+        (Field::Codec, put(&mut recording.codec, wanted.codec, &base.codec, keeps)),
+        (
+            Field::Resolution,
+            put(&mut recording.resolution, wanted.resolution, &base.resolution, keeps),
+        ),
+        (
+            Field::FrameRate,
+            put(&mut recording.frame_rate, wanted.preset.frame_rate, &base.frame_rate, keeps),
+        ),
+        (
+            Field::RateControl,
+            put(&mut recording.rate_control, rate_control, &base.rate_control, keeps),
+        ),
+        (
+            Field::BufferStorage,
+            put(&mut recording.buffer_storage, wanted.storage, &base.buffer_storage, keeps),
+        ),
+    ];
+    commit(page, changed, now);
+}
+
+fn commit(page: &mut SettingsPage, changed: impl IntoIterator<Item = (Field, bool)>, now: f64) {
+    for (field, _) in changed.into_iter().filter(|(_, changed)| *changed) {
         page.commit(field, When::Now, now);
     }
 }
 
+/// Records `preset` from now on, in the codec in use.
+pub(crate) fn take_preset(page: &mut SettingsPage, preset: Preset, now: f64) {
+    let mut recording = page.settings().recording;
+    recording.resolution = preset.resolution(page.screen());
+    recording.frame_rate = preset.frame_rate;
+    recording.rate_control = RateControl::Bitrate(preset.bitrate(recording.codec));
+    recording.buffer_storage = storage(page, &recording);
+    let was = &page.settings().recording;
+    let changed = [
+        (Field::Resolution, was.resolution != recording.resolution),
+        (Field::FrameRate, was.frame_rate != recording.frame_rate),
+        (Field::RateControl, was.rate_control != recording.rate_control),
+        (Field::BufferStorage, was.buffer_storage != recording.buffer_storage),
+    ];
+    page.draft.recording = recording;
+    commit(page, changed, now);
+}
+
 /// Takes the values a first start waits for, once what they follow from is known (module doc).
 pub(super) fn poll(page: &mut SettingsPage, now: f64) {
-    if page.codec_check.takes_advice && !codec_check::is_running(page) && page.gpus().is_some() {
+    let is_known = !codec_check::is_running(page) && page.gpus().is_some() && page.ssd.is_known();
+    if page.codec_check.takes_advice && is_known {
         page.codec_check.takes_advice = false;
         take(page, true, now);
         // Nobody has a clip to lose yet, and the setup has no Apply.
@@ -146,9 +277,18 @@ pub fn show(
     page.action.take()
 }
 
+/// Draws the choice of the language at `ui`'s cursor.
+pub fn language(page: &mut SettingsPage, ui: &mut egui::Ui) {
+    let now = ui.input(|input| input.time);
+    crate::ui::bind::setup::language(ui, page, now);
+}
+
 /// Whether the recording settings are the recommended ones.
 pub fn is_taken(page: &SettingsPage) -> bool {
-    of(page).is_in(&page.settings().recording)
+    let (wanted, recording) = (of(page), &page.settings().recording);
+    recording.codec == wanted.codec
+        && wanted.preset.is_in(recording, page.screen())
+        && (recording.buffer_storage == wanted.storage || !page.ssd.is_ssd())
 }
 
 /// Takes every recommended value.
@@ -156,32 +296,89 @@ pub fn take_all(page: &mut SettingsPage, now: f64) {
     take(page, false, now);
 }
 
-/// "AMD Radeon RX 7800 XT, 2560 x 1440 at 240 Hz": what the recommendation is for.
-pub fn machine_words(page: &SettingsPage) -> String {
+/// "2560 x 1440 at 240 Hz": the main screen.
+pub(crate) fn screen_words(page: &SettingsPage) -> String {
     let FrameSize { width, height } = page.screen();
-    let screen = match page.codec_check.refresh_hz {
+    match page.codec_check.machine.refresh_hz {
         Some(hz) => t!("setup.screen", width, height, hz),
         None => t!("setup.screen_only", width, height),
-    };
-    match card(page) {
-        Some(card) => format!("{}, {screen}", card.name),
-        None => screen,
     }
 }
+
+/// This PC, as the shell read it.
+pub(crate) const fn machine(page: &SettingsPage) -> &ui_base::platform::Machine {
+    &page.codec_check.machine
+}
+
+/// The graphics card's name, once the recorder said it.
+pub(crate) fn card_words(page: &SettingsPage) -> Option<String> {
+    card(page).map(|card| card.name.clone())
+}
+
+/// "We recommend HEVC at 1440p, 60 FPS and 25 Mbps, with the replay buffer in RAM."
+pub fn words(page: &SettingsPage) -> String {
+    let wanted = of(page);
+    let height = match wanted.resolution {
+        OutputResolution::Native => page.screen().height,
+        OutputResolution::Height(height) => height,
+    };
+    let place = match wanted.storage {
+        BufferStorage::Memory => "ram",
+        BufferStorage::Ssd => "ssd",
+    };
+    let (codec, fps) = (wanted.codec.label(), wanted.preset.frame_rate);
+    t!("setup.we_recommend", codec, height, fps, bitrate = wanted.bitrate().to_string(), place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const QHD: FrameSize = FrameSize::new(2560, 1440);
+    const UHD: FrameSize = FrameSize::new(3840, 2160);
+
     #[test]
-    fn the_bitrate_follows_the_picture_and_stays_small() {
-        let mbps = |width, height, codec| bitrate(FrameSize::new(width, height), codec).to_string();
-        assert_eq!(mbps(1920, 1080, VideoCodec::Hevc), "15\u{a0}Mbps");
-        assert_eq!(
-            mbps(1920, 1080, VideoCodec::H264),
-            "20\u{a0}Mbps",
-            "it needs more for the same"
-        );
-        assert_eq!(mbps(2560, 1440, VideoCodec::Hevc), "25\u{a0}Mbps");
-        assert_eq!(mbps(3840, 2160, VideoCodec::H264), "25\u{a0}Mbps", "never more");
+    fn the_picture_follows_the_screen_and_its_files_stay_small() {
+        let said = |width, height, codec| {
+            let screen = FrameSize::new(width, height);
+            let best = best(screen, codec);
+            (best.resolution(screen), best.frame_rate, best.bitrate(codec))
+        };
+        let mbps = Bitrate::from_mbps;
+        let native = OutputResolution::Native;
+        assert_eq!(said(1920, 1080, VideoCodec::Hevc), (native, 60, mbps(15)));
+        assert_eq!(said(1920, 1080, VideoCodec::H264), (native, 60, mbps(20)), "it needs more");
+        assert_eq!(said(1366, 768, VideoCodec::Hevc), (native, 60, mbps(15)));
+        assert_eq!(said(2560, 1440, VideoCodec::Hevc), (native, 60, mbps(25)));
+        assert_eq!(said(2560, 1600, VideoCodec::Hevc), (native, 60, mbps(25)), "not scaled");
+        let scaled = OutputResolution::Height(1440);
+        assert_eq!(said(3840, 2160, VideoCodec::Hevc), (scaled, 60, mbps(25)), "never more");
+    }
+
+    #[test]
+    fn a_smaller_preset_scales_and_the_screens_own_does_not() {
+        let [small, _, _, own, ..] = PRESETS;
+        assert_eq!(small.resolution(QHD), OutputResolution::Height(720));
+        assert_eq!(own.resolution(QHD), OutputResolution::Native);
+        assert_eq!(own.resolution(UHD), OutputResolution::Height(1440));
+        for preset in PRESETS {
+            assert!(
+                crate::logic::limits::RESOLUTIONS
+                    .contains(&OutputResolution::Height(preset.height))
+            );
+        }
+    }
+
+    #[test]
+    fn the_buffer_waits_in_ram_only_where_it_takes_little_of_it() {
+        let recording =
+            RecordingSettings { rate_control: RateControl::Bitrate(MOST), ..Default::default() };
+        let audio = bsp_model::settings::AudioSettings::default();
+        let takes = recording.buffer_bytes(&audio, recording.replay_buffer);
+        let gib = |gib| Some(ByteSize::from_gib(gib).as_bytes());
+        assert_eq!(place(takes, gib(32), true), BufferStorage::Memory);
+        assert_eq!(place(takes, gib(16), true), BufferStorage::Ssd);
+        assert_eq!(place(takes, gib(16), false), BufferStorage::Memory, "no SSD to spare it");
+        assert_eq!(place(takes, None, true), BufferStorage::Ssd, "not known");
     }
 }

@@ -111,8 +111,8 @@ pub struct Parts {
     /// Tries one codec on the graphics card, for the settings' Codec test: a process of the
     /// recorder's program in the app; every codec works in a shot start and the walkthroughs.
     pub check_codec: ui_settings::CodecProbe,
-    /// The main monitor's refresh rate, for what the setup recommends.
-    pub refresh_hz: Option<u32>,
+    /// The PC, for what the setup recommends.
+    pub machine: ui_base::platform::Machine,
     /// The language "Match system" takes: Windows' in the app, English in a shot start and the
     /// walkthroughs.
     pub language: &'static Language,
@@ -141,7 +141,7 @@ impl Parts {
         Self {
             language: bsp_i18n::system_language(),
             check_codec: platform::check_codec,
-            refresh_hz: ui_base::platform::main_refresh_hz(),
+            machine: ui_base::platform::Machine::read(),
             ..parts
         }
     }
@@ -210,7 +210,7 @@ impl Parts {
             about: about(),
             free_space: bsp_store::free_space,
             check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
-            refresh_hz: Some(144),
+            machine: ui_base::platform::Machine { refresh_hz: Some(144), ..Default::default() },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }
@@ -267,7 +267,9 @@ mod tests {
         let dir = TempDir::new("parts-monitor");
         let path = |name: &str| dir.path().join(name);
         let paths = AppPaths::new(path("config"), path("local"), path("clips"));
-        assert_eq!(Parts::for_user(paths).refresh_hz, ui_base::platform::main_refresh_hz());
+        let machine = Parts::for_user(paths).machine;
+        assert_eq!(machine, ui_base::platform::Machine::read());
+        assert!(machine.processor.is_some() && machine.memory.is_some());
     }
 
     /// A clip the GPU's decoder refuses: its card says it cannot play and why, in the refusal's own

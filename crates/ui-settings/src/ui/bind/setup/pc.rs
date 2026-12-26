@@ -1,11 +1,12 @@
 //! The head of the setup's recording page: what this PC is, and the presets as tiles, each a
 //! picture to record in one press (`crate::page::encoder::recommended`).
 
-use bsp_i18n::t;
+use bsp_i18n::{language, t};
+use bsp_store::{Disk, DiskKind};
 use egui::accesskit::Role;
 use egui::{Align, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text::{self, wrapped};
-use ui_theme::theme::icons::{self, Icon};
+use ui_theme::theme::icons;
 use ui_theme::theme::palette::mix;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, motion};
@@ -16,29 +17,30 @@ use crate::page::encoder::recommended;
 
 /// The corner of the card and the tiles, as the settings' cards.
 const CORNER: u8 = 10;
-/// Below this width the PC's parts stand in two lines. Ours: a long card name takes two lines.
+/// Below this width the PC's parts stand in two columns. Ours: a long card name takes two lines.
 const ONE_LINE: f32 = 760.0;
 /// The least width of a tile before a line holds one fewer.
 const TILE_MIN: f32 = 104.0;
 
-/// What this PC is: its processor, graphics card, RAM and screen, as far as they are known.
+/// What this PC is, as far as it is known: a part that says nothing leaves its place empty, so the
+/// disk stands under the RAM, on two columns and on three.
 pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
-    let machine = &recommended::machine(page);
+    let machine = recommended::machine(page);
     let memory = machine.memory.map(|bytes| t!("setup.memory", gb = bytes >> 30));
-    let parts: Vec<(Icon, &str, String)> = [
-        (icons::CPU, t!("setup.processor"), machine.processor.clone()),
-        (icons::GRAPHICS_CARD, t!("setup.card"), recommended::card_words(page)),
-        (icons::STACK, t!("setup.ram"), memory),
-        (icons::MONITOR, t!("setup.monitor"), Some(recommended::screen_words(page))),
-    ]
-    .into_iter()
-    .filter_map(|(icon, name, value)| Some((icon, name, value?)))
-    .collect();
-    let palette = theme::palette(ui.ctx());
+    let processor = (icons::CPU, t!("setup.processor"), machine.processor.clone());
+    let card = (icons::GRAPHICS_CARD, t!("setup.card"), recommended::card_words(page));
+    let ram = (icons::STACK, t!("setup.ram"), memory);
+    let disk = (icons::HARD_DRIVES, t!("setup.disk"), page.ssd.disk.map(disk_words));
+    let screen = (icons::MONITOR, t!("setup.monitor"), Some(recommended::screen_words(page)));
     let width = ui.available_width();
-    let per_line = if width < ONE_LINE { 2 } else { parts.len().max(1) };
+    let (per_line, parts) = if width < ONE_LINE {
+        (2, [processor, ram, card, disk, screen])
+    } else {
+        (3, [processor, ram, screen, card, disk])
+    };
+    let palette = theme::palette(ui.ctx());
     let pad = tokens::SPACE_L;
-    #[expect(clippy::cast_precision_loss, reason = "at most four")]
+    #[expect(clippy::cast_precision_loss, reason = "at most three")]
     let cell = (width - 2.0 * pad) / per_line as f32;
     let text_left = icons::SIZE + tokens::SPACE_M;
     let room = (cell - text_left - tokens::SPACE_M).max(0.0);
@@ -48,7 +50,8 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
     for line in parts.chunks(per_line) {
         let mut height: f32 = 0.0;
         for (index, (icon, name, value)) in line.iter().enumerate() {
-            #[expect(clippy::cast_precision_loss, reason = "at most four")]
+            let Some(value) = value else { continue };
+            #[expect(clippy::cast_precision_loss, reason = "at most three")]
             let at = pos2(top.x + pad + index as f32 * cell, y);
             let row = (room, usize::MAX, Align::Min);
             let ink = palette.text_secondary;
@@ -75,6 +78,27 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
     let shape = egui::epaint::RectShape::new(card, CORNER, palette.panel, edge, StrokeKind::Inside);
     ui.painter().set(ground, shape);
     ui.advance_cursor_after_rect(card);
+}
+
+/// "SSD, 1 TB": in decimal units, as on the drive's box.
+fn disk_words(disk: Disk) -> String {
+    let gb = (disk.size.as_bytes() + 500_000_000) / 1_000_000_000;
+    // A 1 TB drive has a little less for its partition.
+    let size = if gb >= 900 {
+        let tenths = (gb + 50) / 100;
+        let part = match tenths % 10 {
+            0 => String::new(),
+            part => format!("{}{part}", language().decimal),
+        };
+        format!("{}{part}\u{a0}TB", tenths / 10)
+    } else {
+        format!("{gb}\u{a0}GB")
+    };
+    match disk.kind {
+        Some(DiskKind::Ssd) => format!("SSD, {size}"),
+        Some(DiskKind::Hdd) => format!("HDD, {size}"),
+        None => size,
+    }
 }
 
 /// The presets this screen can show, the one in use marked.
@@ -137,4 +161,20 @@ fn tile(ui: &mut Ui, place: Rect, [title, rate, bitrate]: [&str; 3], is_on: bool
         ui.painter().galley(at, galley, ink);
     }
     response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::units::ByteSize;
+
+    use super::*;
+
+    #[test]
+    fn a_disk_reads_as_on_its_box() {
+        let said = |kind, bytes| disk_words(Disk { kind, size: ByteSize::from_bytes(bytes) });
+        assert_eq!(said(Some(DiskKind::Ssd), 999_300_000_000), "SSD, 1\u{a0}TB");
+        assert_eq!(said(Some(DiskKind::Hdd), 249_900_000_000), "HDD, 250\u{a0}GB");
+        assert_eq!(said(Some(DiskKind::Ssd), 1_920_000_000_000), "SSD, 1.9\u{a0}TB");
+        assert_eq!(said(None, 64_000_000_000), "64\u{a0}GB", "an external one");
+    }
 }

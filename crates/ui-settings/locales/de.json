@@ -822,7 +822,8 @@
     "fps": "{fps} FPS",
     "sound": "Ton",
     "other_apps": "Discord, Spotify und alles andere am PC.",
-    "clean_up": "Alte Clips löschen"
+    "clean_up": "Alte Clips löschen",
+    "disk": "Laufwerk"
   },
   "explain": {
     "codec": "So wird das Video gepackt. HEVC sieht aus wie H.264 und braucht weniger Platz, aber manche älteren Handys und PCs spielen es nicht ab. H.264 läuft überall.",

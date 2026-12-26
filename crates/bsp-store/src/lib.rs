@@ -34,7 +34,7 @@ pub mod settings_file;
 pub mod steam;
 
 pub use paths::{AppPaths, InsideOneDrive, check_clips_folder};
-pub use platform::free_space;
+pub use platform::{Disk, DiskKind, disk, free_space};
 
 use std::fmt;
 use std::io;

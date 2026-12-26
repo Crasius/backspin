@@ -22,25 +22,30 @@ const ONE_LINE: f32 = 760.0;
 /// The least width of a tile before a line holds one fewer.
 const TILE_MIN: f32 = 104.0;
 
-/// What this PC is, as far as it is known: a part that says nothing leaves its place empty, so the
-/// disk stands under the RAM, on two columns and on three.
+/// What this PC is, as far as it is known: in one line, or in two columns where the window is
+/// narrow. There the disk fills the place an odd number of parts leaves empty, under the RAM.
 pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
     let machine = recommended::machine(page);
     let memory = machine.memory.map(|bytes| t!("setup.memory", gb = bytes >> 30));
-    let processor = (icons::CPU, t!("setup.processor"), machine.processor.clone());
-    let card = (icons::GRAPHICS_CARD, t!("setup.card"), recommended::card_words(page));
-    let ram = (icons::STACK, t!("setup.ram"), memory);
-    let disk = (icons::HARD_DRIVES, t!("setup.disk"), page.ssd.disk.map(disk_words));
-    let screen = (icons::MONITOR, t!("setup.monitor"), Some(recommended::screen_words(page)));
+    let mut parts: Vec<_> = [
+        (icons::CPU, t!("setup.processor"), machine.processor.clone()),
+        (icons::STACK, t!("setup.ram"), memory),
+        (icons::GRAPHICS_CARD, t!("setup.card"), recommended::card_words(page)),
+        (icons::MONITOR, t!("setup.monitor"), Some(recommended::screen_words(page))),
+    ]
+    .into_iter()
+    .filter_map(|(icon, name, value)| Some((icon, name, value?)))
+    .collect();
     let width = ui.available_width();
-    let (per_line, parts) = if width < ONE_LINE {
-        (2, [processor, ram, card, disk, screen])
-    } else {
-        (3, [processor, ram, screen, card, disk])
-    };
+    let per_line = if width < ONE_LINE { 2 } else { parts.len() };
+    if parts.len() % per_line != 0
+        && let Some(disk) = page.ssd.disk
+    {
+        parts.push((icons::HARD_DRIVES, t!("setup.disk"), disk_words(disk)));
+    }
     let palette = theme::palette(ui.ctx());
     let pad = tokens::SPACE_L;
-    #[expect(clippy::cast_precision_loss, reason = "at most three")]
+    #[expect(clippy::cast_precision_loss, reason = "at most four")]
     let cell = (width - 2.0 * pad) / per_line as f32;
     let text_left = icons::SIZE + tokens::SPACE_M;
     let room = (cell - text_left - tokens::SPACE_M).max(0.0);
@@ -50,8 +55,7 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
     for line in parts.chunks(per_line) {
         let mut height: f32 = 0.0;
         for (index, (icon, name, value)) in line.iter().enumerate() {
-            let Some(value) = value else { continue };
-            #[expect(clippy::cast_precision_loss, reason = "at most three")]
+            #[expect(clippy::cast_precision_loss, reason = "at most four")]
             let at = pos2(top.x + pad + index as f32 * cell, y);
             let row = (room, usize::MAX, Align::Min);
             let ink = palette.text_secondary;

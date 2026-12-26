@@ -62,7 +62,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     assert!(!is_held(&stage), "a game runs, yet nothing waits for an Apply the setup has not");
     assert_eq!(recording.buffer_storage, BufferStorage::Memory, "32 GB hold it with ease");
     assert!(shows(&stage, "Processor: AMD Ryzen 7 7800X3D") && shows(&stage, "RAM: 32\u{a0}GB"));
-    assert!(stage.harness.query_by_label_contains("Disk: ").is_some(), "of this very PC");
+    assert!(stage.harness.query_by_label_contains("Disk: ").is_none(), "one line is full");
     assert!(shots::save(&mut stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
     assert!(shows(&stage, "Sound, clips and app"));
@@ -223,4 +223,13 @@ fn an_info_mark_explains_a_setting_after_a_click() {
     assert!(says(&stage));
     press(&mut stage, "What is this: Codec");
     assert!(!says(&stage), "the next click puts it away");
+}
+
+#[test]
+fn the_disk_fills_the_place_two_columns_leave_empty() {
+    let mut stage = first_start("setup-disk", |_| ());
+    press(&mut stage, SET_UP);
+    stage.harness.set_size(egui::vec2(720.0, 480.0));
+    stage.settle();
+    assert!(stage.harness.query_by_label_contains("Disk: ").is_some());
 }

@@ -38,7 +38,7 @@
     "export_done": "Al terminar una exportación"
   },
   "row": {
-    "codec": "Códec",
+    "codec": "Codec",
     "codec_hint": "AV1 crea los archivos más pequeños. H.264 se reproduce en todas partes.",
     "codec_also": "av1 hevc h.265 h.264 encoder",
     "codec_check": "Probar los codecs",
@@ -171,7 +171,7 @@
     "port_also": "gsi",
     "export_presets": "Presets de exportación",
     "export_presets_hint": "Lo que ofrece el menú Exportar, en su orden.",
-    "export_presets_also": "discord youtube compacto compartir tamaño bitrate mb imagen fps códec sonido overlay nuevo duplicar restablecer restaurar orden",
+    "export_presets_also": "discord youtube compacto compartir tamaño bitrate mb imagen fps codec sonido overlay nuevo duplicar restablecer restaurar orden",
     "export_folder": "Carpeta de exportaciones",
     "export_folder_also": "exportar carpeta cambiar abrir vaciar",
     "export_reveal": "Abrir la carpeta",
@@ -309,7 +309,7 @@
   },
   "game": {
     "on": "Clips automáticos activados, {count, plural, one {# objetivo} many {# objetivos} other {# objetivos}}",
-    "needs_setup": "Requiere configurarse una vez",
+    "needs_setup": "Falta un paso",
     "off": "Clips automáticos desactivados",
     "remove": "Quitar",
     "set_up": "Configurar",
@@ -341,8 +341,8 @@
     "no_encoder": "Esta tarjeta gráfica no tiene encoder por hardware.",
     "no_regions": "No disponible con {encoder} en esta tarjeta gráfica.",
     "full_chroma_only": "Solo con {codecs} en esta tarjeta gráfica.",
-    "codec_fallback": "Esta GPU no tiene encoder {wanted}, así que Backspin graba en {used}. Elige un códec de la lista.",
-    "regions_off": "Esta GPU no da más nitidez a zonas en {codec}, así que la imagen se graba pareja. Elige otro códec.",
+    "codec_fallback": "Esta GPU no tiene encoder {wanted}, así que Backspin graba en {used}. Elige un codec de la lista.",
+    "regions_off": "Esta GPU no da más nitidez a zonas en {codec}, así que la imagen se graba pareja. Elige otro codec.",
     "full_chroma_codec": "{codec} no tiene un 4:4:4 que esta GPU grabe y reproduzca, así que la imagen se graba en 4:2:0.",
     "full_chroma_unchecked": "Backspin aún no comprobó la reproducción 4:4:4 de esta GPU con este driver, así que la imagen se graba en 4:2:0. La próxima vez que inicies un juego se grabará en 4:4:4.",
     "full_chroma_conversion": "Esta GPU no puede convertir la imagen a 4:4:4, así que se graba en 4:2:0."

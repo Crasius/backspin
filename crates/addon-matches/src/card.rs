@@ -11,6 +11,8 @@ use resvg::{tiny_skia, usvg};
 const INTER: &[u8] = include_bytes!("../../ui-theme/assets/fonts/Inter-Variable.ttf");
 /// The app's mark without the lines around its drawing.
 const MARK: &str = include_str!("../../../assets/icon/backspin.svg");
+/// GitHub's mark, beside where the app is.
+const GITHUB: &str = include_str!("../assets/github.svg");
 /// The height the drawing is made in; its width follows the video's shape.
 const HEIGHT: f32 = 720.0;
 
@@ -66,6 +68,7 @@ impl Card {
             format!(r#"<image {place} href="data:image/{kind};base64,{}"/>"#, BASE64.encode(art))
         });
         let mark = MARK.replacen("<svg ", r#"<svg x="64" y="56" width="44" height="44" "#, 1);
+        let github = GITHUB.replacen("<svg ", r#"<svg x="276" y="64" width="28" height="28" "#, 1);
         format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 720">
             <defs><linearGradient id="shade">
@@ -77,6 +80,8 @@ impl Card {
             <rect width="{width}" height="720" fill="url(#shade)"/>
             {mark}
             <text x="122" y="88" font-size="28" font-weight="700" fill="#fff">Backspin</text>
+            {github}
+            <text x="314" y="86" font-size="22" font-weight="500" fill="#C9C9CF">Crasius/backspin</text>
             <g transform="translate(60 0) skewX(-8)" font-weight="900" font-size="128"
                 letter-spacing="-5" fill="#fff">
                 <text x="52" y="352">PLAY OF</text>

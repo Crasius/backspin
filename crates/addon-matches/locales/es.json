@@ -88,7 +88,7 @@
     "cs2": "Marcador de Counter-Strike 2",
     "cs2_hint": "Reinicia el juego una vez después de activarlo.",
     "deadlock": "Partidas de Deadlock",
-    "deadlock_hint": "Héroe, KDA y resultado al terminar. Consulta deadlock-api.com con el número de la partida, nunca con tu cuenta.",
+    "deadlock_hint": "Consulta deadlock-api.com al terminar, solo con el número de la partida.",
     "tags": "Etiquetar clips",
     "tags_hint": "Campeón o mapa, modo, resultado y mejores kills.",
     "highlights": "Highlights después de cada partida",

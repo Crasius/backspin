@@ -117,6 +117,7 @@ pub(crate) mod tests {
             moved_from: Vec::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
+            parts: Vec::new(),
             matches: Vec::new(),
         }
     }

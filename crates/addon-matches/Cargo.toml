@@ -38,6 +38,8 @@ game-cs2.workspace = true
 game-league.workspace = true
 # RNNoise in Rust: takes the noise out of a microphone track.
 nnnoiseless.workspace = true
+# The QR code a phone reads the address of a clip from.
+qrcodegen.workspace = true
 # Draws Counter-Strike 2's own emblems from the user's install.
 resvg.workspace = true
 serde.workspace = true

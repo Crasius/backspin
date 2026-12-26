@@ -8,17 +8,17 @@
 //!   removed after the upload.
 //! - Nothing but the clip and its match's words is sent, and to no other host.
 
-use std::io::{self, BufRead, BufReader};
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::io;
+use std::path::Path;
 
 use bsp_cloud::{KeyStore, http, secret::Secret};
-use bsp_ipc::{EXPORT_ARG, ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk};
+use bsp_ipc::VideoAsk;
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
 use ureq::Agent;
+
+use crate::export;
 
 /// The name of the key in the store.
 const KEY: &str = "matches-discord";
@@ -26,8 +26,13 @@ const KEY: &str = "matches-discord";
 const LARGEST: u64 = 10 * 1024 * 1024;
 /// What a smaller copy is made for, with room for the container.
 const FITTED: ByteSize = ByteSize::from_bytes(9_800_000);
-/// `CREATE_NO_WINDOW`.
-const NO_WINDOW: u32 = 0x0800_0000;
+/// The smaller copy's picture.
+pub const SMALLER: VideoAsk = VideoAsk::Preset {
+    codec: VideoCodec::H264,
+    limit: Limit::Size(FITTED),
+    picture: Picture::AsItFits,
+    frame_rate: RateCap::AsItFits,
+};
 /// The hosts a webhook's address may name.
 const HOSTS: [&str; 4] = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"];
 
@@ -76,8 +81,7 @@ pub fn send(
     let sent = smaller
         .as_ref()
         .map_or(Ok(()), |smaller| {
-            let recorder = recorder().ok_or("Backspin's recorder was not found.")?;
-            shrink(&recorder, (video, smaller), folder, progress)
+            export::copy((video, smaller), SMALLER, "Discord", progress, &|| true)
         })
         .and_then(|()| {
             let bytes = std::fs::read(smaller.as_deref().unwrap_or(video));
@@ -85,82 +89,9 @@ pub fn send(
             post(&http::agent(true), address.expose(), words, &bytes)
         });
     if let Some(smaller) = smaller {
-        remove(&smaller);
+        export::remove(&smaller);
     }
     sent.map(|()| "Sent to Discord.".to_owned())
-}
-
-/// Makes a copy of `video` at `smaller` that fits, with the export worker of `recorder`.
-fn shrink(
-    recorder: &Path,
-    (video, smaller): (&Path, &Path),
-    folder: &Path,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<(), String> {
-    remove(smaller);
-    let job = ExportJob {
-        source: video.to_owned(),
-        destination: smaller.to_owned(),
-        range: None,
-        video: VideoAsk::Preset {
-            codec: VideoCodec::H264,
-            limit: Limit::Size(FITTED),
-            picture: Picture::AsItFits,
-            frame_rate: RateCap::AsItFits,
-        },
-        sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: Vec::new() },
-        overlay: None,
-    };
-    let file = folder.join("discord-job.json");
-    let written = job.to_json().map_err(io::Error::from);
-    written
-        .and_then(|text| std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, text)))
-        .map_err(|error| format!("The job was not written: {error}."))?;
-    let ended = work(recorder, &file, progress);
-    remove(&file);
-    ended
-}
-
-/// Runs the worker `recorder` on the job in `file` to its end.
-fn work(recorder: &Path, file: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
-    let mut command = Command::new(recorder);
-    command.arg(EXPORT_ARG).arg(file).creation_flags(NO_WINDOW);
-    // Its input stays open while it works: the end of it means cancel.
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut worker = command.spawn().map_err(|error| format!("The export: {error}."))?;
-    let mut ended = Err("The smaller copy ended without a result.".to_owned());
-    let output = worker.stdout.take().map(BufReader::new);
-    for line in output.into_iter().flat_map(BufRead::lines).map_while(Result::ok) {
-        match ExportNotice::from_line(&line) {
-            Some(ExportNotice::Progress { frames_done, frames, .. }) => {
-                progress(frames_done, frames);
-            }
-            Some(ExportNotice::Done { .. }) => ended = Ok(()),
-            Some(ExportNotice::Failed { reason, detail }) => {
-                tracing::warn!(?reason, "The smaller copy failed: {detail}");
-                ended = Err(match reason {
-                    ExportFailure::TooLong => {
-                        "The clip is too long for Discord's 10 MB. Shorten it in Trim."
-                    }
-                    ExportFailure::NoEncoder => {
-                        "No hardware encoder is free. Close other programs that record."
-                    }
-                    _ => "A copy small enough for Discord could not be made.",
-                }
-                .to_owned());
-            }
-            Some(ExportNotice::Started { .. }) | None => {}
-        }
-    }
-    worker.wait().map_err(|error| format!("The export: {error}."))?;
-    ended
-}
-
-/// The recorder's program: two folders above the add-on's (`addons\matches\`).
-fn recorder() -> Option<PathBuf> {
-    let own = std::env::current_exe().ok()?;
-    let base = own.ancestors().nth(3)?;
-    Some(base.join(bsp_model::exe::RECORDER)).filter(|exe| exe.is_file())
 }
 
 /// Posts the video `bytes` with the message `words` to `address`.
@@ -193,14 +124,6 @@ fn post(agent: &Agent, address: &str, words: &str, bytes: &[u8]) -> Result<(), S
     }
 }
 
-fn remove(file: &Path) {
-    if let Err(error) = std::fs::remove_file(file)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        tracing::warn!("{} stays behind: {error}", file.display());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
@@ -224,21 +147,6 @@ mod tests {
         ] {
             assert!(address(bad).is_none(), "{bad}");
         }
-    }
-
-    /// Run by hand with a recorder's program and a clip: it needs a graphics card's encoder.
-    #[test]
-    #[ignore = "needs BSP_RECORDER, BSP_CLIP and a hardware encoder"]
-    fn a_large_clip_is_made_small_enough() {
-        let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
-        let folder = std::env::temp_dir().join(format!("bsp-discord-{}", std::process::id()));
-        let smaller = folder.join("small.mp4");
-        let clip = path("BSP_CLIP");
-        shrink(&path("BSP_RECORDER"), (&clip, &smaller), &folder, &mut |_, _| {}).unwrap();
-        let (before, after) = (clip.metadata().unwrap().len(), smaller.metadata().unwrap().len());
-        println!("{before} to {after} bytes");
-        assert!(before > LARGEST && after <= LARGEST, "{before} to {after}");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// What a server on this PC received, which answers with `status`; and what came back.

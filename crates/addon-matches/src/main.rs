@@ -28,6 +28,7 @@ mod client;
 mod clips;
 mod cs2;
 mod discord;
+mod export;
 mod feeds;
 mod history;
 mod jobs;
@@ -35,9 +36,11 @@ mod league;
 mod matches;
 mod montage;
 mod page;
+mod phone;
 mod portraits;
 mod prefs;
 mod sessions;
+mod sheet;
 mod tagging;
 mod told;
 mod voice;
@@ -116,6 +119,7 @@ fn run() -> io::Result<()> {
         tracing::info!("The add-on is switched off.");
         // It may have been switched off while it did not run: the game's folder is left clean.
         cs2::feed::remove(Known::open(&paths.addon_dir(&id)).cs2.folder())?;
+        phone::clean(&paths.addon_dir(&id));
         return Ok(());
     }
     if let Err(error) = threads::lower_thread_priority() {
@@ -141,6 +145,7 @@ fn run() -> io::Result<()> {
 
     let folder = paths.addon_dir(&id);
     let mut desk = Desk { server, ..Desk::new(manifest, paths, folder, made) };
+    phone::clean(&desk.folder);
     desk.apply();
     desk.show_page();
     let mut next_look = QpcClock.now();
@@ -181,6 +186,7 @@ fn run() -> io::Result<()> {
         desk.apply();
     }
     std::mem::take(&mut desk.views).into_values().for_each(OpenView::close);
+    phone::clean(&desk.folder);
     // A video half written would stay behind.
     if let Some(working) = desk.working.take() {
         drop(working.join());
@@ -303,8 +309,8 @@ impl Desk {
                     self.send(client, &FromAddon::Failed { job: *job, sentence });
                 }
             }
-            ToAddon::OpenView { open, view, section, .. } => {
-                self.open_view(client, *open, (view, section));
+            ToAddon::OpenView { open, view, section, clip } => {
+                self.open_view(client, *open, (view, section), clip.as_deref());
             }
             ToAddon::CloseView { open } => {
                 if let Some(view) = self.views.remove(&(client, *open)) {
@@ -321,24 +327,45 @@ impl Desk {
         false
     }
 
-    /// Opens the add-on's page in the app `client` as its view `open`.
-    fn open_view(&mut self, client: ClientId, open: u32, (view, section): (&str, &str)) {
+    /// Opens the add-on's page, or its sheet for `clip`, in the app `client` as its view `open`.
+    fn open_view(
+        &mut self,
+        client: ClientId,
+        open: u32,
+        (view, section): (&str, &str),
+        clip: Option<&str>,
+    ) {
         // The pages of apps that closed without a word ended by themselves.
         self.views.retain(|_, view| view.runs());
-        let answer = if view == page::VIEW {
-            self.show_page();
-            let post = self.post.clone();
-            let draw = page::draw(Arc::clone(&self.page), move |ask| {
-                drop(post.send(Mail::Page(ask)));
-            });
-            let notices = self.server.as_ref().map(|server| server.notices().clone());
-            let alive =
-                Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
+        let notices = self.server.as_ref().map(|server| server.notices().clone());
+        let draw = match view {
+            page::VIEW => {
+                self.show_page();
+                let post = self.post.clone();
+                Ok(page::draw(Arc::clone(&self.page), move |ask| {
+                    drop(post.send(Mail::Page(ask)));
+                }))
+            }
+            sheet::VIEW => {
+                let clip = clip.and_then(|id| clips::for_phone(id, &self.clips, &self.known));
+                let app = notices.clone();
+                let close = move || {
+                    let ended = FromAddon::ViewResult { open, done: true };
+                    // An app that closed has no sheet any more.
+                    let _app_gone = app.as_ref().map(|app| app.send(client, &ended));
+                };
+                clip.ok_or_else(|| "This clip is gone.".to_owned()).map(|(video, title)| {
+                    sheet::draw(phone::Offer::start(video, title, self.folder.clone()), close)
+                })
+            }
+            _ => Err(format!("Matches has no view {view:?}.")),
+        };
+        let alive =
+            Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
+        let answer = draw.and_then(|draw| {
             OpenView::open(section, format!("matches-view-{open}"), draw, alive)
                 .map_err(|error| format!("The page did not open: {error}."))
-        } else {
-            Err(format!("Matches has no view {view:?}."))
-        };
+        });
         match answer {
             Ok(view) => {
                 self.views.insert((client, open), view);

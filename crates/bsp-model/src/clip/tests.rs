@@ -99,6 +99,7 @@ fn file_name_chars_replace_every_reserved_and_control_character_one_for_one() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one case after another on the same clip")]
 fn sidecar_round_trips_and_old_files_without_new_fields_load() {
     let mut sidecar = Sidecar {
         version: SIDECAR_VERSION,

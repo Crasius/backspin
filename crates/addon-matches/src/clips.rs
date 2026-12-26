@@ -20,7 +20,7 @@ use crate::jobs::Work;
 use crate::montage::Source;
 use crate::sessions::Session;
 use crate::told::{Known, Told};
-use crate::{feeds, montage, sessions};
+use crate::{feeds, montage, sessions, sheet};
 
 /// The menu entry that makes a match's video.
 pub const MONTAGE: &str = "montage";
@@ -28,6 +28,8 @@ pub const MONTAGE: &str = "montage";
 pub const CLEAN_VOICE: &str = "clean_voice";
 /// The menu entry that sends the clip to the user's Discord channel.
 pub const DISCORD: &str = "discord";
+/// The menu entry that opens the sheet with a QR code.
+pub const PHONE: &str = "phone";
 /// The most bytes of slots handed over at once (our own bound, under the pipe's 1 MiB a message).
 const LARGEST: usize = 960 * 1024;
 /// The bytes of a feed's name in its slot.
@@ -201,6 +203,12 @@ pub fn work(action: &str, id: &str, clips: &[Clip], known: &Known) -> Result<Wor
     }
 }
 
+/// The video of the clip `id` and what a phone calls it.
+pub fn for_phone(id: &str, clips: &[Clip], known: &Known) -> Option<(PathBuf, String)> {
+    let clip = clips.iter().find(|clip| clip.id == id).filter(|clip| clip.video.exists())?;
+    Some((clip.video.clone(), clip.name(known)))
+}
+
 /// What the menus depend on beside the clips.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Desktop {
@@ -241,7 +249,11 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
         };
         action(DISCORD, "Send to Discord".to_owned(), busy(), asks)
     });
-    let actions = [copies, video, clean, discord].into_iter().flatten().collect();
+    let phone = is_here.then(|| {
+        let opens = Does::OpensSheet { view: sheet::VIEW.to_owned() };
+        action(PHONE, "Send to phone".to_owned(), None, opens)
+    });
+    let actions = [copies, video, clean, phone, discord].into_iter().flatten().collect();
     ClipOffer { clip: id.to_owned(), actions }
 }
 
@@ -350,12 +362,14 @@ mod tests {
     fn a_clips_menu_names_its_match_and_copies_it() {
         let (folder, clips, known) = library("menu");
         let offer = |id: &str| super::offer(id, &clips, &known, Desktop::default()).actions;
-        let [action] = offer("a").try_into().expect("one entry");
+        let [action, phone] = offer("a").try_into().expect("two entries");
         assert_eq!(action.label, "Ahri 5/1/7, 2nd place");
         let Does::CopiesText { text, .. } = action.does else { panic!("{:?}", action.does) };
         assert_eq!(text, "Ahri 5/1/7, 2nd place. Arena, 10 min. 2 clips from this match.");
-        assert_eq!(offer("other game"), []);
-        assert_eq!(offer("older"), [], "no match is known for it");
+        assert_eq!(phone.does, Does::OpensSheet { view: sheet::VIEW.to_owned() });
+        let only_phone = [phone];
+        assert_eq!(offer("other game"), only_phone);
+        assert_eq!(offer("older"), only_phone, "no match is known for it");
         assert_eq!(offer("unknown"), []);
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -385,6 +399,7 @@ mod tests {
 
     /// Two clips of one match with its kills copied, and an edit of the first.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one case after another on the same clip")]
     fn a_clip_tells_whom_its_kills_hit() {
         let (folder, mut clips, known) = library("feed");
         let at = folder.join("matches").join("feeds");
@@ -497,7 +512,8 @@ mod tests {
         }
         let entry = |is_working| {
             let desktop = Desktop { is_working, has_channel: false };
-            offer("a", &clips, &known, desktop).actions.pop().unwrap()
+            let actions = offer("a", &clips, &known, desktop).actions;
+            actions.into_iter().find(|action| action.id == MONTAGE).unwrap()
         };
         assert_eq!((entry(false).id.as_str(), entry(false).disabled), (MONTAGE, None));
         assert!(entry(true).disabled.is_some());
@@ -528,14 +544,16 @@ mod tests {
             let actions = offer(id, &clips, &known, desktop).actions;
             actions.into_iter().map(|action| action.id).collect::<Vec<_>>()
         };
-        assert_eq!(ids("a", false), ["copy_match", CLEAN_VOICE]);
-        assert_eq!(ids("other game", true), [DISCORD], "a clip without a match goes too");
+        assert_eq!(ids("a", false), ["copy_match", CLEAN_VOICE, PHONE]);
+        assert_eq!(ids("other game", true), [PHONE, DISCORD], "a clip without a match goes too");
         assert_eq!(ids("deleted", true), ["copy_match"]);
         let sends = |id: &str| match work(DISCORD, id, &clips, &known) {
             Ok(Work::Discord { words, .. }) => words,
             _ => panic!("no way to Discord"),
         };
         assert_eq!(sends("a"), "Ahri 5/1/7, 2nd place");
+        assert_eq!(for_phone("a", &clips, &known).unwrap().1, "Ahri 5/1/7, 2nd place");
+        assert_eq!(for_phone("deleted", &clips, &known), None);
         assert!(work("other", "a", &clips, &known).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }

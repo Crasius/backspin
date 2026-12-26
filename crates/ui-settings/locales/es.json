@@ -826,7 +826,8 @@
     "sound": "Sonido",
     "other_apps": "Discord, Spotify y lo demás que suene en la PC.",
     "clean_up": "Borrar clips viejos",
-    "disk": "Disco"
+    "disk": "Disco",
+    "device": "Dispositivo"
   },
   "explain": {
     "codec": "Es cómo se guarda el video. HEVC se ve igual que H.264 y ocupa menos, pero algunos teléfonos y PCs viejos no lo abren. H.264 se ve en todos lados.",

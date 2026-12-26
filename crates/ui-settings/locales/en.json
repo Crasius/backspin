@@ -826,7 +826,8 @@
     "sound": "Sound",
     "other_apps": "Discord, Spotify and the rest of the PC.",
     "clean_up": "Delete old clips",
-    "disk": "Disk"
+    "disk": "Disk",
+    "device": "Device"
   },
   "explain": {
     "codec": "How the video is packed. HEVC looks the same as H.264 in less space, but some older phones and PCs cannot play it. H.264 plays everywhere.",

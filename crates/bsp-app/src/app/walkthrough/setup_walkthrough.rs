@@ -233,3 +233,21 @@ fn the_disk_fills_the_place_two_columns_leave_empty() {
     stage.settle();
     assert!(stage.harness.query_by_label_contains("Disk: ").is_some());
 }
+
+#[test]
+fn the_last_page_shows_what_matches_does_only_where_it_is_installed() {
+    const PHONE: &str = "Send it to your phone. Scan a code and the video is there.";
+    let last = |name: &str, found| {
+        let mut stage = first_start(name, |parts| parts.addons.found = found);
+        press(&mut stage, SET_UP);
+        for _ in 0..3 {
+            press(&mut stage, "Next");
+        }
+        stage
+    };
+    assert!(!shows(&last("setup-no-matches", Vec::new()), PHONE));
+    let matches = super::addons_walkthrough::found("matches", "Matches", bsp_addon::CONTRACT);
+    let mut stage = last("setup-matches", vec![matches]);
+    assert!(shows(&stage, PHONE));
+    assert!(shots::save(&mut stage.harness, "setup-5-matches").is_ok());
+}

@@ -68,6 +68,20 @@
         "background": "Verfolgt deine Matches auch bei geschlossenem Backspin-Fenster.",
         "graphics_card": "Erstellt die Videos, die du anforderst oder eingeschaltet hast."
       }
+    },
+    "es": {
+      "name": "Partidas",
+      "description": "Muestra de qué partida de League of Legends o Counter-Strike 2 es cada clip, con su KDA y resultado, y crea videos de highlights.",
+      "titles": {
+        "settings": "Partidas"
+      },
+      "rules": {
+        "network": "Lee tus partidas de los juegos en esta PC, y nombres e imágenes de los archivos públicos de Riot. Solo envía un clip si eliges Discord o tu teléfono.",
+        "clips": "Lee tus clips, les pone etiquetas si lo activas y crea videos nuevos con ellos.",
+        "credentials": "Guarda el webhook de tu canal de Discord en el Administrador de credenciales de Windows.",
+        "background": "Sigue tus partidas aunque la ventana de Backspin esté cerrada.",
+        "graphics_card": "Crea los videos que pides y los que activaste."
+      }
     }
   }
 }

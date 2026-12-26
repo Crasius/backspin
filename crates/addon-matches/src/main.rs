@@ -22,7 +22,7 @@
 //! did not make, and in a clip's file only the tags.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod accounts;
 mod auto;

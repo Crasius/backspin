@@ -170,6 +170,7 @@ pub struct Editor {
     copy_job: Option<CopyJob>,
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the open clip's kills are set in session.rs")]
 impl Editor {
     /// An editor on `env`, drawing through `player` (the app passes `Player::new` with its sound;
     /// tests pass a player with a recording surface).

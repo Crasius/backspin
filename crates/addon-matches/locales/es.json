@@ -1,0 +1,128 @@
+{
+  "damage": {
+    "few": "{amount} de daño",
+    "many": "{amount}k de daño"
+  },
+  "clips": {
+    "recorded": "{kills, plural, one {# kill grabada} many {# kills grabadas} other {# kills grabadas}}",
+    "gone": "Este clip ya no existe.",
+    "few_kills": "Los clips de esta partida no tienen suficientes kills para un video.",
+    "no_kill": "Los clips de esta partida no tienen kills ni asistencias.",
+    "one_match": "Este día solo tiene una partida para mostrar.",
+    "not_offered": "Este add-on no ofrece eso.",
+    "about": "{match}. {details}. {count, plural, one {# clip} many {# clips} other {# clips}} de esta partida.",
+    "copied": "Copiado: {text}",
+    "busy": "Partidas está trabajando en otro clip."
+  },
+  "menu": {
+    "highlights": "Crear video de highlights",
+    "play": "Crear el play of the game",
+    "day": "Crear lo mejor del día",
+    "clean": "Limpiar el micrófono en una copia",
+    "discord": "Enviar a Discord",
+    "phone": "Enviar al teléfono"
+  },
+  "discord": {
+    "ask": "¿Enviar este clip a Discord?",
+    "who": "Todos en el canal que configuraste podrán verlo.",
+    "send": "Enviar",
+    "no_channel": "No hay un canal de Discord en los ajustes del add-on.",
+    "clip": "El clip: {error}.",
+    "sent": "Enviado a Discord.",
+    "unreachable": "No se pudo conectar con Discord.",
+    "unknown": "Discord ya no reconoce el webhook del canal. Pon uno nuevo.",
+    "too_large": "El clip es muy grande para este servidor de Discord.",
+    "wait": "Discord no acepta más por ahora. Prueba en un minuto.",
+    "refused": "Discord no aceptó el clip (error {status})."
+  },
+  "cs2": {
+    "not_found": "No se encontró Counter-Strike 2 en ninguna biblioteca de Steam.",
+    "key": "No se guardó la clave: {error}.",
+    "listener": "No se puede escuchar al juego: {error}.",
+    "file": "No se escribió el archivo de Counter-Strike 2: {error}."
+  },
+  "export": {
+    "no_recorder": "No se encontró el grabador de Backspin.",
+    "no_job": "No se escribió la tarea: {error}.",
+    "failed": "La exportación: {error}.",
+    "no_result": "La copia terminó sin resultado.",
+    "too_long": "El clip es muy largo para {place, select, phone {el teléfono} discord {Discord} other {esta jugada}}. Acórtalo en Recortar.",
+    "no_encoder": "No hay un encoder de hardware libre. Cierra otros programas que graben.",
+    "not_made": "No se pudo hacer una copia para {place, select, phone {el teléfono} discord {Discord} other {esta jugada}}."
+  },
+  "jobs": {
+    "highlights": "No se creó el video de highlights: {error}.",
+    "play": "No se creó el play of the game. {error}",
+    "clean_made": "Copia con el micrófono limpio creada.",
+    "clean_failed": "No se creó la copia: {error}.",
+    "busy": "Partidas sigue trabajando en otro clip. Prueba cuando termine.",
+    "not_started": "El trabajo no empezó: {error}."
+  },
+  "made": {
+    "highlights": "Se creó {title}: {kills, plural, one {# kill} many {# kills} other {# kills}} en {length}.",
+    "play": "Se creó {title}.",
+    "play_for": "Se creó {title}, elegida por: {why}."
+  },
+  "play": {
+    "parts": "{kills, plural, =0 {} one {# kill} many {# kills} other {# kills}}{both, select, true { y } other {}}{assists, plural, =0 {} one {# asistencia} many {# asistencias} other {# asistencias}}",
+    "streak": "Racha de {kills} kills"
+  },
+  "page": {
+    "play": "Play of the game después de cada partida",
+    "play_hint": "La mejor racha de kills, con portada.",
+    "how": "Cómo se elige la jugada:\n1. La racha de kills más larga: una pentakill va antes que una quadra kill, y un ace antes que un 4K.\n2. Si empatan, la que tenga más kills y luego la más corta.\n3. Si no hay multikill, el momento con más kills y asistencias. La portada muestra también el daño de la partida.",
+    "webhook": "Webhook del canal",
+    "stored": "Guardado. Pega otro para reemplazarlo.",
+    "from": "Del canal en Discord.",
+    "channel": "Canal",
+    "remove": "Quitar",
+    "save": "Guardar",
+    "wrong": "Esta no es una dirección de webhook de Discord.",
+    "has_channel": "El menú de cada clip tiene Enviar a Discord. Nada se envía solo.",
+    "where": "En Discord: Editar canal, Integraciones, Webhooks, Copiar URL.",
+    "title": "Partidas",
+    "cs2": "Marcador de Counter-Strike 2",
+    "cs2_hint": "Reinicia el juego una vez después de activarlo.",
+    "tags": "Etiquetar clips",
+    "tags_hint": "Campeón o mapa, modo, resultado y mejores kills.",
+    "highlights": "Highlights después de cada partida",
+    "highlights_hint": "Las mejores kills en un video.",
+    "whole": "Grabar partidas completas",
+    "whole_hint": "Ocupa varios GB por partida.",
+    "no_view": "Partidas no tiene la vista {view}.",
+    "not_opened": "La página no se abrió: {error}."
+  },
+  "phone": {
+    "windows": "Si Windows pregunta, permite Backspin Matches en tu red. Úsalo solo en una red de confianza: el video no va cifrado.",
+    "preparing": "Creando una copia para el teléfono: {percent}%",
+    "scan": "Escanéalo con la cámara del teléfono, en la misma red Wi-Fi.",
+    "saved": "El teléfono ya tiene el video completo. Puedes cerrar esto.",
+    "close": "Cerrar",
+    "code": "Código QR con la dirección del video",
+    "no_random": "Windows no dio un número aleatorio: {error}.",
+    "no_network": "Esta PC no está en una red doméstica.",
+    "no_port": "Windows no dio un puerto: {error}.",
+    "no_answer": "El puerto no responde: {error}.",
+    "no_code": "La dirección no cabe en un código QR.",
+    "expired": "La dirección caducó. Abre esto otra vez para obtener otra."
+  },
+  "match": {
+    "victory": "Victoria",
+    "defeat": "Derrota",
+    "draw": "Empate",
+    "place": "{place}.º lugar"
+  },
+  "mode": {
+    "rift": "Grieta del Invocador",
+    "mayhem": "ARAM: Caos",
+    "arena": "Arena",
+    "practice": "Herramienta de práctica"
+  },
+  "role": {
+    "top": "Top player",
+    "jungle": "Jungle player",
+    "mid": "Mid player",
+    "bot": "Bot player",
+    "support": "Support player"
+  }
+}

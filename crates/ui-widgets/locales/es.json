@@ -70,5 +70,9 @@
     "copy_details": "Copiar detalles",
     "dismiss": "Descartar",
     "failed": "{label} no funcionó: {reason}."
+  },
+  "feed": {
+    "killed": "{killer} mató a {victim}",
+    "died": "{victim} murió"
   }
 }

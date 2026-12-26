@@ -70,9 +70,9 @@ const VIDEO_ROWS: &[RowDef] = &[
         RowId::QualityBy,
         text!("row.quality"),
         Some(|page| {
-            let is_it =
-                page.settings().recording.rate_control == recommended::of(page).rate_control;
-            recommended::hint(is_it, bsp_model::settings::RatePreset::Balanced.label())
+            let wanted = recommended::of(page);
+            let is_it = page.settings().recording.rate_control == wanted.rate_control;
+            recommended::hint(is_it, &wanted.bitrate.to_string())
         }),
     ),
     RowDef {

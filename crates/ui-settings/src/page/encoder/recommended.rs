@@ -1,12 +1,13 @@
 //! The recording settings this PC is best served with, for the setup of a first start: worked out
 //! from what the codec test found (`super::codec_check`), the graphics card and the main monitor.
 //!
-//! - **Codec**: the best one that recorded and played back in the test; untested, the best the
-//!   encoder offers.
-//! - **Frame rate**: the highest offered one the monitor shows, up to [`MOST`] and to the picture
-//!   rate one hardware encoder keeps up with ([`PIXEL_RATE`]); [`LEAST`] on a card with little
-//!   memory of its own ([`SMALL_CARD`]), where the game needs all of it.
-//! - **Quality**: the app's default.
+//! They keep clips small: a player shares them more than he studies them.
+//!
+//! - **Codec**: HEVC where it recorded and played back in the test, for small files that play in
+//!   most places; else the first of [`ORDER`] that did. Untested, the same by what the encoder
+//!   offers.
+//! - **Frame rate**: [`FRAME_RATE`].
+//! - **Bitrate**: by the picture's height, at most [`MOST`] ([`bitrate`]).
 //!
 //! A first start takes them on its own once the test is over and the recorder named the card
 //! ([`first_start`]), each only where the user has not chosen yet. Later the
@@ -14,26 +15,21 @@
 
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::{EncodeSupport, GpuInfo};
+use bsp_model::control::GpuInfo;
 use bsp_model::settings::{RateControl, RecordingSettings};
-use bsp_model::units::{ByteSize, FrameSize};
+use bsp_model::units::{Bitrate, FrameSize};
 
 use super::codec_check::{self, CodecTest};
 use crate::logic::fields::{self, Field};
-use crate::logic::lists;
 use crate::page::SettingsPage;
 use crate::save::When;
 
-/// The highest rate recommended: the app's default. Ours: above it the files grow and few clips
-/// show it.
-const MOST: u32 = 144;
-/// The least rate recommended.
-const LEAST: u32 = 60;
-/// Pixels a second one hardware encoder keeps up with beside a game: 2160p at 120 frames, rounded
-/// up. Ours, from the vendors' own tables for the presets a recorder uses.
-const PIXEL_RATE: u64 = 1_000_000_000;
-/// Below this much memory of its own a graphics card is small. Ours.
-const SMALL_CARD: ByteSize = ByteSize::from_gib(4);
+/// The codecs, the one to recommend first.
+const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H264];
+/// The frame rate recommended: what a shared clip is played at.
+const FRAME_RATE: u32 = 60;
+/// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`bitrate`].
+const MOST: Bitrate = Bitrate::from_mbps(25);
 
 /// What this PC is best served with (module doc).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +37,8 @@ pub(crate) struct Recommended {
     pub codec: VideoCodec,
     pub frame_rate: u32,
     pub rate_control: RateControl,
+    /// The rate `rate_control` holds.
+    pub bitrate: Bitrate,
 }
 
 impl Recommended {
@@ -51,36 +49,30 @@ impl Recommended {
     }
 }
 
-/// The frame rate for a monitor of `screen` at `refresh_hz` and a card with `memory` of its own.
-fn frame_rate(screen: FrameSize, refresh_hz: Option<u32>, memory: Option<ByteSize>) -> u32 {
-    if memory.is_some_and(|memory| memory < SMALL_CARD) {
-        return LEAST;
+/// The bitrate for a picture of `screen` in `codec`.
+fn bitrate(screen: FrameSize, codec: VideoCodec) -> Bitrate {
+    match (screen.height, codec) {
+        (..=1080, VideoCodec::H264) => Bitrate::from_mbps(20),
+        (..=1080, _) => Bitrate::from_mbps(15),
+        _ => MOST,
     }
-    // Windows says 59 or 143 for 59.94 and 143.9 Hz.
-    let shown = refresh_hz.map_or(MOST, |hz| hz + 1).min(MOST);
-    let pixels = u64::from(screen.width) * u64::from(screen.height);
-    let fits = |rate: u32| rate <= shown && pixels * u64::from(rate) <= PIXEL_RATE;
-    lists::FRAME_RATES.into_iter().filter(|rate| fits(*rate)).max().unwrap_or(LEAST).max(LEAST)
 }
 
 /// The recommended values (module doc).
 pub(crate) fn of(page: &SettingsPage) -> Recommended {
-    let defaults = RecordingSettings::default();
     let worked = |codec: &VideoCodec| {
         let works = CodecTest::Found(bsp_ipc::CodecVerdict::Works);
         codec_check::result(page, *codec) == works
     };
-    let offered = || super::encoder(page)?.resolve(defaults.codec);
-    let codec = EncodeSupport::PREFERENCE.into_iter().find(worked).or_else(offered);
-    Recommended {
-        codec: codec.unwrap_or(defaults.codec),
-        frame_rate: frame_rate(
-            page.screen(),
-            page.codec_check.refresh_hz,
-            card(page).map(|card| card.dedicated_memory),
-        ),
-        rate_control: defaults.rate_control,
-    }
+    let offered = || {
+        let encoder = super::encoder(page)?;
+        ORDER.into_iter().find(|codec| encoder.encodes(*codec))
+    };
+    let codec = ORDER.into_iter().find(worked).or_else(offered);
+    let codec = codec.unwrap_or(RecordingSettings::default().codec);
+    let bitrate = bitrate(page.screen(), codec);
+    let rate_control = RateControl::Bitrate(bitrate);
+    Recommended { codec, frame_rate: FRAME_RATE, rate_control, bitrate }
 }
 
 /// The graphics card that records.
@@ -109,7 +101,9 @@ fn take(page: &mut SettingsPage, only_untouched: bool, now: f64) {
         recording.frame_rate = wanted.frame_rate;
         changed.push(Field::FrameRate);
     }
-    if recording.rate_control != wanted.rate_control && !only_untouched {
+    if recording.rate_control != wanted.rate_control
+        && (!only_untouched || recording.rate_control == defaults.rate_control)
+    {
         recording.rate_control = wanted.rate_control;
         changed.push(Field::RateControl);
     }
@@ -174,22 +168,16 @@ pub fn machine_words(page: &SettingsPage) -> String {
 mod tests {
     use super::*;
 
-    fn rate(width: u32, height: u32, hz: u32, gib: u64) -> u32 {
-        frame_rate(FrameSize::new(width, height), Some(hz), Some(ByteSize::from_gib(gib)))
-    }
-
     #[test]
-    fn the_frame_rate_follows_the_monitor_the_picture_and_the_card() {
-        assert_eq!(rate(1920, 1080, 60, 8), 60);
-        assert_eq!(rate(1920, 1080, 59, 8), 60, "59.94 Hz");
-        assert_eq!(rate(1920, 1080, 75, 8), 60);
-        assert_eq!(rate(1920, 1080, 143, 6), 144, "143.9 Hz");
-        assert_eq!(rate(2560, 1440, 240, 16), 144, "no more than the default");
-        assert_eq!(rate(3840, 2160, 144, 16), 120, "what an encoder keeps up with");
-        assert_eq!(rate(7680, 4320, 60, 24), 60, "never below 60");
-        assert_eq!(rate(1920, 1080, 30, 8), 60);
-        assert_eq!(rate(1920, 1080, 144, 2), 60, "a small card");
-        let unknown = frame_rate(FrameSize::new(1920, 1080), None, None);
-        assert_eq!(unknown, 144, "nothing known: the default");
+    fn the_bitrate_follows_the_picture_and_stays_small() {
+        let mbps = |width, height, codec| bitrate(FrameSize::new(width, height), codec).to_string();
+        assert_eq!(mbps(1920, 1080, VideoCodec::Hevc), "15\u{a0}Mbps");
+        assert_eq!(
+            mbps(1920, 1080, VideoCodec::H264),
+            "20\u{a0}Mbps",
+            "it needs more for the same"
+        );
+        assert_eq!(mbps(2560, 1440, VideoCodec::Hevc), "25\u{a0}Mbps");
+        assert_eq!(mbps(3840, 2160, VideoCodec::H264), "25\u{a0}Mbps", "never more");
     }
 }

@@ -125,9 +125,9 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     let (when, reset) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, label_id| {
         let when = control(ui, page, def.id, (&label, label_id), wants_focus);
         if page.view.explains
-            && let Some(words) = setup::explain::words(def.id)
+            && let Some(words) = setup::explain::words(page, def.id)
         {
-            info::mark(ui, &label, words);
+            info::mark(ui, &label, &words);
         }
         // Left of the control, which keeps its place.
         let reset = second.is_own

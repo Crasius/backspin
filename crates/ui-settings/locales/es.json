@@ -837,7 +837,7 @@
     "save_clip": "Presiona esta tecla mientras juegas, justo después de una buena jugada. Para usar otra, haz clic aquí y presiona la nueva.",
     "clip_length": "Cuánto dura cada clip. Con 2 minutos, la tecla guarda los últimos 2 minutos que jugaste.",
     "keep_last": "Cuánto tiempo hacia atrás recuerda Backspin mientras juegas. Un clip no puede durar más que esto.",
-    "keep_it_in": "Dónde esperan tus últimos minutos hasta que los guardas. La RAM es lo más rápido y cuida tu SSD. El SSD le deja la RAM al juego.",
+    "keep_it_in": "Aquí esperan tus últimos minutos hasta que los guardas. Con tus ajustes ocupan {size}.\n\nMejor RAM: si tienes 32 GB o más. El SSD no escribe todo el tiempo y se desgasta menos.\n\nMejor SSD: si tienes 16 GB o menos, o si guardas muchos minutos. El juego se queda con toda la RAM.\n\nTus clips se ven igual con los dos.",
     "other_apps": "Graba también lo que suena fuera del juego, como tus amigos en Discord o la música de Spotify. Va en una pista aparte, así que después puedes silenciarla en el clip.",
     "microphone": "Graba tu voz. Va en una pista aparte, así que después puedes silenciarla en el clip.",
     "microphone_device": "El micrófono que escucha Backspin. Si no estás seguro, déjalo como está.",

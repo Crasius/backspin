@@ -837,7 +837,7 @@
     "save_clip": "Press this key while you play, right after something good happened. To use another key, click it here and press the new one.",
     "clip_length": "How much a clip shows. With 2 minutes, the key saves the last 2 minutes you played.",
     "keep_last": "How far back Backspin remembers while you play. A clip cannot be longer than this.",
-    "keep_it_in": "Where your last minutes wait until you save them. RAM is the fastest and spares your SSD. The SSD leaves the RAM to the game.",
+    "keep_it_in": "Your last minutes wait here until you save them. With your settings they take {size}.\n\nRAM is better with 32 GB or more. The SSD is not written to all the time, so it wears less.\n\nThe SSD is better with 16 GB or less, or when you keep many minutes. The game has all the RAM to itself.\n\nYour clips look the same with both.",
     "other_apps": "Also records what you hear outside the game, such as friends on Discord or music on Spotify. It is a track of its own, so you can mute it in the clip later.",
     "microphone": "Records your voice. It is a track of its own, so you can mute it in the clip later.",
     "microphone_device": "The microphone Backspin listens to. If you are not sure, leave it as it is.",

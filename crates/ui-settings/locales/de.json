@@ -837,7 +837,7 @@
     "save_clip": "Drück diese Taste beim Spielen, gleich nachdem etwas Gutes passiert ist. Für eine andere Taste klick hier darauf und drück die neue.",
     "clip_length": "So viel zeigt ein Clip. Mit 2 Minuten speichert die Taste die letzten 2 Minuten, die du gespielt hast.",
     "keep_last": "So weit erinnert sich Backspin beim Spielen zurück. Länger kann ein Clip nicht sein.",
-    "keep_it_in": "Hier warten deine letzten Minuten, bis du sie speicherst. RAM ist am schnellsten und schont deine SSD. Die SSD lässt dem Spiel den RAM.",
+    "keep_it_in": "Hier warten deine letzten Minuten, bis du sie speicherst. Mit deinen Einstellungen brauchen sie {size}.\n\nRAM ist besser ab 32 GB. Die SSD wird nicht ständig beschrieben und nutzt sich weniger ab.\n\nDie SSD ist besser bei 16 GB oder weniger, oder wenn du viele Minuten behältst. Das Spiel hat dann den ganzen RAM für sich.\n\nDeine Clips sehen mit beiden gleich aus.",
     "other_apps": "Nimmt auch auf, was du außerhalb des Spiels hörst, etwa Freunde auf Discord oder Musik auf Spotify. Es ist eine eigene Spur, du kannst sie später im Clip stummschalten.",
     "microphone": "Nimmt deine Stimme auf. Sie ist eine eigene Spur, du kannst sie später im Clip stummschalten.",
     "microphone_device": "Das Mikrofon, dem Backspin zuhört. Wenn du nicht sicher bist, lass es, wie es ist.",

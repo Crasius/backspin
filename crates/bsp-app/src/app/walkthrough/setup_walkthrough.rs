@@ -251,3 +251,14 @@ fn the_last_page_shows_what_matches_does_only_where_it_is_installed() {
     assert!(shows(&stage, PHONE));
     assert!(shots::save(&mut stage.harness, "setup-5-matches").is_ok());
 }
+
+#[test]
+fn the_ram_says_when_the_buffer_is_better_in_it_and_when_on_the_ssd() {
+    let mut stage = first_start("setup-ram", |_| ());
+    press(&mut stage, SET_UP);
+    press(&mut stage, "What is this: RAM");
+    assert!(shots::save(&mut stage.harness, "setup-2-ram").is_ok());
+    for said in ["RAM is better with 32 GB or more", "The SSD is better with 16 GB or less"] {
+        assert!(stage.harness.query_by_label_contains(said).is_some(), "{said}");
+    }
+}

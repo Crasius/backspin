@@ -14,6 +14,7 @@ use bsp_store::atomic::write_json;
 use bsp_store::library::{read_entry, update_sidecar};
 
 use crate::clips::Clip;
+use crate::feeds;
 use crate::told::{self, Known};
 
 const FILE: &str = "tagged.ledger";
@@ -27,9 +28,16 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
         Err(error) => return Err(error),
     };
     let mut due = Vec::new();
+    let kills = feeds::of_clips(clips, known);
     for clip in clips {
         let Some(told) = clip.told(known) else { continue };
-        let run = told::best_run(&clip.sidecar).map(str::to_owned);
+        let run = match kills.get(clip.id.as_str()) {
+            Some(feed) => feeds::best_run(feed),
+            // A tag is never taken back: it waits for what the game counted.
+            None if feeds::is_due(clip, known) => None,
+            None => told::best_run(&clip.sidecar),
+        };
+        let run = run.map(str::to_owned);
         let tags = told.tags.into_iter().chain(run).filter_map(|tag| normalize_tag(&tag));
         if !given.contains_key(&clip.id) {
             given.insert(clip.id.clone(), taken_off(clip, clips, &given));

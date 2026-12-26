@@ -70,6 +70,7 @@ fn clean(
     let sidecar = Sidecar {
         rounds: whole.rounds.clone(),
         matches: whole.matches.clone(),
+        parts: whole.parts.clone(),
         tags: whole.tags.clone(),
         ..montage::made_from(whole, title)
     };

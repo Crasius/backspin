@@ -79,7 +79,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 pub use copy::{ClipCopy, ClipPlace, PlaceKind};
-pub use course::{MatchMark, RoundMark};
+pub use course::{MatchMark, PartMark, RoundMark};
 pub use facets::{Facet, FacetKind};
 pub use kinds::MarkerKind;
 pub use marker::ClipMarker;
@@ -302,6 +302,10 @@ pub struct Sidecar {
     /// The matches the game played while the recording ran, each with its facets ([`course`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matches: Vec<MatchMark>,
+    /// The parts of a file joined from several moments ([`course`]), in time order; empty for a
+    /// file that shows one stretch of play.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartMark>,
 }
 
 impl Serialize for Sidecar {
@@ -324,6 +328,18 @@ impl Sidecar {
     pub fn keep_course(&mut self, start: TimeSpan, end: TimeSpan) {
         self.rounds = course::within(&self.rounds, start, end);
         self.matches = course::within(&self.matches, start, end);
+        let played = self.played(start);
+        self.parts = course::within(&self.parts, start, end);
+        if let Some((first, played)) = self.parts.first_mut().zip(played) {
+            first.played = played;
+        }
+    }
+
+    /// When the picture at `at` was played, in a file that states its parts.
+    pub fn played(&self, at: TimeSpan) -> Option<WallTime> {
+        let part = self.parts.iter().rev().find(|part| part.at <= at)?;
+        let into = (at - part.at).as_millis();
+        Some(WallTime::from_unix_millis(part.played.as_unix_millis() + into))
     }
 
     /// Makes the events `marked` the clip's markers, each at its offset from the clip's first

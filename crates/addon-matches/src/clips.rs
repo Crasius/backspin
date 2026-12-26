@@ -11,6 +11,7 @@ use bsp_addon::message::slot::{Group, MAX_SLOTS, Portrait, SlotLine, Tone};
 use bsp_addon::message::{ClipOffer, ClipSlot};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
 use bsp_model::ids::ClipId;
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 use serde::Serialize;
@@ -117,14 +118,21 @@ impl Clip {
 
     /// When its first frame was played, in milliseconds since the Unix epoch; `None` for an edit,
     /// which does not say.
-    pub fn began(&self) -> Option<i64> {
+    fn began(&self) -> Option<i64> {
         let created = self.sidecar.created.as_unix_millis();
         let is_recording = self.sidecar.kind == ClipKind::Recording;
         let length = if is_recording { 0 } else { self.sidecar.duration.as_millis() };
         (!self.is_edit()).then_some(created - length)
     }
 
-    fn is_edit(&self) -> bool {
+    /// When the picture at `at` was played, in milliseconds since the Unix epoch; `None` for an
+    /// edit that does not state its parts.
+    pub fn wall(&self, at: TimeSpan) -> Option<i64> {
+        let of_part = self.sidecar.played(at).map(WallTime::as_unix_millis);
+        of_part.or_else(|| Some(self.began()? + at.as_millis()))
+    }
+
+    pub fn is_edit(&self) -> bool {
         self.sidecar.source_clip.is_some() || self.sidecar.kind == ClipKind::Export
     }
 
@@ -292,6 +300,7 @@ fn size(part: &impl Serialize) -> usize {
 #[cfg(test)]
 mod tests {
     use bsp_addon::message::action::Does;
+    use bsp_model::clip::PartMark;
 
     use super::*;
     use crate::matches::Match;
@@ -394,6 +403,14 @@ mod tests {
         // They were saved at 100 s and 200 s, the game began at 40 s.
         let kills =
             |saved, markers: &[(&str, i64)]| sessions::tests::clip(LEAGUE, None, saved, markers);
+        let joined = Clip {
+            id: "joined".to_owned(),
+            video: folder.join("a"),
+            played: Some(100_000),
+            session: None,
+            sidecar: clips[0].sidecar.clone(),
+        };
+        clips.push(joined);
         for clip in &mut clips {
             match clip.id.as_str() {
                 "a" => clip.sidecar = kills(100, &[("kill", 5), ("kill", 9)]),
@@ -401,6 +418,16 @@ mod tests {
                 "deleted" => {
                     clip.sidecar = kills(900, &[("kill", 1), ("kill", 5)]);
                     clip.sidecar.kind = ClipKind::Export;
+                }
+                "joined" => {
+                    // The second kill of the match, then the last one, minutes later.
+                    clip.sidecar = kills(950, &[("kill", 3), ("kill", 8)]);
+                    clip.sidecar.kind = ClipKind::Export;
+                    let part = |at, played| PartMark {
+                        at: TimeSpan::from_secs(at),
+                        played: WallTime::from_unix_millis(played),
+                    };
+                    clip.sidecar.parts = vec![part(0, 76_000), part(5, 172_000)];
                 }
                 _ => {}
             }
@@ -412,20 +439,34 @@ mod tests {
             let told = feed.kills.iter().map(|kill| {
                 let by = kill.killer.map(name).unwrap_or_default();
                 format!(
-                    "{} {} {by} {} {}",
+                    "{} {} {by} {} {} {}",
                     kill.marker,
                     kill.at,
                     name(kill.victim),
-                    kill.assists.len()
+                    kill.assists.len(),
+                    kill.run
                 )
             });
             Some(told.collect::<Vec<_>>())
         };
-        let both = ["kill 50000000 Twitch Ashe 1", "kill 90000000 Twitch Jinx 1"];
+        let both = ["kill 50000000 Twitch Ashe 1 1", "kill 90000000 Twitch Jinx 1 2"];
         assert_eq!(told("a").unwrap(), both);
-        assert_eq!(told("b").unwrap(), ["kill 50000000 Twitch Ashe 1"], "its place is the match's");
-        let edit = ["kill 10000000 Twitch Ashe 1", "kill 50000000 Twitch Jinx 1"];
+        assert_eq!(
+            told("b").unwrap(),
+            ["kill 50000000 Twitch Ashe 1 1"],
+            "its place is the match's"
+        );
+        let edit = ["kill 10000000 Twitch Ashe 1 1", "kill 50000000 Twitch Jinx 1 2"];
         assert_eq!(told("deleted").unwrap(), edit, "an edit finds its own");
+        let joined = [
+            " 30000000 Twitch Ashe 1 1",
+            "kill 30000000 Twitch Jinx 1 2",
+            "kill 80000000 Twitch Ashe 1 1",
+        ];
+        assert_eq!(told("joined").unwrap(), joined, "a run the game counted, and no other");
+        let feed = |id: &str| slots.iter().find(|slot| slot.clip == id).unwrap().feed.clone();
+        let best = |id: &str| feeds::best_run(&feed(id).unwrap());
+        assert_eq!((best("joined"), best("b")), (Some("Double kill"), None));
         let people =
             &slots.iter().find(|slot| slot.clip == "b").unwrap().feed.clone().unwrap().people;
         let picture = folder.join("matches").join("portraits").join("1.png");

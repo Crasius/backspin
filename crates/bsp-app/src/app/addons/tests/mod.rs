@@ -459,6 +459,7 @@ fn a_kill_that_names_nobody_in_the_list_is_left_out() {
     let kill = |killer, victim| slot::FeedKill {
         marker: "kill".to_owned(),
         at: 10,
+        run: 0,
         killer,
         victim,
         assists: vec![1, 77],

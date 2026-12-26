@@ -281,7 +281,7 @@ impl Session {
                 format!("{meta}, {}", timecode::clock(sidecar.duration))
             })
         };
-        let moments = moments::of_clip(sidecar);
+        let moments = moments::of_clip(sidecar, &[]);
         let details = Details {
             length: timecode::clock(sidecar.duration),
             size: entry.size.to_string(),
@@ -434,7 +434,7 @@ impl Session {
         }
         let (new, old) = (&entry.sidecar, &self.entry.sidecar);
         if new.markers != old.markers || new.kinds != old.kinds {
-            self.moments = moments::of_clip(new);
+            self.moments = moments::of_clip(new, &self.feed.1);
             self.groups = moments::groups(&self.moments);
         }
         self.entry = entry;

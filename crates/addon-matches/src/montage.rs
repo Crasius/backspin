@@ -13,9 +13,9 @@ use std::{fs, io};
 
 use bsp_media::{Part, join};
 use bsp_model::clip::streaks::is_kill;
-use bsp_model::clip::{ClipKind, ClipMarker, Sidecar};
+use bsp_model::clip::{ClipKind, ClipMarker, PartMark, Sidecar};
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, QpcClock, TimeSpan, utc_offset_minutes};
+use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime, utc_offset_minutes};
 use bsp_store::{AppPaths, library};
 
 use crate::sessions;
@@ -108,6 +108,7 @@ pub fn made_from(first: &Sidecar, title: String) -> Sidecar {
         moved_from: Vec::new(),
         overlay: None,
         rounds: Vec::new(),
+        parts: Vec::new(),
         matches: Vec::new(),
         ..first.clone()
     }
@@ -158,6 +159,9 @@ pub fn make(
     let mut markers = Vec::new();
     for (source, placed) in moments.iter().filter_map(of).zip(&report.parts) {
         sidecar.kinds.extend(source.sidecar.kinds.iter().cloned());
+        let played = sessions::span(&source.sidecar).0 + placed.from.as_millis();
+        let played = WallTime::from_unix_millis(played);
+        sidecar.parts.push(PartMark { at: placed.at, played });
         let held = source.sidecar.markers.iter();
         let held = held.filter(|marker| marker.at >= placed.from && marker.at < placed.to);
         markers.extend(held.map(|marker| {
@@ -276,6 +280,10 @@ mod tests {
         let (first, second) = (frames(60), frames(150));
         assert_eq!(kills, [("kill", first), ("death", first), ("kill", second), ("death", second)]);
         assert_eq!(sidecar.facets, sources[0].sidecar.facets);
+        // Each part says when it was played: a clip of 3 s ends when it was saved.
+        let parts: Vec<_> =
+            sidecar.parts.iter().map(|part| (part.at, part.played.as_unix_millis())).collect();
+        assert_eq!(parts, [(TimeSpan::ZERO, 997_000), (frames(90), 1_097_000)]);
         assert_eq!(bytes(&sources[0].video), before);
     }
 

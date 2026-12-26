@@ -236,6 +236,7 @@ impl Clip {
             moved_from: Vec::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
+            parts: Vec::new(),
             matches: Vec::new(),
             tags: self.tags.clone(),
         };

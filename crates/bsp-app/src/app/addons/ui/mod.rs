@@ -222,7 +222,8 @@ pub fn feed(ctx: &egui::Context, addons: &Addons, clip: ClipId) -> Vec<FeedKill>
         };
         let assists = told.assists.iter().filter_map(someone).collect();
         let kill = Kill { killer, victim: someone(&told.victim)?, assists };
-        Some(FeedKill { kind: told.marker.clone(), at: TimeSpan::from_hns(told.at), kill })
+        let (at, run) = (TimeSpan::from_hns(told.at), usize::from(told.run));
+        Some(FeedKill { kind: told.marker.clone(), at, run, kill })
     };
     feed.kills.iter().filter_map(kill).collect()
 }

@@ -67,12 +67,23 @@ pub struct Feed {
     pub kills: Vec<FeedKill>,
 }
 
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands a reference")]
+fn is_none(run: &u8) -> bool {
+    *run == 0
+}
+
 /// The kill one marker of the clip stands for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedKill {
-    /// The marker's kind and its time in the clip, in 100 ns units as the sidecar has it.
+    /// The marker's kind and its time in the clip, in 100 ns units as the sidecar has it. The
+    /// kind is empty for a kill the clip does not show: it stands before the one that went on
+    /// with its run.
     pub marker: String,
     pub at: i64,
+    /// Its number in the run of the user's kills it is of, as the game counts them; 0 for a kill
+    /// that is not the user's.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub run: u8,
     /// `None` when no player did it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub killer: Option<u8>,

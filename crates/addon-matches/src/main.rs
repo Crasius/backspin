@@ -422,6 +422,8 @@ impl Desk {
     fn on_feeds(&mut self, missing: Vec<(i64, i64)>) {
         self.is_copying = false;
         self.feedless.extend(missing);
+        // The runs' tags wait for them.
+        self.is_untagged = true;
         self.push();
     }
 

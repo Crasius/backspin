@@ -241,6 +241,7 @@ impl Clip {
             moved_from: Vec::new(),
             collections: self.collections.clone(),
             rounds: Vec::new(),
+            parts: Vec::new(),
             matches: Vec::new(),
         };
         sidecar.keep_markers(self.markers.clone());

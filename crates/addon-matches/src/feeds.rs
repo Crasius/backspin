@@ -4,11 +4,17 @@
 //! **Where a match's kills stand in a clip.** The client counts from the start of the game, a clip
 //! from its own first frame, and nothing states the loading screen between them. The clips' own
 //! markers do: the kills, deaths and assists they saw lie in the same pattern ([`offset`]).
+//!
+//! **Runs.** The client's times give each of the player's kills its number in its run
+//! ([`Feed::runs`]): for the 200 players of 20 real matches, exactly the double to penta kills the
+//! client's statistics count. They hold also where the clip starts inside a run.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use bsp_addon::message::slot;
+use bsp_model::clip::streaks;
+use bsp_model::time::TimeSpan;
 use bsp_store::atomic::write_json;
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +119,32 @@ fn read(
     Ok(Feed { names, fights })
 }
 
+impl Feed {
+    /// The number of each of [`Self::fights`] in the player's run it is of; 0 for no kill of theirs.
+    fn runs(&self) -> Vec<u8> {
+        let is_own = |fight: &&Fight| fight.kind == "kill";
+        let own = self.fights.iter().filter(is_own).map(|fight| TimeSpan::from_millis(fight.at));
+        let mut own = streaks::in_a_row(&own.collect::<Vec<_>>()).into_iter();
+        let mut number = || own.next().and_then(|run| u8::try_from(run).ok()).unwrap_or_default();
+        self.fights.iter().map(|fight| if is_own(&fight) { number() } else { 0 }).collect()
+    }
+}
+
+/// The name of the best run the clip of `feed` shows, of two kills or more.
+pub fn best_run(feed: &slot::Feed) -> Option<&'static str> {
+    let shown = feed.kills.iter().filter(|kill| !kill.marker.is_empty());
+    let best = shown.map(|kill| kill.run).max().filter(|run| *run > 1)?;
+    Some(streaks::league_name(best.into()).trim_end_matches('!'))
+}
+
+/// Whether the kills of `clip`'s match are still to come from the client.
+pub fn is_due(clip: &Clip, known: &Known) -> bool {
+    let is_league = clip.sidecar.game.as_str() == game_league::GAME.id;
+    let found = clip.played.filter(|_| is_league).and_then(|at| known.league.of_clip(at));
+    let game = found.and_then(|found| found.game);
+    game.is_some_and(|(game, _)| of(known.league.folder(), game).is_none())
+}
+
 impl Fight {
     fn champions(&self) -> impl Iterator<Item = i64> {
         self.killer.into_iter().chain([self.victim]).chain(self.assists.iter().copied())
@@ -171,18 +203,17 @@ pub fn offset(events: &[(&str, i64)], fights: &[Fight]) -> Option<i64> {
     is_only.then(|| best.get(best.len() / 2).copied()).flatten()
 }
 
-/// The fight each of `events` stands for, with `offset` between them.
-pub fn pairs<'a>(
-    events: &[(&str, i64)],
-    fights: &'a [Fight],
-    offset: i64,
-) -> Vec<Option<&'a Fight>> {
-    let mut left: Vec<&Fight> = fights.iter().collect();
+/// The place of the fight each of `events` stands for, with `offset` between them.
+pub fn pairs(events: &[(&str, i64)], fights: &[Fight], offset: i64) -> Vec<Option<usize>> {
+    let mut left: Vec<(usize, &Fight)> = fights.iter().enumerate().collect();
     let mut pair = |(kind, at): &(&str, i64)| {
         let apart = |fight: &Fight| (fight.at + offset - at).abs();
-        let fits = |(_, fight): &(usize, &&Fight)| fight.kind == *kind && apart(fight) <= NEAR;
-        let nearest = left.iter().enumerate().filter(fits).min_by_key(|(_, fight)| apart(fight))?.0;
-        Some(left.remove(nearest))
+        let fits = |(_, (_, fight)): &(usize, &(usize, &Fight))| {
+            fight.kind == *kind && apart(fight) <= NEAR
+        };
+        let nearest = left.iter().enumerate().filter(fits);
+        let nearest = nearest.min_by_key(|(_, (_, fight))| apart(fight))?.0;
+        Some(left.remove(nearest).0)
     };
     events.iter().map(&mut pair).collect()
 }
@@ -201,23 +232,28 @@ pub fn of_clips<'a>(clips: &'a [Clip], known: &Known) -> HashMap<&'a str, slot::
     for ((game, _), clips) in of_match {
         let Some(feed) = of(folder, game) else { continue };
         // The match's place by all its clips together: a clip of one kill tells none alone.
-        let seen = clips.iter().filter_map(|clip| Some((clip.began()?, markers(clip)))).flat_map(
-            |(began, markers)| {
-                markers.into_iter().map(move |(kind, at)| (kind, began + at / MILLI))
-            },
-        );
-        let wall = offset(&seen.collect::<Vec<_>>(), &feed.fights);
+        let seen = clips.iter().filter(|clip| !clip.is_edit()).filter_map(|clip| wall(clip));
+        let match_by = offset(&seen.flatten().collect::<Vec<_>>(), &feed.fights);
         for clip in clips {
             let markers = markers(clip);
-            let events: Vec<_> = markers.iter().map(|(kind, at)| (*kind, at / MILLI)).collect();
-            let by = wall.zip(clip.began()).map(|(wall, began)| wall - began);
+            let in_file = || markers.iter().map(|(kind, at)| (*kind, at / MILLI)).collect();
+            let wall = wall(clip);
+            let by = match_by.filter(|_| wall.is_some());
+            let events: Vec<_> = wall.unwrap_or_else(in_file);
             let Some(by) = by.or_else(|| offset(&events, &feed.fights)) else { continue };
             let pairs = markers.into_iter().zip(pairs(&events, &feed.fights, by));
             let kills = pairs.filter_map(|(marker, fight)| Some((marker, fight?)));
-            feeds.insert(clip.id.as_str(), told(kills, &feed.names, folder));
+            feeds.insert(clip.id.as_str(), told(kills, &feed, folder));
         }
     }
     feeds
+}
+
+/// The kinds of [`markers`] and when they were played, in milliseconds since the Unix epoch; `None`
+/// for an edit that does not say.
+fn wall(clip: &Clip) -> Option<Vec<(&str, i64)>> {
+    let played = |(kind, at)| Some((kind, clip.wall(TimeSpan::from_hns(at))?));
+    markers(clip).into_iter().map(played).collect()
 }
 
 /// The kinds and times of `clip`'s kills, deaths and assists, in time order.
@@ -231,12 +267,21 @@ fn markers(clip: &Clip) -> Vec<(&str, i64)> {
     markers
 }
 
-/// `kills`, each with its marker, in the words of the app.
+/// `kills` of `feed` by their places in it, each with its marker, in the words of the app. The kills
+/// that led up to one stand before it, also where the clip does not show them.
 fn told<'a>(
-    kills: impl Iterator<Item = ((&'a str, i64), &'a Fight)>,
-    names: &BTreeMap<i64, String>,
+    kills: impl Iterator<Item = ((&'a str, i64), usize)>,
+    feed: &Feed,
     folder: &Path,
 ) -> slot::Feed {
+    let runs = feed.runs();
+    let numbered: Vec<(usize, &Fight, u8)> = feed
+        .fights
+        .iter()
+        .zip(runs)
+        .enumerate()
+        .map(|(at, (fight, run))| (at, fight, run))
+        .collect();
     let mut ids: Vec<i64> = Vec::new();
     // A match has far fewer champions than a byte counts.
     let mut place = |id: i64| {
@@ -247,19 +292,34 @@ fn told<'a>(
         });
         u8::try_from(place).unwrap_or(u8::MAX)
     };
-    let kills = kills.map(|((marker, at), fight)| slot::FeedKill {
+    let mut kill = |marker: &str, at, fight: &Fight, run| slot::FeedKill {
         marker: marker.to_owned(),
         at,
+        run,
         killer: fight.killer.map(&mut place),
         victim: place(fight.victim),
         assists: fight.assists.iter().map(|id| place(*id)).collect(),
-    });
-    let kills = kills.collect();
+    };
+    let mut told = Vec::new();
+    // The place after the last of the player's kills told.
+    let mut next = 0;
+    for ((marker, at), index) in kills {
+        let Some((_, fight, run)) = numbered.get(index).copied() else { continue };
+        if run > 0 {
+            let before = numbered.get(..index).unwrap_or_default().iter().rev();
+            let led = before.filter(|(.., run)| *run > 0).take(usize::from(run - 1));
+            let mut led: Vec<_> = led.filter(|(index, ..)| *index >= next).collect();
+            led.reverse();
+            told.extend(led.into_iter().map(|(_, fight, run)| kill("", at, fight, *run)));
+            next = index + 1;
+        }
+        told.push(kill(marker, at, fight, run));
+    }
     let person = |id: i64| slot::Portrait {
         file: portraits::file(folder, id),
-        words: names.get(&id).cloned().unwrap_or_default(),
+        words: feed.names.get(&id).cloned().unwrap_or_default(),
     };
-    slot::Feed { people: ids.into_iter().map(person).collect(), kills }
+    slot::Feed { people: ids.into_iter().map(person).collect(), kills: told }
 }
 
 fn file(folder: &Path, game: i64) -> PathBuf {
@@ -339,9 +399,7 @@ pub mod tests {
         let clip = [("kill", 1_020), ("kill", 3_980), ("death", 6_000)];
         let by = offset(&clip, &fights).expect("one place fits all three");
         assert!((by + 9_000).abs() <= 40, "{by}");
-        let victims: Vec<_> =
-            pairs(&clip, &fights, by).into_iter().map(|f| f.map(|f| f.victim)).collect();
-        assert_eq!(victims, [Some(1), Some(2), Some(3)]);
+        assert_eq!(pairs(&clip, &fights, by), [Some(0), Some(1), Some(2)]);
         assert_eq!(offset(&clip[..2], &fights), None, "two places fit as well: not guessed");
         assert_eq!(offset(&clip[..1], &fights), None, "one kill alone tells no place");
         assert_eq!(offset(&[], &fights), None);
@@ -351,8 +409,6 @@ pub mod tests {
     fn a_kill_stands_for_one_marker_and_a_strange_marker_for_none() {
         let fights = [fight("kill", 1_000, 1), fight("kill", 1_100, 2), fight("assist", 2_000, 3)];
         let events = [("kill", 1_050), ("kill", 1_050), ("kill", 2_000), ("kill", 9_000)];
-        let victims: Vec<_> =
-            pairs(&events, &fights, 0).into_iter().map(|f| f.map(|f| f.victim)).collect();
-        assert_eq!(victims, [Some(1), Some(2), None, None]);
+        assert_eq!(pairs(&events, &fights, 0), [Some(0), Some(1), None, None]);
     }
 }

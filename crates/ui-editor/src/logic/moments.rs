@@ -57,16 +57,16 @@ pub struct Moment {
     pub kind: String,
     /// The words its plate on the strip carries beside the mark ([`of_clip`]).
     pub tag: Option<&'static str>,
-    /// When the run that tag names began, and its kills.
-    pub run: (TimeSpan, usize),
 }
 
 /// The kill one of the clip's markers stands for, as an add-on tells it.
 #[derive(Clone)]
 pub struct FeedKill {
-    /// The marker's kind and time.
+    /// The marker's kind and time; no kind for a kill the clip does not show.
     pub kind: String,
     pub at: TimeSpan,
+    /// Its number in the run of the user's kills it is of; 0 for a kill that is not the user's.
+    pub run: usize,
     pub kill: Kill,
 }
 
@@ -96,7 +96,6 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
                 name,
                 kind: marker.kind.clone(),
                 tag: None,
-                run: (marker.at, 1),
             }
         })
         .collect();
@@ -106,21 +105,33 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
 
 /// The moments of the clip `sidecar`: [`of`], and the last kill of a run is tagged as the whole run
 /// (`bsp_model::clip::streaks`). A plain kill also reads as the run; one that says more about
-/// itself ("Headshot") keeps its words.
-pub fn of_clip(sidecar: &Sidecar) -> Vec<Moment> {
+/// itself ("Headshot") keeps its words. Where `feed` tells the user's kills, their runs are the
+/// ones the game counted, not the ones the markers' times suggest.
+pub fn of_clip(sidecar: &Sidecar, feed: &[FeedKill]) -> Vec<Moment> {
     let mut moments = of(&sidecar.markers, &sidecar.kinds);
-    for run in streaks::of_clip(sidecar) {
+    let mut runs = told_runs(feed);
+    if runs.is_empty() {
+        runs = streaks::of_clip(sidecar).into_iter().map(|run| (run.at, run.name)).collect();
+    }
+    for (at, run) in runs {
         let is_last =
-            |moment: &&mut Moment| moment.at == run.at && streaks::is_kill(sidecar, &moment.kind);
+            |moment: &&mut Moment| moment.at == at && streaks::is_kill(sidecar, &moment.kind);
         let Some(kill) = moments.iter_mut().rev().find(is_last) else { continue };
         if kill.kind == "kill" {
-            run.name.clone_into(&mut kill.label);
-            kill.name = format!("Jump to the {} at {}", run.name.to_lowercase(), kill.time);
+            run.clone_into(&mut kill.label);
+            kill.name = format!("Jump to the {} at {}", run.to_lowercase(), kill.time);
         }
-        kill.tag = Some(run.name);
-        kill.run = (run.from, run.kills);
+        kill.tag = Some(run);
     }
     moments
+}
+
+/// The last kill the clip shows of each run in `feed`, with what the game called it.
+fn told_runs(feed: &[FeedKill]) -> Vec<(TimeSpan, &'static str)> {
+    let own: Vec<&FeedKill> = feed.iter().filter(|told| told.run > 0).collect();
+    let of_run = own.chunk_by(|told, next| next.run > told.run);
+    let last = of_run.filter_map(|run| run.iter().rev().find(|told| !told.kind.is_empty()));
+    last.map(|told| (told.at, streaks::league_name(told.run))).collect()
 }
 
 /// The moments at one time (module doc, Groups).
@@ -174,16 +185,23 @@ pub fn speaker(moments: &[Moment], groups: &[Group], index: usize) -> usize {
 pub fn kills<'a>(moments: &[Moment], index: usize, feed: &'a [FeedKill]) -> Vec<&'a Kill> {
     let Some(moment) = moments.get(index) else { return Vec::new() };
     let is_own = |told: &&FeedKill| told.kind == moment.kind && told.at == moment.at;
-    let Some(last) = feed.iter().rev().find(is_own) else { return Vec::new() };
-    let (from, count) = moment.run;
-    if count == 1 {
-        return vec![&last.kill];
+    let Some(last) = feed.iter().rposition(|told| is_own(&told)) else { return Vec::new() };
+    let Some((last, before)) = feed.get(..=last).and_then(<[FeedKill]>::split_last) else {
+        return Vec::new();
+    };
+    let mut kills = vec![&last.kill];
+    if moment.tag.is_none() {
+        return kills;
     }
-    let killer = |kill: &'a Kill| kill.killer.as_ref().map(|killer| killer.name.as_str());
-    let of_run = feed.iter().filter(|told| (from..=moment.at).contains(&told.at));
-    let kills: Vec<&Kill> =
-        of_run.map(|told| &told.kill).filter(|kill| killer(kill) == killer(&last.kill)).collect();
-    if kills.len() == count { kills } else { Vec::new() }
+    let mut own = before.iter().rev().filter(|told| told.run > 0);
+    for number in (1..last.run).rev() {
+        match own.next() {
+            Some(told) if told.run == number => kills.push(&told.kill),
+            _ => return Vec::new(),
+        }
+    }
+    kills.reverse();
+    kills
 }
 
 /// The last moment whose landing with `lead` is at or before `at`.
@@ -213,6 +231,7 @@ mod tests {
     use super::*;
     use bsp_model::clip::ClipKind;
     use bsp_model::game::GameId;
+    use ui_widgets::controls::filmstrip::feed::Fighter;
 
     use crate::logic::export::tests::{marker, source};
 
@@ -360,7 +379,7 @@ mod tests {
         };
         let shown = |clip: &Sidecar| {
             let tagged = |moment: Moment| (moment.label, moment.tag, moment.name);
-            of_clip(clip).into_iter().map(tagged).collect::<Vec<_>>()
+            of_clip(clip, &[]).into_iter().map(tagged).collect::<Vec<_>>()
         };
         let markers = [marker("kill", 10_000), marker("death", 9_000), marker("kill", 14_000)];
         let [death, first, last] = shown(&clip("league-of-legends", &markers)).try_into().unwrap();
@@ -373,6 +392,47 @@ mod tests {
         assert_eq!(last.0, "Headshot", "it says more than the count");
         assert_eq!(shown(&clip("cs2", &markers[..2]))[1].0, "2K");
         assert!(shown(&clip("rust", &markers)).iter().all(|moment| moment.1.is_none()));
+    }
+
+    /// Regression: kills of different fights, joined in one video, read "Pentakill!".
+    #[test]
+    fn a_run_is_named_as_the_game_counted_it() {
+        let markers = [10, 12, 14, 16].map(|at| marker("kill", at * 1000));
+        let clip = Sidecar {
+            game: GameId::new("league-of-legends"),
+            kinds: kinds::describe(&markers, &[]),
+            markers: markers.to_vec(),
+            ..source(ClipKind::Auto)
+        };
+        let named = |name: &str| Fighter { picture: None, name: name.to_owned() };
+        let told = |kind: &str, at: i64, run, victim: &str| FeedKill {
+            kind: kind.to_owned(),
+            at: s(at * 1000),
+            run,
+            kill: Kill { killer: Some(named("Talon")), victim: named(victim), assists: vec![] },
+        };
+        // The first ends a run the clip does not show the start of.
+        let feed = [
+            told("", 10, 1, "Ashe"),
+            told("", 10, 2, "Lux"),
+            told("kill", 10, 3, "Jinx"),
+            told("kill", 12, 1, "Ashe"),
+            told("death", 13, 0, "Talon"),
+            told("kill", 14, 2, "Lux"),
+            told("kill", 16, 1, "Jinx"),
+        ];
+        let moments = of_clip(&clip, &feed);
+        let tags: Vec<_> = moments.iter().map(|moment| moment.tag).collect();
+        assert_eq!(tags, [Some("Triple kill"), None, Some("Double kill"), Some("Kill")]);
+        let killed = |index| {
+            let kills = kills(&moments, index, &feed).into_iter();
+            kills.map(|kill| kill.victim.name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(killed(0), ["Ashe", "Lux", "Jinx"]);
+        assert_eq!(killed(1), ["Ashe"], "a kill inside a run speaks for itself");
+        assert_eq!(killed(2), ["Ashe", "Lux"]);
+        assert_eq!(kills(&moments, 0, &feed[1..]).len(), 0, "two kills are no three");
+        assert_eq!(of_clip(&clip, &[])[3].tag, Some("Quadra kill"), "untold, by the times");
     }
 
     #[test]

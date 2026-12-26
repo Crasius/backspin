@@ -7,6 +7,9 @@
 //! - **Counter-Strike 2** ("2K" to "Ace", five or more): the kills of one round. A clip whose
 //!   mode has no rounds ([`TIMED`]) counts the kills of one life, each at most [`NEXT`] after the
 //!   one before. A run of one keeps the kill's own word ("Headshot").
+//! - **A joined file** ([`Sidecar::parts`]) counts League of Legends' times as they were played,
+//!   not as the file shows them. Counter-Strike 2's runs end with each part: a round or a life may
+//!   have ended between two.
 //! - The times are the recorder's, so a kill near a bound may fall on the other side than in the
 //!   game.
 
@@ -49,34 +52,46 @@ pub fn of_clip(sidecar: &Sidecar) -> Vec<Run> {
     };
     let kills = times(&|kind| is_kill(sidecar, kind));
     match sidecar.game.as_str() {
-        "league-of-legends" => league(&kills),
+        "league-of-legends" => league(&kills, |at, next| {
+            let played = sidecar.played(at).zip(sidecar.played(next));
+            played.map_or(next - at, |(at, next)| {
+                TimeSpan::from_millis(next.as_unix_millis() - at.as_unix_millis())
+            })
+        }),
         "cs2" => {
+            let parts = sidecar.parts.iter().map(|part| part.at);
             let mode = sidecar.facets.iter().find(|facet| facet.kind == FacetKind::Mode);
             if mode.is_some_and(|mode| TIMED.contains(&mode.value.as_str())) {
-                let deaths = times(&|kind| kind == "death");
-                return shooter(&kills, &deaths, Some(NEXT));
+                let mut ends = times(&|kind| kind == "death");
+                ends.extend(parts);
+                return shooter(&kills, &ends, Some(NEXT));
             }
             let starts = sidecar.rounds.iter().filter(|round| round.state == RoundState::Playing);
             // Who died kills no more in the round, also when the clip does not state its rounds.
             let mut ends = times(&|kind| kind == "round_win" || kind == "death");
-            ends.extend(starts.map(|round| round.at));
+            ends.extend(starts.map(|round| round.at).chain(parts));
             shooter(&kills, &ends, None)
         }
         _ => Vec::new(),
     }
 }
 
-fn league(kills: &[TimeSpan]) -> Vec<Run> {
+/// Runs by the time `apart` gives between two kills.
+fn league(kills: &[TimeSpan], apart: impl Fn(TimeSpan, TimeSpan) -> TimeSpan) -> Vec<Run> {
     let bound = |run| if run == 4 { FIFTH } else { NEXT };
-    let goes_on = |run, at, next| run < 5 && next - at <= bound(run);
-    let name = |run| match run {
-        1 => "Kill",
+    let goes_on = |run, at, next| run < 5 && apart(at, next) <= bound(run);
+    runs(kills, goes_on, |run| Some(league_name(run)))
+}
+
+/// What League of Legends calls the kill of the number `run` in a run.
+pub fn league_name(run: usize) -> &'static str {
+    match run {
+        0 | 1 => "Kill",
         2 => "Double kill",
         3 => "Triple kill",
         4 => "Quadra kill",
         _ => "Pentakill!",
-    };
-    runs(kills, goes_on, |run| Some(name(run)))
+    }
 }
 
 /// Runs that end at each of `ends`, and with `most` also at a longer time without a kill.
@@ -118,11 +133,17 @@ fn runs(
     found
 }
 
+/// The number of each of `kills` (in time order) in its run, as League of Legends counts.
+pub fn in_a_row(kills: &[TimeSpan]) -> Vec<usize> {
+    league(kills, |at, next| next - at).into_iter().flat_map(|run| 1..=run.kills).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::RoundMark;
+    use crate::clip::{PartMark, RoundMark};
     use crate::game::GameId;
+    use crate::time::WallTime;
 
     fn times(seconds: &[i64]) -> Vec<TimeSpan> {
         seconds.iter().map(|at| TimeSpan::from_secs(*at)).collect()
@@ -133,7 +154,7 @@ mod tests {
     }
 
     fn named(seconds: &[i64]) -> Vec<(i64, &'static str)> {
-        said(&league(&times(seconds)))
+        said(&league(&times(seconds), |at, next| next - at))
     }
 
     #[test]
@@ -146,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_run_knows_its_first_kill() {
-        let runs = league(&times(&[5, 15, 26, 30]));
+        let runs = league(&times(&[5, 15, 26, 30]), |at, next| next - at);
         let ends: Vec<_> = runs.iter().map(|run| (run.from, run.at)).collect();
         let at = TimeSpan::from_secs;
         assert_eq!(ends, [(at(5), at(15)), (at(26), at(30))]);
@@ -158,6 +179,35 @@ mod tests {
         assert_eq!(named(&[0, 5, 10, 15, 46]), [(15, "Quadra kill"), (46, "Kill")]);
         assert_eq!(named(&[0, 5, 10, 21]), [(10, "Triple kill"), (21, "Kill")]);
         assert_eq!(named(&[0, 1, 2, 3, 4, 5]), [(4, "Pentakill!"), (5, "Kill")]);
+    }
+
+    #[test]
+    fn each_kill_has_its_number_in_its_run() {
+        assert_eq!(
+            in_a_row(&times(&[0, 5, 10, 21, 22, 23, 24, 50, 51])),
+            [1, 2, 3, 1, 2, 3, 4, 5, 1]
+        );
+    }
+
+    /// Regression: a highlights video of single kills five seconds apart read "Pentakill!".
+    #[test]
+    fn moments_joined_in_one_file_are_no_run() {
+        let kills: Vec<_> = [3, 8, 13, 18, 23].map(|at| ("kill", at)).into();
+        let mut joined = cs2("Deathmatch", &kills);
+        let part = |at: i64, played: i64| PartMark {
+            at: TimeSpan::from_secs(at),
+            played: WallTime::from_unix_millis(played * 1000),
+        };
+        // The second and the third were played nine seconds apart, the others minutes.
+        joined.parts =
+            vec![part(0, 100), part(5, 300), part(10, 309), part(15, 600), part(20, 900)];
+        assert_eq!(said(&of_clip(&joined)), [], "what lies between two parts is not known here");
+        joined.game = GameId::new("league-of-legends");
+        let runs = [(3, "Kill"), (13, "Double kill"), (18, "Kill"), (23, "Kill")];
+        assert_eq!(said(&of_clip(&joined)), runs);
+        // A cut keeps when each part was played.
+        joined.keep_course(TimeSpan::from_secs(7), TimeSpan::from_secs(17));
+        assert_eq!(joined.parts, [part(0, 302), part(3, 309), part(8, 600)]);
     }
 
     /// A clip of Counter-Strike 2 with `markers` as `(kind, second)`.

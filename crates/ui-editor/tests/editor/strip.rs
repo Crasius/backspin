@@ -172,10 +172,11 @@ fn a_runs_plate_shows_everyone_it_killed() {
     let someone = |name: &str| Fighter { picture: None, name: name.to_owned() };
     let mut told: Vec<FeedKill> = kills
         .iter()
-        .zip(["Ashe", "Jinx", "Lux", "Teemo"])
-        .map(|(marker, victim)| FeedKill {
+        .zip([(1, "Ashe"), (2, "Jinx"), (3, "Lux"), (4, "Teemo")])
+        .map(|(marker, (run, victim))| FeedKill {
             kind: marker.kind.clone(),
             at: marker.at,
+            run,
             kill: Kill {
                 killer: Some(someone("Twitch")),
                 victim: someone(victim),

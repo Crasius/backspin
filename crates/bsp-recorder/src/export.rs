@@ -29,8 +29,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bsp_engine::export::{
-    Cause, Control, DecodeError, Event, ExportError, Job, Progress, Refusal, Report, Sound, Step,
-    Video,
+    Cause, Control, Cover, DecodeError, Event, ExportError, Job, Progress, Refusal, Report, Sound,
+    Step, Video,
 };
 use bsp_ipc::{
     DecodeLack, EXPORT_ARG, EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure, ExportJob,
@@ -99,7 +99,7 @@ fn tell(out: &mut impl Write, notice: &ExportNotice) {
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.
 fn engine_job(job: ExportJob, adapter: Option<u64>) -> Job {
-    let ExportJob { source, destination, range, video, sound, overlay } = job;
+    let ExportJob { source, destination, range, video, sound, overlay, cover } = job;
     let video = match video {
         VideoAsk::AsSource => Video::AsSource,
         VideoAsk::Preset { codec, limit, picture, frame_rate } => {
@@ -111,7 +111,8 @@ fn engine_job(job: ExportJob, adapter: Option<u64>) -> Job {
         SoundAsk::Copy { keep } => Sound::Copy { keep },
         SoundAsk::Mix { bitrate, gains } => Sound::Mix { bitrate, gains },
     };
-    Job { source, destination, range, video, sound, overlay, adapter }
+    let cover = cover.map(|cover| Cover { pixels: cover.pixels, shown: cover.shown });
+    Job { source, destination, range, video, sound, overlay, cover, adapter }
 }
 
 /// The notice of what the engine tells while it works.
@@ -214,6 +215,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            cover: None,
         }
     }
 
@@ -229,6 +231,10 @@ mod tests {
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] },
             overlay: None,
+            cover: Some(bsp_ipc::Cover {
+                pixels: PathBuf::from(r"C:\Temp\title.rgba"),
+                shown: TimeSpan::from_secs(3),
+            }),
             ..overlay_job()
         }
     }
@@ -290,6 +296,8 @@ mod tests {
             frame_rate: RateCap::AsItFits,
         };
         assert_eq!((job.video, job.overlay, job.adapter), (wanted, None, None));
+        let shown = TimeSpan::from_secs(3);
+        assert_eq!(job.cover, Some(Cover { pixels: r"C:\Temp\title.rgba".into(), shown }));
         assert_eq!(job.range.map(|range| range.end), Some(TimeSpan::from_secs(30)));
         assert_eq!(job.sound, Sound::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] });
     }

@@ -26,9 +26,19 @@ const LONGEST: u64 = 64 * 1024;
 
 /// The League client's lockfile, whether or not it is there now.
 pub fn lockfile() -> Option<PathBuf> {
+    Some(folder()?.join("lockfile"))
+}
+
+/// Where the game keeps its logs, a folder for each match.
+pub fn game_logs() -> Option<PathBuf> {
+    Some(folder()?.join("Logs").join("GameLogs"))
+}
+
+/// The League folder.
+fn folder() -> Option<PathBuf> {
     let settings = Path::new(&env::var_os("ProgramData")?).join(SETTINGS);
     let text = read_short(&settings)?;
-    Some(Path::new(install_folder(&text)?).join("lockfile"))
+    Some(PathBuf::from(install_folder(&text)?))
 }
 
 /// A GET of the client whose lockfile reads `lockfile`.

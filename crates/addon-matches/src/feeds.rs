@@ -139,6 +139,12 @@ impl Feed {
     }
 }
 
+/// The kills the clip of `feed` shows, each with its number in the run the game counted.
+pub fn runs_of(feed: &slot::Feed) -> Vec<(TimeSpan, usize)> {
+    let shown = feed.kills.iter().filter(|kill| !kill.marker.is_empty() && kill.run > 0);
+    shown.map(|kill| (TimeSpan::from_hns(kill.at), kill.run.into())).collect()
+}
+
 /// The name of the best run the clip of `feed` shows, of two kills or more.
 pub fn best_run(feed: &slot::Feed) -> Option<&'static str> {
     let shown = feed.kills.iter().filter(|kill| !kill.marker.is_empty());

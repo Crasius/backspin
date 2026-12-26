@@ -31,8 +31,19 @@ pub struct Job {
     /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
     /// is left out of a preset's export.
     pub overlay: Option<InputOverlay>,
+    /// A picture over the first part of the new file (`frames::cover`); `None` shows the clip at once.
+    pub cover: Option<Cover>,
     /// The LUID of the adapter the settings name; `None` takes the high-performance one.
     pub adapter: Option<u64>,
+}
+
+/// A title over the first part of the new file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cover {
+    /// Its rows from the top, premultiplied RGBA, of the clip's size.
+    pub pixels: PathBuf,
+    /// How long it shows, the wipe included.
+    pub shown: TimeSpan,
 }
 
 /// The picture a job asks for.

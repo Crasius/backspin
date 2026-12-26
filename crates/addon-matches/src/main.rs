@@ -25,6 +25,7 @@
 mod accounts;
 mod auto;
 mod build;
+mod card;
 mod client;
 mod clips;
 mod cs2;
@@ -34,10 +35,12 @@ mod feeds;
 mod history;
 mod jobs;
 mod league;
+mod looks;
 mod matches;
 mod montage;
 mod page;
 mod phone;
+mod play;
 mod portraits;
 mod prefs;
 mod sessions;
@@ -240,6 +243,8 @@ struct Desk {
     whole: Whole,
     /// The game and the time of every match's end, until its video is seen to.
     over: Vec<(&'static str, i64)>,
+    /// The videos of the last match still to make.
+    waiting: Vec<jobs::Work>,
     /// Clips may have a match by now that they are not tagged with.
     is_untagged: bool,
 }
@@ -272,6 +277,7 @@ impl Desk {
             cs2_problem: None,
             whole: Whole::default(),
             over: Vec::new(),
+            waiting: Vec::new(),
             is_untagged: true,
             folder,
         }
@@ -485,11 +491,25 @@ impl Desk {
         portraits::fetch(&self.folder, list.iter().filter_map(|found| found.champion_id), &get);
         self.tries = TRIES;
         self.keep(|known| known.league.join(list));
+        self.copy_looks(lockfile.to_owned());
         // Also older ones than the client lists: it still tells each by its number.
         self.feedless = self.known.league.games();
         self.is_untagged = true;
         self.push();
         Ok(())
+    }
+
+    /// Reads who played and in which skin, beside the program: Riot's list may answer late.
+    fn copy_looks(&self, lockfile: String) {
+        let Some(logs) = client::game_logs() else { return };
+        let (folder, matches) = (self.folder.clone(), self.known.league.all().to_vec());
+        let copy = move || match client::reach(&lockfile) {
+            Ok(get) => looks::fetch(&folder, &logs, &matches, &get, &looks::list),
+            Err(error) => tracing::info!("No skins: {error}"),
+        };
+        if let Err(error) = std::thread::Builder::new().name("skins".to_owned()).spawn(copy) {
+            tracing::warn!("The skins were not read: {error}");
+        }
     }
 
     /// Whether the user switched the add-on off: `Shutdown` comes only from an app that is

@@ -63,10 +63,7 @@ pub fn of(clips: &[&Sidecar]) -> Vec<Option<Arc<Session>>> {
             let of_session = || one.iter().filter_map(|(place, _)| clips.get(*place));
             let title =
                 mode.as_ref().map_or_else(|| map.clone(), |mode| format!("{mode} on {map}"));
-            let kills = |clip: &&Sidecar| {
-                clip.markers.iter().filter(|marker| is_kill(clip, &marker.kind)).count()
-            };
-            let kills = of_session().map(kills).sum();
+            let kills = of_session().map(|clip| kills(clip)).sum();
             let session = Arc::new(Session { started: *started, title, kills });
             for (place, _) in one {
                 if let Some(found) = found.get_mut(*place) {
@@ -77,6 +74,11 @@ pub fn of(clips: &[&Sidecar]) -> Vec<Option<Arc<Session>>> {
         }
     }
     found
+}
+
+/// How many kills the clip `sidecar` shows.
+pub fn kills(sidecar: &Sidecar) -> usize {
+    sidecar.markers.iter().filter(|marker| is_kill(sidecar, &marker.kind)).count()
 }
 
 #[cfg(test)]

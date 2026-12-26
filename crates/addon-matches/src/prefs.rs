@@ -19,6 +19,8 @@ pub struct Prefs {
     pub tags: bool,
     /// Make the highlights video when a match ends.
     pub highlights: bool,
+    /// Make the play of the game when a match ends ([`crate::play`]).
+    pub play: bool,
     /// Record whole matches ([`crate::whole`]).
     pub whole: bool,
 }

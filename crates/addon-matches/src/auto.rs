@@ -1,6 +1,6 @@
 //! What the add-on does by itself, each only while its switch is on ([`crate::prefs`]): reading
-//! Counter-Strike 2's score, recording whole matches, and tagging and the highlights video once a
-//! match is over. Nothing here goes past this PC.
+//! Counter-Strike 2's score, recording whole matches, and tagging and the videos of a match once
+//! it is over. Nothing here goes past this PC.
 
 use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
@@ -10,7 +10,6 @@ use bsp_ipc::default_pipe_name;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 
 use crate::cs2::{self, Report};
-use crate::jobs::Work;
 use crate::page::Ask;
 use crate::prefs::{self, Prefs};
 use crate::told::Known;
@@ -160,7 +159,7 @@ impl Desk {
         if self.is_playing() || !is_settled {
             return;
         }
-        let Prefs { tags, highlights, .. } = self.prefs;
+        let Prefs { tags, highlights, play, .. } = self.prefs;
         if std::mem::take(&mut self.is_untagged) && tags {
             self.clips = clips::scan(&self.paths);
             match tagging::tag(&self.folder, &self.clips, &self.known) {
@@ -171,17 +170,24 @@ impl Desk {
         if self.working.is_some() {
             return;
         }
-        if !highlights {
+        if !(highlights || play) {
             self.over.clear();
         }
         // One a round: the next waits until this one's video is made.
-        if let Some(id) = next_over(&mut self.over, &self.known) {
+        if self.waiting.is_empty()
+            && let Some(id) = next_over(&mut self.over, &self.known)
+        {
             self.clips = clips::scan(&self.paths);
-            let video = clips::highlights(&id, &self.clips, &self.known);
-            let Some((title, sources)) = video else { return };
-            if let Err(error) = self.start(None, Work::Highlights { title, sources }) {
-                tracing::warn!("{error}");
-            }
+            let (clips, known) = (&self.clips, &self.known);
+            // The last one is made first.
+            let play = play.then(|| clips::play(&id, clips, known)).flatten();
+            let highlights = highlights.then(|| clips::highlights(&id, clips, known)).flatten();
+            self.waiting.extend([highlights, play].into_iter().flatten());
+        }
+        if let Some(work) = self.waiting.pop()
+            && let Err(error) = self.start(None, work)
+        {
+            tracing::warn!("{error}");
         }
     }
 }

@@ -174,6 +174,10 @@ impl Matches {
         self.list.iter().filter_map(|found| found.game).collect()
     }
 
+    pub fn all(&self) -> &[Match] {
+        &self.list
+    }
+
     /// The match a clip saved at `created` is from.
     pub fn of_clip(&self, created: i64) -> Option<&Match> {
         self.list.iter().rev().find(|found| found.holds(created))

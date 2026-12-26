@@ -26,7 +26,7 @@ const AFTER: TimeSpan = TimeSpan::from_secs(2);
 /// than this would show the same second twice.
 const KEYFRAMES: TimeSpan = TimeSpan::from_secs(1);
 /// The length the parts are chosen for (our own: what a short video holds).
-const LONGEST: TimeSpan = TimeSpan::from_secs(60);
+pub const LONGEST: TimeSpan = TimeSpan::from_secs(60);
 
 /// A clip the video is made of.
 #[derive(Clone, Debug)]
@@ -44,8 +44,8 @@ pub struct Moment {
     pub kills: usize,
 }
 
-/// The parts of the video of `sources` in the order they play (module doc).
-pub fn plan(sources: &[Source]) -> Vec<Moment> {
+/// Every part of `sources` that shows kills, in the order they happened (module doc).
+pub fn moments(sources: &[Source]) -> Vec<Moment> {
     let mut order: Vec<usize> = (0..sources.len()).collect();
     order.sort_by_key(|at| sources.get(*at).map(|source| sessions::span(&source.sidecar)));
     // The time up to which the clips before show the match.
@@ -72,13 +72,20 @@ pub fn plan(sources: &[Source]) -> Vec<Moment> {
             moments.push(Moment { source: at, start, end, kills: 1 });
         }
     }
+    moments
+}
+
+/// The parts of a video of `sources`, chosen for the length `longest`, in the order they play
+/// (module doc).
+pub fn plan(sources: &[Source], longest: TimeSpan) -> Vec<Moment> {
+    let moments = moments(sources);
     let mut best: Vec<usize> = (0..moments.len()).collect();
     best.sort_by_key(|at| moments.get(*at).map(|moment| Reverse(moment.kills)));
     let mut length = TimeSpan::ZERO;
     best.retain(|at| {
         let Some(moment) = moments.get(*at) else { return false };
         let with = length + (moment.end - moment.start);
-        let fits = length == TimeSpan::ZERO || with <= LONGEST;
+        let fits = length == TimeSpan::ZERO || with <= longest;
         if fits {
             length = with;
         }
@@ -139,11 +146,11 @@ pub fn take_back(video: &Path) {
 /// the user. `progress` hears the bytes read and their total.
 pub fn make(
     paths: &AppPaths,
-    sources: &[Source],
+    (sources, longest): (&[Source], TimeSpan),
     title: &str,
     progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<(ClipId, String)> {
-    let moments = plan(sources);
+    let moments = plan(sources, longest);
     let of = |moment: &Moment| sources.get(moment.source);
     let first = moments.first().and_then(of);
     let first = &first.ok_or_else(|| io::Error::other("there is no kill to show"))?.sidecar;
@@ -195,7 +202,7 @@ mod tests {
 
     fn parts(sources: &[Source]) -> Vec<(usize, i64, i64, usize)> {
         let part = |m: &Moment| (m.source, m.start.as_millis(), m.end.as_millis(), m.kills);
-        plan(sources).iter().map(part).collect()
+        plan(sources, LONGEST).iter().map(part).collect()
     }
 
     #[test]
@@ -257,8 +264,10 @@ mod tests {
         let before = bytes(&sources[0].video);
         let mut heard = (0, 0);
         let (id, sentence) =
-            make(&paths, &sources, "Nuke 31/12/22 highlights", &mut |done, of| heard = (done, of))
-                .unwrap();
+            make(&paths, (&sources, LONGEST), "Nuke 31/12/22 highlights", &mut |done, of| {
+                heard = (done, of);
+            })
+            .unwrap();
         assert!(heard.0 > 0 && heard.0 == heard.1);
         assert_eq!(sentence, "Made Nuke 31/12/22 highlights: 2 kills in 0:06.");
         let scan = library::scan(&paths);
@@ -291,10 +300,10 @@ mod tests {
     fn a_video_that_cannot_be_made_leaves_nothing() {
         let (dir, paths, mut sources) = library("montage-broken");
         std::fs::write(&sources[1].video, "no video").unwrap();
-        assert!(make(&paths, &sources, "Broken", &mut |_, _| {}).is_err());
+        assert!(make(&paths, (&sources, LONGEST), "Broken", &mut |_, _| {}).is_err());
         let left = std::fs::read_dir(dir.join("clips").join("cs2")).unwrap().count();
         assert_eq!(left, 4, "two videos and their files");
         sources.clear();
-        assert!(make(&paths, &sources, "Empty", &mut |_, _| {}).is_err());
+        assert!(make(&paths, (&sources, LONGEST), "Empty", &mut |_, _| {}).is_err());
     }
 }

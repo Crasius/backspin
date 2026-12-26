@@ -1,5 +1,5 @@
 //! The work that takes a while: one job at a time on a thread of its own, started from a clip's
-//! menu, or the highlights video by itself when a match ends.
+//! menu, or a match's videos by themselves when it ends.
 
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -13,7 +13,9 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_store::{AppPaths, settings_file};
 
+use crate::card::Card;
 use crate::montage::{self, Source};
+use crate::play::{self, Play};
 use crate::{Desk, Mail, clips, discord, voice};
 
 /// How often an app hears how far a job is.
@@ -21,8 +23,10 @@ const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(250);
 
 /// What a job does.
 pub enum Work {
-    /// The video `title` of `sources`.
-    Highlights { title: String, sources: Vec<Source> },
+    /// The video `title` of `sources`, chosen for the length `longest`.
+    Highlights { title: String, sources: Vec<Source>, longest: TimeSpan },
+    /// The clip `title` of the play `play` of `source` behind `card`.
+    Play { title: String, source: Box<Source>, play: Play, card: Card },
     /// A copy of a clip without the microphone's noise.
     CleanVoice { source: Box<Source>, title: String },
     /// A clip to the user's Discord channel, with the message `words`.
@@ -43,10 +47,15 @@ impl Work {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Ended {
         match self {
-            Self::Highlights { title, sources } => {
-                let made = montage::make(paths, &sources, &title, progress);
+            Self::Highlights { title, sources, longest } => {
+                let made = montage::make(paths, (&sources, longest), &title, progress);
                 made.map(|(id, said)| (Some(id), said))
                     .map_err(|error| format!("The highlights video was not made: {error}."))
+            }
+            Self::Play { title, source, play, card } => {
+                let made = play::make(paths, folder, &source, (play, title, &card), progress);
+                made.map(|(id, said)| (Some(id), said))
+                    .map_err(|error| format!("The play of the game was not made. {error}"))
             }
             Self::CleanVoice { source, title } => {
                 let made = clean(paths, &source, title, progress);
@@ -215,5 +224,24 @@ mod tests {
         let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!([next(), next(), next()], ["one", "two", "three"]);
         drop(std::fs::remove_dir_all(root));
+    }
+
+    /// Makes the play of the game and the best of the day of a real clip in a library of its own.
+    #[test]
+    #[ignore = "needs BSP_RECORDER, BSP_CLIP_ID, BSP_OUT and a hardware encoder"]
+    fn a_real_clips_videos_are_made() {
+        let value = |name| std::env::var(name).unwrap();
+        let paths = AppPaths::for_user().unwrap();
+        let folder = paths.local_dir().join("addons").join("matches");
+        let known = crate::told::Known::open(&folder);
+        let clips = clips::scan(&paths);
+        let out = PathBuf::from(value("BSP_OUT"));
+        let made = AppPaths::new(out.join("config"), out.join("local"), out.join("clips"));
+        for action in [clips::PLAY, clips::DAY] {
+            match clips::work(action, &value("BSP_CLIP_ID"), &clips, &known) {
+                Ok(work) => println!("{:?}", work.run(&made, &out, &mut |_, _| {}).unwrap().1),
+                Err(error) => println!("{action}: {error}"),
+            }
+        }
     }
 }

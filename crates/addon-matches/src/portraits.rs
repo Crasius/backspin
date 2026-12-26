@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use bsp_store::atomic;
 
-/// What every PNG starts with.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// What every PNG and every JPEG starts with.
+const STARTS: [&[u8]; 2] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"];
 
 /// The picture of the champion `id` in the add-on's `folder`, if it is there.
 pub fn of(folder: &Path, id: i64) -> Option<PathBuf> {
@@ -30,9 +30,10 @@ pub fn fetch(
 
 /// Copies the client's picture at `path` to `file`; one that does not read is left out.
 pub fn keep(file: &Path, path: &str, get: &dyn Fn(&str) -> Result<Vec<u8>, String>) {
+    let is_picture = |bytes: &[u8]| STARTS.iter().any(|start| bytes.starts_with(start));
     let kept = get(path)
-        .and_then(|png| if png.starts_with(PNG) { Ok(png) } else { Err("no PNG".to_owned()) })
-        .and_then(|png| atomic::write(file, &png).map_err(|error| error.to_string()));
+        .and_then(|bytes| is_picture(&bytes).then_some(bytes).ok_or("no picture".to_owned()))
+        .and_then(|bytes| atomic::write(file, &bytes).map_err(|error| error.to_string()));
     if let Err(error) = kept {
         tracing::info!("The picture {path} was not kept: {error}");
     }
@@ -50,7 +51,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_picture_is_copied_once_and_only_a_png() {
+    fn each_picture_is_copied_once_and_nothing_else_is() {
         let folder = std::env::temp_dir().join(format!("bsp-portraits-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&folder));
         let asked = RefCell::new(Vec::new());

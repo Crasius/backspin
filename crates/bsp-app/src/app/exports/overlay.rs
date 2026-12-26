@@ -40,6 +40,7 @@ fn job_of(job: &OverlayExport) -> ExportJob {
         video: VideoAsk::AsSource,
         sound: SoundAsk::copy_all(),
         overlay: Some(overlay),
+        cover: None,
     }
 }
 

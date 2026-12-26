@@ -48,6 +48,12 @@ struct Thing {
 
 type Get<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
+/// Whether the client keeps a picture at `path`. Into a request's first line goes only what a path
+/// is made of.
+pub fn is_picture(path: &str) -> bool {
+    path.starts_with(PICTURES) && path.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 /// The client's lists.
 pub fn shelf(get: Get<'_>) -> Result<Shelf, String> {
     let list = |path| {
@@ -84,10 +90,7 @@ impl Build {
         for ((set, pieces), of) in self.sets().into_iter().zip([&lists.augments, &lists.items]) {
             for thing in pieces.iter().filter_map(|piece| of.get(&piece.id)) {
                 let file = file(folder, set, thing.id);
-                // Into a request's first line goes only what a path is made of.
-                let is_path = thing.icon.starts_with(PICTURES)
-                    && thing.icon.bytes().all(|b| b.is_ascii_graphic());
-                if is_path && !file.is_file() {
+                if is_picture(&thing.icon) && !file.is_file() {
                     portraits::keep(&file, &thing.icon, get);
                 }
             }

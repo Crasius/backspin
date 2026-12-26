@@ -109,11 +109,12 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
     group_title(ui, "Matches");
     card(ui, None, |ui, rows| {
         let mut prefs = model.prefs;
-        let Prefs { cs2, tags, highlights, whole } = &mut prefs;
-        let all: [(&str, &str, &mut bool); 4] = [
+        let Prefs { cs2, tags, highlights, play, whole } = &mut prefs;
+        let all: [(&str, &str, &mut bool); 5] = [
             ("Counter-Strike 2 score", "Restart the game once after switching it on.", cs2),
             ("Tag clips", "Champion or map, mode, result and best kills.", tags),
             ("Highlights after every match", "The best kills in one video.", highlights),
+            ("Play of the game after every match", "The best play behind a title.", play),
             ("Record whole matches", "Needs several GB a match.", whole),
         ];
         for (label, hint, on) in all {
@@ -222,7 +223,7 @@ mod tests {
     #[test]
     fn a_problem_shows_while_its_switch_is_on() {
         let mut model = Model {
-            prefs: Prefs { cs2: true, tags: true, highlights: true, whole: false },
+            prefs: Prefs { cs2: true, tags: true, highlights: true, play: true, whole: false },
             has_channel: true,
             cs2_problem: Some("Counter-Strike 2 was not found in a Steam library.".to_owned()),
         };

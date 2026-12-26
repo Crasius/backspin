@@ -40,8 +40,8 @@ game-league.workspace = true
 nnnoiseless.workspace = true
 # The QR code a phone reads the address of a clip from.
 qrcodegen.workspace = true
-# Draws Counter-Strike 2's own emblems from the user's install.
-resvg.workspace = true
+# Draws Counter-Strike 2's own emblems from the user's install, and a play of the game's title.
+resvg = { workspace = true, features = ["raster-images", "text"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

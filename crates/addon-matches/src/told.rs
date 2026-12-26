@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use bsp_addon::message::slot::{Group, SlotLine, Tone};
 use bsp_model::clip::{Sidecar, streaks};
 
+use crate::card::Card;
 use crate::cs2::{self, Games, Played};
 use crate::matches::{Match, Matches};
-use crate::{portraits, words};
+use crate::{looks, portraits, words};
 
 /// The matches of every game the add-on reads.
 pub struct Known {
@@ -45,6 +46,29 @@ impl Known {
         } else {
             None
         }
+    }
+
+    /// The title of a play in the match of `game` that ran at `at`, without its run: the player,
+    /// where they played, and their champion with its skin, as far as it is known.
+    pub fn card(&self, game: &str, at: i64) -> Option<Card> {
+        if game != game_league::GAME.id {
+            let told = self.at(game, at)?;
+            return Some(Card { art: told.picture, name: told.group.title, ..Card::default() });
+        }
+        let found = self.league.of_clip(at)?;
+        let folder = self.league.folder();
+        let look = looks::of(folder, found);
+        let champion = looks::champion(folder, found, look.as_ref());
+        let look = look.unwrap_or_default();
+        let place = look.role.unwrap_or_else(|| words::mode(&found.mode).to_owned());
+        let place = [look.region, place].into_iter().filter(|word| !word.is_empty());
+        let place = place.collect::<Vec<_>>().join(", ");
+        let title = format!("{champion} {}", words::score(found));
+        let art = looks::art(folder, found);
+        // Without a log nobody is named: the champion stands there.
+        let is_named = !look.player.is_empty();
+        let (name, title) = if is_named { (look.player, title) } else { (title, String::new()) };
+        Some(Card { art, name, place, title, run: "" })
     }
 }
 

@@ -61,6 +61,19 @@ pub struct ExportJob {
     /// the clip without it.
     #[serde(default)]
     pub overlay: Option<InputOverlay>,
+    /// A picture over the first part of the new file; `None` shows the clip from its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Cover>,
+}
+
+/// A title over the first part of a new file: the clip plays under it, and it is wiped away at
+/// its end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cover {
+    /// A file of the picture's rows from the top, premultiplied RGBA, of the clip's size.
+    pub pixels: PathBuf,
+    /// How long it shows, the wipe included.
+    pub shown: TimeSpan,
 }
 
 /// The picture an export makes.
@@ -266,6 +279,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(overlay),
+            cover: None,
         }
     }
 
@@ -281,6 +295,10 @@ mod tests {
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0, 65] },
             overlay: None,
+            cover: Some(Cover {
+                pixels: PathBuf::from(r"C:\Temp\title.rgba"),
+                shown: TimeSpan::from_secs(3),
+            }),
             ..overlay_job()
         }
     }
@@ -337,6 +355,7 @@ mod tests {
         let short = r#"{"source":"a.mp4","destination":"b.mp4","video":{"kind":"as_source"},"sound":{"kind":"copy"}}"#;
         let job = ExportJob::from_json(short).unwrap();
         assert_eq!((job.range, job.overlay, job.sound), (None, None, SoundAsk::copy_all()));
+        assert_eq!(job.cover, None);
     }
 
     #[test]

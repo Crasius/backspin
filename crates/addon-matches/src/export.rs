@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bsp_ipc::{EXPORT_ARG, ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::Bitrate;
 
 /// `CREATE_NO_WINDOW`.
@@ -34,7 +35,6 @@ fn copy_with(
     progress: &mut dyn FnMut(u64, u64),
     is_wanted: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    remove(copy);
     let job = ExportJob {
         source: video.to_owned(),
         destination: copy.to_owned(),
@@ -42,9 +42,34 @@ fn copy_with(
         video: ask,
         sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: Vec::new() },
         overlay: None,
+        cover: None,
     };
-    let file = copy.with_extension("job.json");
     let folder = copy.parent().unwrap_or(Path::new("."));
+    make_with(recorder, &job, folder, place, progress, is_wanted).map(drop)
+}
+
+/// Runs `job` to its end, with its file in `folder`; the new file's length. `place` as in [`copy`].
+pub fn make(
+    job: &ExportJob,
+    folder: &Path,
+    place: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<TimeSpan, String> {
+    let recorder = recorder().ok_or("Backspin's recorder was not found.")?;
+    make_with(&recorder, job, folder, place, progress, &|| true)
+}
+
+fn make_with(
+    recorder: &Path,
+    job: &ExportJob,
+    folder: &Path,
+    place: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    is_wanted: &dyn Fn() -> bool,
+) -> Result<TimeSpan, String> {
+    remove(&job.destination);
+    let name = job.destination.with_extension("job.json");
+    let file = folder.join(name.file_name().unwrap_or_default());
     let written = job.to_json().map_err(io::Error::from);
     written
         .and_then(|text| std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, text)))
@@ -61,7 +86,7 @@ fn work(
     place: &str,
     progress: &mut dyn FnMut(u64, u64),
     is_wanted: &dyn Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<TimeSpan, String> {
     let mut command = Command::new(recorder);
     command.arg(EXPORT_ARG).arg(file).creation_flags(NO_WINDOW);
     // Its input stays open while it works: the end of it means cancel.
@@ -77,7 +102,7 @@ fn work(
             Some(ExportNotice::Progress { frames_done, frames, .. }) => {
                 progress(frames_done, frames);
             }
-            Some(ExportNotice::Done { .. }) => ended = Ok(()),
+            Some(ExportNotice::Done { duration, .. }) => ended = Ok(duration),
             Some(ExportNotice::Failed { reason, detail }) => {
                 tracing::warn!(?reason, "The copy failed: {detail}");
                 ended = Err(match reason {
@@ -99,6 +124,10 @@ fn work(
 
 /// The recorder's program: two folders above the add-on's (`addons\matches\`).
 fn recorder() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(recorder) = std::env::var_os("BSP_RECORDER") {
+        return Some(recorder.into());
+    }
     let own = std::env::current_exe().ok()?;
     let base = own.ancestors().nth(3)?;
     Some(base.join(bsp_model::exe::RECORDER)).filter(|exe| exe.is_file())

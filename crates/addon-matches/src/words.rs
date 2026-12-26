@@ -19,7 +19,7 @@ pub fn beside_portrait(found: &Match) -> String {
     result(found).map_or_else(|| score.clone(), |result| format!("{score} {result}"))
 }
 
-fn score(found: &Match) -> String {
+pub fn score(found: &Match) -> String {
     format!("{}/{}/{}", found.kills, found.deaths, found.assists)
 }
 
@@ -58,6 +58,38 @@ pub fn mode(id: &str) -> &str {
         "PRACTICETOOL" => "Practice Tool",
         other => other,
     }
+}
+
+/// What the players call the server the client names `platform`.
+pub fn region(platform: &str) -> &str {
+    match platform {
+        "LA1" => "LAN",
+        "LA2" => "LAS",
+        "NA1" => "NA",
+        "EUW1" => "EUW",
+        "EUN1" => "EUNE",
+        "BR1" => "BR",
+        "TR1" => "TR",
+        "JP1" => "JP",
+        "OC1" => "OCE",
+        "ME1" => "MENA",
+        "SG2" => "SEA",
+        "TW2" => "TW",
+        "VN2" => "VN",
+        other => other,
+    }
+}
+
+/// The player by the role the game's log names; `None` in a mode without roles.
+pub fn role(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "TOP" => "Top player",
+        "JUNGLE" => "Jungle player",
+        "MIDDLE" => "Mid player",
+        "BOTTOM" => "Bot player",
+        "UTILITY" => "Support player",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

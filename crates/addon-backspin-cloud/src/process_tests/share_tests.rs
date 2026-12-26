@@ -320,9 +320,9 @@ fn net_a_link_that_is_not_made_leaves_nothing_behind() {
     let rig = sharing();
     let _video = rig.mp4(1, 2);
     let running = started(&rig);
-    *rig.worker.work.lock().expect(OWN) = Work::Fails(ExportFailure::TenBit);
-    let why = running.done(running.pick((SHARE_LINK, Some("small")), 1)).expect_err("HDR");
-    assert!(why.contains("HDR") && why.contains("original quality"), "{why}");
+    *rig.worker.work.lock().expect(OWN) = Work::Fails(ExportFailure::NoEncoder);
+    let why = running.done(running.pick((SHARE_LINK, Some("small")), 1)).expect_err("refused");
+    assert!(why.contains("graphics card") && why.contains("original quality"), "{why}");
 
     *rig.worker.work.lock().expect(OWN) = Work::Waits;
     let job = running.pick((SHARE_LINK, Some("original")), 1);

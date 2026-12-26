@@ -102,8 +102,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bsp_encode::{
-    DrainWait, EncodeError, Encoder, EncoderConfig, InputFormat, InputId, KeyframeRequest,
-    SubmitOutcome,
+    DrainWait, EncodeError, Encoder, EncoderConfig, InputId, KeyframeRequest, SubmitOutcome,
 };
 use bsp_gpu::{DeviceRemoval, GpuDevice};
 use bsp_i18n::t;
@@ -603,11 +602,9 @@ impl EncodeThread {
     /// Open and The kept level).
     fn open(&self, size: FrameSize) -> Result<(Encoder, TrackSpec), String> {
         let backend = self.parts.health.backend();
-        let mut config =
+        // 4:4:4 as the control thread decided.
+        let config =
             EncoderConfig::from_settings(&self.parts.recording, backend, size.width, size.height);
-        // SDR only (an HDR capture is tone-mapped); 4:4:4 as the control thread decided.
-        config.format =
-            if self.parts.recording.full_chroma { InputFormat::Ayuv } else { InputFormat::Nv12 };
         stream::open(&self.parts.device, config, &self.parts.specs, self.rate)
     }
 

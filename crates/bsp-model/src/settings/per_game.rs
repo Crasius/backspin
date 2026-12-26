@@ -64,8 +64,6 @@ pub struct RecordingOverrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_clip_length: Option<TimeSpan>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hdr: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub full_chroma: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capture: Option<CaptureSource>,
@@ -211,7 +209,6 @@ game_fields! {
         BufferStorage => buffer_storage,
         ClipLength => clip_length,
         ShortClipLength => short_clip_length,
-        Hdr => hdr,
         /// 4:4:4.
         FullChroma => full_chroma,
         Capture => capture,

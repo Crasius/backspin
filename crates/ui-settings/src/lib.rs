@@ -1,7 +1,7 @@
 //! The settings: eight pages beside the app's settings sidebar, [`Page`]:
 //!
 //! - **Recording**: Video (codec, frame rate, resolution, quality by bitrate or constant
-//!   quality, HDR), Replay buffer (keep the last, start with the game, the clip lengths, and on
+//!   quality), Replay buffer (keep the last, start with the game, the clip lengths, and on
 //!   an SSD whether it keeps its blocks in RAM or on the SSD, module `drive`) and Capture (what
 //!   is recorded, the cursor, the graphics card).
 //! - **Audio**: the tracks (game sound, other apps, microphone and its device, the microphone's

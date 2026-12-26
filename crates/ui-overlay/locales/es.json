@@ -179,7 +179,7 @@
       "hide": "Ocultar la tecla elegida",
       "zoom": "Zoom en el puntero",
       "undo": "Deshacer; Ctrl+Y rehace",
-      "back": "Lista o arrastre, luego Diseño, luego salir",
+      "back": "Cancelar y volver un nivel",
       "name": "Atajos"
     },
     "keys_shown": "Teclas visibles",

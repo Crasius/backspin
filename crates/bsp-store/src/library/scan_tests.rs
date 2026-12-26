@@ -1,11 +1,11 @@
 use std::fs;
 
 use bsp_model::clip::ClipPlace;
-use bsp_model::clip::{ClipKind, ClipMarker, Label, Trim};
+use bsp_model::clip::{ClipKind, ClipMarker, Label, PartMark, Trim};
 use bsp_model::event::Mark;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::TimeSpan;
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 
 use super::*;
@@ -322,4 +322,24 @@ fn an_index_from_before_the_moves_is_rebuilt() {
     old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("moved_from");
     fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(scan(&paths).entries.remove(0).sidecar.moved_from, [left]);
+}
+
+/// Regression: a recorder of an older version keeps the index without the parts of a joined video,
+/// whose kills of different fights then read as one run.
+#[test]
+fn an_index_from_before_the_parts_is_rebuilt() {
+    let scratch = Scratch::new("scan-index-v8");
+    let paths = scratch.paths();
+    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Export, 1_000), b"video");
+    let entry = scan(&paths).entries.remove(0);
+    let part =
+        bsp_model::clip::PartMark { at: TimeSpan::ZERO, played: WallTime::from_unix_millis(1_000) };
+    update_sidecar(&entry, |s| s.parts.push(part)).unwrap();
+    scan(&paths);
+    let index = paths.library_index_file();
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    old["version"] = serde_json::json!(8);
+    old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("parts");
+    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(scan(&paths).entries.remove(0).sidecar.parts, [part]);
 }

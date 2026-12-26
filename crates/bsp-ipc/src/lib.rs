@@ -21,6 +21,8 @@
 //! does not fit, counted. Each connection runs on its own thread; the types are plain data, so
 //! the protocol tests run without a pipe.
 
+bsp_i18n::catalog!("en", "de");
+
 pub mod addon;
 mod client;
 pub mod data;
@@ -48,7 +50,9 @@ pub use protocol::export::{
     VideoAsk,
 };
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
-pub use server::{ClientId, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer};
+pub use server::{
+    ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,
+};
 
 use frame::FrameError;
 
@@ -57,7 +61,7 @@ pub enum IpcError {
     /// Another process holds the pipe name (with the single-instance check, not one of ours).
     #[error("the pipe name {0} is in use by another process")]
     NameTaken(String),
-    /// Every server instance still has a client after [`BUSY_WAIT`].
+    /// Every server instance still has a client after the connect's wait ([`BUSY_WAIT`]).
     #[error("the recorder serves its maximum number of apps")]
     Busy,
     /// The pipe belongs to another user: someone else created it under our name.

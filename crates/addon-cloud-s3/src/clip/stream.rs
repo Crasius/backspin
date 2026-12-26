@@ -2,8 +2,7 @@
 //! bucket): [`open`] makes the clip's verified copy a `RemoteSource` and serves it on the kit's
 //! data pipes, one track.
 //!
-//! - **Allowed while a game runs.** Serving a stream the app opened is the one exception to the
-//!   contract's game clause: the user opened the clip. The fetch thread runs below normal
+//! - **Allowed while a game runs.** The user opened the clip. The fetch thread runs below normal
 //!   priority and, while a game runs, on the recorder's processors (`bsp_addon_kit::threads`).
 //! - **Wanted first.** The track's first pipe reads with `read_at`, its second with
 //!   `read_ahead_at`, so a seek's block is never fetched after the app's read-ahead
@@ -33,7 +32,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bsp_addon::message::Track;
 use bsp_addon_kit::stream::{self, BlockSource, Placement, Served, TrackSource, Want};
 use bsp_cloud::source::{RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip, fetch_layout};
+use bsp_cloud::target::TargetError;
 use bsp_cloud::verify::bare_etag;
+use bsp_i18n::{Kept, Text, kept};
 use bsp_ipc::held::HeldMap;
 use bsp_media::ByteSource as _;
 use bsp_model::clip::ClipKind;
@@ -61,10 +62,10 @@ impl Opened {
 }
 
 /// Why a stream did not open: the sentence, and whether "Try again" makes sense.
-pub(crate) type Refusal = (String, bool);
+pub(crate) type Refusal = (Kept, bool);
 
 /// Tells the app why a stream ended, in the user's words (module doc, A stream that ends).
-pub(crate) type Lost = Arc<dyn Fn(&str) + Send + Sync>;
+pub(crate) type Lost = Arc<dyn Fn(Text) + Send + Sync>;
 
 /// The remote source behind the kit's source trait (module doc, Wanted first), with its
 /// stream's handle for the map of what the cache holds.
@@ -124,15 +125,14 @@ pub(crate) fn open(
     lost: Lost,
 ) -> Result<Opened, Refusal> {
     let settings = site.settings();
-    let entry = site.entry(clip).map_err(|sentence| (sentence, false))?;
-    let no_copy =
-        || ("This clip has no copy in the cloud storage of the settings.".to_owned(), false);
+    let entry = site.entry(clip).map_err(|why| (why, false))?;
+    let no_copy = || (kept!("clip.no_copy"), false);
     let copy = Site::copy_of(&settings, &entry).filter(|copy| copy.verified).ok_or_else(no_copy)?;
-    let line = site.target(&settings, &copy.target).map_err(|sentence| (sentence, false))?;
+    let line = site.target(&settings, &copy.target).map_err(|why| (why, false))?;
     let env = env(site, setup);
     let layout = if entry.sidecar.kind == ClipKind::Recording {
-        let fetched = fetch_layout(line.as_ref(), &copy)
-            .map_err(|error| (format!("The cloud storage did not answer: {error}."), true))?;
+        let silent = |error: TargetError| (kept!("stream.no_answer", error = error.what), true);
+        let fetched = fetch_layout(line.as_ref(), &copy).map_err(silent)?;
         fetched.and_then(|layout| layout.encode().ok()).map(Arc::<[u8]>::from)
     } else {
         None
@@ -143,7 +143,7 @@ pub(crate) fn open(
         path: &entry.video_path,
         bitrate: bitrate_of(copy.size, entry.sidecar.duration),
     };
-    let disk = |error: io::Error| (format!("The clip could not be opened: {error}."), true);
+    let disk = |error: io::Error| (kept!("stream.not_opened", error = error.to_string()), true);
     let (source, stream) =
         RemoteSource::open(line, site.cache(&settings), &streamed, env).map_err(disk)?;
     let told = AtomicBool::new(false);
@@ -155,7 +155,7 @@ pub(crate) fn open(
         Ok(served) => Ok(Opened { served, stream }),
         Err(error) => {
             stream.close();
-            Err((format!("The clip's pipes did not open: {error}."), true))
+            Err((kept!("stream.no_pipes", error = error.to_string()), true))
         }
     }
 }
@@ -165,6 +165,7 @@ pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
     let (facts, gamer) = (Arc::clone(&site.facts), Arc::clone(&site.facts));
     StreamEnv {
         clock: Arc::clone(&site.clock),
+        timing: site.timing.clone(),
         placement: Arc::new(move || facts.threads.place_current()),
         // Unknown counts as a game: the recorder is not there to say (`Facts::no_game`).
         game: Arc::new(move || !gamer.no_game()),
@@ -198,9 +199,10 @@ mod tests {
         use bsp_cloud::source::{Cache, StreamEnv};
         use bsp_cloud::target::fake::{Call, FakeTarget};
         use bsp_cloud::target::{Problem, Target, TargetError};
+        use bsp_cloud::wait::Timing;
         use bsp_cloud::{CloudCopy, TargetId};
         use bsp_model::ids::ClipId;
-        use bsp_model::time::{QpcClock, WallTime};
+        use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
         let dir = std::env::temp_dir().join(format!("bsp-s3-refused-{}", std::process::id()));
         let _absent = std::fs::remove_dir_all(&dir);
@@ -220,10 +222,13 @@ mod tests {
             uploaded: WallTime::from_unix_millis(1),
             verified: true,
         };
-        let clock: Arc<dyn bsp_model::time::Clock> = Arc::new(QpcClock);
+        let wall = WallTime::from_unix_millis(1);
+        let clock: Arc<dyn bsp_model::time::Clock> =
+            Arc::new(ManualClock::new(Timestamp::from_hns(1), wall));
         let cache = Cache::open(dir.join("cache"), ByteSize::from_mib(8), Arc::clone(&clock));
         let env = StreamEnv {
             clock,
+            timing: Timing::real(),
             placement: Arc::new(|| {}),
             game: Arc::new(|| false),
             setup: StreamSetup { block: 1024, lanes: 2, ..StreamSetup::default() },
@@ -239,7 +244,7 @@ mod tests {
         let (source, stream) = RemoteSource::open(line, &cache, &clip, env).unwrap();
         let told = Arc::new(Mutex::new(Vec::new()));
         let hears = Arc::clone(&told);
-        let lost: Lost = Arc::new(move |sentence| hears.lock().unwrap().push(sentence.to_owned()));
+        let lost: Lost = Arc::new(move |why| hears.lock().unwrap().push(why.source()));
         let remote = Remote { source, stream: stream.clone(), lost, told: AtomicBool::new(false) };
         assert!(remote.read(0, &mut [0; 16], Want::Now).is_err());
         assert!(remote.read(2048, &mut [0; 16], Want::Ahead).is_err());

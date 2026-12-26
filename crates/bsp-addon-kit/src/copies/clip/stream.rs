@@ -2,8 +2,7 @@
 //! bucket): [`open`] makes the clip's verified copy a `RemoteSource` and serves it on the kit's data
 //! pipes, one track.
 //!
-//! - **Allowed while a game runs.** Serving a stream the app opened is the one exception to the
-//!   contract's game clause: the user opened the clip. The fetch thread runs below normal
+//! - **Allowed while a game runs.** The user opened the clip. The fetch thread runs below normal
 //!   priority and, while a game runs, on the recorder's processors (`crate::threads`).
 //! - **Wanted first.** The track's first pipe reads with `read_at`, its second with
 //!   `read_ahead_at`, so a seek's block is never fetched after the app's read-ahead
@@ -32,7 +31,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bsp_addon::message::Track;
 use bsp_cloud::source::{RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip, fetch_layout};
+use bsp_cloud::target::TargetError;
 use bsp_cloud::verify::bare_etag;
+use bsp_i18n::{Kept, Text, kept};
 use bsp_ipc::held::HeldMap;
 use bsp_media::ByteSource as _;
 use bsp_model::clip::ClipKind;
@@ -62,10 +63,10 @@ impl Opened {
 }
 
 /// Why a stream did not open: the sentence, and whether "Try again" makes sense.
-pub(in crate::copies) type Refusal = (String, bool);
+pub(in crate::copies) type Refusal = (Kept, bool);
 
 /// Tells the app why a stream ended, in the user's words (module doc, A stream that ends).
-pub(in crate::copies) type Lost = Arc<dyn Fn(&str) + Send + Sync>;
+pub(in crate::copies) type Lost = Arc<dyn Fn(Text) + Send + Sync>;
 
 /// The remote source behind the kit's source trait (module doc, Wanted first), with its
 /// stream's handle for the map of what the cache holds.
@@ -125,14 +126,16 @@ pub(in crate::copies) fn open(
     lost: Lost,
 ) -> Result<Opened, Refusal> {
     let (place, words) = (Arc::clone(&site.place), site.place.words());
-    let entry = site.entry(clip).map_err(|sentence| (sentence, false))?;
-    let no_copy = || (format!("This clip has no checked copy {}.", words.at), false);
+    let entry = site.entry(clip).map_err(|why| (why, false))?;
+    let no_copy = || (kept!("stream.no_copy", at = words.at), false);
     let copy = place.copy_of(&entry).filter(|copy| copy.verified).ok_or_else(no_copy)?;
-    let line = place.reach(&copy).map_err(|sentence| (sentence, false))?;
+    let line = place.reach(&copy).map_err(|why| (why, false))?;
     let env = env(site, setup);
     let layout = if entry.sidecar.kind == ClipKind::Recording {
-        let fetched = fetch_layout(line.as_ref(), &copy)
-            .map_err(|error| (format!("{} did not answer: {error}.", words.place_first), true))?;
+        let silent = |error: TargetError| {
+            (kept!("stream.no_answer", place = words.place_first, error = error.what), true)
+        };
+        let fetched = fetch_layout(line.as_ref(), &copy).map_err(silent)?;
         fetched.and_then(|layout| layout.encode().ok()).map(Arc::<[u8]>::from)
     } else {
         None
@@ -143,7 +146,7 @@ pub(in crate::copies) fn open(
         path: &entry.video_path,
         bitrate: bitrate_of(copy.size, entry.sidecar.duration),
     };
-    let disk = |error: io::Error| (format!("The clip could not be opened: {error}."), true);
+    let disk = |error: io::Error| (kept!("stream.not_opened", error = error.to_string()), true);
     let (source, stream) = RemoteSource::open(line, site.cache(), &streamed, env).map_err(disk)?;
     let told = AtomicBool::new(false);
     let remote = Remote { source, stream: stream.clone(), place, lost, told };
@@ -154,16 +157,17 @@ pub(in crate::copies) fn open(
         Ok(served) => Ok(Opened { served, stream }),
         Err(error) => {
             stream.close();
-            Err((format!("The clip's pipes did not open: {error}."), true))
+            Err((kept!("stream.no_pipes", error = error.to_string()), true))
         }
     }
 }
 
 /// What a stream of `site` runs on (module doc, Allowed while a game runs; The rate).
-pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
+pub(in crate::copies) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
     let (facts, gamer) = (Arc::clone(&site.facts), Arc::clone(&site.facts));
     StreamEnv {
         clock: Arc::clone(&site.clock),
+        timing: site.timing.clone(),
         placement: Arc::new(move || facts.threads.place_current()),
         // Unknown counts as a game: the recorder is not there to say (`Facts::no_game`).
         game: Arc::new(move || !gamer.no_game()),
@@ -173,7 +177,7 @@ pub(super) fn env(site: &Site, setup: StreamSetup) -> StreamEnv {
 
 /// A clip's bitrate over all its tracks: its size over its length. Zero for a clip without a
 /// length, which the stream reads at its slowest read-ahead.
-pub(super) fn bitrate_of(size: ByteSize, duration: TimeSpan) -> Bitrate {
+pub(in crate::copies) fn bitrate_of(size: ByteSize, duration: TimeSpan) -> Bitrate {
     let millis = u64::try_from(duration.as_millis()).unwrap_or(0);
     if millis == 0 {
         return Bitrate::from_bps(0);

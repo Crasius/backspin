@@ -1,17 +1,14 @@
 //! The stream source against the tests' data pipe server: every byte of a clip read across one
 //! pipe and across two (requirement a), an add-on that hangs (the deadline), one whose pipe
-//! breaks (the lost state) and a seek's hint.
+//! breaks (the lost state) and a seek's hint. The track's clock stands until the test moves it.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use bsp_addon::block::BLOCK_LEN;
-use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
 use super::super::fake::{Serve, pipe_name, serve_track};
 use super::*;
-use ui_theme::test_support::wait::WATCHDOG_LOOK;
-
-use crate::app::walkthrough::{WATCHDOG, Watchdog};
 
 /// `len` bytes without a short period.
 fn pattern(len: usize) -> Arc<[u8]> {
@@ -27,11 +24,13 @@ fn pattern(len: usize) -> Arc<[u8]> {
     bytes.into()
 }
 
-fn setup(pipes: Vec<String>, len: usize, deadline: TimeSpan) -> Setup {
-    setup_on(pipes, len, deadline, Arc::new(QpcClock))
+const DEADLINE: TimeSpan = TimeSpan::from_secs(30);
+
+fn clock() -> ManualClock {
+    ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1))
 }
 
-fn setup_on(pipes: Vec<String>, len: usize, deadline: TimeSpan, clock: Arc<dyn Clock>) -> Setup {
+fn setup(pipes: Vec<String>, len: usize, clock: &ManualClock) -> Setup {
     Setup {
         pipes,
         stream: 1,
@@ -40,19 +39,19 @@ fn setup_on(pipes: Vec<String>, len: usize, deadline: TimeSpan, clock: Arc<dyn C
         identity: SourceIdentity::new(b"etag").unwrap(),
         path: PathBuf::from("clip.mp4"),
         blocks: 3,
-        deadline,
-        clock,
+        deadline: DEADLINE,
+        clock: Arc::new(clock.clone()),
         wake: Arc::new(|| {}),
     }
 }
 
-/// Serves `bytes` on `count` fresh pipes and opens a source on them.
-fn served(bytes: &Arc<[u8]>, count: usize, serve: Serve) -> (PipeSource, PipeStream) {
+/// Serves `bytes` on `count` fresh pipes and opens a source on them and on `clock`.
+fn served(bytes: &Arc<[u8]>, count: usize, clock: &ManualClock) -> (PipeSource, PipeStream) {
     let pipes: Vec<String> = (0..count).map(|_| pipe_name("stream")).collect();
     for pipe in &pipes {
-        serve_track(pipe, Arc::clone(bytes), serve);
+        serve_track(pipe, Arc::clone(bytes), Serve::Blocks);
     }
-    PipeSource::open(setup(pipes, bytes.len(), TimeSpan::from_secs(30))).unwrap()
+    PipeSource::open(setup(pipes, bytes.len(), clock)).unwrap()
 }
 
 /// Reads `source` from `offset` to its end in pieces of `piece` bytes.
@@ -72,7 +71,13 @@ fn read_from(source: &PipeSource, mut offset: u64, piece: usize) -> Vec<u8> {
 fn every_byte_crosses_one_pipe_or_two_and_a_seek_reads_from_its_place() {
     let bytes = pattern(5 * BLOCK_LEN + 12_345);
     for pipes in [1, 2] {
-        let (source, stream) = served(&bytes, pipes, Serve::Blocks);
+        let clock = clock();
+        let (source, stream) = served(&bytes, pipes, &clock);
+        assert_eq!(source.read_at(0, &mut [0; 8]).unwrap(), 8);
+        // The first read counts as a seek; once it is old, the next block comes by itself.
+        clock.advance(STALE);
+        stream.clock_moved();
+        source.wait_for_block(1);
         assert_eq!(read_from(&source, 0, 300_000), &bytes[..], "{pipes} pipe(s)");
         let far = 4 * BLOCK_LEN + 17;
         assert_eq!(read_from(&source, u64::try_from(far).unwrap(), 65_536), &bytes[far..]);
@@ -85,22 +90,30 @@ fn every_byte_crosses_one_pipe_or_two_and_a_seek_reads_from_its_place() {
 }
 
 /// An add-on that holds its pipe open and never answers costs the deadline, never a hang: the
-/// read returns, timed out. How long past the deadline it took has no bound here, since a pause
-/// of the whole process lengthens it (`walkthrough::Watchdog`).
+/// read waits while the deadline has not come, and returns, timed out, once it has. The UI is woken
+/// for both states, or "Buffering" would stand until something else drew a frame.
 #[test]
 fn an_addon_that_never_answers_loses_the_stream_after_the_deadline() {
     let bytes = pattern(BLOCK_LEN);
     let pipe = pipe_name("hang");
-    serve_track(&pipe, Arc::clone(&bytes), Serve::Hang);
-    let deadline = TimeSpan::from_millis(300);
-    let (source, stream) = PipeSource::open(setup(vec![pipe], bytes.len(), deadline)).unwrap();
-    let started = QpcClock.now();
-    let failed = source.read_at(0, &mut [0; 16]).unwrap_err();
-    let took = QpcClock.now().since(started);
+    let (asked, asks) = mpsc::channel();
+    let hang = Serve::Hang(Arc::new(move || asked.send(()).unwrap()));
+    serve_track(&pipe, Arc::clone(&bytes), hang);
+    let clock = clock();
+    let (wake, wakes) = mpsc::channel();
+    let wake: Wake = Arc::new(move || wake.send(()).unwrap());
+    let setup = Setup { wake, ..setup(vec![pipe], bytes.len(), &clock) };
+    let (source, stream) = PipeSource::open(setup).unwrap();
+    let reader = std::thread::spawn(move || source.read_at(0, &mut [0; 16]).unwrap_err());
+    wakes.recv().unwrap();
+    assert_eq!(stream.state(), PipeState::Buffering, "the deadline has not come");
+    asks.recv().unwrap();
+    clock.advance(DEADLINE);
+    stream.clock_moved();
+    let failed = reader.join().unwrap();
     assert_eq!(failed.kind(), io::ErrorKind::TimedOut, "{failed}");
-    assert!(took >= deadline, "{took:?}");
+    wakes.recv().unwrap();
     assert_eq!(stream.state(), PipeState::Lost);
-    drop(source);
 }
 
 /// The add-on ended: its pipe breaks, the waiting read fails at once and the state says lost.
@@ -114,10 +127,7 @@ fn a_broken_pipe_or_a_lost_link_fails_the_read() {
     let bytes = pattern(2 * BLOCK_LEN);
     let pipe = pipe_name("stream");
     serve_track(&pipe, Arc::clone(&bytes), Serve::Blocks);
-    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1)));
-    let deadline = TimeSpan::from_secs(30);
-    let (source, stream) =
-        PipeSource::open(setup_on(vec![pipe], bytes.len(), deadline, clock)).unwrap();
+    let (source, stream) = PipeSource::open(setup(vec![pipe], bytes.len(), &clock())).unwrap();
     assert_eq!(source.read_at(0, &mut [0; 8]).unwrap(), 8);
     stream.lose(None);
     assert_eq!(stream.state(), PipeState::Lost);
@@ -131,13 +141,10 @@ fn a_broken_pipe_or_a_lost_link_fails_the_read() {
 #[test]
 fn a_hint_fetches_a_seeks_block_before_its_read() {
     let bytes = pattern(6 * BLOCK_LEN);
-    let (source, stream) = served(&bytes, 2, Serve::Blocks);
+    let (source, stream) = served(&bytes, 2, &clock());
     let far = 5 * BLOCK + 3;
     source.will_read(far);
-    let mut watchdog = Watchdog::new(WATCHDOG);
-    while !source.holds_within(5, WATCHDOG_LOOK) {
-        assert!(!watchdog.expired(), "never fetched");
-    }
+    source.wait_for_block(5);
     let mut buf = [0; 8];
     assert_eq!(source.read_at(far, &mut buf).unwrap(), 8);
     let at = usize::try_from(far).unwrap();

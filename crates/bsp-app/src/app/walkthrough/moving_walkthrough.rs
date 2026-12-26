@@ -42,7 +42,7 @@ use crate::app::parts::AddonParts;
 const S3: &str = "cloud-s3";
 const SHARE: &str = "share";
 const CLOUD: &str = "backspin-cloud";
-const S3_NAME: &str = "Cloud storage (S3)";
+const S3_NAME: &str = "Private Cloud";
 const SHARE_NAME: &str = "Network share (NAS)";
 const START: &str = "Start moving the clips";
 const STOP: &str = "Stop moving clips";
@@ -245,7 +245,7 @@ impl Yard {
 }
 
 fn done(job: u64, outcome: Outcome) -> FromAddon {
-    FromAddon::Done { job, outcome, sentence: None }
+    FromAddon::Done { job, outcome, sentence: None, copies: None }
 }
 
 fn failed(job: u64, why: &str) -> FromAddon {
@@ -272,7 +272,7 @@ fn record(entry: &ClipEntry, place: &str, stands: bool) {
 struct Dials(Vec<(&'static str, Arc<FakeDial>)>);
 
 impl Dial for Dials {
-    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, String> {
+    fn dial(&self, addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
         self.of(&addon.id).dial(addon, deliver)
     }
 }
@@ -295,6 +295,9 @@ fn start(world: World, yard: &Arc<Yard>, on: &[&'static str]) -> (Stage, Arc<Dia
     let mut parts = world.parts();
     parts.addons = AddonParts { found: found.collect(), dial: Arc::clone(&dials) as _ };
     let mut stage = world.start_with(parts);
+    for (_, dial) in &dials.0 {
+        dial.set_wake(stage.wakes.wake());
+    }
     for id in on {
         until_ready(&mut stage, id);
     }
@@ -373,7 +376,7 @@ fn clips_go_from_s3_to_backspin_cloud_and_leave_s3_once_they_are_checked() {
     let status = Status { activity: Activity::Waiting, space: Some(space), ..Status::default() };
     dials.of(CLOUD).push(FromAddon::Status(status));
     stage.settle();
-    assert!(has(&stage, "Copies in Cloud storage (S3)") && has(&stage, "2 clips, 32\u{a0}B"));
+    assert!(has(&stage, "Copies in Private Cloud") && has(&stage, "2 clips, 32\u{a0}B"));
     assert!(stage.harness.query_by_label_contains("add-on").is_none(), "the user reads of places");
     stage.audit("the plan of a move");
     delete_copies(&mut stage);
@@ -629,21 +632,6 @@ fn a_place_that_ends_is_waited_for() {
     assert_eq!(yard.asked(), DELETING[1..]);
 }
 
-/// A clip on its way is not trimmed or re-encoded meanwhile.
-#[test]
-fn the_clip_on_its_way_belongs_to_the_move() {
-    let (world, yard) = (world("moving-holds", &[S3, CLOUD]), Yard::new());
-    yard.clip(&world, 1, S3, false);
-    yard.clip(&world, 2, S3, false);
-    yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 2));
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    press(&mut stage, START);
-    stage.until_outside("the fetch", || yard.held.lock().unwrap().is_some());
-    let app = stage.harness.state();
-    let holds = |n| crate::app::addons::moving::holds(app, ClipId::from_u128(n));
-    assert_eq!((holds(1), holds(2)), (false, true));
-}
-
 const LOOKS: [(Theme, &str); 2] = [(Theme::Dark, "dark"), (Theme::Light, "light")];
 
 fn shoot(stage: &mut Stage, name: &str) {
@@ -722,7 +710,6 @@ fn the_moving_shots() {
     press(&mut stage, STOP);
     until_says(&mut stage, "Fetched for the move");
     shoot(&mut stage, "move-left");
-    stage.harness.query_all_by_role_and_label(Role::Button, "Try again: move clips").last();
 }
 
 #[test]

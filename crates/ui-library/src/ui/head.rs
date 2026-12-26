@@ -15,6 +15,7 @@
 //! filter and this button are the head's square buttons, as the gear is
 //! (`ui_widgets::controls::dropdown::HeadButton`).
 
+use bsp_i18n::t;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 use ui_theme::theme::{icons, tokens};
 use ui_widgets::controls::dropdown::HeadButton;
@@ -22,8 +23,7 @@ use ui_widgets::controls::field::{self, SearchLook};
 
 use super::{Page, filters};
 
-/// The search's hint and its outer width: 300 and 12 of padding at either side, 324 across.
-pub const SEARCH_HINT: &str = "Search clips or tags";
+/// The search's outer width: 300 and 12 of padding at either side, 324 across.
 const SEARCH_WIDTH: f32 = tokens::SEARCH_WIDTH + 2.0 * SEARCH_PAD;
 const SEARCH_PAD: f32 = 12.0;
 /// The narrowest search: its hint still reads in full (our own number).
@@ -75,8 +75,8 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
 
 /// Opens the collections rail; without room for it beside the details panel, that closes.
 fn rail_button(ui: &mut Ui, page: &mut Page<'_>) {
-    const TIP: &str = "Show collections (Ctrl+B)";
-    if HeadButton::new(icons::SIDEBAR_SIMPLE, (TIP, TIP)).show(ui).clicked() {
+    let tip = t!("head.show_rail");
+    if HeadButton::new(icons::SIDEBAR_SIMPLE, (tip, tip)).show(ui).clicked() {
         page.state.collections.is_closed = false;
         if super::rail_is_hidden(ui, page.state) {
             super::set_details(page.state, false);
@@ -89,12 +89,12 @@ fn search(ui: &mut Ui, query: &mut String, buttons: f32) {
     let beside = buttons * (GAP + tokens::HEAD_CONTROL) + HEAD_DRAG_ROOM;
 
     let width = (ui.available_width() - beside).clamp(SEARCH_MIN, SEARCH_WIDTH);
-    let response = field::search_field(ui, query, (SEARCH_HINT, SearchLook::Header), width);
+    let response = field::search_field(ui, query, (t!("head.search"), SearchLook::Header), width);
     if ui.is_enabled() && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F)) {
         response.request_focus();
     }
     if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {
         query.clear();
     }
-    response.on_hover_text("Search clips or tags (Ctrl+F)");
+    response.on_hover_text(t!("head.search_tip"));
 }

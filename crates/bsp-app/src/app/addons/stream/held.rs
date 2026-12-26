@@ -4,8 +4,9 @@
 //!
 //! - **No polling.** The add-on answers a request when its map differs from the version the
 //!   request names, so the thread waits in its read while nothing changes.
-//! - **At most [`PAUSE`] apart.** While blocks land the map changes with each of them; the
-//!   thread rests between two asks, so the UI is woken a few times a second, not per block.
+//! - **At least [`PAUSE`] apart.** While blocks land the map changes with each of them; the
+//!   thread rests between two asks, so the UI is woken a few times a second, not per block. The
+//!   rest passes on the track's clock, and the close ends it.
 //! - **The UI** reads [`Held::spans`], a short lock and a shared slice, and is woken only when
 //!   the spans changed.
 //! - **The end.** The thread ends when the add-on says the stream ended, when the pipe breaks,
@@ -15,16 +16,16 @@
 use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BlockRequest, BlockStatus};
 use bsp_ipc::data;
 use bsp_ipc::held::HeldMap;
+use bsp_model::time::TimeSpan;
 
 use super::Shared;
 
 /// The rest between two asks (module doc; our own).
-const PAUSE: Duration = Duration::from_millis(150);
+const PAUSE: TimeSpan = TimeSpan::from_millis(150);
 /// Bytes of the largest map the app reads (our own): one bit per piece, so half a million
 /// pieces, 256 GiB in pieces of 512 KiB.
 const MAP_ROOM: usize = 64 << 10;
@@ -51,6 +52,13 @@ impl Held {
     pub fn spans(&self) -> Option<(u64, Spans)> {
         let spans = self.0.spans.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
         Some((self.0.version.load(Ordering::Acquire), spans))
+    }
+
+    /// Whether the add-on holds the whole track.
+    pub(super) fn is_whole(&self) -> bool {
+        self.spans().is_some_and(
+            |(_, spans)| matches!(*spans, [(start, end)] if start <= 0.0 && end >= 1.0),
+        )
     }
 
     fn set(&self, spans: Vec<(f32, f32)>) -> bool {
@@ -80,13 +88,20 @@ impl Watch {
         let mut buffer = vec![0_u8; ANSWER_HEAD + MAP_ROOM];
         let mut seen = 0_u64;
         while !shared.inner().closed {
+            let rested = shared.clock.now() + PAUSE;
             let request = BlockRequest { stream, track, block: seen };
             let Some(map) = round_trip(&pipe, request, &mut buffer) else { return };
             seen = map.version;
             if held.set(map.spans()) {
+                // Under the lock, so nobody who just saw the old map misses it.
+                drop(shared.inner());
+                shared.changed.notify_all();
                 wake();
             }
-            std::thread::park_timeout(PAUSE);
+            let mut inner = shared.inner();
+            while !inner.closed && shared.clock.now() < rested {
+                inner = shared.wait(inner, Some(rested));
+            }
         }
     }
 }

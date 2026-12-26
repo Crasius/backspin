@@ -1,0 +1,128 @@
+{
+  "damage": {
+    "few": "{amount} damage",
+    "many": "{amount}k damage"
+  },
+  "clips": {
+    "recorded": "{kills, plural, one {# kill} other {# kills}} recorded",
+    "gone": "This clip is gone.",
+    "few_kills": "The clips of this match do not hold enough kills for a video.",
+    "no_kill": "The clips of this match hold no kill and no assist.",
+    "one_match": "This day has only one match to show.",
+    "not_offered": "This add-on does not offer that.",
+    "about": "{match}. {details}. {count, plural, one {# clip} other {# clips}} from this match.",
+    "copied": "Copied: {text}",
+    "busy": "Matches is working on another clip."
+  },
+  "menu": {
+    "highlights": "Make a highlights video",
+    "play": "Make the play of the game",
+    "day": "Make the best of the day",
+    "clean": "Clean the microphone in a copy",
+    "discord": "Send to Discord",
+    "phone": "Send to phone"
+  },
+  "discord": {
+    "ask": "Send this clip to Discord?",
+    "who": "Everyone in the channel you set up can watch it.",
+    "send": "Send",
+    "no_channel": "No Discord channel is set in the add-on's settings.",
+    "clip": "The clip: {error}.",
+    "sent": "Sent to Discord.",
+    "unreachable": "Discord could not be reached.",
+    "unknown": "Discord does not know the channel's webhook any more. Set a new one.",
+    "too_large": "The clip is too large for this Discord server.",
+    "wait": "Discord takes no more for now. Try again in a minute.",
+    "refused": "Discord did not take the clip (error {status})."
+  },
+  "cs2": {
+    "not_found": "Counter-Strike 2 was not found in a Steam library.",
+    "key": "The key was not kept: {error}.",
+    "listener": "No listener: {error}.",
+    "file": "Counter-Strike 2's file was not written: {error}."
+  },
+  "export": {
+    "no_recorder": "Backspin's recorder was not found.",
+    "no_job": "The job was not written: {error}.",
+    "failed": "The export: {error}.",
+    "no_result": "The copy ended without a result.",
+    "too_long": "The clip is too long for {place, select, phone {the phone} discord {Discord} other {this play}}. Shorten it in Trim.",
+    "no_encoder": "No hardware encoder is free. Close other programs that record.",
+    "not_made": "A copy for {place, select, phone {the phone} discord {Discord} other {this play}} could not be made."
+  },
+  "jobs": {
+    "highlights": "The highlights video was not made: {error}.",
+    "play": "The play of the game was not made. {error}",
+    "clean_made": "Made a copy with a clean microphone.",
+    "clean_failed": "The copy was not made: {error}.",
+    "busy": "Matches is still working on another clip. Try again when it is done.",
+    "not_started": "The work did not start: {error}."
+  },
+  "made": {
+    "highlights": "Made {title}: {kills, plural, one {# kill} other {# kills}} in {length}.",
+    "play": "Made {title}.",
+    "play_for": "Made {title}, chosen for: {why}."
+  },
+  "play": {
+    "parts": "{kills, plural, =0 {} one {# kill} other {# kills}}{both, select, true { and } other {}}{assists, plural, =0 {} one {# assist} other {# assists}}",
+    "streak": "{kills} kill streak"
+  },
+  "page": {
+    "play": "Play of the game after every match",
+    "play_hint": "The best run of kills behind a title.",
+    "how": "How the play is chosen:\n1. The longest run of kills: a penta kill before a quadra kill, an ace before a 4K.\n2. Of equal ones, the one with more kills, then the shorter one.\n3. Without a multi-kill, the moment with the most kills and assists. The title then also shows the damage of the match.",
+    "webhook": "Channel webhook",
+    "stored": "Stored. Paste one to replace it.",
+    "from": "From the channel in Discord.",
+    "channel": "Channel",
+    "remove": "Remove",
+    "save": "Save",
+    "wrong": "This is no Discord webhook address.",
+    "has_channel": "A clip's menu has Send to Discord. Nothing is sent by itself.",
+    "where": "In Discord: Edit channel, Integrations, Webhooks, Copy URL.",
+    "title": "Matches",
+    "cs2": "Counter-Strike 2 score",
+    "cs2_hint": "Restart the game once after switching it on.",
+    "tags": "Tag clips",
+    "tags_hint": "Champion or map, mode, result and best kills.",
+    "highlights": "Highlights after every match",
+    "highlights_hint": "The best kills in one video.",
+    "whole": "Record whole matches",
+    "whole_hint": "Needs several GB a match.",
+    "no_view": "Matches has no view {view}.",
+    "not_opened": "The page did not open: {error}."
+  },
+  "phone": {
+    "windows": "If Windows asks, allow Backspin Matches on your network. Use this only on a network you trust: the video is not encrypted on its way.",
+    "preparing": "Making a copy for the phone: {percent}%",
+    "scan": "Scan this with the phone's camera, on the same Wi-Fi network.",
+    "saved": "The phone has the whole video. You can close this.",
+    "close": "Close",
+    "code": "QR code with the address of the video",
+    "no_random": "Windows gave no random number: {error}.",
+    "no_network": "This PC is in no home network.",
+    "no_port": "Windows gave no port: {error}.",
+    "no_answer": "The port does not answer: {error}.",
+    "no_code": "The address fits in no QR code.",
+    "expired": "The address has expired. Open this again for a new one."
+  },
+  "match": {
+    "victory": "Victory",
+    "defeat": "Defeat",
+    "draw": "Draw",
+    "place": "{place, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place"
+  },
+  "mode": {
+    "rift": "Summoner's Rift",
+    "mayhem": "ARAM: Mayhem",
+    "arena": "Arena",
+    "practice": "Practice Tool"
+  },
+  "role": {
+    "top": "Top player",
+    "jungle": "Jungle player",
+    "mid": "Mid player",
+    "bot": "Bot player",
+    "support": "Support player"
+  }
+}

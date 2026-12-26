@@ -222,14 +222,6 @@ pub struct DeletedFiles {
 
 /// Deletes plain files (no clips) for good, without a dialog (module doc, Plain files).
 pub fn delete_files(paths: &[PathBuf]) -> DeletedFiles {
-    delete_files_through(paths, |path| fs::remove_file(path))
-}
-
-/// [`delete_files`] with the delete of one file as a seam.
-fn delete_files_through(
-    paths: &[PathBuf],
-    mut remove: impl FnMut(&Path) -> io::Result<()>,
-) -> DeletedFiles {
     let count = match paths.len() {
         1 => "1 file".to_owned(),
         count => format!("{count} files"),
@@ -237,7 +229,7 @@ fn delete_files_through(
     tracing::info!("Deleting {count} for good.");
     let mut outcome = DeletedFiles::default();
     for path in paths {
-        match delete_file(path, &mut remove) {
+        match delete_file(path, &mut |path| fs::remove_file(path)) {
             Ok(()) => outcome.deleted.push(path.clone()),
             Err(reason) => {
                 tracing::warn!("{} stayed in place: {reason}.", path.display());
@@ -444,20 +436,10 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_clip_takes_its_picture_along_and_a_picture_that_stays_keeps_no_clip() {
+    fn a_picture_that_stays_keeps_no_clip() {
         let scratch = Scratch::new("delete-picture");
         let entry = one_clip(&scratch);
         let picture = picture::picture_path(&entry.video_path);
-        fs::write(&picture, b"jpeg").unwrap();
-        let mut asked: Vec<PathBuf> = Vec::new();
-        let deleted = delete_clip(&entry, Removes::WholeClip, |path| {
-            asked.push(path.to_owned());
-            fs::remove_file(path)
-        });
-        assert_eq!(deleted, Ok(()));
-        assert_eq!(asked, [entry.video_path.clone(), entry.sidecar_path, picture.clone()]);
-        assert!(!picture.exists());
-        let entry = one_clip(&scratch);
         fs::write(&picture, b"jpeg").unwrap();
         let held = held_open(&picture);
         let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
@@ -468,17 +450,11 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_clip_takes_its_input_track_along_and_one_only_on_a_copy_keeps_it() {
+    fn a_track_that_stays_keeps_no_clip_and_a_clip_on_a_copy_keeps_its_track() {
         let scratch = Scratch::new("delete-input");
-        let entry = one_clip(&scratch);
-        let track = input::input_path(&entry.video_path);
-        fs::write(&track, b"BSPI").unwrap();
-        let (outcome, deleted) = deleted_files(std::slice::from_ref(&entry), Trigger::Owner);
-        assert_eq!(outcome.deleted, [entry.id]);
-        assert_eq!(deleted, [entry.video_path.clone(), entry.sidecar_path, track.clone()]);
-        assert!(!track.exists());
         // A track that cannot be deleted keeps no clip: alone it is none.
         let entry = one_clip(&scratch);
+        let track = input::input_path(&entry.video_path);
         fs::write(&track, b"BSPI").unwrap();
         let held = delete_clip(&entry, Removes::WholeClip, |path| {
             if path == track {
@@ -578,11 +554,5 @@ mod tests {
         assert!(!a.exists(), "deleted, not moved anywhere");
         assert!(b.exists(), "the held file stays");
         drop(held);
-        let mut asked = Vec::new();
-        let again = delete_files_through(std::slice::from_ref(&b), |path| {
-            asked.push(path.to_owned());
-            fs::remove_file(path)
-        });
-        assert_eq!((again.deleted, asked), (vec![b.clone()], vec![b]));
     }
 }

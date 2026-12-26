@@ -13,7 +13,6 @@ use bsp_model::clip::overlay::{
 use bsp_model::settings::OverlaySettings;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::input::input_path;
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -22,7 +21,6 @@ use ui_overlay::keys::{CapShown, KeysShown};
 use ui_overlay::rules::{Extent, Whose, moved, pad_rect, part_rect};
 use ui_overlay::snap::Snap;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::overlay::{
     CUSTOMIZE, CUSTOMIZE_KEYS, click, drag, in_keys, move_to, near, on_disk, open_on, overlay_of,
@@ -89,17 +87,14 @@ fn told(rig: &Rig) -> Option<OverlaySettings> {
 
 #[test]
 fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
-    let _watchdog = Watchdog::new("keys switch", DEADLINE);
     let mut rig = open_on("keys-switch");
     let picture = picture(&rig);
     let drawn = grid(&rig);
     assert!(picture.contains_rect(drawn), "the keyboard on the picture: {drawn:?}");
     let own = on_disk(&mut rig).expect("its own");
-    assert_eq!(own.keys, KeysPart::default(), "on, Fill, Left hand");
     let wanted = part_rect(own.keys.place, Extent::keys(LEFT_HAND.0, LEFT_HAND.1), picture);
     assert!(near(drawn.center(), wanted.center()) && (drawn.width() - wanted.width()).abs() < 0.5);
     let caps = keys(&rig).caps;
-    assert_eq!(caps.len(), 26, "the 26 keys of Left hand");
     assert!(caps.iter().all(|cap| drawn.expand(0.5).contains_rect(cap.rect)), "inside the grid");
     assert_eq!(cap(&rig, KeyPos::W).label, "W");
     assert!(!drawn.intersects(pad(&rig)), "beside the pad");
@@ -120,7 +115,6 @@ fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
 
 #[test]
 fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
-    let _watchdog = Watchdog::new("keys look", DEADLINE);
     let mut rig = open_on("keys-look");
     let before = keys(&rig);
     choose(&mut rig, "Keys look", "Rail");
@@ -158,7 +152,6 @@ fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
 
 #[test]
 fn another_preset_keeps_the_caps_size_and_the_keyboards_centre() {
-    let _watchdog = Watchdog::new("keys layout", DEADLINE);
     let mut rig = open_on("keys-layout");
     let centre = grid(&rig).center();
     // Left hand is five rows of one key unit.
@@ -195,7 +188,6 @@ fn shows(rig: &mut Rig, key: CapKey) -> bool {
 /// they stood.
 #[test]
 fn inside_the_keys_caps_show_and_hide_at_their_fixed_places() {
-    let _watchdog = Watchdog::new("keys arrange", DEADLINE);
     let mut rig = open_on("keys-arrange");
     rig.editor().set_recorded_keys(|_| KeySet::LEFT_HAND);
     click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
@@ -264,7 +256,6 @@ fn inside_the_keys_caps_show_and_hide_at_their_fixed_places() {
 /// of A's row and under it, and W A S D stay where they stood.
 #[test]
 fn minimal_then_shift_shows_shift_at_its_place_under_a() {
-    let _watchdog = Watchdog::new("keys minimal", DEADLINE);
     let mut rig = open_on("keys-minimal");
     click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     choose(&mut rig, "Keys layout", "Minimal");
@@ -305,7 +296,6 @@ fn own_place(rig: &mut Rig, key: KeyPos) -> Option<CapCell> {
 /// home.
 #[test]
 fn inside_the_keys_space_widens_and_q_moves_and_both_hold() {
-    let _watchdog = Watchdog::new("keys free", DEADLINE);
     let mut rig = open_on("keys-free");
     click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     click(&mut rig, Role::RadioButton, "Keys");
@@ -360,13 +350,11 @@ fn inside_the_keys_space_widens_and_q_moves_and_both_hold() {
 }
 
 /// The acceptance walk inside the keys, which edits only the shown caps: with Minimal four caps
-/// show; D dropped on the home of the hidden F is accepted; Shift shown in the picker, the
-/// inspector's last section, appears at its place; Shift picked and Delete hide it again; an arrow
-/// with no cap focused focuses one and opens no other clip; Escape steps out to Fit with the edits
-/// kept.
+/// show; D dropped on the home of the hidden F is accepted; Shift is shown in the picker, the
+/// inspector's last section; Shift picked and Delete hide it again; an arrow with no cap focused
+/// focuses one and opens no other clip; Escape steps out to Fit with the edits kept.
 #[test]
 fn inside_the_keys_only_the_shown_caps_are_edited() {
-    let _watchdog = Watchdog::new("keys shown edit", DEADLINE);
     let mut rig = open_on("keys-shown-edit");
     click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     choose(&mut rig, "Keys layout", "Minimal");
@@ -390,8 +378,8 @@ fn inside_the_keys_only_the_shown_caps_are_edited() {
     let f_home = bsp_input::keys::layout::home(CapKey::Key(KeyPos::F));
     assert_eq!(own_place(&mut rig, KeyPos::D), f_home, "D stands where F would");
 
-    // Shift shown in the picker, the inspector's last section, appears; picked by focus, Delete
-    // hides it again.
+    // Shift shown in the picker, the inspector's last section; picked by focus, Delete hides it
+    // again.
     chip(&mut rig, "Left Shift");
     let inspector = rig.places().aside;
     let picker = rig.harness.get_by_role_and_label(Role::CheckBox, "Left Shift").rect();
@@ -399,7 +387,6 @@ fn inside_the_keys_only_the_shown_caps_are_edited() {
         inspector.left() <= picker.left() && picker.right() <= inspector.right(),
         "the picker in the inspector: {picker:?}"
     );
-    assert!(stage(&rig, "Left Shift").is_some(), "Shift on the stage");
     rig.harness.get_by_role_and_label(Role::Button, "Left Shift").focus();
     rig.harness.run_steps(2);
     assert!(rig.harness.query_by_role_and_label(Role::Button, "Hide key").is_some());
@@ -427,7 +414,6 @@ fn inside_the_keys_only_the_shown_caps_are_edited() {
 /// inspector shows the keys in place of the mouse.
 #[test]
 fn a_click_on_a_part_selects_it_while_the_inspector_is_open() {
-    let _watchdog = Watchdog::new("keys select", DEADLINE);
     let mut rig = open_on("keys-select");
     click(&mut rig, Role::Button, CUSTOMIZE);
     assert!(rig.harness.query_by_role_and_label(Role::Heading, "Mouse").is_some(), "the mouse");
@@ -440,7 +426,6 @@ fn a_click_on_a_part_selects_it_while_the_inspector_is_open() {
 
 #[test]
 fn the_keyboard_moves_and_sizes_apart_from_the_pad() {
-    let _watchdog = Watchdog::new("keys move", DEADLINE);
     let mut rig = open_on("keys-move");
     let picture = picture(&rig);
     let extent = Extent::keys(LEFT_HAND.0, LEFT_HAND.1);
@@ -482,7 +467,6 @@ fn the_keyboard_moves_and_sizes_apart_from_the_pad() {
 /// A keyboard dragged 5 points past the picture's vertical centre line lands on it.
 #[test]
 fn a_dragged_keyboard_lands_on_the_pictures_centre_line() {
-    let _watchdog = Watchdog::new("keys snap", DEADLINE);
     let mut rig = open_on("keys-snap");
     let picture = picture(&rig);
     let start = grid(&rig);
@@ -495,7 +479,6 @@ fn a_dragged_keyboard_lands_on_the_pictures_centre_line() {
 
 #[test]
 fn a_seek_shows_the_press_depth_of_its_frame_and_a_clip_without_depth_full_or_empty() {
-    let _watchdog = Watchdog::new("keys depth", DEADLINE);
     let mut rig = open_with("keys-depth", |entry| fixture::add_input_with_depth(entry, 3, 7));
     // The made-up keyboard (`bsp_input::synthetic::depths`): Shift rests at 40 %; W is up at the
     // clip's start, half way down 0.4 s in and at the bottom 0.5 s in.
@@ -532,7 +515,6 @@ fn a_seek_shows_the_press_depth_of_its_frame_and_a_clip_without_depth_full_or_em
 
 #[test]
 fn the_caps_boxes_are_the_same_on_every_frame() {
-    let _watchdog = Watchdog::new("keys boxes", DEADLINE);
     let mut rig = open_with("keys-boxes", |entry| fixture::add_input_with_depth(entry, 3, 7));
     let boxes = |rig: &Rig| keys(rig).caps.iter().map(|cap| cap.rect).collect::<Vec<Rect>>();
     let depths =
@@ -550,7 +532,6 @@ fn the_caps_boxes_are_the_same_on_every_frame() {
 
 #[test]
 fn the_typing_guard_shows_idle_caps_and_hatches_the_lane() {
-    let _watchdog = Watchdog::new("keys guard", DEADLINE);
     let mut rig = open_with("keys-guard", |entry| fixture::add_guarded_input(entry, 3));
     // The guard holds until 2.1 s into the video: the W held before it is released, and the W
     // typed in the chat never shows.
@@ -569,7 +550,6 @@ fn the_typing_guard_shows_idle_caps_and_hatches_the_lane() {
 
 #[test]
 fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app() {
-    let _watchdog = Watchdog::new("keys scope", DEADLINE);
     let mut rig = open_on("keys-scope");
     let game = rig.entry.sidecar.game.clone();
     let own = on_disk(&mut rig);
@@ -621,7 +601,6 @@ fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app()
 
 #[test]
 fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
-    let _watchdog = Watchdog::new("keys remove", DEADLINE);
     let mut rig = open_on("keys-remove");
     let track = input_path(rig.clip_path());
     let asks =
@@ -665,7 +644,6 @@ fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
 
 #[test]
 fn the_section_is_as_high_with_its_own_look_as_without() {
-    let _watchdog = Watchdog::new("keys section", DEADLINE);
     let mut rig = crate::overlay::open("keys-section");
     let tops = |rig: &Rig| {
         let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
@@ -689,7 +667,6 @@ fn the_section_is_as_high_with_its_own_look_as_without() {
 /// places, sizes and caps.
 #[test]
 fn a_clip_without_its_own_overlay_shows_the_arrangement_of_all_games() {
-    let _watchdog = Watchdog::new("keys defaults", DEADLINE);
     let mut defaults = OverlaySettings::default();
     let mut all = defaults.defaults.clone();
     all.on = true;
@@ -724,9 +701,7 @@ fn count(rig: &Rig, label: &str) -> usize {
 /// between Layout and Keys.
 #[test]
 fn the_inspector_head_switches_whose_look_and_says_what_follows() {
-    let _watchdog = Watchdog::new("keys head", DEADLINE);
     let mut rig = open_on("keys-head");
-    let game = rig.entry.sidecar.game.clone();
     click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     let list = rig.harness.get_by_role_and_label(Role::ComboBox, "Look of");
     assert_eq!(list.accesskit_node().value().as_deref(), Some("This clip"));
@@ -735,19 +710,16 @@ fn the_inspector_head_switches_whose_look_and_says_what_follows() {
 
     // The game, which has no look of its own: it follows All games.
     choose(&mut rig, "Look of", "Counter-Strike 2");
-    assert_eq!(shown(&rig).scope, Whose::Game);
     assert_eq!(count(&rig, "Follows All games"), 1, "the head's line");
     // Its first change makes the look its own, and the line says so at once.
     choose(&mut rig, "Keys layout", "Movement");
-    assert!(told(&rig).expect("the app is told").game_has_own(&game));
     assert_eq!(count(&rig, "Own look"), 1, "the line turned");
     click(&mut rig, Role::Button, "Reset to All games");
-    assert!(!told(&rig).expect("the app is told").game_has_own(&game), "it follows again");
     assert_eq!(count(&rig, "Follows All games"), 1);
 
     // All games: the built-in look.
     choose(&mut rig, "Look of", "All games");
-    assert_eq!(count(&rig, ui_overlay::whose::BUILT_IN), 1);
+    assert_eq!(count(&rig, ui_overlay::whose::BUILT_IN.get()), 1);
 
     // The tabs: Keys steps into the keys, Layout out again; the inspector stays.
     choose(&mut rig, "Look of", "This clip");

@@ -7,6 +7,8 @@
 //! the minimized window waits for a running save, a paused clip in Trim asks for no frame, and the
 //! listening level and the speed come back after a restart.
 
+use std::sync::{Arc, Mutex};
+
 use bsp_media::test_support::frames;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
@@ -202,10 +204,14 @@ fn a_destinations_key_closes_trim_and_keeps_the_unsaved_points() {
 /// The input of a logic pass of the minimized window that the user closes from the taskbar: eframe
 /// runs only the logic then.
 fn closed_while_minimized() -> RawInput {
+    minimized(vec![ViewportEvent::Close])
+}
+
+fn minimized(events: Vec<ViewportEvent>) -> RawInput {
     let info = ViewportInfo {
         minimized: Some(true),
         focused: Some(false),
-        events: vec![ViewportEvent::Close],
+        events,
         ..ViewportInfo::default()
     };
     RawInput {
@@ -214,6 +220,22 @@ fn closed_while_minimized() -> RawInput {
         focused: false,
         ..RawInput::default()
     }
+}
+
+/// Keeps every worker of the app busy until the returned sender is dropped, so a job started
+/// meanwhile stays queued.
+fn hold_workers(stage: &Stage) -> std::sync::mpsc::Sender<()> {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Arc::new(Mutex::new(released));
+    let spawner = stage.harness.state().background.spawner();
+    for _ in 0..ui_base::runtime::WORKER_THREADS {
+        let released = Arc::clone(&released);
+        spawner.spawn(move || {
+            // Ends when the sender is dropped.
+            let _released = released.lock().unwrap().recv();
+        });
+    }
+    release
 }
 
 #[test]
@@ -225,8 +247,9 @@ fn a_close_of_the_minimized_window_waits_for_the_running_save() {
     stage.settle();
     open(&mut stage, 1);
     trim_to_30(&mut stage);
+    let release = hold_workers(&stage);
     save_as_new_clip(&mut stage);
-    assert!(stage.harness.state().stage.editor().is_busy(), "the save runs");
+    assert!(stage.harness.state().stage.editor().is_busy(), "the save waits for a worker");
     let ctx = stage.harness.ctx.clone();
     let app: &mut App = stage.harness.state_mut();
     let output = ctx.run_logic(&closed_while_minimized(), |ctx| app.every_pass(ctx));
@@ -235,6 +258,22 @@ fn a_close_of_the_minimized_window_waits_for_the_running_save() {
     let drawn = commands.contains(&ViewportCommand::RequestPaintWhileHidden);
     assert!(drawn, "and is drawn while minimized, so the stage takes the save: {commands:?}");
     assert!(!stage.harness.state().stage.is_open(), "Trim closed on the way");
+    // The window rests while the save runs: only the save's end wakes it.
+    let rests = (0..16).any(|_| {
+        stage.harness.step();
+        let output = &stage.harness.output().viewport_output[&ViewportId::ROOT];
+        output.repaint_delay >= std::time::Duration::from_secs(1)
+    });
+    assert!(rests, "no frame after frame while it waits: {:?}", repaint_sources(&ctx));
+    let still = |stage: &mut Stage| {
+        let app: &mut App = stage.harness.state_mut();
+        let output = ctx.run_logic(&minimized(Vec::new()), |ctx| app.every_pass(ctx));
+        output.viewport_commands.get(&ViewportId::ROOT).cloned().unwrap_or_default()
+    };
+    let asks = [ViewportCommand::RequestPaintWhileHidden];
+    assert_eq!(still(&mut stage), asks, "each wake of the minimized window gets one drawn pass");
+    assert_eq!(still(&mut stage), [], "and asks for it once");
+    drop(release);
     stage.until("the save", |app| !app.stage.editor().is_busy());
     let commands = &stage.harness.output().viewport_output[&ViewportId::ROOT].commands;
     assert!(commands.contains(&ViewportCommand::Close), "it goes once saved: {commands:?}");

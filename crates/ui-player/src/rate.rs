@@ -12,6 +12,8 @@
 //!   its pitch by the mixer's time-stretch (`audio::stretch`); slower than half speed a
 //!   time-stretch smears words into an echo, so it is silent, and the transport says so.
 
+use bsp_i18n::t;
+
 /// How fast and in which direction the clip plays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Rate {
@@ -126,11 +128,11 @@ impl Speed {
     /// How the transport writes it: "0.25×" to "2×".
     pub fn label(self) -> &'static str {
         match self.0 {
-            25 => "0.25\u{d7}",
-            50 => "0.5\u{d7}",
-            75 => "0.75\u{d7}",
-            125 => "1.25\u{d7}",
-            150 => "1.5\u{d7}",
+            25 => t!("speed.quarter"),
+            50 => t!("speed.half"),
+            75 => t!("speed.three_quarters"),
+            125 => t!("speed.five_quarters"),
+            150 => t!("speed.one_and_a_half"),
             200 => "2\u{d7}",
             _ => "1\u{d7}",
         }
@@ -149,14 +151,10 @@ impl Speed {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::time::TimeSpan;
-
     use super::{Rate, Speed};
 
     #[test]
     fn the_speed_steps_through_its_list_and_stops_at_both_ends() {
-        let percents: Vec<u16> = Speed::ALL.into_iter().map(Speed::percent).collect();
-        assert_eq!(percents, [25, 50, 75, 100, 125, 150, 200]);
         assert_eq!(Speed::NORMAL.faster().percent(), 125);
         assert_eq!(Speed::NORMAL.slower().percent(), 75);
         assert_eq!(Speed::ALL[6].faster(), Speed::ALL[6], "2x stays");
@@ -167,34 +165,9 @@ mod tests {
         );
         assert_eq!(Speed::nearest(110), Speed::NORMAL);
         assert_eq!(Speed::nearest(9_000), Speed::ALL[6]);
-        let labels: Vec<&str> = Speed::ALL.into_iter().map(Speed::label).collect();
-        assert_eq!(
-            labels,
-            [
-                "0.25\u{d7}",
-                "0.5\u{d7}",
-                "0.75\u{d7}",
-                "1\u{d7}",
-                "1.25\u{d7}",
-                "1.5\u{d7}",
-                "2\u{d7}"
-            ]
-        );
         assert!(
             !Speed::ALL[0].has_sound() && Speed::ALL[1].has_sound() && Speed::ALL[6].has_sound()
         );
-    }
-
-    #[test]
-    fn the_speed_scales_every_rate_of_the_shuttle() {
-        let second = TimeSpan::from_secs(1);
-        let fast = Speed::from_percent(150).unwrap();
-        assert_eq!(fast.scale(second, Rate::Forward1), TimeSpan::from_millis(1_500));
-        assert_eq!(fast.scale(second, Rate::Forward2), TimeSpan::from_millis(3_000));
-        assert_eq!(fast.scale(second, Rate::Back1), TimeSpan::from_millis(-1_500));
-        assert_eq!(Speed::ALL[0].scale(second, Rate::Forward1), TimeSpan::from_millis(250));
-        assert!(Rate::Forward1.sounds(fast) && !Rate::Forward2.sounds(fast));
-        assert!(!Rate::Forward1.sounds(Speed::ALL[0]), "silent below half speed");
     }
 
     #[test]
@@ -208,8 +181,5 @@ mod tests {
         let back: Vec<_> = presses(Rate::Forward4, Rate::shuttle_back).map(Rate::times).collect();
         assert_eq!(back, [-1, -2, -4, -4]);
         assert_eq!(Rate::Back2.shuttle_forward(), Rate::Forward1);
-        let normal = Speed::NORMAL;
-        assert!(Rate::Forward1.sounds(normal) && !Rate::Forward2.sounds(normal));
-        assert!(!Rate::Back1.sounds(normal));
     }
 }

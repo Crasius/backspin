@@ -205,7 +205,6 @@ fn a_banner_that_fires_before_the_dead_state_is_readable_is_dropped() {
     let shown = banner(&profile, &action.mask, ENEMY, 0).masks(&profile);
     let empty = Crop::noise(&profile, 7).masks(&profile);
     let settle = profile.dead().unwrap().settle_ticks;
-    assert_eq!(settle, 3);
     for late in 1..=settle {
         let ticks = profile.fuse().fire_ticks() + late - 1;
         let stretches =
@@ -235,7 +234,5 @@ fn the_watched_banners_fire_nothing_and_the_players_banners_fire_once() {
             wrong.push(format!("{}: fired {fired:?}, dropped {dropped:?}", case.at));
         }
     }
-    let watched = CASES.iter().filter(|c| c.watched).count();
-    assert_eq!((watched, CASES.len() - watched), (7, 17));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

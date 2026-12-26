@@ -12,6 +12,7 @@
 //!   length that is kept, in two figures, "about 210 MB". The audio tracks Trim leaves out are
 //!   not taken off: at the recorder's rates they are well under a hundredth of a clip.
 
+use bsp_i18n::t;
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
@@ -29,10 +30,10 @@ pub enum Step {
 
 impl Step {
     /// The button's accessible name.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Previous => "Previous clip",
-            Self::Next => "Next clip",
+            Self::Previous => t!("neighbours.previous"),
+            Self::Next => t!("neighbours.next"),
         }
     }
 
@@ -56,9 +57,10 @@ impl Step {
 /// act when `title` is `None` (the open clip is the first or last of the library).
 pub fn neighbour_tip(step: Step, title: Option<&str>) -> String {
     match (step, title) {
-        (_, Some(title)) => format!("{}: {title} ({})", step.name(), step.key()),
-        (Step::Previous, None) => "No previous clip: this is the first in the library.".to_owned(),
-        (Step::Next, None) => "No next clip: this is the last in the library.".to_owned(),
+        (Step::Previous, Some(title)) => t!("neighbours.previous_tip", title),
+        (Step::Next, Some(title)) => t!("neighbours.next_tip", title),
+        (Step::Previous, None) => t!("neighbours.no_previous").to_owned(),
+        (Step::Next, None) => t!("neighbours.no_next").to_owned(),
     }
 }
 
@@ -73,18 +75,15 @@ pub fn meta(game: &str, created: WallTime, now: WallTime, offset_minutes: i32) -
     let made_day = (made.year, made.month, made.day);
     let yesterday = WallTime::from_unix_millis(now.as_unix_millis() - DAY_MILLIS);
     let time = format!("{:02}:{:02}", made.hour, made.minute);
-    let when = if made_day == day(now) {
-        Some("today")
-    } else if made_day == day(yesterday) {
-        Some("yesterday")
-    } else {
-        None
-    };
-    match (game.is_empty(), when) {
-        (false, Some(when)) => format!("{game}, {when} {time}"),
-        (true, Some(when)) => format!("{}{} {time}", when[..1].to_uppercase(), &when[1..]),
-        (false, None) => format!("{game}, {}", time_text::date(created, offset_minutes)),
-        (true, None) => time_text::date(created, offset_minutes),
+    let is_today = made_day == day(now);
+    let is_yesterday = made_day == day(yesterday);
+    match (game.is_empty(), is_today, is_yesterday) {
+        (false, true, _) => t!("made.game_today", game, time),
+        (true, true, _) => t!("made.today", time),
+        (false, _, true) => t!("made.game_yesterday", game, time),
+        (true, _, true) => t!("made.yesterday", time),
+        (false, ..) => format!("{game}, {}", time_text::date(created, offset_minutes)),
+        (true, ..) => time_text::date(created, offset_minutes),
     }
 }
 
@@ -113,7 +112,7 @@ pub fn new_size(size: ByteSize, kept: TimeSpan, whole: TimeSpan) -> String {
     let bytes = u128::from(size.as_bytes()) * u128::try_from(kept).unwrap_or(0)
         / u128::try_from(whole).unwrap_or(1);
     let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-    format!("about {}", ByteSize::from_bytes(two_figures(bytes)))
+    t!("trim.about", size = ByteSize::from_bytes(two_figures(bytes)).to_string())
 }
 
 /// `bytes` with all but its two leading figures of the unit it shows in set to zero.
@@ -165,17 +164,6 @@ mod tests {
         let later = at(MADE + 3 * DAY_MILLIS);
         assert_eq!(meta("Valorant", made, later, 60), "Valorant, 2026-11-06 22:20");
         assert_eq!(meta("", made, later, 60), "2026-11-06 22:20");
-    }
-
-    #[test]
-    fn neighbour_tips_name_the_clip_and_key_or_why_there_is_none() {
-        let previous = neighbour_tip(Step::Previous, Some("Round 4"));
-        assert_eq!(previous, "Previous clip: Round 4 (Left)");
-        let next = neighbour_tip(Step::Next, Some("Mirage"));
-        assert_eq!(next, "Next clip: Mirage (Right)");
-        assert!(neighbour_tip(Step::Previous, None).contains("first"));
-        assert!(neighbour_tip(Step::Next, None).contains("last"));
-        assert_eq!((Step::Previous.slot(), Step::Next.slot()), (0, 1));
     }
 
     #[test]

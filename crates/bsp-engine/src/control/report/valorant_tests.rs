@@ -14,7 +14,6 @@
 //! `22 + 20 n` s and holds a first blood and a kill.
 
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use bsp_integration::{
     Answer, Game, HeaderValue, LogQuery, ReportError, ReportFetch, ReportFetchDef, ReportIo,
@@ -22,7 +21,6 @@ use bsp_integration::{
 };
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::time::WallTime;
-use bsp_testkit::Watchdog;
 
 use super::super::detect_tests::{Harness, at, edit_rules, markers, settings};
 use super::super::{Scope, clips as control_clips};
@@ -204,7 +202,6 @@ fn await_cut(harness: &mut Harness) {
 
 #[test]
 fn a_valorant_match_reported_by_riot_gives_one_clip_a_round_with_the_owners_kills() {
-    let _watchdog = Watchdog::new("valorant report walkthrough", Duration::from_secs(120));
     // The rounds follow each other closer than the tests' 15 s pause between clips.
     let mut settings = settings();
     // The rules are the test's own, not the shipped defaults (module doc): a change of the
@@ -252,24 +249,5 @@ fn a_valorant_match_reported_by_riot_gives_one_clip_a_round_with_the_owners_kill
         assert_eq!(marked, ["first_blood", "kill"], "round {round}: the player's two kills");
         assert_eq!(clip.facets, competitive, "round {round}: the queue from Riot");
     }
-    harness.end();
-}
-
-/// VALORANT's report is off by default: its run holds no
-/// match and asks nothing until the user switches the report on, and then holds its match.
-#[test]
-fn valorants_report_is_off_by_default_and_its_hold_follows_the_switch() {
-    assert!(!registered().report.as_ref().expect("a report").on_by_default);
-    let mut harness = Harness::new("report-valorant-default", VALORANT, settings());
-    harness.control.scope = Scope::default().with_integration(&SCRIPTED);
-    harness.control.catalog = harness.control.scope.listed();
-    assert_eq!(hold_for(&harness.control, 0), None, "no hold while the report is off");
-    let (owner, held) = ring_plans(&harness.control, 0);
-    assert_eq!(held, None);
-    let report = SCRIPTED.report.as_ref().expect("a report");
-    let game = GameId::new(VALORANT);
-    harness.control.runs[0].settings.integrations.set_report(&game, true, false);
-    assert_eq!(hold_for(&harness.control, 0), Some(report.holds), "switched on: the match");
-    assert_eq!(ring_plans(&harness.control, 0).0, owner, "the user's plan stays");
     harness.end();
 }

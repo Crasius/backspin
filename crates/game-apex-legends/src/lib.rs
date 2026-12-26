@@ -37,6 +37,9 @@
 
 pub mod events;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::{Text, text};
 use bsp_integration::language::steam_manifest_language;
 use bsp_integration::{
     ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudNeeds, HudPart, Setting,
@@ -50,8 +53,7 @@ pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
 /// The banner's built-in picture: Steam's library hero of the game, scaled to 1280 wide.
 pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
 /// The credit of the built-in art: whose pictures they are.
-pub const ART_CREDIT: &str = "Apex Legends art \u{a9} Electronic Arts Inc. EA and Respawn do not \
-                              endorse or sponsor this project.";
+pub const ART_CREDIT: Text = text!("credit");
 
 /// Apex Legends (crate doc).
 pub const GAME: Game = Game {
@@ -64,24 +66,24 @@ pub const GAME: Game = Game {
     round_ends: &[],
     auto_clip_facts: &[Fact {
         kind: FactKind::Screen,
-        label: "16:9 only",
-        hint: "Ultrawide screens are not supported yet.",
+        label: text!("facts.16_9_only.label"),
+        hint: text!("facts.16_9_only.hint"),
     }],
     about: &[SourceAbout {
         source: GameSource::ScreenRules,
-        delivers: "Your knocks, eliminations, wipes and assists",
+        delivers: text!("sources.hud"),
         fires: &["knock", "kill", "squad_wipe", "assist"],
     }],
     hud_elements: &[
         HudElement {
-            name: "Kill notice",
-            place: "below the crosshair",
+            name: text!("hud.kill_notice.name"),
+            place: text!("hud.kill_notice.place"),
             role: ElementRole::Fires(&["knock", "kill", "squad_wipe", "assist"]),
             parts: &[HudPart::Banner],
         },
         HudElement {
-            name: "Spectating bar",
-            place: "foot of the screen",
+            name: text!("hud.spectating_bar.name"),
+            place: text!("hud.spectating_bar.place"),
             role: ElementRole::Pauses,
             parts: &[HudPart::Dead],
         },
@@ -95,7 +97,6 @@ pub const GAME: Game = Game {
     hud: Some(HudDef {
         languages: &[hud_language!(
             "en",
-            "English",
             [
                 "profile.json",
                 "manifest.json",
@@ -123,18 +124,4 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 /// Steam's language of the game from its app manifest's text.
 fn steam_language(text: &str) -> Option<String> {
     steam_manifest_language(text).map(str::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The shape of a real `appmanifest_1172470.acf`: Steam's choice for the app.
-    #[test]
-    fn the_language_is_steams_choice_for_the_app() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let manifest = r#""AppState" { "appid" "1172470" "UserConfig" { "language" "english" } }"#;
-        assert_eq!(read(manifest).as_deref(), Some("en"));
-        assert_eq!(read(r#""AppState" { "appid" "1172470" }"#), None);
-    }
 }

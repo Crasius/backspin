@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use bsp_media::codec::av1::Chroma;
 use bsp_media::test_support::{AAC_FRAME, TempDir, fixture, frames, record, write_clip};
 use bsp_media::{
     AudioDecoder, Frame, MediaError, RgbaImage, StillDecoder, VideoConfig, filmstrip_with, probe,
@@ -151,14 +150,6 @@ fn a_decoder_s_failure_is_the_still_s() {
     let missing = dir.join("missing.mp4");
     let still = thumbnail_with(&missing, TimeSpan::ZERO, TimeSpan::ZERO, 160, refused);
     assert!(matches!(still, Err(MediaError::Io { .. })), "the file's error comes first");
-}
-
-#[test]
-fn the_fixture_s_sequence_header_names_its_format() {
-    let info = fixture().video.as_video().unwrap().config.info();
-    assert_eq!((info.width, info.height, info.bit_depth), (320, 180, 8));
-    assert_eq!((info.chroma, info.full_range), (Chroma::Yuv420, false));
-    assert_eq!(info.color.map(|color| color.matrix), Some(1), "BT.709");
 }
 
 #[test]

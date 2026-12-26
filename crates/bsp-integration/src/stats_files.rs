@@ -34,6 +34,7 @@
 
 use std::fmt;
 
+use bsp_i18n::t;
 use bsp_model::clip::Facet;
 use bsp_model::event::EventDef;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -127,9 +128,9 @@ pub enum StatsError {
 impl fmt::Display for StatsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Incomplete => f.write_str("the stats file is not complete"),
-            Self::Unfinished => f.write_str("the stats file holds a run that was not finished"),
-            Self::Malformed(reason) => write!(f, "the stats file did not read: {reason}"),
+            Self::Incomplete => f.write_str(t!("stats.incomplete")),
+            Self::Unfinished => f.write_str(t!("stats.unfinished")),
+            Self::Malformed(reason) => f.write_str(&t!("stats.malformed", reason)),
         }
     }
 }

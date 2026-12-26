@@ -1,10 +1,6 @@
 //! The stream against the local S3 server on loopback (rule `testing`, End to end): `cargo test -p
 //! bsp-cloud -- --ignored net_stream`. Where the server comes from is in `tests/server/mod.rs`. The
-//! times it prints are its numbers: the first frame and a seek with 20 ms and 100 ms added to every
-//! request.
-//!
-//! "First frame" and "seek" end when the reader holds the frame's bytes; the decode of a frame
-//! follows on the player's thread and is not the line's part.
+//! streams run on a clock that stands still: nothing in them waits a time while the server answers.
 
 #[expect(dead_code, reason = "the harness of tests/s3_local.rs, of which this file uses a part")]
 #[path = "../../tests/server/mod.rs"]
@@ -12,15 +8,13 @@ mod server;
 
 use std::fs;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::{CloudCopy, TargetId};
 use bsp_media::Mp4File;
 use bsp_media::test_support::fixture;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, QpcClock};
+use bsp_model::time::Clock as _;
 use bsp_model::units::{Bitrate, ByteSize};
-use bsp_testkit::Watchdog;
 
 use super::test_target::{Slow, TestDir, video_ranges, write_long_clip};
 use super::{Cache, RemoteSource, StreamEnv, StreamSetup, StreamState, StreamedClip};
@@ -29,13 +23,10 @@ use crate::target::s3::S3Target;
 use crate::target::{RemoteRef, Target};
 use crate::transfer::{FileUpload, Transfer};
 use crate::verify::Verdict;
-use crate::wait::StopSignal;
-
-const DEADLINE: Duration = Duration::from_secs(300);
+use crate::wait::{StepClock, StopSignal};
 
 /// The 2-minute clip in the test bucket under a folder of this test, and its verified copy.
 struct Stored {
-    /// Keeps a server this run started alive.
     server: Arc<server::Server>,
     prefix: String,
     dir: TestDir,
@@ -52,7 +43,7 @@ impl Stored {
         let prefix = format!("e2e/stream-{name}-{}", std::process::id());
         let server = server::server();
         let target = server.target(&prefix, false);
-        let (clock, stop, progress) = (QpcClock, StopSignal::new(), Progress::new());
+        let (clock, stop, progress) = (StepClock::new(), StopSignal::new(), Progress::new());
         let pace = Pace::free(&clock, &stop);
         let id = TargetId::new("local").unwrap();
         let uploaded = Transfer::new(&target, &pace, &progress)
@@ -96,8 +87,10 @@ impl Drop for Stored {
 }
 
 fn env() -> StreamEnv {
+    let clock = StepClock::new();
     StreamEnv {
-        clock: Arc::new(QpcClock),
+        timing: clock.timing(),
+        clock: Arc::new(clock),
         placement: Arc::new(|| {}),
         game: Arc::new(|| false),
         setup: StreamSetup::default(),
@@ -106,8 +99,7 @@ fn env() -> StreamEnv {
 
 #[test]
 #[ignore = "net: local s3 server"]
-fn net_stream_first_frame_and_seek_at_20_and_100_ms_and_the_whole_clip_held() {
-    let _watchdog = Watchdog::new("net-stream", DEADLINE);
+fn net_stream_first_frame_and_seek_and_the_whole_clip_held() {
     let stored = Stored::new("times");
     let local = Mp4File::open(&stored.dir.join("clip.mp4")).unwrap();
     let video = local.video_track().unwrap();
@@ -123,66 +115,35 @@ fn net_stream_first_frame_and_seek_at_20_and_100_ms_and_the_whole_clip_held() {
     let clip =
         StreamedClip { clip: ClipId::from_u128(7), copy: &stored.copy, path: &path, bitrate };
 
-    for added in [0_u64, 20, 100] {
-        let line = stored.server.target(&stored.prefix, false);
-        let slow = Arc::new(Slow::with_latency(line, Duration::from_millis(added)));
-        let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
-        let cache = Cache::open(
-            stored.dir.join(&format!("cache-{added}")),
-            ByteSize::from_gib(1),
-            Arc::new(QpcClock),
-        );
-        let started = QpcClock.now();
-        let (source, stream) =
-            RemoteSource::open(Arc::clone(&target), &cache, &clip, env()).unwrap();
-        let file = Mp4File::from_source(Box::new(source)).unwrap();
-        let mut sample = Vec::new();
-        file.read_sample(video, 0, &mut sample).unwrap();
-        let first_frame = QpcClock.now().since(started);
-        assert_eq!(sample, stored.slice(first));
-        let requests = slow.reads();
+    let slow = Arc::new(Slow::new(stored.server.target(&stored.prefix, false)));
+    let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
+    let time = Arc::new(StepClock::new());
+    let cache = Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1), time);
+    let (source, stream) = RemoteSource::open(Arc::clone(&target), &cache, &clip, env()).unwrap();
+    let file = Mp4File::from_source(Box::new(source)).unwrap();
+    let mut sample = Vec::new();
+    file.read_sample(video, 0, &mut sample).unwrap();
+    assert_eq!(sample, stored.slice(first));
+    file.read_sample(video, keyframe, &mut sample).unwrap();
+    assert_eq!(sample, stored.slice(sought));
+    assert_eq!(stream.state(), StreamState::Ready);
 
-        let started = QpcClock.now();
-        file.read_sample(video, keyframe, &mut sample).unwrap();
-        let seek = QpcClock.now().since(started);
-        assert_eq!(sample, stored.slice(sought));
-        println!(
-            "+{added} ms per request: first frame {} ms after {requests} request(s), seek {} ms; \
-             {} of {} blocks",
-            first_frame.as_millis(),
-            seek.as_millis(),
-            stream.stats().held,
-            stream.stats().blocks,
-        );
-        assert_eq!(stream.state(), StreamState::Ready);
-
-        // The whole clip comes behind the reader; then every read is the disk's.
-        let filling = QpcClock.now();
-        stream.wait_for(|seen| seen.stats.held == seen.stats.blocks);
-        println!(
-            "+{added} ms per request: {} blocks all held {} ms after the seek",
-            stream.stats().blocks,
-            QpcClock.now().since(filling).as_millis(),
-        );
-        let before = slow.reads();
-        let asked = QpcClock.now();
-        file.read_sample(video, keyframe, &mut sample).unwrap();
-        let micros = QpcClock.now().since(asked).as_hns() / 10;
-        println!("+{added} ms per request: a seek into a held part {micros} us");
-        read_through(file.source(), &stored.bytes);
-        assert_eq!(slow.reads(), before, "what is held is read from the disk, not the line");
-    }
+    // The whole clip comes behind the reader; then every read is the disk's.
+    stream.wait_for(|seen| seen.stats.held == seen.stats.blocks);
+    let before = slow.reads();
+    read_through(file.source(), &stored.bytes);
+    assert_eq!(slow.reads(), before, "what is held is read from the disk, not the line");
 }
 
-/// The read-ahead's rate beside a game is the unit test's (`remote_tests`, on a manual clock);
+/// The read-ahead's rate beside a game is the unit test's (`remote_tests`, on a clock it steps);
 /// here the replaced object against a real server.
 #[test]
 #[ignore = "net: local s3 server"]
 fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
-    let _watchdog = Watchdog::new("net-stream-replaced", DEADLINE);
     let stored = Stored::new("replaced");
     let target: Arc<dyn Target> = Arc::new(stored.server.target(&stored.prefix, false));
-    let cache = Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1), Arc::new(QpcClock));
+    let cache =
+        Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1), Arc::new(StepClock::new()));
     // A game runs: one lane reads ahead at 1.5 times 2 Mbit/s, so the clip's end is still
     // missing when the object is replaced.
     let bitrate = Bitrate::from_mbps(2);
@@ -194,13 +155,14 @@ fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
     let (source, stream) = RemoteSource::open(Arc::clone(&target), &cache, &clip, setup).unwrap();
     let mut buf = [0_u8; 64];
     assert_eq!(bsp_media::ByteSource::read_at(&source, 0, &mut buf).unwrap(), 64);
-    let held = stream.wait_for(|seen| seen.stats.read_ahead >= super::BLOCK).stats;
+    let held =
+        stream.wait_for(|seen| seen.stats.read_ahead >= super::BLOCK && seen.at_rest()).stats;
     assert!(held.held < held.blocks, "{held:?}");
 
     // The same name gets other bytes: the next request says so, and nothing reads any more.
     let other = stored.dir.join("other.mp4");
     fs::write(&other, vec![7_u8; 300_000]).unwrap();
-    let (clock, stop, progress) = (QpcClock, StopSignal::new(), Progress::new());
+    let (clock, stop, progress) = (StepClock::new(), StopSignal::new(), Progress::new());
     let pace = Pace::free(&clock, &stop);
     let id = TargetId::new("local").unwrap();
     Transfer::new(target.as_ref(), &pace, &progress)

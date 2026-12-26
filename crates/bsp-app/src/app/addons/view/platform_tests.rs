@@ -10,7 +10,7 @@ use crate::app::addons::platform::random_token;
 /// Regression: the wake of a frame-in that an earlier read already took is no "nothing came".
 /// The view reads the newest frame-in, so the event of the one before it can still be set; the
 /// next wait then wakes at once and finds nothing new. It has to go on waiting for the frame-in
-/// that follows, since the walkthroughs' view ends on `None`.
+/// that follows, since the walkthroughs' view ends on `None`, which only the app's close brings.
 #[test]
 fn a_wake_without_a_new_frame_in_waits_for_the_next_one() {
     let token = random_token().unwrap();
@@ -19,7 +19,7 @@ fn a_wake_without_a_new_frame_in_waits_for_the_next_one() {
     let mut frame = Vec::new();
 
     hosted.send(b"first");
-    let first = attached.next_frame(0, 5_000, &mut frame).expect("the first frame-in");
+    let first = attached.next_frame(0, &mut frame).expect("the first frame-in");
     assert_eq!(frame, b"first");
     // The second frame-in sets the event, and a read takes it without the event's wait, as
     // when it is written between a wake and that wake's read.
@@ -38,10 +38,9 @@ fn a_wake_without_a_new_frame_in_waits_for_the_next_one() {
         }
         hosted
     });
-    let third = attached.next_frame(second, 30_000, &mut frame);
+    let third = attached.next_frame(second, &mut frame);
     assert!(third.is_some_and(|number| number > second), "{third:?}");
     assert_eq!(frame, b"third");
     drop(sender.join().unwrap());
-
-    assert_eq!(attached.next_frame(third.unwrap(), 50, &mut frame), None, "nothing came for 50 ms");
+    assert_eq!(attached.next_frame(third.unwrap(), &mut frame), None, "the app closed the view");
 }

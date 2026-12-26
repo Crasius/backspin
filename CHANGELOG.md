@@ -2,6 +2,20 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.7.3
+
+- **Backspin in German.** The whole app, the setup and the add-ons now speak English and German. Backspin follows the language of Windows. You can pick the other one in Settings, General, and it changes at once.
+- **Share a clip by a link.** With a Backspin Cloud plan that includes it, right-click a clip and click "Share link". Backspin uploads the clip and copies the link, and anyone who has it can watch the clip in a browser. One click uses the default quality from the settings of Backspin Cloud. The menu beside it has the others: **Original quality** for the picture as you recorded it, or a smaller copy with the quality levels you know from Re-encode: **High**, **Balanced** or **Small**. It shows the size of each. Balanced and Small play on every phone and PC. "Copy link" and "Stop sharing" are in the same menu, right under Play. The clip's tile shows each step while the link is made, and a link mark for as long as the clip is shared. A clip recorded in 4:4:4 is converted for its link, because browsers do not play 4:4:4.
+- **Add-ons on one page.** Settings, Add-ons is now a compact list. Click an add-on to see exactly what it may do and which servers it connects to, and to uninstall it without the setup.
+- The add-on for your own S3 storage is now called **Private Cloud**. Your settings and clips stay as they are.
+- The HDR switch in the recording settings is gone, because it had no effect. Backspin saves every clip in standard colour (SDR), also from a game in HDR.
+- The list of graphics cards no longer shows your card several times when a virtual display is installed, for example from Parsec or Apollo.
+
+## v0.7.2
+
+- Backspin Cloud can now keep clips at more than one storage provider in the EU. If you use Backspin Cloud, install this version: a later change of the provider then needs nothing from you.
+- Your chosen graphics card stays chosen after a Windows restart.
+
 ## v0.7.1
 
 - **Move clips from one storage place to another**, in any direction: your own S3 storage, your NAS or Backspin Cloud. You find it in Settings, Storage once two places are on. The first copies stay unless you choose to delete them, and then each one goes only after the new place confirmed its own copy. The move runs while Backspin is open and no game runs.

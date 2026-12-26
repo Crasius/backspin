@@ -27,7 +27,6 @@ real Dota 2 session. Valve publishes no schema for Dota 2's Game State Integrati
 | `post_game_radiant_win.json` | The match ends with a Radiant win |
 | `spectating.json` | The player watches another match that Radiant won: every player under `team2` and `team3` |
 | `unknown_fields.json` | Blocks and values a newer version or a larger config may send: an unknown `game_state` and `win_team`, `hero`, `abilities`, `items`, `buildings`, `previously`, `added`, `matchid` as a number |
-| `malformed_types.json` | `kills` as a string: not a valid payload |
 
 Tests build further payloads from these by changing `player.kills`, `assists`, `deaths` and
 `map.matchid` (`tests/dota2_tracker.rs`, `with`). Once the integration has been checked in a

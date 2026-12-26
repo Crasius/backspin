@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use bsp_model::settings::RateControl;
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::super::Live;
@@ -112,10 +112,6 @@ fn a_larger_budget_is_taken_at_once_and_ends_a_wait() {
     assert_eq!(live.rate_changed(), Some(at(20)));
     follow_budget(&mut live, at(1_000));
     assert_eq!(live.ring().budget(), mib(24), "the smaller budget no longer waits");
-
-    // No capture runs (a rebuild that did not start): the next one takes the cursor.
-    let cursor = LiveChange { cursor: Some(true), ..LiveChange::default() };
-    apply(&mut live, &cursor, at(21)).unwrap();
 }
 
 /// A session in SSD mode on `plan`, its ring file in a folder of the test's own (whatever its
@@ -132,7 +128,8 @@ fn live_on_file(name: &str, plan: RingPlan, filled: i64) -> (impl Drop, Live) {
     let _fresh = std::fs::remove_dir_all(&root);
     let paths =
         bsp_store::AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
-    let clock = crate::clock::SharedClock::new(Arc::new(bsp_model::time::QpcClock));
+    let clock = ManualClock::new(Timestamp::default(), WallTime::default());
+    let clock = crate::clock::SharedClock::new(Arc::new(clock));
     let (ring, spill) = file_ring(plan, &paths, &clock, (SSD_BLOCK, FILE_IO)).unwrap();
     let ring = SharedRing::of(ring);
     for n in 0..filled * 60 {

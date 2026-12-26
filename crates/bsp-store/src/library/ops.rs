@@ -13,7 +13,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use bsp_i18n::t;
 use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -37,7 +39,16 @@ pub fn update_sidecar(
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let _lock = ClipLock::take(entry.id)?;
+    update_sidecar_within(entry, change, Some(lock::WAIT))
+}
+
+/// [`update_sidecar`] with the bound of its wait for the lock ([`ClipLock::take_within`]).
+pub(super) fn update_sidecar_within(
+    entry: &ClipEntry,
+    change: impl FnOnce(&mut Sidecar),
+    wait: Option<Duration>,
+) -> io::Result<ClipEntry> {
+    let _lock = ClipLock::take_within(entry.id, wait)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, change)?;
     Ok(with_sidecar(entry, sidecar))
 }
@@ -69,9 +80,8 @@ pub fn set_tags(entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
 /// back. The clip's lock is held throughout, so no other writer writes the old name meanwhile.
 pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
     let title = title.trim();
-    let stem = file_stem_for(title).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "the title has no usable characters")
-    })?;
+    let stem = file_stem_for(title)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("clip.title")))?;
     let _lock = ClipLock::take(entry.id)?;
     let dir = entry.video_path.parent().unwrap_or(Path::new(""));
     let video_path = dir.join(format!("{stem}.mp4"));
@@ -193,7 +203,10 @@ pub fn new_clip_path_or_fallback(
     let fallback_dir = paths.fallback_clips_dir();
     let dir = paths.fallback_game_dir(&sidecar.game).map_err(|error| {
         let error = at_path(error, &fallback_dir);
-        io::Error::new(error.kind(), format!("{reason}; the fallback folder: {error}"))
+        io::Error::new(
+            error.kind(),
+            t!("folder.fallback", reason = reason.to_string(), error = error.to_string()),
+        )
     })?;
     let video_path = free_path(&dir, sidecar, local_created)?;
     let clips_dir = paths.clips_dir().to_owned();

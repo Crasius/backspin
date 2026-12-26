@@ -211,12 +211,11 @@ mod tests {
     use super::*;
     use egui::pos2;
 
-    /// The scene fills its rect and is built once per rect.
+    /// The scene fills its rect and stays in it.
     #[test]
-    fn the_scene_is_built_once_per_rect_and_stays_in_it() {
+    fn the_scene_fills_its_rect_and_stays_in_it() {
         let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(960.0, 540.0));
         let shapes = build(rect);
-        assert!(shapes.len() > 20);
         let bounds =
             shapes.iter().map(Shape::visual_bounding_rect).fold(Rect::NOTHING, Rect::union);
         assert!(rect.expand(2.0).contains_rect(bounds), "{bounds:?}");

@@ -4,6 +4,7 @@
 use crate::activity::{ActivityLog, Level};
 use crate::logic::fields::{Field, Messages};
 use crate::save::Outcome;
+use bsp_i18n::{kept, text};
 
 /// Tells `outcome` of the save that followed a change of `field`.
 pub(super) fn tell(
@@ -14,22 +15,17 @@ pub(super) fn tell(
 ) {
     match outcome {
         Outcome::Failed(reason) => {
+            activity.push(Level::Error, kept!("save.failed", reason = &reason));
             if let Some(field) = field {
-                messages.save_failed(field, &reason);
+                messages.save_failed(field, reason);
             }
-            activity.push(Level::Error, format!("The settings could not be saved: {reason}."));
         }
-        Outcome::Offline => activity.push(
-            Level::Info,
-            "Saved. The recorder is not running; it applies the settings when it starts.",
-        ),
+        Outcome::Offline => activity.push(Level::Info, text!("save.offline")),
         Outcome::Unanswered => {
-            let reason = "it did not take the change in time.";
             if let Some(field) = field {
-                messages.apply_failed(field, reason);
+                messages.unanswered(field);
             }
-            activity
-                .push(Level::Warning, format!("The recorder did not apply the settings: {reason}"));
+            activity.push(Level::Warning, text!("save.unanswered"));
         }
     }
 }

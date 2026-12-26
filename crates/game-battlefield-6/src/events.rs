@@ -8,13 +8,19 @@
 //!   tag (`KILL x2`) as one more kill, not as a count, so no source sends one. The trigger
 //!   policy counts a fight's kills itself, and the target goes by the least kills of a fight.
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
 
 /// Several kills in one fight; no source sends its count (module doc).
 pub static MULTI_KILL: EventDef = EventDef {
     id: "multi_kill",
-    words: Words { one: "Multi-kill", many: "Multi-kills", title: "multi-kill", hint: None },
-    value: Some(ValueWords { pattern: "{n}K", named: &[] }),
+    words: Words {
+        one: text!("events.multi_kill.one"),
+        many: text!("events.multi_kill.many"),
+        title: text!("events.multi_kill.title"),
+        hint: None,
+    },
+    value: Some(ValueWords { pattern: text!("events.multi_kill.count"), named: &[] }),
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 12, 4),
     role: Role::Streak { of: "kill", tiers: &[] },
@@ -25,7 +31,12 @@ pub static MULTI_KILL: EventDef = EventDef {
 /// The `HEADSHOT` tag: a kill by a headshot.
 pub static HEADSHOT: EventDef = EventDef {
     id: "headshot",
-    words: Words { one: "Headshot", many: "Headshots", title: "headshot", hint: None },
+    words: Words {
+        one: text!("events.headshot.one"),
+        many: text!("events.headshot.many"),
+        title: text!("events.headshot.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::RingWithDot,
     clip: ClipDefault::new(false, 10, 3),
@@ -37,7 +48,12 @@ pub static HEADSHOT: EventDef = EventDef {
 /// The `KILL` tag, plain or counted.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Kill", many: "Kills", title: "kill", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(false, 10, 3),
@@ -49,7 +65,12 @@ pub static KILL: EventDef = EventDef {
 /// The `DAMAGE ASSIST` tag.
 pub static ASSIST: EventDef = EventDef {
     id: "assist",
-    words: Words { one: "Assist", many: "Assists", title: "assist", hint: None },
+    words: Words {
+        one: text!("events.assist.one"),
+        many: text!("events.assist.many"),
+        title: text!("events.assist.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::TriangleUp,
     clip: ClipDefault::new(false, 8, 3),

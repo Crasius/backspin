@@ -20,10 +20,14 @@ path = "src/main.rs"
 bsp-addon.workspace = true
 # The whole loop around one place (`copies`): this crate brings the place and its page.
 bsp-addon-kit.workspace = true
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-store.workspace = true
 # The target contract, the HTTP client setup, the gates and the Credential Manager.
 bsp-cloud.workspace = true
+# A link's file: what its streams are (src/share/), and the job the recorder's program makes it by.
+bsp-media.workspace = true
+bsp-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -46,16 +50,19 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-cloud = { workspace = true, features = ["test-support"] }
-bsp-ipc.workspace = true
-bsp-testkit.workspace = true
+bsp-media = { workspace = true, features = ["test-support"] }
 # The log the secrets test reads.
 tracing-subscriber.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
-# GetProcessTimes, for the CPU of the waiting add-on.
-windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+# GetProcessTimes, for the CPU of the waiting add-on, and the change notification of a folder.
+windows-sys = { workspace = true, features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 # The icon and the asInvoker manifest of the add-on's program (build.rs).

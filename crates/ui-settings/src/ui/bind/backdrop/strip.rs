@@ -10,6 +10,7 @@
 //!   when a clip was just picked.
 //! - **"Change clip"** opens the clip list (`super::picker`).
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::time::TimeSpan;
 use egui::{EventFilter, Id, Key, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -22,8 +23,8 @@ use super::Loader;
 use crate::logic::backdrop::{self, LibraryClip};
 
 /// The strip, as screen readers name it.
-pub(crate) const STRIP: &str = "Background frame";
-pub(crate) const CHANGE: &str = "Change clip";
+pub(crate) const STRIP: Text = text!("backdrop.strip");
+pub(crate) const CHANGE: Text = text!("backdrop.change");
 
 /// The strip of `clip` in `rect` with the playhead at `at` (module doc); `is_new` when a clip
 /// was just picked, when it takes the focus. "Change clip" when it was clicked, with its rect.
@@ -35,7 +36,7 @@ pub(crate) fn show(
     is_new: bool,
 ) -> Option<Rect> {
     let palette = theme::palette(ui.ctx());
-    let change = Button::secondary(CHANGE);
+    let change = Button::secondary(CHANGE.get());
     let width = change.width(ui);
     let button = Rect::from_min_size(
         pos2(rect.right() - width, rect.top()),
@@ -52,10 +53,10 @@ pub(crate) fn show(
         palette.text_primary,
     );
     let ink = palette.text_secondary;
-    let says = format!(
-        "{} of {}",
-        ui_widgets::time_text::clock(*at),
-        ui_widgets::time_text::clock(clip.duration)
+    let says = t!(
+        "backdrop.time",
+        at = ui_widgets::time_text::clock(*at),
+        length = ui_widgets::time_text::clock(clip.duration)
     );
     let left = rect.left() + title_width + tokens::SPACE_M;
     let line = text::line(ui, &says, TypeRole::Small.font(), ink, (room - title_width).max(0.0));
@@ -98,7 +99,7 @@ fn scrub(
         *at = backdrop::at_of(filmstrip::fraction_at(room, pointer.x), clip.duration);
     }
     let seconds = at.as_secs_f64();
-    response.widget_info(|| WidgetInfo::slider(true, seconds, STRIP));
+    response.widget_info(|| WidgetInfo::slider(true, seconds, STRIP.get()));
     let frames = loader.cells(ui.ctx(), clip);
     let hover = response.hover_pos().map(|pointer| filmstrip::fraction_at(room, pointer.x));
     let strip = Strip {

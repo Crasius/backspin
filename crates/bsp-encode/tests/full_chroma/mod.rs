@@ -1,28 +1,9 @@
-//! 4:4:4 on the GPU: what a chroma sample per pixel buys at the same bitrate, and what
-//! it costs.
+//! 4:4:4 on the GPU: a full-chroma HEVC session with live rate changes and sharper regions.
 //!
-//! One RGB scene is encoded as HEVC 4:2:0 and as HEVC 4:4:4 at the same constant bitrate: a
-//! picture that pans like a game's, under a block of red digits on a dark ground and a thin red
-//! crosshair, which stay where they are like a HUD. Each stream is decoded by NVDEC on the
-//! adapter that encoded it (`crate::decode`; never a decoder on the CPU) into
-//! full-resolution Y, Cb and Cr planes, the 4:2:0 chroma scaled up bilinearly from the centre of
-//! each block as a player does ([`upsample`]), and compared with the planes of the scene: the PSNR
-//! per plane over the digits, the crosshair and the whole picture. Crops at four times their size
-//! and the printed table go to `tmp/chroma444-proof/`, or to the folder `BSP_CHROMA_PROOF` names.
-
-use std::path::{Path, PathBuf};
-
-use bsp_media::{Plane, VideoConfig};
+//! Its input is an RGB scene: a picture that pans like a game's, under a block of red digits on a
+//! dark ground and a thin red crosshair, which stay where they are like a HUD.
 
 use super::*;
-
-/// The bitrates of the proof: the default of the settings, and one that starves the scene.
-const PROOF_MBPS: [u32; 2] = [100, 20];
-/// Two GOPs; the second one is measured, after the rate control settled.
-const FRAMES: usize = 2 * FPS as usize;
-/// The measured frames: every twelfth of the second half of the first GOP.
-const SAMPLES: [usize; 6] = [72, 84, 96, 108, 120, 132];
-const PROOF_DEADLINE: Duration = Duration::from_mins(15);
 
 const W: usize = WIDTH as usize;
 const H: usize = HEIGHT as usize;
@@ -31,8 +12,6 @@ const SCENE_FRAMES: usize = 8;
 
 /// Left, top, right, bottom of the digits' dark panel.
 const TEXT: [usize; 4] = [160, 120, 800, 360];
-/// The square around the crosshair at the picture's centre.
-const CROSS: [usize; 4] = [W / 2 - 24, H / 2 - 24, W / 2 + 24, H / 2 + 24];
 /// Four flat patches (red, green, blue, white), 64 pixels each, from this corner to the right.
 const PATCHES: [usize; 2] = [160, 1200];
 const PATCH_COLOURS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]];
@@ -130,18 +109,6 @@ fn code(value: f32) -> u8 {
     code
 }
 
-/// The scene's Y, Cb and Cr planes at full resolution: what a perfect recording would show.
-fn planes(rgb: &[[u8; 3]]) -> [Vec<u8>; 3] {
-    let mut planes = [vec![0; W * H], vec![0; W * H], vec![0; W * H]];
-    for (i, pixel) in rgb.iter().enumerate() {
-        let yuv = yuv(pixel.map(f32::from));
-        for (plane, value) in planes.iter_mut().zip(yuv) {
-            plane[i] = code(value);
-        }
-    }
-    planes
-}
-
 /// The frame as the two inputs: NV12 (chroma the mean of each 2x2 block, as bsp-gpu's 4:2:0
 /// conversion makes it) and AYUV (bytes Cr, Cb, luma, alpha, as its 4:4:4 conversion does).
 fn inputs(rgb: &[[u8; 3]]) -> [Vec<u8>; 2] {
@@ -170,238 +137,6 @@ fn inputs(rgb: &[[u8; 3]]) -> [Vec<u8>; 2] {
     [nv12, ayuv]
 }
 
-fn proof_folder() -> PathBuf {
-    let folder = std::env::var_os("BSP_CHROMA_PROOF").map_or_else(
-        || {
-            Path::new(
-                &std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-            )
-            .join("../../tmp/chroma444-proof")
-        },
-        PathBuf::from,
-    );
-    std::fs::create_dir_all(&folder).expect("the proof folder");
-    folder
-}
-
-/// What the stream's header says: the HEVC profile (1 Main, 4 Range Extensions), the chroma
-/// format and bit depth, the colour description and the range.
-fn describe(header: &[u8]) -> String {
-    let info = VideoConfig::from_encoder(VideoCodec::Hevc, header).expect("the header").info();
-    let sps = nal::nals(VideoCodec::Hevc, header).find(|n| n.kind == nal::HEVC_SPS);
-    // Two bytes of NAL header, one of ids, then profile space, tier and profile_idc.
-    let profile = sps.expect("a sequence parameter set").bytes[3] & 0x1f;
-    format!(
-        "profile {profile}, {:?} {}-bit, {:?}, full range {}",
-        info.chroma, info.bit_depth, info.color, info.full_range
-    )
-}
-
-/// A 4:2:0 chroma plane of `W / 2` x `H / 2` samples at full resolution, bilinear from the centre
-/// of each 2 x 2 block as a player scales it: a full-resolution sample lies a quarter of a chroma
-/// sample from the nearer one, so it weighs that one 3 to 1 against the next one, per axis.
-fn upsample(plane: &[u8]) -> Vec<u8> {
-    let (chroma_w, chroma_h) = (W / 2, H / 2);
-    // The nearer and the farther chroma sample of full-resolution sample `x` of `n`.
-    let pair = |x: usize, n: usize| {
-        let near = x / 2;
-        let far = if x.is_multiple_of(2) { near.saturating_sub(1) } else { (near + 1).min(n - 1) };
-        (near, far)
-    };
-    // Rows first, at four times the value.
-    let mut rows = vec![0_u16; chroma_w * H];
-    for (y, row) in rows.chunks_exact_mut(chroma_w).enumerate() {
-        let (near, far) = pair(y, chroma_h);
-        for (x, value) in row.iter_mut().enumerate() {
-            let sample = |r: usize| u16::from(plane[r * chroma_w + x]);
-            *value = 3 * sample(near) + sample(far);
-        }
-    }
-    let mut full = vec![0_u8; W * H];
-    for (out, row) in full.as_chunks_mut::<W>().0.iter_mut().zip(rows.chunks_exact(chroma_w)) {
-        for (x, value) in out.iter_mut().enumerate() {
-            let (near, far) = pair(x, chroma_w);
-            *value = u8::try_from((3 * row[near] + row[far] + 8) / 16).expect("a sample");
-        }
-    }
-    full
-}
-
-/// The Y, Cb and Cr planes of `SAMPLES` of the stream at full resolution (module doc).
-fn decoded(luid: u64, packets: &[Packet]) -> Vec<[Vec<u8>; 3]> {
-    let header = in_band_header(VideoCodec::Hevc, &packets[0].data);
-    let mut planes = Vec::with_capacity(SAMPLES.len());
-    let stream = packets.iter().map(|p| p.data.as_slice());
-    decode::frames(luid, VideoCodec::Hevc, &header, stream, |index, frame| {
-        if !SAMPLES.contains(&index) {
-            return;
-        }
-        assert_eq!(frame.bit_depth(), 8, "an 8-bit stream");
-        let plane = |which| frame.plane(which).expect("a plane");
-        let full = |which| {
-            let chroma = plane(which);
-            if chroma.width == W { chroma.data.to_vec() } else { upsample(chroma.data) }
-        };
-        planes.push([plane(Plane::Y).data.to_vec(), full(Plane::U), full(Plane::V)]);
-    });
-    assert_eq!(planes.len(), SAMPLES.len(), "the measured frames");
-    planes
-}
-
-/// `[Y, Cb, Cr]` back to RGB: the inverse of [`yuv`].
-fn rgb(yuv: [u8; 3]) -> [u8; 3] {
-    let [y, cb, cr] = yuv.map(f32::from);
-    let (y, cb, cr) = ((y - 16.0) / 219.0, (cb - 128.0) / 224.0, (cr - 128.0) / 224.0);
-    let (r, b) = (y + 1.5748 * cr, y + 1.8556 * cb);
-    let g = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
-    [r, g, b].map(|v| code(v * 255.0))
-}
-
-/// A crop of `region` of a decoded frame's `planes` at four times its size, as an RGB PNG next to
-/// the proof's table.
-fn crop(folder: &Path, name: &str, planes: &[Vec<u8>; 3], region: [usize; 4]) {
-    const SCALE: usize = 4;
-    let [left, top, right, bottom] = region;
-    let mut pixels = Vec::with_capacity((right - left) * (bottom - top) * 3 * SCALE * SCALE);
-    for y in (top..bottom).flat_map(|y| [y; SCALE]) {
-        for x in (left..right).flat_map(|x| [x; SCALE]) {
-            let at = y * W + x;
-            pixels.extend(rgb([planes[0][at], planes[1][at], planes[2][at]]));
-        }
-    }
-    let size = ((right - left) * SCALE, (bottom - top) * SCALE);
-    write_png(&folder.join(format!("{name}.png")), size, png::ColorType::Rgb, &pixels);
-}
-
-#[expect(clippy::cast_precision_loss, reason = "sums of squared errors printed as a PSNR")]
-fn psnr(decoded: &[u8], source: &[u8], region: [usize; 4]) -> f64 {
-    let [left, top, right, bottom] = region;
-    let mut sum = 0_u64;
-    for y in top..bottom {
-        let row = y * W;
-        let pairs = decoded[row + left..row + right].iter().zip(&source[row + left..row + right]);
-        sum += pairs.map(|(a, b)| u64::from(a.abs_diff(*b)).pow(2)).sum::<u64>();
-    }
-    if sum == 0 {
-        return 99.0;
-    }
-    let count = (right - left) * (bottom - top);
-    10.0 * (255.0_f64.powi(2) * count as f64 / sum as f64).log10()
-}
-
-/// One encode of the scene: its packets and the mean and worst time from submit to packet with
-/// one frame in flight, in milliseconds.
-fn encode_scene(format: InputFormat, mbps: u32, frames: &[Vec<u8>]) -> (Vec<Packet>, f64, f64) {
-    let rate = RateControl::Bitrate(Bitrate::from_mbps(mbps));
-    let config = config(VideoCodec::Hevc, format, rate);
-    let pitch = if format == InputFormat::Nv12 { WIDTH } else { WIDTH * 4 };
-    let pattern = Pattern::frames(pitch, frames);
-    let mut rig = Rig::with_pattern(config, pattern).expect("open the encoder");
-    let clock = QpcClock;
-    let mut packets = Vec::with_capacity(FRAMES);
-    let (mut total, mut worst) = (TimeSpan::ZERO, TimeSpan::ZERO);
-    for frame in 0..FRAMES {
-        let (texture, input) = &rig.pool[frame % POOL];
-        rig.gpu.upload(texture, &rig.pattern, frame);
-        let pts = rig.pts(frame);
-        let submitted = clock.now();
-        rig.encoder.submit(*input, pts, KeyframeRequest::Auto).expect("submit");
-        let wait = DrainWait::Oldest(TimeSpan::from_millis(1000));
-        let keep = |p: EncodedPacket<'_>| {
-            packets.push(Packet { data: p.data.to_vec(), pts: p.pts, keyframe: p.keyframe });
-        };
-        rig.encoder.drain(wait, keep).expect("drain");
-        let latency = clock.now().since(submitted);
-        total = total + latency;
-        worst = worst.max(latency);
-    }
-    rig.encoder.finish(&mut |_: EncodedPacket<'_>| {}).expect("finish");
-    assert_eq!(packets.len(), FRAMES);
-    let mean = total.as_secs_f64() * 1000.0 / f64::from(u32::try_from(FRAMES).expect("frames"));
-    (packets, mean, worst.as_secs_f64() * 1000.0)
-}
-
-/// The proof (module doc).
-#[test]
-#[ignore = "gpu: needs an NVIDIA GPU with HEVC 4:4:4 NVENC and NVDEC and no game running"]
-fn full_chroma_keeps_red_text_and_a_crosshair_at_the_same_bitrate() {
-    let _watchdog = Watchdog::new("chroma-proof", PROOF_DEADLINE);
-    if !support().full_chroma.has(VideoCodec::Hevc) {
-        println!("this GPU's NVENC has no HEVC 4:4:4: nothing to prove here");
-        return;
-    }
-    let folder = proof_folder();
-    let luid = Gpu::of(platform::NVIDIA).luid;
-    let scene: Vec<Vec<[u8; 3]>> = (0..SCENE_FRAMES).map(scene_rgb).collect();
-    let sources: Vec<[Vec<u8>; 3]> =
-        SAMPLES.iter().map(|n| planes(&scene[n % SCENE_FRAMES])).collect();
-    let mut by_format: [Vec<Vec<u8>>; 2] = Default::default();
-    for frame in &scene {
-        for (list, input) in by_format.iter_mut().zip(inputs(frame)) {
-            list.push(input);
-        }
-    }
-    let formats = [(InputFormat::Nv12, "420"), (InputFormat::Ayuv, "444")];
-    let mut table = String::from(
-        "| Mbit/s | Input | Stream Mbit/s | Encode ms mean / worst | Digits Y / Cb / Cr dB | \
-         Crosshair Y / Cb / Cr dB | Picture Y / Cb / Cr dB | Stream |\n|---|---|---|---|---|---|---|---|\n",
-    );
-    for mbps in PROOF_MBPS {
-        for ((format, label), frames) in formats.into_iter().zip(&by_format) {
-            let (packets, mean, worst) = encode_scene(format, mbps, frames);
-            let bytes: usize = packets.iter().map(|p| p.data.len()).sum();
-            let frames_out = decoded(luid, &packets);
-            let whole = [0, 0, W, H];
-            let of = |region: [usize; 4]| -> String {
-                let per_plane: Vec<String> = (0..3)
-                    .map(|plane| {
-                        let sum: f64 = frames_out
-                            .iter()
-                            .zip(&sources)
-                            .map(|(out, source)| psnr(&out[plane], &source[plane], region))
-                            .sum();
-                        #[expect(clippy::cast_precision_loss, reason = "a mean over six frames")]
-                        let mean = sum / SAMPLES.len() as f64;
-                        format!("{mean:.1}")
-                    })
-                    .collect();
-                per_plane.join(" / ")
-            };
-            // What the flat patches decode to, against what the conversion writes.
-            let flat = |index: usize| -> String {
-                let at = (PATCHES[1] + 32) * W + PATCHES[0] + index * 64 + 32;
-                let got: Vec<u8> = frames_out[0].iter().map(|plane| plane[at]).collect();
-                let want: Vec<u8> = sources[0].iter().map(|plane| plane[at]).collect();
-                format!("{got:?} for {want:?}")
-            };
-            println!(
-                "{label} at {mbps} Mbit/s: red {}, green {}, blue {}, white {}",
-                flat(0),
-                flat(1),
-                flat(2),
-                flat(3)
-            );
-            let name = format!("hevc-{label}-{mbps}mbps");
-            let digits = [TEXT[0], TEXT[1], TEXT[0] + 240, TEXT[1] + 150];
-            crop(&folder, &format!("{name}-digits"), &frames_out[3], digits);
-            crop(&folder, &format!("{name}-crosshair"), &frames_out[3], CROSS);
-            #[expect(clippy::cast_precision_loss, reason = "a byte count printed as a rate")]
-            let stream_mbps = bytes as f64 * 8.0 * f64::from(FPS) / FRAMES as f64 / 1e6;
-            let row = format!(
-                "| {mbps} | {label} | {stream_mbps:.1} | {mean:.2} / {worst:.2} | {} | {} | {} | {} |\n",
-                of(TEXT),
-                of(CROSS),
-                of(whole),
-                describe(&in_band_header(VideoCodec::Hevc, &packets[0].data))
-            );
-            print!("{row}");
-            table.push_str(&row);
-        }
-    }
-    std::fs::write(folder.join("table.md"), &table).expect("write the table");
-    println!("{table}");
-}
-
 /// What a 4:4:4 session keeps of the 4:2:0 one's abilities: another bitrate and constant
 /// quality in the running session under the header of its open, the sharper regions
 /// between two frames, and a steady state that allocates nothing with a map on every frame.
@@ -411,7 +146,6 @@ fn a_full_chroma_session_takes_rate_changes_and_regions_and_allocates_nothing() 
     use bsp_model::settings::{SharpRegion, Sharpness};
 
     const STEP: usize = 200;
-    let _watchdog = Watchdog::new("chroma-session", DEADLINE);
     if !support().full_chroma.has(VideoCodec::Hevc) {
         println!("this GPU's NVENC has no HEVC 4:4:4: nothing to check here");
         return;

@@ -35,9 +35,9 @@ pub mod fake;
 pub mod s3;
 pub mod share;
 
-use std::fmt;
 use std::io::Read;
 
+use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
 
 use crate::CloudCopy;
@@ -298,18 +298,28 @@ impl Problem {
 
 /// A failed call on a target (module doc, Errors).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{what}")]
+#[error("{}", .what.source())]
 pub struct TargetError {
     pub problem: Problem,
     /// What failed, for the log and the settings page. Never a secret.
-    pub what: String,
+    pub what: Kept,
     /// How long the target asked to wait (`Retry-After`).
     pub retry_after: Option<TimeSpan>,
 }
 
 impl TargetError {
-    pub fn new(problem: Problem, what: impl Into<String>) -> Self {
+    pub fn new(problem: Problem, what: impl Into<Kept>) -> Self {
         Self { problem, what: what.into(), retry_after: None }
+    }
+
+    /// The call `what` failed because of `why`.
+    pub fn of_call(problem: Problem, what: impl Into<Kept>, why: impl Into<Kept>) -> Self {
+        Self::new(problem, kept!("call.failed", what = what.into(), why = why.into()))
+    }
+
+    /// The call `what` was told to stop.
+    pub fn stopped(what: impl Into<Kept>) -> Self {
+        Self::of_call(Problem::Stopped, what, text!("why.stopped"))
     }
 
     pub const fn class(&self) -> ErrorClass {
@@ -318,16 +328,5 @@ impl TargetError {
 
     pub fn is(&self, problem: Problem) -> bool {
         self.problem == problem
-    }
-}
-
-impl fmt::Display for ErrorClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Later => "try again later",
-            Self::Refused => "the target refuses this setup",
-            Self::Clip => "this clip cannot go",
-            Self::Unsupported => "the target lacks the call",
-        })
     }
 }

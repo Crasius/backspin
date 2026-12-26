@@ -18,14 +18,12 @@ use bsp_model::clip::ClipKind;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::read_entry;
-use bsp_testkit::Watchdog;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::overlay_export::{ExportDone, ExportFailure, Exporter};
 use ui_editor::{EditorAction, Labels};
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::overlay::{click, overlay_of, written};
 use crate::rig::{BOARD, Rig, Setup};
@@ -133,7 +131,6 @@ fn videos(rig: &Rig) -> Vec<String> {
 
 #[test]
 fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
-    let _watchdog = Watchdog::new("overlay export", DEADLINE);
     let (exporter, steps) = stepped();
     let mut rig = open("overlay-export", exporter);
     // The layer is off: "Export" is there, greyed, and its tooltip says why.
@@ -195,7 +192,6 @@ fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
 
 #[test]
 fn cancel_ends_the_export_and_leaves_no_file() {
-    let _watchdog = Watchdog::new("overlay export cancel", DEADLINE);
     let (exporter, steps) = stepped();
     let mut rig = open_on("overlay-export-cancel", exporter);
     click(&mut rig, Role::Button, EXPORT);
@@ -219,7 +215,6 @@ fn cancel_ends_the_export_and_leaves_no_file() {
 
 #[test]
 fn a_failed_export_says_why_and_leaves_no_file() {
-    let _watchdog = Watchdog::new("overlay export failure", DEADLINE);
     // The rig's own exporter: it finds no worker.
     let exporter = Setup::labels(Labels::Off).export;
     let mut rig = open_on("overlay-export-failed", exporter);

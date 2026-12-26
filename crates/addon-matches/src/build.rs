@@ -1,6 +1,7 @@
 //! What the player had at the end of a League match: the augments, the items and the damage dealt to
 //! champions. The names and pictures come from the client's own lists on this PC, in its language.
 
+use bsp_i18n::{language, t};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -113,8 +114,12 @@ impl Build {
     pub fn damage(&self) -> Option<String> {
         match self.damage {
             0 => None,
-            few @ ..1_000 => Some(format!("{few} damage")),
-            many => Some(format!("{}.{}k damage", many / 1_000, many % 1_000 / 100)),
+            few @ ..1_000 => Some(t!("damage.few", amount = few)),
+            many => {
+                let sign = language().decimal;
+                let amount = format!("{}{sign}{}", many / 1_000, many % 1_000 / 100);
+                Some(t!("damage.many", amount))
+            }
         }
     }
 }

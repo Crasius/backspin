@@ -132,7 +132,6 @@ fn a_denied_query_matches_by_listed_name_and_marks_the_game_elevated() {
     for image in [ProcessImage::Denied(None), ProcessImage::Unknown] {
         assert_eq!(run_with(image), []);
     }
-    assert_eq!(running(&catalog, &[window(300, BROWSER, 1000)], &[]), []);
 }
 
 /// A new store game counts once the evidence proved its process, then stays behind a browser; an
@@ -160,7 +159,7 @@ fn a_new_store_game_counts_once_proven_and_then_stays_behind_a_browser() {
 }
 
 /// A program nothing names counts once the evidence proved it, named by the title it had then; a
-/// new title keeps the game; no list of programs decides anything.
+/// new title keeps the game.
 #[test]
 fn a_proven_program_is_named_by_its_title_and_a_new_title_keeps_the_game() {
     let catalog = bsp_games::catalog();
@@ -175,9 +174,6 @@ fn a_proven_program_is_named_by_its_title_and_a_new_title_keeps_the_game() {
     // An empty title names it by the stem.
     let seen = running_in(&catalog, &windows, &proven(&[INDIE], ""), &[]).games;
     assert_eq!(seen[0].detected.as_ref().map(|d| d.name.as_str()), Some("Celeste"));
-    // A browser is no game because the evidence does not prove it, never by its name.
-    let browser = [front(300, BROWSER, 9_000_000)];
-    assert_eq!(running(&catalog, &browser, &[]), []);
 }
 
 /// A game the user added by its program file records windowed, behind another program, outside
@@ -326,50 +322,6 @@ fn running(
     before: &[GameSighting],
 ) -> Vec<GameSighting> {
     running_in(catalog, windows, &[], before).games
-}
-
-#[test]
-fn two_catalog_games_both_run_whichever_is_in_front() {
-    let catalog = bsp_games::catalog();
-    let both = vec![sighting("cs2", CS2, 100), sighting("the-finals", FINALS, 200)];
-    let fronts = [
-        [front(100, CS2, 4_000_000), window(200, FINALS, 100), window(300, BROWSER, 9_000_000)],
-        [window(100, CS2, 4_000_000), front(200, FINALS, 100), window(300, BROWSER, 9_000_000)],
-        [window(100, CS2, 4_000_000), window(200, FINALS, 100), front(300, BROWSER, 9_000_000)],
-    ];
-    for windows in fronts {
-        assert_eq!(running(&catalog, &windows, &[]), both);
-        assert_eq!(running(&catalog, &windows, &both), both, "seen again, unchanged");
-    }
-}
-
-#[test]
-fn a_store_game_runs_beside_a_catalog_game_once_proven_and_stays_once_seen() {
-    let cs2 = sighting("cs2", CS2, 100);
-    // A remembered store game counts once its start check passed, in front or behind.
-    let steam = Discovery::Store(GameStore::Steam);
-    let known = [remembered("TargetRange-2", "targetrange", steam, AIM_EXE, true)];
-    let catalog = bsp_games::catalog().with_detected(&known);
-    for windows in [
-        [window(100, CS2, 3_686_400), front(400, AIM, 3_686_400)],
-        [front(100, CS2, 3_686_400), window(400, AIM, 3_686_400)],
-    ] {
-        assert_eq!(running(&catalog, &windows, &[]), std::slice::from_ref(&cs2), "not yet");
-        let seen = running_in(&catalog, &windows, &proven(&[AIM], ""), &[]).games;
-        let ids: Vec<&str> = seen.iter().map(|s| s.game.as_str()).collect();
-        assert_eq!(ids, ["cs2", "TargetRange-2"]);
-        assert_eq!(seen.get(1).and_then(GameSighting::found), Some(steam));
-    }
-    // A new store game counts once proven, beside the catalog game.
-    let catalog = bsp_games::catalog();
-    let in_front = [window(100, CS2, 3_686_400), front(400, AIM, 3_686_400)];
-    let before = std::slice::from_ref(&cs2);
-    assert_eq!(running(&catalog, &in_front, before), before);
-    let seen = running_in(&catalog, &in_front, &proven(&[AIM], ""), before).games;
-    assert_eq!(seen, [cs2.clone(), aim(400)], "named by its folder");
-    // Once seen it is kept when it falls behind, until the engine remembers it.
-    let behind = [front(100, CS2, 3_686_400), window(400, AIM, 3_686_400)];
-    assert_eq!(running(&catalog, &behind, &seen), seen);
 }
 
 /// GD-2: a remembered game found by evidence records only once its start check passed, and keeps

@@ -1,13 +1,12 @@
 //! [`CountingSource`]: a [`ByteSource`] over bytes in memory for the tests of this crate and the
 //! crates above it (rule `testing`, test-support). It stands in for a remote object: it logs
-//! every range it serves, can wait before each read the way a ranged request does, and can fail
-//! from an offset on the way a lost connection does. Only tests turn the feature on.
+//! every range it serves and can fail from an offset on the way a lost connection does. Only
+//! tests turn the feature on.
 
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use crate::read::source::{ByteSource, SourceIdentity};
 
@@ -53,7 +52,6 @@ pub struct CountingSource {
     bytes: Vec<u8>,
     path: PathBuf,
     identity: SourceIdentity,
-    delay: Duration,
     fails_from: u64,
     log: ReadLog,
 }
@@ -65,17 +63,9 @@ impl CountingSource {
             bytes,
             path: PathBuf::from("counting-source.mp4"),
             identity: SourceIdentity::new(tag.as_bytes()).expect("a short tag"),
-            delay: Duration::ZERO,
             fails_from: u64::MAX,
             log: ReadLog::default(),
         }
-    }
-
-    /// Waits `delay` before every read.
-    #[must_use]
-    pub fn delayed(mut self, delay: Duration) -> Self {
-        self.delay = delay;
-        self
     }
 
     /// Fails every read that reaches `offset` or beyond.
@@ -97,13 +87,6 @@ impl ByteSource for CountingSource {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        if !self.delay.is_zero() {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a test source waits like a ranged request; a few milliseconds a read"
-            )]
-            std::thread::sleep(self.delay);
-        }
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.bytes.len());
         let end = start.saturating_add(buf.len()).min(self.bytes.len());
         let served = self.bytes.get(start..end).unwrap_or_default();

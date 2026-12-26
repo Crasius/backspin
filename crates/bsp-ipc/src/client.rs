@@ -76,7 +76,7 @@ impl From<SessionEnd> for DisconnectReason {
 /// Opens `name`; while every instance has a client, waits up to `bound` until one listens again
 /// (`WaitNamedPipeW`). Another client may take the woken instance before the open; then the
 /// wait repeats, at most [`BUSY_TRIES`] waits in all.
-pub(crate) fn open_within(name: &str, bound: Duration) -> Result<Pipe, IpcError> {
+fn open_within(name: &str, bound: Duration) -> Result<Pipe, IpcError> {
     for _ in 0..BUSY_TRIES {
         if let Open::Opened(pipe) = Pipe::open_client(name)? {
             return Ok(pipe);
@@ -116,7 +116,17 @@ impl<P: Protocol> PipeClient<P> {
         name: &str,
         on_event: impl FnMut(PipeEvent<P::Notice>) + Send + 'static,
     ) -> Result<Self, IpcError> {
-        let pipe = open_within(name, BUSY_WAIT)?;
+        Self::connect_within(name, BUSY_WAIT, on_event)
+    }
+
+    /// [`PipeClient::connect`] with `busy_wait` in place of [`BUSY_WAIT`]: zero refuses at once
+    /// while every instance is taken, [`Duration::MAX`] waits until one is free.
+    pub fn connect_within(
+        name: &str,
+        busy_wait: Duration,
+        on_event: impl FnMut(PipeEvent<P::Notice>) + Send + 'static,
+    ) -> Result<Self, IpcError> {
+        let pipe = open_within(name, busy_wait)?;
         let owner = pipe_owner_sid(&pipe)?;
         if owner != current_user_sid()? {
             return Err(IpcError::ForeignServer { owner });
@@ -242,7 +252,7 @@ pub(crate) mod seam {
         changed.notify_all();
     }
 
-    /// Blocks until a connect to `name` met every instance taken; the test's watchdog bounds it.
+    /// Blocks until a connect to `name` met every instance taken.
     pub(crate) fn await_busy(name: &str) {
         let (names, changed) = &BUSY;
         let held = names.lock().unwrap_or_else(PoisonError::into_inner);

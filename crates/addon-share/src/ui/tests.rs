@@ -5,6 +5,7 @@
 use bsp_addon::message::status::{Activity, InFlight, Problem};
 use bsp_cloud::settings::{AfterUpload, TargetCheck};
 use bsp_cloud::target::share::ShareLogin;
+use bsp_i18n::{LANGUAGES, set_language, text};
 use bsp_model::settings::Theme;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -12,6 +13,7 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
@@ -110,28 +112,25 @@ fn a_folder_is_set_up_with_windows_sign_in() {
 /// masked password, which leaves the form with the save.
 #[test]
 fn a_saved_login_goes_masked_and_leaves_the_form_with_the_save() {
-    for theme in [Theme::Dark, Theme::Light] {
-        let tone = if theme == Theme::Light { "light" } else { "dark" };
-        let mut harness = harness(Model::default(), theme);
-        harness.run();
-        type_into(&mut harness, Role::TextInput, "Folder", "nas");
-        click(&mut harness, "Save and test", None);
-        assert!(harness.state().2.is_empty(), "no save of a folder that is no path");
-        harness.state_mut().0.form.folder = r"\\nas\clips".to_owned();
-        click(&mut harness, "Sign in with", Some(Role::ComboBox));
-        click(&mut harness, "User name and password", None);
-        type_into(&mut harness, Role::TextInput, "User name", "clips");
-        type_into(&mut harness, Role::PasswordInput, "Password", "hush");
-        assert!(harness.query_by_label_contains("hush").is_none(), "the password shows as dots");
-        shot(&mut harness, &format!("login-{tone}"));
-        click(&mut harness, "Save and test", None);
-        let asks = std::mem::take(&mut harness.state_mut().2);
-        let [Ask::Save { place, login }] = asks.as_slice() else { panic!("{asks:?}") };
-        assert_eq!(place.access, Access::Saved);
-        assert_eq!(login.as_ref().map(ShareLogin::user), Some("clips"));
-        assert!(harness.state().0.form.password.is_empty(), "the password left the form");
-        assert!(!format!("{asks:?}").contains("hush"), "never in a log line");
-    }
+    let mut harness = harness(Model::default(), Theme::Dark);
+    harness.run();
+    type_into(&mut harness, Role::TextInput, "Folder", "nas");
+    click(&mut harness, "Save and test", None);
+    assert!(harness.state().2.is_empty(), "no save of a folder that is no path");
+    harness.state_mut().0.form.folder = r"\\nas\clips".to_owned();
+    click(&mut harness, "Sign in with", Some(Role::ComboBox));
+    click(&mut harness, "User name and password", None);
+    type_into(&mut harness, Role::TextInput, "User name", "clips");
+    type_into(&mut harness, Role::PasswordInput, "Password", "hush");
+    assert!(harness.query_by_label_contains("hush").is_none(), "the password shows as dots");
+    shot(&mut harness, "login-dark");
+    click(&mut harness, "Save and test", None);
+    let asks = std::mem::take(&mut harness.state_mut().2);
+    let [Ask::Save { place, login }] = asks.as_slice() else { panic!("{asks:?}") };
+    assert_eq!(place.access, Access::Saved);
+    assert_eq!(login.as_ref().map(ShareLogin::user), Some("clips"));
+    assert!(harness.state().0.form.password.is_empty(), "the password left the form");
+    assert!(!format!("{asks:?}").contains("hush"), "never in a log line");
 }
 
 /// Set up: the passed test says reachable, writable and the free space; "Test again" asks for
@@ -149,7 +148,7 @@ fn the_test_says_reachable_writable_and_free_space_and_failures_say_why() {
     harness.run();
     harness.get_by_label("Testing the folder…");
     let unreachable = r"The share \\nas\clips cannot be reached".to_owned();
-    harness.state_mut().1.test = Some(Test::Failed(unreachable));
+    harness.state_mut().1.test = Some(Test::Failed(unreachable.into()));
     harness.state_mut().1.status = bsp_addon::message::Status {
         activity: Activity::Waiting,
         waiting: 3,
@@ -187,4 +186,22 @@ fn the_moves_pause_and_the_rules_set_age_and_remove() {
     let place = rules.place.as_ref().unwrap();
     assert_eq!(place.after_upload, AfterUpload::Remove);
     assert_eq!(place.folder, r"\\nas\clips\backspin", "the rest of the settings stays");
+}
+
+/// The German words are longer: every state holds them in each window of the audit.
+#[test]
+fn the_page_holds_its_german_words() {
+    let [english, german] = &LANGUAGES;
+    set_language(german);
+    let mut failed = set_up();
+    failed.test = Some(Test::Failed(text!("missing.folder").into()));
+    failed.settings.place.as_mut().unwrap().after_upload = AfterUpload::Remove;
+    let mut findings = Vec::new();
+    for (name, model) in [("off", Model::default()), ("set up", set_up()), ("failed", failed)] {
+        let mut page = harness(model, Theme::Dark);
+        page.run();
+        findings.extend(audit(&mut page, name, &WINDOWS));
+    }
+    set_language(english);
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
 }

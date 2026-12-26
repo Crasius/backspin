@@ -26,7 +26,7 @@
 //!
 //! [`MEASURED`] and the bar's shares are our own numbers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bsp_ipc::{ExportFailure, ExportNotice, ExportStep, SoundAsk, VideoAsk};
 use bsp_model::clip::{InputOverlay, Trim};
@@ -334,6 +334,15 @@ impl Queue {
                 Vec::new()
             }
             Event::Retry => self.retry(),
+        }
+    }
+
+    /// Names each export's clip again, in the language in use now, where `title` knows its video.
+    pub fn retitle(&mut self, title: impl Fn(&Path) -> Option<String>) {
+        for order in self.jobs.iter_mut().map(|job| &mut job.order) {
+            if let Some(title) = title(&order.source) {
+                order.clip = title;
+            }
         }
     }
 

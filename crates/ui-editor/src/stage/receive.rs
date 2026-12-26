@@ -4,6 +4,7 @@
 //! (UW-01, UW-03), and a clip whose video was cut opens again from its new file. Only the user's
 //! own actions toast (UW-02): a strip that fails is logged.
 
+use bsp_i18n::{Kept, t};
 use bsp_model::clip::Label;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -54,7 +55,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
 fn saved(
     editor: &mut Editor,
     source: ClipId,
-    result: Result<Box<ClipEntry>, String>,
+    result: Result<Box<ClipEntry>, Kept>,
     toasts: &mut Toasts,
     now: f64,
 ) {
@@ -65,7 +66,7 @@ fn saved(
         saving.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     match result {
         Ok(entry) => {
-            toasts.success(now, "Saved as a new clip.", Some(open_folder_action(folder)));
+            toasts.success(now, t!("saved.new"), Some(open_folder_action(folder)));
             if let Some(label) = saving.label {
                 let current = editor.session.as_ref().map(|session| &session.entry);
                 let entry = current.filter(|entry| entry.id == source).unwrap_or(&saving.source);
@@ -76,7 +77,7 @@ fn saved(
         Err(reason) => {
             let ways = WaysOut::new(ToastAction::retry(Id::unique(SAVE_RETRY)))
                 .and(open_folder_action(folder));
-            toasts.error(now, format!("The new clip was not saved. {reason}"), ways);
+            toasts.error(now, t!("saved.failed", reason = &reason), ways);
         }
     }
 }
@@ -85,7 +86,7 @@ fn wrote(
     editor: &mut Editor,
     id: ClipId,
     op: OpKind,
-    result: Result<Written, String>,
+    result: Result<Written, Kept>,
     toasts: &mut Toasts,
     now: f64,
 ) {
@@ -93,12 +94,12 @@ fn wrote(
     editor.writes.finished(id, &result, (&editor.env.spawner, &editor.done));
     let is_open = editor.session.as_ref().is_some_and(|session| session.entry.id == id);
     let title = editor.session.as_ref().filter(|_| is_open).map(|session| session.title.clone());
-    let named =
-        title.map_or_else(|| "the clip".to_owned(), |title| format!("\u{201c}{title}\u{201d}"));
+    // The messages name the open clip by its title and any other as "the clip".
+    let title = title.unwrap_or_default();
     let folder = folder_of(editor, id);
     match result {
         Ok(Written::Entry(entry)) if op == OpKind::Cut => {
-            toasts.success(now, format!("Trimmed {named}."), None);
+            toasts.success(now, t!("changed.trimmed", open = is_open, title = &title), None);
             if is_open {
                 editor.reopen(ClipEntry::clone(&entry));
             }
@@ -114,7 +115,11 @@ fn wrote(
                     OpKind::Overlay => overlay::settled(session, true),
                     OpKind::RemoveInput => {
                         overlay::removed(session, true);
-                        toasts.success(now, format!("Removed the input data of {named}."), None);
+                        toasts.success(
+                            now,
+                            t!("changed.input_removed", open = is_open, title = &title),
+                            None,
+                        );
                     }
                     _ => {}
                 }
@@ -122,7 +127,7 @@ fn wrote(
             editor.actions.push(EditorAction::Updated(*entry));
         }
         Ok(Written::Deleted(outcome)) if outcome.deleted.contains(&id) => {
-            toasts.success(now, format!("Deleted {named} permanently."), None);
+            toasts.success(now, t!("changed.deleted", open = is_open, title = &title), None);
             if is_open {
                 editor.session = None;
                 editor.strips.clear();
@@ -132,25 +137,12 @@ fn wrote(
         }
         Ok(Written::Deleted(_)) => {
             // The user's delete keeps a clip only when Windows kept a file of it.
-            let text = format!("Windows kept {named}. Another program may have its files open.");
+            let text = t!("changed.kept", open = is_open, title = &title);
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             reopen_unchanged(editor, is_open);
         }
         Err(reason) => {
-            let text = match op {
-                OpKind::Rename => format!("Could not rename {named}. {reason}"),
-                OpKind::Favourite => {
-                    format!("Could not change the favourites for {named}. {reason}")
-                }
-                OpKind::Cut => format!("Could not trim {named}; it is as it was. {reason}"),
-                OpKind::Tags => format!("Could not change the tags of {named}. {reason}"),
-                OpKind::Label => format!("Could not label {named}. {reason}"),
-                OpKind::Delete => format!("Could not delete {named}. {reason}"),
-                OpKind::Overlay => format!("Could not save the overlay of {named}. {reason}"),
-                OpKind::RemoveInput => {
-                    format!("Could not remove the input data of {named}. {reason}")
-                }
-            };
+            let text = not_changed(op, (is_open, &title), &reason);
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
                 session.settled(op);
@@ -164,6 +156,36 @@ fn wrote(
             if matches!(op, OpKind::Delete | OpKind::Cut) {
                 reopen_unchanged(editor, is_open);
             }
+        }
+    }
+}
+
+/// Why `op` did not land; `title` names the clip when it is the open one.
+fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> String {
+    match op {
+        OpKind::Rename => {
+            t!("not_changed.rename", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Favourite => {
+            t!("not_changed.favourite", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Cut => {
+            t!("not_changed.trim", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Tags => {
+            t!("not_changed.tags", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Label => {
+            t!("not_changed.label", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Delete => {
+            t!("not_changed.delete", open = is_open, title = title, reason = reason)
+        }
+        OpKind::Overlay => {
+            t!("not_changed.overlay", open = is_open, title = title, reason = reason)
+        }
+        OpKind::RemoveInput => {
+            t!("not_changed.input", open = is_open, title = title, reason = reason)
         }
     }
 }

@@ -60,8 +60,10 @@
 use std::sync::{Arc, Mutex};
 
 use bsp_capture::GameSighting;
+use bsp_i18n::{Text, t};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::game::GameId;
+use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, Timestamp};
 
 use crate::clips::sidecar::Draft;
@@ -77,8 +79,8 @@ use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
 use super::{Control, ControlMessage, clips, games, report, ticks};
 
-const RECORDING: &str = "Start/stop recording";
-const BUFFER: &str = "Replay buffer on/off";
+const RECORDING: Text = HotkeyAction::ToggleRecording.text();
+const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 
 /// Feeds `input` to the session of the run at `at` and carries out its effects, the pending auto
 /// clips first (module doc); `what` names a failure.
@@ -138,9 +140,10 @@ pub(super) fn begin_run(
     control.runs.push(run);
     let at = control.runs.len() - 1;
     clips::name_game(control, at);
-    if let Err(reason) = apply_input(control, at, Input::GameSeen { game, restart: false }, BUFFER)
+    if let Err(reason) =
+        apply_input(control, at, Input::GameSeen { game, restart: false }, BUFFER.get())
     {
-        control.fail(BUFFER, reason);
+        control.fail(BUFFER.get(), reason);
     }
     Some(at)
 }
@@ -148,7 +151,7 @@ pub(super) fn begin_run(
 /// Ends the run at `at` (module doc, Begin and end of a run); the holder rule then names the
 /// next holder ([`follow_front`]).
 pub(super) fn end_run(control: &mut Control, at: usize) {
-    if let Err(reason) = apply_input(control, at, Input::GameGone, BUFFER) {
+    if let Err(reason) = apply_input(control, at, Input::GameGone, BUFFER.get()) {
         tracing::error!("the session did not end: {reason}");
     }
     let run = control.runs.remove(at);
@@ -208,7 +211,7 @@ fn take_capture(control: &mut Control, at: usize, now: Timestamp) {
         live.want_resume(now);
         follow_device(control);
     } else if control.runs[at].session.pipeline_runs() {
-        carry_out(control, at, vec![Effect::StartPipeline], BUFFER);
+        carry_out(control, at, vec![Effect::StartPipeline], BUFFER.get());
     }
 }
 
@@ -262,9 +265,10 @@ fn carry_out(control: &mut Control, at: usize, effects: Vec<Effect>, what: &'sta
             Effect::StopPipeline => stop_pipeline(control, at),
             Effect::StartRecording => {
                 if let Err(reason) = start_recording(control, at) {
-                    control.fail(RECORDING, reason);
+                    control.fail(RECORDING.get(), reason);
                     // The recording never ran: leave it as if it had ended on its own.
-                    if let Err(reason) = apply_input(control, at, Input::RecordingEnded, RECORDING)
+                    if let Err(reason) =
+                        apply_input(control, at, Input::RecordingEnded, RECORDING.get())
                     {
                         tracing::error!("the recording state did not reset: {reason}");
                     }
@@ -306,7 +310,7 @@ fn start_pipeline(control: &mut Control, at: usize) -> Result<(), String> {
     let game = control.runs[at].game().as_str();
     tracing::info!("the pipeline runs for {game} ({took})");
     for (track, reason) in failed {
-        control.fail(BUFFER, format!("The {} audio track did not start: {reason}", track.label()));
+        control.fail(BUFFER.get(), t!("session.audio", track = track.label(), reason));
     }
     control.shared.devices.set_active(Some((live.luid(), Arc::clone(live.encoder_health()))));
     control.runs[at].live = Some(live);
@@ -373,7 +377,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     // recording waits).
     let running = run.live.as_ref().filter(|live| feeds::takes_recording(live));
     let (Some(live), Some(game)) = (running, run.session.game()) else {
-        return Err("The pipeline is not running".to_owned());
+        return Err(t!("session.not_running").to_owned());
     };
     let settings = &run.settings;
     let now = control.clock.now();
@@ -446,19 +450,19 @@ pub(super) fn recording_ended(control: &mut Control, number: u64, outcome: Recor
         (Ok(entry), cut_short) => {
             clips::saved(control, &entry, ClipKind::Recording);
             if let Some(reason) = cut_short {
-                control.fail(RECORDING, format!("The recording stopped early: {reason}"));
+                control.fail(RECORDING.get(), t!("recording.stopped_early", reason));
             }
         }
         (Err(_), Some(reason)) => {
-            control.fail(RECORDING, format!("The recording stopped: {reason}"));
+            control.fail(RECORDING.get(), t!("recording.stopped", reason));
         }
-        (Err(reason), None) => control.fail(RECORDING, reason),
+        (Err(reason), None) => control.fail(RECORDING.get(), reason),
     }
     if current && let Some(at) = control.holder() {
         if let Some(live) = control.runs[at].live.as_mut() {
             feeds::stop(live);
         }
-        if let Err(reason) = apply_input(control, at, Input::RecordingEnded, RECORDING) {
+        if let Err(reason) = apply_input(control, at, Input::RecordingEnded, RECORDING.get()) {
             tracing::error!("the recording state did not reset: {reason}");
         }
     }

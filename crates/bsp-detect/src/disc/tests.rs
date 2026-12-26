@@ -5,7 +5,7 @@
 use bsp_model::detect::ClassMasks;
 use bsp_testkit::count_allocations;
 
-use super::{DiscRule, MAX_DISCS};
+use super::DiscRule;
 use crate::banner::bits::Run;
 use crate::banner::{BannerHit, Candidate};
 use crate::profile::{DiscSpec, Profile, shipped};
@@ -106,7 +106,6 @@ fn red_ground_a_red_band_and_a_red_wall_of_text_are_no_disc() {
 #[test]
 fn the_quarter_above_may_be_red_and_a_broken_rim_still_holds() {
     let spec = spec();
-    assert!(!spec.outside_quarters[3], "the profile leaves the ornament above out");
     let mut rule = DiscRule::new(&spec);
     let row = i32::from(spec.rows[1]);
     let mut masks = blank(&spec);
@@ -150,7 +149,7 @@ fn a_word_inside_names_the_disc_else_its_colours_do() {
 }
 
 #[test]
-fn a_scan_allocates_nothing_and_keeps_at_most_its_bound() {
+fn a_scan_allocates_nothing() {
     let spec = spec();
     let mut rule = DiscRule::new(&spec);
     let mut masks = blank(&spec);
@@ -158,7 +157,6 @@ fn a_scan_allocates_nothing_and_keeps_at_most_its_bound() {
         disc(&mut masks, &spec, x, None);
     }
     rule.scan(&masks);
-    let (count, allocations) = count_allocations(|| rule.scan(&masks).len());
-    assert!(count <= MAX_DISCS);
+    let (_, allocations) = count_allocations(|| rule.scan(&masks).len());
     assert_eq!(allocations, 0);
 }

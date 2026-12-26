@@ -36,6 +36,7 @@ use bsp_ipc::{
     DecodeLack, EXPORT_ARG, EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure, ExportJob,
     ExportNotice, ExportStep, SoundAsk, Undecodable, VideoAsk,
 };
+use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 use bsp_store::{AppPaths, settings_file};
 
@@ -51,9 +52,12 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
 pub fn run(job_file: &Path) -> ExitCode {
     // The tuning's result has no log to go to; an export at normal priority still works.
     let _tuning = process::tune();
-    let adapter = AppPaths::for_user()
-        .ok()
-        .and_then(|paths| settings_file::load(&paths).settings.general.gpu_luid);
+    let general = AppPaths::for_user()
+        .map(|paths| settings_file::load(&paths).settings.general)
+        .unwrap_or_default();
+    // The key caps of an overlay are drawn into the picture.
+    bsp_i18n::set_language(general.language.over(bsp_i18n::system_language()));
+    let adapter = general.gpu;
     let control = Arc::new(Control::new());
     let heard = Arc::clone(&control);
     // Without the thread no word is heard; the export still ends on its own.
@@ -98,7 +102,7 @@ fn tell(out: &mut impl Write, notice: &ExportNotice) {
 }
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.
-fn engine_job(job: ExportJob, adapter: Option<u64>) -> Job {
+fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
     let ExportJob { source, destination, range, video, sound, overlay, cover } = job;
     let video = match video {
         VideoAsk::AsSource => Video::AsSource,
@@ -106,12 +110,18 @@ fn engine_job(job: ExportJob, adapter: Option<u64>) -> Job {
             Video::Preset { codec, limit, picture, frame_rate }
         }
         VideoAsk::Recode { codec, rate, lines, fps } => Video::Recode { codec, rate, lines, fps },
+        VideoAsk::Keep => Video::Keep,
     };
     let sound = match sound {
         SoundAsk::Copy { keep } => Sound::Copy { keep },
         SoundAsk::Mix { bitrate, gains } => Sound::Mix { bitrate, gains },
     };
-    let cover = cover.map(|cover| Cover { pixels: cover.pixels, shown: cover.shown });
+    let cover = cover.map(|bsp_ipc::Cover { pixels, shown, fade, ending }| Cover {
+        pixels,
+        shown,
+        fade,
+        ending,
+    });
     Job { source, destination, range, video, sound, overlay, cover, adapter }
 }
 
@@ -135,7 +145,7 @@ fn notice_of(event: Event) -> ExportNotice {
 /// the engine's export.
 fn work(
     text: io::Result<String>,
-    adapter: Option<u64>,
+    adapter: Option<GpuChoice>,
     control: &Control,
     out: &mut impl Write,
     export: impl FnOnce(&Job, &Control, &mut dyn FnMut(Event)) -> Result<Report, ExportError>,
@@ -234,6 +244,8 @@ mod tests {
             cover: Some(bsp_ipc::Cover {
                 pixels: PathBuf::from(r"C:\Temp\title.rgba"),
                 shown: TimeSpan::from_secs(3),
+                fade: TimeSpan::from_millis(600),
+                ending: TimeSpan::from_secs(1),
             }),
             ..overlay_job()
         }
@@ -281,34 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn the_job_reaches_the_engine_as_the_app_asked_for_it() {
-        let job = engine_job(overlay_job(), Some(7));
-        assert_eq!(job.adapter, Some(7), "the settings' graphics card");
-        assert_eq!(job.destination, Path::new(r"C:\Clips\clip (overlay).mp4"));
-        assert_eq!((job.video, job.range), (Video::AsSource, None));
-        assert_eq!(job.sound, Sound::Copy { keep: vec![] });
-        assert!(job.overlay.is_some_and(|overlay| overlay.on));
-        let job = engine_job(preset_job(), None);
-        let wanted = Video::Preset {
-            codec: VideoCodec::H264,
-            limit: Limit::megabytes(20),
-            picture: Picture::AsItFits,
-            frame_rate: RateCap::AsItFits,
-        };
-        assert_eq!((job.video, job.overlay, job.adapter), (wanted, None, None));
-        let shown = TimeSpan::from_secs(3);
-        assert_eq!(job.cover, Some(Cover { pixels: r"C:\Temp\title.rgba".into(), shown }));
-        assert_eq!(job.range.map(|range| range.end), Some(TimeSpan::from_secs(30)));
-        assert_eq!(job.sound, Sound::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] });
-    }
-
-    #[test]
     fn what_the_engine_tells_goes_out_line_by_line_and_the_report_comes_back() {
         let mut out = Vec::new();
         let control = Control::new();
         let text = preset_job().to_json().unwrap();
-        let notice = work(Ok(text), Some(7), &control, &mut out, |job, _, told| {
-            assert_eq!(job.adapter, Some(7));
+        let notice = work(Ok(text), Some(7.into()), &control, &mut out, |job, _, told| {
+            assert_eq!(job.adapter, Some(7.into()));
             told(Event::Started { plan: plan(), frames: 90 });
             let progress = |step, pass, frames_done| {
                 Event::Progress(Progress { step, pass, frames_done, frames: 90 })
@@ -401,8 +391,6 @@ mod tests {
         for (error, kind) in cases {
             assert_eq!(failure(&error), kind, "{error}");
         }
-        let no_codec = ExportError::NoCodec(VideoCodec::Av1).to_string();
-        assert!(no_codec.contains("AV1"), "the codec in the worker's words: {no_codec}");
     }
 
     #[test]

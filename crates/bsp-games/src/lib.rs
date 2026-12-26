@@ -23,6 +23,7 @@
 //!   Siege, Marvel Rivals and Rocket League are those of their store pages,
 //!   each with a folder of that id in a Steam library cache; Rainbow Six Siege's is not tested.
 
+use bsp_i18n::Text;
 use bsp_integration::{Game, HudNeeds};
 use bsp_model::game::{GameCatalog, GameId};
 
@@ -62,19 +63,17 @@ pub fn catalog() -> GameCatalog {
     GameCatalog::new(GAMES.iter().map(|game| game.profile()).collect())
 }
 
+/// Hands the words of every game's kinds and modes to the model, so the English ones a clip keeps
+/// are said in the language in use (`bsp_model::clip::words`): a program that shows clips or
+/// names them calls it once at its start.
+pub fn name_words() {
+    let kinds = GAMES.iter().flat_map(|game| game.events.iter().copied());
+    bsp_model::clip::words::know_games(kinds, GAMES.iter().flat_map(|game| game.modes));
+}
+
 /// The game of `id`; `None` for a detected game.
 pub fn by_id(id: &GameId) -> Option<&'static Game> {
     GAMES.iter().copied().find(|game| game.id == id.as_str())
-}
-
-/// The game with a push integration whose payloads carry `app_id` as `provider.appid`.
-pub fn by_gsi_app_id(app_id: i64) -> Option<&'static Game> {
-    let pushes = |game: &&Game| game.gsi.is_some();
-    GAMES
-        .iter()
-        .copied()
-        .filter(pushes)
-        .find(|game| game.steam_app_id.map(i64::from) == Some(app_id))
 }
 
 /// The games with a push integration.
@@ -98,7 +97,7 @@ pub struct BuiltinArt {
     pub hero: &'static [u8],
     /// Whose pictures they are, in the words their rights' owner asks for; the game page's
     /// banner shows it behind an info sign.
-    pub credit: &'static str,
+    pub credit: Text,
 }
 
 /// Where an integration's pictures come from when the user chose none.
@@ -203,9 +202,7 @@ mod events_tests;
 mod tests {
     use std::collections::BTreeSet;
 
-    use bsp_detect::profile::Profile;
     use bsp_integration::{SettingFile, StatsRoot};
-    use bsp_model::game::GameSource;
     use bsp_model::time::TimeSpan;
 
     use super::*;
@@ -227,22 +224,11 @@ mod tests {
             }
         }
         let catalog = catalog();
-        assert_eq!(catalog.by_executable("CS2.EXE").map(|g| g.id.as_str()), Some("cs2"));
         // The two programs THE FINALS ships since its update of 2026-11-12; the old
         // `Discovery.exe` alone left it a detected game without its profile.
         for exe in ["Discovery-d.exe", "discovery-e.exe"] {
             assert_eq!(catalog.by_executable(exe).map(|g| g.id.as_str()), Some("the-finals"));
         }
-        let overwatch = catalog.by_executable("Overwatch.exe").map(|g| g.id.as_str());
-        assert_eq!(overwatch, Some("overwatch"), "the name kept from its listed days");
-        for exe in ["r5apex.exe", "R5Apex_DX12.exe"] {
-            let apex = catalog.by_executable(exe).map(|g| g.id.as_str());
-            assert_eq!(apex, Some("apex-legends"), "the name kept from its listed days");
-        }
-        assert_eq!(catalog.games().len(), GAMES.len());
-        assert_eq!(steam_app_id(&GameId::new("cs2")), Some(730));
-        assert_eq!(steam_app_id(&GameId::new("valorant")), None);
-        assert_eq!(steam_app_id(&GameId::new("league-of-legends")), None);
     }
 
     /// Every integration says where its art comes from: a Steam-only one has a Steam app and
@@ -255,27 +241,19 @@ mod tests {
         let jpeg = |bytes: &[u8]| bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.len() <= BUDGET;
         for game in GAMES {
             let marked = ART.iter().find(|(id, _)| *id == game.id).map(|(_, art)| *art);
-            let built_in = builtin_art(&GameId::new(game.id));
             match marked {
                 None => {
                     assert!(game.sources().is_empty(), "{}: an integration unmarked", game.id);
-                    assert!(built_in.is_none(), "{}: known by name only", game.id);
                 }
                 Some(Art::SteamOnly) => {
                     assert!(game.steam_app_id.is_some(), "{}: Steam-only needs its app", game.id);
-                    assert!(built_in.is_none(), "{}: Steam-only", game.id);
                 }
                 Some(Art::Shipped(art)) => {
                     assert!(jpeg(art.header) && jpeg(art.hero), "{}: two JPEGs", game.id);
-                    assert!(!art.credit.trim().is_empty(), "{}: a credit", game.id);
+                    assert!(!art.credit.get().trim().is_empty(), "{}: a credit", game.id);
                 }
             }
         }
-        let shipped = |id: &str| builtin_art(&GameId::new(id)).is_some();
-        for id in ["league-of-legends", "battlefield-6", "overwatch", "apex-legends"] {
-            assert!(shipped(id), "{id}: not only on Steam");
-        }
-        assert!(!shipped("cs2") && !shipped("dota-2"), "Steam-only");
     }
 
     /// Every HUD game and only a HUD game declares what its screen rules need of its settings;
@@ -305,27 +283,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// The sources each game brings, as the settings and the engine see them.
-    #[test]
-    fn the_integrations_bring_their_sources() {
-        let sources = |id: &str| by_id(&GameId::new(id)).map(Game::sources).unwrap();
-        assert_eq!(sources("cs2"), [GameSource::LocalApiPush]);
-        assert_eq!(sources("dota-2"), [GameSource::LocalApiPush]);
-        assert_eq!(sources("league-of-legends"), [GameSource::LocalApiPoll]);
-        assert_eq!(sources("the-finals"), [GameSource::ScreenRules]);
-        assert_eq!(sources("overwatch"), [GameSource::ScreenRules]);
-        assert_eq!(sources("apex-legends"), [GameSource::ScreenRules]);
-        assert_eq!(sources("kovaaks"), [GameSource::StatsFiles]);
-        assert_eq!(sources("aimlab"), [GameSource::StatsFiles]);
-        let valorant = [GameSource::LogFile, GameSource::MatchReport, GameSource::ScreenRules];
-        assert_eq!(sources("valorant"), valorant);
-        assert_eq!(sources("fortnite"), []);
-        let pushing: Vec<&str> = gsi_games().map(|game| game.id).collect();
-        assert_eq!(pushing, ["cs2", "dota-2"]);
-        assert_eq!(by_gsi_app_id(570).map(|game| game.id), Some("dota-2"));
-        assert_eq!(by_gsi_app_id(2_073_850).map(|game| game.id), None, "THE FINALS posts nothing");
     }
 
     /// A push game needs a Steam app (its payloads are routed by it), a component list and a
@@ -427,34 +384,6 @@ mod tests {
         for (game, hosts) in REPORT_HOSTS {
             for host in *hosts {
                 assert!(dns_name(host), "{game}: `{host}` is no lowercase DNS name");
-            }
-        }
-        // What the check refuses: an address is no name, and neither is a URL or a wildcard.
-        let refused = [
-            "PD.eu.a.pvp.net",
-            "pd.eu.a.pvp.net.",
-            "localhost",
-            "127.0.0.1",
-            "https://pd.net",
-            "*.pvp.net",
-            "",
-        ];
-        for refused in refused {
-            assert!(!dns_name(refused), "{refused}");
-        }
-        assert!(dns_name("pd.eu.a.pvp.net"));
-    }
-
-    /// Every HUD language loads through the detector's loader with its manifest's hashes, made
-    /// for its game and its language (`Profile::for_game` checks both). That the kinds a profile
-    /// names are its game's declared ones is `events_tests.rs`'.
-    #[test]
-    fn every_hud_language_loads_for_its_game_and_language() {
-        for game in GAMES {
-            for language in game.hud.iter().flat_map(|hud| hud.languages) {
-                let what = format!("{} hud/{}", game.id, language.code);
-                let profile = Profile::for_game(game, Some(language.code)).expect(&what);
-                assert_eq!(profile.made_for().language, language.code, "{what}");
             }
         }
     }

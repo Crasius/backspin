@@ -16,6 +16,7 @@ pub(crate) mod notices;
 use std::cell::OnceCell;
 use std::fmt::Write as _;
 
+use bsp_i18n::t;
 use bsp_model::time::CivilTime;
 
 use crate::logic::lists;
@@ -122,8 +123,8 @@ impl Build {
     /// and goes to bug reports with [`Self::copy_line`].
     pub(crate) fn line(&self) -> String {
         match self.date {
-            Some(date) => format!("Built {}", lists::date_words(date)),
-            None => "Local build".to_owned(),
+            Some(date) => t!("about.built", date = lists::date_words(date)),
+            None => t!("about.local_build").to_owned(),
         }
     }
 
@@ -168,17 +169,12 @@ fn parse_date(text: &str) -> Option<CivilTime> {
 mod tests {
     use super::{Build, Channel};
 
-    /// Only `store` makes the store build; it asks for no tip, the direct download does.
+    /// Only `store` makes the store build.
     #[test]
-    fn only_the_direct_download_asks_for_tips() {
+    fn only_store_makes_the_store_build() {
         assert_eq!(Channel::from_build(None), Channel::Direct);
         assert_eq!(Channel::from_build(Some("direct")), Channel::Direct);
         assert_eq!(Channel::from_build(Some("store")), Channel::Store);
-        assert!(Channel::Direct.asks_for_tips());
-        assert!(!Channel::Store.asks_for_tips());
-        let build = Build::new("0.3.0", None, None);
-        assert_eq!(build.channel(), Channel::Direct);
-        assert_eq!(build.for_channel(Channel::Store).channel(), Channel::Store);
     }
 
     #[test]

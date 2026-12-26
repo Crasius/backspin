@@ -10,6 +10,7 @@
 //!   inside the strip's width: "Keep", the kept part ("0:51.2 to 1:02.0") and its length, a
 //!   separator, Loop, Cancel, "Trim this clip" and "Save as new clip", the bar's primary action.
 
+use bsp_i18n::t;
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use ui_player::{Listening, PlayerState};
 use ui_theme::text;
@@ -43,7 +44,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
 }
 
 fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let labels = parts::SPEEDS.map(|(label, _)| label);
+    let labels = parts::SPEEDS.map(|(label, _)| label.get());
     let speeds = button::speeds_width(ui, &labels);
     let separator = sizes::SEPARATOR.x + 2.0 * sizes::SEPARATOR_MARGIN;
     let sound = sizes::BUTTON + sizes::VOLUME_WIDTH + sizes::CARET_WIDTH + 2.0 * SOUND_GAP;
@@ -69,18 +70,17 @@ fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             picture::separator(ui);
             let is_open = stage.full.popup == Some(Popup::Moments);
             let has_moments = !stage.session.groups.is_empty();
-            let tip = if has_moments { "Moments" } else { "No moments in this clip" };
-            let moments = IconButton::new(icons::MOMENTS, "Moments")
-                .on(is_open)
-                .enabled(has_moments)
-                .tooltip(tip);
+            let name = t!("moments.title");
+            let tip = if has_moments { name } else { t!("moments.none") };
+            let moments =
+                IconButton::new(icons::MOMENTS, name).on(is_open).enabled(has_moments).tooltip(tip);
             let response = moments.show(ui);
             stage.full.anchors[0] = Anchor(response.rect);
             if response.clicked() {
                 stage.full.popup = if is_open { None } else { Some(Popup::Moments) };
             }
-            let leave = IconButton::new(icons::CORNERS_IN, "Leave full screen")
-                .tooltip("Leave full screen (Esc)");
+            let leave =
+                IconButton::new(icons::CORNERS_IN, t!("full.leave")).tooltip(t!("full.leave_key"));
             if leave.show(ui).clicked() {
                 stage.intents.push(Intent::Fullscreen);
             }
@@ -98,18 +98,18 @@ fn transport(ui: &mut Ui, stage: &mut Stage<'_>) {
     };
     let at_end = !is_playing && stage.player.position() >= range.end();
     let (icon, name) = match (is_playing, at_end) {
-        (true, _) => (icons::PAUSE, "Pause (Space)"),
-        (false, true) => (icons::REPLAY, "Replay (Space)"),
-        (false, false) => (icons::PLAY, "Play (Space)"),
+        (true, _) => (icons::PAUSE, t!("controls.pause")),
+        (false, true) => (icons::REPLAY, t!("controls.replay")),
+        (false, false) => (icons::PLAY, t!("controls.play")),
     };
     if button::play_disc(ui, icon, name, name).clicked() {
         stage.intents.push(Intent::Command(Command::TogglePlay));
     }
     let buttons = [
-        (icons::CARET_LINE_LEFT, "Previous frame (,)", Command::Step(-1)),
-        (icons::CARET_LINE_RIGHT, "Next frame (.)", Command::Step(1)),
-        (icons::SKIP_BACK, "Previous moment (J)", Command::PreviousMoment),
-        (icons::SKIP_FORWARD, "Next moment (L)", Command::NextMoment),
+        (icons::CARET_LINE_LEFT, t!("controls.previous_frame"), Command::Step(-1)),
+        (icons::CARET_LINE_RIGHT, t!("controls.next_frame"), Command::Step(1)),
+        (icons::SKIP_BACK, t!("controls.previous_moment"), Command::PreviousMoment),
+        (icons::SKIP_FORWARD, t!("controls.next_moment"), Command::NextMoment),
     ];
     for (index, (icon, tip, command)) in buttons.into_iter().enumerate() {
         if index == 2 {
@@ -142,25 +142,26 @@ fn sound_group(ui: &mut Ui, stage: &mut Stage<'_>) {
     let group = ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = SOUND_GAP;
         let (icon, tip) = if listening.muted {
-            (icons::SPEAKER_X, "Unmute (M)")
+            (icons::SPEAKER_X, t!("controls.unmute"))
         } else {
-            (icons::SPEAKER_HIGH, "Mute (M)")
+            (icons::SPEAKER_HIGH, t!("controls.mute"))
         };
         if IconButton::new(icon, tip).tooltip(tip).show(ui).clicked() {
             stage.intents.push(Intent::Listen(Listening { muted: !listening.muted, ..listening }));
         }
         let mut volume = listening.volume;
-        let response = slider::picture_volume(ui, &mut volume, "Volume", sizes::VOLUME_WIDTH);
+        let response =
+            slider::picture_volume(ui, &mut volume, t!("controls.volume"), sizes::VOLUME_WIDTH);
         stage.sliders.push(response.id);
         if response.changed() {
             let heard = Listening { muted: false, ..listening }.with_volume(volume);
             stage.intents.push(Intent::Listen(heard));
         }
         let is_open = stage.full.popup == Some(Popup::Sound);
-        let caret = IconButton::new(icons::CARET_UP, "Sound")
+        let caret = IconButton::new(icons::CARET_UP, t!("full.sound"))
             .size(Size::Caret)
             .on(is_open)
-            .tooltip("Sound");
+            .tooltip(t!("full.sound"));
         if caret.show(ui).clicked() {
             stage.full.popup = if is_open { None } else { Some(Popup::Sound) };
         }
@@ -183,8 +184,8 @@ fn trim_bar(ui: &mut Ui, stage: &mut Stage<'_>, strip: Rect) {
             text::line(ui, span, TypeRole::Lead.font_at(15.0), PALETTE.text_primary, f32::INFINITY);
         (kept_at, span, secondary(session.texts.kept_length.seconds(end - start), 14.0))
     };
-    let keep = secondary("Keep", 13.0);
-    let words = ["Cancel", "Trim this clip", "Save as new clip"];
+    let keep = secondary(t!("trim.keep"), 13.0);
+    let words = [t!("cancel"), t!("save.cut"), t!("save.new")];
     let buttons: f32 = words.iter().map(|words| text_width(ui, words)).sum();
     let separator = sizes::SEPARATOR.x + 2.0 * sizes::SEPARATOR_MARGIN;
     let width = BAR_PAD.0
@@ -239,19 +240,19 @@ fn text_width(ui: &Ui, words: &str) -> f32 {
 /// Loop, Cancel, "Trim this clip" and "Save as new clip".
 fn bar_buttons(ui: &mut Ui, stage: &mut Stage<'_>) {
     let loops = stage.switches.loops;
-    let looping = IconButton::new(icons::REPEAT, "Loop")
+    let looping = IconButton::new(icons::REPEAT, t!("trim.loop"))
         .size(Size::Bar)
         .on(loops)
-        .tooltip("Play the kept part round and round");
+        .tooltip(t!("trim.loop_tip"));
     if looping.show(ui).clicked() {
         stage.intents.push(Intent::Loop(!loops));
     }
     let small = |kind| (kind, Height::Small);
     let cancel = button::text_button(
         ui,
-        "Cancel",
+        t!("cancel"),
         small(Kind::Secondary),
-        (None, Some("Drop the start and end you set")),
+        (None, Some(t!("trim.cancel_tip"))),
     );
     if cancel.clicked() {
         stage.intents.push(Intent::Cancel);
@@ -268,8 +269,8 @@ fn bar_buttons(ui: &mut Ui, stage: &mut Stage<'_>) {
             if can_save { button.on_hover_text(tip) } else { button.on_disabled_hover_text(tip) };
         button.clicked()
     };
-    let cuts = save(ui, "Trim this clip", Kind::Secondary, parts::CUT_TIP);
-    let saves = save(ui, "Save as new clip", Kind::Primary, parts::SAVE_NEW_TIP);
+    let cuts = save(ui, t!("save.cut"), Kind::Secondary, parts::CUT_TIP.get());
+    let saves = save(ui, t!("save.new"), Kind::Primary, parts::SAVE_NEW_TIP.get());
     if cuts {
         stage.intents.push(Intent::AskCut);
     }

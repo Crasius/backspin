@@ -15,14 +15,12 @@
 //! # Saving the target
 //! The page's "Save and test" writes the keys the user typed to the Credential Manager, the
 //! target into the add-on's settings file in place of the first, and applies both at once. The
-//! test follows in a round of its own (below), so a save during a game waits for the game's end
-//! like every other connection.
+//! test follows in the next round (below), also while a game runs.
 //!
 //! # The connection test
 //! The module's gate stays closed for a target without a passing test
 //! (`bsp_cloud::gate::WaitReason::NotTested`). While that is the only thing that holds the
-//! uploads back and the recorder says that no game runs, the control thread tests the target
-//! once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
+//! uploads back, the control thread tests the target once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
 
@@ -33,6 +31,7 @@ use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_cloud::files;
 use bsp_cloud::target::{Probe, Target};
 use bsp_cloud::{CloudCopy, TargetId};
+use bsp_i18n::{Kept, kept, language, t, text};
 use bsp_ipc::ClientId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::utc_offset_minutes;
@@ -49,11 +48,14 @@ use crate::ui::{Ask, Model, Speed, Test};
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
     match command {
-        ToAddon::Hello { contracts, base_version } => {
+        ToAddon::Hello { contracts, base_version, .. } => {
             tracing::info!("The app {base_version} says hello.");
             let welcome = bsp_addon_kit::program::welcome(&addon::manifest(), contracts);
             control.board.send(client, &welcome);
         }
+        // The front took it over (`bsp_addon_kit::language`); the round after this message sends
+        // the status and the slots in it.
+        ToAddon::SetLanguage { .. } => {}
         ToAddon::QueryStatus => control.board.answer(client),
         ToAddon::Pause => pause(control, true),
         ToAddon::Resume => pause(control, false),
@@ -63,18 +65,20 @@ pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAd
         }
         ToAddon::Invoke { job, action, clip, .. } => {
             let job = *job;
-            let answer = match addon::asked(action, clip.as_deref())
-                .and_then(|a| invoked(control, a))
-            {
-                Ok(()) => {
-                    FromAddon::Done { job, outcome: message::Outcome::default(), sentence: None }
-                }
-                Err(sentence) => FromAddon::Failed { job, sentence },
-            };
+            let answer =
+                match addon::asked(action, clip.as_deref()).and_then(|a| invoked(control, a)) {
+                    Ok(()) => FromAddon::Done {
+                        job,
+                        outcome: message::Outcome::default(),
+                        sentence: None,
+                        copies: None,
+                    },
+                    Err(why) => FromAddon::Failed { job, sentence: why.said() },
+                };
             control.board.send(client, &answer);
         }
         ToAddon::Watch { on } => control.board.watch(client, *on),
-        other => control.board.fail(client, other.label(), addon::NOT_OFFERED.to_owned()),
+        other => control.board.fail(client, other.label(), addon::NOT_OFFERED),
     }
 }
 
@@ -84,7 +88,7 @@ fn pause(control: &mut Control, paused: bool) {
 }
 
 /// Runs one of the add-on's actions; why not, in the user's words.
-fn invoked(control: &mut Control, asked: Asked) -> Result<(), String> {
+fn invoked(control: &mut Control, asked: Asked) -> Result<(), Kept> {
     match asked {
         Asked::ReloadSettings => reload(control),
         Asked::UploadNow(clip) => {
@@ -115,7 +119,7 @@ fn invoked(control: &mut Control, asked: Asked) -> Result<(), String> {
             Ok(())
         }
         // The front runs these on a thread of their own (`crate::front`).
-        Asked::OnCopy(..) => Err(addon::NOT_OFFERED.to_owned()),
+        Asked::OnCopy(..) => Err(addon::NOT_OFFERED.into()),
     }
 }
 
@@ -136,15 +140,19 @@ fn nothing_to_send(control: &Control, clip: ClipId) -> bool {
 
 /// Reads the base's and the add-on's settings again; a file that cannot be read changes
 /// nothing.
-fn reload(control: &mut Control) -> Result<(), String> {
+fn reload(control: &mut Control) -> Result<(), Kept> {
     let loaded = settings_file::load(&control.paths);
     let own = files::load_settings(&control.paths);
-    for (name, note) in [("settings.json", &loaded.note), ("The add-on's settings", &own.note)] {
+    let files = [
+        (text!("reload.base"), &loaded.note), //
+        (text!("reload.own"), &own.note),
+    ];
+    for (name, note) in files {
         match note {
             Some(LoadNote::Unreadable { error, .. }) => {
-                return Err(format!("{name} could not be read ({error}); nothing changed"));
+                return Err(kept!("reload.unreadable", name, error));
             }
-            Some(note) => tracing::warn!("{name}: {note:?}"),
+            Some(note) => tracing::warn!("{}: {note:?}", name.source()),
             None => {}
         }
     }
@@ -161,8 +169,8 @@ pub(super) fn on_view(control: &mut Control, ask: Ask) {
             if let Some(keys) = keys
                 && let Err(error) = control.keys.store(&target.id, &keys)
             {
-                control.test =
-                    Some(Test::Failed(format!("Windows did not store the keys: {error}.")));
+                let why = kept!("target.not_stored", error = error.to_string());
+                control.test = Some(Test::Failed(why));
                 return;
             }
             let mut cloud = control.cloud.clone();
@@ -171,7 +179,8 @@ pub(super) fn on_view(control: &mut Control, ask: Ask) {
                 None => cloud.targets.push(*target),
             }
             if let Err(error) = files::save_settings(&control.paths, &cloud) {
-                control.test = Some(Test::Failed(format!("The settings were not saved: {error}.")));
+                let why = kept!("target.not_saved", error = error.to_string());
+                control.test = Some(Test::Failed(why));
                 return;
             }
             let base = settings_file::load(&control.paths).settings;
@@ -246,11 +255,11 @@ pub(super) fn test_target(control: &mut Control) {
 }
 
 /// The connection test of `id` ended (module doc).
-pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe, String>) {
+pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe, Kept>) {
     let probe = match result {
         Ok(probe) => probe,
         Err(why) => {
-            tracing::warn!("The connection test of target {id} failed: {why}");
+            tracing::warn!("The connection test of target {id} failed: {}", why.source());
             control.test = Some(Test::Failed(why));
             return;
         }
@@ -307,18 +316,18 @@ fn held(control: &Control) -> Option<String> {
     match control.running.as_slice() {
         [] => {}
         [alone] if alone.alone() => {
-            return Some("Waiting: the cleanup at the bucket that runs now ends first.".to_owned());
+            return Some(t!("speed.after_sweep").to_owned());
         }
-        [_] => return Some("Waiting: the clip upload that runs now ends first.".to_owned()),
-        _ => return Some("Waiting: the clip uploads that run now end first.".to_owned()),
+        [_] => return Some(t!("speed.after_clip").to_owned()),
+        _ => return Some(t!("speed.after_clips").to_owned()),
     }
-    let status = control.board.shown();
-    let why = match status.activity {
-        Activity::Paused => Some("uploads are paused."),
-        Activity::Stopped => status.last_problem.as_ref().map(|problem| problem.message.as_str()),
-        _ => status.waits_for.as_deref().filter(|why| *why != MEASURING),
-    }?;
+    let why = match control.board.shown().activity {
+        Activity::Paused => text!("speed.paused").get().to_owned(),
+        Activity::Stopped => control.board.cause()?.said(),
+        _ => control.waits_for.filter(|why| *why != MEASURING)?.get().to_owned(),
+    };
     let mut chars = why.chars();
-    let first = chars.next().map(|first| first.to_lowercase().collect::<String>())?;
-    Some(format!("Waiting: {first}{}", chars.as_str()))
+    let first = chars.next().filter(|_| !language().capital_nouns);
+    let why = first.map_or(why.clone(), |first| first.to_lowercase().chain(chars).collect());
+    Some(t!("speed.waits", why))
 }

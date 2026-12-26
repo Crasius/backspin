@@ -1,15 +1,8 @@
-use std::time::Duration;
-
-use bsp_model::time::{Clock, QpcClock};
-use bsp_model::units::FrameRate;
-use bsp_testkit::Watchdog;
-use bsp_testkit::pattern::PatternWindow;
 use windows::Win32::System::Performance::{PERF_DATA_HEADER, PERF_MULTIPLE_INSTANCES};
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::{Engine, PerfCounters, engine_of, parse};
 use crate::evidence::{EngineTimes, GpuCounters, Unavailable};
+use crate::platform::walkthrough_tests::{Drawing, window};
 
 /// Instance names as the counters showed them on a test PC.
 #[test]
@@ -91,68 +84,25 @@ fn a_block_sums_its_pids_3d_and_decode_engines_and_a_broken_block_is_unavailable
     assert_eq!(parse(&other, 7, &mut name), Ok(None), "an error return counts no instance");
 }
 
-fn working_set() -> usize {
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).unwrap();
-    // SAFETY: a plain call; the pseudo handle of this process needs no closing.
-    let this = unsafe { GetCurrentProcess() };
-    // SAFETY: a valid local of the size given.
-    unsafe { GetProcessMemoryInfo(this, &raw mut counters, size) }.unwrap();
-    counters.WorkingSetSize
-}
-
-/// The counter read on this process's own pattern window (rule `testing`, Platform FFI):
-/// no instance before the window draws, then 3D running time that advances; and the cost numbers
-/// of PL-07, printed: the first read (`PerfLib` opens the query), p50 and p99 over 200 reads, the
-/// working set before the first read, after it and after closing.
+/// The counter read on a window of this process (rule `testing`, Platform FFI): no instance before
+/// it draws, then 3D running time that advances. Windows tells of no change of a counter, so each
+/// read follows a frame the test itself presented.
 #[test]
-#[ignore = "gpu: opens a pattern window and reads this process's GPU Engine counters"]
+#[ignore = "gpu: opens a window that draws and reads this process's GPU Engine counters"]
 fn this_process_has_no_instance_before_it_draws_and_advancing_3d_after() {
-    let _watchdog = Watchdog::new("gpu counters", Duration::from_secs(60));
     let pid = std::process::id();
-    let before = working_set();
     let mut counters = PerfCounters::default();
-    let start = QpcClock.now();
     assert_eq!(counters.read(pid), Ok(None), "no device, no instance");
-    let first_us = QpcClock.now().since(start).as_hns() / 10;
-    let after_first = working_set();
-    let window = PatternWindow::open((640, 360), FrameRate::fps(60)).unwrap();
-    let first = loop {
-        if let Ok(Some(first)) = counters.read(pid) {
-            break first;
-        }
-    };
-    // The window renders while the reads run; the watchdog bounds a GPU that never runs it.
-    let later = loop {
-        let read = counters.read(pid).ok().flatten().expect("the instance stays");
-        if read.three_d > first.three_d {
-            break read;
-        }
-    };
-    let mut times: Vec<i64> = (0..200)
-        .map(|_| {
-            let start = QpcClock.now();
-            let _read = counters.read(pid);
-            QpcClock.now().since(start).as_hns() / 10
-        })
-        .collect();
-    times.sort_unstable();
-    let at = |q: usize| times[(times.len() - 1) * q / 100];
-    let opened = working_set();
+    let mut drawing = Drawing::on(window(true));
+    let mut reads = std::iter::repeat_with(|| {
+        drawing.frame();
+        counters.read(pid).ok().flatten()
+    });
+    let first = reads.by_ref().flatten().next().unwrap();
+    let later = reads
+        .map(|read| read.expect("the instance stays"))
+        .find(|read| read.three_d > first.three_d)
+        .unwrap();
+    println!("3D {} -> {} hns", first.three_d, later.three_d);
     counters.close(pid);
-    let closed = working_set();
-    let rendered = window.close().unwrap();
-    println!(
-        "first read {first_us} us; reads p50 {} us, p99 {} us; working set {} KB before, {} KB \
-         after the first read, {} KB after 200 reads, {} KB after closing; 3D {} -> {} hns; \
-         {rendered} frames",
-        at(50),
-        at(99),
-        before / 1024,
-        after_first / 1024,
-        opened / 1024,
-        closed / 1024,
-        first.three_d,
-        later.three_d,
-    );
 }

@@ -25,7 +25,7 @@ pub mod layout;
 use bsp_model::clip::overlay::{CapKey, MouseCap};
 
 pub use label::{KeyNames, label};
-pub use layout::{CapCell, Layout, PlacedCap, arrange, every_cap, home, side};
+pub use layout::{CapCell, Layout, PlacedCap, Side, arrange, every_cap, home, side};
 
 use crate::analog::FULL;
 use crate::look::{self, SETTLED_MS};

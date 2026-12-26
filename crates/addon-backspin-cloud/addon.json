@@ -2,15 +2,38 @@
   "id": "backspin-cloud",
   "name": "Backspin Cloud",
   "description": "Keeps your clips in Backspin Cloud and plays them from there.",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "author": "Backspin",
   "contract": 2,
   "exe": "Backspin Cloud Storage.exe",
   "background": true,
   "hosts": {
     "kind": "list",
-    "hosts": ["cloud.backspin.northbyte.sh", "s3.eu-central-003.backblazeb2.com", "*.s3.eu-central-003.backblazeb2.com"]
+    "hosts": [
+      "cloud.backspin.northbyte.sh",
+      "s3.eu-central-003.backblazeb2.com",
+      "*.s3.eu-central-003.backblazeb2.com",
+      "fsn1.your-objectstorage.com",
+      "*.fsn1.your-objectstorage.com",
+      "nbg1.your-objectstorage.com",
+      "*.nbg1.your-objectstorage.com",
+      "hel1.your-objectstorage.com",
+      "*.hel1.your-objectstorage.com",
+      "3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
+      "*.3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
+      "clips.backspin.northbyte.sh",
+      "*.clips.backspin.northbyte.sh"
+    ]
   },
+  "permissions": [
+    { "kind": "network", "rule": "Connects only to the servers of Backspin Cloud." },
+    { "kind": "clips", "rule": "Uploads the clips your rules pick and those you pick yourself. A clip gets a link only when you share it." },
+    { "kind": "remove_videos", "rule": "Only after a checked upload, and only if you set it up or ask for it." },
+    { "kind": "credentials", "rule": "Keeps your sign-in in Windows' Credential Manager." },
+    { "kind": "background", "rule": "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a game runs." },
+    { "kind": "browser", "rule": "Opens the sign-in and your account in your browser when you click them." },
+    { "kind": "graphics_card", "rule": "Converts a clip you share when browsers don't play it or you pick a smaller quality." }
+  ],
   "own_window": false,
   "views": [
     { "id": "settings", "kind": "page", "title": "Backspin Cloud", "icon": "cloud", "place": "settings" }
@@ -34,5 +57,19 @@
         }
       ]
     }
-  ]
+  ],
+  "translations": {
+    "de": {
+      "description": "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab.",
+      "rules": {
+        "network": "Verbindet sich nur mit den Servern von Backspin Cloud.",
+        "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst. Einen Link bekommt ein Clip nur, wenn du ihn teilst.",
+        "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
+        "credentials": "Bewahrt deine Anmeldung in der Windows-Anmeldeinformationsverwaltung auf.",
+        "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft.",
+        "browser": "Öffnet die Anmeldung und dein Konto im Browser, wenn du darauf klickst.",
+        "graphics_card": "Wandelt einen geteilten Clip um, wenn Browser ihn nicht abspielen oder du eine kleinere Qualität wählst."
+      }
+    }
+  }
 }

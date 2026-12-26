@@ -73,9 +73,14 @@ fn dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => fake::offers(*ask, clips, offered),
+        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, offered),
         ToAddon::Invoke { job, action, clip: Some(clip), .. } => {
-            let nothing = FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None };
+            let nothing = FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            };
             match action.as_str() {
                 UPLOAD_NOW => {
                     let mut queued = queued.lock().unwrap();
@@ -129,6 +134,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
         dial: Arc::clone(dial) as _,
     };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });

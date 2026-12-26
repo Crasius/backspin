@@ -13,6 +13,7 @@
 //!   named as not read; a board that answers only when asked is named as such and never opened
 //!   (AC-03).
 
+use bsp_i18n::t;
 use bsp_input::analog::{HidId, Protocol, Support, support};
 use bsp_model::control::{AnalogKeyboard, AnalogState};
 
@@ -60,7 +61,8 @@ pub(super) fn wanted(id: HidId) -> bool {
 fn name_of(collection: &Collection) -> String {
     let name = collection.name.trim();
     if name.is_empty() {
-        format!("Keyboard {:04X}:{:04X}", collection.id.vendor, collection.id.product)
+        let id = format!("{:04X}:{:04X}", collection.id.vendor, collection.id.product);
+        t!("keyboard.unnamed", id)
     } else {
         name.to_owned()
     }

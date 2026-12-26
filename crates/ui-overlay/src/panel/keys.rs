@@ -19,6 +19,7 @@
 //!
 //! A changed value makes the look the user's own ("Custom" in the section).
 
+use bsp_i18n::{Text, t, text};
 use bsp_input::look::{CapLook, DepthShows, KeyFont, KeysBackdrop, KeysLook, Rgb, Rgba};
 use bsp_model::clip::overlay::{CapPreset, KeysPart, KeysStyle, SIZE_PERCENT};
 use egui::{Ui, vec2};
@@ -32,32 +33,34 @@ use crate::rules::{self, CAP_INKS, PLATE_COLOURS};
 use crate::{Ctx, KeysView, Target};
 
 /// The line under Layout while some cap has a place of the user's own.
-const PLACES: &str = "Custom places, kept by every preset";
+const PLACES: Text = text!("keys.places");
+/// The glow's value at 0.
+pub(super) const OFF: Text = text!("keys.glow_off");
 /// The Idle and Pressed switch in the Caps section's head: "Pressed" whole with the segments' room
 /// beside it.
-pub(super) const STATE_WIDTH: f32 = 140.0;
+pub(super) const STATE_WIDTH: f32 = 148.0;
 /// Every row's name, for the column test.
 #[cfg(test)]
-pub(super) const LABELS: &[&str] = &[
-    "Preset",
-    "Size",
-    "Gap",
-    "Shown as",
-    "Percent",
-    "Key",
-    "Strength",
-    "Outline",
-    "Width",
-    "Corners",
-    "Text",
-    "Glow",
-    "Glow colour",
-    "Font",
-    "Bold",
-    "Kind",
-    "Colour",
-    "Opacity",
-    "Padding",
+pub(super) const LABELS: &[Text] = &[
+    text!("keys.preset"),
+    text!("keys.size"),
+    text!("keys.gap"),
+    text!("keys.shown_as"),
+    text!("keys.percent"),
+    text!("keys.key"),
+    text!("keys.strength"),
+    text!("keys.outline"),
+    text!("keys.width"),
+    text!("keys.corners"),
+    text!("keys.text"),
+    text!("keys.glow"),
+    text!("keys.glow_colour"),
+    text!("keys.font"),
+    text!("keys.bold"),
+    text!("keys.kind"),
+    text!("keys.colour"),
+    text!("keys.opacity"),
+    text!("keys.padding"),
 ];
 
 /// The tab's value texts and which of a cap's states its rows set.
@@ -92,8 +95,8 @@ fn with_strength(colour: &mut Rgba, percent: u32) {
 }
 
 /// A row of swatches for `colour`, which keeps its strength; one that did not show does.
-fn colours(ui: &mut Ui, name: &str, offered: &[(Rgb, &str); 4], colour: &mut Rgba) {
-    let shown = offered.map(|(colour, name)| (ink(colour), name));
+fn colours(ui: &mut Ui, name: &str, offered: &[(Rgb, Text); 4], colour: &mut Rgba) {
+    let shown = offered.map(|(colour, name)| (ink(colour), name.get()));
     let chosen = offered.iter().position(|(offer, _)| offer.with_alpha(colour.3) == *colour);
     if let Some(index) = swatches::swatches(ui, &shown, chosen, name)
         && let Some((picked, _)) = offered.get(index)
@@ -115,13 +118,13 @@ pub(super) fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, is_first: b
     let has_places = !ctx.target.overlay().keys.places.is_empty();
     let layout = section(
         ui,
-        "Layout",
+        t!("keys.layout"),
         is_first,
         |_| {},
         |ui| {
             let asked = layout_row(ui, view);
             if has_places {
-                note(ui, PLACES);
+                note(ui, PLACES.get());
             }
             asked
         },
@@ -129,32 +132,22 @@ pub(super) fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, is_first: b
     let mut tools = Tools { sliders: &mut *ctx.sliders, texts: &mut ctx.edit.texts };
     section(
         ui,
-        "Place",
+        t!("keys.place"),
         false,
         |_| {},
-        |ui| {
-            row(ui, "Size", |ui| {
-                let shown = tools.texts.keys.size.of(percent_before, percent);
-                let span = range((u32::from(SIZE_PERCENT.0), u32::from(SIZE_PERCENT.1)));
-                slide(ui, tools.sliders, ("Keys size", shown), &mut size, (span, 5.0));
-            });
-            row(ui, "Gap", |ui| {
-                let before = u32::from(look.gap) / 10;
-                let mut value = float(before);
-                let shown = tools.texts.keys.gap.of(before, pixels);
-                let most = float(u32::from(KeysLook::MAX_GAP) / 10);
-                let gap = ("Gap between keys", shown);
-                if slide(ui, tools.sliders, gap, &mut value, (0.0..=most, 1.0)) {
-                    look.gap = u8::try_from(whole(value) * 10).unwrap_or(KeysLook::MAX_GAP);
-                }
-            });
-        },
+        |ui| place_rows(ui, &mut tools, (percent_before, &mut size), &mut look),
     );
-    section(ui, "Depth", false, |_| {}, |ui| depth_rows(ui, &mut tools, &mut look, lacks_depth));
+    section(
+        ui,
+        t!("keys.depth"),
+        false,
+        |_| {},
+        |ui| depth_rows(ui, &mut tools, &mut look, lacks_depth),
+    );
     cap_rows(ui, &mut tools, &mut look);
     section(
         ui,
-        "Glow and font",
+        t!("keys.glow_and_font"),
         false,
         |_| {},
         |ui| {
@@ -162,7 +155,7 @@ pub(super) fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, is_first: b
             font_rows(ui, &mut look);
         },
     );
-    section(ui, "Backdrop", false, |_| {}, |ui| plate_rows(ui, &mut tools, &mut look));
+    section(ui, t!("keys.backdrop"), false, |_| {}, |ui| plate_rows(ui, &mut tools, &mut look));
     let percent_now = whole(size);
     if look == before && percent_now == percent_before && layout == Layout::Kept {
         return;
@@ -182,6 +175,30 @@ pub(super) fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, is_first: b
     });
 }
 
+/// Size, whose value was `percent_before`, and Gap.
+fn place_rows(
+    ui: &mut Ui,
+    tools: &mut Tools<'_>,
+    (percent_before, size): (u32, &mut f32),
+    look: &mut KeysLook,
+) {
+    row(ui, t!("keys.size"), |ui| {
+        let shown = tools.texts.keys.size.of(percent_before, percent);
+        let span = range((u32::from(SIZE_PERCENT.0), u32::from(SIZE_PERCENT.1)));
+        slide(ui, tools.sliders, (t!("keys.size_name"), shown), size, (span, 5.0));
+    });
+    row(ui, t!("keys.gap"), |ui| {
+        let before = u32::from(look.gap) / 10;
+        let mut value = float(before);
+        let shown = tools.texts.keys.gap.of(before, pixels);
+        let most = float(u32::from(KeysLook::MAX_GAP) / 10);
+        let gap = (t!("keys.gap_name"), shown);
+        if slide(ui, tools.sliders, gap, &mut value, (0.0..=most, 1.0)) {
+            look.gap = u8::try_from(whole(value) * 10).unwrap_or(KeysLook::MAX_GAP);
+        }
+    });
+}
+
 /// What the Layout row asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -194,14 +211,14 @@ fn layout_row(ui: &mut Ui, view: KeysView) -> Layout {
     let presets = CapPreset::ALL;
     let names = presets.map(CapPreset::label);
     let options =
-        [names[0], names[1], names[2], names[3], names[4], names[5], names[6], rules::CUSTOM];
+        [names[0], names[1], names[2], names[3], names[4], names[5], names[6], rules::CUSTOM.get()];
     let preset = presets.iter().position(|known| *known == view.preset).unwrap_or(0);
     let mut chosen = if view.is_custom { presets.len() } else { preset };
     // "Custom" is listed only while the caps are the user's: it names a state.
     let listed = if view.is_custom { &options[..] } else { &options[..presets.len()] };
-    let picked = row(ui, "Preset", |ui| {
+    let picked = row(ui, t!("keys.preset"), |ui| {
         let look = dropdown::Look::Panel(ui.available_width());
-        dropdown::choose(ui, look, listed, &mut chosen, "Keys layout")
+        dropdown::choose(ui, look, listed, &mut chosen, t!("keys.preset_name"))
     });
     let preset = presets.get(chosen).filter(|_| picked);
     preset.map_or(Layout::Kept, |preset| Layout::Preset(*preset))
@@ -209,18 +226,18 @@ fn layout_row(ui: &mut Ui, view: KeysView) -> Layout {
 
 /// Depth and Percent, and the line of a clip without press depth.
 fn depth_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook, lacks_depth: bool) {
-    row(ui, "Shown as", |ui| {
+    row(ui, t!("keys.shown_as"), |ui| {
         let labels = DepthShows::ALL.map(DepthShows::label);
         let mut chosen = DepthShows::ALL.iter().position(|shows| *shows == look.depth).unwrap_or(0);
-        if segments(ui, tools.sliders, &labels, &mut chosen) {
+        if segments(ui, tools.sliders, ("depth", &labels), &mut chosen) {
             look.depth = DepthShows::ALL[chosen.min(labels.len() - 1)];
         }
     });
-    row(ui, "Percent", |ui| {
-        toggles::switch_compact(ui, &mut look.percent, "Show the depth in percent");
+    row(ui, t!("keys.percent"), |ui| {
+        toggles::switch_compact(ui, &mut look.percent, t!("keys.percent_name"));
     });
     if lacks_depth {
-        note(ui, "No press depth for this clip");
+        note(ui, t!("keys.no_depth"));
     }
 }
 
@@ -233,10 +250,17 @@ fn cap_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook) {
         ui.allocate_ui_with_layout(
             vec2(STATE_WIDTH, super::ROW),
             egui::Layout::left_to_right(egui::Align::Center),
-            |ui| segments(ui, sliders, &["Idle", "Pressed"], &mut chosen),
+            |ui| {
+                segments(
+                    ui,
+                    sliders,
+                    ("state", &[t!("keys.idle"), t!("keys.pressed")]),
+                    &mut chosen,
+                )
+            },
         );
     };
-    super::section_head(ui, "Caps", false, aside);
+    super::section_head(ui, t!("keys.caps"), false, aside);
     tools.texts.keys.state = chosen;
     state_rows(ui, tools, look);
     super::section_foot(ui);
@@ -245,109 +269,140 @@ fn cap_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook) {
 /// The six rows of the cap state the Caps section's switch chose.
 fn state_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook) {
     let cap = if tools.texts.keys.state == 0 { &mut look.idle } else { &mut look.pressed };
-    row(ui, "Key", |ui| colours(ui, "Key colour", &PLATE_COLOURS, &mut cap.key));
-    row(ui, "Strength", |ui| {
+    row(ui, t!("keys.key"), |ui| colours(ui, t!("keys.key_name"), &PLATE_COLOURS, &mut cap.key));
+    row(ui, t!("keys.strength"), |ui| {
         let before = strength(cap.key);
         let mut value = float(before);
         let shown = tools.texts.keys.key.of(before, percent);
-        if slide(ui, tools.sliders, ("Key strength", shown), &mut value, (0.0..=100.0, 5.0)) {
+        if slide(
+            ui,
+            tools.sliders,
+            (t!("keys.strength_name"), shown),
+            &mut value,
+            (0.0..=100.0, 5.0),
+        ) {
             with_strength(&mut cap.key, whole(value));
         }
     });
-    row(ui, "Outline", |ui| colours(ui, "Outline colour", &CAP_INKS, &mut cap.outline));
-    row(ui, "Width", |ui| {
+    row(ui, t!("keys.outline"), |ui| {
+        colours(ui, t!("keys.outline_name"), &CAP_INKS, &mut cap.outline);
+    });
+    row(ui, t!("keys.width"), |ui| {
         let before = u32::from(cap.outline_width);
         let mut value = float(before);
         let shown = tools.texts.keys.width.of(before, |width| tenths(width, "px"));
         let most = float(u32::from(CapLook::MAX_OUTLINE_WIDTH));
-        if slide(ui, tools.sliders, ("Outline width", shown), &mut value, (0.0..=most, 5.0)) {
+        if slide(ui, tools.sliders, (t!("keys.width_name"), shown), &mut value, (0.0..=most, 5.0)) {
             cap.outline_width = u8::try_from((whole(value) + 2) / 5 * 5).unwrap_or(0);
         }
     });
-    row(ui, "Corners", |ui| {
+    row(ui, t!("keys.corners"), |ui| {
         let before = u32::from(cap.corners) / 10;
         let mut value = float(before);
         let shown = tools.texts.keys.corners.of(before, pixels);
         let most = float(u32::from(CapLook::MAX_CORNERS) / 10);
-        if slide(ui, tools.sliders, ("Key corners", shown), &mut value, (0.0..=most, 1.0)) {
+        if slide(ui, tools.sliders, (t!("keys.corners_name"), shown), &mut value, (0.0..=most, 1.0))
+        {
             cap.corners = u8::try_from(whole(value) * 10).unwrap_or(CapLook::MAX_CORNERS);
         }
     });
-    row(ui, "Text", |ui| colours(ui, "Text colour", &CAP_INKS, &mut cap.text));
+    row(ui, t!("keys.text"), |ui| colours(ui, t!("keys.text_name"), &CAP_INKS, &mut cap.text));
 }
 
 /// Glow: its radius, and its colour while it is on.
 fn glow_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook) {
-    row(ui, "Glow", |ui| {
+    row(ui, t!("keys.glow"), |ui| {
         let before = u32::from(look.glow_radius) / 10;
         let mut value = float(before);
-        let shown = tools
-            .texts
-            .keys
-            .glow
-            .of(before, |radius| if radius == 0 { "Off".to_owned() } else { pixels(radius) });
+        let shown =
+            tools.texts.keys.glow.of(before, |radius| {
+                if radius == 0 { OFF.get().to_owned() } else { pixels(radius) }
+            });
         let most = float(u32::from(KeysLook::MAX_GLOW_RADIUS) / 10);
-        if slide(ui, tools.sliders, ("Glow radius", shown), &mut value, (0.0..=most, 1.0)) {
+        if slide(ui, tools.sliders, (t!("keys.glow_name"), shown), &mut value, (0.0..=most, 1.0)) {
             look.glow_radius = u8::try_from(whole(value) * 10).unwrap_or(KeysLook::MAX_GLOW_RADIUS);
         }
     });
     if look.glow_radius > 0 {
-        row(ui, "Glow colour", |ui| colours(ui, "Glow colour", &CAP_INKS, &mut look.glow));
+        row(ui, t!("keys.glow_colour"), |ui| {
+            colours(ui, t!("keys.glow_colour"), &CAP_INKS, &mut look.glow);
+        });
     }
 }
 
 /// Font and Bold.
 fn font_rows(ui: &mut Ui, look: &mut KeysLook) {
-    row(ui, "Font", |ui| {
+    row(ui, t!("keys.font"), |ui| {
         let labels = KeyFont::ALL.map(KeyFont::label);
         let mut chosen = KeyFont::ALL.iter().position(|font| *font == look.font).unwrap_or(0);
         let width = ui.available_width();
-        if dropdown::choose(ui, dropdown::Look::Panel(width), &labels, &mut chosen, "Keys font") {
+        if dropdown::choose(
+            ui,
+            dropdown::Look::Panel(width),
+            &labels,
+            &mut chosen,
+            t!("keys.font_name"),
+        ) {
             look.font = KeyFont::ALL[chosen.min(labels.len() - 1)];
         }
     });
-    row(ui, "Bold", |ui| {
-        toggles::switch_compact(ui, &mut look.bold, "Bold key labels");
+    row(ui, t!("keys.bold"), |ui| {
+        toggles::switch_compact(ui, &mut look.bold, t!("keys.bold_name"));
     });
 }
 
 /// Backdrop, and the plate's colour, strength, padding and corners while it has one.
 fn plate_rows(ui: &mut Ui, tools: &mut Tools<'_>, look: &mut KeysLook) {
-    row(ui, "Kind", |ui| {
+    row(ui, t!("keys.kind"), |ui| {
         let labels = KeysBackdrop::ALL.map(KeysBackdrop::label);
         let all = KeysBackdrop::ALL;
         let mut chosen = all.iter().position(|kind| *kind == look.backdrop).unwrap_or(0);
-        if segments(ui, tools.sliders, &labels, &mut chosen) {
+        if segments(ui, tools.sliders, ("kind", &labels), &mut chosen) {
             look.backdrop = all[chosen.min(labels.len() - 1)];
         }
     });
     if look.backdrop == KeysBackdrop::None {
         return;
     }
-    row(ui, "Colour", |ui| colours(ui, "Plate colour", &PLATE_COLOURS, &mut look.plate));
-    row(ui, "Opacity", |ui| {
+    row(ui, t!("keys.colour"), |ui| {
+        colours(ui, t!("keys.colour_name"), &PLATE_COLOURS, &mut look.plate);
+    });
+    row(ui, t!("keys.opacity"), |ui| {
         let before = strength(look.plate);
         let mut value = float(before);
         let shown = tools.texts.keys.plate.of(before, percent);
-        if slide(ui, tools.sliders, ("Plate opacity", shown), &mut value, (0.0..=100.0, 5.0)) {
+        if slide(
+            ui,
+            tools.sliders,
+            (t!("keys.opacity_name"), shown),
+            &mut value,
+            (0.0..=100.0, 5.0),
+        ) {
             with_strength(&mut look.plate, whole(value));
         }
     });
-    row(ui, "Padding", |ui| {
+    row(ui, t!("keys.padding"), |ui| {
         let before = u32::from(look.plate_padding) / 10;
         let mut value = float(before);
         let shown = tools.texts.keys.padding.of(before, pixels);
         let most = float(u32::from(KeysLook::MAX_PLATE_PADDING) / 10);
-        if slide(ui, tools.sliders, ("Plate padding", shown), &mut value, (0.0..=most, 1.0)) {
+        if slide(ui, tools.sliders, (t!("keys.padding_name"), shown), &mut value, (0.0..=most, 1.0))
+        {
             look.plate_padding = u8::try_from(whole(value) * 10).unwrap_or(0);
         }
     });
-    row(ui, "Corners", |ui| {
+    row(ui, t!("keys.corners"), |ui| {
         let before = u32::from(look.plate_corners) / 10;
         let mut value = float(before);
         let shown = tools.texts.keys.plate_corners.of(before, pixels);
         let most = float(u32::from(CapLook::MAX_CORNERS) / 10);
-        if slide(ui, tools.sliders, ("Plate corners", shown), &mut value, (0.0..=most, 1.0)) {
+        if slide(
+            ui,
+            tools.sliders,
+            (t!("keys.plate_corners_name"), shown),
+            &mut value,
+            (0.0..=most, 1.0),
+        ) {
             look.plate_corners = u8::try_from(whole(value) * 10).unwrap_or(0);
         }
     });

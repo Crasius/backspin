@@ -5,13 +5,13 @@ Rule `change-loop` describes evidence and integration. This rule holds what is p
 ## Remotes
 - Two remotes carry the code: `origin` is the GitLab project, the source of truth, whose pipeline gates and releases (`docs/release.md`); `github` is the mirror on GitHub, which takes pull requests (Pull requests from GitHub, below). Both carry `main`; nobody merges on GitHub.
 - Integrate through a GitLab merge request on its green pipeline.
-- GitLab's push mirror (protected branches and tags, with a deploy key on GitHub; `docs/release.md`, GitHub mirror) carries `main` and the tags on to `github` within minutes; never push to `github` by hand, its ruleset lets only that key update `main`. A tag pushed to `origin` reaches GitHub the same way, so treat every pushed tag as public. A push that does not arrive shows its reason in the GitLab project under Settings, Repository, Mirroring repositories.
+- GitLab's push mirror (protected branches and tags, with a deploy key on GitHub) carries `main` and the tags on to `github` within minutes; never push to `github` by hand, its ruleset lets only that key update `main`. A tag pushed to `origin` reaches GitHub the same way, so treat every pushed tag as public. A push that does not arrive shows its reason in the GitLab project under Settings, Repository, Mirroring repositories.
 
 ## Public history
 - A commit message is public and permanent once it reaches `main`: the mirror shows it, and only a history rewrite takes it back. Name a log by its file name or under `%LOCALAPPDATA%`, never by a path of this machine, which holds the user folder's name; name no person, no private host and no private project or merge request. Why: a public message cannot be taken back without rewriting every commit after it.
 - A commit's author and committer are as public as its message. A clone takes the identity of its git config, so before the first commit in another clone of this project, compare `git config user.name` and `git config user.email` with the main checkout's. A merge made by GitLab (a merge request's merge commit) is written under the GitLab account's name and mail.
 - Before a land, read the new commits for a person's name, a mail address, a private host, a path with a user folder and a token-shaped string. A finding stops the land and goes to the maintainer, who alone decides on a rewrite.
-- Internal notes, plans, decision logs and research do not enter the repository. The reason for a design lives in the module's doc comment and the commit message; open work lives in the GitHub mirror's issues.
+- Internal notes, plans, decision logs, research and infrastructure details (runners, registries, tokens and their renewal, hosting, the add-on's server side) do not enter the repository, in no file, comment or commit message. The reason for a design lives in the module's doc comment and the commit message; open work lives in the GitHub mirror's issues.
 
 ## Pull requests from GitHub
 Contributors open pull requests on the `github` mirror (`CONTRIBUTING.md`). They land through GitLab like any task, with a merge commit:

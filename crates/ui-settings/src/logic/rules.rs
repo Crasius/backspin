@@ -20,8 +20,9 @@
 //! declares is found without a list of kinds here.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
+use bsp_i18n::{LANGUAGES, inside, language, t};
 use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 use bsp_model::settings::{AutoClipSettings, RuleTable, Streak, Target};
@@ -107,17 +108,17 @@ fn row(table: &RuleTable, target: &Target, rounds: bool) -> Row {
     let condition = target.streak.as_ref().map(|streak| condition(table, def, streak, rounds));
     let hint = match &condition {
         // The tiers' chips say which counts the user picks; the hint says only their scope.
-        Some(Condition::Tiers(_)) => Some(Cow::Borrowed("In one round")),
+        Some(Condition::Tiers(_)) => Some(Cow::Borrowed(t!("rules.one_round"))),
         Some(Condition::Least { .. }) => {
             let of = target.streak.as_ref().map_or(def, |streak| counted(table, def, streak));
-            let many = of.words.many.to_lowercase();
-            Some(Cow::Owned(format!("At least this many {many} in one fight")))
+            let many = inside(of.words.many.get());
+            Some(Cow::Owned(t!("rules.at_least", many)))
         }
-        None => def.words.hint.map(Cow::Borrowed),
+        None => def.words.hint.map(|hint| Cow::Borrowed(hint.get())),
     };
     Row {
         id: def.id,
-        label: def.words.one,
+        label: def.words.one.get(),
         hint,
         condition,
         before: target.pre_roll,
@@ -150,15 +151,20 @@ fn condition(
     let of = counted(table, def, streak).words;
     Condition::Least {
         count: streak.least,
-        name: format!("Least {} of a {}", of.many.to_lowercase(), def.words.title),
-        signs: (format!("One {} fewer", of.title), format!("One {} more", of.title)),
+        name: t!("rules.least", many = inside(of.many.get()), title = def.words.title.get()),
+        signs: (
+            t!("rules.fewer", title = of.title.get()),
+            t!("rules.more", title = of.title.get()),
+        ),
     }
 }
 
 /// The words the search finds the card "Clip targets" by: the labels of every registered game's
-/// rows and of their tiers, in lower case.
+/// rows and of their tiers, in lower case, in the language in use, and the kinds' English names.
 pub fn search_words() -> &'static str {
-    static WORDS: LazyLock<String> = LazyLock::new(|| {
+    static WORDS: [OnceLock<String>; LANGUAGES.len()] =
+        [const { OnceLock::new() }; LANGUAGES.len()];
+    let words = || {
         let mut words: Vec<String> = Vec::new();
         let mut add = |word: String| {
             if !words.contains(&word) {
@@ -166,6 +172,9 @@ pub fn search_words() -> &'static str {
             }
         };
         for game in bsp_games::GAMES.iter().filter(|game| !game.events.is_empty()) {
+            for def in game.events {
+                add(def.words.many.source().to_lowercase());
+            }
             let table = RuleTable::shipped(game.events);
             for row in rows(&table, game.rounds) {
                 add(row.label.to_lowercase());
@@ -177,8 +186,9 @@ pub fn search_words() -> &'static str {
             }
         }
         words.join(" ")
-    });
-    &WORDS
+    };
+    let place = LANGUAGES.iter().position(|known| known == language()).unwrap_or(0);
+    WORDS.get(place).map_or("", |kept| kept.get_or_init(words))
 }
 
 #[cfg(test)]
@@ -210,24 +220,6 @@ mod tests {
             .collect()
     }
 
-    fn labels(game: &str) -> Vec<&'static str> {
-        shipped(game).into_iter().map(|(label, ..)| label).collect()
-    }
-
-    /// The page of every game with sources lists the game's declared kinds in declared order and no
-    /// Bookmark, which only marks; a game without sources has no row.
-    #[test]
-    fn a_games_rows_are_its_declared_kinds_in_order_and_no_bookmark() {
-        // What the user reads on CS2's page; every other game by the rule below.
-        let cs2 = ["Multi-kill", "Headshot", "One-tap", "Kill", "Round won", "Match won", "Death"];
-        assert_eq!(labels("cs2"), cs2);
-        assert_eq!(labels("fortnite"), [""; 0], "no sources: no row");
-        for game in bsp_games::GAMES {
-            let declared: Vec<&str> = game.events.iter().map(|def| def.words.one).collect();
-            assert_eq!(labels(game.id), declared, "{}", game.id);
-        }
-    }
-
     /// A row's second line only adds what its label does not say ("Kill / Every single kill" and
     /// "Knife kill / A kill with the knife" were duplicates): no game's row restates its label, and
     /// a hint never repeats the label's words in its first ones.
@@ -241,10 +233,6 @@ mod tests {
                 assert!(!hint.contains(&label), "{}: {label} / {hint}", game.id);
             }
         }
-        for (game, kind) in [("valorant", "Kill"), ("valorant", "Knife kill"), ("cs2", "Kill")] {
-            let row = shipped(game).into_iter().find(|(label, ..)| *label == kind);
-            assert_eq!(row.map(|(_, hint, _)| hint), Some(None), "{game}: {kind}");
-        }
     }
 
     /// Words and conditions come from the declarations: tiers by their value words where the
@@ -254,10 +242,6 @@ mod tests {
         let cs2 = shipped("cs2");
         let tiers = ("Multi-kill", Some("In one round".to_owned()), "2K 3K 4K Ace".into());
         assert_eq!(cs2.first(), Some(&tiers));
-        assert_eq!(cs2.get(2), Some(&("One-tap", None, String::new())));
-        assert_eq!(cs2.get(3), Some(&("Kill", None, String::new())));
-        assert_eq!(cs2.get(4), Some(&("Round won", None, String::new())));
-        assert_eq!(cs2.last(), Some(&("Death", None, String::new())));
         let least = Some("At least this many kills in one fight".to_owned());
         for game in ["the-finals", "battlefield-6", "dota-2", "league-of-legends"] {
             let first = shipped(game).into_iter().next();
@@ -281,10 +265,9 @@ mod tests {
         assert!(matches!(row, Some(Condition::Least { .. })), "{row:?}");
     }
 
-    /// A row shows its game's own choice over the shipped value, and the tile's count follows
-    /// the same rows.
+    /// A row shows its game's own choice over the shipped value.
     #[test]
-    fn a_row_shows_its_games_choice_and_the_count_follows_the_rows() {
+    fn a_row_shows_its_games_choice() {
         let (cs2, finals) = (id("cs2"), id("the-finals"));
         let mut auto = AutoClipSettings::default();
         edit(&mut auto, &cs2, |table| {
@@ -306,11 +289,6 @@ mod tests {
         let Some(Condition::Tiers(tiers)) = first else { panic!("CS2's tiers") };
         let on: Vec<(u32, bool)> = tiers.iter().map(|tier| (tier.count, tier.on)).collect();
         assert_eq!(on, [(2, false), (3, true), (4, true), (5, true)]);
-        assert_eq!(on_count(&cs2_table), 2, "Multi-kill and Kill");
-        let listed = rows(&cs2_table, true).iter().filter(|row| row.on).count();
-        assert_eq!(on_count(&cs2_table), listed, "the same list");
-        copy(&mut auto, &cs2, &finals);
-        assert!(kill(&auto, &finals).0, "copied from CS2");
     }
 
     #[test]

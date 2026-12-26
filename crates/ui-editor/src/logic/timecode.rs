@@ -14,6 +14,7 @@
 
 use std::fmt::Write as _;
 
+use bsp_i18n::language;
 use bsp_model::time::TimeSpan;
 
 /// How a [`TimeText`] writes its time.
@@ -75,7 +76,7 @@ pub fn hundredths(span: TimeSpan) -> String {
 pub fn tenths(span: TimeSpan) -> String {
     let tenths = span.as_millis().max(0) / 100;
     let whole = TimeSpan::from_secs(tenths / 10);
-    format!("{whole}.{}", tenths % 10)
+    format!("{whole}{}{}", language().decimal, tenths % 10)
 }
 
 /// `span` as `m:ss.mmm`: a frame step's pill (`feedback`), where hundredths would hide a frame of
@@ -83,7 +84,7 @@ pub fn tenths(span: TimeSpan) -> String {
 pub fn millis(span: TimeSpan) -> String {
     let millis = span.as_millis().max(0);
     let whole = TimeSpan::from_secs(millis / 1000);
-    format!("{whole}.{:03}", millis % 1000)
+    format!("{whole}{}{:03}", language().decimal, millis % 1000)
 }
 
 fn write_clock(out: &mut String, span: TimeSpan) {
@@ -96,7 +97,7 @@ fn write_hundredths(out: &mut String, span: TimeSpan) {
     let hundredths = span.as_millis().max(0) / 10;
     let whole = TimeSpan::from_secs(hundredths / 100);
     // Writing into a String cannot fail.
-    let _infallible = write!(out, "{whole}.{:02}", hundredths % 100);
+    let _infallible = write!(out, "{whole}{}{:02}", language().decimal, hundredths % 100);
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! AV1 OBU and sequence header tests on hand-built bitstreams. The fixture stream from SVT-AV1
 //! is read in the integration tests (`tests/media/`) and decoded on the GPU in bsp-decode's.
 
+use super::VideoConfig;
 use super::av1::{
     Av1Config, Chroma, ColorDescription, OBU_SEQUENCE_HEADER, is_sync_sample, obus,
     strip_temporal_delimiters,
@@ -29,6 +30,11 @@ impl Bits {
 
 /// A 2560x1440 main-profile sequence header, level 4.0, BT.709 limited range.
 fn sequence_header_payload(high_bitdepth: bool) -> Vec<u8> {
+    sequence_header_of(high_bitdepth, 1)
+}
+
+/// [`sequence_header_payload`] with the transfer characteristic `transfer`.
+fn sequence_header_of(high_bitdepth: bool, transfer: u32) -> Vec<u8> {
     let mut b = Bits::default();
     b.put(3, 0).put(1, 0).put(1, 0); // profile, still_picture, reduced_still_picture_header
     b.put(1, 0).put(1, 0); // timing_info_present, initial_display_delay_present
@@ -39,7 +45,7 @@ fn sequence_header_payload(high_bitdepth: bool) -> Vec<u8> {
     b.put(1, 1).put(1, 1).put(3, 6); // choose screen content tools, choose integer mv, hint bits
     b.put(1, 0).put(1, 1).put(1, 1); // superres, cdef, restoration
     b.put(1, u32::from(high_bitdepth)).put(1, 0); // high_bitdepth, mono_chrome
-    b.put(1, 1).put(8, 1).put(8, 1).put(8, 1); // colour description: BT.709
+    b.put(1, 1).put(8, 1).put(8, transfer).put(8, 1); // colour description: BT.709
     b.put(1, 0).put(2, 0).put(1, 0).put(1, 0); // limited range, csp, uv delta q, film grain
     b.put(1, 1); // trailing one bit
     b.bytes
@@ -70,6 +76,19 @@ fn av1c_record_carries_profile_level_chroma_and_the_sized_sequence_header() {
     assert_eq!(info.color, Some(ColorDescription { primaries: 1, transfer: 1, matrix: 1 }));
     assert!(!info.full_range);
     assert_eq!(Av1Config::from_record(config.record()).unwrap(), config);
+}
+
+#[test]
+fn an_av1_stream_names_its_colours_only_when_the_short_form_would_be_wrong() {
+    let name = |high_bitdepth, transfer| {
+        let payload = sequence_header_of(high_bitdepth, transfer);
+        let config = Av1Config::from_sequence_header(&obu(OBU_SEQUENCE_HEADER, &payload)).unwrap();
+        super::names::name_of(&VideoConfig::Av1(config)).unwrap()
+    };
+    assert_eq!(name(false, 1), "av01.0.08M.08", "BT.709 limited is the short form's");
+    assert_eq!(name(true, 1), "av01.0.08M.10");
+    // PQ: every optional field goes along.
+    assert_eq!(name(true, 16), "av01.0.08M.10.0.110.01.16.01.0");
 }
 
 #[test]

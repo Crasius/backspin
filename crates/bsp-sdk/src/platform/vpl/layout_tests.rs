@@ -51,7 +51,8 @@ fn fixture_facts() -> Facts {
         let key_words = match words.first().copied() {
             Some("size" | "const") => 2,
             Some("offset") => 3,
-            Some("dll" | "export") => words.len(),
+            // The probe also lists the library and its exports: no layout fact.
+            Some("dll" | "export") => continue,
             _ => panic!("unknown fixture line: {line}"),
         };
         let (key, value) = words.split_at(key_words.min(words.len()));
@@ -226,28 +227,10 @@ fn constant_facts(f: &mut Facts) {
         insert(f, format!("const {name}"), value.to_string());
     }
     insert(f, String::from("const ROI_CAPACITY"), sys::MAX_ROI.to_string());
-    // The library and its exports, by the literal names `library` loads.
-    insert(f, format!("dll {}", super::library::RUNTIME_FILE), String::new());
-    for export in [
-        "MFXInitialize",
-        "MFXClose",
-        "MFXQueryVersion",
-        "MFXVideoCORE_SetHandle",
-        "MFXVideoCORE_SetFrameAllocator",
-        "MFXVideoCORE_SyncOperation",
-        "MFXVideoENCODE_Query",
-        "MFXVideoENCODE_Init",
-        "MFXVideoENCODE_Reset",
-        "MFXVideoENCODE_Close",
-        "MFXVideoENCODE_GetVideoParam",
-        "MFXVideoENCODE_EncodeFrameAsync",
-    ] {
-        insert(f, format!("export {export}"), String::new());
-    }
 }
 
-/// What the decoder adds: its output formats and flags, the implementation types, its statuses
-/// and its exports.
+/// What the decoder adds: its output formats and flags, the implementation types and its
+/// statuses.
 fn decoder_constant_facts(f: &mut Facts) {
     constants!(
         f,
@@ -270,17 +253,6 @@ fn decoder_constant_facts(f: &mut Facts) {
         ("MFX_WRN_PARTIAL_ACCELERATION", sys::MFX_WRN_PARTIAL_ACCELERATION),
     ] {
         insert(f, format!("const {name}"), value.to_string());
-    }
-    for export in [
-        "MFXQueryIMPL",
-        "MFXVideoDECODE_DecodeHeader",
-        "MFXVideoDECODE_Query",
-        "MFXVideoDECODE_Init",
-        "MFXVideoDECODE_Reset",
-        "MFXVideoDECODE_Close",
-        "MFXVideoDECODE_DecodeFrameAsync",
-    ] {
-        insert(f, format!("export {export}"), String::new());
     }
 }
 
@@ -317,7 +289,7 @@ fn ffi_declarations_match_the_vendored_headers() {
         differences.join("\n")
     );
     // The fixture is not empty or truncated: every kind of line is there.
-    for kind in ["size ", "offset ", "const ", "dll ", "export "] {
+    for kind in ["size ", "offset ", "const "] {
         assert!(c.keys().any(|k| k.starts_with(kind)), "no {kind}lines in the fixture");
     }
 }

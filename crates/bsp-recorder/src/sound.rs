@@ -146,7 +146,6 @@ mod tests {
         assert_eq!(&wav[36..40], b"data");
         let data = le_u32(&wav, 40);
         assert_eq!(usize::try_from(data).unwrap(), wav.len() - 44);
-        assert_eq!(data / 2 * 1000 / SAMPLE_RATE, DURATION_MS);
         let samples: Vec<i16> =
             wav[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
         let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();

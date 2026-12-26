@@ -155,5 +155,8 @@ pub fn facts(entries: &[ClipEntry], here: bool) -> impl Iterator<Item = ClipFact
 }
 
 #[cfg(test)]
+#[path = "collections_measure_tests.rs"]
+mod measure_tests;
+#[cfg(test)]
 #[path = "collections_tests.rs"]
 mod tests;

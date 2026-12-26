@@ -15,10 +15,9 @@
 use bsp_model::settings::GameField;
 
 use super::*;
-use crate::frame::encode::seam;
 
-/// How long the session buffers before the change, and after it before the clip.
-const EACH_SIDE: TimeSpan = TimeSpan::from_secs(5);
+/// The seconds of packets before the change, and after it before the clip.
+const EACH_SIDE: u32 = 5;
 /// Left out on either side of the change when the clip's bytes are measured: the frames in flight
 /// when the settings arrived and the rate control settling on its new target.
 const MARGIN: TimeSpan = TimeSpan::from_secs(1);
@@ -44,7 +43,6 @@ fn video_bps(path: &Path, from: TimeSpan, to: TimeSpan) -> f64 {
 #[test]
 #[ignore = "e2e: GPU, display"]
 fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change() {
-    let _watchdog = Watchdog::new("engine e2e live bitrate", Duration::from_secs(120));
     let _log = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
     // Declared first, so it drops last: after the engine has closed every file in it.
     let root = RunRoot::new("e2e-live");
@@ -56,12 +54,13 @@ fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change()
         let _gone = sender.send(event);
     });
     let scope = own_scope(&window);
-    let mut engine = Engine::start_scoped(paths.clone(), Arc::new(QpcClock), sink, scope).unwrap();
+    let clock = Arc::new(SharedClock::default());
+    let mut engine = Engine::start_scoped(paths.clone(), clock, sink, scope).unwrap();
     let mut settings = settings();
     engine.apply_settings(&settings);
     let mut seen = Vec::new();
     buffering_own_game(&engine, &events, &mut seen);
-    collect_until(&events, QpcClock.now() + EACH_SIDE, &mut seen);
+    let changed = seam::await_packets(frames(EACH_SIDE));
     let (opens, rates) = (seam::encoder_opens(), seam::rates_taken());
 
     // The game's own bitrate, as the settings page stores it: the lowest the settings take.
@@ -69,21 +68,21 @@ fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change()
     let mut own = settings.clone();
     own.recording.rate_control = RateControl::Bitrate(low);
     settings.per_game.set(&GameId::new(GAME), GameField::RateControl, &own);
-    let changed = QpcClock.now();
+    let encoded = engine.status().stats.frames_encoded;
     engine.apply_settings(&settings);
+    seam::await_until(|| seam::rates_taken() > rates);
     let mut buffering = true;
-    while QpcClock.now() < changed + EACH_SIDE {
-        collect_until(&events, QpcClock.now() + TimeSpan::from_millis(250), &mut seen);
-        buffering &= matches!(engine.status().state, RecorderState::Buffering { .. });
-    }
+    await_status(&engine, &events, &mut seen, |status| {
+        buffering &= matches!(status.state, RecorderState::Buffering { .. });
+        status.stats.frames_encoded >= encoded + frames(EACH_SIDE)
+    });
 
     // One clip from 4 s before the change to now.
-    let at = QpcClock.now();
+    let at = seam::await_packets(frames(1));
     let after_change = at.since(changed);
-    let length = after_change + EACH_SIDE - MARGIN;
+    let length = after_change + TimeSpan::from_secs(i64::from(EACH_SIDE)) - MARGIN;
     engine.command(PipelineCommand::SaveClip { length: Some(length), at });
-    let status =
-        await_status(&engine, &events, &mut seen, "the clip saved", |s| s.stats.clips_saved >= 1);
+    let status = await_status(&engine, &events, &mut seen, |s| s.stats.clips_saved >= 1);
     let (opens_after, rates_after) = (seam::encoder_opens(), seam::rates_taken());
     print_placement_at_the_end(placement.as_ref());
     Box::new(engine).shutdown();
@@ -107,7 +106,7 @@ fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change()
     describe("clip over the change", &back);
     check_frames("clip over the change", &back);
     // The window of the clip: `length`, from the keyframe at or before its start (GOPs of 1 s),
-    // less the frames still in the encoder when the command arrived.
+    // up to the last packet the ring held when the command was sent.
     let window_ok = back.video >= length - frame().mul(3)
         && back.video <= length + TimeSpan::from_secs(1) + frame();
     assert!(window_ok, "the clip window: {} for {length}", back.video);

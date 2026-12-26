@@ -43,8 +43,6 @@ pub(crate) use menu::MenuWindow;
 pub(crate) use process::{
     cpu_sets, l3_caches, set_below_normal_priority, set_default_cpu_sets, set_eco_qos, thread_cpu,
 };
-#[cfg(test)]
-pub(crate) use raw::binding_event;
 pub(crate) use registry::{delete_run_value, run_value, set_run_value};
 pub(crate) use sound::play_wav_async;
 #[cfg(test)]

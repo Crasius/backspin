@@ -30,8 +30,9 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, TimeBase};
 
 use super::control::Control;
+use super::fit::Held;
 use super::source::Clip;
-use super::{ExportError, TOLD_EVERY};
+use super::{Cover, ExportError, TOLD_EVERY};
 
 /// The level the limiter holds the mix under: 1 dB below full scale (ours), the room a lossy
 /// encoder's overshoot needs.
@@ -78,6 +79,26 @@ impl Limiter {
 pub(crate) fn add(out: &mut [f32], source: &[f32], gain: f32) {
     for (sum, sample) in out.iter_mut().zip(source) {
         *sum += sample * gain;
+    }
+}
+
+/// Fades `block`, whose first frame is the mix's frame `from`, with the title: in once `held`
+/// frames are over, out before the clip's `length` frames after them end.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "frame numbers of a clip"
+)]
+fn fade(block: &mut [f32], (from, length): (usize, usize), held: usize, cover: &Cover) {
+    let frames = |span: TimeSpan| (span.as_secs_f64() * f64::from(SAMPLE_RATE)).max(1.0) as f32;
+    let (fade, ending) = (frames(cover.fade), frames(cover.ending));
+    for (number, frame) in block.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
+        let at = (from + number).saturating_sub(held);
+        let left = length.saturating_sub(at);
+        let gain = (at as f32 / fade).min(left as f32 / ending).min(1.0);
+        for sample in frame {
+            *sample *= gain;
+        }
     }
 }
 
@@ -234,8 +255,8 @@ pub(crate) fn voices(clip: &Clip, gains: &[u16]) -> Vec<(usize, f32)> {
 /// about five times a second.
 pub(crate) fn mix(
     clip: &Clip,
-    gains: &[u16],
-    bitrate: Bitrate,
+    (gains, bitrate): (&[u16], Bitrate),
+    (held, cover): (Held, Option<&Cover>),
     (clock, control): (&dyn Clock, &Control),
     told: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<Mixed>, ExportError> {
@@ -253,7 +274,11 @@ pub(crate) fn mix(
         }
     }
     let Some(kind) = kind else { return Ok(None) };
-    let total = usize::try_from(end - origin).unwrap_or(0);
+    let held = usize::try_from(held.in_ticks(SAMPLE_RATE)).unwrap_or(0);
+    for voice in &mut heard {
+        voice.lead += held;
+    }
+    let total = held + usize::try_from(end - origin).unwrap_or(0);
     let failed = |error: bsp_audio::AudioError| ExportError::Mix(error.to_string());
     let mut encoder = AacEncoder::new(bitrate).map_err(failed)?;
     let asc = encoder.audio_specific_config().to_vec();
@@ -277,6 +302,9 @@ pub(crate) fn mix(
             voice.add_to(block)?;
         }
         limiter.limit(block);
+        if let Some(cover) = cover {
+            fade(block, (done, total - held.min(total)), held, cover);
+        }
         let offset = base.span_of(i64::try_from(done).unwrap_or(i64::MAX));
         let time = Timestamp::from_hns(0) + offset.unwrap_or(TimeSpan::ZERO);
         let block = AudioBlock { track: kind, time, frames: block };
@@ -309,21 +337,22 @@ mod tests {
     }
 
     #[test]
-    fn two_tracks_sum_sample_by_sample_each_at_its_gain() {
-        let (game, voice) = (tone(440.0, 0.4, 4_800), tone(1_000.0, 0.2, 4_800));
-        let mut out = vec![0.0; game.len()];
-        add(&mut out, &game, 1.0);
-        add(&mut out, &voice, 0.5);
-        for (frame, sum) in out.iter().enumerate() {
-            let wanted = game[frame] + voice[frame] * 0.5;
-            assert!((sum - wanted).abs() < 1e-7, "sample {frame}: {sum} for {wanted}");
-        }
-        // A gain of 0 adds nothing, and a shorter source ends where it ends.
-        let before = out.clone();
-        add(&mut out, &voice, 0.0);
-        assert_eq!(out, before);
-        add(&mut out, &game[..8], 1.0);
-        assert!((out[7] - before[7] - game[7]).abs() < 1e-7 && out[8..] == before[8..]);
+    fn the_sound_waits_for_the_title_and_fades_at_both_ends() {
+        let cover = Cover {
+            pixels: std::path::PathBuf::new(),
+            shown: TimeSpan::from_secs(1),
+            fade: TimeSpan::from_millis(500),
+            ending: TimeSpan::from_secs(1),
+        };
+        // A second of title, then a clip of three seconds, in two blocks.
+        let mut out = vec![1.0; 4 * 48_000 * CHANNELS];
+        let (first, second) = out.split_at_mut(70_000 * CHANNELS);
+        fade(first, (0, 3 * 48_000), 48_000, &cover);
+        fade(second, (70_000, 3 * 48_000), 48_000, &cover);
+        let at = |ms: usize| out[ms * 48 * CHANNELS];
+        assert_eq!([at(0), at(999), at(1_250), at(1_500)], [0.0, 0.0, 0.5, 1.0]);
+        assert_eq!([at(2_999), at(3_500)], [1.0, 0.5]);
+        assert!(out[out.len() - 1] < 0.001);
     }
 
     #[test]

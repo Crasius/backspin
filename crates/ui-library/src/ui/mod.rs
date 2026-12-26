@@ -87,7 +87,7 @@ use crate::thumbs::ThumbStore;
 
 pub use self::card::portrait::texture as portrait;
 pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, TRY_AGAIN, Upload,
+    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, SharedClip, Upload, Variant,
     icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;

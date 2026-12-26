@@ -14,6 +14,8 @@
 //! registry, a drive's free space: [`free_space`]) sit in `platform/`; everything else, the
 //! deletes for good among it, is plain `std` and testable in temp folders.
 
+bsp_i18n::catalog!("en", "de");
+
 pub mod addons;
 pub mod atomic;
 pub mod cache;

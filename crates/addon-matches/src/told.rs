@@ -1,6 +1,7 @@
 //! What the add-on knows of the match a clip is from, in one shape for every game: its heading,
 //! its line, its picture and its tags.
 
+use bsp_i18n::t;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -52,23 +53,44 @@ impl Known {
     /// where they played, and their champion with its skin, as far as it is known.
     pub fn card(&self, game: &str, at: i64) -> Option<Card> {
         if game != game_league::GAME.id {
-            let told = self.at(game, at)?;
-            return Some(Card { art: told.picture, name: told.group.title, ..Card::default() });
+            let found = self.cs2.of_clip(at).filter(|_| game == cs2::GAME.id)?;
+            let mut card = self.on_map(&found.map, Some(found.mode.as_str()));
+            card.emblem = cs2::emblems::of(self.cs2.folder(), found.side);
+            card.name = found.player.clone().unwrap_or(card.name);
+            let result = shooter(found, self.cs2.folder()).group.result.map(|line| line.text);
+            let numbers = format!("{}/{}/{}", found.kills, found.deaths, found.assists);
+            card.title = [numbers].into_iter().chain(result).collect::<Vec<_>>().join(", ");
+            return Some(card);
         }
         let found = self.league.of_clip(at)?;
         let folder = self.league.folder();
         let look = looks::of(folder, found);
         let champion = looks::champion(folder, found, look.as_ref());
         let look = look.unwrap_or_default();
-        let place = look.role.unwrap_or_else(|| words::mode(&found.mode).to_owned());
-        let place = [look.region, place].into_iter().filter(|word| !word.is_empty());
+        let role = look.role.as_deref().and_then(words::role);
+        let place = role.unwrap_or_else(|| words::mode(&found.mode));
+        let place = [look.region.as_str(), place].into_iter().filter(|word| !word.is_empty());
         let place = place.collect::<Vec<_>>().join(", ");
         let title = format!("{champion} {}", words::score(found));
         let art = looks::art(folder, found);
         // Without a log nobody is named: the champion stands there.
         let is_named = !look.player.is_empty();
         let (name, title) = if is_named { (look.player, title) } else { (title, String::new()) };
-        Some(Card { art, name, place, title, run: String::new() })
+        Some(Card { art, name, place, title, ..Card::default() })
+    }
+
+    /// The title of a play on the Counter-Strike 2 map `map`, as far as the map and the mode tell.
+    pub fn on_map(&self, map: &str, mode: Option<&str>) -> Card {
+        let config = cs2::feed::config_dir();
+        // Half of a mode's word stands for two modes a clip cannot tell apart.
+        let mode = mode.map(|mode| mode.split(" and ").next().unwrap_or(mode).to_owned());
+        let place = [cs2::called(map)].into_iter().chain(mode).collect::<Vec<_>>().join(", ");
+        Card {
+            art: cs2::emblems::map(self.cs2.folder(), config.as_deref(), map),
+            name: cs2::steam_name().unwrap_or_default(),
+            place,
+            ..Card::default()
+        }
     }
 }
 
@@ -100,9 +122,9 @@ fn shooter(found: &Played, folder: &Path) -> Told {
     let numbers = format!("{}/{}/{}", found.kills, found.deaths, found.assists);
     let score = found.score.map(|(ours, theirs)| format!("{ours}-{theirs}"));
     let ended = found.result().map(|result| match result {
-        Ordering::Greater => ("Victory", Tone::Good),
-        Ordering::Less => ("Defeat", Tone::Bad),
-        Ordering::Equal => ("Draw", Tone::Neutral),
+        Ordering::Greater => (t!("match.victory"), Tone::Good),
+        Ordering::Less => (t!("match.defeat"), Tone::Bad),
+        Ordering::Equal => (t!("match.draw"), Tone::Neutral),
     });
     let result = ended
         .zip(score.as_ref())
@@ -158,6 +180,7 @@ mod tests {
             side: Side::Ct,
             score,
             over,
+            player: None,
         }
     }
 

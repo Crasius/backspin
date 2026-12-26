@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::t;
 use bsp_input::file::Overview;
 use egui::epaint::{Vertex, WHITE_UV};
 use egui::{Color32, Mesh, Pos2, Rect, Shape, Ui, pos2, vec2};
@@ -25,8 +26,6 @@ use ui_widgets::controls::{filmstrip, toggles};
 
 use crate::stage::Stage;
 
-/// The layer's switch on the lane, as screen readers and the walkthroughs name it.
-const SWITCH: &str = "Input overlay";
 /// A dimmed lane's strength: the layer is off.
 const DIM: f32 = 0.45;
 /// The least height a step with movement shows, and a click's tick's width, in points.
@@ -168,9 +167,10 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     ui.painter().rect_filled(patch.expand2(vec2(0.0, 1.0)), 0, palette.panel);
     let place = Rect::from_center_size(pos2(rect.left() + size.x / 2.0, rect.center().y), size);
     let mut is_on = look.is_on;
-    let switch =
-        ui_widgets::within(ui, place, |ui| toggles::switch_compact(ui, &mut is_on, SWITCH));
-    if switch.on_hover_text("Input overlay (T)").changed() {
+    let switch = ui_widgets::within(ui, place, |ui| {
+        toggles::switch_compact(ui, &mut is_on, t!("overlay.switch"))
+    });
+    if switch.on_hover_text(t!("overlay.switch_key")).changed() {
         super::change(stage, |overlay| overlay.on = is_on);
     }
 }

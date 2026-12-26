@@ -56,6 +56,7 @@ pub struct Report {
 #[derive(Clone, Debug, Default, Deserialize)]
 struct Player {
     steamid: Option<String>,
+    name: Option<String>,
     team: Option<Team>,
     match_stats: Option<Stats>,
 }
@@ -70,7 +71,7 @@ struct Stats {
 
 impl Report {
     /// The user's own side and numbers, when the post is about them (module doc).
-    fn own(&self) -> Option<(Side, Stats)> {
+    fn own(&self) -> Option<(Side, Stats, Option<&String>)> {
         let me = self.provider.as_ref()?.steamid.as_ref()?;
         let player = self.player.as_ref().filter(|player| player.steamid.as_ref() == Some(me))?;
         let side = match player.team? {
@@ -78,7 +79,7 @@ impl Report {
             Team::Terrorists => Side::T,
             Team::Other => return None,
         };
-        Some((side, player.match_stats?))
+        Some((side, player.match_stats?, player.name.as_ref()))
     }
 }
 
@@ -108,6 +109,9 @@ pub struct Played {
     pub score: Option<(i64, i64)>,
     /// The game said that it is over.
     pub over: bool,
+    /// The user's name in the game.
+    #[serde(default)]
+    pub player: Option<String>,
 }
 
 impl Played {
@@ -191,7 +195,7 @@ impl Games {
         let goes_on = |last: &Played| {
             let is_same = last.map == name && last.mode == mode_word && now - last.ended <= PAUSE;
             let total = |score: Option<(i64, i64)>| score.map_or(0, |(ours, theirs)| ours + theirs);
-            let counts_on = own.is_none_or(|(_, stats)| stats.deaths >= last.deaths)
+            let counts_on = own.is_none_or(|(_, stats, _)| stats.deaths >= last.deaths)
                 && total(score(last.side)) >= total(last.score);
             is_same && counts_on && (is_over || !last.over)
         };
@@ -199,7 +203,7 @@ impl Games {
         let mut played = match (last.clone(), own) {
             (Some(last), _) => last,
             // A match opens with the user's own numbers, and not on its last screen.
-            (None, Some((side, _))) if !is_over => Played {
+            (None, Some((side, ..))) if !is_over => Played {
                 started: now,
                 ended: now,
                 map: name,
@@ -210,10 +214,12 @@ impl Games {
                 side,
                 score: None,
                 over: false,
+                player: None,
             },
             _ => return self.close(),
         };
-        if let Some((side, stats)) = own {
+        if let Some((side, stats, player)) = own {
+            played.player = player.cloned().or(played.player);
             (played.side, played.kills) = (side, stats.kills);
             (played.deaths, played.assists) = (stats.deaths, stats.assists);
         }
@@ -243,6 +249,39 @@ impl Games {
         self.written = last.ended;
         Ok(())
     }
+}
+
+/// `map` as players call it: "Dust2".
+pub fn called(map: &str) -> String {
+    let name = map.rsplit('/').next().unwrap_or(map);
+    let name =
+        ["de_", "cs_", "ar_"].iter().find_map(|kind| name.strip_prefix(kind)).unwrap_or(name);
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect::<String>().replace('_', " ")
+}
+
+/// The name of the account Steam used last, from `users`, the text of its `loginusers.vdf`.
+fn last_name(users: &str) -> Option<String> {
+    let (mut name, mut newest) = (None, None);
+    for line in users.lines() {
+        // A line is `"key"		"value"`, and an account's time stands below its name.
+        let mut parts = line.trim().splitn(4, '"').skip(1);
+        let (Some(key), Some(rest)) = (parts.next(), parts.nth(1)) else { continue };
+        let Some(value) = rest.strip_suffix('"') else { continue };
+        if key.eq_ignore_ascii_case("PersonaName") {
+            name = Some(value.replace("\\\"", "\"").replace("\\\\", "\\"));
+        } else if key.eq_ignore_ascii_case("Timestamp") {
+            newest = newest.max(value.parse::<i64>().ok().zip(name.take()));
+        }
+    }
+    newest.map(|(_, name)| name)
+}
+
+/// The user's name on Steam, for a match the game's feed did not tell.
+pub fn steam_name() -> Option<String> {
+    let users = bsp_store::steam::steam_folder()?.join("config").join("loginusers.vdf");
+    last_name(&fs::read_to_string(users).ok()?)
 }
 
 /// The rounds `side` won and lost on `map`; `None` in a mode that plays none.
@@ -302,6 +341,27 @@ pub mod tests {
         let folder = std::env::temp_dir().join(format!("bsp-cs2-{}-{name}", std::process::id()));
         drop(fs::remove_dir_all(&folder));
         Games::open(folder)
+    }
+
+    #[test]
+    fn the_name_is_of_the_account_steam_used_last() {
+        let user = |name: &str, used: i64| {
+            format!(
+                "\t\"7656\"\n\t{{\n\t\t\"AccountName\"\t\t\"login\"\n\t\t\"PersonaName\"\t\t\"{name}\"\n\t\t\"timestamp\"\t\t\"{used}\"\n\t}}\n"
+            )
+        };
+        let users = [user("Old", 7), user(r#"A \"b\""#, 30), user("Other", 9)].concat();
+        assert_eq!(last_name(&users).as_deref(), Some(r#"A "b""#));
+        assert_eq!(last_name("\"users\"\n{\n}"), None);
+    }
+
+    #[test]
+    fn a_map_reads_as_players_call_it() {
+        assert_eq!(
+            ["de_dust2", "cs_office", "ar_pool_day"].map(called),
+            ["Dust2", "Office", "Pool day"]
+        );
+        assert_eq!(called("workshop/12/aim_botz"), "Aim botz");
     }
 
     #[test]

@@ -4,17 +4,16 @@
 //! through the real control and disk paths (the harness of `detect_tests`). One clip per round
 //! holds that round's kills and is filed under the match's mode and map; a Deathmatch the user
 //! keeps off makes none and stores none; its facts are kept and its query goes to the match
-//! report, which these tests keep switched off. The tail
-//! thread the watch runs reads a file that does not exist, so no real log is read.
+//! report, which these tests keep switched off. The watch
+//! runs a tail without a thread (`log_tail::Ran`), so no log is read.
 
-use bsp_events::log_tail::LogTailThread;
 use bsp_integration::{DynLogTracker, Game};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::game::{GameSource, SourceState};
 use bsp_model::time::WallTime;
-use bsp_testkit::Watchdog;
 
 use super::detect_tests::{Harness, KILL, at, edit_rules, moments, settings};
+use super::log_tail::{LogWorker, Ran};
 use super::*;
 use crate::stats_files::Arrival;
 use crate::test_kinds::declared;
@@ -79,16 +78,10 @@ struct Log {
 }
 
 impl Log {
-    /// The tail watches the game (its thread reads a file that does not exist) and the file
-    /// reads.
-    fn start(harness: &mut Harness, name: &str) -> Self {
-        let missing = std::env::temp_dir()
-            .join(format!("bsp-engine-log-{}-{name}", std::process::id()))
-            .join("ShooterGame.log");
-        let start = |game: &'static Game, def| {
-            LogTailThread::start(game.game_id(), def, missing.clone(), |_: LogUpdate| {})
-                .map_err(|error| error.to_string())
-        };
+    /// The tail watches the game and the file reads.
+    fn start(harness: &mut Harness) -> Self {
+        let start =
+            |game: &'static Game, _| Ok(Box::new(Ran(game.game_id())) as Box<dyn LogWorker>);
         let fail = |what: &str, why: String| panic!("{what}: {why}");
         harness.control.log.follow(&[valorant()], at(0), start, fail);
         let tracker = valorant().log.as_ref().expect("VALORANT reads its log").tracker.tracker();
@@ -147,9 +140,8 @@ fn log_state(harness: &mut Harness) -> Option<SourceState> {
 /// round's kills make the next. A kill in the menus before the match makes nothing.
 #[test]
 fn each_round_of_a_logged_match_is_one_clip_with_its_kills_and_the_matchs_facets() {
-    let _watchdog = Watchdog::new("log rounds", Duration::from_secs(60));
     let mut harness = Harness::new("log-rounds", VALORANT, kills_on());
-    let mut log = Log::start(&mut harness, "rounds");
+    let mut log = Log::start(&mut harness);
     let kill = declared(VALORANT, KILL);
     harness.detect(kill, 3);
     log.read(&mut harness, &entered(5, BOMB, "Ascent"), 11);
@@ -183,13 +175,12 @@ fn each_round_of_a_logged_match_is_one_clip_with_its_kills_and_the_matchs_facets
 /// match's facts stay, and its query arrives once it ended and goes to the report source.
 #[test]
 fn a_logged_deathmatch_kept_off_makes_no_clip_and_its_facts_stay_for_the_report() {
-    let _watchdog = Watchdog::new("log modes", Duration::from_secs(60));
     let mut deathmatch_on = kills_on();
     let deathmatch = valorant().mode("deathmatch").expect("a VALORANT mode");
     deathmatch_on.integrations.set_auto_clips_in(&valorant().game_id(), deathmatch, true);
     for (name, settings, clips) in [("log-off", kills_on(), 0), ("log-on", deathmatch_on, 1)] {
         let mut harness = Harness::new(name, VALORANT, settings);
-        let mut log = Log::start(&mut harness, name);
+        let mut log = Log::start(&mut harness);
         log.read(&mut harness, &entered(5, DEATHMATCH, "Pitt"), 11);
         let kill = declared(VALORANT, KILL);
         for secs in [20, 22, 24] {

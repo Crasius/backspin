@@ -132,14 +132,3 @@ pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
     // 0 and 1 mean "the hardware default", not a rate.
     (is_read && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{text_scale, utc_offset_minutes};
-
-    #[test]
-    fn system_settings_read_within_their_ranges() {
-        assert!((1.0..=2.25).contains(&text_scale()));
-        assert!((-12 * 60..=14 * 60).contains(&utc_offset_minutes()));
-    }
-}

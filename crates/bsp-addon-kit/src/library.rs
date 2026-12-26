@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use bsp_addon::message::FromAddon;
 use bsp_cloud::settings::AfterUpload;
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_store::library::{
     self, ClipEntry, CopyPatch, clip_move, patch_brought_back, patch_copy, read_listed,
@@ -26,7 +27,7 @@ use bsp_store::library::{
 use bsp_store::{AppPaths, settings_file};
 
 /// Why a clip the app names is not found.
-const GONE: &str = "The clip is no longer in the library.";
+const GONE: Text = text!("library.gone");
 
 /// Changes the add-on's own entry in the copies of `clip`'s sidecar at `sidecar` (module doc).
 /// `Ok(None)` when the file already said so; otherwise the message for the app.
@@ -62,7 +63,7 @@ pub fn entries<'a>(
     paths: &AppPaths,
     known: impl Fn(ClipId) -> Option<PathBuf>,
     clips: impl IntoIterator<Item = &'a str>,
-) -> Vec<Result<ClipEntry, String>> {
+) -> Vec<Result<ClipEntry, Kept>> {
     let read = |id| known(id).and_then(|path| read_listed(&path).ok()).filter(|e| e.id == id);
     let scan = || {
         let storage = settings_file::load(paths).settings.storage;
@@ -79,8 +80,8 @@ pub fn entry(
     paths: &AppPaths,
     known: impl Fn(ClipId) -> Option<PathBuf>,
     clip: &str,
-) -> Result<ClipEntry, String> {
-    entries(paths, known, [clip]).pop().unwrap_or_else(|| Err(GONE.to_owned()))
+) -> Result<ClipEntry, Kept> {
+    entries(paths, known, [clip]).pop().unwrap_or_else(|| Err(GONE.into()))
 }
 
 /// [`entries`] over any record of a clip: `read` finds a clip the last read listed, `scan`
@@ -89,12 +90,12 @@ fn found<'a, T: Clone>(
     clips: impl IntoIterator<Item = &'a str>,
     read: impl Fn(ClipId) -> Option<T>,
     scan: impl FnOnce() -> HashMap<ClipId, T>,
-) -> Vec<Result<T, String>> {
-    let first: Vec<Result<Result<T, ClipId>, String>> = clips
+) -> Vec<Result<T, Kept>> {
+    let no_clip = |clip: &str| kept!("library.no_clip", clip = format!("{clip:?}"));
+    let first: Vec<Result<Result<T, ClipId>, Kept>> = clips
         .into_iter()
         .map(|clip| {
-            let id: ClipId =
-                clip.parse().map_err(|_unparsable| format!("{clip:?} is not a clip."))?;
+            let id: ClipId = clip.parse().map_err(|_unparsable| no_clip(clip))?;
             Ok(read(id).ok_or(id))
         })
         .collect();
@@ -104,7 +105,7 @@ fn found<'a, T: Clone>(
         .into_iter()
         .map(|clip| match clip? {
             Ok(entry) => Ok(entry),
-            Err(id) => scanned.get(&id).cloned().ok_or_else(|| GONE.to_owned()),
+            Err(id) => scanned.get(&id).cloned().ok_or_else(|| GONE.into()),
         })
         .collect()
 }
@@ -116,7 +117,7 @@ mod tests {
 
     use bsp_model::ids::ClipId;
 
-    use super::{GONE, found};
+    use super::{GONE, Kept, found};
 
     fn id(n: u128) -> String {
         ClipId::from_u128(n).to_string()
@@ -142,8 +143,9 @@ mod tests {
         assert_eq!(found[0], Ok("read 1".to_owned()));
         assert_eq!(found[97], Ok("read 98".to_owned()));
         assert_eq!(found[98], Ok("scanned 500".to_owned()));
-        assert_eq!(found[99], Err(GONE.to_owned()));
-        assert_eq!(found[100], Err(r#""x" is not a clip."#.to_owned()));
+        assert_eq!(found[99], Err(GONE.into()));
+        let no_clip = found[100].as_ref().map_err(Kept::said);
+        assert_eq!(no_clip, Err(r#""x" is not a clip."#.to_owned()));
 
         let known_only: Vec<String> = (1..=98).map(id).collect();
         let found = super::found(known_only.iter().map(String::as_str), known, || {

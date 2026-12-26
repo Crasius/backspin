@@ -9,6 +9,7 @@
 //!
 //! The verdict notes have no switch here or anywhere.
 
+use bsp_i18n::{Text, t, text};
 use egui::{Popup, PopupCloseBehavior, Ui, UiBuilder};
 use ui_theme::theme::{self, icons, style};
 use ui_widgets::controls::buttons::Button;
@@ -21,14 +22,14 @@ use crate::ui::bind;
 use crate::ui::card::{self, Card, Words};
 
 /// The head button's name and its popover's head (module doc).
-pub(crate) const DETECTION: &str = "Detection";
+pub(crate) const DETECTION: Text = text!("group.detection");
 /// What the popover's head says: these hold for every game.
-const HEAD: &str = "Auto clips in every game";
+const HEAD: Text = text!("detection.head");
 /// The popover's width (our own number: a row's label and hint beside the port field).
 const WIDTH: f32 = 440.0;
 /// The port field's width (our own number: five digits).
 const PORT_WIDTH: f32 = 80.0;
-pub(crate) const PORT: &str = "Integration port";
+pub(crate) const PORT: Text = text!("row.port");
 
 /// The head button at the right end of the head row `ui` and its popover (module doc).
 pub(crate) fn head_button(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
@@ -38,22 +39,22 @@ pub(crate) fn head_button(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
         UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     let icon = if page.message(Field::GsiPort).is_some() { icons::WARNING } else { icons::GEAR };
-    let button = Button::secondary(DETECTION).with_icon(icon).head().show(&mut row);
+    let button = Button::secondary(DETECTION.get()).with_icon(icon).head().show(&mut row);
     Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .frame(style::popup_frame(&palette).inner_margin(0))
         .width(WIDTH)
-        .accessible_name(DETECTION)
+        .accessible_name(DETECTION.get())
         .show(|ui| {
             ui.set_width(WIDTH);
-            card::inside(ui, Some(HEAD), |ui, card| port(ui, page, card, now));
+            card::inside(ui, Some(HEAD.get()), |ui, card| port(ui, page, card, now));
         });
 }
 
 /// The integration port, checked when the user leaves its field.
 fn port(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, now: f64) {
     let field = Field::GsiPort;
-    let words = Words::new(PORT, Some("Where CS2 and Dota 2 send events."));
+    let words = Words::new(PORT.get(), Some(t!("row.port_hint")));
     let mut typed = std::mem::take(&mut page.view.port);
     let left = card.row(ui, words, ui_theme::theme::tokens::SETTINGS_ROW, |ui, label| {
         let edit = egui::TextEdit::singleline(&mut typed).desired_width(PORT_WIDTH);
@@ -67,7 +68,9 @@ fn port(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, now: f64) {
                 page.draft.integrations.gsi_port = port;
                 page.commit(field, When::Now, now);
             }
-            Err(refusal) => page.refuse(field, FieldMessage::warning(refusal.message())),
+            Err(refusal) => {
+                page.messages.refuse(field, move || FieldMessage::warning(refusal.message()));
+            }
         }
     }
     bind::message(ui, page, card, field, now);

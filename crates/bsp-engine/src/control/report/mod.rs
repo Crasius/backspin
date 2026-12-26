@@ -41,6 +41,7 @@ use std::collections::VecDeque;
 
 use bsp_events::report::replay::{self, MatchTimes, Recorded, Replay};
 use bsp_events::report::{NoReport, ReportThread, ReportUpdate, bounds};
+use bsp_i18n::t;
 use bsp_integration::{Game, MatchReport, ReportDef};
 use bsp_model::game::{GameId, GameProfile, GameSource};
 use bsp_model::ids::ClipId;
@@ -59,7 +60,6 @@ use super::{Control, ControlMessage, integrations};
 
 /// The recordings whose spans a run keeps (module doc, A long recording); our own.
 pub(super) const RECORDINGS_KEPT: usize = 16;
-const NO_CLIPS: &str = "That match made no auto clips.";
 
 /// What a run keeps for its game's match report (module doc).
 #[derive(Default)]
@@ -219,7 +219,7 @@ fn trigger(control: &mut Control, at: usize) {
                 run.report.ended.push(before.thread);
             }
         }
-        Err(error) => failed(control, at, format!("The fetch did not start: {error}")),
+        Err(error) => failed(control, at, t!("report.not_started", error = error.to_string())),
     }
 }
 
@@ -250,12 +250,10 @@ pub(super) fn arrived(control: &mut Control, update: ReportUpdate, number: u64, 
 /// Why a match has no report, as the user reads it (module doc, No report).
 fn reason(provider: &str, why: &NoReport) -> String {
     match why {
-        NoReport::NotInTime => {
-            format!("{provider}'s match data did not arrive in time. {NO_CLIPS}")
-        }
-        NoReport::Refused => format!("{provider} refused the request. {NO_CLIPS}"),
-        NoReport::Busy => format!("{provider}'s servers are busy. {NO_CLIPS}"),
-        NoReport::Failed(text) => format!("{text}. {NO_CLIPS}"),
+        NoReport::NotInTime => t!("report.not_in_time", provider),
+        NoReport::Refused => t!("report.refused", provider),
+        NoReport::Busy => t!("report.busy", provider),
+        NoReport::Failed(why) => t!("report.failed", why),
     }
 }
 
@@ -283,10 +281,7 @@ fn read(
     }
     let zero_wall = stated.zero_wall.map(|wall| arrival.time_of(wall));
     let Some(alignment) = replay::align(&stated, times, def.anchor_lag, zero_wall) else {
-        let provider = def.provider;
-        let reason =
-            format!("{provider}'s match data did not line up with the recording. {NO_CLIPS}");
-        return failed(control, at, reason);
+        return failed(control, at, t!("report.not_aligned", provider = def.provider));
     };
     if let (Some(started), Some(ended), false) =
         (times.started, times.ended, stated.facets.is_empty())

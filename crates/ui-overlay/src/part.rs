@@ -14,6 +14,7 @@
 //!   so Left and Right keep their meaning around it after a click).
 //! - **Apart.** Each part has its own place and size; moving one leaves the other where it is.
 
+use bsp_i18n::{Text, t};
 use bsp_model::clip::overlay::Place;
 use egui::accesskit::Role;
 use egui::{
@@ -39,8 +40,8 @@ pub struct Spec {
     pub part: Part,
     pub id: &'static str,
     pub handle: &'static str,
-    pub name: &'static str,
-    pub handle_name: &'static str,
+    pub name: Text,
+    pub handle_name: Text,
     pub extent: Extent,
 }
 
@@ -57,7 +58,7 @@ pub fn interact<T: Target>(
     let rect = rules::part_rect(before, spec.extent, picture);
     let id = Id::unique(spec.id);
     let response = ui.interact(rect.intersect(picture), id, Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, spec.name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, spec.name.get()));
     ctx.sliders.push(response.id);
     let now = ctx.now;
     let slot = spec.part.index();
@@ -119,7 +120,7 @@ pub fn interact<T: Target>(
         chrome(ui, &response, rect, is_selected || is_dragging);
         if is_selected {
             let percent = spec.extent.percent(place);
-            let name = if spec.part == Part::Mouse { "Mouse" } else { "Keys" };
+            let name = spec.part.name();
             let words = ctx.edit.canvas.tags[slot]
                 .of(u32::from(percent), |percent| format!("{name}\u{a0}\u{a0}{percent}\u{a0}%"));
             crate::canvas::tag(ui, rect, words, picture);
@@ -153,12 +154,17 @@ fn handle(ui: &Ui, spec: &Spec, corner: Corner, (rect, inward): (Rect, Corner)) 
     };
     let response = ui.interact(at, id, Sense::drag());
     response.widget_info(|| {
+        let handle = spec.handle_name.get();
         let name = if is_inward {
-            spec.handle_name.to_owned()
+            handle.to_owned()
         } else {
-            let across = if corner.right { "right" } else { "left" };
-            let down = if corner.bottom { "bottom" } else { "top" };
-            format!("{} from its {down} {across} corner", spec.handle_name)
+            let corner = match (corner.bottom, corner.right) {
+                (false, false) => "top_left",
+                (false, true) => "top_right",
+                (true, false) => "bottom_left",
+                (true, true) => "bottom_right",
+            };
+            t!("part.corner", handle, corner)
         };
         WidgetInfo::labeled(Role::Button, true, name)
     });

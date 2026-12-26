@@ -1,0 +1,84 @@
+{
+  "refusal": {
+    "unknown_addon": "this setup holds no add-on \"{id}\"",
+    "foreign_folder": "{folder} already holds other files; pick an empty folder or the folder of Backspin"
+  },
+  "setup": {
+    "no_payload": "this setup holds no programs (no payload)"
+  },
+  "failed": {
+    "not_moved": "{file} is in use or cannot be moved: {error}",
+    "still_running": "{program} is still running and could not be stopped",
+    "not_removed": "Backspin could not be removed",
+    "not_finished": "The setup could not finish",
+    "not_started": "Backspin did not start: {error}",
+    "back": "Back"
+  },
+  "payload": {
+    "path": "payload path {path}: {why}",
+    "plain_names": "each part must be a plain file or folder name",
+    "other_files": "only base files and files of addons/<id>/ may stand in it",
+    "trailer_length": "the trailer's length",
+    "trailer_too_long": "the trailer names more bytes than the file",
+    "no_manifest": "addons/{id}/ has no {file}",
+    "manifest": "addons/{id}/{file}: {why}",
+    "and": "{first} and {second}",
+    "adds": "Adds {name} to Backspin.",
+    "keeps": "Keeps copies of your clips on {places}."
+  },
+  "archive": {
+    "ends": "the archive ends in a file",
+    "entry_type": "{path} has the entry type {kind}, which the setup does not write",
+    "too_long": "a file of {bytes} bytes, more than {limit}",
+    "checksum_unread": "a header checksum is not octal",
+    "damaged": "a header's checksum does not match; the payload is damaged",
+    "not_ustar": "an entry is not in the ustar format",
+    "size_unread": "{path}: its size is not octal",
+    "not_utf8": "a path in the archive is not UTF-8"
+  },
+  "window": {
+    "reading": "Reading the setup…",
+    "close": "Close"
+  },
+  "broken": {
+    "title": "This setup cannot install",
+    "again": "Download the setup again."
+  },
+  "choose": {
+    "install_title": "Install Backspin",
+    "version": "Version {version}, for your Windows account only.",
+    "installed_title": "Backspin is installed",
+    "unknown": "unknown",
+    "same": "Version {version}. Switch add-ons on or off and apply.",
+    "update": "Version {installed}. Apply updates it to {version}.",
+    "folder": "Folder",
+    "install_folder": "Install folder",
+    "apply": "Apply",
+    "install": "Install",
+    "uninstall": "Uninstall",
+    "what": "What to install",
+    "base": "The recorder and the app. Always installed."
+  },
+  "uninstall": {
+    "title": "Uninstall Backspin?",
+    "removes": "Removes the programs and add-ons from {folder}.",
+    "stays": "Your clips, your library and your settings stay.",
+    "cancel": "Cancel"
+  },
+  "done": {
+    "removed": "Backspin was removed",
+    "still_there": "Your clips, your library and your settings are still there.",
+    "installed": "Backspin is installed",
+    "changed": "Changes applied",
+    "find": "Find Backspin in the Start menu.",
+    "start": "Start Backspin"
+  },
+  "working": {
+    "install": "Installing Backspin",
+    "change": "Applying changes",
+    "uninstall": "Removing Backspin",
+    "closing": "Closing Backspin…",
+    "copying": "Copying files…",
+    "finishing": "Finishing…"
+  }
+}

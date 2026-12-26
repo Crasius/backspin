@@ -17,8 +17,7 @@
 //! Nothing here touches another process (rule `anticheat`): the game's state is the recorder's
 //! word on its pipe. The share is reached through Windows' own file calls and, with a saved
 //! login, `WNetAddConnection2W` (`bsp_cloud::platform`); this crate opens no socket itself. While
-//! a game runs it touches the share only to serve a clip the user opened and for a move or a
-//! Bring back the user started by hand.
+//! a game runs only the copies it starts by itself wait.
 
 mod addon;
 mod desk;
@@ -26,6 +25,8 @@ mod place;
 mod run;
 mod settings;
 mod ui;
+
+bsp_i18n::catalog!("en", "de");
 
 pub use addon::{EXE, MANIFEST_JSON, SETTINGS_VIEW, manifest};
 pub use bsp_addon_kit::copies::run::{Ended, Setup};

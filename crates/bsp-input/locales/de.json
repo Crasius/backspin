@@ -1,0 +1,13 @@
+{
+  "cap": {
+    "backspace": "Rück",
+    "shift": "Umsch",
+    "ctrl": "Strg",
+    "caps_lock": "Fest",
+    "page_up": "BildAuf",
+    "page_down": "BildAb",
+    "insert": "Einfg",
+    "delete": "Entf",
+    "menu": "Menü"
+  }
+}

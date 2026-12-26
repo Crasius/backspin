@@ -1,21 +1,15 @@
 //! The space and the plan: full, held by uploads that never finished, no plan, an ended plan.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
-use bsp_testkit::Watchdog;
 
 use super::rig::Rig;
 use super::service::{Object, Upload, problem};
 use crate::ui::{Ask, Room, Stand};
 
 const MB: u64 = 1_000_000;
-
-fn guard(name: &'static str) -> Watchdog {
-    Watchdog::new(name, Duration::from_secs(60))
-}
 
 fn ended(size: u64) -> Upload {
     let parts = BTreeMap::new();
@@ -34,7 +28,6 @@ fn room(stand: &Stand) -> Option<Room> {
 /// at the space lets them go on.
 #[test]
 fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
-    let _watchdog = guard("full");
     let rig = Rig::signed_in(3 * MB);
     let video = rig.clip(1, 2_000_000);
     let etag = "\"0\"".to_owned();
@@ -63,7 +56,6 @@ fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
 /// does not let go of holds it, and the user is not told to buy more.
 #[test]
 fn net_ended_uploads_are_cleared_and_what_stays_holds_the_space() {
-    let _watchdog = guard("held");
     let rig = Rig::signed_in(3 * MB);
     rig.service.set(|state| {
         state.uploads.insert(id(1), ended(2 * MB));
@@ -90,7 +82,6 @@ fn net_ended_uploads_are_cleared_and_what_stays_holds_the_space() {
 /// them; then the copies go from the sidecars, those of this account and only those.
 #[test]
 fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
-    let _watchdog = guard("plan");
     let rig = Rig::signed_in(250 * MB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -139,7 +130,6 @@ fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
 /// the space that came back.
 #[test]
 fn net_a_deleted_clip_gives_its_space_back() {
-    let _watchdog = guard("delete");
     let rig = Rig::signed_in(250 * MB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));

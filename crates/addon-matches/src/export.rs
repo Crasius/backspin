@@ -1,6 +1,7 @@
 //! Copies of a clip for another place, made by the recorder's own export worker as the app's
 //! presets are.
 
+use bsp_i18n::t;
 use std::io::{self, BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub fn copy(
     progress: &mut dyn FnMut(u64, u64),
     is_wanted: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let recorder = recorder().ok_or("Backspin's recorder was not found.")?;
+    let recorder = recorder().ok_or(t!("export.no_recorder"))?;
     copy_with(&recorder, paths, ask, place, progress, is_wanted)
 }
 
@@ -55,7 +56,7 @@ pub fn make(
     place: &str,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<TimeSpan, String> {
-    let recorder = recorder().ok_or("Backspin's recorder was not found.")?;
+    let recorder = recorder().ok_or(t!("export.no_recorder"))?;
     make_with(&recorder, job, folder, place, progress, &|| true)
 }
 
@@ -73,7 +74,7 @@ fn make_with(
     let written = job.to_json().map_err(io::Error::from);
     written
         .and_then(|text| std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, text)))
-        .map_err(|error| format!("The job was not written: {error}."))?;
+        .map_err(|error| t!("export.no_job", error = error.to_string()))?;
     let ended = work(recorder, &file, place, progress, is_wanted);
     remove(&file);
     ended
@@ -91,8 +92,9 @@ fn work(
     command.arg(EXPORT_ARG).arg(file).creation_flags(NO_WINDOW);
     // Its input stays open while it works: the end of it means cancel.
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut worker = command.spawn().map_err(|error| format!("The export: {error}."))?;
-    let mut ended = Err("The copy ended without a result.".to_owned());
+    let mut worker =
+        command.spawn().map_err(|error| t!("export.failed", error = error.to_string()))?;
+    let mut ended = Err(t!("export.no_result").to_owned());
     let output = worker.stdout.take().map(BufReader::new);
     for line in output.into_iter().flat_map(BufRead::lines).map_while(Result::ok) {
         if !is_wanted() {
@@ -107,18 +109,16 @@ fn work(
                 tracing::warn!(?reason, "The copy failed: {detail}");
                 ended = Err(match reason {
                     ExportFailure::TooLong => {
-                        format!("The clip is too long for {place}. Shorten it in Trim.")
+                        t!("export.too_long", place)
                     }
-                    ExportFailure::NoEncoder => {
-                        "No hardware encoder is free. Close other programs that record.".to_owned()
-                    }
-                    _ => format!("A copy for {place} could not be made."),
+                    ExportFailure::NoEncoder => t!("export.no_encoder").to_owned(),
+                    _ => t!("export.not_made", place),
                 });
             }
             Some(ExportNotice::Started { .. }) | None => {}
         }
     }
-    worker.wait().map_err(|error| format!("The export: {error}."))?;
+    worker.wait().map_err(|error| t!("export.failed", error = error.to_string()))?;
     ended
 }
 

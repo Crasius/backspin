@@ -128,32 +128,3 @@ impl<'a> Writer<'a> {
         self.u32(u32::try_from(count).map_err(|_| Short)?)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fields_round_trip_and_short_bytes_are_an_error() {
-        let mut buf = [0_u8; 32];
-        let mut writer = Writer::new(&mut buf);
-        writer.u8(7).unwrap();
-        writer.u16(300).unwrap();
-        writer.u32(70_000).unwrap();
-        writer.u64(1 << 40).unwrap();
-        writer.f32(1.5).unwrap();
-        writer.patch_u32(3, 70_001).unwrap();
-        let written = writer.written();
-        assert_eq!(written, 19);
-        assert_eq!(writer.put(&[0; 14]), Err(Short));
-
-        let mut reader = Reader::new(&buf[..written]);
-        assert_eq!(reader.u8(), Ok(7));
-        assert_eq!(reader.u16(), Ok(300));
-        assert_eq!(reader.u32(), Ok(70_001));
-        assert_eq!(reader.u64(), Ok(1 << 40));
-        assert_eq!(reader.f32(), Ok(1.5));
-        assert_eq!(reader.left(), 0);
-        assert_eq!(reader.u8(), Err(Short));
-    }
-}

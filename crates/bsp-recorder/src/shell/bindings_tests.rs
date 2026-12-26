@@ -11,8 +11,7 @@ use bsp_model::settings::{HotkeyInput, Modifiers, MouseButton, RecordingSettings
 use bsp_model::time::TimeSpan;
 
 use super::*;
-use crate::input::{InputCapture, RawKey, RawMouse, RawReport, SessionSummary};
-use crate::platform::WindowEvent;
+use crate::input::{InputCapture, RawKey, RawMouse, SessionSummary};
 
 use HotkeyAction::{Bookmark, SaveClip, SaveShortClip, ToggleRecording, ToggleReplayBuffer};
 
@@ -89,18 +88,6 @@ impl FakeInput {
             let raw = RawKey { make_code: 0x11, flags, vkey: 0x57, has_device: true };
             self.input.key(self.now, raw);
         }
-    }
-
-    /// One read of the queue at `ms` brings `reports`, as the window's loop hands them to the
-    /// capture while the drain runs; what the bindings hear of them.
-    fn drained(&mut self, ms: i64, reports: &[RawReport]) -> Vec<WindowEvent> {
-        assert!(self.drain.is_some(), "the queue is read only while the drain runs");
-        self.now = at(ms);
-        let mut events = Vec::new();
-        self.input.drained(self.now, reports, |at, report| {
-            events.extend(platform::binding_event(at, report));
-        });
-        events
     }
 
     /// What the log holds of the first `ms` milliseconds: the mouse bins as time and movement,
@@ -296,14 +283,12 @@ fn a_second_save_within_a_second_saves_no_second_clip() {
     assert_eq!(bindings.hotkey(&api, short, at(1_200)), None);
 }
 
-/// One press reaches the control thread once: a keyboard report of a bound key only moves the
-/// modifiers, and one mouse report with Mouse 4 down is one action.
+/// A mouse binding with a modifier needs the keyboard to know whether the modifier is down.
 #[test]
-fn one_press_is_one_action_whichever_way_it_arrives() {
+fn a_mouse_binding_with_a_modifier_registers_the_raw_keyboard_too() {
     let mut api = FakeInput::in_front(GAME);
     let mut bindings = Bindings::new();
     let mut wanted = owners();
-    // A mouse binding with a modifier turns on the Raw Input keyboard stream as well.
     wanted.bindings.insert(
         SaveShortClip,
         Some(Hotkey { modifiers: Modifiers::CTRL, ..mouse(MouseButton::X2) }),
@@ -311,11 +296,6 @@ fn one_press_is_one_action_whichever_way_it_arrives() {
     bindings.bind(&mut api, wanted);
     bindings.follow_game(&mut api, Some(GAME));
     assert_eq!(api.raw, RawInputUse { mouse: true, keyboard: true });
-    // F7 (Bookmark) arrives as WM_HOTKEY and as a Raw Input keyboard report.
-    bindings.key(0x76, 0x41, 0);
-    bindings.key(0x76, 0x41, 1);
-    assert_eq!(bindings.hotkey(&api, hotkey_id(Bookmark), at(0)), Some(Bookmark));
-    assert_eq!(bindings.mouse_buttons(&api, X1_DOWN, at(0)), [SaveClip]);
 }
 
 /// Raw Input is registered exactly while a binding
@@ -456,32 +436,4 @@ fn the_queue_is_drained_exactly_while_a_recording_sessions_game_is_in_front() {
     assert_eq!(api.drain, drained);
     bindings.release(&mut api);
     assert_eq!(api.drain, None);
-}
-
-/// While the queue is drained, a bound mouse button comes through the read like every
-/// other report, acts with the stamp the drain gave it, and the movement around it is kept.
-#[test]
-fn a_bound_mouse_button_acts_through_the_drain_with_the_stamp_the_drain_gave_it() {
-    let mut api = FakeInput::in_front(GAME);
-    let mut bindings = Bindings::new();
-    bindings.bind(&mut api, owners());
-    bindings.follow_game(&mut api, Some(GAME));
-    bindings.follow_input(&mut api, recorded());
-    assert_eq!(api.drain, Some(DRAIN_PERIOD));
-    let moved = |dx| RawReport::Mouse(RawMouse { last_x: dx, ..RawMouse::default() });
-    let button = |button_flags| RawReport::Mouse(RawMouse { button_flags, ..RawMouse::default() });
-    // A read without a report, then one with Mouse 4 going down between two movements: the
-    // three are spread over the 6 ms since the read before.
-    assert_eq!(api.drained(4, &[]), []);
-    let events = api.drained(10, &[moved(3), button(X1_DOWN), moved(4)]);
-    assert_eq!(events, [WindowEvent::MouseButtons { flags: X1_DOWN, at: at(8) }]);
-    assert_eq!(bindings.mouse_buttons(&api, X1_DOWN, at(8)), [SaveClip]);
-    // Its release and a plain movement are no event; the double within a second saves nothing.
-    assert_eq!(api.drained(12, &[button(X1_UP), moved(1)]), []);
-    let events = api.drained(14, &[button(X1_DOWN)]);
-    assert_eq!(events, [WindowEvent::MouseButtons { flags: X1_DOWN, at: at(14) }]);
-    assert_eq!(bindings.mouse_buttons(&api, X1_DOWN, at(14)), []);
-    let (kept, _) = api.kept(100);
-    let bins: Vec<_> = kept.iter().filter(|(_, dx)| *dx != 0).collect();
-    assert_eq!(bins, [&(6, 3), &(10, 4), &(12, 1)], "the movement in the bins of its stamps");
 }

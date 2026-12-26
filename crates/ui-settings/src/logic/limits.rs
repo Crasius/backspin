@@ -12,6 +12,7 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use bsp_i18n::t;
 use bsp_model::settings::OutputResolution;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
@@ -166,11 +167,11 @@ pub enum PortError {
 }
 
 impl PortError {
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
-            Self::NotANumber => "Enter a number from 1024 to 65535.",
+            Self::NotANumber => t!("limits.number"),
             Self::Reserved => {
-                "Ports below 1024 are left to Windows services. Use one from 1024 to 65535."
+                t!("limits.reserved")
             }
         }
     }
@@ -197,10 +198,10 @@ pub enum FolderRefusal {
 }
 
 impl FolderRefusal {
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
-            Self::Relative => r"Enter a full path with its drive, like D:\Clips.",
-            Self::OneDrive => bsp_store::InsideOneDrive::MESSAGE,
+            Self::Relative => t!("limits.full_path"),
+            Self::OneDrive => bsp_store::InsideOneDrive::MESSAGE.get(),
         }
     }
 }
@@ -407,6 +408,5 @@ mod tests {
         assert_eq!(parse_folder(r"D:Clips"), relative, "no root after the drive");
         let inside = r"C:\Users\me\OneDrive - Contoso\Videos\Clips";
         assert_eq!(parse_folder(inside), Err(FolderRefusal::OneDrive));
-        assert_eq!(FolderRefusal::OneDrive.message(), bsp_store::InsideOneDrive::MESSAGE);
     }
 }

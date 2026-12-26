@@ -19,7 +19,7 @@
 //!   holds it, a key's pill instead of the chrome, the Moments popup and Escape's order, the keys
 //!   sheet, Trim in full screen, the end card's countdown, idle frames, merged plates.
 //! - [`moments`]: a kill's count is no moment of its own: the Viewer's list, the plates, J and L,
-//!   the full-screen popup and pill on a streak clip, its sidecar untouched; its shots.
+//!   the full-screen popup and pill on a streak clip, its sidecar untouched.
 //! - [`overlay`]: the input overlay on a clip with an input track: the lane and the section only
 //!   with input data, T and the switches, the pad's drag, corner and keys, a click on it that
 //!   plays, the look through a reopen, both saves carrying the track, idle frames; its dark shots,
@@ -33,6 +33,7 @@
 //!   the typing guard, "Look of" and its resets, "Remove input data", the section's height.
 //! - [`remote`]: a clip only on a copy: connecting, playing, buffering, a lost stream and a
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
+//! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -52,6 +53,8 @@ mod fixture;
 mod full;
 #[cfg(test)]
 mod full_shots;
+#[cfg(test)]
+mod language;
 #[cfg(test)]
 mod moments;
 #[cfg(test)]
@@ -76,7 +79,3 @@ mod strip;
 mod trim;
 #[cfg(test)]
 mod viewer;
-
-/// How long a walkthrough may take before its watchdog fails it.
-#[cfg(test)]
-const DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);

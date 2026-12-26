@@ -29,11 +29,10 @@ ffmpeg -hide_banner -loglevel error -y -f hevc -i tmp/annexb/hevc444.bin -f fram
 
 ## The 1440p measurement clips
 
-The ignored `measure` tests (bsp-decode's `a_1440p_still_per_codec_cold_and_with_the_context_alive`,
-ui-player's `frames_shown_against_frames_due_on_the_gpu`) read FFmpeg's test pattern at
-2560 x 1440 and 144 fps, 5 s, a keyframe every 144 frames (the recorder's 1 s GOP), from
-`tmp/still-1440p/` (never committed). A test skips a clip that is not there. Generate them from the
-repository root (encoding only; about 220 MB):
+The ignored `measure` test of ui-player (`frames_shown_against_frames_due_on_the_gpu`) reads
+FFmpeg's test pattern at 2560 x 1440 and 144 fps, 5 s, a keyframe every 144 frames (the
+recorder's 1 s GOP), from `tmp/still-1440p/` (never committed). It skips a clip that is not
+there. Generate them from the repository root (encoding only; about 220 MB):
 
 ```sh
 out=tmp/still-1440p; mkdir -p $out

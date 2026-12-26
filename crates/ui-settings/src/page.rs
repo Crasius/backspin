@@ -18,6 +18,7 @@ pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
+use bsp_i18n::Kept;
 
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
@@ -32,7 +33,7 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 
 use crate::activity::{ActivityLog, Level};
 use crate::drive::SsdCheck;
-use crate::free::FreeSpaceReader;
+use crate::free::{FreeSpaceReader, StorageUse};
 use crate::game_settings::GameSettings;
 use crate::link::RecorderLink;
 use crate::logic::backdrop::{Backdrops, LibraryClip};
@@ -41,7 +42,6 @@ use crate::logic::games::is_offered;
 use crate::logic::integrations::ModeOffNews;
 use crate::logic::lists::Choices;
 use crate::logic::live::Live;
-use crate::logic::summary::StorageUse;
 use crate::playback::PlaybackCheck;
 use crate::save::{Saver, When};
 use crate::texts::{Inputs, Sheet, Texts};
@@ -295,6 +295,7 @@ impl SettingsPage {
     /// Finishes a save and asks the recorder for its lists. The shell calls it every frame, also
     /// while another page shows, so a change reaches the recorder after the user left the page.
     pub fn poll(&mut self, ctx: &Context, link: &dyn RecorderLink) {
+        crate::language::follow(self);
         if self.wire.lists_wanted {
             let lists = [
                 Command::ListAudioDevices,
@@ -536,8 +537,8 @@ impl SettingsPage {
     }
 
     /// Adds a background event to the activity log.
-    pub fn log(&mut self, level: Level, text: impl Into<String>) {
-        self.activity.push(level, text);
+    pub fn log(&mut self, level: Level, said: impl Into<Kept>) {
+        self.activity.push(level, said);
     }
 
     /// The settings as the page shows them (normalized; saved or about to be).
@@ -615,11 +616,6 @@ impl SettingsPage {
         is_new
     }
 
-    /// The page refused what the user entered in `field`.
-    pub(crate) fn refuse(&mut self, field: Field, message: FieldMessage) {
-        self.messages.refuse(field, message);
-    }
-
     /// Applies the fix of the message beside `field` (`fixes`).
     pub(crate) fn fix(&mut self, field: Field, now: f64) {
         fixes::apply(self, field, now);
@@ -671,7 +667,7 @@ impl SettingsPage {
         self.usage.as_ref()
     }
 
-    fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         let inputs = Inputs {
             settings: &self.draft,
             devices: self.devices.as_deref(),

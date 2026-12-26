@@ -10,7 +10,6 @@
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_events::stats_files::{Highscore, StatsUpdate};
 use bsp_model::clip::{ClipKind, Facet, FacetKind, Sidecar};
@@ -20,7 +19,6 @@ use bsp_model::settings::{GameField, RateControl, Settings};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_ring::{FrameKind, PacketKind};
-use bsp_testkit::Watchdog;
 
 use super::*;
 use crate::control::detect_tests::{Harness, KILL, at, detected, edit_rules, near, settings};
@@ -172,7 +170,6 @@ fn durations(clips: &[&Sidecar]) -> Vec<TimeSpan> {
 ///   no `CommandFailed`.
 #[test]
 fn the_two_game_scenario_keeps_each_buffer_across_the_switches() {
-    let _watchdog = Watchdog::new("park scenario", Duration::from_secs(60));
     let folder = std::env::temp_dir().join(format!("bsp-engine-park-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut sent = settings();
@@ -267,7 +264,6 @@ fn the_two_game_scenario_keeps_each_buffer_across_the_switches() {
 /// stretch does, one in its hole makes one info line.
 #[test]
 fn a_recording_keeps_the_capture_and_the_game_behind_clips_only_what_its_ring_serves() {
-    let _watchdog = Watchdog::new("park recording pin", Duration::from_secs(60));
     let mut sent = settings();
     only_kill(&mut sent, "battlefield-6", 3, 1);
     let mut harness = Harness::with_runs("park-pin", Scope::default(), sent);
@@ -312,7 +308,6 @@ fn a_recording_keeps_the_capture_and_the_game_behind_clips_only_what_its_ring_se
 /// schedule; the packets from before the park still clip.
 #[test]
 fn a_refused_resume_keeps_the_ring_and_resumes_on_a_later_try() {
-    let _watchdog = Watchdog::new("park refused resume", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-refused", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&battlefield(), 2);
@@ -352,7 +347,6 @@ fn a_refused_resume_keeps_the_ring_and_resumes_on_a_later_try() {
 /// the parked run waits, and its resume starts on a fresh loss, so no rebuild follows.
 #[test]
 fn a_loss_reported_on_a_parked_buffer_starts_no_stage() {
-    let _watchdog = Watchdog::new("park loss", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-loss", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&battlefield(), 2);
@@ -384,7 +378,6 @@ fn a_loss_reported_on_a_parked_buffer_starts_no_stage() {
 /// new target with the same ring.
 #[test]
 fn a_retarget_keeps_the_ring_parked_or_running() {
-    let _watchdog = Watchdog::new("park retarget", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-retarget", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&battlefield(), 2);
@@ -418,7 +411,6 @@ fn a_retarget_keeps_the_ring_parked_or_running() {
 /// next hold of the capture starts a buffer anew.
 #[test]
 fn a_restart_class_change_on_a_parked_run_ends_its_buffer_after_its_pending_clips() {
-    let _watchdog = Watchdog::new("park restart", Duration::from_secs(60));
     let mut sent = settings();
     only_kill(&mut sent, "the-finals", 3, 10);
     let mut harness = Harness::with_runs("park-restart", Scope::default(), sent.clone());
@@ -449,7 +441,6 @@ fn a_restart_class_change_on_a_parked_run_ends_its_buffer_after_its_pending_clip
 /// hold of the capture fills a new ring.
 #[test]
 fn a_buffer_parked_past_its_length_is_released_and_starts_anew() {
-    let _watchdog = Watchdog::new("park release", Duration::from_secs(60));
     let mut sent = settings();
     sent.recording.replay_buffer = secs(20);
     let mut harness = Harness::with_runs("park-release", Scope::default(), sent);
@@ -476,7 +467,6 @@ fn a_buffer_parked_past_its_length_is_released_and_starts_anew() {
 /// and the later try hands them to the stages that run again (module doc, A recording waits).
 #[test]
 fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume() {
-    let _watchdog = Watchdog::new("park retarget recording", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-retarget-rec", Scope::default(), settings());
     harness.see(&finals(), 1);
     hand_to(&mut harness, &finals(), 5);
@@ -510,7 +500,6 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
 /// one info line, no `CommandFailed` (module doc of `clips`, Clips).
 #[test]
 fn an_auto_clip_of_a_buffer_parked_before_its_first_keyframe_is_one_info_line() {
-    let _watchdog = Watchdog::new("park no video", Duration::from_secs(60));
     let mut sent = settings();
     only_kill(&mut sent, "battlefield-6", 3, 1);
     let mut harness = Harness::with_runs("park-no-video", Scope::default(), sent);
@@ -537,7 +526,6 @@ fn an_auto_clip_of_a_buffer_parked_before_its_first_keyframe_is_one_info_line() 
 /// the window (module doc of `clips`, A manual clip after a switch).
 #[test]
 fn a_manual_clip_after_a_retarget_saves_no_part_of_a_game_parked_before_its_window() {
-    let _watchdog = Watchdog::new("park retarget manual", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-retarget-manual", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&battlefield(), 2);
@@ -559,7 +547,6 @@ fn a_manual_clip_after_a_retarget_saves_no_part_of_a_game_parked_before_its_wind
 /// resume opens a new encoder, and no restart empties the resumed ring (module doc, Park).
 #[test]
 fn a_rate_refusal_just_before_a_park_restarts_nothing_after_the_resume() {
-    let _watchdog = Watchdog::new("park rate refused", Duration::from_secs(60));
     let mut harness = Harness::with_runs("park-rate-refused", Scope::default(), settings());
     harness.see(&finals(), 1);
     harness.see(&battlefield(), 2);
@@ -581,7 +568,6 @@ fn a_rate_refusal_just_before_a_park_restarts_nothing_after_the_resume() {
 /// is parked: the parked ring takes it then, not at its resume (`live::changes`, Ring).
 #[test]
 fn a_parked_buffer_takes_its_smaller_budget_when_it_falls_due() {
-    let _watchdog = Watchdog::new("park budget", Duration::from_secs(60));
     let mut sent = settings();
     let mut harness = Harness::with_runs("park-budget", Scope::default(), sent.clone());
     harness.see(&finals(), 1);

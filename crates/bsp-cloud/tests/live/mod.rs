@@ -29,6 +29,7 @@ pub mod raw;
 pub mod rig;
 
 use std::fmt::Display;
+use std::hash::{BuildHasher as _, RandomState};
 use std::io::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -40,7 +41,6 @@ use bsp_cloud::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, RemoteRef, RemoteStat, Resume, Session, Target,
     TargetError, TargetTraits,
 };
-use bsp_model::time::{Clock as _, QpcClock};
 
 use raw::{Account, Raw};
 
@@ -129,8 +129,8 @@ impl Live {
             .unwrap_or_default()
             .to_owned();
         let bucket = std::env::var(BUCKET).unwrap_or_else(|_| "backspin".to_owned());
-        let millis = QpcClock.wall_now().as_unix_millis();
-        let run = format!("{millis}-{}", std::process::id());
+        // Random, so no two runs share a folder of the bucket.
+        let run = format!("{:016x}", RandomState::new().hash_one(std::process::id()));
         Self { keys, endpoint, region, bucket, account, run }
     }
 

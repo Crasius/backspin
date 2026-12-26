@@ -1,6 +1,7 @@
 //! The work that takes a while: one job at a time on a thread of its own, started from a clip's
 //! menu, or a match's videos by themselves when it ends.
 
+use bsp_i18n::t;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 
@@ -50,17 +51,16 @@ impl Work {
             Self::Highlights { title, sources, longest } => {
                 let made = montage::make(paths, (&sources, longest), &title, progress);
                 made.map(|(id, said)| (Some(id), said))
-                    .map_err(|error| format!("The highlights video was not made: {error}."))
+                    .map_err(|error| t!("jobs.highlights", error = error.to_string()))
             }
             Self::Play { title, source, play, card } => {
                 let made = play::make(paths, folder, &source, (play, title, &card), progress);
-                made.map(|(id, said)| (Some(id), said))
-                    .map_err(|error| format!("The play of the game was not made. {error}"))
+                made.map(|(id, said)| (Some(id), said)).map_err(|error| t!("jobs.play", error))
             }
             Self::CleanVoice { source, title } => {
                 let made = clean(paths, &source, title, progress);
-                made.map(|id| (Some(id), "Made a copy with a clean microphone.".to_owned()))
-                    .map_err(|error| format!("The copy was not made: {error}."))
+                made.map(|id| (Some(id), t!("jobs.clean_made").to_owned()))
+                    .map_err(|error| t!("jobs.clean_failed", error = error.to_string()))
             }
             Self::Discord { video, words } => {
                 discord::send(&video, &words, folder, progress).map(|said| (None, said))
@@ -108,9 +108,7 @@ impl Desk {
 
     pub fn start(&mut self, asker: Asker, work: Work) -> Result<(), String> {
         if self.working.is_some() {
-            return Err(
-                "Matches is still working on another clip. Try again when it is done.".into()
-            );
+            return Err(t!("jobs.busy").to_owned());
         }
         let storage = settings_file::load(&self.paths).settings.storage;
         let (paths, folder) = (self.paths.clone().with_storage(&storage), self.folder.clone());
@@ -131,7 +129,11 @@ impl Desk {
             let mut progress = |done, total| {
                 if QpcClock.now() - told >= TOLD_EVERY {
                     told = QpcClock.now();
-                    tell(&|job| FromAddon::Progress { job, progress: Progress { done, total } });
+                    tell(&|job| FromAddon::Progress {
+                        job,
+                        progress: Progress { done, total },
+                        step: None,
+                    });
                 }
             };
             let ended = work.run(&paths, &folder, &mut progress);
@@ -139,7 +141,8 @@ impl Desk {
             drop(post.send(Mail::Ended(asker, ended)));
         };
         let thread = std::thread::Builder::new().name("matches-job".to_owned()).spawn(run);
-        self.working = Some(thread.map_err(|error| format!("The work did not start: {error}."))?);
+        self.working =
+            Some(thread.map_err(|error| t!("jobs.not_started", error = error.to_string()))?);
         Ok(())
     }
 
@@ -154,7 +157,7 @@ impl Desk {
                 }
                 if let Some((client, job)) = asker {
                     let (outcome, sentence) = (Outcome::Nothing, Some(sentence));
-                    self.send(client, &FromAddon::Done { job, outcome, sentence });
+                    self.send(client, &FromAddon::Done { job, outcome, sentence, copies: None });
                 }
                 self.push();
             }
@@ -239,7 +242,7 @@ mod tests {
                 clips::work(clips::PLAY, &clip.id, &clips, &known)
                 && told.insert(title)
             {
-                println!("{} | {} | {:?} | {card:?}", clip.id, play.run, play.title);
+                println!("{} | {} | {:?} | {card:?}", clip.id, play.run, play.end - play.start);
             }
         }
     }

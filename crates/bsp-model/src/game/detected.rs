@@ -42,6 +42,7 @@
 //!   reached it never turns the user's game into a found one. Each says whether something
 //!   changed, so `games.json` is written only then, never per scan.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use super::{GameId, GameProfile};
@@ -65,15 +66,15 @@ impl GameStore {
         [Self::Steam, Self::Epic, Self::Gog, Self::Xbox, Self::Riot, Self::Ubisoft, Self::Ea];
 
     /// Where the game was found, as the settings list it.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Steam => "Steam library",
-            Self::Epic => "Epic library",
-            Self::Gog => "GOG library",
-            Self::Xbox => "Xbox library",
-            Self::Riot => "Riot Games library",
-            Self::Ubisoft => "Ubisoft library",
-            Self::Ea => "EA library",
+            Self::Steam => t!("found.steam"),
+            Self::Epic => t!("found.epic"),
+            Self::Gog => t!("found.gog"),
+            Self::Xbox => t!("found.xbox"),
+            Self::Riot => t!("found.riot"),
+            Self::Ubisoft => t!("found.ubisoft"),
+            Self::Ea => t!("found.ea"),
         }
     }
 }
@@ -94,11 +95,11 @@ pub enum Discovery {
 
 impl Discovery {
     /// How the settings name it ("Steam library", "Detected", "Added by you").
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Store(store) => store.label(),
-            Self::Evidence => "Detected",
-            Self::Added => "Added by you",
+            Self::Evidence => t!("found.detected"),
+            Self::Added => t!("found.added"),
         }
     }
 }
@@ -440,8 +441,6 @@ mod tests {
         );
         let json = serde_json::to_string(&read).unwrap();
         assert!(json.contains(r#""found":"evidence""#), "{json}");
-        assert_eq!(Discovery::Evidence.label(), "Detected");
-        assert_eq!(Discovery::Store(GameStore::Gog).label(), "GOG library");
         let added = DetectedGame::added(
             GameId::new("Hades-II"),
             "Hades II".to_owned(),
@@ -451,7 +450,6 @@ mod tests {
         let json = serde_json::to_string(&added).unwrap();
         assert!(json.contains(r#""found":"added""#), "{json}");
         assert_eq!(serde_json::from_str::<DetectedGame>(&json).unwrap(), added);
-        assert_eq!(added.found.label(), "Added by you");
     }
 
     #[test]

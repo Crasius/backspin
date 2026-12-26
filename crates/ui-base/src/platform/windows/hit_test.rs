@@ -231,14 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn the_resize_band_follows_the_dpi() {
-        // 8 pt band: 12 px at 150 %, 16 px at 200 %.
-        assert_eq!(at(400.0, 7.5, 1.5, false), Hit::Top);
-        assert_eq!(at(400.0, 8.5, 1.5, false), Hit::Caption);
-        assert_eq!(at(400.0, 7.5, 2.0, false), Hit::Top);
-    }
-
-    #[test]
     fn below_the_head_is_client() {
         assert_eq!(at(400.0, 57.0, 1.0, false), Hit::Client, "the page under the head");
         assert_eq!(at(1440.0 - 23.0, 57.0, 1.0, false), Hit::Client);

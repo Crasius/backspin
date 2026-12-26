@@ -1,7 +1,6 @@
-//! The export widgets on their own sheets: the clip's menu with Export's presets open beside it,
-//! the Viewer's preset list with its head line, digits and note, and the export card in every
-//! state. Each sheet is checked for cut and overlapping words in both palettes; with `BSP_SHOTS`
-//! set it is also written as a shot.
+//! The export widgets on their own sheets: the clip's menu with Export's presets open beside it
+//! and the Viewer's preset list with its head line, digits and note. Each sheet is checked for cut and
+//! overlapping words in both palettes; with `BSP_SHOTS` set it is also written as a shot.
 
 use bsp_model::settings::Theme;
 use egui::{Event, Modifiers, PointerButton, Rect, Sense, pos2, vec2};
@@ -12,7 +11,6 @@ use ui_theme::theme::icons;
 
 use crate::controls::buttons::Button;
 use crate::controls::menu::{self, Entry, Menu};
-use crate::feedback::job_card::{self, tests::board_states};
 
 /// The presets with what a 0:48 clip becomes, with their digits where the list has them.
 fn presets(with_digits: bool) -> [Entry<'static>; 5] {
@@ -112,25 +110,6 @@ fn the_export_menus_render_in_both_palettes() {
             assert!(found.is_empty(), "{name} {palette}: {found:#?}");
             let shot = format!("export-menu-{name}-{palette}");
             if let Some(path) = shots::save(harness, &shot).unwrap() {
-                assert!(path.is_file(), "{}", path.display());
-            }
-        }
-    }
-}
-
-#[test]
-fn every_export_card_renders_in_both_palettes() {
-    for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        for (index, (state, card)) in board_states().into_iter().enumerate() {
-            let free = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 330.0));
-            let mut harness = harness_of(theme, free.size(), move |ui| {
-                job_card::show(ui.ctx(), &card, free);
-            });
-            harness.run();
-            let found = clip_check::inspect(&mut harness);
-            assert!(found.is_empty(), "{state} ({palette}): {found:#?}");
-            let shot = format!("export-card-{index}-{palette}");
-            if let Some(path) = shots::save(&mut harness, &shot).unwrap() {
                 assert!(path.is_file(), "{}", path.display());
             }
         }

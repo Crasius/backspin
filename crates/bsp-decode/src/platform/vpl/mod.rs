@@ -39,6 +39,7 @@ use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma};
 use bsp_sdk::vpl::library::VplLibrary;
 
 pub(crate) use session::VplSession;
+use session::busy_pause;
 use stream::Stream;
 
 use crate::error::DecodeError;
@@ -56,7 +57,7 @@ pub(crate) fn open(gpu: &Gpu, config: &VideoConfig) -> Result<VplSession, Decode
     };
     let (library, index) = load(gpu)?;
     let decode = library.decoder().map_err(|error| runtime::load_error(&error))?;
-    VplSession::open_on(library, decode, index, stream, config.decoder_header())
+    VplSession::open_on(library, decode, index, stream, config.decoder_header(), busy_pause)
 }
 
 /// What oneVPL on `gpu` plays in 4:4:4, per codec, and the device's name (module doc).

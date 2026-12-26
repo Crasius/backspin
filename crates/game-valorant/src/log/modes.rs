@@ -16,32 +16,33 @@
 //!   (`Pearl`). The table follows the community's map list and is not tested; a code it
 //!   does not hold is shown as the log names it.
 
+use bsp_i18n::{Text, text};
 use bsp_model::game::ModeDef;
 
-const fn mode(key: &'static str, label: &'static str, on_by_default: bool) -> ModeDef {
+const fn mode(key: &'static str, label: Text, on_by_default: bool) -> ModeDef {
     ModeDef { key, label, in_a_match: label, on_by_default, switch: true }
 }
 
 /// Every mode, in the order the settings list them: the defaults that are on first.
 pub static MODES: [ModeDef; 9] = [
-    mode("standard", "Competitive, Unrated and Premier", true),
-    mode("swiftplay", "Swiftplay", true),
-    mode("spike_rush", "Spike Rush", true),
-    mode("replication", "Replication", true),
-    mode("deathmatch", "Deathmatch", false),
-    mode("team_deathmatch", "Team Deathmatch", false),
-    mode("escalation", "Escalation", false),
+    mode("standard", text!("modes.standard"), true),
+    mode("swiftplay", text!("modes.swiftplay"), true),
+    mode("spike_rush", text!("modes.spike_rush"), true),
+    mode("replication", text!("modes.replication"), true),
+    mode("deathmatch", text!("modes.deathmatch"), false),
+    mode("team_deathmatch", text!("modes.team_deathmatch"), false),
+    mode("escalation", text!("modes.escalation"), false),
     ModeDef {
         key: "range",
-        label: "The Range",
-        in_a_match: "the Range",
+        label: text!("modes.range.label"),
+        in_a_match: text!("modes.range.in_a_match"),
         on_by_default: false,
         switch: true,
     },
     ModeDef {
         key: "other",
-        label: "Other modes",
-        in_a_match: "this mode",
+        label: text!("modes.other.label"),
+        in_a_match: text!("modes.other.in_a_match"),
         on_by_default: true,
         switch: false,
     },

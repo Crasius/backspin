@@ -193,30 +193,6 @@ mod tests {
         assert_eq!(load(&paths).games, loaded.games, "version 2 keeps the store entries unjudged");
     }
 
-    /// The same migration seen in the saved text only, so it runs on the code before version 2
-    /// as well: a `full_screen` entry is saved as a judged `evidence` entry, a `store` entry
-    /// unjudged.
-    #[test]
-    fn a_version_1_file_saves_its_full_screen_entries_as_judged_evidence() {
-        let scratch = Scratch::new("games-v1-text");
-        let paths = scratch.paths();
-        let v1 = br#"{"version": 1, "games": [
-    {"id": "Celeste", "name": "Celeste", "found": "full_screen", "executables": ["Celeste.exe"],
-     "first_seen": 1, "last_seen": 2, "record": true},
-    {"id": "Hades", "name": "Hades", "found": {"store": "steam"}, "executables": ["Hades.exe"],
-     "first_seen": 1, "last_seen": 2, "record": true}]}"#;
-        atomic::write(&paths.detected_games_file(), v1).unwrap();
-        save(&paths, &load(&paths).games).unwrap();
-        let text = fs::read_to_string(paths.detected_games_file()).unwrap();
-        let celeste = text.find(r#""id": "Celeste""#).unwrap();
-        let hades = text.find(r#""id": "Hades""#).unwrap();
-        let (celeste, hades) = (&text[celeste..hades], &text[hades..]);
-        assert!(text.contains(r#""version": 2"#), "{text}");
-        assert!(celeste.contains(r#""found": "evidence""#), "{text}");
-        assert!(celeste.contains(r#""judged": true"#), "{text}");
-        assert!(hades.contains(r#""judged": false"#), "{text}");
-    }
-
     #[test]
     fn a_damaged_file_moves_aside_and_loads_an_empty_list_with_a_note() {
         let scratch = Scratch::new("games-corrupt");

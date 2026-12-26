@@ -141,19 +141,4 @@ mod tests {
         assert_eq!(weight(&[marker("death"), marker("bookmark"), marker("dance")]), 1);
         assert_eq!(weight(&[]), 0);
     }
-
-    /// A marker counts for its kind and for every kind that counts as, and a streak's count
-    /// raises the count of its kind without being marked.
-    #[test]
-    fn a_marker_counts_for_every_kind_it_counts_as() {
-        let markers =
-            [marker("one_tap"), marker("headshot"), marker("kill"), valued("multi_kill", 4)];
-        let kinds = describe(&markers, &[]);
-        let tally = Tally::of(&markers, &kinds);
-        let of = |id: &str| kinds::find(&kinds, id).unwrap();
-        let marked = ["one_tap", "headshot", "kill", "multi_kill"].map(|id| tally.marked(of(id)));
-        assert_eq!(marked, [1, 2, 3, 0]);
-        assert_eq!((tally.count(of("kill")), tally.count(of("headshot"))), (4, 2));
-        assert_eq!(tally.largest(of("multi_kill")), 4);
-    }
 }

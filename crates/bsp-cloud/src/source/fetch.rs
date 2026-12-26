@@ -43,13 +43,14 @@
 //! A lane that parks with nothing to do, untimed or until a time it waits for, counts as
 //! resting (`Inner::resting`) until the next wake of the stream (`Shared::wake`): a stream whose
 //! lanes all rest does nothing more until it is read, told to try again, closed or its clock
-//! reaches a lane's time. The tests wait for that instead of a pause before they say that
-//! nothing more was fetched.
+//! reaches a lane's time. The time follows the stream's `Timing`: on a clock a test steps, every
+//! step is a wake of the stream. The tests wait for the rest instead of a pause before they say
+//! that nothing more was fetched.
 
 use std::sync::MutexGuard;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
+use bsp_i18n::text;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 
 use super::AHEAD_PACE;
@@ -104,10 +105,7 @@ fn rest<'a>(
     shared.note(&inner);
     let mut inner = match until {
         None => shared.wait(inner),
-        Some((now, until)) => {
-            let hns = u64::try_from(until.since(now).as_hns()).unwrap_or(0);
-            shared.wait_timeout(inner, Duration::from_nanos(hns.saturating_mul(100)))
-        }
+        Some((now, until)) => shared.wait_for_time(inner, until.since(now)),
     };
     // A wake set the count back to none; a wait that ended by itself takes its own back.
     if inner.epoch == epoch {
@@ -199,7 +197,7 @@ fn fetch_run(shared: &Shared, job: Job, buffer: &mut Vec<u8>) -> Result<(), Targ
         shared.note(&shared.inner());
         let read = shared.target.read(&shared.remote, range, into)?;
         if read == 0 {
-            let what = "the object ends before the length its copy records";
+            let what = text!("copy.ends_early");
             return Err(TargetError::new(Problem::PastEnd, what));
         }
         got += read;
@@ -259,7 +257,7 @@ fn store(shared: &Shared, job: Job, bytes: &[u8], started: Timestamp) {
         Err(error) => {
             tracing::warn!("cloud stream: a block was not written to the cache: {error}");
             inner.trouble = Trouble::Ended(StreamState::CacheFailed);
-            inner.detail = Some(error.to_string());
+            inner.detail = Some(error.to_string().into());
         }
     }
     shared.wake(&mut inner);

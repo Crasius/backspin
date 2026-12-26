@@ -317,5 +317,8 @@ impl Drop for Analog {
 }
 
 #[cfg(test)]
+#[path = "analog_measure_tests.rs"]
+mod measure_tests;
+#[cfg(test)]
 #[path = "analog_tests.rs"]
 mod tests;

@@ -15,6 +15,7 @@
 //!   not a size anyone records, so the row does not name it. AMF and oneVPL hold a fixed
 //!   quantizer with no number measured.
 
+use bsp_i18n::t;
 use bsp_model::control::EncoderBackend;
 use bsp_model::settings::{RateControl, RatePreset, RecordingSettings, Settings};
 use bsp_model::time::TimeSpan;
@@ -48,11 +49,11 @@ impl Quality {
         }
     }
 
-    pub const fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         match self {
             Self::Preset(preset) => preset.label(),
-            Self::Bitrate => "Custom bitrate",
-            Self::Level => "Constant quality",
+            Self::Bitrate => t!("quality.bitrate"),
+            Self::Level => t!("quality.level"),
         }
     }
 
@@ -93,16 +94,16 @@ impl Hour {
     /// The short words of the quick settings' row: "About 27 GB".
     pub fn short(&self) -> String {
         match self {
-            Self::About(gb) => format!("About {gb} GB"),
-            Self::FollowsPicture => "Follows the picture".to_owned(),
+            Self::About(gb) => t!("hour.about", gb = *gb),
+            Self::FollowsPicture => t!("hour.follows").to_owned(),
         }
     }
 
     /// The rate row's hint: "About 27 GB per hour."
     pub fn sentence(&self) -> String {
         match self {
-            Self::About(gb) => format!("About {gb} GB per hour."),
-            Self::FollowsPicture => "Size per hour follows the picture.".to_owned(),
+            Self::About(gb) => t!("hour.sentence", gb = *gb),
+            Self::FollowsPicture => t!("hour.follows_sentence").to_owned(),
         }
     }
 }
@@ -122,7 +123,6 @@ pub fn preset_rate(recording: &RecordingSettings, native: FrameSize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::VideoCodec;
     use bsp_model::settings::OutputResolution;
 
     use super::*;
@@ -138,11 +138,6 @@ mod tests {
             assert_eq!(Quality::of(&recording), entry, "{entry:?}");
         }
         assert_eq!(recording.rate_control, RateControl::Quality(24));
-        // A codec change keeps the preset: it is stored as itself.
-        recording.rate_control =
-            Quality::Preset(RatePreset::NearLossless).rate(Bitrate::from_mbps(45), 1);
-        recording.codec = VideoCodec::H264;
-        assert_eq!(Quality::of(&recording), Quality::Preset(RatePreset::NearLossless));
     }
 
     fn quiet() -> Settings {

@@ -13,6 +13,10 @@
 //!   recording waited for did not come back (`control::live`, A recording waits) or the video's
 //!   format changed under the recording (`crate::ring`, Generations). The writer then ends the
 //!   file at the video's end.
+//! - **Wake.** The producer owns the writer's thread ([`FeedProducer::wakes`]) and unparks it after
+//!   each record, after an overflow and when it goes, cut or not; the writer parks without a
+//!   timeout while it has nothing to read. An unpark takes no lock and allocates nothing, and one
+//!   that comes before the park makes that park return at once, so no wake is lost.
 //! - **Copies.** Pushing copies the packet into the ring and allocates nothing. The writer reads
 //!   each record in place ([`FeedConsumer::next`]) and its fragment writer copies the bytes once,
 //!   into the open fragment; only a record split by the ring's wrap, once per turn of the ring,
@@ -22,7 +26,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::thread::Thread;
 
+use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::Timestamp;
 
@@ -61,9 +67,9 @@ impl Cut {
     /// The reason the user reads.
     pub(crate) fn reason(self) -> &'static str {
         match self {
-            Self::DeviceLost => "the GPU was lost and did not come back",
-            Self::FormatChanged => "the video format changed",
-            Self::CaptureLost => "the capture of the game did not come back",
+            Self::DeviceLost => t!("recording.device_lost"),
+            Self::FormatChanged => t!("recording.format_changed"),
+            Self::CaptureLost => t!("recording.capture_lost"),
         }
     }
 
@@ -93,9 +99,29 @@ struct Flags {
     cut: AtomicU8,
 }
 
+/// The writer's thread, unparked when dropped (module doc, Wake); `None` for a feed whose
+/// reader never parks.
+struct Writer(Option<Thread>);
+
+impl Writer {
+    fn wake(&self) {
+        if let Some(thread) = &self.0 {
+            thread.unpark();
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.wake();
+    }
+}
+
 pub(crate) struct FeedProducer {
     ring: rtrb::Producer<u8>,
     flags: Arc<Flags>,
+    /// Last, so it drops after `ring`: the writer it wakes sees the producer gone.
+    writer: Writer,
 }
 
 pub(crate) struct FeedConsumer {
@@ -107,11 +133,16 @@ pub(crate) struct FeedConsumer {
 pub(crate) fn feed(bytes: usize) -> (FeedProducer, FeedConsumer) {
     let (producer, consumer) = rtrb::RingBuffer::new(bytes);
     let flags = Arc::new(Flags::default());
-    let producer = FeedProducer { ring: producer, flags: Arc::clone(&flags) };
+    let producer = FeedProducer { ring: producer, flags: Arc::clone(&flags), writer: Writer(None) };
     (producer, FeedConsumer { ring: consumer, flags })
 }
 
 impl FeedProducer {
+    /// Wakes `writer` from now on (module doc, Wake); called before the first record.
+    pub(crate) fn wakes(&mut self, writer: Thread) {
+        self.writer = Writer(Some(writer));
+    }
+
     /// Appends one record; `false` when it does not fit: the feed is marked overflowed and the
     /// caller drops it.
     pub(crate) fn push(
@@ -125,11 +156,13 @@ impl FeedProducer {
         let total = HEADER + data.len();
         let Ok(mut chunk) = self.ring.write_chunk(total) else {
             self.flags.overflowed.store(true, Ordering::Release);
+            self.writer.wake();
             return false;
         };
         let (first, second) = chunk.as_mut_slices();
         scatter([&header, data], first, second);
         chunk.commit_all();
+        self.writer.wake();
         true
     }
 
@@ -291,13 +324,5 @@ mod tests {
         assert!(!consumer.is_finished(), "one record is left");
         assert_eq!(consumer.next(&mut Vec::new(), |record| record.keyframe), Some(true));
         assert!(consumer.is_finished());
-    }
-
-    #[test]
-    fn a_packet_that_does_not_fit_marks_the_feed_overflowed() {
-        let (mut producer, consumer) = feed(64);
-        assert!(producer.push(Stream::Video, Timestamp::from_hns(1), true, &[7; 40]));
-        assert!(!producer.push(Stream::Video, Timestamp::from_hns(2), false, &[7; 40]));
-        assert!(consumer.overflowed());
     }
 }

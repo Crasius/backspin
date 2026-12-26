@@ -1,0 +1,14 @@
+{
+  "folder": {
+    "onedrive": "Dieser Ordner liegt in OneDrive. OneDrive kann eine Datei nur online behalten und sie von diesem PC entfernen, Clips könnten kaputtgehen oder fehlen. Wähle einen Ordner außerhalb von OneDrive.",
+    "fallback": "{reason}; der Ausweichordner: {error}"
+  },
+  "clip": {
+    "locked": "ein anderes Programm ändert diesen Clip gerade",
+    "changed": "das Video des Clips hat sich geändert, während der Ersatz erstellt wurde",
+    "title": "der Titel hat keine verwendbaren Zeichen"
+  },
+  "picture": {
+    "no_picture": "die Datei ist weder JPEG noch PNG"
+  }
+}

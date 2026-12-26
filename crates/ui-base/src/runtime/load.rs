@@ -8,10 +8,12 @@
 use std::fmt::Display;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::{Text, text};
+
 use super::background::{Background, Task, TaskPoll};
 
 /// What a view says when a job ended without a result (it panicked).
-pub const LOST: &str = "The background work stopped unexpectedly.";
+pub const LOST: Text = text!("load.lost");
 
 /// The state of one value loaded once.
 #[derive(Default)]
@@ -41,7 +43,7 @@ impl<T: Send + 'static> Load<T> {
             TaskPoll::Pending => return false,
             TaskPoll::Done(Ok(value)) => Self::Ready(value),
             TaskPoll::Done(Err(error)) => Self::Failed(error),
-            TaskPoll::Lost => Self::Failed(LOST.to_owned()),
+            TaskPoll::Lost => Self::Failed(LOST.get().to_owned()),
         };
         *self = next;
         true
@@ -212,12 +214,9 @@ impl<T> Live<T> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::{Live, Load};
     use crate::runtime::Background;
-
-    const LIMIT: Duration = Duration::from_secs(10);
 
     #[test]
     fn a_value_on_the_way_shows_until_the_result_replaces_it() {
@@ -228,14 +227,14 @@ mod tests {
         live.start_streaming(&background, move |publisher| {
             publisher.publish(1);
             let _test_waits = published.send(());
-            let _released_or_test_gone = released.recv_timeout(LIMIT);
+            let _released_or_test_gone = released.recv();
             Ok::<_, String>(3)
         });
-        on_the_way.recv_timeout(LIMIT).expect("the value is on its way");
+        on_the_way.recv().expect("the value is on its way");
         assert!(live.poll());
         assert_eq!((live.ready(), live.is_loading(), live.version()), (Some(&1), true, 1));
         release.send(()).expect("the load waits");
-        assert!(background.wait_idle(LIMIT));
+        background.wait_idle();
         assert!(live.poll());
         assert_eq!((live.ready(), live.is_loading(), live.version()), (Some(&3), false, 2));
     }
@@ -245,16 +244,16 @@ mod tests {
         let background = Background::new(egui::Context::default());
         let mut live = Live::seeded(Some(5));
         live.start(&background, || Err::<u32, _>("The clip folder is locked by another program."));
-        assert!(background.wait_idle(LIMIT));
+        background.wait_idle();
         assert!(!live.poll(), "no new value");
         assert_eq!(live.ready(), Some(&5));
         assert_eq!(live.error(), None, "the value stays on screen");
         assert_eq!(live.refresh_error(), Some("The clip folder is locked by another program."));
         let mut load = Load::<u32>::default();
         load.start(&background, || -> Result<u32, String> { panic!("the job fails") });
-        assert!(background.wait_idle(LIMIT));
+        background.wait_idle();
         assert!(load.poll());
-        assert_eq!(load.error(), Some(super::LOST));
+        assert_eq!(load.error(), Some(super::LOST.get()));
     }
 
     #[test]

@@ -282,5 +282,7 @@ impl Served {
 }
 
 #[cfg(test)]
+mod pipe_measure;
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

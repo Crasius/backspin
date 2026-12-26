@@ -31,6 +31,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use bsp_decode::{Decoded, Decoder, Gpu};
 use bsp_gpu::AdapterChoice;
 use bsp_model::clip::Trim;
+use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use super::blend::Nv12;
@@ -67,7 +68,10 @@ pub(crate) struct Scaled {
 /// The decoder of `clip`'s video on the adapter `adapter` names, the one the export encodes on
 /// (`None`: the high-performance one), or why that graphics card does not decode it (module
 /// doc, The decoder).
-pub(crate) fn open_decoder(adapter: Option<u64>, clip: &Clip) -> Result<Decoder, ExportError> {
+pub(crate) fn open_decoder(
+    adapter: Option<&GpuChoice>,
+    clip: &Clip,
+) -> Result<Decoder, ExportError> {
     let choice = AdapterChoice::of_setting(adapter);
     decoder_on(&Gpu::of(choice)?, clip)
 }
@@ -192,7 +196,7 @@ impl Frames<'_, '_> {
         }
         if let Some(title) = self.pass.title {
             let at = clip.presented_at(clip.first + presented) - clip.presented_at(clip.first);
-            title.paint(at, picture);
+            title.paint(at, clip.length() - at, picture);
         }
         let painted = clock.now();
         let picture: &Nv12 = match &mut self.pass.scaled {

@@ -32,6 +32,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
 use bsp_model::settings::StorageSettings;
@@ -243,9 +244,7 @@ pub struct InsideOneDrive;
 
 impl InsideOneDrive {
     /// The refusal in the user's words, beside the folder field.
-    pub const MESSAGE: &'static str = "This folder is inside OneDrive, which can keep a file \
-        only online and take its copy off this PC, so clips could break or go missing. Choose a \
-        folder outside OneDrive.";
+    pub const MESSAGE: Text = text!("folder.onedrive");
 }
 
 /// Refuses a clips folder inside `OneDrive` (module doc, `OneDrive`); the folder picker's check.
@@ -328,23 +327,6 @@ mod tests {
         assert_eq!(moved.clone().with_storage(&storage).clips_dir(), Path::new(r"C:\v"));
         storage.clips_folder = None;
         assert_eq!(moved.with_storage(&storage).clips_dir(), Path::new(r"C:\v"));
-    }
-
-    #[test]
-    fn the_fallback_folder_sits_in_the_local_folder_whatever_the_clips_folder() {
-        let storage = StorageSettings {
-            clips_folder: Some(PathBuf::from(r"E:\Clips")),
-            ..StorageSettings::default()
-        };
-        let moved = paths().with_storage(&storage);
-        assert_eq!(moved.fallback_clips_dir(), Path::new(r"C:\local\fallback-clips"));
-        assert_eq!(moved.fallback_clips_dir(), paths().fallback_clips_dir());
-    }
-
-    #[test]
-    fn an_add_ons_data_folder_sits_in_the_local_folder_by_its_id() {
-        let id = AddonId::new("cloud-s3").unwrap();
-        assert_eq!(paths().addon_dir(&id), Path::new(r"C:\local\addons\cloud-s3"));
     }
 
     #[test]

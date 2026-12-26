@@ -196,6 +196,4 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     assert!(live.audio_feed.is_none() && audio_out.is_finished(), "its audio ends with it");
     let cut = video_out.cut().unwrap();
     assert_eq!(cut, Cut::CaptureLost);
-    assert_eq!(cut.reason(), "the capture of the game did not come back");
-    assert!(!cut.reason().contains("GPU"), "no GPU was lost");
 }

@@ -2,6 +2,7 @@
 //! Each page keeps the clip facts visible above its own scrolling content.
 //! The picture, time axis and controls keep their places throughout a direct cut.
 
+use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use egui::accesskit::Role;
 use egui::{Color32, Galley, Key, Rect, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
@@ -116,17 +117,17 @@ fn playback_heading(ui: &mut Ui, title: &str) {
 
 fn playback_details(ui: &mut Ui, stage: &mut Stage<'_>) {
     if !stage.session.moments.is_empty() {
-        playback_heading(ui, "Moments");
+        playback_heading(ui, t!("moments.title"));
         moment_rows(ui, stage);
     }
     let mix = tracks(stage);
     if !mix.is_empty() {
-        playback_heading(ui, "Listening mix");
+        playback_heading(ui, t!("viewer.mix"));
         sound(ui, stage, mix);
     }
     if stage.session.inline_trim() {
         if !stage.session.entry.sidecar.audio.is_empty() {
-            playback_heading(ui, "Keep in saved clip");
+            playback_heading(ui, t!("viewer.keep"));
             trim::tracks(ui, stage);
         }
         let (foot, _) =
@@ -145,7 +146,7 @@ fn name(ui: &mut Ui, stage: &mut Stage<'_>, height: f32) {
     }
     let place = Rect::from_center_size(row.center(), vec2(width, height));
     let response = ui_widgets::within(ui, place, |ui| {
-        field::title_field(ui, &mut session.name.text, "Clip name", place.size())
+        field::title_field(ui, &mut session.name.text, t!("viewer.name"), place.size())
     });
     session.name.id = Some(response.id);
     if std::mem::take(&mut session.name.wants_focus) {
@@ -243,7 +244,7 @@ fn sound(ui: &mut Ui, stage: &mut Stage<'_>, tracks: Vec<TrackShown>) {
                 let top = label.center().y - galley.size().y / 2.0;
                 ui.painter().galley(pos2(label.left(), top), galley, palette.text_primary);
                 let room = ui.available_width();
-                let name = format!("{} volume", kind.label());
+                let name = t!("viewer.track_volume", track = kind.label());
                 let response = slider::volume_sized(ui, &mut volume, &name, room);
                 stage.sliders.push(response.id);
                 if response.changed() {
@@ -257,8 +258,13 @@ fn sound(ui: &mut Ui, stage: &mut Stage<'_>, tracks: Vec<TrackShown>) {
 pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let palette = theme::palette(ui.ctx());
     let is_playing = stage.player.state() == PlayerState::Playing;
-    let speed_label =
-        text::line(ui, "Speed", TypeRole::Small.font(), palette.text_secondary, f32::INFINITY);
+    let speed_label = text::line(
+        ui,
+        t!("viewer.speed"),
+        TypeRole::Small.font(),
+        palette.text_secondary,
+        f32::INFINITY,
+    );
     let time = {
         let session = &mut *stage.session;
         session.texts.time.of(stage.player.position(), session.duration())
@@ -276,20 +282,20 @@ pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     ui_widgets::within(ui, left, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            let name = if is_playing { "Pause (Space)" } else { "Play (Space)" };
+            let name = if is_playing { t!("controls.pause") } else { t!("controls.play") };
             if parts::play_button(ui, is_playing, name, stage.mode).clicked() {
                 stage.intents.push(Intent::Command(Command::TogglePlay));
             }
             if !compact && let Some(frames) = parts::frame_steps(ui) {
                 stage.intents.push(Intent::Command(Command::Step(frames)));
             }
-            let previous =
-                Button::icon(icons::SKIP_BACK, "Previous moment (J)").icon_size(tokens::ICON_SKIP);
+            let previous = Button::icon(icons::SKIP_BACK, t!("controls.previous_moment"))
+                .icon_size(tokens::ICON_SKIP);
             if previous.show(ui).clicked() {
                 stage.intents.push(Intent::Command(Command::PreviousMoment));
             }
-            let next =
-                Button::icon(icons::SKIP_FORWARD, "Next moment (L)").icon_size(tokens::ICON_SKIP);
+            let next = Button::icon(icons::SKIP_FORWARD, t!("controls.next_moment"))
+                .icon_size(tokens::ICON_SKIP);
             if next.show(ui).clicked() {
                 stage.intents.push(Intent::Command(Command::NextMoment));
             }
@@ -311,16 +317,16 @@ fn right_group(ui: &mut Ui, stage: &mut Stage<'_>, speed_part: Option<Arc<Galley
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = ROW_GAP;
         let (icon, tip) = if listening.muted {
-            (icons::SPEAKER_X, "Unmute (M)")
+            (icons::SPEAKER_X, t!("controls.unmute"))
         } else {
-            (icons::SPEAKER_HIGH, "Mute (M)")
+            (icons::SPEAKER_HIGH, t!("controls.mute"))
         };
         if Button::icon(icon, tip).show(ui).clicked() {
             stage.intents.push(Intent::Listen(Listening { muted: !listening.muted, ..listening }));
         }
         if !compact {
             let mut volume = listening.volume;
-            let response = slider::volume(ui, &mut volume, "Volume");
+            let response = slider::volume(ui, &mut volume, t!("controls.volume"));
             stage.sliders.push(response.id);
             if response.changed() {
                 stage.intents.push(Intent::Listen(
@@ -341,9 +347,9 @@ fn right_group(ui: &mut Ui, stage: &mut Stage<'_>, speed_part: Option<Arc<Galley
             parts::separator(ui, SEPARATOR_MARGIN);
         }
         let (icon, tip) = if stage.is_fullscreen {
-            (icons::CORNERS_IN, "Leave full screen (Esc)")
+            (icons::CORNERS_IN, t!("full.leave_key"))
         } else {
-            (icons::CORNERS_OUT, "Full screen")
+            (icons::CORNERS_OUT, t!("viewer.full_screen"))
         };
         if Button::icon(icon, tip).show(ui).clicked() {
             stage.intents.push(Intent::Fullscreen);

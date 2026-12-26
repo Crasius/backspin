@@ -1,0 +1,128 @@
+{
+  "damage": {
+    "few": "{amount} Schaden",
+    "many": "{amount}k Schaden"
+  },
+  "clips": {
+    "recorded": "{kills, plural, one {# Kill} other {# Kills}} aufgenommen",
+    "gone": "Diesen Clip gibt es nicht mehr.",
+    "few_kills": "Die Clips dieses Matches zeigen zu wenige Kills für ein Video.",
+    "no_kill": "Die Clips dieses Matches zeigen keinen Kill und keinen Assist.",
+    "one_match": "Dieser Tag hat nur ein Match zu zeigen.",
+    "not_offered": "Das bietet dieses Add-on nicht an.",
+    "about": "{match}. {details}. {count, plural, one {# Clip} other {# Clips}} aus diesem Match.",
+    "copied": "Kopiert: {text}",
+    "busy": "Matches arbeitet an einem anderen Clip."
+  },
+  "menu": {
+    "highlights": "Highlight-Video erstellen",
+    "play": "Play of the Game erstellen",
+    "day": "Das Beste des Tages erstellen",
+    "clean": "Mikrofon in einer Kopie säubern",
+    "discord": "An Discord senden",
+    "phone": "Ans Handy senden"
+  },
+  "discord": {
+    "ask": "Diesen Clip an Discord senden?",
+    "who": "Alle in dem Kanal, den du eingerichtet hast, können ihn ansehen.",
+    "send": "Senden",
+    "no_channel": "In den Einstellungen des Add-ons ist kein Discord-Kanal eingetragen.",
+    "clip": "Der Clip: {error}.",
+    "sent": "An Discord gesendet.",
+    "unreachable": "Discord war nicht erreichbar.",
+    "unknown": "Discord kennt den Webhook des Kanals nicht mehr. Trag einen neuen ein.",
+    "too_large": "Der Clip ist zu groß für diesen Discord-Server.",
+    "wait": "Discord nimmt gerade nichts mehr an. Versuch es in einer Minute noch einmal.",
+    "refused": "Discord hat den Clip nicht angenommen (Fehler {status})."
+  },
+  "cs2": {
+    "not_found": "Counter-Strike 2 wurde in keiner Steam-Bibliothek gefunden.",
+    "key": "Der Schlüssel wurde nicht gespeichert: {error}.",
+    "listener": "Kein Empfänger: {error}.",
+    "file": "Die Datei für Counter-Strike 2 wurde nicht geschrieben: {error}."
+  },
+  "export": {
+    "no_recorder": "Der Recorder von Backspin wurde nicht gefunden.",
+    "no_job": "Der Auftrag wurde nicht geschrieben: {error}.",
+    "failed": "Der Export: {error}.",
+    "no_result": "Die Kopie endete ohne Ergebnis.",
+    "too_long": "Der Clip ist zu lang für {place, select, phone {das Handy} discord {Discord} other {dieses Play}}. Kürze ihn mit Zuschneiden.",
+    "no_encoder": "Kein Hardware-Encoder ist frei. Schließ andere Programme, die aufnehmen.",
+    "not_made": "Eine Kopie für {place, select, phone {das Handy} discord {Discord} other {dieses Play}} konnte nicht erstellt werden."
+  },
+  "jobs": {
+    "highlights": "Das Highlight-Video wurde nicht erstellt: {error}.",
+    "play": "Das Play of the Game wurde nicht erstellt. {error}",
+    "clean_made": "Eine Kopie mit sauberem Mikrofon ist erstellt.",
+    "clean_failed": "Die Kopie wurde nicht erstellt: {error}.",
+    "busy": "Matches arbeitet noch an einem anderen Clip. Versuch es danach noch einmal.",
+    "not_started": "Die Arbeit startete nicht: {error}."
+  },
+  "made": {
+    "highlights": "{title} erstellt: {kills, plural, one {# Kill} other {# Kills}} in {length}.",
+    "play": "{title} erstellt.",
+    "play_for": "{title} erstellt, ausgewählt für: {why}."
+  },
+  "play": {
+    "parts": "{kills, plural, =0 {} one {# Kill} other {# Kills}}{both, select, true { und } other {}}{assists, plural, =0 {} one {# Assist} other {# Assists}}",
+    "streak": "{kills} Kills in Folge"
+  },
+  "page": {
+    "play": "Play of the Game nach jedem Match",
+    "play_hint": "Die beste Kill-Serie hinter einem Titel.",
+    "how": "So wird das Play ausgewählt:\n1. Die längste Kill-Serie: Pentakill vor Quadrakill, Ace vor 4K.\n2. Bei gleichen der mit mehr Kills, dann der kürzere.\n3. Ohne Multikill der Moment mit den meisten Kills und Assists. Der Titel zeigt dann auch den Schaden des Matches.",
+    "webhook": "Webhook des Kanals",
+    "stored": "Gespeichert. Füg einen ein, um ihn zu ersetzen.",
+    "from": "Aus dem Kanal in Discord.",
+    "channel": "Kanal",
+    "remove": "Entfernen",
+    "save": "Speichern",
+    "wrong": "Das ist keine Webhook-Adresse von Discord.",
+    "has_channel": "Im Menü eines Clips steht An Discord senden. Nichts wird von selbst gesendet.",
+    "where": "In Discord: Kanal bearbeiten, Integrationen, Webhooks, URL kopieren.",
+    "title": "Matches",
+    "cs2": "Punktestand in Counter-Strike 2",
+    "cs2_hint": "Starte das Spiel nach dem Einschalten einmal neu.",
+    "tags": "Clips taggen",
+    "tags_hint": "Champion oder Karte, Modus, Ergebnis und beste Kills.",
+    "highlights": "Highlights nach jedem Match",
+    "highlights_hint": "Die besten Kills in einem Video.",
+    "whole": "Ganze Matches aufnehmen",
+    "whole_hint": "Braucht mehrere GB pro Match.",
+    "no_view": "Matches hat keine Ansicht {view}.",
+    "not_opened": "Die Seite öffnete sich nicht: {error}."
+  },
+  "phone": {
+    "windows": "Wenn Windows fragt, erlaube Backspin Matches in deinem Netzwerk. Nutze das nur in einem Netzwerk, dem du vertraust: Das Video ist unterwegs nicht verschlüsselt.",
+    "preparing": "Kopie für das Handy wird erstellt: {percent} %",
+    "scan": "Scanne das mit der Kamera des Handys, im selben WLAN.",
+    "saved": "Das Handy hat das ganze Video. Du kannst das schließen.",
+    "close": "Schließen",
+    "code": "QR-Code mit der Adresse des Videos",
+    "no_random": "Windows gab keine Zufallszahl: {error}.",
+    "no_network": "Dieser PC ist in keinem Heimnetz.",
+    "no_port": "Windows gab keinen Port: {error}.",
+    "no_answer": "Der Port antwortet nicht: {error}.",
+    "no_code": "Die Adresse passt in keinen QR-Code.",
+    "expired": "Die Adresse ist abgelaufen. Öffne das noch einmal für eine neue."
+  },
+  "match": {
+    "victory": "Sieg",
+    "defeat": "Niederlage",
+    "draw": "Unentschieden",
+    "place": "{place}. Platz"
+  },
+  "mode": {
+    "rift": "Kluft der Beschwörer",
+    "mayhem": "ARAM: Mayhem",
+    "arena": "Arena",
+    "practice": "Übungstool"
+  },
+  "role": {
+    "top": "Top-Spieler",
+    "jungle": "Jungle-Spieler",
+    "mid": "Mid-Spieler",
+    "bot": "Bot-Spieler",
+    "support": "Support-Spieler"
+  }
+}

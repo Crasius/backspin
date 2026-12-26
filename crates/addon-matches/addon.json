@@ -2,19 +2,72 @@
   "id": "matches",
   "name": "Matches",
   "description": "Shows the match a League of Legends or Counter-Strike 2 clip is from, with its score and result, and makes highlights videos.",
-  "version": "0.7.1",
+  "version": "0.7.3",
   "author": "Nolardz",
   "contract": 2,
   "exe": "Backspin Matches.exe",
   "background": true,
   "hosts": {
     "kind": "list",
-    "hosts": ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"]
+    "hosts": [
+      "discord.com",
+      "discordapp.com",
+      "ptb.discord.com",
+      "canary.discord.com",
+      "ddragon.leagueoflegends.com"
+    ]
   },
+  "permissions": [
+    {
+      "kind": "network",
+      "rule": "Reads your matches from the games on this PC and names and pictures from Riot's public files. Sends a clip only when you choose Discord or your phone."
+    },
+    {
+      "kind": "clips",
+      "rule": "Reads your clips, adds tags if you switch that on, and makes new videos from them."
+    },
+    {
+      "kind": "credentials",
+      "rule": "Keeps the webhook of your Discord channel in Windows' Credential Manager."
+    },
+    {
+      "kind": "background",
+      "rule": "Follows your matches while the Backspin window is closed."
+    },
+    {
+      "kind": "graphics_card",
+      "rule": "Makes the videos you ask for and those you switched on."
+    }
+  ],
   "own_window": false,
   "views": [
-    { "id": "settings", "kind": "page", "title": "Matches", "icon": "trophy", "place": "settings" },
-    { "id": "phone", "kind": "sheet" }
+    {
+      "id": "settings",
+      "kind": "page",
+      "title": "Matches",
+      "icon": "trophy",
+      "place": "settings"
+    },
+    {
+      "id": "phone",
+      "kind": "sheet"
+    }
   ],
-  "capabilities": []
+  "capabilities": [],
+  "translations": {
+    "de": {
+      "name": "Matches",
+      "description": "Zeigt das Match, aus dem ein Clip von League of Legends oder Counter-Strike 2 stammt, mit Punktestand und Ergebnis, und erstellt Highlight-Videos.",
+      "titles": {
+        "settings": "Matches"
+      },
+      "rules": {
+        "network": "Liest deine Matches aus den Spielen auf diesem PC und Namen und Bilder aus Riots öffentlichen Dateien. Sendet einen Clip nur, wenn du Discord oder dein Handy wählst.",
+        "clips": "Liest deine Clips, taggt sie, wenn du das einschaltest, und erstellt neue Videos daraus.",
+        "credentials": "Bewahrt den Webhook deines Discord-Kanals in der Windows-Anmeldeinformationsverwaltung auf.",
+        "background": "Verfolgt deine Matches auch bei geschlossenem Backspin-Fenster.",
+        "graphics_card": "Erstellt die Videos, die du anforderst oder eingeschaltet hast."
+      }
+    }
+  }
 }

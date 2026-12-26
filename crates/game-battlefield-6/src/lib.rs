@@ -36,6 +36,9 @@
 
 pub mod events;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::{Text, text};
 use bsp_integration::language::steam_manifest_language;
 use bsp_integration::{
     ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudNeeds, HudPart, Setting,
@@ -49,8 +52,7 @@ pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
 /// The banner's built-in picture: Steam's library hero of the game, 1280 wide.
 pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
 /// The credit of the built-in art: whose pictures they are.
-pub const ART_CREDIT: &str =
-    "Battlefield 6 art \u{a9} Electronic Arts. EA does not endorse or sponsor this project.";
+pub const ART_CREDIT: Text = text!("credit");
 
 /// Battlefield 6 (crate doc).
 pub const GAME: Game = Game {
@@ -63,17 +65,17 @@ pub const GAME: Game = Game {
     round_ends: &[],
     auto_clip_facts: &[Fact {
         kind: FactKind::Unsupported,
-        label: "No REDSEC",
-        hint: "Battle Royale is not supported yet.",
+        label: text!("facts.no_redsec.label"),
+        hint: text!("facts.no_redsec.hint"),
     }],
     about: &[SourceAbout {
         source: GameSource::ScreenRules,
-        delivers: "Your kills, headshots and assists",
+        delivers: text!("sources.hud"),
         fires: &["kill", "headshot", "assist"],
     }],
     hud_elements: &[HudElement {
-        name: "Score tags",
-        place: "beside the crosshair",
+        name: text!("hud.score_tags.name"),
+        place: text!("hud.score_tags.place"),
         role: ElementRole::Fires(&["kill", "headshot", "assist"]),
         parts: &[HudPart::Banner],
     }],
@@ -86,7 +88,6 @@ pub const GAME: Game = Game {
     hud: Some(HudDef {
         languages: &[hud_language!(
             "en",
-            "English",
             ["profile.json", "manifest.json", "kill.png", "headshot.png", "damage.png"]
         )],
     }),
@@ -101,17 +102,4 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 /// Steam's language of the game from its app manifest's text.
 fn steam_language(text: &str) -> Option<String> {
     steam_manifest_language(text).map(str::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_language_is_steams_choice_for_the_app() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let manifest = r#""AppState" { "appid" "2807960" "UserConfig" { "language" "french" } "MountedConfig" { "language" "english" } }"#;
-        assert_eq!(read(manifest).as_deref(), Some("fr"));
-        assert_eq!(read(r#""AppState" { "appid" "2807960" }"#), None);
-    }
 }

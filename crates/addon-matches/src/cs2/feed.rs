@@ -2,6 +2,7 @@
 //! on this PC. The file is written only while the user has the score of Counter-Strike 2 switched
 //! on, and removed when they switch it off; the game reads it at its next start.
 
+use bsp_i18n::{Kept, kept};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -20,17 +21,17 @@ const PORT: u16 = 52_318;
 pub fn open(
     folder: &Path,
     mut sink: impl FnMut(Report) + Send + 'static,
-) -> Result<GsiListener, String> {
-    let dir = config_dir().ok_or("Counter-Strike 2 was not found in a Steam library.")?;
-    let token = token(folder).map_err(|error| format!("The key was not kept: {error}."))?;
+) -> Result<GsiListener, Kept> {
+    let dir = config_dir().ok_or_else(|| kept!("cs2.not_found"))?;
+    let token = token(folder).map_err(|error| kept!("cs2.key", error = error.to_string()))?;
     let listener = GsiListener::start(PORT, &token, vec![&GAME], move |payload| {
         if let Some(report) = payload.get::<Report>() {
             sink(report.clone());
         }
     });
-    let listener = listener.map_err(|error| format!("No listener: {error}."))?;
+    let listener = listener.map_err(|error| kept!("cs2.listener", error = error.to_string()))?;
     gsi_config::install_as(FILE, &GAME, &dir, PORT, &token)
-        .map_err(|error| format!("Counter-Strike 2's file was not written: {error}."))?;
+        .map_err(|error| kept!("cs2.file", error = error.to_string()))?;
     Ok(listener)
 }
 

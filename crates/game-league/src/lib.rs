@@ -19,6 +19,9 @@ mod payload;
 mod round;
 mod tracker;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::{Text, text};
 use bsp_integration::{Game, PollDef, PollTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
@@ -32,8 +35,7 @@ pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
 pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
 /// The credit of the built-in art: the notice Riot's "Legal Jibber Jabber" policy asks
 /// a fan project that uses its assets to carry.
-pub const ART_CREDIT: &str = "Backspin was created under Riot Games' \"Legal Jibber Jabber\" \
-    policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.";
+pub const ART_CREDIT: Text = text!("credit");
 
 /// League of Legends (crate doc).
 pub const GAME: Game = Game {
@@ -47,7 +49,7 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::LocalApiPoll,
-        delivers: "Your kills, assists, deaths and wins",
+        delivers: text!("sources.game"),
         fires: &["kill", "assist", "death", "match_win"],
     }],
     hud_elements: &[],

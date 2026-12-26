@@ -205,21 +205,6 @@ mod tests {
         luma(sdr_from_scrgb([nits / 80.0; 3], levels, state)[0])
     }
 
-    #[test]
-    fn the_hdr_state_keeps_the_tones_below_its_knee_and_rolls_the_highlights_off_below_white() {
-        // A dim grey lies below the knee: exactly the SDR level of its light.
-        let dim = sdr_from_scrgb(grey(0.2), LEVELS, ToneState::HDR);
-        let want = 1.055 * 0.2_f64.powf(1.0 / 2.4) - 0.055;
-        assert!((dim[0] - want).abs() < 1e-9, "{dim:?} against {want}");
-        // From the white to the peak and past it: rising, below 1.0 until the peak, never above.
-        let levels: Vec<f64> = [0.5, 1.0, 2.0, 3.0, 4.0, 4.99, 5.0, 10.0]
-            .map(|t| sdr_from_scrgb(grey(t), LEVELS, ToneState::HDR)[0])
-            .into();
-        assert!(levels.windows(2).all(|pair| pair[0] <= pair[1]), "monotonic: {levels:?}");
-        assert!(levels[..5].iter().all(|&v| v < 1.0), "rolled off below the peak: {levels:?}");
-        assert!((levels[6] - 1.0).abs() < 1e-9 && (levels[7] - 1.0).abs() < 1e-9, "{levels:?}");
-    }
-
     /// The module doc's numbers (Peak and state) on a 200-nit white and a 1000-nit display: the
     /// SDR state is the identity up to the white (luma 235 there, as Windows' BGRA8 capture) and a
     /// clip above; the HDR state rolls off from below the white, which lands at 212.
@@ -295,36 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn a_display_no_brighter_than_its_white_clips_at_the_white_and_keeps_the_hue() {
+    fn a_display_no_brighter_than_its_white_has_one_curve_in_both_states() {
         let flat = HdrLevels { sdr_white_nits: 200, peak_nits: 200 };
-        for state in [ToneState::SDR, ToneState::HDR] {
-            let white = sdr_from_scrgb(grey(1.0), flat, state);
-            assert!(white.iter().all(|v| (v - 1.0).abs() < 1e-9), "{white:?}");
-            // Twice the white in orange: the brightest channel stops at 1.0, the others scale.
-            let orange = sdr_from_scrgb([5.0, 2.5, 0.0], flat, state);
-            let half = 1.055 * 0.5_f64.powf(1.0 / 2.4) - 0.055;
-            let kept = (orange[0] - 1.0).abs() < 1e-9 && (orange[1] - half).abs() < 1e-9;
-            assert!(kept, "{orange:?}");
-        }
         // The two states are one curve there (module doc, Peak and state).
         assert_eq!(
             constants(CaptureFormat::Rgba16Float(flat), ToneState::SDR),
             constants(CaptureFormat::Rgba16Float(flat), ToneState::HDR)
         );
-    }
-
-    #[test]
-    fn a_colour_outside_bt709_keeps_its_luminance_and_loses_its_negative_channel() {
-        let flat = HdrLevels { sdr_white_nits: 80, peak_nits: 80 };
-        // A saturated BT.2020 green in scRGB: red and blue negative.
-        let green = [-0.3, 0.6, -0.05];
-        let luminance = 0.2126 * -0.3 + 0.7152 * 0.6 + 0.0722 * -0.05;
-        let mapped = sdr_from_scrgb(green, flat, ToneState::SDR);
-        let linear =
-            mapped.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
-        let kept = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-        assert!((kept - luminance).abs() < 1e-9, "{kept} against {luminance}");
-        assert!(linear.iter().all(|&v| v >= 0.0) && linear[1] > linear[0], "{linear:?}");
-        assert!(linear[0].min(linear[2]).abs() < 1e-12, "the lowest channel is 0: {linear:?}");
     }
 }

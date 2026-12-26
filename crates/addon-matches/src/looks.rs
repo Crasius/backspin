@@ -7,6 +7,7 @@
 //! alone, so those in the app's come from Riot's public list, which is asked for a champion and
 //! hears nothing of the player.
 
+use bsp_i18n::language;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -24,8 +25,6 @@ use crate::{build, portraits, words};
 const FILE: &str = "looks.ledger";
 /// The names by language and number: a champion's own, or its skin's.
 const NAMES: &str = "names.ledger";
-/// The app's language as Riot's list calls it: the app speaks only English so far.
-const LANGUAGE: &str = "en_US";
 /// Riot's public list.
 const LIST: &str = "https://ddragon.leagueoflegends.com";
 /// What marks the line of the player on this PC.
@@ -45,7 +44,7 @@ pub struct Look {
     pub player: String,
     /// The server the match ran on, as players call it; empty when the client did not tell.
     pub region: String,
-    /// "Mid player" ([`words::role`]); `None` in a mode without roles.
+    /// Riot's word for the player's role ([`words::role`]); `None` in a mode without roles.
     pub role: Option<String>,
     /// The champion's name in Riot's files.
     champion: String,
@@ -53,6 +52,15 @@ pub struct Look {
     skin: i64,
     /// The skin's name in the client's language; empty for a champion without one.
     skin_name: String,
+}
+
+/// The app's language as Riot's list calls it.
+fn spoken() -> &'static str {
+    match language().tag {
+        "de" => "de_DE",
+        "es" => "es_MX",
+        _ => "en_US",
+    }
 }
 
 type Names = BTreeMap<String, BTreeMap<i64, String>>;
@@ -89,7 +97,7 @@ pub fn of(folder: &Path, found: &Match) -> Option<Look> {
 /// The champion of `found` in the skin of `look`, in the app's language as far as it is known.
 pub fn champion(folder: &Path, found: &Match, look: Option<&Look>) -> String {
     let names: Names = kept(&folder.join(NAMES));
-    let name = |id| names.get(LANGUAGE)?.get(&id).cloned();
+    let name = |id| names.get(spoken())?.get(&id).cloned();
     let skin = look.and_then(|look| {
         let own = Some(look.skin_name.clone()).filter(|name| !name.is_empty())?;
         Some(name(look.skin).unwrap_or(own))
@@ -180,10 +188,16 @@ fn platform(game: i64, get: Get<'_>) -> Option<String> {
     Some(serde_json::from_slice::<Game>(&told).ok()?.platform_id)
 }
 
+/// Keeps the names of every kept look in the app's language of now.
+pub fn translate(folder: &Path, list: Get<'_>) {
+    name(folder, read(folder).values(), list);
+}
+
 /// Keeps the names of `looks` in the app's language that are not in `folder` yet.
 fn name<'a>(folder: &Path, looks: impl Iterator<Item = &'a Look>, list: Get<'_>) {
+    let in_language = spoken();
     let mut names: Names = kept(&folder.join(NAMES));
-    let here = names.entry(LANGUAGE.to_owned()).or_default();
+    let here = names.entry(in_language.to_owned()).or_default();
     // Into a URL goes only what a champion is called in Riot's files.
     let is_plain = |look: &&Look| look.champion.bytes().all(|byte| byte.is_ascii_alphanumeric());
     let missing = |look: &&Look| {
@@ -201,7 +215,7 @@ fn name<'a>(folder: &Path, looks: impl Iterator<Item = &'a Look>, list: Get<'_>)
         for champion in missing {
             // The one name the two of Riot's lists write differently.
             let id = if champion == "FiddleSticks" { "Fiddlesticks" } else { champion };
-            let path = format!("/cdn/{version}/data/{LANGUAGE}/champion/{id}.json");
+            let path = format!("/cdn/{version}/data/{in_language}/champion/{id}.json");
             let told: Listed = json(&list(&path)?)?;
             for champion in told.data.into_values() {
                 here.extend(champion.names());
@@ -261,7 +275,7 @@ impl Champion {
         Some(Look {
             player: told.player.clone(),
             region: String::new(),
-            role: words::role(&told.role).map(str::to_owned),
+            role: words::role(&told.role).map(|_| told.role.clone()),
             champion: self.alias.clone(),
             skin: worn.map_or(id * 1000, |skin| skin.id),
             skin_name: named.map(|skin| skin.name.clone()).unwrap_or_default(),
@@ -395,7 +409,7 @@ mod tests {
         fetch(&folder, &logs, &all, &get, &|_| Err("offline".to_owned()));
         let look = of(&folder, &all[0]).unwrap();
         assert_eq!((look.player.as_str(), look.region.as_str()), ("Mi 'ñu", "LAN"));
-        assert_eq!((look.role.as_deref(), look.skin), (Some("Mid player"), 96_010), "its chroma");
+        assert_eq!((look.role.as_deref(), look.skin), (Some("MIDDLE"), 96_010), "its chroma");
         let called = |found| champion(&folder, found, of(&folder, found).as_ref());
         assert_eq!(called(&all[0]), "Monarca", "the client's own word until the list answers");
         assert_eq!(art(&folder, &all[0]), Some(file(&folder, 96_010)));

@@ -1,0 +1,71 @@
+{
+  "clip": {
+    "buffer_off": "The replay buffer is off",
+    "buffer_empty": "The replay buffer is still empty",
+    "not_held": "The replay buffer holds nothing of that moment",
+    "waiting": "Earlier clips are still being written; try again",
+    "failed_check": "The saved clip failed its check: {flaw}. Its file stays at {path}.",
+    "flaw": {
+      "unreadable": "it cannot be read back ({error})",
+      "no_video": "it holds no video",
+      "torn": "it ends early, its last frames are missing",
+      "duration": "it plays {found} instead of {written}"
+    }
+  },
+  "session": {
+    "no_game": "No game is running",
+    "not_running": "The pipeline is not running",
+    "busy": "The recorder is busy; try again",
+    "stopped": "The recording pipeline has stopped",
+    "threads": "the engine's threads did not start: {error}",
+    "audio": "The {track} audio track did not start: {reason}"
+  },
+  "video": {
+    "capture": "capture: {error}",
+    "gpu": "GPU: {error}",
+    "given_up": "{removal}; the capture and the encoder did not come back after {tries} tries. Restart the game or the recorder.",
+    "rebuilding": "{removal}; rebuilding the capture and the encoder (try {tries} of {most})",
+    "resume_given_up": "the capture of {game} did not come back after {tries} tries. Switch to another game and back, or turn the replay buffer off and on.",
+    "resuming": "the capture of {game} did not resume: {error} (try {tries} of {most})",
+    "encoder": "the encoder ({backend}) failed {tries} times within a minute; last: {last}",
+    "no_detail": "no detail",
+    "header": "the encoder's stream header: {error}"
+  },
+  "detector": {
+    "profile": "the HUD profile did not load: {error}",
+    "region_pass": "the detector's region pass: {error}",
+    "stopped": "the detector stopped until the game starts again: {error}"
+  },
+  "source": {
+    "games": "Game integrations",
+    "again": "{why}; looking again every {every} s",
+    "log_thread": "cannot start the log thread: {error}",
+    "stats_thread": "cannot start the stats thread: {error}",
+    "token": "the GSI token file: {error}",
+    "no_folder": "{game} was not found in a Steam library",
+    "config": "the config file: {error}"
+  },
+  "report": {
+    "not_started": "The fetch did not start: {error}",
+    "not_in_time": "{provider}'s match data did not arrive in time. That match made no auto clips.",
+    "refused": "{provider} refused the request. That match made no auto clips.",
+    "busy": "{provider}'s servers are busy. That match made no auto clips.",
+    "failed": "{why}. That match made no auto clips.",
+    "not_aligned": "{provider}'s match data did not line up with the recording. That match made no auto clips.",
+    "missed": "{missed, plural, one {# round of the last match was} other {# rounds of the last match were}} no longer in the replay buffer."
+  },
+  "recording": {
+    "stopped_early": "The recording stopped early: {reason}",
+    "stopped": "The recording stopped: {reason}",
+    "not_started": "The recording did not start: {error}",
+    "no_frame": "the recording ended before its first frame",
+    "no_header": "the encoder has no sequence header yet",
+    "folder": "the clips folder {folder} cannot be written ({error}). Connect its drive or choose another folder.",
+    "disk_behind": "the disk could not keep up",
+    "writer_failed": "the recording writer failed",
+    "writer_thread": "the recording writer thread: {error}",
+    "device_lost": "the GPU was lost and did not come back",
+    "format_changed": "the video format changed",
+    "capture_lost": "the capture of the game did not come back"
+  }
+}

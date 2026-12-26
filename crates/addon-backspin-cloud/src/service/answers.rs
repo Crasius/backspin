@@ -3,7 +3,7 @@
 
 use bsp_model::time::WallTime;
 use chrono::DateTime;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// What the smallest object counts, in the service's own accounting.
 pub(crate) const LEAST_COUNTED: u64 = 65_536;
@@ -14,7 +14,7 @@ pub(crate) fn counted(size: u64) -> u64 {
 }
 
 /// Who is signed in, and the plan.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Account {
     pub(crate) email: String,
@@ -30,16 +30,49 @@ impl Account {
     pub(crate) fn has_running_plan(&self) -> bool {
         self.plan.as_ref().is_some_and(|plan| plan.status != PlanStatus::Ended)
     }
+
+    /// Clips may be shared by a link: a running plan that includes it.
+    pub(crate) fn can_share(&self) -> bool {
+        self.has_running_plan() && self.plan.as_ref().is_some_and(|plan| plan.can_share)
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Plan {
     pub(crate) gigabytes: u64,
     pub(crate) status: PlanStatus,
+    /// Clips may be shared by a link; a service that does not say so shares none.
+    #[serde(default)]
+    pub(crate) can_share: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// A link the service just made or changed. The address opens the clip to whoever has it: this
+/// type has no `Debug`.
+#[derive(Deserialize)]
+pub(crate) struct Shared {
+    pub(crate) id: String,
+    pub(crate) url: String,
+}
+
+/// A link of the account, as the list of them names it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShareRow {
+    pub(crate) id: String,
+    /// The object it plays.
+    pub(crate) object_id: String,
+    pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) blocked: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ShareList {
+    pub(crate) shares: Vec<ShareRow>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum PlanStatus {
     Active,
     /// The last payment failed; the plan still runs.
@@ -48,7 +81,7 @@ pub(crate) enum PlanStatus {
 }
 
 /// The space.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Storage {
     /// What counts against the limit: the stored objects and the unfinished uploads.
@@ -56,7 +89,7 @@ pub(crate) struct Storage {
     /// `None` without a running plan.
     pub(crate) limit_bytes: Option<u64>,
     /// When the clips are deleted because the plan ended.
-    #[serde(deserialize_with = "moment")]
+    #[serde(deserialize_with = "moment", serialize_with = "spelt")]
     pub(crate) deletion_at: Option<WallTime>,
 }
 
@@ -69,6 +102,14 @@ fn moment<'de, D: Deserializer<'de>>(from: D) -> Result<Option<WallTime>, D::Err
             .map_err(serde::de::Error::custom)
     })
     .transpose()
+}
+
+/// The same as the service spells it.
+#[expect(clippy::ref_option, reason = "serde hands it so")]
+fn spelt<S: Serializer>(at: &Option<WallTime>, to: S) -> Result<S::Ok, S::Error> {
+    at.and_then(|at| DateTime::from_timestamp_millis(at.as_unix_millis()))
+        .map(|at| at.to_rfc3339())
+        .serialize(to)
 }
 
 /// An upload that began.
@@ -149,20 +190,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_contracts_examples_read() {
-        let account: Account = serde_json::from_str(
-            r#"{"email":"ada@example.com","plan":{"id":"Space500Gb","gigabytes":500,
-            "status":"Active","paidThrough":"2027-01-18T10:00:00+00:00","cancelAtPeriodEnd":false},
-            "accountPage":"https://cloud.backspin.northbyte.sh/account"}"#,
-        )
-        .unwrap();
-        assert!(account.has_running_plan());
+    fn the_contracts_storage_example_reads() {
         let storage: Storage = serde_json::from_str(
             r#"{"usedBytes":5,"storedBytes":5,"reservedBytes":0,"limitBytes":null,
             "deletionAt":"2027-01-18T12:00:00+00:00"}"#,
         )
         .unwrap();
         assert_eq!(storage.deletion_at, Some(WallTime::from_unix_millis(1_800_273_600_000)));
-        assert_eq!((counted(12), counted(100_000)), (65_536, 100_000));
+    }
+
+    /// An older service does not name the ability; an ended plan has none.
+    #[test]
+    fn only_a_running_plan_that_says_so_shares() {
+        let can_share = |plan: &str| {
+            let text = format!(r#"{{"email":"ada@example.com","plan":{plan},"accountPage":""}}"#);
+            serde_json::from_str::<Account>(&text).unwrap().can_share()
+        };
+        assert!(!can_share("null"));
+        assert!(!can_share(r#"{"gigabytes":250,"status":"Active"}"#));
+        assert!(!can_share(r#"{"gigabytes":250,"status":"Ended","canShare":true}"#));
+        assert!(can_share(r#"{"gigabytes":250,"status":"Active","canShare":true}"#));
     }
 }

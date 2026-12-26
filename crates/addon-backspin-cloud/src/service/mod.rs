@@ -18,20 +18,31 @@ pub(crate) mod tokens;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bsp_cloud::http::{Line, Timeouts, read_text, retry_after, transport_error};
+use bsp_cloud::http::{Line, read_text, retry_after, transport_error};
 use bsp_cloud::target::{Problem, TargetError};
+use bsp_i18n::{Kept, Text, kept, text};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use ureq::http::{Request, StatusCode};
 
-use self::answers::{Account, Storage};
+use self::answers::{Account, ShareList, ShareRow, Shared, Storage};
 use self::tokens::{Access, Tokens};
 
 /// What the app calls itself, for the service's count of versions.
 const USER_AGENT: &str = concat!("Backspin/", env!("CARGO_PKG_VERSION"));
-/// The front of every problem type of the storage calls.
-const PROBLEM: &str = "tag:northbyte.sh,2026:storage/";
+/// The front of every problem type; the part up to its last slash names the calls it belongs to.
+const PROBLEM: &str = "tag:northbyte.sh,2026:";
+
+/// The calls of the links.
+const SHARES: &str = "/api/v1/shares";
+
+/// `id` as part of a path: an id of the service, and nothing that could name another path. A
+/// sidecar is a file anyone can write.
+pub(crate) fn id_of(id: &str) -> Result<&str, TargetError> {
+    let is_id = id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+    is_id.then_some(id).ok_or_else(|| TargetError::new(Problem::Missing, text!("why.no_clip")))
+}
 
 /// What happened that the control thread has to know, from whichever thread met it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +51,11 @@ pub(crate) enum News {
     SignInEnded,
     /// A stored object is gone, though no one asked for it here.
     Gone,
-    /// The user deleted a stored object: the space changed.
-    Deleted,
+    /// Stored objects came or went by the user's hand, or the plan changed: the account is read
+    /// again.
+    Changed,
+    /// A clip's menu opened and was answered with what is known of the account.
+    Menu,
     /// An upload did not fit.
     NoRoom(NoRoom),
 }
@@ -65,6 +79,8 @@ pub(crate) enum Why {
     SignedOut,
     /// No plan runs.
     NoPlan,
+    /// The plan does not include links.
+    NotAllowed,
     /// The object does not fit.
     NoSpace { used: u64, limit: u64 },
     /// The upload's reservation ran out.
@@ -85,13 +101,12 @@ pub(crate) struct Refused {
 }
 
 impl Refused {
-    fn new(why: Why, problem: Problem, what: impl Into<String>) -> Self {
+    fn new(why: Why, problem: Problem, what: impl Into<Kept>) -> Self {
         Self { why, error: TargetError::new(problem, what) }
     }
 
     pub(crate) fn signed_out() -> Self {
-        let what = "you are signed out of Backspin Cloud";
-        Self::new(Why::SignedOut, Problem::KeysRefused, what)
+        Self::new(Why::SignedOut, Problem::KeysRefused, text!("why.signed_out"))
     }
 }
 
@@ -109,14 +124,14 @@ impl From<Refused> for TargetError {
 
 /// One call: what it does for the error text, the method, the path and the JSON it sends.
 pub(crate) struct Ask {
-    pub(crate) what: &'static str,
+    pub(crate) what: Text,
     pub(crate) method: &'static str,
     pub(crate) path: String,
     pub(crate) body: Option<Value>,
 }
 
 impl Ask {
-    pub(crate) fn new(what: &'static str, method: &'static str, path: impl Into<String>) -> Self {
+    pub(crate) fn new(what: Text, method: &'static str, path: impl Into<String>) -> Self {
         Self { what, method, path: path.into(), body: None }
     }
 
@@ -136,13 +151,13 @@ pub(crate) struct Api {
 
 impl Api {
     pub(crate) fn new(tokens: Arc<Tokens>) -> Self {
-        let line = Line::new(tokens.hosts().https_only(), Timeouts::PRODUCT);
+        let line = Line::new(tokens.hosts().https_only(), tokens.hosts().timeouts());
         Self { tokens, line, within: None }
     }
 
     /// An [`Api`] whose calls end within `within`, for a browser that waits.
     pub(crate) fn within(tokens: Arc<Tokens>, within: Duration) -> Self {
-        Self { within: Some(within), ..Self::new(tokens) }
+        Self { within: tokens.hosts().within(within), ..Self::new(tokens) }
     }
 
     pub(crate) fn tokens(&self) -> &Arc<Tokens> {
@@ -155,11 +170,39 @@ impl Api {
     }
 
     pub(crate) fn account(&self) -> Result<Account, Refused> {
-        self.ask(&Ask::new("Reading the account", "GET", "/api/v1/account"))
+        self.ask(&Ask::new(text!("call.account"), "GET", "/api/v1/account"))
     }
 
     pub(crate) fn storage(&self) -> Result<Storage, Refused> {
-        self.ask(&Ask::new("Reading the used space", "GET", "/api/v1/storage"))
+        self.ask(&Ask::new(text!("call.storage"), "GET", "/api/v1/storage"))
+    }
+
+    /// The links of the account.
+    pub(crate) fn shares(&self) -> Result<Vec<ShareRow>, Refused> {
+        let ask = Ask::new(text!("call.links"), "GET", SHARES);
+        self.ask::<ShareList>(&ask).map(|list| list.shares)
+    }
+
+    /// Makes the link that `body` describes, or gives the one of the same object its words.
+    pub(crate) fn share(&self, body: Value) -> Result<Shared, Refused> {
+        const WHAT: Text = text!("call.make_link");
+        let shared: Shared = self.ask(&Ask::new(WHAT, "POST", SHARES).with(body))?;
+        if self.tokens.hosts().may_open(&shared.url) {
+            return Ok(shared);
+        }
+        Err(TargetError::of_call(Problem::Rejected, WHAT, text!("why.foreign_link")).into())
+    }
+
+    /// Ends the link `id`; what it played stays stored.
+    pub(crate) fn unshare(&self, id: &str) -> Result<(), Refused> {
+        let path = format!("{SHARES}/{}", id_of(id)?);
+        self.ask(&Ask::new(text!("call.end_link"), "DELETE", path))
+    }
+
+    /// Deletes the stored object `object`.
+    pub(crate) fn delete_object(&self, object: &str) -> Result<(), Refused> {
+        let path = format!("/api/v1/storage/objects/{}", id_of(object)?);
+        self.ask(&Ask::new(text!("call.delete"), "DELETE", path))
     }
 
     /// Makes `ask`; an empty answer reads as `()` (module doc).
@@ -173,7 +216,7 @@ impl Api {
         }
         if !status.is_success() {
             let refused = refusal(ask.what, status.as_u16(), &answer);
-            tracing::debug!("{} failed: {}", ask.what, refused.error);
+            tracing::debug!("{} failed: {}", ask.what.source(), refused.error);
             return Err(refused);
         }
         let value = if answer.text.is_empty() {
@@ -182,8 +225,7 @@ impl Api {
             serde_json::from_str::<Value>(&answer.text)
         };
         value.and_then(T::deserialize).map_err(|_unread| {
-            let what = format!("{}: the answer could not be read", ask.what);
-            Refused::new(Why::Other, Problem::Busy, what)
+            TargetError::of_call(Problem::Busy, ask.what, text!("why.unreadable")).into()
         })
     }
 
@@ -200,7 +242,7 @@ impl Api {
             request = request.header("content-type", "application/json");
         }
         // Without a body the request has none, not an empty one: a GET may carry no length.
-        let broken = || TargetError::new(Problem::BadSetup, format!("{what}: no such call"));
+        let broken = || TargetError::of_call(Problem::BadSetup, what, text!("why.no_call"));
         let agent = self.line.agent();
         let sent = if ask.body.is_some() || ask.method == "POST" {
             let request = request.body(body).map_err(|_| broken())?;
@@ -212,7 +254,7 @@ impl Api {
         let (head, mut body) = sent.map_err(|error| transport_error(what, &error))?.into_parts();
         let wait = retry_after(head.headers.get("retry-after").and_then(|v| v.to_str().ok()));
         let text = read_text(&mut body).ok_or_else(|| {
-            TargetError::new(Problem::Unreachable, format!("{what}: the answer broke off"))
+            TargetError::of_call(Problem::Unreachable, what, text!("why.broke_off"))
         })?;
         Ok((head.status, Answer { text, retry_after: wait }))
     }
@@ -234,39 +276,39 @@ struct ProblemBody {
 }
 
 /// The refusal an answer names (module doc).
-fn refusal(what: &str, status: u16, answer: &Answer) -> Refused {
+fn refusal(what: Text, status: u16, answer: &Answer) -> Refused {
     let body: ProblemBody = serde_json::from_str(&answer.text).unwrap_or_default();
-    let name = body.r#type.strip_prefix(PROBLEM).unwrap_or_default();
+    let known = body.r#type.strip_prefix(PROBLEM).unwrap_or_default();
+    let name = known.rsplit('/').next().unwrap_or_default();
     let (why, problem, words) = match (name, status) {
-        ("no-plan", _) => (Why::NoPlan, Problem::KeysRefused, "no plan runs"),
+        ("no-plan", _) => (Why::NoPlan, Problem::KeysRefused, text!("why.no_plan")),
+        ("sharing-not-allowed", _) => {
+            (Why::NotAllowed, Problem::KeysRefused, text!("why.no_links"))
+        }
         ("not-enough-space", _) => {
             let room = Why::NoSpace { used: body.used_bytes, limit: body.limit_bytes };
-            (room, Problem::Full, "the storage is full")
+            (room, Problem::Full, text!("why.full"))
         }
-        ("too-many-uploads", _) => {
-            (Why::Other, Problem::Busy, "too many uploads are unfinished at once")
-        }
-        ("upload-expired", _) => (Why::Expired, Problem::Missing, "the upload ran out of time"),
+        ("too-many-uploads", _) => (Why::Other, Problem::Busy, text!("why.too_many_uploads")),
+        ("upload-expired", _) => (Why::Expired, Problem::Missing, text!("why.expired")),
         ("parts-missing" | "parts-mismatch", _) => {
-            (Why::Other, Problem::Missing, "the storage lacks a part of the upload")
+            (Why::Other, Problem::Missing, text!("why.lacks_part"))
         }
-        ("upload-discarded", _) => {
-            (Why::Other, Problem::Missing, "the storage held something else than the clip")
-        }
+        ("upload-discarded", _) => (Why::Other, Problem::Missing, text!("why.other_content")),
         ("store-refused", _) => {
-            (Why::StoreRefused, Problem::Rejected, "the storage refused the call")
+            (Why::StoreRefused, Problem::Rejected, text!("why.store_refused_call"))
         }
         ("too-many-requests", _) | (_, 429) => {
-            (Why::Other, Problem::Busy, "too many calls at once")
+            (Why::Other, Problem::Busy, text!("why.too_many_calls"))
         }
         ("store-busy" | "store-unavailable" | "unavailable", _) | (_, 408 | 500..) => {
-            (Why::Other, Problem::Busy, "the service cannot do it now")
+            (Why::Other, Problem::Busy, text!("why.service_busy"))
         }
         (_, 401) => return Refused::signed_out(),
-        (_, 404) => (Why::Missing, Problem::Missing, "it is not in Backspin Cloud"),
-        _ => (Why::Other, Problem::Rejected, "the service refused it"),
+        (_, 404) => (Why::Missing, Problem::Missing, text!("why.missing")),
+        _ => (Why::Other, Problem::Rejected, text!("why.service_refused")),
     };
-    let mut refused = Refused::new(why, problem, format!("{what}: {words} (HTTP {status})"));
+    let mut refused = Refused::new(why, problem, kept!("why.answered", what, why = words, status));
     refused.error.retry_after = answer.retry_after;
     refused
 }
@@ -279,18 +321,19 @@ mod tests {
 
     fn refused(status: u16, text: &str) -> Refused {
         let retry_after = Some(TimeSpan::from_secs(5));
-        refusal("Test", status, &Answer { text: text.to_owned(), retry_after })
+        refusal(text!("call.account"), status, &Answer { text: text.to_owned(), retry_after })
     }
 
     /// The type decides, not the status; an answer without a known type goes by its status.
     #[test]
     fn a_refusal_is_told_by_its_type() {
-        let typed = |name: &str| format!(r#"{{"type":"{PROBLEM}{name}","usedBytes":7}}"#);
+        let typed = |name: &str| format!(r#"{{"type":"{PROBLEM}storage/{name}","usedBytes":7}}"#);
         let full = refused(409, &typed("not-enough-space"));
         assert_eq!(full.why, Why::NoSpace { used: 7, limit: 0 });
         assert_eq!(full.error.problem, Problem::Full);
         assert_eq!(refused(409, &typed("parts-missing")).error.problem, Problem::Missing);
         assert_eq!(refused(403, &typed("no-plan")).why, Why::NoPlan);
+        assert_eq!(refused(403, &typed("sharing-not-allowed")).why, Why::NotAllowed);
         assert_eq!(refused(410, &typed("upload-expired")).why, Why::Expired);
         assert_eq!(refused(502, &typed("store-refused")).error.problem, Problem::Rejected);
         let busy = refused(503, &typed("store-busy"));

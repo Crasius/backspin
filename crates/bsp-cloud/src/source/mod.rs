@@ -76,6 +76,8 @@ use std::sync::Arc;
 
 use bsp_model::time::{Clock, TimeSpan};
 
+use crate::wait::Timing;
+
 pub use cache::Cache;
 pub use layout::{LAYOUT_EXTENSION, fetch_layout, identity_of, layout_object, layout_to_store};
 pub use remote::{HeldMap, RemoteSource, Stream, StreamState, StreamStats, StreamedClip};
@@ -186,6 +188,8 @@ impl StreamSetup {
 #[derive(Clone)]
 pub struct StreamEnv {
     pub clock: Arc<dyn Clock>,
+    /// How the retry pauses, the patience and the read-ahead's rate follow `clock`.
+    pub timing: Timing,
     pub placement: Placement,
     pub game: GameNow,
     pub setup: StreamSetup,

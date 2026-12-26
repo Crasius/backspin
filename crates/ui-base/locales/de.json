@@ -1,0 +1,29 @@
+{
+  "caption": {
+    "minimize": "Minimieren",
+    "restore": "Verkleinern",
+    "maximize": "Maximieren",
+    "close": "Schließen"
+  },
+  "explorer": {
+    "not_https": "das ist keine https://-Adresse",
+    "no_browser": "es ist kein Standardbrowser festgelegt",
+    "no_files": "keine der Dateien ist im Ordner"
+  },
+  "load": {
+    "lost": "Die Arbeit im Hintergrund ist unerwartet abgebrochen."
+  },
+  "open_folder": "Ordner öffnen",
+  "picker": {
+    "program": {
+      "files": "Programme (*.exe)",
+      "title": "Spiel hinzufügen",
+      "take": "Hinzufügen"
+    },
+    "picture": {
+      "files": "Bilder (*.jpg, *.jpeg, *.png)",
+      "title": "Bild auswählen",
+      "take": "Auswählen"
+    }
+  }
+}

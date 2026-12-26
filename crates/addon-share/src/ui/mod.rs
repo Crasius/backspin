@@ -31,6 +31,7 @@ pub(crate) use page::page;
 
 use bsp_addon::message::Status;
 use bsp_cloud::target::share::ShareLogin;
+use bsp_i18n::Kept;
 use bsp_model::units::ByteSize;
 
 use crate::settings::{SharePlace, ShareSettings};
@@ -47,13 +48,13 @@ pub(crate) struct Found {
 /// What the last save or test came to, for the line under "Save and test".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Test {
-    /// Saved; the test runs once no game runs.
+    /// Saved; the test starts in the next round.
     Waiting,
     /// The test runs now.
     Testing,
     Passed(Found),
     /// The test, the save or the key store failed; why, in the user's words.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// What the settings page shows (module doc).

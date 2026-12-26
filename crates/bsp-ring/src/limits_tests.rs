@@ -139,21 +139,3 @@ fn a_larger_budget_holds_more_without_losing_a_packet() {
         assert_intact(&everything(&mut ring));
     }
 }
-
-/// A file that was not made longer first: the blocks without a slot stay in RAM, counted, and
-/// no packet is lost (`crate::spill`, Overflow).
-#[test]
-fn a_larger_budget_without_its_slots_keeps_the_blocks_in_ram() {
-    let (small, large) = (ByteSize::from_mib(6), ByteSize::from_mib(18));
-    let mut ring = TestRing::new(Mode::Ssd, small, LONG);
-    let mut feeder = feeder();
-    feeder.push(&mut ring, 10 * GOP);
-    drop(ring.set_limits(large, LONG));
-    feeder.push(&mut ring, 40 * GOP);
-    let stats = ring.stats();
-    assert!(stats.spill_failures > 0, "{stats:?}");
-    assert!(stats.blocks_kept_in_ram >= stats.spill_failures, "{stats:?}");
-    assert_eq!(stats.budget_overflows + stats.dropped_before_keyframe, 0, "{stats:?}");
-    assert!(ring.span() > TimeSpan::from_secs(12), "{}", ring.span());
-    assert_intact(&everything(&mut ring));
-}

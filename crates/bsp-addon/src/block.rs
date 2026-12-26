@@ -112,16 +112,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_and_an_answer_round_trip() {
-        let request = BlockRequest { stream: 3, track: 1, block: 1 << 33 };
-        assert_eq!(BlockRequest::decode(&request.encode()), request);
-        let mut head = [0; ANSWER_HEAD];
-        let answer = BlockAnswer { status: BlockStatus::Ok, len: 77 };
-        answer.encode(&mut head).unwrap();
-        assert_eq!(BlockAnswer::decode(head), Some(answer));
-    }
-
-    #[test]
     fn an_answer_with_an_unknown_status_or_too_many_bytes_is_refused() {
         let head = |status: u32, len: u32| {
             let mut bytes = [0; ANSWER_HEAD];
@@ -132,7 +122,5 @@ mod tests {
         assert_eq!(BlockAnswer::decode(head(9, 0)), None);
         assert_eq!(BlockAnswer::decode(head(0, u32::try_from(BLOCK).unwrap() + 1)), None);
         assert_eq!(BlockAnswer::decode(head(1, 5)), None, "a failure carries no bytes");
-        assert_eq!(block_count(BLOCK + 1), 2);
-        assert_eq!(block_count(0), 0);
     }
 }

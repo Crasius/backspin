@@ -2,11 +2,12 @@
 //! the test speaks for, the app's end of the pipe, the page's two ends and the browser.
 //!
 //! No helper waits a time. The clock is the test's (`bsp_addon_kit::pacing`); what a thread of the
-//! add-on answers in real time is waited for as the answer it is ([`Running::until`]), and every
-//! bound only fails the test.
+//! add-on answers in real time is waited for as the answer it is ([`Running::until`]). No wait has
+//! a bound.
 
 use std::cell::RefCell;
 use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _, pipe};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -14,20 +15,29 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
+use bsp_addon::message::action::Action;
 use bsp_addon::message::{FromAddon, Outcome, ToAddon};
 use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::export::{Exporter, InFront, Worker};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::Connection;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::settings::{AgeUnit, UploadAge};
 use bsp_cloud::{CloudCopy, KeyStore};
-use bsp_ipc::{AddonClient, AddonEvent, Command, IpcServer, Notice, NoticeSender};
-use bsp_model::clip::Sidecar;
+use bsp_i18n::Language;
+use bsp_ipc::{
+    AddonClient, AddonEvent, Command, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice,
+    IpcServer, Notice, NoticeSender, VideoAsk,
+};
+use bsp_media::test_support::{write_clip, write_full_chroma_clip, write_nal_clip};
+use bsp_model::clip::{AudioTrackKind, Sidecar, VideoCodec};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
-use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
+use bsp_model::units::ByteSize;
+use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, library, settings_file};
 
 use super::service::StandIn;
@@ -45,8 +55,12 @@ use crate::{Ended, Setup};
 
 /// Why a helper's `expect` cannot fail in a sound test.
 pub const OWN: &str = "the test's own files, pipes and names are sound";
-/// The hang guard of a wait for one event.
-pub const SOON: Duration = Duration::from_secs(20);
+
+/// Names the event a test waits for next, so a test that hangs says what never came.
+pub fn waits_for(what: &str) {
+    eprintln!("waits for: {what}");
+}
+
 const DAY_MS: i64 = 86_400_000;
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -106,15 +120,90 @@ impl FakeRecorder {
     }
 }
 
+/// The preview strip every clip of these tests has.
+pub const STRIP: &[u8] = b"a strip";
+
+/// What a [`FakeWorker`] does with its next jobs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Work {
+    #[default]
+    Makes,
+    Fails(ExportFailure),
+    /// It waits until it is told to cancel.
+    Waits,
+}
+
+/// The recorder's program as the maker of a link's file: it writes a clip that plays, one with
+/// H.264 for a preset, or does not.
+#[derive(Default)]
+pub struct FakeWorker {
+    pub work: Mutex<Work>,
+    /// The jobs it got; the source of each was there, and the input of an overlay beside it.
+    pub jobs: Mutex<Vec<ExportJob>>,
+}
+
+impl Exporter for FakeWorker {
+    fn start(&self, job: &Path) -> std::io::Result<Worker> {
+        let job = ExportJob::from_json(&fs::read_to_string(job)?)?;
+        assert!(job.source.is_file(), "there is something to make it of");
+        let has_input = input_path(&job.source).is_file();
+        assert!(job.overlay.is_none() || has_input, "there is something to draw");
+        let work = *self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner).push(job.clone());
+        let ((words, input), (output, mut notices)) = (pipe()?, pipe()?);
+        let worker = std::thread::spawn(move || {
+            let mut words = BufReader::new(words).lines();
+            let second = TimeSpan::from_secs(1);
+            let notice = match work {
+                Work::Makes => {
+                    if job.video == VideoAsk::Keep {
+                        write_clip(&job.destination, &[AudioTrackKind::Game], None);
+                    } else {
+                        write_nal_clip(&job.destination, VideoCodec::H264);
+                    }
+                    let (duration, elapsed) = (second, second);
+                    let bytes = ByteSize::from_bytes(1);
+                    ExportNotice::Done { frames: 1, duration, elapsed, bytes, passes: 1 }
+                }
+                Work::Fails(reason) => ExportNotice::Failed { reason, detail: String::new() },
+                Work::Waits => {
+                    let said = words.next().expect("a word").expect(OWN);
+                    assert_eq!(said, EXPORT_CANCEL);
+                    let reason = ExportFailure::Cancelled;
+                    ExportNotice::Failed { reason, detail: String::new() }
+                }
+            };
+            writeln!(notices, "{}", notice.to_line().expect(OWN)).expect(OWN);
+        });
+        Ok(Worker {
+            input: Box::new(input),
+            output: Box::new(output),
+            ended: Box::new(move || {
+                worker.join().map_err(|_| std::io::Error::other("it panicked"))
+            }),
+        })
+    }
+}
+
+/// The id of clip `number` in this test process: the clip's lock is named by its id and shared by
+/// the whole session, so another process's clip of the same number would hold it.
+pub fn clip_id(number: u128) -> ClipId {
+    ClipId::from_u128(u128::from(std::process::id()) << 64 | number)
+}
+
 /// One test's folders, names, keys and service (module doc).
 pub struct Rig {
     unique: String,
     dir: PathBuf,
     pub paths: AppPaths,
     clock: RefCell<Arc<Steps>>,
+    /// In memory: the Credential Manager is not what these tests are about.
+    keys: KeyStore,
     pub service: StandIn,
-    /// Where the service its runs speak to listens: [`Self::service`]'s, or the real one's.
-    pub port: u16,
+    /// Where the real service listens, for a test whose runs speak to it.
+    pub real: Option<u16>,
+    /// The recorder's program, as far as a link needs it.
+    pub worker: Arc<FakeWorker>,
 }
 
 impl Rig {
@@ -136,10 +225,19 @@ impl Rig {
             ..CloudStorageSettings::default()
         };
         settings::save(&paths, &own).expect(OWN);
-        let clock = Steps::new(QpcClock.now(), QpcClock.wall_now());
+        let clock =
+            Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
         let service = StandIn::start(limit);
-        let port = service.port();
-        Self { unique, dir, paths, clock: RefCell::new(clock), service, port }
+        Self {
+            unique,
+            dir,
+            paths,
+            clock: RefCell::new(clock),
+            keys: KeyStore::in_memory(),
+            service,
+            real: None,
+            worker: Arc::default(),
+        }
     }
 
     /// The clock of the run that goes, or of the last one.
@@ -155,8 +253,19 @@ impl Rig {
         rig
     }
 
+    /// Such a rig whose clips are too young to go up by themselves. A test that sends one by hand
+    /// needs it: a clip that is due goes up in real time as soon as the add-on may, before the
+    /// ask or after it.
+    pub fn by_hand(limit: u64) -> Self {
+        let rig = Self::signed_in(limit);
+        let mut own = settings::load(&rig.paths).settings;
+        own.upload_after = UploadAge { count: 12, unit: AgeUnit::Months };
+        settings::save(&rig.paths, &own).expect(OWN);
+        rig
+    }
+
     pub fn keys(&self) -> KeyStore {
-        KeyStore::for_tests(&format!("BackspinTest/backspin-cloud/{}", self.unique))
+        self.keys.clone()
     }
 
     /// What a target of its own works with, for a test without the add-on's program.
@@ -169,6 +278,7 @@ impl Rig {
             tokens: Arc::new(tokens),
             reads: Arc::new(Reads::new(Arc::clone(&clock))),
             clock,
+            timing: Pacing::Stepped(self.clock()).timing(),
             journals: self.paths.local_dir().to_path_buf(),
             tell,
         }
@@ -181,13 +291,33 @@ impl Rig {
 
     /// A clip of `len` bytes, a week old by its sidecar and by its file.
     pub fn clip(&self, id: u128, len: usize) -> PathBuf {
-        let folder = self.paths.clips_dir().join("Test Game");
-        fs::create_dir_all(&folder).expect(OWN);
-        let video = folder.join(format!("clip {id}.mp4"));
         let bytes: Vec<u8> = (0..len as u64)
             .map(|at| (at.wrapping_mul(2_654_435_761) >> 13).to_le_bytes()[0])
             .collect();
-        fs::write(&video, bytes).expect(OWN);
+        self.clip_of(id, |video| fs::write(video, bytes).expect(OWN))
+    }
+
+    /// Such a clip that plays: a picture of 320x180 with `sounds` sound tracks.
+    pub fn mp4(&self, id: u128, sounds: usize) -> PathBuf {
+        let kinds = vec![AudioTrackKind::Game; sounds];
+        self.clip_of(id, |video| {
+            write_clip(video, &kinds, None);
+        })
+    }
+
+    /// A clip in 4:4:4.
+    pub fn full_chroma(&self, id: u128) -> PathBuf {
+        self.clip_of(id, |video| {
+            write_full_chroma_clip(video);
+        })
+    }
+
+    /// The clip whose file `write` makes.
+    fn clip_of(&self, id: u128, write: impl FnOnce(&Path)) -> PathBuf {
+        let folder = self.paths.clips_dir().join("Test Game");
+        fs::create_dir_all(&folder).expect(OWN);
+        let video = folder.join(format!("clip {id}.mp4"));
+        write(&video);
         fs::write(video.with_extension("jpg"), b"a picture").expect(OWN);
         let created = self.clock().wall_now().as_unix_millis() - 7 * DAY_MS;
         let file = fs::File::options().write(true).open(&video).expect(OWN);
@@ -199,7 +329,7 @@ impl Rig {
             "frame_rate":{"num":60,"den":1},"bitrate":1}}"#,
         )
         .expect(OWN);
-        sidecar.id = ClipId::from_u128(id);
+        sidecar.id = clip_id(id);
         sidecar.created = WallTime::from_unix_millis(created);
         library::write_new(&sidecar, &video).expect(OWN);
         video
@@ -232,15 +362,20 @@ impl Rig {
             instance: format!("test.backspin-cloud.{}", self.unique),
             keys: self.keys(),
             pacing: Pacing::Stepped(Arc::clone(&clock)),
+            // No window of this PC is a game's.
+            in_front: Arc::new(InFront::new(Arc::new(|| None))),
             own_process: false,
+            system_language: Language::of_tag("en").expect("the app speaks English"),
         };
         let (opened, browser) = mpsc::channel();
         let world = World {
-            hosts: Hosts::loopback(self.port),
+            hosts: Hosts::loopback(self.real.unwrap_or_else(|| self.service.next_door())),
             browser: Arc::new(move |address| {
                 opened.send(address.to_owned()).map_err(std::io::Error::other)
             }),
             connection: || Ok(Connection { internet: true, metered: false }),
+            exporter: Arc::clone(&self.worker) as Arc<dyn Exporter>,
+            film_strip: |_file, _size| Some(STRIP.to_vec()),
         };
         let ((end, ended), (give, ends)) = (mpsc::channel(), mpsc::channel());
         std::thread::spawn(move || {
@@ -249,7 +384,7 @@ impl Rig {
             });
             let _test_gone = end.send(served);
         });
-        let (post, model) = ends.recv_timeout(SOON).expect("the add-on is built");
+        let (post, model) = ends.recv().expect("the add-on is built");
         // Its pipe stands before its control thread first rests.
         clock.wait_rest(0);
         let (sender, events) = mpsc::channel();
@@ -277,7 +412,6 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        let _missing = self.keys().forget_secret(NAME);
         let _in_use = fs::remove_dir_all(&self.dir);
     }
 }
@@ -313,6 +447,7 @@ impl Running<'_> {
     /// Blocks until the page shows what `wanted` holds for, looking each time the add-on rests
     /// after an answer of one of its threads. The clock stands still.
     pub fn until(&self, wanted: impl Fn(&Model) -> bool) -> Model {
+        waits_for("the page");
         for answers in 0.. {
             self.clock.wait_answers(answers);
             let page = self.page();
@@ -320,7 +455,7 @@ impl Running<'_> {
                 return page;
             }
         }
-        unreachable!("the wait above ends with the test's watchdog")
+        unreachable!("every answer was counted")
     }
 
     /// Lets `seconds` of the clock pass, the recorder reporting each.
@@ -348,18 +483,51 @@ impl Running<'_> {
 
     /// Lets the add-on hear that no game runs, for longer than the gate asks.
     pub fn open_the_gate(&self) {
+        waits_for("the recorder is asked");
         let recorder = self.recorder.as_ref().expect(OWN);
-        recorder.asked.recv_timeout(SOON).expect("the add-on asks the recorder");
+        recorder.asked.recv().expect("the add-on asks the recorder");
         self.recorder_says(RecorderState::WaitingForGame);
         self.pass(62);
     }
 
     /// Runs the add-on's action `action` on `clip`; its job's number.
     pub fn invoke(&self, action: &str, clip: u128) -> u64 {
+        self.pick((action, None), clip)
+    }
+
+    /// Runs `action` with the answer `choice` to its question; its job's number.
+    pub fn pick(&self, (action, choice): (&str, Option<&str>), clip: u128) -> u64 {
         let job = self.jobs.fetch_add(1, Ordering::Relaxed);
-        let clip = Some(ClipId::from_u128(clip).to_string());
-        self.send(&ToAddon::Invoke { job, action: action.to_owned(), clip, choice: None });
+        let clip = Some(clip_id(clip).to_string());
+        let (action, choice) = (action.to_owned(), choice.map(str::to_owned));
+        self.send(&ToAddon::Invoke { job, action, clip, choice });
         job
+    }
+
+    /// The entries of the menu of `clip` in an app that copies a job's text, or in an older one.
+    pub fn menu(&self, clip: u128, copies_text: bool) -> Vec<Action> {
+        let ask = self.jobs.fetch_add(1, Ordering::Relaxed);
+        let clips = vec![clip_id(clip).to_string()];
+        self.send(&ToAddon::ClipActions { ask, clips, copies_text, video: None });
+        self.message("the menu", |message| match message {
+            FromAddon::Actions { ask: asked, offers } if *asked == ask => {
+                Some(offers.iter().flat_map(|offer| offer.actions.clone()).collect())
+            }
+            _ => None,
+        })
+    }
+
+    /// The sentence and the text for the clipboard `job` ended with; `Err` when it failed.
+    pub fn copied(&self, job: u64) -> Result<(Option<String>, Option<String>), String> {
+        self.message("the job ends", |message| match message {
+            FromAddon::Done { job: done, sentence, copies, .. } if *done == job => {
+                Some(Ok((sentence.clone(), copies.clone())))
+            }
+            FromAddon::Failed { job: done, sentence } if *done == job => {
+                Some(Err(sentence.clone()))
+            }
+            _ => None,
+        })
     }
 
     pub fn send(&self, command: &ToAddon) {
@@ -368,9 +536,10 @@ impl Running<'_> {
 
     /// The first message `pick` takes, past every other.
     pub fn message<T>(&self, what: &str, pick: impl Fn(&FromAddon) -> Option<T>) -> T {
+        waits_for(what);
         let mut last = None;
         loop {
-            match self.events.recv_timeout(SOON) {
+            match self.events.recv() {
                 Ok(AddonEvent::Notice(message)) => {
                     if let Some(picked) = pick(&message) {
                         return picked;
@@ -384,7 +553,7 @@ impl Running<'_> {
 
     /// Blocks until the add-on said that the sidecar of `clip` changed.
     pub fn changed(&self, clip: u128) {
-        let clip = ClipId::from_u128(clip).to_string();
+        let clip = clip_id(clip).to_string();
         self.message("the clip changes", |message| {
             matches!(message, FromAddon::ClipChanged { clip: changed } if *changed == clip)
                 .then_some(())
@@ -434,7 +603,7 @@ impl Running<'_> {
         self.recorder =
             Some(FakeRecorder::start(&self.recorder_pipe, state.clone(), self.ended_reports));
         self.pass(seconds);
-        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv_timeout(SOON));
+        let asked = self.recorder.as_ref().map(|recorder| recorder.asked.recv());
         assert_eq!(asked, Some(Ok(())), "the add-on finds the recorder");
         self.recorder_says(state);
     }
@@ -442,7 +611,7 @@ impl Running<'_> {
     /// Ends the program and waits for its end.
     pub fn stop(self) {
         self.send(&ToAddon::Shutdown);
-        let ended = self.ended.recv_timeout(SOON).expect("the program ends");
+        let ended = self.ended.recv().expect("the program ends");
         assert_eq!(ended.expect(OWN), Ended::Stopped);
     }
 }

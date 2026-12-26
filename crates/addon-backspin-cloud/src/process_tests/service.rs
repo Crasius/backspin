@@ -1,11 +1,17 @@
-//! A stand-in for the service and its store on one loopback port, written from the contract: the
+//! A stand-in for the service and its store on a loopback port, written from the contract: the
 //! sign-in's three addresses, the account, the space, the uploads with their parts, the objects
-//! and their signed addresses. A test sets what it answers ([`StandIn::set`]) and reads what it
+//! and their signed addresses, the links. A test sets what it answers ([`StandIn::set`]) and reads what it
 //! was asked ([`StandIn::calls`]).
 //!
 //! It is strict where the real one is: a part with another length than signed, without its
-//! `Content-MD5`, or with an `x-amz-` header is refused, a spent refresh token ends the sign-in,
-//! and a call without the last access token gets 401.
+//! `Content-MD5`, or with an `x-amz-` header is refused, and a call without the last access token
+//! gets 401. The refresh token spent last is taken once more, for an answer that was lost; any other
+//! spent one ends the sign-in.
+//!
+//! Every run of the add-on gets a port of its own ([`StandIn::next_door`]), and the stand-in hears
+//! nothing more on the one before. A run ends inside the test's process, so a thread of it can
+//! outlive it, which the program's end rules out for the real one; such a thread spent the refresh
+//! token of the next run and ended its sign-in.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -15,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use bsp_cloud::verify::{Md5, expected_etag};
 use serde_json::{Value, json};
 
-use super::rig::{OWN, SOON};
+use super::rig::{OWN, waits_for};
 
 /// The bytes of a part a stalling store takes first.
 const STALLS_AT: u64 = 1000;
@@ -46,12 +52,19 @@ pub struct State {
     pub plan: Option<&'static str>,
     pub email: &'static str,
     pub limit: u64,
+    /// The plan's `canShare`; `None` is a service from before the links, without their calls.
+    pub can_share: Option<bool>,
+    /// The links by their ids, each as the app described it.
+    pub shares: BTreeMap<String, Value>,
+    pub blocked: bool,
     pub deletion_at: Option<String>,
     pub uploads: BTreeMap<String, Upload>,
     pub objects: BTreeMap<String, Object>,
     ids: u32,
     /// The tokens that hold now, and how many were given out.
     refresh: Option<String>,
+    /// The refresh token spent last, until it is taken once more.
+    spent: Option<String>,
     access: Option<String>,
     given: u32,
     pub revoked: u32,
@@ -65,6 +78,8 @@ pub struct State {
     pub once: Vec<(&'static str, &'static str, u16, Value)>,
     /// The host its signed addresses name in place of its own.
     pub foreign: Option<&'static str>,
+    /// The answers to a refresh it loses from now on: the tokens are spent, the connection closes.
+    pub loses_refreshes: u32,
     /// It keeps the answer to a sign-out until this is false again.
     pub holds_sign_outs: bool,
     /// The store stalls in the middle of every part from this number on.
@@ -72,7 +87,7 @@ pub struct State {
     /// Parts it stalled in so far.
     pub stalled: u32,
     /// Every call as `METHOD path`, without the query.
-    calls: Vec<String>,
+    pub calls: Vec<String>,
     /// Connections accepted and still open.
     pub opened: u32,
     pub open: u32,
@@ -83,6 +98,11 @@ impl State {
     fn id(&mut self) -> String {
         self.ids += 1;
         format!("00000000-0000-7000-8000-{:012x}", self.ids)
+    }
+
+    /// The address of the link `id`; none may reach a log.
+    pub fn link(&self, id: &str) -> String {
+        format!("http://127.0.0.1:{}/s/veiled-{id}", self.port)
     }
 
     /// Whether it was asked `call`.
@@ -151,27 +171,39 @@ fn form(text: &str) -> BTreeMap<String, String> {
 impl StandIn {
     /// A service with a running plan of `limit` bytes.
     pub fn start(limit: u64) -> Self {
+        let plan = Some("Active");
+        let state = State { limit, plan, email: "ada@example.com", ..State::default() };
+        let service = Self(Arc::new((Mutex::new(state), Condvar::new())));
+        service.next_door();
+        service
+    }
+
+    /// Listens on a new port from now on, and on no other (module doc).
+    pub fn next_door(&self) -> u16 {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect(OWN);
         let port = listener.local_addr().expect(OWN).port();
-        let plan = Some("Active");
-        let state = State { port, limit, plan, email: "ada@example.com", ..State::default() };
-        let service = Self(Arc::new((Mutex::new(state), Condvar::new())));
-        let serving = service.clone();
+        self.set(|state| state.port = port);
+        let serving = self.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let service = serving.clone();
-                service.set(|state| {
-                    state.opened += 1;
-                    state.open += 1;
+                let is_heard = service.set(|state| {
+                    let is_heard = state.port == port;
+                    state.opened += u32::from(is_heard);
+                    state.open += u32::from(is_heard);
+                    is_heard
                 });
+                if !is_heard {
+                    return;
+                }
                 std::thread::spawn(move || {
-                    service.serve(&stream);
+                    service.serve(&stream, port);
                     let _gone = stream.shutdown(Shutdown::Both);
                     service.set(|state| state.open -= 1);
                 });
             }
         });
-        service
+        port
     }
 
     pub fn port(&self) -> u16 {
@@ -194,11 +226,11 @@ impl StandIn {
         self.now().calls.iter().filter(|call| call.contains(part)).count()
     }
 
-    /// Blocks until `wanted` holds; the bound only fails the test.
+    /// Blocks until `wanted` holds.
     pub fn until(&self, what: &str, wanted: impl Fn(&State) -> bool) {
-        let wait = self.0.1.wait_timeout_while(self.now(), SOON, |state| !wanted(state));
-        let (state, timeout) = wait.unwrap_or_else(PoisonError::into_inner);
-        assert!(!timeout.timed_out(), "{what}: {:?}", state.calls);
+        waits_for(what);
+        let held = self.0.1.wait_while(self.now(), |state| !wanted(state));
+        drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 
     /// A refresh token of a sign-in that holds.
@@ -235,13 +267,23 @@ impl StandIn {
         format!("{back}?code=hush-code&state={}", asked["state"])
     }
 
-    fn serve(&self, stream: &TcpStream) {
+    fn serve(&self, stream: &TcpStream, port: u16) {
         let mut reader = BufReader::new(stream);
-        while let Some(call) = self.read(&mut reader) {
+        while let Some(call) = self.read(&mut reader, port) {
             if call.path == "/connect/revoke" {
                 self.until("the sign-out is let go on", |state| !state.holds_sign_outs);
             }
-            let reply = self.set(|state| answer(state, &call));
+            let reply = self.set(|state| (state.port == port).then(|| answer(state, &call)));
+            let Some(reply) = reply else { return };
+            let is_lost = call.path == "/connect/token"
+                && self.set(|state| {
+                    let left = state.loses_refreshes.checked_sub(1);
+                    state.loses_refreshes = left.unwrap_or(0);
+                    left.is_some()
+                });
+            if is_lost {
+                return;
+            }
             let mut head = format!("HTTP/1.1 {} X\r\n", reply.status);
             for (name, value) in &reply.headers {
                 head.extend([*name, ": ", value, "\r\n"]);
@@ -257,7 +299,7 @@ impl StandIn {
         }
     }
 
-    fn read(&self, reader: &mut BufReader<&TcpStream>) -> Option<Call> {
+    fn read(&self, reader: &mut BufReader<&TcpStream>, port: u16) -> Option<Call> {
         let mut line = String::new();
         reader.read_line(&mut line).ok().filter(|read| *read > 0)?;
         let mut words = line.split_whitespace();
@@ -272,7 +314,9 @@ impl StandIn {
             headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
         }
         let length: u64 = headers.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
-        self.set(|state| state.calls.push(format!("{method} {path}")));
+        self.set(|state| {
+            (state.port == port).then(|| state.calls.push(format!("{method} {path}")))
+        })?;
         let number: Option<u32> = path.rsplit('/').next().and_then(|number| number.parse().ok());
         let from = self.now().stalls_from.filter(|_| method == "PUT");
         let is_stalled = from.is_some_and(|from| number.is_some_and(|number| number >= from));
@@ -339,6 +383,11 @@ fn connect(state: &mut State, call: &Call) -> Reply {
             reply(200, &state.tokens())
         }
         "refresh_token" if state.refresh.as_ref() == Some(&of("refresh_token")) => {
+            state.spent = state.refresh.take();
+            reply(200, &state.tokens())
+        }
+        "refresh_token" if state.spent.as_ref() == Some(&of("refresh_token")) => {
+            state.spent = None;
             reply(200, &state.tokens())
         }
         _ => {
@@ -357,8 +406,12 @@ fn api(state: &mut State, call: &Call) -> Reply {
     match (&*call.method, &*steps) {
         ("GET", ["account"]) => {
             let plan = state.plan.map(|status| {
-                json!({ "id": "Space250Gb", "gigabytes": 250, "status": status,
-                        "paidThrough": "2027-01-18T10:00:00+00:00", "cancelAtPeriodEnd": false })
+                let mut plan = json!({ "id": "Space250Gb", "gigabytes": 250, "status": status,
+                        "paidThrough": "2027-01-18T10:00:00+00:00", "cancelAtPeriodEnd": false });
+                if let Some(can_share) = state.can_share {
+                    plan["canShare"] = json!(can_share);
+                }
+                plan
             });
             reply(
                 200,
@@ -411,6 +464,48 @@ fn api(state: &mut State, call: &Call) -> Reply {
             state.uploads.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
         }
         (_, ["storage", "uploads", id, what]) => upload(state, id, what, &body),
+        (method, ["shares", rest @ ..]) if state.can_share.is_some() => {
+            shares(state, (method, rest), body)
+        }
+        _ => missing(),
+    }
+}
+
+fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {
+    match call {
+        ("GET", []) => {
+            let row = |(id, share): (&String, &Value)| {
+                json!({ "id": id, "objectId": share["objectId"], "url": state.link(id),
+                        "title": share["title"], "quality": share["quality"],
+                        "createdAt": "2027-01-18T10:00:00+00:00", "views": 3,
+                        "blocked": state.blocked })
+            };
+            let rows: Vec<Value> = state.shares.iter().map(row).collect();
+            reply(200, &json!({ "shares": rows }))
+        }
+        ("POST", []) => {
+            if state.can_share != Some(true) {
+                return reply(403, &problem("sharing-not-allowed"));
+            }
+            let object = |name: &str| body[name].as_str().map(str::to_owned);
+            let is_stored =
+                |id: Option<String>| id.is_none_or(|id| state.objects.contains_key(&id));
+            if object("objectId").is_none()
+                || !["objectId", "posterId", "previewId"].into_iter().map(object).all(is_stored)
+            {
+                return missing();
+            }
+            let held = state.shares.iter().find(|(_, share)| share["objectId"] == body["objectId"]);
+            let held = held.map(|(id, _)| id.clone());
+            let status = if held.is_some() { 200 } else { 201 };
+            let id = held.unwrap_or_else(|| state.id());
+            state.shares.insert(id.clone(), body);
+            let created = "2027-01-18T10:00:00+00:00";
+            reply(status, &json!({ "id": id, "url": state.link(&id), "createdAt": created }))
+        }
+        ("DELETE", [id]) => {
+            state.shares.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
+        }
         _ => missing(),
     }
 }

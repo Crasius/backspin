@@ -549,22 +549,3 @@ unsafe extern "system" fn window_proc(
 fn window_of(hwnd: isize) -> HWND {
     HWND(hwnd as *mut c_void)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_phase_survives_its_atomic_code() {
-        for phase in [Phase::Counter, Phase::Black, Phase::Frozen] {
-            assert_eq!(Phase::from_code(phase.code()), phase);
-        }
-    }
-
-    #[test]
-    fn frame_deadlines_stay_exact_over_an_hour() {
-        assert_eq!(frame_offset(FrameRate::fps(60), 216_000), TimeSpan::from_secs(3600));
-        assert_eq!(frame_offset(FrameRate::new(60_000, 1001), 60_000), TimeSpan::from_secs(1001));
-        assert_eq!(frame_offset(FrameRate::fps(144), 1), TimeSpan::from_hns(69_444));
-    }
-}

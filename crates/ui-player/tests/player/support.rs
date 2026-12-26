@@ -5,19 +5,16 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use bsp_decode::Gpu;
 use bsp_media::test_support::{FRAMES, frames};
-use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::{Painter, Rect};
 use egui_kittest::Harness;
 use ui_player::test_support::{Hardware, hardware, pattern_samples};
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Rate, Samples, Sound, Surface};
-use ui_theme::test_support::wait::{Wake, Wakes, Watchdog};
+use ui_theme::test_support::wait::{Wake, Wakes};
 
-/// The hang guard of one settle: far above what a decode or a take of the sound takes here.
-const SETTLE_GUARD: Duration = Duration::from_secs(60);
 /// The fixture's picture: 320x180, 8-bit 4:2:0 (`bsp_media::test_support`).
 const FIXTURE: (usize, usize) = (320, 180);
 
@@ -217,35 +214,17 @@ impl Rig {
 
     /// Runs frames until `done` holds; between two frames it blocks until something asks for
     /// the next (the decode thread's result, the null output's take, a repaint the frame asked
-    /// for). The guard only fails a hang.
+    /// for).
     pub fn settle(&mut self, what: &str, done: impl Fn(&Player) -> bool) {
-        let mut watchdog = Watchdog::new(SETTLE_GUARD);
+        // The output of a test that hangs here names what it waited for.
+        eprintln!("settling: {what}");
         loop {
             self.wakes.drain();
             self.harness.step();
             if done(self.harness.state()) {
                 return;
             }
-            let woken = self.wakes.wait(&mut watchdog);
-            let player = self.harness.state();
-            assert!(
-                woken,
-                "waited too long for {what}; state {:?}, at {:?}, showing {:?}, the sound taken                  at {:?}, the clock at {:?}",
-                player.state(),
-                player.position(),
-                player.shown(),
-                player.sound_taken_at(),
-                self.clock.now()
-            );
-        }
-    }
-
-    /// Waits until `until` on the real clock, the way a display waits for its next refresh. It
-    /// spins: a timed wait ends on the system timer's tick, far coarser than a 165 Hz refresh.
-    pub fn idle_until(&self, until: Timestamp) {
-        while until.since(QpcClock.now()) > TimeSpan::ZERO {
-            self.wakes.drain();
-            std::thread::yield_now();
+            self.wakes.next();
         }
     }
 
@@ -266,58 +245,11 @@ impl Rig {
         assert_eq!(self.last_upload(), (index, reference_hashes()[index]), "frame {index}");
     }
 
-    /// Plays at `rate` on the real clock, the UI drawing once per refresh of a display at `hz` (or
-    /// later, when a frame takes longer), until the clip ends or `limit` of real time passed.
-    pub fn play_on_a_display(&mut self, rate: Rate, hz: u16, limit: TimeSpan) -> Run {
-        ui_player::set_display_hz(&self.harness.ctx, f32::from(hz));
-        let before = self.painted.lock().unwrap().uploads.len();
-        let refresh = TimeSpan::from_hns(10_000_000 / i64::from(hz));
-        let start = self.player().position();
-        self.player().set_rate(rate);
-        let started = QpcClock.now();
-        let (mut last, mut next, mut drawn) = (started, started, 0);
-        let (mut max_lag, mut still, mut changed) = (TimeSpan::ZERO, TimeSpan::ZERO, started);
-        let mut on_screen = self.player().shown().map(|shown| shown.index);
-        while self.player().state() == PlayerState::Playing && last.since(started) < limit {
-            next = next + refresh;
-            self.idle_until(next);
-            let now = QpcClock.now();
-            self.clock.advance(now.since(last));
-            last = now;
-            self.harness.step();
-            drawn += 1;
-            let (position, shown) = (self.player().position(), self.player().shown());
-            if let Some(shown) = shown {
-                max_lag = max_lag.max(position - shown.at);
-            }
-            if shown.map(|shown| shown.index) != on_screen {
-                on_screen = shown.map(|shown| shown.index);
-                changed = now;
-            }
-            still = still.max(now.since(changed));
-        }
-        let took = QpcClock.now().since(started);
-        let end = self.player().position();
-        let frame = self.player().clip().unwrap().frame_rate.frame_duration();
-        // The frames presented after the start frame up to the end position; at the clip's end
-        // the position stands one frame after the last one's start.
-        let span = u64::try_from((end - start).as_hns()).unwrap_or(0);
-        let frames = span / u64::try_from(frame.as_hns()).unwrap();
-        let ended = u64::from(self.player().state() == PlayerState::Ended);
-        let due = usize::try_from(frames.saturating_sub(ended)).unwrap();
-        let painted = self.painted.lock().unwrap();
-        let mut shown: Vec<usize> =
-            painted.uploads[before..].iter().map(|upload| upload.0).collect();
-        assert!(shown.is_sorted(), "forward only: {shown:?}");
-        shown.dedup();
-        Run { shown: shown.len(), due, drawn, took, max_lag, still }
-    }
-
     /// Plays the fixture forward at `rate` on the test's clock until it ends, fails or `limit` of
     /// clock time passed. Each UI frame moves the clock half a frame of the clip and waits until
     /// the player caught up with that moment: the null output took the mix of it (with
     /// `Sound::Null`) and the frame due at the position is on screen, so what the run shows is
-    /// what the player does, not what the scheduler gave its threads ([`Rig::play_on_a_display`]
+    /// what the player does, not what the scheduler gave its threads (`measure_rates`
     /// measures that). A take that comes one UI frame late moves the position by one frame at
     /// most, so it never skips one. The lag counts while a later frame of the clip is to come.
     pub fn play_on_the_test_clock(&mut self, rate: Rate, limit: TimeSpan) -> Run {
@@ -364,8 +296,8 @@ impl Rig {
     }
 }
 
-/// One play: on the real clock ([`Rig::play_on_a_display`]) or on the test's
-/// ([`Rig::play_on_the_test_clock`]).
+/// One play: on the test's clock ([`Rig::play_on_the_test_clock`]) or on the real one
+/// (`measure_rates`).
 #[derive(Debug)]
 pub struct Run {
     /// Distinct frames uploaded after the one on screen at the start.

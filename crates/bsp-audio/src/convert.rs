@@ -118,8 +118,6 @@ fn i32_to_f32(value: i32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::time::{Clock, QpcClock};
-
     use super::*;
 
     fn decode(format: SourceFormat, bytes: &[u8]) -> Vec<f32> {
@@ -161,37 +159,5 @@ mod tests {
         assert!(SourceFormat::from_wave(WAVE_FORMAT_PCM, 1, 8_000, 8, 1).is_err());
         assert!(SourceFormat::from_wave(WAVE_FORMAT_PCM, 2, 48_000, 16, 2).is_err());
         assert!(SourceFormat::from_wave(WAVE_FORMAT_IEEE_FLOAT, 0, 48_000, 32, 0).is_err());
-    }
-
-    #[test]
-    #[ignore = "bench: release mode on request, `cargo test --release -p bsp-audio --lib -- \
-                --ignored bench --nocapture`"]
-    fn bench_to_stereo_cost() {
-        const SECONDS: usize = 10;
-        let mono16 = SourceFormat { rate: 48_000, channels: 1, kind: SampleKind::I16 };
-        for (name, format) in
-            [("float stereo", SourceFormat::FLOAT_STEREO_48K), ("i16 mono", mono16)]
-        {
-            let bytes: Vec<u8> = (0..48_000 * SECONDS * format.bytes_per_frame())
-                .map(|i| u8::try_from(i % 251).unwrap())
-                .collect();
-            let mut out = Vec::with_capacity(48_000 * SECONDS * 2);
-            // 10 ms per call, the size of a WASAPI period.
-            let piece = 480 * format.bytes_per_frame();
-            let took = (0..5)
-                .map(|_| {
-                    out.clear();
-                    let start = QpcClock.now();
-                    for chunk in bytes.chunks(piece) {
-                        format.to_stereo(std::hint::black_box(chunk), &mut out);
-                    }
-                    QpcClock.now().since(start)
-                })
-                .min()
-                .unwrap();
-            std::hint::black_box(&out);
-            let ms = took.as_secs_f64() * 1_000.0 / f64::from(u32::try_from(SECONDS).unwrap());
-            println!("to_stereo of {name}: {ms:.3} ms per second of audio");
-        }
     }
 }

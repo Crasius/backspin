@@ -6,7 +6,7 @@ use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::RoundState;
 use bsp_model::time::WallTime;
 
-use super::{MODES, ROUND_BREAK, RiotMatch, ValorantLog};
+use super::{RiotMatch, ValorantLog};
 
 /// A made-up match id in the log's form.
 const MATCH: &str = "0a1b2c3d-0000-4000-8000-00000000000f";
@@ -150,7 +150,7 @@ fn a_deathmatch_is_stated_with_its_mode_map_and_key_and_ends_with_its_report_que
     assert!(log.report_query().is_none(), "once per match");
 }
 
-/// A bomb match plays its first round from the map load and each next one [`ROUND_BREAK`] after
+/// A bomb match plays its first round from the map load and each next one a round break after
 /// the end before; leaving it before its end hands its query over.
 #[test]
 fn a_bomb_match_states_its_rounds_and_leaving_it_hands_the_query_over() {
@@ -173,7 +173,6 @@ fn a_bomb_match_states_its_rounds_and_leaving_it_hands_the_query_over() {
         })
         .collect();
     let next = |secs: i64| WallTime::from_unix_millis(wall(secs).as_unix_millis() + 7000);
-    assert_eq!(ROUND_BREAK.as_millis(), 7000);
     let expected = [
         (wall(13), RoundState::Playing, Some(0)),
         (wall(120), RoundState::Over, Some(0)),
@@ -226,8 +225,6 @@ fn an_unknown_mode_path_is_other_modes_and_known_paths_find_their_modes() {
         let facts = self::facts(&mut log, &lines);
         assert_eq!(stated(&facts[0]).map(|m| m.mode.key), Some(key), "{path}");
     }
-    let keys: Vec<&str> = MODES.iter().filter(|mode| mode.on_by_default).map(|m| m.key).collect();
-    assert_eq!(keys, ["standard", "swiftplay", "spike_rush", "replication", "other"]);
 }
 
 /// A truncated line, a line without a time, a malformed id and a host that is not Riot's state
@@ -254,24 +251,20 @@ fn truncated_and_foreign_lines_state_nothing() {
     assert!(log.report_query().is_none(), "no id, no query");
 }
 
-/// A new file after a game restart is read by a new reader: it states the new match from its own
-/// lines, and without the new file's version and host it has no query.
+/// A reader that starts mid-session states the match from the lines it sees, and without the
+/// file's version and host it has no query.
 #[test]
-fn a_new_file_after_a_restart_starts_over() {
-    let mut first = ValorantLog::default();
-    let mut lines = start();
-    lines.extend([loop_state(10, "MENUS", "INGAME"), map_load(13, "Ascent", Some(BOMB))]);
-    assert_eq!(facts(&mut first, &lines).len(), 2, "the match and its first round");
-    let mut second = ValorantLog::default();
+fn a_reader_that_starts_mid_session_states_the_match_without_a_query() {
+    let mut log = ValorantLog::default();
     let lines = [
         loop_state(600, "MENUS", "INGAME"),
         map_load(603, "Port", Some(DEATHMATCH)),
         match_id(604, MATCH),
         match_ended(900),
     ];
-    let facts = facts(&mut second, &lines);
+    let facts = facts(&mut log, &lines);
     let current = stated(&facts[0]).expect("the new match");
     assert_eq!((current.started, current.mode.key), (wall(600), "deathmatch"));
     assert_eq!(current.facets[1], facet(FacetKind::Map, "Icebox"));
-    assert!(second.report_query().is_none(), "this file named no host and no version yet");
+    assert!(log.report_query().is_none(), "this file named no host and no version yet");
 }

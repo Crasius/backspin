@@ -41,21 +41,29 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
 
 /// Whether the search `query` (trimmed, lower case, not empty) finds `row` of `group`: a row that
 /// shows ([`shows`]) whose label, hint, group's title, page's name or other words hold every word
-/// of the query. The targets' row is also found by the words of every game's targets, which the
+/// of the query, in the language in use or in English. The targets' row is also found by the words of every game's targets, which the
 /// games declare (`rules::search_words`).
 pub(crate) fn matches(page: &SettingsPage, group: &GroupDef, row: &RowDef, query: &str) -> bool {
     if !shows(page, row) {
         return false;
     }
-    let mut haystack =
-        format!("{} {} {} {}", row.label.text(page), group.title, group.page.label(), row.also);
-    if let Some(hint) = row.hint {
+    let mut haystack = row.label.text(page).into_owned();
+    let texts = [Some(group.title), Some(group.page.title()), row.also];
+    let mut add = |words: &str| {
         haystack.push(' ');
-        haystack.push_str(&hint.text(page));
+        haystack.push_str(words);
+    };
+    add(row.label.source());
+    for text in texts.into_iter().flatten() {
+        add(text.get());
+        add(text.source());
+    }
+    if let Some(hint) = row.hint {
+        add(&hint.text(page));
+        add(hint.source());
     }
     if row.id == RowId::Targets {
-        haystack.push(' ');
-        haystack.push_str(rules::search_words());
+        add(rules::search_words());
     }
     let haystack = haystack.to_lowercase();
     query.split_whitespace().all(|word| haystack.contains(word))

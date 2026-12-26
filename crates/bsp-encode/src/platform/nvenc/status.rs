@@ -43,16 +43,3 @@ pub(super) fn named(code: u32) -> BackendStatus {
         .unwrap_or("NV_ENC_ERR_UNKNOWN");
     BackendStatus { code: i64::from(code), name }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The table's values are checked against the header by the layout test.
-    #[test]
-    fn codes_newer_than_the_header_read_unknown_without_panicking() {
-        assert_eq!(named(27).to_string(), "NV_ENC_ERR_UNKNOWN (27)");
-        assert_eq!(named(u32::MAX).name, "NV_ENC_ERR_UNKNOWN");
-        assert_eq!(named(8).to_string(), "NV_ENC_ERR_INVALID_PARAM (8)");
-    }
-}

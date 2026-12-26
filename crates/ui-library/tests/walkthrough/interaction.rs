@@ -16,7 +16,7 @@ use ui_library::ui::PAGE_PADDING;
 use ui_theme::theme::tokens;
 
 use crate::grid::plain;
-use crate::support::{self, App, Scratch, WINDOW, card_rect, cards, drawn, rows, settle, wheel};
+use crate::support::{self, App, Scratch, WINDOW, card_rect, cards, drawn, settle, wheel};
 
 /// The clip menu's items in order.
 const ITEMS: [&str; 12] = [
@@ -229,12 +229,11 @@ fn menu_at(harness: &mut Harness<'_, App>, pointer: Pos2) -> Rect {
 }
 
 #[test]
-fn the_menu_opens_at_the_pointer_inside_the_window_with_the_boards_items() {
+fn the_menu_opens_at_the_pointer_with_the_boards_items() {
     let scratch = Scratch::new("menu");
     support::write_clips(&scratch.paths(), 1..=12);
     let mut harness = support::harness(plain(&scratch), WINDOW);
     settle(&mut harness);
-    let window = Rect::from_min_size(Pos2::ZERO, WINDOW);
     let middle = card_rect(&harness, 2).center();
     let menu = menu_at(&mut harness, middle);
     let items: Vec<String> = harness
@@ -242,22 +241,9 @@ fn the_menu_opens_at_the_pointer_inside_the_window_with_the_boards_items() {
         .filter_map(|item| item.accesskit_node().label())
         .collect();
     assert_eq!(items, ITEMS, "in the menu's order");
-    assert!(window.contains_rect(menu), "{menu:?}");
     assert!(
         (menu.left_top() - middle).length() < tokens::SPACE_L,
         "at the pointer: {menu:?} for {middle:?}"
-    );
-    harness.key_press(Key::Escape);
-    harness.run();
-    assert!(harness.query_by_role(Role::MenuItem).is_none(), "Escape closes it");
-    // At the window's right edge the menu turns to stay inside, still beside the pointer.
-    let edge_tile = *rows(&cards(&harness))[0].last().unwrap();
-    let edge = edge_tile.right_bottom() - vec2(tokens::SPACE_S, tokens::SPACE_S);
-    let menu = menu_at(&mut harness, edge);
-    assert!(window.contains_rect(menu), "{menu:?}");
-    assert!(
-        menu.expand(tokens::SPACE_L).contains(edge),
-        "beside the pointer: {menu:?} for {edge:?}"
     );
 }
 

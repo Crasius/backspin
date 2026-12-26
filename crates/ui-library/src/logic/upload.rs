@@ -10,7 +10,9 @@
 //! stays. The card carries the short form ([`pill`]); the tooltip, the screen reader and the
 //! viewer's header carry the sentence ([`sentence`]).
 
+use bsp_i18n::{Value, t};
 use std::path::PathBuf;
+use ui_theme::theme::icons;
 
 /// Where an upload stands (`bsp_addon::message::slot::Phase` in the library's words).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,11 @@ pub struct Live {
     pub done_at: Option<f64>,
     /// A picture on this PC and a few words, for a card that shows nothing else.
     pub portrait: Option<(PathBuf, String)>,
+    /// The pill's icon, where the phase's own does not say what runs (a job of the app's).
+    pub icon: Option<icons::Icon>,
+    /// The step of a job in several, from 1, and how many there are: `progress` counts that step
+    /// alone, and the bar has a piece for each, a short one for the last, which finishes the job.
+    pub step: Option<(u8, u8)>,
 }
 
 /// The "Uploaded" moment stands this long before it fades (our own: long enough to be seen after a
@@ -81,13 +88,17 @@ impl Live {
 /// quiet (a plain line in a calm tone, a done upload after its moment).
 pub fn pill(live: &Live, now: f64) -> Option<String> {
     match live.upload {
-        Some(Upload::Queued) => Some(live.badge.clone().unwrap_or_else(|| "Queued".to_owned())),
-        Some(Upload::Going) => {
-            Some(live.fraction().map_or_else(|| "Uploading".to_owned(), percent))
+        Some(Upload::Queued) => {
+            Some(live.badge.clone().unwrap_or_else(|| t!("upload.queued").to_owned()))
         }
-        Some(Upload::Waiting) => Some(live.badge.clone().unwrap_or_else(|| "Waiting".to_owned())),
-        Some(Upload::Failed) => Some("Upload failed".to_owned()),
-        Some(Upload::Done) => live.is_moment(now).then(|| "Uploaded".to_owned()),
+        Some(Upload::Going) => {
+            Some(live.fraction().map_or_else(|| t!("upload.going").to_owned(), percent))
+        }
+        Some(Upload::Waiting) => {
+            Some(live.badge.clone().unwrap_or_else(|| t!("upload.waiting").to_owned()))
+        }
+        Some(Upload::Failed) => Some(t!("upload.failed").to_owned()),
+        Some(Upload::Done) => live.is_moment(now).then(|| t!("upload.done").to_owned()),
         None if live.is_warning => live.words.clone(),
         None => None,
     }
@@ -98,9 +109,9 @@ pub fn pill(live: &Live, now: f64) -> Option<String> {
 pub fn sentence(live: &Live) -> Option<String> {
     let words = live.words.as_deref();
     Some(match live.upload {
-        Some(Upload::Queued) => words.unwrap_or("Queued for upload").to_owned(),
+        Some(Upload::Queued) => words.unwrap_or(t!("upload.queued_for")).to_owned(),
         Some(Upload::Going) => {
-            let mut said = words.unwrap_or("Uploading").to_owned();
+            let mut said = words.unwrap_or(t!("upload.going")).to_owned();
             let mut parts = Vec::new();
             parts.extend(live.fraction().map(percent));
             parts.extend(live.rate.filter(|rate| *rate > 0).map(rate));
@@ -112,14 +123,14 @@ pub fn sentence(live: &Live) -> Option<String> {
             said
         }
         Some(Upload::Waiting) => match words {
-            Some(why) => format!("Waiting to upload. {why}"),
-            None => "Waiting to upload.".to_owned(),
+            Some(why) => t!("upload.waits_why", why),
+            None => t!("upload.waits").to_owned(),
         },
         Some(Upload::Failed) => match words {
-            Some(why) => format!("Upload failed. {why}"),
-            None => "Upload failed.".to_owned(),
+            Some(why) => t!("upload.failed_why", why),
+            None => t!("upload.failed_plain").to_owned(),
         },
-        Some(Upload::Done) => words.unwrap_or("Uploaded").to_owned(),
+        Some(Upload::Done) => words.unwrap_or(t!("upload.done")).to_owned(),
         None => return live.words.clone(),
     })
 }
@@ -170,11 +181,11 @@ pub fn rate(bytes_per_second: u64) -> String {
     #[expect(clippy::cast_precision_loss, reason = "a rate for the user's eyes")]
     let rate = bytes_per_second as f64;
     if rate >= 1e9 {
-        format!("{:.1} GB/s", rate / 1e9)
+        t!("upload.rate.gb", rate = Value::decimal(rate / 1e9, 1))
     } else if rate >= 1e6 {
-        format!("{:.1} MB/s", rate / 1e6)
+        t!("upload.rate.mb", rate = Value::decimal(rate / 1e6, 1))
     } else {
-        format!("{:.0} KB/s", (rate / 1e3).max(1.0))
+        t!("upload.rate.kb", rate = Value::decimal((rate / 1e3).max(1.0), 0))
     }
 }
 
@@ -184,9 +195,9 @@ pub fn left(live: &Live) -> Option<String> {
     let rate = live.rate.filter(|rate| *rate > 0)?;
     let seconds = total.saturating_sub(done).div_ceil(rate);
     Some(match seconds {
-        0..60 => "under a minute left".to_owned(),
-        60..5_400 => format!("about {} min left", seconds.div_ceil(60)),
-        _ => format!("about {} h left", seconds.div_ceil(3_600)),
+        0..60 => t!("upload.left.under_a_minute").to_owned(),
+        60..5_400 => t!("upload.left.minutes", count = seconds.div_ceil(60)),
+        _ => t!("upload.left.hours", count = seconds.div_ceil(3_600)),
     })
 }
 

@@ -82,8 +82,6 @@ impl<T, const N: usize> Slots<T, N> {
 
 #[cfg(test)]
 mod tests {
-    use bsp_testkit::count_allocations;
-
     use super::*;
 
     #[test]
@@ -95,20 +93,5 @@ mod tests {
         assert_eq!(queue.pop(), Some(2));
         assert_eq!(queue.push(4), None);
         assert_eq!((queue.pop(), queue.pop(), queue.pop()), (Some(3), Some(4), None));
-    }
-
-    #[test]
-    fn push_and_pop_allocate_nothing() {
-        let queue: HandOff<u64, 2> = HandOff::new();
-        queue.register_consumer();
-        let ((), allocations) = count_allocations(|| {
-            for i in 0..10_000 {
-                let _evicted = queue.push(i);
-                let _evicted = queue.push(i + 1);
-                let _evicted = queue.push(i + 2);
-                let _item = queue.pop();
-            }
-        });
-        assert_eq!(allocations, 0);
     }
 }

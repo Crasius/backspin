@@ -22,11 +22,12 @@
 //!   memory stay bounded however slow the UI is.
 //! - **Waking.** The thread parks when it has nothing to do. The UI unparks it with every command
 //!   and after it took outputs or frames, the output stream's error handler unparks it for a
-//!   reopen, and while sound plays it wakes every `sound::REFILL` to top up the rings. It wakes the
-//!   UI (`Wake`) only for a result the UI waits for: the clip opened or failed, the frame a seek
-//!   asked for, a full output channel. With the feature `test-support` it wakes for every output
-//!   it sends: a test that drives the clock has no timer that draws a played frame when it is
-//!   due, so a frame that comes after its time wakes the test instead (`worker::awaited`).
+//!   reopen, and the output unparks it when the sound has work for it: a segment taken on, rings to
+//!   top up (`audio::mixer`, The decode thread's wake). It wakes the UI (`Wake`) only for a result
+//!   the UI waits for: the clip opened or failed, the frame a seek asked for, the first frame of a
+//!   play, a full output channel. With the feature `test-support` it wakes for every output it
+//!   sends: a test that drives the clock has no timer that draws a played frame when it is due, so
+//!   a frame that comes after its time wakes the test instead (`worker::awaited`).
 //! - **Closing.** Dropping the handle drops the command channel and unparks the thread; it notices
 //!   between two samples and returns, dropping the file, the decoders, the device stream and the
 //!   rings (UM-02). The handle does not join: an exact seek in a long GOP takes a few frames'
@@ -176,7 +177,6 @@ impl Progress {
 #[cfg(feature = "test-support")]
 pub(crate) mod alive {
     use std::sync::{Condvar, Mutex, PoisonError};
-    use std::time::Duration;
 
     static COUNT: Mutex<usize> = Mutex::new(0);
     static ENDED: Condvar = Condvar::new();
@@ -199,13 +199,10 @@ pub(crate) mod alive {
         }
     }
 
-    /// Waits up to `limit` until no decode thread runs; whether none does.
-    pub(crate) fn none_within(limit: Duration) -> bool {
+    /// Blocks until no decode thread runs.
+    pub(crate) fn wait_none() {
         let count = COUNT.lock().unwrap_or_else(PoisonError::into_inner);
-        let (count, _timeout) = ENDED
-            .wait_timeout_while(count, limit, |count| *count > 0)
-            .unwrap_or_else(PoisonError::into_inner);
-        *count == 0
+        drop(ENDED.wait_while(count, |count| *count > 0));
     }
 }
 

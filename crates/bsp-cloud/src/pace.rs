@@ -33,6 +33,7 @@ use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use bsp_i18n::Kept;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::Bitrate;
 
@@ -108,19 +109,37 @@ impl TokenBucket {
 
 /// How far a transfer is, read by the uploader's status and the app's progress bar from
 /// another thread.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
     /// Every byte handed to the target, also those of a piece that failed and went again: what
     /// left this PC, which `done` forgets on a `take_back`.
     sent: AtomicU64,
-    problem: Mutex<Option<String>>,
+    problem: Mutex<Option<Kept>>,
+    /// Hears the bytes done and the total after every change ([`Progress::telling`]).
+    told: Option<Told>,
 }
+
+/// Hears how far a transfer is, on the threads that move its bytes.
+pub type Told = Box<dyn Fn(u64, u64) + Send + Sync>;
 
 impl Progress {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A progress that tells `told` how far it is after every change, for a job that shows it
+    /// without a look of its own.
+    pub fn telling(told: Told) -> Self {
+        Self { told: Some(told), ..Self::default() }
+    }
+
+    fn tell(&self) {
+        if let Some(told) = &self.told {
+            let (done, total) = self.bytes();
+            told(done, total);
+        }
     }
 
     /// Bytes moved so far, and the bytes of the whole transfer.
@@ -137,18 +156,20 @@ impl Progress {
     }
 
     /// The failure the transfer is waiting out, in words; `None` while it runs.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Kept> {
         self.problem.lock().map_or(None, |problem| problem.clone())
     }
 
     pub fn begin(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
+        self.tell();
     }
 
     pub(crate) fn add(&self, bytes: u64) {
         self.done.fetch_add(bytes, Ordering::Relaxed);
         self.sent.fetch_add(bytes, Ordering::Relaxed);
+        self.tell();
     }
 
     /// Takes back the bytes of a piece that failed and goes up again.
@@ -156,9 +177,10 @@ impl Progress {
         let _before = self.done.try_update(Ordering::Relaxed, Ordering::Relaxed, |done| {
             Some(done.saturating_sub(bytes))
         });
+        self.tell();
     }
 
-    pub fn set_problem(&self, problem: Option<String>) {
+    pub fn set_problem(&self, problem: Option<Kept>) {
         if let Ok(mut held) = self.problem.lock() {
             *held = problem;
         }
@@ -216,10 +238,11 @@ impl<'a> Pace<'a> {
             return Ok(want);
         };
         loop {
-            let asked = bucket.lock().map_err(|_| poisoned())?.take(want, self.clock.now());
+            let now = self.clock.now();
+            let asked = bucket.lock().map_err(|_| poisoned())?.take(want, now);
             match asked {
                 Ok(granted) => return Ok(granted),
-                Err(span) if self.wait.wait(span) => return Err(stopped_error()),
+                Err(span) if self.wait.wait(now, span) => return Err(stopped_error()),
                 Err(_) => {}
             }
         }

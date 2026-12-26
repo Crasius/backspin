@@ -3,6 +3,7 @@
 //! frame step buttons, a side panel's section head (`.sh`) and its dividers, the control row's separators (`.vr`), a
 //! label in a row, and the speeds.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
     Color32, FontId, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -23,8 +24,13 @@ pub(super) const SECTION: f32 = 40.0;
 /// The side panel's inner room at either side.
 pub(super) const SIDE_PAD: f32 = tokens::SPACE_L;
 /// The speeds of the segmented control (0.75 and 1.25 stay on the keys).
-pub(super) const SPEEDS: [(&str, u16); 5] =
-    [("0.25\u{d7}", 25), ("0.5\u{d7}", 50), ("1\u{d7}", 100), ("1.5\u{d7}", 150), ("2\u{d7}", 200)];
+pub(super) const SPEEDS: [(Text, u16); 5] = [
+    (text!("speeds.quarter"), 25),
+    (text!("speeds.half"), 50),
+    (text!("speeds.one"), 100),
+    (text!("speeds.more"), 150),
+    (text!("speeds.double"), 200),
+];
 
 /// The play button's id: the walkthroughs find the page's transport by it.
 pub fn play_disc_id() -> Id {
@@ -32,9 +38,8 @@ pub fn play_disc_id() -> Id {
 }
 
 /// The tooltips of Trim's two saves, on the control row and on the full-screen trim bar.
-pub(super) const SAVE_NEW_TIP: &str = "Write the kept part to a new clip, losslessly (Enter)";
-pub(super) const CUT_TIP: &str =
-    "Cut this clip's own file down to the kept part. This cannot be undone.";
+pub(super) const SAVE_NEW_TIP: Text = text!("save.new_tip");
+pub(super) const CUT_TIP: Text = text!("save.cut_tip");
 
 /// The panels' grounds and edges (the head draws its own line, `super::head`).
 pub(super) fn panels(ui: &Ui, places: &Places) {
@@ -96,8 +101,8 @@ pub(super) fn frame_steps(ui: &mut Ui) -> Option<i64> {
     let mut step = None;
     // The tooltips are `Action::tooltip`'s words, written out: the button borrows them.
     let buttons = [
-        (Action::PreviousFrame, "Previous frame (,)", -1),
-        (Action::NextFrame, "Next frame (.)", 1),
+        (Action::PreviousFrame, t!("controls.previous_frame"), -1),
+        (Action::NextFrame, t!("controls.next_frame"), 1),
     ];
     for (action, tip, frames) in buttons {
         if Button::icon(action.icon(), tip).show(ui).clicked() {
@@ -163,7 +168,7 @@ pub(super) fn speeds(
     speed: Speed,
     arrow_keepers: &mut Vec<Id>,
 ) -> Option<Speed> {
-    let labels = SPEEDS.map(|(label, _)| label);
+    let labels = SPEEDS.map(|(label, _)| label.get());
     // The ids `tabs::segmented` gives its parts in this `ui`.
     let parts = labels.iter().enumerate();
     arrow_keepers
@@ -175,7 +180,7 @@ pub(super) fn speeds(
 
 /// The speeds' width as [`speeds`] lays them out in `look` with `speed` chosen.
 pub(super) fn speeds_width(ui: &Ui, look: tabs::Segments, speed: Speed) -> f32 {
-    tabs::segmented_width(ui, look, &SPEEDS.map(|(label, _)| label), chosen_speed(speed))
+    tabs::segmented_width(ui, look, &SPEEDS.map(|(label, _)| label.get()), chosen_speed(speed))
 }
 
 /// The part of `speed`, past the end for a speed of the keys alone.

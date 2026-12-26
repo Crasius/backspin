@@ -27,6 +27,7 @@
 use std::collections::HashMap;
 use std::io;
 
+use bsp_i18n::t;
 use bsp_integration::{HistoryValue, StatsDef, StatsError, StatsRun};
 use bsp_model::time::WallTime;
 
@@ -165,7 +166,7 @@ impl Watcher {
         if pending.tries < TRIES {
             return None;
         }
-        let failure = format!("{}: never read in full: {}", pending.name, pending.why);
+        let failure = t!("stats.never_read", file = &pending.name, why = &pending.why);
         self.forget(entry);
         Some(Found::Failed(failure))
     }

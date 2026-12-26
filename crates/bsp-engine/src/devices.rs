@@ -78,7 +78,7 @@ impl Devices {
             .map_err(|error| error.to_string())
             .and_then(|device| asked_of(&device).map_err(|error| error.to_string()));
         let support = asked.unwrap_or_else(|error| {
-            tracing::info!("no hardware encoder on adapter {luid:#x}: {error}");
+            tracing::info!("no hardware encoder on adapter {luid:#x}: {error:?}");
             EncodeSupport::default()
         });
         known.insert(luid, support);

@@ -12,7 +12,7 @@ use std::{env, fs};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_events::poll::GetError;
-use bsp_events::report::loopback_get;
+use bsp_events::report::loopback_body;
 use serde::Deserialize;
 
 use crate::history;
@@ -46,7 +46,7 @@ pub fn reach(lockfile: &str) -> Result<impl Fn(&str) -> Result<Vec<u8>, String>,
     let (port, header) = login(lockfile).ok_or("the lockfile did not read")?;
     let root = game_league::GAME.poll.as_ref().ok_or("League has no root certificate")?.root_pem;
     Ok(move |path: &str| {
-        loopback_get((port, root), path, ("Authorization", &header))
+        loopback_body((port, root), path, ("Authorization", &header))
             .map_err(|error: GetError| error.to_string())
     })
 }

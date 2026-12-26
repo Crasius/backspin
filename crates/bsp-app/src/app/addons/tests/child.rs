@@ -1,18 +1,18 @@
 //! The cross-process path: a real add-on program, this test binary started as a child.
 
+use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use bsp_addon::message::{FromAddon, ToAddon, Track};
 use bsp_ipc::{AddonServer, addon_pipe_name};
-use bsp_model::time::QpcClock;
 use ui_player::{ClipSource, PlayerState};
 
-use super::{Temp, copied, found, play, ready, switched_on, until};
+use super::{Temp, copied, found, play, ready, standing_clock, switched_on, until};
 use crate::app::addons::Addons;
 use crate::app::addons::fake::{self, Serve};
 use crate::app::addons::link::LinkState;
+use crate::app::addons::platform::Ready;
 use crate::app::walkthrough::clips::Clip;
 
 /// The child's environment: the add-on id it serves and the clip it plays.
@@ -42,16 +42,22 @@ fn a_real_addon_program_is_started_greeted_played_from_and_killed() {
             ])
             .env(CHILD_ID, &addon.id)
             .env(CHILD_CLIP, &video)
-            .stdin(Stdio::null())
+            // Its end, which this process holds, ends the stand-in.
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
         *started.lock().unwrap() = Some(spawned);
         Ok(())
     });
-    let dial = Arc::new(crate::app::addons::dial::PipeDial::new(start));
-    let mut addons =
-        Addons::new(vec![found(&id, bsp_addon::CONTRACT)], dial, super::wake(), Arc::new(QpcClock));
+    let mut dial = crate::app::addons::dial::PipeDial::new(start);
+    dial.start_wait = None;
+    let mut addons = Addons::new(
+        vec![found(&id, bsp_addon::CONTRACT)],
+        Arc::new(dial),
+        super::wake(),
+        standing_clock(),
+    );
     addons.follow(&switched_on(&id));
     ready(&addons, &id);
     let streamer = addons.streamer();
@@ -92,7 +98,8 @@ fn the_stand_in_addon() {
     let sender: Arc<Mutex<Option<bsp_ipc::PipeSender<bsp_ipc::AddonPipe>>>> = Arc::default();
     let replies = Arc::clone(&sender);
     let manifest = fake::manifest(&id);
-    let server = AddonServer::start(&addon_pipe_name(&id).unwrap(), move |client, message| {
+    let pipe = addon_pipe_name(&id).unwrap();
+    let server = AddonServer::start(&pipe, move |client, message| {
         let reply = match message {
             ToAddon::Hello { .. } => FromAddon::Welcome {
                 contract: bsp_addon::CONTRACT,
@@ -116,8 +123,9 @@ fn the_stand_in_addon() {
     })
     .unwrap();
     *sender.lock().unwrap() = Some(server.notices().clone());
-    // Serves until the parent kills it; a parent that died leaves it to end with the time limit.
-    #[expect(clippy::disallowed_methods, reason = "the stand-in's main thread only waits")]
-    std::thread::sleep(Duration::from_secs(60));
+    // As the kit's `program::serve`, once the pipe is served.
+    Ready::of(&pipe).unwrap().announce();
+    // Serves until the parent kills it; one that died closed its end of the pipe.
+    let _parent_gone = std::io::stdin().read(&mut [0; 1]);
     drop(server);
 }

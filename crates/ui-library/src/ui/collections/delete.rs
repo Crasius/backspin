@@ -7,6 +7,7 @@
 //! (`crate::sources::Writes`, `bsp_model::collection::member::cleaned`): nothing shows it, and no
 //! sidecar is written for it alone.
 
+use bsp_i18n::t;
 use bsp_model::collection::{Collection, CollectionId};
 use egui::{Id, Ui};
 use ui_widgets::controls::buttons::Button;
@@ -18,7 +19,7 @@ use crate::ui::{Page, View};
 fn said(page: &Page<'_>, id: CollectionId) -> Option<(String, String, String)> {
     let collections = page.shelf.collections();
     let held = collections.get(id)?;
-    let heading = format!("Delete \u{201c}{}\u{201d}?", held.name());
+    let heading = t!("collections.remove.title", name = held.name());
     let below: Vec<&str> = collections
         .subtree(id)
         .into_iter()
@@ -27,20 +28,13 @@ fn said(page: &Page<'_>, id: CollectionId) -> Option<(String, String, String)> {
         .collect();
     let subs = match below.as_slice() {
         [] => String::new(),
-        [one] => format!("Its sub-collection, {one}, goes with it."),
+        [one] => t!("collections.remove.one_sub", name = *one),
         [rest @ .., last] => {
-            format!(
-                "Its {} sub-collections, {} and {last}, go with it.",
-                below.len(),
-                rest.join(", ")
-            )
+            let names = rest.join(", ");
+            t!("collections.remove.subs", count = below.len(), names, last = *last)
         }
     };
-    let clips = match page.shelf.index.count(id) {
-        0 => "No clip is in it; your library stays as it is.".to_owned(),
-        1 => "The 1 clip stays in your library.".to_owned(),
-        count => format!("The {count} clips stay in your library."),
-    };
+    let clips = t!("collections.remove.clips", count = page.shelf.index.count(id));
     Some((heading, subs, clips))
 }
 
@@ -59,8 +53,9 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
             dialog::text(ui, words);
         }
         dialog::foot(ui, |ui| {
-            let delete = Button::danger("Delete collection").show(ui);
-            let cancel = Button::secondary("Cancel").tooltip("Keep it (Esc)").show(ui);
+            let delete = Button::danger(t!("collections.remove.yes")).show(ui);
+            let cancel = Button::secondary(t!("collections.remove.no"));
+            let cancel = cancel.tooltip(t!("collections.remove.no_tip")).show(ui);
             let is_first = ui.memory(|memory| {
                 memory.focused().is_none_or(|focused| focused != delete.id && focused != cancel.id)
             });

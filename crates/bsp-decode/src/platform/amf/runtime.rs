@@ -18,6 +18,7 @@ use bsp_media::VideoConfig;
 use bsp_media::codec::av1::Chroma;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma};
+use bsp_model::time::{Clock, QpcClock, Timestamp};
 use bsp_sdk::RuntimeError;
 use bsp_sdk::amf::amf_sys::{
     AMF_CODEC_NOT_SUPPORTED, AMF_EOF, AMF_NOT_SUPPORTED, AMF_OK, AMF_REPEAT, AMF_SURFACE_NV12,
@@ -29,7 +30,7 @@ use windows::core::PCWSTR;
 
 use super::objects::{DecodeComponent, DecodeContext, Input};
 use super::picture::{Shape, host_picture};
-use super::session::{Engine, Polled};
+use super::session::{Engine, Pause, Polled};
 use super::sys::{
     AMF_ACCEL_HARDWARE, AMF_DECODER_NOT_PRESENT, AMF_INVALID_RESOLUTION, AMF_NOT_FOUND,
     AMF_SURFACE_AYUV, AMF_SURFACE_FORMAT_NOT_SUPPORTED, AMF_SURFACE_Y410, AMF_TIMESTAMP_MODE,
@@ -344,6 +345,24 @@ impl Engine for Runtime {
         self.component.drain()
     }
 
+    fn now(&self) -> Timestamp {
+        QpcClock.now()
+    }
+
+    fn pause(&mut self, pause: Pause) {
+        match pause {
+            Pause::Yield => std::thread::yield_now(),
+            Pause::Sleep => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "AMF's decoder has no blocking query; the session's wait polls it \
+                              (module `session`, Waiting)"
+                )]
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
     fn flush(&mut self) -> AmfResult {
         self.last = None;
         self.component.flush()
@@ -434,21 +453,6 @@ mod tests {
     }
 
     #[test]
-    fn a_runtime_that_does_not_load_asks_for_a_driver_update_and_opens_nothing() {
-        let missing = RuntimeError::Missing { detail: String::new() };
-        let entry = RuntimeError::EntryPointMissing { name: "AMFInit" };
-        let old = RuntimeError::TooOld { detail: String::new() };
-        for (error, state) in [
-            (missing, RuntimeState::Missing),
-            (entry, RuntimeState::TooOld("AMFInit")),
-            (old, RuntimeState::TooOld("AMF 1.5.3 (AMFInit)")),
-        ] {
-            let stop = Err(Stop::Error(runtime_error(&error)));
-            assert_eq!(choice(&STREAM, stop, Ok(())), (Err(DecodeError::Runtime(state)), vec![]));
-        }
-    }
-
-    #[test]
     fn caps_and_component_statuses_that_refuse_the_stream_name_what_the_card_lacks() {
         let refused = |stream: &Stream, why| Err(refused(stream, why));
         let ten = Stream { bit_depth: 10, ..STREAM };
@@ -494,7 +498,6 @@ mod tests {
             fail.0,
             Err(DecodeError::Failed { backend: Backend::Amf, call: "AMFComponent::Init", code: 1 })
         );
-        assert_eq!(fail.0.unwrap_err().sentence(), "The graphics card's decoder failed.");
     }
 
     /// Regression: AMF before 1.4.30 answers `AMF_NOT_FOUND` for

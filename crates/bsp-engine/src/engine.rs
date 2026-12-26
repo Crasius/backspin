@@ -15,6 +15,7 @@ use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 
+use bsp_i18n::t;
 use bsp_input::LogReader;
 use bsp_model::control::{
     DeviceInfo, GpuInfo, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
@@ -33,7 +34,7 @@ use crate::control::{
 /// Why the engine did not start.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    #[error("the engine's threads did not start: {0}")]
+    #[error("{}", t!("session.threads", error = .0.to_string()))]
     Thread(#[from] std::io::Error),
 }
 
@@ -99,35 +100,20 @@ impl Engine {
         status.running.iter().map(|run| run.game.clone()).collect()
     }
 
-    /// The first status the control thread publishes that meets `wanted`, or `None` when none
-    /// did within `within`; woken by each publish (a test seam: the e2e tests wait on the control
-    /// thread, not on a clock). `wanted` runs under the status lock and must not ask the engine.
-    #[cfg(test)]
-    pub(crate) fn status_within(
-        &self,
-        within: std::time::Duration,
-        mut wanted: impl FnMut(&PipelineStatus) -> bool,
-    ) -> Option<PipelineStatus> {
-        let status = self.shared.status.lock().unwrap_or_else(PoisonError::into_inner);
-        let (status, timeout) = self
-            .shared
-            .published
-            .wait_timeout_while(status, within, |status| !wanted(status))
-            .unwrap_or_else(PoisonError::into_inner);
-        (!timeout.timed_out()).then(|| status.clone())
-    }
-
-    /// [`Engine::status_within`] where `guard` is only the hang guard: a status that does not
-    /// come within it fails the test with `what` and the last status.
+    /// Blocks until the control thread publishes a status that meets `wanted`, woken by each
+    /// publish (a test seam: the e2e tests wait on the control thread, not on a clock). `wanted`
+    /// runs under the status lock and must not ask the engine.
     #[cfg(test)]
     pub(crate) fn await_status(
         &self,
-        what: &str,
-        guard: std::time::Duration,
-        wanted: impl FnMut(&PipelineStatus) -> bool,
+        mut wanted: impl FnMut(&PipelineStatus) -> bool,
     ) -> PipelineStatus {
-        self.status_within(guard, wanted)
-            .unwrap_or_else(|| panic!("{what} within {guard:?}: {:?}", self.status()))
+        let status = self.shared.status.lock().unwrap_or_else(PoisonError::into_inner);
+        self.shared
+            .published
+            .wait_while(status, |status| !wanted(status))
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn start_in(
@@ -166,11 +152,11 @@ impl Pipeline for Engine {
         match self.sender.try_send(ControlMessage::Command(command)) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
-                let reason = "The recorder is busy; try again".to_owned();
+                let reason = t!("session.busy").to_owned();
                 (self.sink)(PipelineEvent::CommandFailed { what, reason });
             }
             Err(TrySendError::Disconnected(_)) => {
-                let reason = "The recording pipeline has stopped".to_owned();
+                let reason = t!("session.stopped").to_owned();
                 (self.sink)(PipelineEvent::CommandFailed { what, reason });
             }
         }

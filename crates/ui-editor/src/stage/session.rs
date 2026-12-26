@@ -7,6 +7,7 @@
 //! tooltips, the moments, the details) or rewritten into the same buffer only when its value
 //! changes ([`TimeText`], [`Readout`]), so a frame allocates no string (UR-02).
 
+use bsp_i18n::{language, t};
 use bsp_model::clip::Trim;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
@@ -14,7 +15,7 @@ use egui::Id;
 
 use super::jobs::OpKind;
 use super::overlay::Overlay;
-use super::{Neighbour, Shows};
+use super::{Editor, Neighbour, Shows};
 use crate::logic::frames::Grid;
 use crate::logic::moments::{self, FeedKill, Group, Moment};
 use crate::logic::timecode::{self, Form, TimeText};
@@ -132,7 +133,8 @@ impl Readout {
     pub fn span(&mut self, start: TimeSpan, end: TimeSpan) -> &str {
         let key = (start.as_millis().max(0) / 100, end.as_millis().max(0) / 100);
         if self.shown != Some(key) {
-            self.text = format!("{} to {}", timecode::tenths(start), timecode::tenths(end));
+            self.text =
+                t!("time.span", start = timecode::tenths(start), end = timecode::tenths(end));
             self.shown = Some(key);
         }
         &self.text
@@ -142,7 +144,8 @@ impl Readout {
     pub fn seconds(&mut self, length: TimeSpan) -> &str {
         let tenths = length.as_millis().max(0) / 100;
         if self.shown != Some((tenths, 0)) {
-            self.text = format!("{}.{} s", tenths / 10, tenths % 10);
+            let seconds = format!("{}{}{}", tenths / 10, language().decimal, tenths % 10);
+            self.text = t!("time.seconds", seconds);
             self.shown = Some((tenths, 0));
         }
         &self.text
@@ -192,6 +195,7 @@ impl Default for Texts {
 }
 
 /// The Viewer's details, made once per clip.
+#[derive(Default)]
 pub(super) struct Details {
     pub length: String,
     pub size: String,
@@ -224,6 +228,8 @@ pub(super) struct Session {
     /// The clip's events, after Trim's title.
     pub events: String,
     /// The Viewer's "12 of 418": where the clip stands in the library's order and filter.
+    /// The clip's place among the listed ones and their number, and "3 of 12".
+    pub place_at: Option<(usize, usize)>,
     pub place: String,
     pub details: Details,
     /// Where the clip's run stands (module doc of `super`, Playing on).
@@ -270,36 +276,20 @@ impl Session {
         let sidecar = &entry.sidecar;
         let grid = Grid::estimate(sidecar.video.frame_rate, sidecar.duration);
         let range = TrimRange::from_saved(sidecar.trim, &grid);
-        let tip = |step: Step| {
-            let title = neighbours[step.slot()].as_ref().map(|neighbour| neighbour.title.as_str());
-            words::neighbour_tip(step, title)
-        };
-        let around = |step: Step| {
-            neighbours[step.slot()].as_ref().map_or_else(String::new, |neighbour| {
-                let sidecar = &neighbour.entry.sidecar;
-                let meta = words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes);
-                format!("{meta}, {}", timecode::clock(sidecar.duration))
-            })
-        };
-        let moments = moments::of_clip(sidecar, &[]);
-        let details = Details {
-            length: timecode::clock(sidecar.duration),
-            size: entry.size.to_string(),
-            saved_by: words::saved_by(sidecar),
-        };
-        Self {
-            meta: words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes),
-            events: words::events(sidecar),
-            place: place.map(|(at, of)| format!("{at} of {of}")).unwrap_or_default(),
-            details,
+        let mut session = Self {
+            meta: String::new(),
+            events: String::new(),
+            place_at: place,
+            place: String::new(),
+            details: Details::default(),
             course: Course::Plays,
             shows: Shows::Nothing,
             grid,
             is_counted: false,
             range,
             legacy: sidecar.trim.is_some(),
-            groups: moments::groups(&moments),
-            moments,
+            groups: Vec::new(),
+            moments: Vec::new(),
             keep: vec![true; sidecar.audio.len()],
             drag: None,
             hover: Hover::default(),
@@ -312,8 +302,8 @@ impl Session {
             has_levels: false,
             texts: Texts::default(),
             overlay: None,
-            neighbour_tips: [tip(Step::Previous), tip(Step::Next)],
-            neighbour_meta: [around(Step::Previous), around(Step::Next)],
+            neighbour_tips: Default::default(),
+            neighbour_meta: Default::default(),
             entry,
             copy_line: None,
             feed: (None, Vec::new()),
@@ -322,6 +312,40 @@ impl Session {
             pending_favourite: None,
             pending_tags: None,
             neighbours,
+        };
+        session.write_words(now, offset_minutes);
+        session
+    }
+
+    /// Writes the words it keeps: when it opens, and again in another language.
+    pub fn write_words(&mut self, now: WallTime, offset_minutes: i32) {
+        let sidecar = &self.entry.sidecar;
+        self.meta = words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes);
+        self.events = words::events(sidecar);
+        self.place = self.place_at.map(|(at, of)| t!("place", at, of)).unwrap_or_default();
+        self.details = Details {
+            length: timecode::clock(sidecar.duration),
+            size: self.entry.size.to_string(),
+            saved_by: words::saved_by(sidecar),
+        };
+        self.moments = moments::of_clip(sidecar, &self.feed.1);
+        self.groups = moments::groups(&self.moments);
+        let tip = |step: Step| {
+            let neighbour = self.neighbours[step.slot()].as_ref();
+            words::neighbour_tip(step, neighbour.map(|neighbour| neighbour.title.as_str()))
+        };
+        let around = |step: Step| {
+            self.neighbours[step.slot()].as_ref().map_or_else(String::new, |neighbour| {
+                let sidecar = &neighbour.entry.sidecar;
+                let meta = words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes);
+                format!("{meta}, {}", timecode::clock(sidecar.duration))
+            })
+        };
+        self.neighbour_tips = [tip(Step::Previous), tip(Step::Next)];
+        self.neighbour_meta = [around(Step::Previous), around(Step::Next)];
+        self.texts = Texts::default();
+        if let Some(overlay) = &mut self.overlay {
+            overlay.write_words();
         }
     }
 
@@ -438,5 +462,22 @@ impl Session {
             self.groups = moments::groups(&self.moments);
         }
         self.entry = entry;
+    }
+}
+
+impl Editor {
+    /// Whether a clip is open that has not the kills of `key` yet.
+    pub fn wants_feed(&self, key: u64) -> bool {
+        self.session.as_ref().is_some_and(|session| session.feed.0 != Some(key))
+    }
+
+    /// The kills behind the open clip's markers, for the strip's preview; the app sets them when
+    /// their `key` changed ([`Self::wants_feed`]).
+    pub fn set_feed(&mut self, key: u64, kills: Vec<FeedKill>) {
+        if let Some(session) = self.session.as_mut() {
+            session.moments = moments::of_clip(&session.entry.sidecar, &kills);
+            session.groups = moments::groups(&session.moments);
+            session.feed = (Some(key), kills);
+        }
     }
 }

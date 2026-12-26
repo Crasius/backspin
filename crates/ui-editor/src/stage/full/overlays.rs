@@ -10,6 +10,7 @@
 //! - **The keys sheet** (`.ovl`, `.sheet`): black at 62 % over everything and the 1000 wide sheet
 //!   with its three columns of keys from `logic::sheet`.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
     Area, Color32, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, WidgetInfo,
@@ -77,7 +78,7 @@ pub(super) fn feedback(ui: &Ui, stage: &mut Stage<'_>, foot: Pos2) {
     let ctx = ui.ctx().clone();
     let now = stage.tick.now;
     let moves = motion::is_on(&ctx);
-    if let Some((said, since)) = &stage.full.said {
+    if let Some((_, said, since)) = &stage.full.said {
         let age = now - since;
         let stands = f64::from(sizes::PILL_STANDS);
         let lasts = stands + if moves { f64::from(sizes::PILL_FADE) } else { 0.0 };
@@ -173,8 +174,13 @@ pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, picture: Rect) {
         first.map(|held| (held.texture.id(), held.size))
     });
     let card = next.map(|_| next_card_size(ui));
-    let replay_words =
-        text::line(ui, "Replay", TypeRole::Lead.font_at(14.0), PALETTE.text_control, f32::INFINITY);
+    let replay_words = text::line(
+        ui,
+        t!("full.replay"),
+        TypeRole::Lead.font_at(14.0),
+        PALETTE.text_control,
+        f32::INFINITY,
+    );
     let replay_height = sizes::REPLAY + REPLAY_GAP + replay_words.size().y;
     let width = sizes::REPLAY + card.map_or(0.0, |size| sizes::END_GAP + size.x);
     let left = room.center().x - width / 2.0;
@@ -183,7 +189,7 @@ pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, picture: Rect) {
         vec2(sizes::REPLAY, sizes::REPLAY),
     );
     let replay = ui.interact(disc, Id::unique("full screen replay"), Sense::click());
-    replay.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Replay"));
+    replay.widget_info(|| WidgetInfo::labeled(Role::Button, true, t!("full.replay")));
     let hover = ui_widgets::layout::row::hover_amount(ui, &replay);
     let ring = Stroke::new(1.0, white(0.18));
     ui.painter().circle(disc.center(), sizes::REPLAY / 2.0 - 0.5, white(0.10 + 0.06 * hover), ring);
@@ -279,7 +285,7 @@ fn next_card(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, first: Option<(Text
             ui.spacing_mut().item_spacing.x = 8.0;
             let play = button::text_button(
                 ui,
-                "Play next",
+                t!("full.play_next"),
                 (Kind::Primary, Height::Normal),
                 (Some(half), None),
             );
@@ -288,7 +294,7 @@ fn next_card(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, first: Option<(Text
             }
             let stay = button::text_button(
                 ui,
-                "Stay here",
+                t!("full.stay"),
                 (Kind::Secondary, Height::Normal),
                 (Some(half), None),
             );
@@ -328,7 +334,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
             );
             let title = text::line(
                 ui,
-                "Keys",
+                t!("full.keys"),
                 sizes::SHEET_TITLE.font(),
                 PALETTE.text_primary,
                 head.width(),
@@ -336,7 +342,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
             let title_rect = Rect::from_min_size(head.min, vec2(title.size().x, head.height()));
             let heading =
                 ui.interact(title_rect, Id::unique("full screen keys title"), Sense::hover());
-            heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, "Keys"));
+            heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, t!("full.keys")));
             ui.painter().galley(
                 pos2(head.left(), head.center().y - title.size().y / 2.0),
                 title,
@@ -347,7 +353,10 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
                 vec2(sizes::BUTTON, sizes::BUTTON),
             );
             let is_closed = ui_widgets::within(ui, close, |ui| {
-                IconButton::new(icons::X, "Close").tooltip("Close (Esc)").show(ui).clicked()
+                IconButton::new(icons::X, t!("full.close"))
+                    .tooltip(t!("full.close_key"))
+                    .show(ui)
+                    .clicked()
             });
             let top = head.bottom() + SHEET_HEAD.1;
             for (index, group) in sheet::SHEET.iter().enumerate() {
@@ -369,8 +378,13 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
 
 /// One column of the sheet: its title over its line, then its rows.
 fn key_group(ui: &Ui, group: &sheet::Group, head: Rect) {
-    let title =
-        text::line(ui, group.title, TypeRole::Group.font(), PALETTE.text_secondary, head.width());
+    let title = text::line(
+        ui,
+        group.title.get(),
+        TypeRole::Group.font(),
+        PALETTE.text_secondary,
+        head.width(),
+    );
     ui.painter().galley(
         pos2(head.left(), head.center().y - title.size().y / 2.0),
         title,
@@ -381,13 +395,21 @@ fn key_group(ui: &Ui, group: &sheet::Group, head: Rect) {
     for row in group.rows {
         let rect = Rect::from_min_size(pos2(head.left(), top), vec2(head.width(), KEY_ROW));
         top += KEY_ROW;
-        let read =
-            ui.interact(rect, Id::unique(("full screen key row", row.label)), Sense::hover());
-        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, row.label));
+        let read = ui.interact(
+            rect,
+            Id::unique(("full screen key row", row.label.source())),
+            Sense::hover(),
+        );
+        read.widget_info(|| WidgetInfo::labeled(Role::Label, true, row.label.get()));
         let caps_left = presses(ui, row.presses, pos2(rect.right(), rect.center().y));
         let room = (caps_left - KEY_ROW_GAP - rect.left()).max(0.0);
-        let label =
-            text::line(ui, row.label, TypeRole::Body.font_at(14.0), PALETTE.text_strong, room);
+        let label = text::line(
+            ui,
+            row.label.get(),
+            TypeRole::Body.font_at(14.0),
+            PALETTE.text_strong,
+            room,
+        );
         ui.painter().galley(
             pos2(rect.left(), rect.center().y - label.size().y / 2.0),
             label,
@@ -414,7 +436,8 @@ fn presses(ui: &Ui, presses: &[Press], right_center: Pos2) -> f32 {
             plus,
             PALETTE.text_faint,
         );
-        left = card::key_cap(ui, "Shift", pos2(plus_left - card::CAP_GAP, right_center.y)).left();
+        left = card::key_cap(ui, t!("keys.shift"), pos2(plus_left - card::CAP_GAP, right_center.y))
+            .left();
     }
     left
 }

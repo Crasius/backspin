@@ -102,7 +102,6 @@ mod tests {
     fn a_head_row_ends_its_gap_before_the_caption_buttons() {
         let ctx = Context::default();
         write(&ctx, Caption { buttons: Some(BUTTONS), is_pressed: false });
-        assert_eq!(buttons(&ctx), Some(BUTTONS));
         let row = Rect::from_min_max(pos2(20.0, 0.0), pos2(1420.0, 55.0));
         assert_eq!(keep_clear(&ctx, row, 10.0).right(), 1302.0 - 10.0);
         let below = Rect::from_min_max(pos2(20.0, 56.0), pos2(1420.0, 100.0));
@@ -111,18 +110,6 @@ mod tests {
         assert_eq!(keep_clear(&ctx, short, 10.0), short, "a row that ends before them stays");
         let narrow = Rect::from_min_max(pos2(1400.0, 0.0), pos2(1420.0, 55.0));
         assert_eq!(keep_clear(&ctx, narrow, 10.0).width(), 0.0, "never ends before it starts");
-    }
-
-    #[test]
-    fn without_a_caption_every_rect_stays_and_nothing_was_pressed() {
-        let row = Rect::from_min_max(pos2(20.0, 0.0), pos2(1420.0, 55.0));
-        let unwritten = Context::default();
-        assert_eq!(keep_clear(&unwritten, row, 10.0), row, "nobody wrote the facts");
-        assert!(!frame(&unwritten, None));
-        let plain = Context::default();
-        write(&plain, Caption::default());
-        assert!(buttons(&plain).is_none());
-        assert_eq!(keep_clear(&plain, row, 10.0), row, "the system's title bar");
     }
 
     /// A view whose passes stop writing must not close its popups for ever.

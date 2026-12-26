@@ -21,6 +21,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+use bsp_model::clip::words::facet as said;
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -175,7 +176,7 @@ fn games(shown: &[ClipEntry]) -> Vec<Choice> {
 fn facets(clips: &[&ClipEntry], kind: FacetKind) -> Vec<Choice> {
     let values = clips.iter().filter_map(|entry| entry.sidecar.facet(kind, &entry.video_path));
     ranked(count(values), |value| {
-        (Pick::Facet(Facet { kind, value: value.to_owned() }), value.to_owned())
+        (Pick::Facet(Facet { kind, value: value.to_owned() }), said(kind, value).to_owned())
     })
 }
 

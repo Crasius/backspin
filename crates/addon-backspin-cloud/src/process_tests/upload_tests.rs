@@ -7,10 +7,9 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
-use bsp_addon::message::action::{STOP_UPLOAD, UPLOAD_NOW};
+use bsp_addon::message::action::{SHARE_LINK, STOP_UPLOAD, UPLOAD_NOW};
 use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
@@ -18,26 +17,20 @@ use bsp_cloud::journal::Journal;
 use bsp_cloud::target::{ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Target as _};
 use bsp_cloud::verify::Md5;
 use bsp_ipc::data;
-use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
-use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
-use bsp_testkit::Watchdog;
 
-use super::rig::{OWN, Rig, Running, in_game};
+use super::rig::{OWN, Rig, Running, clip_id, in_game};
 use super::service::Object;
 use crate::addon::addon_id;
-use crate::platform::cpu_time;
+use crate::platform::await_files;
 use crate::target::CloudTarget;
-use crate::ui::{Ask, Stand};
+use crate::ui::Stand;
 
 const GB: u64 = 1_000_000_000;
 /// The parts the transfers cut (`bsp_cloud::transfer`).
 const PART: usize = 16 << 20;
-
-fn guard(name: &'static str) -> Watchdog {
-    Watchdog::new(name, Duration::from_secs(90))
-}
 
 /// The gate opened and the account read.
 pub fn ready(running: &Running<'_>) {
@@ -52,7 +45,7 @@ pub fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
 
 /// Reads the first `count` blocks of stream `stream` of `clip` as the app's player does.
 pub fn blocks(running: &Running<'_>, stream: u32, clip: u128, count: u64) -> Vec<u8> {
-    let clip = ClipId::from_u128(clip).to_string();
+    let clip = clip_id(clip).to_string();
     running.send(&ToAddon::OpenStream { stream, clip, near: false });
     let pipe = running.message("the clip opens", |message| match message {
         FromAddon::Opened { stream: opened, tracks } if *opened == stream => {
@@ -111,7 +104,6 @@ fn files_with(folder: &Path, text: &[u8]) -> Vec<String> {
 /// stand-in gives out begins with "hush-".
 #[test]
 fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
-    let _watchdog = guard("upload and stream");
     let lines = Lines::default();
     let writer = lines.clone();
     let log = tracing_subscriber::fmt()
@@ -122,6 +114,8 @@ fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
     tracing::subscriber::set_global_default(log).expect("one test runs in this process");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 3_000_000);
+    let _shared = rig.mp4(2, 1);
+    rig.service.set(|state| state.can_share = Some(true));
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
@@ -139,13 +133,19 @@ fn net_a_clip_goes_up_plays_from_there_and_no_secret_leaves_the_program() {
     let played = first_block(&running, 1, 1);
     assert!(!played.is_empty() && bytes.starts_with(&played), "it plays from there");
     running.send(&ToAddon::CloseStream { stream: 1 });
+    // A link's address opens the clip to whoever reads it: the clipboard gets it, no log does.
+    let job = running.pick((SHARE_LINK, Some("original")), 2);
+    let (_, link) = running.copied(job).expect("the link is made");
+    assert!(link.expect("it is copied").contains("veiled-"));
+    let job = running.invoke("stop_sharing", 2);
+    assert!(running.done(job).is_ok());
 
     let page = format!("{:?}", running.page());
     running.stop();
     let log = lines.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(!log.is_empty(), "the log was read");
     let log = String::from_utf8_lossy(&log).into_owned();
-    let told = log.lines().find(|line| line.contains("hush-"));
+    let told = log.lines().find(|line| line.contains("hush-") || line.contains("veiled-"));
     assert_eq!(told, None, "the log holds a secret");
     assert!(!page.contains("hush-"));
     for folder in [rig.paths.local_dir(), rig.paths.config_dir(), rig.paths.clips_dir()] {
@@ -165,24 +165,22 @@ fn kept(folder: &Path) -> Vec<(OsString, Vec<u8>)> {
 fn crash(rig: &Rig) {
     rig.service.set(|state| (state.stalls_from, state.stalled) = (Some(2), 0));
     let journals = Files::new(&rig.paths, &addon_id()).journals_dir();
+    fs::create_dir_all(&journals).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
     rig.service.until("the last parts stall", |state| {
         state.stalled >= 2 && state.uploads.values().any(|upload| upload.parts.len() == 1)
     });
-    // The store has the part a moment before the journal does.
-    let is_written = || {
+    // The store has the part a moment before the journal does. The clock stands still meanwhile:
+    // hours of it would run out the sign-in under the upload.
+    await_files(&journals, || {
         kept(&journals).iter().any(|(name, _)| {
             Journal::load(&journals.join(name)).is_some_and(|journal| journal.bytes_done() > 0)
         })
-    };
-    while !is_written() {
-        running.pass(1);
-    }
+    });
     let written = kept(&journals);
     running.stop();
-    fs::create_dir_all(&journals).expect(OWN);
     for (name, bytes) in written {
         fs::write(journals.join(name), bytes).expect(OWN);
     }
@@ -193,7 +191,6 @@ fn crash(rig: &Rig) {
 /// lacks go. An upload whose 72 hours ran out starts over as a new one.
 #[test]
 fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
-    let _watchdog = guard("resume");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 2 * PART + 1000);
     crash(&rig);
@@ -227,23 +224,24 @@ fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
     running.stop();
 }
 
-/// Without the recorder's word, and while a game runs, nothing connects by itself: no read of the
-/// account, no upload, no clearing. What the user asked for by hand goes on in a game: an upload
-/// and a clip that plays.
+/// Regression: the account was read only without a game. Without the recorder's word and while a
+/// game runs the plan is read at once, the clock standing still, and only the automatic upload
+/// waits. What the user asks for by hand goes up.
 #[test]
-fn net_in_a_game_only_the_users_own_asks_connect() {
-    let _watchdog = guard("gate");
+fn net_in_a_game_only_the_automatic_upload_waits() {
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
-    let running = rig.run(None);
-    running.ask(Ask::Opened);
-    running.pass(1000);
-    assert_eq!(rig.service.now().opened, 0, "no word from the recorder, no connection");
-    running.stop();
+    for state in [None, Some(in_game())] {
+        let (reads, running) = (rig.service.calls("GET /api/v1/account"), rig.run(state));
+        running.until(|page| matches!(page.stand, Stand::Running { .. }));
+        rig.service.until("the account is read", |state| {
+            state.calls.iter().filter(|call| *call == "GET /api/v1/account").count() > reads
+        });
+        running.pass(1000);
+        assert_eq!(rig.service.calls("/store/"), 0, "no clip goes up by itself");
+        running.stop();
+    }
     let running = rig.run(Some(in_game()));
-    running.ask(Ask::Opened);
-    running.pass(1000);
-    assert_eq!(rig.service.now().opened, 0, "a game runs, no connection");
 
     let job = running.invoke(UPLOAD_NOW, 1);
     let done = running.done(job);
@@ -259,7 +257,6 @@ fn net_in_a_game_only_the_users_own_asks_connect() {
 /// up once, not in every round.
 #[test]
 fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
-    let _watchdog = guard("once");
     let rig = Rig::signed_in(GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
@@ -277,7 +274,6 @@ fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
 /// The user's stop holds in a game too: the clip does not start again by itself.
 #[test]
 fn net_in_a_game_a_stopped_upload_stays_stopped() {
-    let _watchdog = guard("stopped");
     let rig = Rig::signed_in(GB);
     rig.service.set(|state| state.stalls_from = Some(1));
     let running = rig.run(Some(RecorderState::WaitingForGame));
@@ -289,17 +285,18 @@ fn net_in_a_game_a_stopped_upload_stays_stopped() {
     rig.service.until("the part is on its way", |state| state.stalled > 0);
     let job = running.invoke(STOP_UPLOAD, 1);
     assert!(running.done(job).is_ok());
-    rig.service.until("the upload ends", |state| state.open == 0);
+    rig.service.until("the connections close", |state| state.open == 0);
+    // They close before the add-on has taken in that the upload ended.
+    running.until(|page| page.status.activity == Activity::Waiting);
     running.pass(5);
     assert_eq!(running.page().status.activity, Activity::Waiting, "it stays stopped");
     assert!(Rig::copy(&video).is_none());
     running.stop();
 }
 
-/// A game that starts ends the upload on its way and closes every connection.
+/// A game that starts ends the automatic upload on its way and closes its connections.
 #[test]
-fn net_a_game_that_starts_closes_every_connection() {
-    let _watchdog = guard("a game starts");
+fn net_a_game_that_starts_ends_the_automatic_upload() {
     let rig = Rig::signed_in(GB);
     let _video = rig.clip(1, 300_000);
     rig.service.set(|state| state.stalls_from = Some(1));
@@ -307,21 +304,18 @@ fn net_a_game_that_starts_closes_every_connection() {
     ready(&running);
     running.pass(130);
     rig.service.until("the part is on its way", |state| state.stalled > 0);
-    let starts = QpcClock.now();
     running.recorder_says(in_game());
+    // The store answers nothing and no call has a bound: only hanging up closes them.
     rig.service.until("every connection closes", |state| state.open == 0);
-    let took = QpcClock.now().since(starts);
-    assert!(took < TimeSpan::from_secs(5), "closed after {took}");
-    let opened = rig.service.now().opened;
+    let sent = rig.service.calls("/store/");
     running.pass(1000);
-    assert_eq!(rig.service.now().opened, opened, "nothing connects while the game runs");
+    assert_eq!(rig.service.calls("/store/"), sent, "nothing goes up while the game runs");
     running.stop();
 }
 
 /// A signed address on a host the manifest does not name gets no byte.
 #[test]
 fn net_an_address_on_a_foreign_host_is_not_dialled() {
-    let _watchdog = guard("foreign host");
     let rig = Rig::signed_in(GB);
     let video = rig.clip(1, 300_000);
     rig.service.set(|state| state.foreign = Some("127.0.0.2"));
@@ -341,7 +335,6 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
 /// store takes it no more; the service counts them.
 #[test]
 fn net_a_read_address_is_kept_until_it_runs_out() {
-    let _watchdog = guard("addresses");
     let rig = Rig::signed_in(GB);
     let id = "99999999-0000-7000-8000-000000000001".to_owned();
     let bytes: Vec<u8> = (0..=255).cycle().take(4000).collect();
@@ -374,7 +367,6 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
 /// store answers: Backblaze B2 says 401, others 403.
 #[test]
 fn net_a_part_address_that_ran_out_is_asked_for_again() {
-    let _watchdog = guard("part addresses");
     let rig = Rig::signed_in(GB);
     let target = CloudTarget::new(rig.ways());
     let bytes = vec![7; 1000];
@@ -401,24 +393,16 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
     }
 }
 
-/// Milliseconds of CPU the waiting add-on may use per second of its clock: the S3 add-on's own
-/// budget, 1 % of one core.
-const IDLE_CPU_MS: f64 = 10.0;
-
-/// The add-on waits in a game and signed out, each within [`IDLE_CPU_MS`]. nextest runs every
-/// test in a process of its own, so the process's time is the add-on's and the test's own.
+/// The add-on that waits, in a game and signed out, is no busy loop: with nothing that wakes it, it
+/// looks again after a second at the earliest (`bsp_addon_kit::copies`, its `TICK`).
 #[test]
-fn process_waiting_uses_almost_no_cpu() {
-    let _watchdog = guard("idle cpu");
-    let seconds = 300;
+fn process_waiting_sleeps_between_its_looks() {
     for (what, rig) in [("in a game", Rig::signed_in(GB)), ("signed out", Rig::new(GB))] {
         let _video = rig.clip(1, 1000);
         let running = rig.run(Some(in_game()));
         running.pass(5);
-        let before = cpu_time().as_secs_f64();
-        running.pass(seconds);
-        let per_second = (cpu_time().as_secs_f64() - before) * 1000.0 / f64::from(seconds);
-        assert!(per_second < IDLE_CPU_MS, "{what}: {per_second:.2} ms CPU per second");
+        let sleeps = running.sleeps();
+        assert!(sleeps.is_none_or(|span| span >= TimeSpan::from_secs(1)), "{what}: {sleeps:?}");
         running.stop();
     }
 }

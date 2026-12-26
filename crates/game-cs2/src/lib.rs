@@ -15,6 +15,9 @@ mod one_tap;
 mod payload;
 mod tracker;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::text;
 use bsp_integration::{Game, GsiDef, GsiTrackerDef, SourceAbout};
 use bsp_model::game::GameSource;
 
@@ -37,7 +40,7 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::LocalApiPush,
-        delivers: "Your kills, deaths, rounds and wins",
+        delivers: text!("sources.game"),
         fires: &["kill", "headshot", "one_tap", "death", "round_win", "match_win"],
     }],
     hud_elements: &[],

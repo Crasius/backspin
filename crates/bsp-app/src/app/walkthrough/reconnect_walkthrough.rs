@@ -98,8 +98,8 @@ fn a_restart_outlasts_the_old_recorder_s_slow_exit() {
         recorder.commands().contains(&Command::Shutdown)
     });
     stage.world.recorder.exit_slowly();
-    // The real pipe closes on its last command. Each following start finishes in the
-    // fake itself, so the link steps its retry clock on receipt of the start report.
+    // The last instance closes on the first message; from then on the fake passes the link's
+    // pauses as its pipe changes.
     stage.until("the restarted recorder to answer", is_current);
     stage.settle();
     assert_eq!(*stage.harness.state().link.state(), LinkState::Connected);

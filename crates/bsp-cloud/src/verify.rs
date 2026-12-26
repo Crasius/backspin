@@ -40,6 +40,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use bsp_i18n::{Text, text};
 use md5::{Digest as _, Md5 as Md5State};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -205,13 +206,13 @@ pub enum Mismatch {
     Checksum,
 }
 
-impl fmt::Display for Mismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Size => "its size differs from the file's",
-            Self::Etag => "its ETag differs from the one of the bytes that were sent",
-            Self::Checksum => "its CRC64NVME differs from the one of the bytes that were sent",
-        })
+impl Mismatch {
+    pub const fn words(self) -> Text {
+        match self {
+            Self::Size => text!("copy.size"),
+            Self::Etag => text!("copy.etag"),
+            Self::Checksum => text!("copy.checksum"),
+        }
     }
 }
 
@@ -251,15 +252,15 @@ pub enum Keep {
     TargetChanged,
 }
 
-impl fmt::Display for Keep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::TargetCannotProve => "the target cannot prove an unchanged copy",
-            Self::OwnerKeeps => "the target is set to keep the file on this PC",
-            Self::NotVerified => "the copy in the cloud is not verified",
-            Self::FileChanged => "the file changed since it was uploaded",
-            Self::TargetChanged => "the target no longer holds the copy as it was uploaded",
-        })
+impl Keep {
+    pub const fn words(self) -> Text {
+        match self {
+            Self::TargetCannotProve => text!("keep.no_proof"),
+            Self::OwnerKeeps => text!("keep.set_so"),
+            Self::NotVerified => text!("keep.not_verified"),
+            Self::FileChanged => text!("keep.file_changed"),
+            Self::TargetChanged => text!("keep.target_changed"),
+        }
     }
 }
 

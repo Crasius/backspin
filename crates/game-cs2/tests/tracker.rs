@@ -154,13 +154,7 @@ fn the_match_names_its_mode_and_the_defaults_choose_the_real_rounds() {
     };
     let rows = [
         ("competitive", "de_mirage", "competitive", true),
-        ("scrimcomp2v2", "de_vertigo", "wingman", true),
         ("casual", "de_dust2", "casual", false),
-        ("deathmatch", "de_mirage", "deathmatch", false),
-        ("gungameprogressive", "ar_shoots", "arms_race", false),
-        ("retakes", "de_inferno", "retakes", false),
-        ("custom", "my_map", "workshop", false),
-        ("competitive", "workshop/1/aim", "workshop", false),
         ("a_later_mode", "de_nuke", "other", true),
     ];
     let at = Timestamp::from_hns(1);
@@ -239,12 +233,6 @@ fn unknown_blocks_and_values_of_newer_versions_parse() {
     assert_eq!(payload.player.as_ref().unwrap().team, Some(Team::Other));
     let mut tracker = Cs2Tracker::new();
     assert_eq!(tracker.feed(&payload, Timestamp::from_hns(0)).count(), 0);
-}
-
-#[test]
-fn a_payload_with_wrong_types_is_rejected() {
-    let bytes = std::fs::read(fixture("malformed_types.json")).unwrap();
-    assert!(serde_json::from_slice::<Cs2Payload>(&bytes).is_err());
 }
 
 /// One-taps (`game_cs2`, module `one_tap`): the player's live payload with

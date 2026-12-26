@@ -19,7 +19,7 @@
 //! | audio capture (`bsp-audio <track>`, up to 3) | session (bsp-audio) | WASAPI process loopback of the game tree and of all but it, the microphone; the audio queues | the WASAPI event |
 //! | audio encoder (`bsp-engine audio`) | session | pops every track's queue, `AacEncoder::encode`, `push_audio` into the ring, the recording's audio feed | its input, at most 10 ms |
 //! | disk (`bsp-engine disk`) | engine | clip files (`ClipWriter`), their input tracks and sidecars, recovery of a recording a crash left behind, today's auto-clip bytes | its job channel |
-//! | recording writer (`bsp-engine recording`) | one recording | `FragmentWriter`, `recording-state.json`, the input track, the sidecar | its feeds, at most 20 ms |
+//! | recording writer (`bsp-engine recording`) | one recording | `FragmentWriter`, `recording-state.json`, the input track, the sidecar | its feeds |
 //! | GSI listener (`gsi-listener`) | while `integrations.installed` lists an API (bsp-events) | loopback HTTP from every push game (CS2, Dota 2) | `WSAPoll` |
 //! | poll (`poll <game>`, one per poll API) | while a running game has that poll source, one thread per game (`poll`, bsp-events) | one round a second against the game's loopback API (League of Legends: HTTPS GET on `127.0.0.1:2999`), its updates to the control channel | its socket (500 ms connect, 1 s read), then the stop channel for a second |
 //! | stats (`stats <game>`) | while a running game has its stats-files source, one thread per game (`stats_files`, bsp-events) | once a second the game's stats folder's last write, a listing and the new run files when it changed (KovaaK's), its updates to the control channel | the disk, then the stop channel for a second |
@@ -70,7 +70,7 @@
 //!
 //! # GPU
 //!
-//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `gpu_luid`, else the
+//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `general.gpu`, else the
 //! high-performance adapter (PL-06: `bsp_gpu::AdapterChoice::of_setting`, the rule the
 //! settings' GPU row, the decoders and the export share). bsp-gpu turns multithread protection on, so the
 //! WGC callback's copies, the conversion thread's dispatches and NVENC's maps share the one
@@ -159,6 +159,8 @@
 //! user keeps off and in the menus, its rounds group them into one clip per round, and the
 //! match's facts stay for the match report (design in `control::log_tail` and
 //! `control::run::facts`).
+
+bsp_i18n::catalog!("en", "de");
 
 mod audio;
 mod clips;

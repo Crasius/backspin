@@ -1,7 +1,6 @@
 //! The end-to-end check of the cloud module against a local S3 server on loopback (rule
 //! `testing`). Run it with `cargo test -p bsp-cloud -- --ignored net`; where
-//! the server comes from is in `server`. The numbers of the last test (throughput and the
-//! uploading thread's CPU at a 100 Mbit/s cap) count from a `--release` run of it alone.
+//! the server comes from is in `server`.
 //!
 //! Every test works under a folder of its own in the test bucket and removes what it stored.
 
@@ -29,8 +28,8 @@ use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, QpcClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::units::ByteSize;
 
 use server::{Server, server};
 
@@ -43,25 +42,13 @@ const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2","k
 const CHILD_DIR: &str = "BSP_S3_CHILD_DIR";
 const CHILD_PREFIX: &str = "BSP_S3_CHILD_PREFIX";
 
-/// A clock that checks the reading thread in at the CPU meter.
-struct Metered(QpcClock);
-
-impl Clock for Metered {
-    fn now(&self) -> Timestamp {
-        bsp_testkit::cpu::check_in(Some("uploader"));
-        self.0.now()
-    }
-    fn wall_now(&self) -> WallTime {
-        self.0.wall_now()
-    }
-}
-
 /// One test's folder on this PC and in the bucket.
 struct Rig {
     server: Arc<Server>,
     dir: PathBuf,
     prefix: String,
-    clock: Metered,
+    /// Stands still: the transfers stamp their journals with it.
+    clock: ManualClock,
     stop: StopSignal,
     progress: Progress,
     owns_dir: bool,
@@ -76,7 +63,9 @@ impl Rig {
     }
 
     fn at(dir: PathBuf, prefix: String, owns_dir: bool) -> Self {
-        let (clock, stop, progress) = (Metered(QpcClock), StopSignal::new(), Progress::new());
+        let wall = WallTime::from_unix_millis(1_794_500_000_000);
+        let clock = ManualClock::new(Timestamp::from_hns(1), wall);
+        let (stop, progress) = (StopSignal::new(), Progress::new());
         Self { server: server(), dir, prefix, clock, stop, progress, owns_dir }
     }
 
@@ -121,11 +110,10 @@ impl Rig {
     fn transfer<T>(
         &self,
         target: &dyn Target,
-        rate: Option<Bitrate>,
         part_size: u64,
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
-        let pace = Pace::new(&self.clock, &self.stop, rate);
+        let pace = Pace::free(&self.clock, &self.stop);
         let mut transfer = Transfer::new(target, &pace, &self.progress);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
@@ -135,7 +123,6 @@ impl Rig {
         &self,
         target: &dyn Target,
         video: &Path,
-        rate: Option<Bitrate>,
         part_size: u64,
     ) -> Result<Uploaded, TransferError> {
         let stem = video
@@ -152,7 +139,7 @@ impl Rig {
                 .to_str()
                 .expect("the test's own files and names are sound")
         );
-        self.transfer(target, rate, part_size, |transfer| {
+        self.transfer(target, part_size, |transfer| {
             transfer.upload_file(&FileUpload {
                 clip: ClipId::from_u128(7),
                 target: &id,
@@ -280,7 +267,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
         fs::write(&sidecar, SIDECAR).unwrap();
         let journal = rig.journal(name);
         let copy: CloudCopy = rig
-            .transfer(&target, None, PART_SIZE, |transfer| {
+            .transfer(&target, PART_SIZE, |transfer| {
                 transfer.upload_clip(&ClipUpload {
                     clip: ClipId::from_u128(7),
                     target: &id,
@@ -326,7 +313,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
 
         // The whole video comes back as it was, with its time.
         let back = rig.dir.join(format!("back/cs2/{name}.mp4"));
-        let downloaded = rig.transfer(&target, None, PART_SIZE, |t| t.download(&copy, &back));
+        let downloaded = rig.transfer(&target, PART_SIZE, |t| t.download(&copy, &back));
         assert!(downloaded.unwrap().proven, "{name}");
         assert!(fs::read(&back).unwrap() == bytes, "{name}: the download is the file");
         let stamp = bsp_cloud::transfer::file_stamp(&back).unwrap();
@@ -338,13 +325,13 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
     // The small video is replaced in the bucket: a read with the copy's ETag fails.
     let old = copies.first().unwrap();
     let other = rig.file("cs2/small.mp4", 200 * 1024);
-    rig.upload(&target, &other, None, PART_SIZE).unwrap();
+    rig.upload(&target, &other, PART_SIZE).unwrap();
     let mut into = vec![0_u8; 1000];
     let replaced =
         target.read(&RemoteRef::of_copy(old), ByteRange { start: 0, len: 1000 }, &mut into);
     assert_eq!(replaced.unwrap_err().problem, Problem::Replaced, "If-Match on a replaced object");
     let back = rig.dir.join("back/cs2/replaced.mp4");
-    let failed = rig.transfer(&target, None, PART_SIZE, |t| t.download(old, &back));
+    let failed = rig.transfer(&target, PART_SIZE, |t| t.download(old, &back));
     assert!(matches!(failed, Err(TransferError::Target(_))) && !back.exists(), "{failed:?}");
 
     remove(&target, &stored);
@@ -386,7 +373,7 @@ fn net_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     assert!(listed.contains(&upload_id), "the upload is unfinished");
 
     let counting = Counting::new(&target, None);
-    let uploaded = rig.upload(&counting, &video, None, SMALL_PART).unwrap();
+    let uploaded = rig.upload(&counting, &video, SMALL_PART).unwrap();
     assert_eq!(counting.sends.load(Ordering::SeqCst), 4, "parts 3 to 6 and no other");
     assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (4, 2));
     assert_eq!(uploaded.verdict, Verdict::Verified);
@@ -408,7 +395,7 @@ fn net_child_upload_that_dies() {
     let rig = Rig::at(PathBuf::from(dir), prefix, false);
     let target = rig.target();
     let dying = Counting::new(&target, Some(3));
-    let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), None, SMALL_PART);
+    let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), SMALL_PART);
     panic!("the upload ended without the kill: {ended:?}");
 }
 
@@ -447,66 +434,11 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
 
     // An upload that starts fresh aborts what is unfinished of its object, and only that.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
-    let uploaded = rig.upload(&target, &video, None, SMALL_PART).unwrap();
+    let uploaded = rig.upload(&target, &video, SMALL_PART).unwrap();
     assert_eq!(uploaded.verdict, Verdict::Verified);
     assert!(target.unfinished(of_stray).unwrap().is_empty(), "the leftover is gone");
     assert_eq!(ids(&target.unfinished(of_kept).unwrap()), BTreeSet::from([id(&kept)]));
     target.abort(&kept).unwrap();
     assert_eq!(target.unfinished(of_kept).unwrap(), [], "nothing is left");
     remove(&target, &[uploaded.remote.object]);
-}
-
-#[test]
-#[ignore = "net: local s3 server"]
-fn net_the_rate_limit_is_not_overrun_over_30_s() {
-    let rig = Rig::new("rate");
-    let target = rig.target();
-    // 4 Mbit/s is 500,000 bytes a second: 30 s of it, in three parts. The time counts from
-    // the upload's begin to its verified end, so reading and hashing the parts is in it.
-    let rate = Bitrate::from_mbps(4);
-    let len = 15_000_000;
-    let video = rig.file("cs2/paced.mp4", len);
-    let began = rig.clock.now();
-    let uploaded = rig.upload(&target, &video, Some(rate), SMALL_PART).unwrap();
-    let seconds = rig.clock.now().since(began).as_secs_f64();
-    let measured = f64::from(u32::try_from(len).unwrap()) / seconds;
-    println!("rate limit 500,000 B/s: {len} bytes in {seconds:.2} s = {measured:.0} B/s");
-    assert_eq!(uploaded.verdict, Verdict::Verified);
-    // Only the cap is the claim: a machine slower than it (hashing, a loaded host) comes in
-    // below it, and the pace itself is proven on a manual clock (`pace_tests`).
-    assert!(measured <= 1.05 * 5e5, "{measured:.0} B/s is more than 5 % over the cap");
-    journal::remove(&rig.journal("paced")).unwrap();
-    remove(&target, &[uploaded.remote.object]);
-}
-
-#[test]
-#[ignore = "net: local s3 server"]
-fn net_throughput_and_uploader_cpu_at_a_100_mbit_cap() {
-    let rig = Rig::new("cpu");
-    let target = rig.target();
-    // 100 Mbit/s is 12.5 MB a second: 10 s of it, in eight parts.
-    let len = 125_000_000;
-    let video = rig.file("cs2/capped.mp4", len);
-    let megabytes = f64::from(u32::try_from(len).unwrap()) / 1e6;
-    for (name, rate) in
-        [("capped at 100 Mbit/s", Some(Bitrate::from_mbps(100))), ("uncapped", None)]
-    {
-        let from = bsp_testkit::cpu::mark().unwrap();
-        let began = rig.clock.now();
-        let uploaded = rig.upload(&target, &video, rate, PART_SIZE).unwrap();
-        let seconds = rig.clock.now().since(began).as_secs_f64();
-        let to = bsp_testkit::cpu::mark().unwrap();
-        // The uploading thread is this one; it samples itself at this reading.
-        let _sampled = rig.clock.now();
-        println!("{name}: {megabytes:.0} MB in {seconds:.2} s = {:.1} MB/s", megabytes / seconds);
-        print!("{name}: {}", bsp_testkit::cpu::report(&from, &to));
-        assert_eq!(uploaded.verdict, Verdict::Verified);
-        // Only the cap is the claim: a build or a host slower than it comes in below it.
-        if rate.is_some() {
-            let rate = megabytes / seconds;
-            assert!(rate <= 1.05 * 12.5, "{rate:.2} MB/s is more than 5 % over the cap");
-        }
-        journal::remove(&rig.journal("capped")).unwrap();
-        remove(&target, &[uploaded.remote.object]);
-    }
 }

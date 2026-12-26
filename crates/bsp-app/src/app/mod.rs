@@ -13,6 +13,7 @@ mod addons;
 mod drag_out;
 mod exports;
 mod frame;
+mod language;
 mod link;
 mod nav;
 mod notice;
@@ -33,6 +34,7 @@ mod words;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_i18n::{Language, set_language};
 use bsp_ipc::Notice;
 use bsp_model::game::GameId;
 use bsp_model::time::Clock;
@@ -53,8 +55,8 @@ use ui_widgets::layout::settle;
 
 use self::addons::Addons;
 pub use self::addons::link::Addon;
-pub use self::link::Recorder;
 use self::link::{Event, Link};
+pub use self::link::{Pause, Recorder};
 use self::nav::{History, Move, Page, Section};
 use self::notice::Alert;
 pub use self::parts::Parts;
@@ -64,6 +66,7 @@ use self::retention::Retention;
 use self::stage::Stage;
 use self::ui_state::{StateFile, UiState, WindowWatch};
 use self::words::Words;
+use crate::second_start::WindowUp;
 
 /// The smallest window, in points (the clip audit's minimum window, UT-02).
 pub const MINIMUM_WINDOW: [f32; 2] = [720.0, 480.0];
@@ -159,11 +162,17 @@ pub struct App {
     was_focused: bool,
     /// The number of clips the settings' storage figures were counted from.
     usage_of: Option<usize>,
+    /// The machine's language, for "Match system" (`language`).
+    system_language: &'static Language,
+    /// What tells a second start that the window is up, until it did.
+    window_up: Option<WindowUp>,
 }
 
 impl App {
     pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> Self {
         let ctx = &cc.egui_ctx;
+        // Before the first word.
+        set_language(parts.settings.settings.general.language.over(parts.language));
         let moves = addons::moving::Moves::new(&mut parts);
         let Parts {
             paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, ..
@@ -184,7 +193,7 @@ impl App {
         let files = Arc::clone(&parts.editor_files);
         let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
         // Every clip decodes on the adapter that records: the settings' GPU.
-        bsp_decode::select(settings.settings.general.gpu_luid);
+        bsp_decode::select(settings.settings.general.gpu.as_ref());
         let setup = Setup {
             paths: paths.clone(),
             load: settings,
@@ -236,6 +245,8 @@ impl App {
             quick: quick::Quick::default(),
             was_focused: true,
             usage_of: None,
+            system_language: parts.language,
+            window_up: parts.window_up,
         }
     }
 
@@ -243,6 +254,19 @@ impl App {
     #[cfg(test)]
     pub fn integrate_for_test(&mut self) {
         self.is_caption = true;
+    }
+
+    /// Says once that the window is up ([`crate::second_start`]). eframe shows it after its first
+    /// painted frame and a maximized one needs a few more, so the passes until then ask for the
+    /// one that finds it up.
+    fn announce_window(&mut self, ctx: &egui::Context) {
+        let Some(up) = &self.window_up else { return };
+        if self.window.is_up() {
+            up.announce();
+            self.window_up = None;
+        } else {
+            ctx.request_repaint();
+        }
     }
 
     /// The logic of every pass, also while the window is minimized: the news, the clips of the
@@ -291,6 +315,7 @@ impl App {
             self.library.refresh(&self.background);
         }
         self.settings.poll(ctx, &self.link);
+        language::follow(self, ctx);
         self.stage.set_game(retention::game_may_run(&self.link));
         self.follow_settings();
         self.take_addons(ctx);
@@ -326,7 +351,7 @@ impl App {
     /// labels, the input overlay's defaults and the keys each game records.
     fn follow_settings(&mut self) {
         // The next clip and still decode on the settings' GPU.
-        bsp_decode::select(self.settings.settings().general.gpu_luid);
+        bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
         self.stage.set_overlay_defaults(&self.settings.settings().overlay);
         self.stage.set_presets(&self.settings.settings().export.presets);
@@ -544,6 +569,7 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.announce_window(ctx);
         self.every_pass(ctx);
     }
 
@@ -584,6 +610,7 @@ impl eframe::App for App {
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
+        addons::ui::uninstall::show(self, &ctx);
         if let Some(asked) = quick {
             quick::run(self, &ctx, asked);
         }

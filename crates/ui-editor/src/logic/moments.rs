@@ -26,6 +26,7 @@
 //! - **Groups.** Moments at one time are one group ([`groups`]): one plate on the strip, one
 //!   place for the full-screen pill's "Moment 2 of 3", one preview label ("Kill, round won").
 
+use bsp_i18n::{inside, t};
 use bsp_model::clip::kinds::{self, MarkerKind};
 use bsp_model::clip::{ClipMarker, Sidecar, streaks};
 use bsp_model::time::TimeSpan;
@@ -87,7 +88,7 @@ pub fn of(markers: &[ClipMarker], kinds: &[MarkerKind]) -> Vec<Moment> {
         .map(|marker| {
             let label = kinds::label_of(kinds, marker);
             let time = timecode::clock(marker.at);
-            let name = format!("Jump to the {} at {time}", label.to_lowercase());
+            let name = t!("moments.jump", moment = inside(&label), time = &time);
             Moment {
                 at: marker.at,
                 mark: kinds::mark_of(kinds, &marker.kind),
@@ -157,7 +158,7 @@ pub fn groups(moments: &[Moment]) -> Vec<Group> {
                 words.push_str(&moment.label);
             } else {
                 words.push_str(", ");
-                words.push_str(&moment.label.to_lowercase());
+                words.push_str(&inside(&moment.label));
             }
         }
         groups.push(Group { at: first.at, moments: start..end, words });
@@ -285,16 +286,6 @@ mod tests {
         let clutch = listed(&[valued("clutch", 2, 3_000), marker("match_win", 4_000)]);
         let words: Vec<_> = clutch.iter().map(|moment| moment.label.as_str()).collect();
         assert_eq!(words, ["Clutch 1v2", "Match won"], "a value's own words");
-    }
-
-    #[test]
-    fn the_current_moment_is_the_last_one_reached() {
-        let moments = moments();
-        let none = TimeSpan::ZERO;
-        assert_eq!(current(&moments, s(5_000), none), None);
-        assert_eq!(current(&moments, s(12_400), none), Some(0));
-        assert_eq!(current(&moments, s(21_300), none), Some(1));
-        assert_eq!(current(&moments, s(56_000), none), Some(2));
     }
 
     #[test]

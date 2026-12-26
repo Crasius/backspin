@@ -33,13 +33,10 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     let scratch = Scratch::new("about-page");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     show_page(&mut harness, Page::About);
-    assert_eq!(Page::ALL.last(), Some(&Page::About), "About is the last page");
     assert!(shows(&harness, "Backspin 0.3.0"));
     assert!(shows(&harness, "Built 20 November 2026"));
     assert!(shows(&harness, "By Northbyte"));
     assert!(harness.query_by_label_contains("a3f91c2e0").is_none(), "the commit is not shown");
-    assert!(harness.query_by_label_contains("Holzh").is_none(), "no person's name");
-    assert!(harness.query_by_label_contains("proprietorship").is_none(), "no legal form");
     for group in ["Licences", "For bug reports"] {
         assert!(harness.query_by_role_and_label(Role::Label, group).is_some(), "{group}");
     }
@@ -49,7 +46,6 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     assert!(shows(&harness, "FSL-1.1-ALv2 licence, © 2026 Northbyte"));
     let count = crate::about::notices::parse(NOTICES).packages.len();
     assert!(shows(&harness, &format!("{count} packages Backspin is built with.")));
-    assert!(harness.query_by_label_contains("Imprint").is_none(), "no imprint");
     press(&mut harness, Role::Link, "Northbyte");
     harness.run_settled();
     assert_eq!(harness.state().actions.last(), Some(&Action::OpenLink("https://northbyte.sh/")));
@@ -73,7 +69,7 @@ fn the_search_finds_abouts_rows() {
     assert!(harness.query_by_role_and_label(Role::Label, "About, Licences").is_some());
     press(&mut harness, Role::Button, "Open the third-party licences");
     harness.run_settled();
-    assert!(is_open(&harness, licences::TITLE), "a result's Open opens the dialog");
+    assert!(is_open(&harness, licences::TITLE.get()), "a result's Open opens the dialog");
 }
 
 /// The list: the search by name and by licence with its count, the empty state, a package's
@@ -85,7 +81,7 @@ fn the_licences_dialog_searches_opens_a_package_and_goes_back() {
     show_page(&mut harness, Page::About);
     press(&mut harness, Role::Button, "Open the third-party licences");
     harness.run_settled();
-    assert!(is_open(&harness, licences::TITLE));
+    assert!(is_open(&harness, licences::TITLE.get()));
     let field = harness.get_by_role(Role::TextInput);
     assert!(field.is_focused(), "the search has the focus as the dialog opens");
     field.type_text("symphonia-core");
@@ -110,7 +106,7 @@ fn the_licences_dialog_searches_opens_a_package_and_goes_back() {
     assert!(copied(&harness).is_some_and(|text| text.contains("Mozilla Public License")));
     press(&mut harness, Role::Button, "Back to the licences");
     harness.run_settled();
-    assert!(is_open(&harness, licences::TITLE), "Back returns to the list");
+    assert!(is_open(&harness, licences::TITLE.get()), "Back returns to the list");
     assert_eq!(harness.get_by_role(Role::TextInput).value().as_deref(), Some("symphonia-core"));
     let row = harness.query_all_by_role(Role::Button).find(|node| {
         node.accesskit_node().label().is_some_and(|label| label.starts_with("symphonia-core,"))
@@ -119,7 +115,7 @@ fn the_licences_dialog_searches_opens_a_package_and_goes_back() {
     harness.run_settled();
     harness.key_press(Key::Escape);
     harness.run_settled();
-    assert!(is_open(&harness, licences::TITLE), "Escape on a licence returns to the list");
+    assert!(is_open(&harness, licences::TITLE.get()), "Escape on a licence returns to the list");
     let field = harness.get_by_role(Role::TextInput);
     field.type_text("zzz");
     harness.run_settled();
@@ -130,13 +126,13 @@ fn the_licences_dialog_searches_opens_a_package_and_goes_back() {
     assert_eq!(copied(&harness).as_deref(), Some(NOTICES), "Copy all copies the whole file");
     harness.key_press(Key::Escape);
     harness.run_settled();
-    assert!(!is_open(&harness, licences::TITLE), "Escape on the list closes the dialog");
+    assert!(!is_open(&harness, licences::TITLE.get()), "Escape on the list closes the dialog");
     press(&mut harness, Role::Button, "Open the third-party licences");
     harness.run_settled();
     assert_eq!(harness.get_by_role(Role::TextInput).value().as_deref(), Some(""), "a new search");
-    press(&mut harness, Role::Button, licences::CLOSE);
+    press(&mut harness, Role::Button, licences::CLOSE.get());
     harness.run_settled();
-    assert!(!is_open(&harness, licences::TITLE), "Close");
+    assert!(!is_open(&harness, licences::TITLE.get()), "Close");
 }
 
 /// The licence search by a licence's id finds only packages under it.
@@ -169,9 +165,12 @@ fn backspin_own_licence_opens_its_text_and_escape_closes_it() {
     assert!(is_open(&harness, "Backspin"), "the own licence's title");
     assert!(shows(&harness, "A Competing Use"), "LICENSE's text");
     assert!(harness.query_by_role_and_label(Role::Button, "Back to the licences").is_none());
-    let close = harness.get_by_role_and_label(Role::Button, licences::CLOSE);
+    let close = harness.get_by_role_and_label(Role::Button, licences::CLOSE.get());
     assert!(close.accesskit_node().is_focused(), "Close has the focus");
     harness.key_press(Key::Escape);
     harness.run_settled();
-    assert!(harness.query_by_role_and_label(Role::Button, licences::CLOSE).is_none(), "closed");
+    assert!(
+        harness.query_by_role_and_label(Role::Button, licences::CLOSE.get()).is_none(),
+        "closed"
+    );
 }

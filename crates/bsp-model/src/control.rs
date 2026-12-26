@@ -14,12 +14,13 @@
 
 use std::path::PathBuf;
 
+use bsp_i18n::{Text, t, text};
 use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipKind, VideoCodec};
 use crate::game::{DetectedGame, GameId, GameIntegration};
 use crate::ids::ClipId;
-use crate::settings::Settings;
+use crate::settings::{HotkeyAction, Settings};
 use crate::stats::{HealthIssue, PipelineStats, RecorderState};
 use crate::time::{TimeSpan, Timestamp};
 use crate::units::ByteSize;
@@ -63,16 +64,25 @@ pub const MIC_METER_LEASE: TimeSpan = TimeSpan::from_secs(3);
 pub const MIC_LEVELS_PER_SEC: u32 = 20;
 
 impl PipelineCommand {
-    /// The English name of the command for a failure message ("Save clip failed: ...").
-    pub const fn label(&self) -> &'static str {
+    /// The name of the switch of a detected game, which the tray flips too.
+    pub const RECORD_DETECTED: Text = text!("command.detected_game");
+    pub const TEST_MICROPHONE: Text = text!("command.microphone");
+
+    /// The name of the command for a failure message ("Save clip failed: ...").
+    pub const fn text(&self) -> Text {
         match self {
-            Self::SaveClip { .. } => "Save clip",
-            Self::ToggleReplayBuffer => "Replay buffer on/off",
-            Self::ToggleRecording { .. } => "Start/stop recording",
-            Self::Bookmark { .. } => "Bookmark",
-            Self::RememberedGames(_) => "Record a detected game",
-            Self::MeterMicrophone { .. } => "Test your microphone",
+            Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
+            Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
+            Self::ToggleRecording { .. } => HotkeyAction::ToggleRecording.text(),
+            Self::Bookmark { .. } => HotkeyAction::Bookmark.text(),
+            Self::RememberedGames(_) => Self::RECORD_DETECTED,
+            Self::MeterMicrophone { .. } => Self::TEST_MICROPHONE,
         }
+    }
+
+    /// [`Self::text`] in the language in use.
+    pub fn label(&self) -> &'static str {
+        self.text().get()
     }
 }
 
@@ -84,7 +94,7 @@ pub enum PipelineEvent {
     /// [`Pipeline::status`] changed (state or health); the recorder sends a status notice and
     /// updates the tray icon.
     StatusChanged,
-    /// A command could not be carried out; `what` is [`PipelineCommand::label`] or the label of
+    /// A command could not be carried out; `what` is [`PipelineCommand::text`] or the label of
     /// what failed on its own ("Counter-Strike 2 integration").
     CommandFailed { what: String, reason: String },
     /// A detected game was added or changed (a new game, a new executable, a new session); the
@@ -132,28 +142,19 @@ pub enum AnalogState {
 
 impl AnalogKeyboard {
     /// The line while the recorder found none.
-    pub const NONE_FOUND: &'static str = "No keyboard with analog keys found";
+    pub const NONE_FOUND: Text = text!("keyboard.none");
 
     /// The line under "Record press depth" for this keyboard.
     pub fn line(&self) -> String {
         let name = &self.name;
         match self.state {
-            AnalogState::Ready => format!("{name} found"),
-            AnalogState::Live => format!("{name}: recording press depth"),
-            AnalogState::SilentWithoutSynapse => {
-                format!("{name} found. It sends its depth only while Razer Synapse runs")
-            }
-            AnalogState::Silent => {
-                format!("{name} found, but it sent no depth in the last session")
-            }
-            AnalogState::Held => format!("{name} found, but another program holds it"),
-            AnalogState::AskedOnly => format!(
-                "{name} found. It reports depth only when a program keeps asking it, and Backspin \
-                 never sends anything to a keyboard"
-            ),
-            AnalogState::NotRead => {
-                format!("{name} found. Backspin reads one keyboard with analog keys")
-            }
+            AnalogState::Ready => t!("keyboard.ready", name),
+            AnalogState::Live => t!("keyboard.live", name),
+            AnalogState::SilentWithoutSynapse => t!("keyboard.silent_without_synapse", name),
+            AnalogState::Silent => t!("keyboard.silent", name),
+            AnalogState::Held => t!("keyboard.held", name),
+            AnalogState::AskedOnly => t!("keyboard.asked_only", name),
+            AnalogState::NotRead => t!("keyboard.not_read", name),
         }
     }
 }
@@ -180,12 +181,12 @@ pub enum LevelVerdict {
 }
 
 impl LevelVerdict {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Silent => "Speak to see the level.",
-            Self::TooQuiet => "Too quiet",
-            Self::Good => "Good level",
-            Self::TooLoud => "Too loud",
+            Self::Silent => t!("level.silent"),
+            Self::TooQuiet => t!("level.quiet"),
+            Self::Good => t!("level.good"),
+            Self::TooLoud => t!("level.loud"),
         }
     }
 }
@@ -277,7 +278,7 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-/// A GPU the settings can choose (`GeneralSettings::gpu_luid`).
+/// A GPU the settings can choose (`GeneralSettings::gpu`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GpuInfo {
     /// The adapter LUID as one number (high part shifted left by 32).
@@ -304,7 +305,7 @@ pub enum CodecSupport {
     /// The encoder does not offer the codec.
     #[default]
     No,
-    /// 8-bit only: no HDR recording with this codec.
+    /// 8-bit only.
     EightBit,
     /// 8-bit and 10-bit.
     TenBit,
@@ -464,7 +465,7 @@ impl EncodeSupport {
         self.of(codec) != CodecSupport::No
     }
 
-    /// Whether the encoder takes 10-bit input for `codec`, which HDR needs.
+    /// Whether the encoder takes 10-bit input for `codec`.
     pub fn ten_bit(self, codec: VideoCodec) -> bool {
         self.of(codec) == CodecSupport::TenBit
     }
@@ -512,38 +513,6 @@ pub trait Pipeline: Send {
 mod tests {
     use super::*;
 
-    /// Every state of a keyboard with analog keys has its own line, which names the keyboard.
-    #[test]
-    fn an_analog_keyboards_line_names_it_and_what_the_recorder_does_with_it() {
-        let line = |state| AnalogKeyboard { name: "Wooting 60HE".to_owned(), state }.line();
-        assert_eq!(line(AnalogState::Ready), "Wooting 60HE found");
-        assert_eq!(line(AnalogState::Live), "Wooting 60HE: recording press depth");
-        assert!(line(AnalogState::SilentWithoutSynapse).contains("only while Razer Synapse runs"));
-        assert!(line(AnalogState::Silent).contains("sent no depth in the last session"));
-        assert!(line(AnalogState::Held).contains("another program holds it"));
-        assert!(line(AnalogState::AskedOnly).contains("never sends anything to a keyboard"));
-        assert!(line(AnalogState::NotRead).contains("reads one keyboard"));
-        let states = [
-            AnalogState::Ready,
-            AnalogState::Live,
-            AnalogState::SilentWithoutSynapse,
-            AnalogState::Silent,
-            AnalogState::Held,
-            AnalogState::AskedOnly,
-            AnalogState::NotRead,
-        ];
-        let mut lines: Vec<String> = states.into_iter().map(line).collect();
-        assert!(lines.iter().all(|line| line.starts_with("Wooting 60HE")));
-        lines.sort();
-        lines.dedup();
-        assert_eq!(lines.len(), 7);
-        assert_eq!(AnalogKeyboard::NONE_FOUND, "No keyboard with analog keys found");
-        let keyboard = AnalogKeyboard { name: "K".to_owned(), state: AnalogState::AskedOnly };
-        let json = serde_json::to_string(&keyboard).unwrap();
-        assert_eq!(json, r#"{"name":"K","state":"asked_only"}"#);
-        assert_eq!(serde_json::from_str::<AnalogKeyboard>(&json).unwrap(), keyboard);
-    }
-
     #[test]
     fn the_mic_level_is_a_decibel_bar_and_names_its_verdict() {
         let level = |peak: f32| MicLevel::from_peak(peak).percent();
@@ -559,7 +528,6 @@ mod tests {
         assert_eq!(verdict(0.005), LevelVerdict::TooQuiet);
         assert_eq!(verdict(0.1), LevelVerdict::Good);
         assert_eq!(verdict(0.95), LevelVerdict::TooLoud);
-        assert_eq!(LevelVerdict::Good.label(), "Good level");
     }
 
     #[test]

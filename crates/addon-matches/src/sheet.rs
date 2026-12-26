@@ -1,6 +1,7 @@
 //! The sheet that sends a clip to a phone ([`crate::phone`]): a QR code, what to do with it and how
 //! far it is.
 
+use bsp_i18n::t;
 use std::time::Duration;
 
 use bsp_addon_kit::view::Draw;
@@ -14,9 +15,6 @@ use crate::phone::{Offer, Stage};
 
 /// The view's id in `addon.json`.
 pub const VIEW: &str = "phone";
-/// What the user has to know before they allow it.
-const WINDOWS: &str = "If Windows asks, allow Backspin Matches on your network. Use this only on \
-                       a network you trust: the video is not encrypted on its way.";
 /// The points a side of the code with its white edge has.
 const SIDE: f32 = 264.0;
 /// The white edge a code needs, in its own squares.
@@ -30,26 +28,23 @@ fn show(ui: &mut Ui, stage: &Stage) -> bool {
         .inner_margin(dialog::padding())
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            dialog::title(ui, "Send to phone");
+            dialog::title(ui, t!("menu.phone"));
             match stage {
                 Stage::Preparing(percent) => {
-                    dialog::text(ui, &format!("Making a copy for the phone: {percent}%"));
+                    dialog::text(ui, &t!("phone.preparing", percent = *percent));
                 }
                 Stage::Waiting(code) => {
-                    dialog::text(
-                        ui,
-                        "Scan this with the phone's camera, on the same Wi-Fi network.",
-                    );
+                    dialog::text(ui, t!("phone.scan"));
                     draw_code(ui, code);
-                    dialog::text(ui, WINDOWS);
+                    dialog::text(ui, t!("phone.windows"));
                 }
                 Stage::Saved(code) => {
-                    dialog::text(ui, "The phone has the whole video. You can close this.");
+                    dialog::text(ui, t!("phone.saved"));
                     draw_code(ui, code);
                 }
                 Stage::Failed(sentence) => dialog::text(ui, sentence),
             }
-            dialog::foot(ui, |ui| Button::secondary("Close").show(ui).clicked())
+            dialog::foot(ui, |ui| Button::secondary(t!("phone.close")).show(ui).clicked())
         })
         .inner
 }
@@ -60,7 +55,7 @@ fn draw_code(ui: &mut Ui, code: &QrCode) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), SIDE), Sense::hover());
     let whole = Rect::from_center_size(row.center(), vec2(SIDE, SIDE));
     let response = ui.interact(whole, ui.scope_id().with("code"), Sense::hover());
-    let words = "QR code with the address of the video";
+    let words = t!("phone.code");
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, words));
     ui.painter().rect_filled(whole, 8.0, Color32::WHITE);
     let squares = u16::try_from(code.size() + 2 * EDGE).unwrap_or(u16::MAX);

@@ -6,7 +6,7 @@
 
 use bsp_model::settings::{Hotkey, Modifiers, Theme};
 use bsp_model::time::TimeSpan;
-use egui::{Color32, Id, Key, Margin};
+use egui::{Color32, Id, Key, Margin, ScrollArea};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::{self, clip_audit, clip_check, shots};
@@ -83,7 +83,9 @@ fn page(ui: &mut egui::Ui, page: &mut Page) {
         dropdown::header_dropdown(ui, "All tags", "Tag");
         dropdown::head_button(ui, icons::GEAR, ("Settings", "Settings (Ctrl+,)"));
     });
-    layout::scroll::page("gallery", Margin::same(16)).show(ui, |ui| {
+    let margin = layout::scroll::with_gutter(Margin::same(16));
+    let area = ScrollArea::vertical().id_salt("gallery").auto_shrink(false);
+    area.content_margin(margin).show(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(tokens::SPACE_M, tokens::SPACE_M);
         controls(ui, page);
         choices(ui, page);

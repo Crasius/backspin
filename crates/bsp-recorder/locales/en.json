@@ -1,0 +1,74 @@
+{
+  "tray": {
+    "open": "Open Backspin",
+    "save": "Save clip",
+    "buffer": "Replay buffer",
+    "recording": "Recording",
+    "quit": "Quit",
+    "record_game": "Record {game}",
+    "leave_game": "Don't record {game}",
+    "not_recording": "Not recording: {reason}",
+    "also_running": "Also running: {games}"
+  },
+  "state": {
+    "waiting": "Waiting for a game",
+    "buffer_off": "{game} · Replay buffer off",
+    "buffer_on": "{game} · Replay buffer on",
+    "recording": "{game} · Recording"
+  },
+  "issue": {
+    "stuck": "No new frame for {span}",
+    "black": "The capture is black",
+    "elevated": "The game runs as administrator",
+    "exclusive": "Exclusive fullscreen cannot be captured",
+    "encoder": "Encoder failed: {detail}",
+    "audio_device": "Audio device lost: {track}",
+    "whole_system": "The Game track has all of your PC's sound",
+    "disk": "Disk almost full ({free} free)",
+    "port": "Game integration port {port} is in use",
+    "silent": "{game} sends no events; restart it",
+    "hotkey": "The {action} hotkey is used by another program",
+    "codec": "This GPU has no {wanted} encoder; recording {used}",
+    "regions": "This GPU sharpens no regions in {codec}; recording evenly",
+    "chroma": {
+      "codec": "Recording 4:2:0, not 4:4:4: {codec} has no 4:4:4 this GPU also plays",
+      "playback": "Recording 4:2:0, not 4:4:4: open Backspin once to check its playback",
+      "conversion": "Recording 4:2:0, not 4:4:4: this GPU cannot convert to it"
+    },
+    "clips_folder": "Clips folder unavailable; clips go to {folder}"
+  },
+  "app": {
+    "title": "Backspin did not open",
+    "missing": "{app} was not found next to the recorder. Install Backspin again to bring the app back.",
+    "denied": "Windows did not let the recorder start {app}. Start it from its folder.",
+    "failed": "{app} did not start: {error}"
+  },
+  "settings": {
+    "unreadable": "settings.json could not be read ({error}); nothing changed",
+    "damaged": "settings.json was damaged ({error}); the defaults apply.",
+    "damaged_moved": "settings.json was damaged ({error}); the defaults apply. It was moved to {path}."
+  },
+  "game": {
+    "unknown": "{game} is not a detected game",
+    "no_program": "{path} is not a program file. Pick the game's own .exe file in its install folder.",
+    "missing": "{path} was not found. Pick the game's own .exe file in its install folder.",
+    "own": "{name} is Backspin itself. Pick the game's own .exe file in its install folder.",
+    "unnamed": "Game",
+    "not_written": "games.json was not written ({error}); the change holds until the recorder exits"
+  },
+  "programs": {
+    "not_started": "the listing could not start ({error})"
+  },
+  "paused": {
+    "asleep": "Recording is paused while the computer sleeps",
+    "locked": "Recording is paused while Windows is locked",
+    "off_screen": "Recording is paused while the session is not on a screen"
+  },
+  "pipeline": {
+    "unknown": "unknown reason",
+    "not_started": "The recording pipeline did not start: {reason}"
+  },
+  "keyboard": {
+    "unnamed": "Keyboard {id}"
+  }
+}

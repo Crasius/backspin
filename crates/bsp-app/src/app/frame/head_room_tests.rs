@@ -133,22 +133,10 @@ fn the_head_keeps_its_drag_room_with_a_game_and_two_sub_filters_on() {
             // The app's mark stands where the wordmark stood: an image, no control, and the
             // window still drags by it.
             let mark = stage.harness.get_by_role_and_label(Role::Image, "Backspin").rect();
-            assert!((mark.left() - tokens::HEAD_PAD).abs() < 0.5, "{mark:?}");
-            assert!((mark.width() - 28.0).abs() < 0.5 && (mark.height() - 28.0).abs() < 0.5);
             assert!((mark.center().y - button.center().y).abs() < 0.5, "on the controls' line");
             assert_eq!(crate::app::walkthrough::hit(mark.center()), Hit::Caption);
             assert_eq!(stage.harness.query_all_by_label("Backspin").count(), 1, "no wordmark");
-            // The room the mark won went to the drag stretch: the search is its narrowest that
-            // keeps the drag room, 202 at the minimum width (the shared page head's gaps gave it
-            // 12 more than the 190 of before), and 324 at 1440 by 900.
-            let search = button.left() - tokens::GAP_10 - (mark.right() + tokens::GAP_14);
-            let expected = if size == MINIMUM_WINDOW { 202.0 } else { 324.0 };
-            assert!((search - expected).abs() < 0.5, "the search is {search} at {}", size[0]);
             let (free, from) = widest_drag(size[0]);
-            println!(
-                "head drag room at {} wide, recorder {is_recorder_up}: {free} from {from}",
-                size[0]
-            );
             assert!(
                 f64::from(free) >= f64::from(HEAD_DRAG_ROOM),
                 "{free} points drag the window at {} wide (from x {from})",

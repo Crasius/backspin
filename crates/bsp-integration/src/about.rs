@@ -12,6 +12,7 @@
 //!   fired by a source (a streak through the kind it counts), and the elements to the sections of
 //!   every shipped HUD profile ([`HudPart`]).
 
+use bsp_i18n::Text;
 use bsp_model::game::GameSource;
 
 /// What one source of a game delivers (module doc).
@@ -20,7 +21,7 @@ pub struct SourceAbout {
     pub source: GameSource,
     /// What it delivers, in player words: "Your kills and deaths". At most six words (the
     /// `bsp-games` budget).
-    pub delivers: &'static str,
+    pub delivers: Text,
     /// The ids of the kinds it fires; empty for a source that only gates (a log that states the
     /// match, its mode and its rounds).
     pub fires: &'static [&'static str],
@@ -30,9 +31,9 @@ pub struct SourceAbout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudElement {
     /// What the player calls it: "Kill feed". At most three words.
-    pub name: &'static str,
+    pub name: Text,
     /// Where it stands on the screen: "top right". At most four words.
-    pub place: &'static str,
+    pub place: Text,
     pub role: ElementRole,
     /// The sections of the HUD profiles that read it.
     pub parts: &'static [HudPart],

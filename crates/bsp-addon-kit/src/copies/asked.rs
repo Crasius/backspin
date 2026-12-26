@@ -11,6 +11,7 @@ use bsp_addon::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED,
     UPLOAD_NOW,
 };
+use bsp_i18n::{Kept, kept};
 use bsp_model::ids::ClipId;
 
 use super::Words;
@@ -44,12 +45,12 @@ pub enum OnCopy {
 }
 
 /// The answer to a message the add-on does not serve.
-pub(super) fn not_offered(words: &Words) -> String {
-    format!("{} does not offer this.", words.addon)
+pub(super) fn not_offered(words: &Words) -> Kept {
+    kept!("asked.not_offered", addon = words.addon)
 }
 
 /// The action `action` on `clip`, or why it cannot run.
-pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, String> {
+pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, Kept> {
     let on_copy = match action {
         BRING_BACK => Some(OnCopy::BringBack),
         FETCH_VIDEO => Some(OnCopy::Fetch),
@@ -59,7 +60,8 @@ pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, S
         _ => None,
     };
     let clip_id = |clip: &str| {
-        clip.parse::<ClipId>().map_err(|_unparsable| format!("{clip:?} is not a clip's id."))
+        let no_id = |_unparsable| kept!("asked.no_id", clip = format!("{clip:?}"));
+        clip.parse::<ClipId>().map_err(no_id)
     };
     match (action, clip, on_copy) {
         (RELOAD_SETTINGS, None, _) => Ok(Asked::ReloadSettings),
@@ -68,9 +70,9 @@ pub fn asked(words: &Words, action: &str, clip: Option<&str>) -> Result<Asked, S
         (STOP_UPLOAD, Some(clip), _) => clip_id(clip).map(Asked::StopUpload),
         (_, Some(clip), Some(on_copy)) => clip_id(clip).map(|clip| Asked::OnCopy(on_copy, clip)),
         (UPLOAD_NOW | UPLOAD_EDITED | STOP_UPLOAD, None, _) | (_, None, Some(_)) => {
-            Err("This action needs a clip.".to_owned())
+            Err(kept!("asked.needs_clip"))
         }
-        _ => Err(format!("{} has no action {action:?} for this.", words.addon)),
+        _ => Err(kept!("asked.no_action", addon = words.addon, action = format!("{action:?}"))),
     }
 }
 

@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_addon::manifest::MANIFEST_FILE;
+use bsp_i18n::t;
 
 use crate::layout::{ADDONS_DIR, RETIRED_DIR, SETUP_EXE, STAGING_DIR};
 use crate::payload::Contents;
@@ -39,12 +40,10 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnknownAddon(id) => write!(f, "this setup holds no add-on \"{id}\""),
-            Self::ForeignFolder(dir) => write!(
-                f,
-                "{} already holds other files; pick an empty folder or the folder of Backspin",
-                dir.display()
-            ),
+            Self::UnknownAddon(id) => f.write_str(&t!("refusal.unknown_addon", id)),
+            Self::ForeignFolder(dir) => {
+                f.write_str(&t!("refusal.foreign_folder", folder = dir.display().to_string()))
+            }
         }
     }
 }

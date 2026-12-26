@@ -4,6 +4,7 @@
 //! a test turns it on, 15 s and 4 s), as `policy_tests` declares them. The report's zero is the
 //! engine's time zero unless a test aligns it, and the replay buffer is the default two minutes.
 
+use bsp_i18n::Text;
 use bsp_integration::{ReportAnchor, ReportEvent};
 use bsp_model::event::{ClipDefault, Mark, Role, Words};
 use bsp_model::settings::RuleTable;
@@ -13,7 +14,12 @@ use super::*;
 const fn kind(id: &'static str, clip: ClipDefault, role: Role) -> EventDef {
     EventDef {
         id,
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip,

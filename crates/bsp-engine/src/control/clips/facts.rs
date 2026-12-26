@@ -41,7 +41,7 @@ pub(super) fn admitted(control: &mut Control, run: usize) -> bool {
     let (game, settings) = (held.sighting.game.clone(), &held.settings.integrations);
     if let Some(mode) = held.facts.say_off(&game, settings) {
         let name = control.catalog.name_of(&game);
-        tracing::info!("{name}: auto clips are off in {}", mode.in_a_match);
+        tracing::info!("{name}: auto clips are off in {}", mode.in_a_match.source());
     }
     let held = &control.runs[run];
     held.facts.admitted(&game, &held.settings.integrations)

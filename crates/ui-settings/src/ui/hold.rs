@@ -6,6 +6,7 @@
 //! bitrate waits the same way, and the bar then says "may restart" (`logic::live`). A sentence too
 //! long for the bar is cut and shown whole on hover.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{Align, Layout, Rect, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -14,12 +15,13 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 
 use crate::logic::live::Hold;
+use crate::logic::words::all_of;
 use crate::page::SettingsPage;
 
 /// The bar's height (our own number: a button and 12 px above and below it).
 pub(crate) const HEIGHT: f32 = tokens::ROW_CONTROL + 2.0 * tokens::SPACE_M;
-pub(crate) const APPLY: &str = "Apply";
-pub(crate) const UNDO: &str = "Undo";
+pub(crate) const APPLY: Text = text!("hold.apply");
+pub(crate) const UNDO: Text = text!("button.undo");
 
 /// The bar's place at the foot of `room`.
 pub(crate) fn rect(room: Rect) -> Rect {
@@ -31,29 +33,13 @@ pub(crate) fn rect(room: Rect) -> Rect {
 /// only may.
 pub(crate) fn words(page: &SettingsPage) -> String {
     let (sure, may) = (named(page, Hold::Restarts), named(page, Hold::MayRestart));
-    match (sure.as_slice(), may.as_slice()) {
-        ([], []) => {
-            "Applying restarts the replay buffer of the game. What it holds is lost.".into()
+    match (sure.len(), may.len()) {
+        (0, 0) => t!("hold.unnamed").to_owned(),
+        (count, 0) => t!("hold.restarts", count, games = all_of(&sure)),
+        (0, count) => t!("hold.may", count, games = all_of(&may)),
+        (sure_count, may_count) => {
+            t!("hold.both", sure_count, sure = all_of(&sure), may_count, may = all_of(&may))
         }
-        ([game], []) => {
-            format!("Applying restarts the replay buffer of {game}. What it holds is lost.")
-        }
-        ([], [game]) => {
-            format!("Applying may restart the replay buffer of {game}. What it holds is then lost.")
-        }
-        (games, []) => format!(
-            "Applying restarts the replay buffers of {}. What they hold is lost.",
-            listed(games)
-        ),
-        ([], games) => format!(
-            "Applying may restart the replay buffers of {}. What they hold is then lost.",
-            listed(games)
-        ),
-        (sure, may) => format!(
-            "Applying restarts {} and may restart {}. What they hold is then lost.",
-            buffers("the replay buffer", sure),
-            buffers("that", may)
-        ),
     }
 }
 
@@ -61,15 +47,13 @@ pub(crate) fn words(page: &SettingsPage) -> String {
 /// of CS2", "May restart the replay buffers of A and B", or both clauses.
 pub(crate) fn short_words(page: &SettingsPage) -> String {
     let (sure, may) = (named(page, Hold::Restarts), named(page, Hold::MayRestart));
-    match (sure.as_slice(), may.as_slice()) {
-        ([], []) => "Restarts the replay buffer".to_owned(),
-        (sure, []) => format!("Restarts {}", buffers("the replay buffer", sure)),
-        ([], may) => format!("May restart {}", buffers("the replay buffer", may)),
-        (sure, may) => format!(
-            "Restarts {} and may restart {}",
-            buffers("the replay buffer", sure),
-            buffers("that", may)
-        ),
+    match (sure.len(), may.len()) {
+        (0, 0) => t!("hold.short.unnamed").to_owned(),
+        (count, 0) => t!("hold.short.restarts", count, games = all_of(&sure)),
+        (0, count) => t!("hold.short.may", count, games = all_of(&may)),
+        (sure_count, may_count) => {
+            t!("hold.short.both", sure_count, sure = all_of(&sure), may_count, may = all_of(&may))
+        }
     }
 }
 
@@ -85,25 +69,6 @@ fn named(page: &SettingsPage, hold: Hold) -> Vec<&str> {
         .collect()
 }
 
-/// "A", "A and B", "A, B and C".
-fn listed(names: &[&str]) -> String {
-    match names {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => names.concat(),
-    }
-}
-
-/// "the replay buffer of A", "the replay buffers of A and B": `one` names the buffer of a
-/// single game, and gets its plural for several.
-fn buffers(one: &str, names: &[&str]) -> String {
-    let what = match (one, names.len()) {
-        (_, 0 | 1) => one.to_owned(),
-        ("that", _) => "those".to_owned(),
-        _ => format!("{one}s"),
-    };
-    format!("{what} of {}", listed(names))
-}
-
 /// Draws the bar in `rect` (module doc).
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, rect: Rect, now: f64) {
     let palette = theme::palette(ui.ctx());
@@ -114,8 +79,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, rect: Rect, now: f64) {
     let mut row =
         ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
     row.spacing_mut().item_spacing.x = tokens::SPACE_S;
-    let apply = Button::primary(APPLY).show(&mut row).clicked();
-    let undo = Button::secondary(UNDO).show(&mut row).clicked();
+    let apply = Button::primary(APPLY.get()).show(&mut row).clicked();
+    let undo = Button::secondary(UNDO.get()).show(&mut row).clicked();
     let sentence = words(page);
     let left = inner.left() + tokens::ICON + tokens::SPACE_S;
     let room = (inner.right() - row.min_rect().width() - tokens::SPACE_L - left).max(0.0);

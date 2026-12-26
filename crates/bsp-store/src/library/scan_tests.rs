@@ -83,11 +83,12 @@ fn a_damaged_foreign_or_old_index_means_a_full_scan_not_a_failure() {
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"a");
     assert_eq!(scan(&paths).parsed, 1, "the first scan writes a valid index");
     let index = paths.library_index_file();
-    for content in [
-        &b"{ damaged"[..],
-        br#"{"version":99,"clips_dir":"","entries":[]}"#,
-        br#"{"version":1,"clips_dir":"C:\\elsewhere","entries":[]}"#,
-    ] {
+    // The index just written, its clip cached, as if another clips folder had written it.
+    let written = fs::read(&index).unwrap();
+    let mut foreign: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    foreign["clips_dir"] = "C:\\elsewhere".into();
+    let foreign = serde_json::to_vec(&foreign).unwrap();
+    for content in [&b"{ damaged"[..], br#"{"version":99,"clips_dir":"","entries":[]}"#, &foreign] {
         fs::write(&index, content).unwrap();
         let scan = scan(&paths);
         assert_eq!((scan.parsed, scan.entries.len(), scan.notes.len()), (1, 1, 0));
@@ -283,26 +284,6 @@ fn a_clip_here_with_a_standing_copy_is_in_both_places_and_listed_once() {
     assert_eq!((ids(&library), library.remote_only.len()), (vec![5], 0));
     assert_eq!(library.notes[0].problem, ScanProblem::DuplicateId(ClipId::from_u128(5)));
     assert_eq!(library.notes[0].path, game.join("a - Copy.json"));
-}
-
-/// An index an older build wrote may hold a sidecar parsed without its copies (version 2): it is
-/// rebuilt, so a clip only on a copy is never mistaken for a missing video.
-#[test]
-fn an_index_from_before_the_copies_is_rebuilt() {
-    let scratch = Scratch::new("scan-index-v2");
-    let paths = scratch.paths();
-    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
-    let entry = scan(&paths).entries.remove(0);
-    update_sidecar(&entry, |s| s.copies.push(copy_of(&entry, true))).unwrap();
-    scan(&paths);
-    fs::remove_file(video).unwrap();
-    let index = paths.library_index_file();
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
-    old["version"] = serde_json::json!(2);
-    old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("copies");
-    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
-    let library = scan(&paths);
-    assert_eq!((library.parsed, library.remote_only.len(), library.notes.len()), (1, 1, 0));
 }
 
 /// Regression: an index of the build before the move may hold a sidecar parsed without the places

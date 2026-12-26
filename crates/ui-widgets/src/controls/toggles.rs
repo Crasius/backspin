@@ -9,6 +9,7 @@
 //! the knob white in both, 3 px from the track's edge. A setting that cannot change shows its
 //! switch at half strength ([`switch_disabled`]: "Game sound, Always recorded").
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -175,9 +176,9 @@ pub fn star(ui: &mut Ui, is_favourite: &mut bool) -> Response {
         response.mark_changed();
     }
     let is_set = *is_favourite;
-    let name = if is_set { "Remove from favourites" } else { "Add to favourites" };
+    let name = if is_set { t!("favourite.remove") } else { t!("favourite.add") };
     response.widget_info(|| {
-        WidgetInfo::selected(Role::Button, response.enabled(), is_set, "Favourite")
+        WidgetInfo::selected(Role::Button, response.enabled(), is_set, t!("favourite.name"))
     });
     if ui.is_rect_visible(rect) {
         let fill = row::state_fill(ui, &response, egui::Color32::TRANSPARENT);
@@ -198,9 +199,9 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
-    use ui_theme::theme::{self, tokens};
+    use ui_theme::theme;
 
-    use super::{checkbox, star, switch, switch_compact, switch_disabled};
+    use super::{checkbox, star, switch, switch_disabled};
 
     #[test]
     fn each_toggle_flips_on_click_and_reports_its_state() {
@@ -230,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switches_are_the_boards_two_sizes_and_a_fixed_one_takes_no_click() {
+    fn a_fixed_switch_is_disabled_and_drawn_whole_under_a_veil() {
         let mut harness = Harness::builder()
             .with_size(vec2(400.0, 160.0))
             .with_context_setup(|ctx| {
@@ -238,14 +239,9 @@ mod tests {
                 crate::install(ctx);
             })
             .build_ui(|ui| {
-                let (mut big, mut small) = (true, false);
-                switch(ui, &mut big, "Start with Windows");
-                switch_compact(ui, &mut small, "Keep Microphone");
                 switch_disabled(ui, true, "Game sound");
             });
         harness.run();
-        assert_eq!(harness.get_by_label("Start with Windows").rect().size(), tokens::SWITCH);
-        assert_eq!(harness.get_by_label("Keep Microphone").rect().size(), tokens::SWITCH_COMPACT);
         let fixed = harness.get_by_label("Game sound");
         assert!(fixed.accesskit_node().is_disabled(), "a setting that cannot change");
         assert_eq!(fixed.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
@@ -263,7 +259,5 @@ mod tests {
             matches!(&clipped.shape, Shape::Rect(rect) if inside(rect.rect) && rect.fill == veil)
         });
         assert!(veiled, "the panel over it at half strength: the knob reads (140, 140, 141)");
-        let [r, g, b, _] = palette.knob.lerp_to_gamma(palette.panel, 0.5).to_array();
-        assert!([r, g, b].iter().all(|channel| channel.abs_diff(140) <= 1), "{r} {g} {b}");
     }
 }

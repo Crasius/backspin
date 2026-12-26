@@ -32,6 +32,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_EDITED};
 use bsp_addon::message::slot::Phase;
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -49,7 +50,7 @@ use crate::app::App;
 const FADE: f64 = 0.4;
 
 /// A cut that ended on a worker: the clip trimmed and the entry the save left.
-type Cut = (ClipId, Result<ClipEntry, String>);
+type Cut = (ClipId, Result<ClipEntry, Kept>);
 
 /// The video a job sent up: the clip it belongs to and how the file stood.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +76,7 @@ enum Step {
     Uploading(Sent),
     Failed {
         at: At,
-        sentence: String,
+        sentence: Kept,
     },
     /// It ended well at this frame time.
     Done {
@@ -146,24 +147,24 @@ impl Trims {
             Step::Fetching(_) => {
                 let part = fetched(addons, clip);
                 let words = match part {
-                    Some(part) => format!("Getting the clip\u{2026} {}", upload::percent(part)),
-                    None => "Getting the clip\u{2026}".to_owned(),
+                    Some(part) => t!("trims.getting_part", part = upload::percent(part)),
+                    None => t!("trims.getting").to_owned(),
                 };
                 running(words, part, !job.stopping)
             }
-            Step::Cutting => running("Trimming\u{2026}".to_owned(), None, false),
+            Step::Cutting => running(t!("trims.trimming").to_owned(), None, false),
             Step::Uploading(sent) => {
                 let live = addons.live(&sent.up.to_string()).map(live_of);
                 let part = live.as_ref().and_then(Live::fraction);
                 running(uploading(live.as_ref()), part, true)
             }
             Step::Failed { sentence, .. } => {
-                CopyJob { words: sentence.clone(), fraction: None, state: JobState::Failed }
+                CopyJob { words: sentence.said(), fraction: None, state: JobState::Failed }
             }
             Step::Done { since } => {
                 #[expect(clippy::cast_possible_truncation, reason = "an opacity from 0 to 1")]
                 let opacity = (1.0 - (now - since - MOMENT_HOLD) / FADE).clamp(0.0, 1.0) as f32;
-                let words = if job.is_cut() { "Trimmed" } else { "Saved as a new clip" };
+                let words = if job.is_cut() { t!("trims.trimmed") } else { t!("trims.saved") };
                 CopyJob {
                     words: words.to_owned(),
                     fraction: None,
@@ -189,15 +190,17 @@ impl Trims {
             Step::Fetching(_) => {
                 let progress = progress(addons, clip);
                 let badge = match fetched(addons, clip) {
-                    Some(part) => format!("Getting {}", upload::percent(part)),
-                    None => "Getting the clip".to_owned(),
+                    Some(part) => t!("trims.badge_getting_part", part = upload::percent(part)),
+                    None => t!("trims.badge_getting").to_owned(),
                 };
-                Some(said(badge, "Getting the clip from its copy to trim it", progress))
+                Some(said(badge, t!("trims.fetching"), progress))
             }
-            Step::Cutting => Some(said("Trimming".to_owned(), "Trimming the clip", None)),
+            Step::Cutting => {
+                Some(said(t!("trims.badge_trimming").to_owned(), t!("trims.trimming_clip"), None))
+            }
             Step::Failed { at: At::Fetch | At::Cut, sentence } => Some(Live {
                 addon: job.addon.clone(),
-                words: Some(sentence.clone()),
+                words: Some(sentence.said()),
                 is_warning: true,
                 ..Live::default()
             }),
@@ -223,7 +226,7 @@ fn fetched(addons: &Addons, clip: ClipId) -> Option<f32> {
 /// The line's words for an upload as the add-on reports it: "Uploading… 41 % · 3.1 MB/s", or
 /// why it waits, in the card's words.
 fn uploading(live: Option<&Live>) -> String {
-    let plain = || "Uploading\u{2026}".to_owned();
+    let plain = || t!("trims.uploading").to_owned();
     let Some(live) = live else { return plain() };
     match live.upload {
         Some(Upload::Going) => {
@@ -233,12 +236,12 @@ fn uploading(live: Option<&Live>) -> String {
             if numbers.is_empty() {
                 plain()
             } else {
-                format!("Uploading\u{2026} {}", numbers.join(" \u{b7} "))
+                t!("trims.uploading_part", numbers = numbers.join(" \u{b7} "))
             }
         }
         Some(Upload::Waiting | Upload::Queued) => {
             let said = live.badge.clone().or_else(|| live.words.clone());
-            said.unwrap_or_else(|| "Waiting to upload\u{2026}".to_owned())
+            said.unwrap_or_else(|| t!("trims.waiting").to_owned())
         }
         Some(Upload::Failed | Upload::Done) | None => plain(),
     }
@@ -265,7 +268,7 @@ fn send_up(addons: &mut Addons, job: &mut Job, sent: Sent) {
 fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
     match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string()), None) {
         Ok(number) => app.trims.quiet.push(number),
-        Err(sentence) => app.toasts.info(now, format!("The video stays on this PC. {sentence}")),
+        Err(sentence) => app.toasts.info(now, t!("video_stays", why = &sentence)),
     }
 }
 
@@ -274,7 +277,7 @@ fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
 fn cut(app: &mut App, at: usize, video: Option<PathBuf>) {
     let Some(job) = app.trims.jobs.get_mut(at) else { return };
     let Some(video) = video else {
-        let sentence = "The clip is no longer in the library.".to_owned();
+        let sentence = text!("clip_gone").into();
         job.step = Step::Failed { at: At::Cut, sentence };
         return;
     };
@@ -283,7 +286,7 @@ fn cut(app: &mut App, at: usize, video: Option<PathBuf>) {
     let (files, done) = (Arc::clone(&app.trims.files), app.trims.cut.clone());
     app.background.spawner().spawn_kept(move || {
         let entry = read_entry(&video)
-            .map_err(|error| format!("The clip that was fetched could not be read: {error}."));
+            .map_err(|error| kept!("trims.fetched_unread", error = error.to_string()));
         let result = entry.and_then(|entry| match save {
             CopySave::Cut(plan) => files.cut(&entry, &plan),
             CopySave::New(plan) => files.save_trimmed(*plan, &entry.video_path),
@@ -300,7 +303,7 @@ pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId, save: CopySave) {
     }
     if super::moving::holds(app, clip) {
         let now = ctx.input(|input| input.time);
-        app.toasts.info(now, "This clip is being moved to another place. Trim it after that.");
+        app.toasts.info(now, t!("trims.moving"));
         return;
     }
     let standing = app.library.entry(clip).and_then(|entry| {
@@ -309,7 +312,7 @@ pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId, save: CopySave) {
     });
     let Some(addon) = standing else {
         let now = ctx.input(|input| input.time);
-        app.toasts.info(now, "This clip has no copy to trim from.");
+        app.toasts.info(now, t!("trims.no_copy"));
         return;
     };
     let mut job = Job { clip, addon, save, step: Step::Cutting, stopping: false };
@@ -332,7 +335,11 @@ pub fn stop(app: &mut App, ctx: &egui::Context, clip: ClipId) {
         Step::Uploading(sent) => {
             let stopped = app.addons.start(&addon, STOP_UPLOAD, Some(sent.up.to_string()), None);
             if let Err(sentence) = stopped {
-                tracing::info!("The upload of clip {} was not stopped: {sentence}", sent.up);
+                tracing::info!(
+                    "The upload of clip {} was not stopped: {}",
+                    sent.up,
+                    sentence.source()
+                );
             }
             Some(sent)
         }
@@ -347,10 +354,10 @@ pub fn stop(app: &mut App, ctx: &egui::Context, clip: ClipId) {
     app.trims.jobs.remove(at);
     let Some(sent) = sent else { return };
     if is_cut {
-        let said = "The trimmed clip stays on this PC. Its copy in the cloud is still untrimmed.";
+        let said = t!("trims.stopped_cut");
         app.toasts.info(now, said);
     } else {
-        app.toasts.info(now, "The new clip stays on this PC.");
+        app.toasts.info(now, t!("trims.stopped_new"));
         remove(app, &addon, clip, now);
     }
     debug_assert!(is_cut == (sent.up == clip), "a cut sends its own clip up");
@@ -379,7 +386,7 @@ pub fn on_note(app: &mut App, ctx: &egui::Context, note: &Note, stopped: bool) -
         app.trims.quiet.swap_remove(at);
         if let Err(sentence) = result {
             let now = ctx.input(|input| input.time);
-            app.toasts.info(now, format!("The video stays on this PC. {sentence}"));
+            app.toasts.info(now, t!("video_stays", why = sentence));
             // The stage, which let go of the file for the removal, opens it again.
             app.trims.reopen = app.trims.reopen.map(|(clip, _)| (clip, true));
         }
@@ -474,7 +481,8 @@ pub fn follow(app: &mut App, ctx: &egui::Context) {
         }
         let slot = app.addons.live(&sent.up.to_string()).map(|on| on.slot);
         if let Some(slot) = slot.filter(|slot| slot.phase == Some(Phase::Failed)) {
-            let sentence = slot.line.map_or_else(|| "The upload failed.".to_owned(), |l| l.text);
+            let sentence =
+                slot.line.map_or_else(|| text!("upload_failed").into(), |l| l.text.into());
             if let Some(job) = app.trims.jobs.get_mut(at) {
                 job.step = Step::Failed { at: At::Upload(sent), sentence };
             }

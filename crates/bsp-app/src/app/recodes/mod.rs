@@ -33,6 +33,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_EDITED};
 use bsp_addon::message::slot::Phase;
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Lowered, Recode, Template, clip_facts};
 use bsp_model::time::{TimeSpan, WallTime};
@@ -68,8 +69,7 @@ pub struct Recodes {
 /// The question that stands.
 struct Asking {
     clips: Vec<ClipId>,
-    template: Template,
-    question: words::Question,
+    asked: Asked,
     is_new: bool,
 }
 
@@ -84,7 +84,8 @@ struct Batch {
     /// The user cancelled it.
     cancelled: bool,
     started: f64,
-    ended: Option<Ended>,
+    /// How long it took ("1:02:13"), once it ended.
+    ended: Option<String>,
 }
 
 struct Item {
@@ -99,7 +100,7 @@ enum Outcome {
     Replaced(ByteSize),
     /// The template could not make it smaller, before or after the encode.
     Kept,
-    Failed(String),
+    Failed(Kept),
     Cancelled,
 }
 
@@ -166,7 +167,7 @@ impl Recodes {
 pub fn ask(app: &mut App, ctx: &Context, clips: &[ClipId], template: Template) {
     if app.recodes.is_running() {
         let now = ctx.input(|input| input.time);
-        app.toasts.info(now, "A re-encode is running. Start the next one when it has ended.");
+        app.toasts.info(now, t!("recode.runs"));
         return;
     }
     let settings = app.settings.settings();
@@ -197,8 +198,7 @@ pub fn ask(app: &mut App, ctx: &Context, clips: &[ClipId], template: Template) {
         return;
     }
     let clips = entries.iter().map(|entry| entry.id).collect();
-    let question = words::question(&asked);
-    app.recodes.asking = Some(Asking { clips, template, question, is_new: true });
+    app.recodes.asking = Some(Asking { clips, asked, is_new: true });
 }
 
 /// What `template` makes of the clip of `entry`: its game's recording settings as they are now.
@@ -231,12 +231,13 @@ fn standing_copies(entry: &ClipEntry) -> impl Iterator<Item = String> + '_ {
 /// In the drawn pass: the question while it stands (module doc, Asking).
 pub fn show(app: &mut App, ctx: &Context) {
     let Some(asking) = &mut app.recodes.asking else { return };
-    let lines: Vec<&str> = asking.question.lines.iter().map(String::as_str).collect();
+    let words = words::question(&asking.asked);
+    let lines: Vec<&str> = words.lines.iter().map(String::as_str).collect();
     let question = dialog::Question {
         id: Id::unique("recode question"),
-        title: &asking.question.title,
+        title: &words.title,
         lines: &lines,
-        yes: &asking.question.yes,
+        yes: &words.yes,
         is_destructive: true,
         focus: Focus::Yes,
         is_new: asking.is_new,
@@ -248,7 +249,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Answer::No => app.recodes.asking = None,
         Answer::Yes => {
             if let Some(asking) = app.recodes.asking.take() {
-                begin(app, ctx, asking.clips, asking.template);
+                begin(app, ctx, asking.clips, asking.asked.template);
             }
         }
     }
@@ -261,7 +262,7 @@ fn begin(app: &mut App, ctx: &Context, clips: Vec<ClipId>, template: Template) {
         .map(|clip| Item {
             clip,
             title: app.library.entry(clip).map_or_else(
-                || "A clip".to_owned(),
+                || t!("a_clip").to_owned(),
                 |entry| ui_library::logic::words::title(&entry.sidecar),
             ),
             outcome: Outcome::Waiting,
@@ -279,6 +280,15 @@ fn begin(app: &mut App, ctx: &Context, clips: Vec<ClipId>, template: Template) {
         ended: None,
     });
     ctx.request_repaint();
+}
+
+/// Names the batch's clips again, in the language in use now.
+pub fn retitle(app: &mut App) {
+    for item in app.recodes.batch.iter_mut().flat_map(|batch| &mut batch.clips) {
+        if let Some(entry) = app.library.entry(item.clip) {
+            item.title = ui_library::logic::words::title(&entry.sidecar);
+        }
+    }
 }
 
 /// Once per pass, in its logic: the game in front, what the runs told, the uploads that are up,
@@ -326,11 +336,11 @@ fn next(app: &mut App, ctx: &Context) {
         let Some(item) = batch.clips.get(at) else { continue };
         let clip = item.clip;
         let Some(entry) = app.library.entry(clip).cloned() else {
-            set(app, at, Outcome::Failed("The clip is no longer in the library.".to_owned()));
+            set(app, at, Outcome::Failed(text!("clip_gone").into()));
             continue;
         };
         if super::addons::moving::holds(app, clip) {
-            let why = "It is being moved to another place. Re-encode it after that.".to_owned();
+            let why = text!("recode.moving").into();
             set(app, at, Outcome::Failed(why));
             continue;
         }
@@ -344,7 +354,7 @@ fn next(app: &mut App, ctx: &Context) {
             return;
         }
         let Some(addon) = standing_copies(&entry).next() else {
-            set(app, at, Outcome::Failed("The clip has no copy to fetch.".to_owned()));
+            set(app, at, Outcome::Failed(text!("recode.no_copy").into()));
             continue;
         };
         match app.addons.start(&addon, FETCH_VIDEO, Some(clip.to_string()), None) {
@@ -464,21 +474,15 @@ fn on_told(app: &mut App, ctx: &Context, run: u64, told: Told) {
 }
 
 /// Item `at` is re-encoded here, but a copy did not take the new video.
-fn upload_failed(app: &mut App, at: usize, sentence: &str) {
-    set(
-        app,
-        at,
-        Outcome::Failed(format!(
-            "Re-encoded on this PC; the copy in the cloud storage is still the old one. {sentence}"
-        )),
-    );
+fn upload_failed(app: &mut App, at: usize, why: &Kept) {
+    set(app, at, Outcome::Failed(kept!("recode.copy_old", why)));
 }
 
 /// Asks add-on `addon` to take the video of `clip` off this PC; its end is no toast.
 fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
     match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string()), None) {
         Ok(job) => app.recodes.quiet.push(job),
-        Err(sentence) => app.toasts.info(now, format!("The video stays on this PC. {sentence}")),
+        Err(sentence) => app.toasts.info(now, t!("video_stays", why = &sentence)),
     }
 }
 
@@ -493,7 +497,8 @@ fn follow_uploads(app: &mut App, ctx: &Context) {
         upload.addons.retain(|addon| !entry.is_some_and(|entry| is_up(entry, addon, sent)));
         let slot = app.addons.live(&upload.clip.to_string()).map(|on| on.slot);
         if let Some(slot) = slot.filter(|slot| slot.phase == Some(Phase::Failed)) {
-            let sentence = slot.line.map_or_else(|| "The upload failed.".to_owned(), |l| l.text);
+            let sentence =
+                slot.line.map_or_else(|| text!("upload_failed").into(), |l| l.text.into());
             failed.push((upload.at, sentence));
             upload.addons.clear();
             upload.remove = None;
@@ -533,7 +538,7 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
         app.recodes.quiet.swap_remove(at);
         if let Err(sentence) = result {
             let now = ctx.input(|input| input.time);
-            app.toasts.info(now, format!("The video stays on this PC. {sentence}"));
+            app.toasts.info(now, t!("video_stays", why = sentence));
         }
         app.library.refresh(&app.background);
         return true;
@@ -562,7 +567,7 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
                 let recode = recode_of(template, app.settings.settings(), &entry);
                 start_run(app, ctx, at, (&entry, recode), Some(addon));
             } else {
-                let gone = "The clip is no longer in the library.".to_owned();
+                let gone = text!("clip_gone").into();
                 set(app, at, Outcome::Failed(gone));
             }
         }
@@ -604,8 +609,15 @@ fn end_when_done(app: &mut App, ctx: &Context) {
     if busy || !batch.uploads.is_empty() || batch.ended.is_some() {
         return;
     }
-    let mut ended = Ended { of: batch.clips.len(), ..Ended::default() };
-    for item in &batch.clips {
+    #[expect(clippy::cast_possible_truncation, reason = "seconds of a batch")]
+    let took = TimeSpan::from_millis(((now - batch.started).max(0.0) * 1000.0) as i64);
+    batch.ended = Some(time_text::clock(took));
+}
+
+/// What came of the clips of a batch that ended and took `took`.
+fn sum(clips: &[Item], took: &str) -> Ended {
+    let mut ended = Ended { of: clips.len(), took: took.to_owned(), ..Ended::default() };
+    for item in clips {
         match &item.outcome {
             Outcome::Replaced(saved) => {
                 ended.replaced += 1;
@@ -613,22 +625,19 @@ fn end_when_done(app: &mut App, ctx: &Context) {
             }
             Outcome::Kept => ended.kept += 1,
             Outcome::Failed(sentence) => {
-                ended.failures.push((item.title.clone(), sentence.clone()));
+                ended.failures.push((item.title.clone(), sentence.said()));
             }
             Outcome::Cancelled | Outcome::Waiting => ended.cancelled += 1,
         }
     }
-    #[expect(clippy::cast_possible_truncation, reason = "seconds of a batch")]
-    let took = TimeSpan::from_millis(((now - batch.started).max(0.0) * 1000.0) as i64);
-    ended.took = time_text::clock(took);
-    batch.ended = Some(ended);
+    ended
 }
 
 /// The card's model now, for the export card to draw above its own (module doc, The card).
 fn card(app: &App) -> Option<Standing> {
     let batch = app.recodes.batch.as_ref()?;
-    if let Some(ended) = &batch.ended {
-        return Some(Standing::Ended(ended.clone()));
+    if let Some(took) = &batch.ended {
+        return Some(Standing::Ended(sum(&batch.clips, took)));
     }
     let (at, doing) = match &batch.step {
         Step::Fetching { at, .. } => {

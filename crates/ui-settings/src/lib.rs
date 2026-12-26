@@ -1,7 +1,7 @@
 //! The settings: eight pages beside the app's settings sidebar, [`Page`]:
 //!
 //! - **Recording**: Video (codec, frame rate, resolution, quality by bitrate or constant
-//!   quality, HDR), Replay buffer (keep the last, start with the game, the clip lengths, and on
+//!   quality), Replay buffer (keep the last, start with the game, the clip lengths, and on
 //!   an SSD whether it keeps its blocks in RAM or on the SSD, module `drive`) and Capture (what
 //!   is recorded, the cursor, the graphics card).
 //! - **Audio**: the tracks (game sound, other apps, microphone and its device, the microphone's
@@ -22,6 +22,9 @@
 //!   with a link to its site ([`Action::OpenLink`]), then Licences (Backspin's own licence and the
 //!   third-party software, in a searchable dialog, module `about`) and For bug reports (log files,
 //!   the settings file, the activity log).
+//!
+//! Every word lives in the crate's `locales`; a switch of the language shows at once (module
+//! `page::language`).
 //!
 //! Every row comes from one table (module `ui::table`) that the pages draw and the sidebar's
 //! search filters, so a search finds a row with the words its page shows.
@@ -133,12 +136,15 @@
 //!   user picks another.
 #![forbid(unsafe_code)]
 
+bsp_i18n::catalog!("en", "de");
+
 mod about;
 mod activity;
 mod drive;
 mod export_folder;
 mod free;
 mod game_settings;
+mod language;
 mod link;
 pub mod logic;
 mod page;

@@ -97,6 +97,17 @@ impl Nv12 {
         Self { width, height, range, data }
     }
 
+    /// Leaves the share `kept` of the picture over black.
+    pub(crate) fn fade(&mut self, kept: f32) {
+        let (width, height, black) = (self.width, self.height, self.range.luma.0);
+        let (luma, chroma) = self.data.split_at_mut(width * height);
+        for (plane, to) in [(luma, black), (chroma, 128.0)] {
+            for value in plane {
+                *value = byte((f32::from(*value) - to).mul_add(kept, to));
+            }
+        }
+    }
+
     pub(crate) const fn width(&self) -> usize {
         self.width
     }

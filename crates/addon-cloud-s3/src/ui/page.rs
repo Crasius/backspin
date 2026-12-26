@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::rules::RulesForm;
+use bsp_i18n::t;
 use egui::{Ui, vec2};
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::toggles::switch;
@@ -80,12 +81,12 @@ pub(crate) fn page(facts: Arc<Facts>, post: Post) -> Draw {
 
 /// Status: what the uploads do, the switch that pauses them, the last problem.
 fn status_group(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, "Status");
+    group_title(ui, t!("status.title"));
     let (line, tone) = words::status(model);
     card(ui, None, |ui, rows| {
         let mut on = !model.paused;
-        rows.setting(ui, ("Upload clips", None), |ui| {
-            if switch(ui, &mut on, "Upload clips").changed() {
+        rows.setting(ui, (t!("status.upload"), None), |ui| {
+            if switch(ui, &mut on, t!("status.upload")).changed() {
                 asks.push(Ask::Pause(!on));
             }
         });
@@ -93,7 +94,8 @@ fn status_group(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
         if let Some(problem) = &model.status.last_problem
             && tone != Tone::Error
         {
-            message(ui, &format!("Last problem: {}", problem.message), Tone::Neutral, None);
+            let last = t!("status.last_problem", problem = &problem.message);
+            message(ui, &last, Tone::Neutral, None);
         }
     });
 }

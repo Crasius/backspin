@@ -1,0 +1,40 @@
+{
+  "gsi": {
+    "port": "port {port} on 127.0.0.1 is in use or reserved",
+    "listen": "cannot listen on 127.0.0.1:{port}",
+    "thread": "cannot start the GSI listener thread"
+  },
+  "log": {
+    "no_folder": "the user's AppData\\Local folder is not known",
+    "unread": "the game's log did not read: {error}"
+  },
+  "poll": {
+    "silent": "the API does not answer",
+    "status": "the API answered with status {status}",
+    "tls": "the TLS connection failed: {error}",
+    "malformed": "the API's response was not HTTP/1.1 within our limits",
+    "tls_setup": "the TLS setup failed: {error}",
+    "thread": "cannot start the poll thread: {error}"
+  },
+  "report": {
+    "not_asked": "{provider}'s match data could not be asked for",
+    "file_unread": "A file of {provider} did not read",
+    "no_connection": "No connection to {provider}",
+    "not_secure": "The secure connection to {provider} failed",
+    "answer_unread": "{provider}'s answer did not read",
+    "unsendable": "{provider} could not be asked",
+    "local_refused": "{provider}'s local API did not answer the request",
+    "local_silent": "{provider}'s local API does not answer",
+    "local_certificate": "The local API's certificate is not the pinned one"
+  },
+  "stats": {
+    "none": "{game} writes no stats files",
+    "no_steam": "Steam was not found",
+    "no_app": "{game} has no Steam app",
+    "no_library": "the stats folder of {game} is in no Steam library",
+    "no_local_low": "AppData\\LocalLow was not found",
+    "no_run": "{game} has saved no run below {folder} yet",
+    "wait": "the stats thread cannot wait: {error}",
+    "never_read": "{file}: never read in full: {why}"
+  }
+}

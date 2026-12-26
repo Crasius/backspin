@@ -22,6 +22,7 @@ game-league.workspace = true
 game-overwatch.workspace = true
 game-the-finals.workspace = true
 game-valorant.workspace = true
+bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
 

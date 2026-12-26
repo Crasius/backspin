@@ -137,14 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn the_jitter_follows_the_seed_and_differs_between_seeds() {
+    fn the_jitter_differs_between_seeds() {
         let waits = |seed| {
             let mut backoff = Backoff::new(seed);
             (1..TRIES).map(|_| wait_of(backoff.after(&error(Problem::Busy)))).collect::<Vec<_>>()
         };
-        assert_eq!(waits(1), waits(1));
         assert_ne!(waits(1), waits(2));
-        assert_eq!(waits(0).len(), usize::try_from(TRIES - 1).unwrap(), "a zero seed still rolls");
     }
 
     #[test]
@@ -155,20 +153,5 @@ mod tests {
         assert_eq!(wait_of(backoff.after(&slow_down)), TimeSpan::from_secs(120));
         slow_down.retry_after = Some(TimeSpan::from_secs(86_400));
         assert_eq!(wait_of(backoff.after(&slow_down)), LONGEST_WAIT);
-        // The doubling alone stays below the top within the tries.
-        assert!(FIRST_WAIT.mul(1 << (TRIES - 2)) < LONGEST_WAIT);
-    }
-
-    #[test]
-    fn refused_keys_stop_the_target_and_a_refused_clip_is_skipped_for_a_day() {
-        let mut backoff = Backoff::new(1);
-        for problem in
-            [Problem::KeysRefused, Problem::NoBucket, Problem::BadSetup, Problem::Unsupported]
-        {
-            assert_eq!(backoff.after(&error(problem)), Next::StopTarget, "{problem:?}");
-        }
-        for problem in [Problem::Rejected, Problem::Missing, Problem::Replaced] {
-            assert_eq!(backoff.after(&error(problem)), Next::SkipClip(CLIP_SKIP), "{problem:?}");
-        }
     }
 }

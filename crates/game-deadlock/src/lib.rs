@@ -43,6 +43,9 @@
 
 pub mod events;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::text;
 use bsp_integration::{
     ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, SourceAbout, hud_language,
 };
@@ -60,19 +63,19 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::ScreenRules,
-        delivers: "Your kills and assists",
+        delivers: text!("sources.hud"),
         fires: &["kill", "assist"],
     }],
     hud_elements: &[
         HudElement {
-            name: "Kill badges",
-            place: "top centre",
+            name: text!("hud.kill_badges.name"),
+            place: text!("hud.kill_badges.place"),
             role: ElementRole::Fires(&["kill", "assist"]),
             parts: &[HudPart::Banner, HudPart::Discs],
         },
         HudElement {
-            name: "Respawn label",
-            place: "bottom centre",
+            name: text!("hud.respawn_label.name"),
+            place: text!("hud.respawn_label.place"),
             role: ElementRole::Pauses,
             parts: &[HudPart::Dead],
         },
@@ -86,7 +89,6 @@ pub const GAME: Game = Game {
     hud: Some(HudDef {
         languages: &[hud_language!(
             "any",
-            "any language",
             ["profile.json", "manifest.json", "kill.png", "kil.png", "assist.png", "assis.png"]
         )],
     }),

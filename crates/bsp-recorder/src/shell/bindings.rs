@@ -239,7 +239,7 @@ impl Bindings {
         self.follow_drain(api, false);
         for action in std::mem::take(&mut self.registered).into_keys() {
             if let Err(e) = api.unregister_hotkey(hotkey_id(action)) {
-                debug!("{} was not registered: {e}", action.label());
+                debug!("{} was not registered: {e}", action.text().source());
             }
         }
         if let Err(e) = api.set_raw_input(self.raw, RawInputUse::default()) {
@@ -321,7 +321,7 @@ impl Bindings {
     ) -> Vec<HotkeyAction> {
         for action in &plan.unregister {
             if let Err(e) = api.unregister_hotkey(hotkey_id(*action)) {
-                debug!("{} was not registered: {e}", action.label());
+                debug!("{} was not registered: {e}", action.text().source());
             }
             self.registered.remove(action);
         }
@@ -334,7 +334,7 @@ impl Bindings {
             if self.try_key(api, action, hotkey)
                 && let Err(e) = api.unregister_hotkey(hotkey_id(action))
             {
-                warn!("the probe of the {} hotkey stays registered: {e}", action.label());
+                warn!("the probe of the {} hotkey stays registered: {e}", action.text().source());
             }
         }
         let mut taken = plan.duplicates;
@@ -370,9 +370,13 @@ impl Bindings {
             Err(e) => {
                 // Tried again at each switch into the game: said once per binding.
                 if tried && self.failed.contains_key(&action) {
-                    debug!("the {} hotkey {} is still taken: {e}", action.label(), hotkey.label());
+                    debug!(
+                        "the {} hotkey {} is still taken: {e}",
+                        action.text().source(),
+                        hotkey.label()
+                    );
                 } else {
-                    warn!("the {} hotkey {} is taken: {e}", action.label(), hotkey.label());
+                    warn!("the {} hotkey {} is taken: {e}", action.text().source(), hotkey.label());
                 }
                 self.failed.insert(action, hotkey);
                 false
@@ -394,14 +398,14 @@ impl Bindings {
     /// Whether a press of `action` at `at` acts (module doc, Presses).
     fn admit(&mut self, api: &impl InputApi, action: HotkeyAction, at: Timestamp) -> bool {
         if acts_in_game(action) && !acts_now(action, self.read_focus(api)) {
-            debug!("{} pressed outside the game: nothing done", action.label());
+            debug!("{} pressed outside the game: nothing done", action.text().source());
             return false;
         }
         match self.repeats.admit(action, at) {
             Ok(()) => true,
             Err(since) => {
                 let (label, ms, bound) =
-                    (action.label(), since.as_millis(), CLIP_REPEAT.as_millis());
+                    (action.text().source(), since.as_millis(), CLIP_REPEAT.as_millis());
                 info!(
                     "{label} skipped: pressed again {ms} ms after the last save; one per {bound} ms"
                 );

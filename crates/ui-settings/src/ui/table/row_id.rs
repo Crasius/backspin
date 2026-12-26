@@ -14,7 +14,6 @@ pub(crate) enum RowId {
     QualityBy,
     /// The bitrate, or the quality level while the quality is constant.
     Bitrate,
-    Hdr,
     /// 4:4:4; shown only where the GPU records and plays it (`crate::playback`).
     FullChroma,
     KeepLast,
@@ -63,6 +62,7 @@ pub(crate) enum RowId {
     /// The move of clips from one place to another; shown only while there is something to show.
     Move,
     StartWithWindows,
+    Language,
     Theme,
     ClipSound,
     BestClipBig,
@@ -122,7 +122,6 @@ impl RowId {
             Self::FrameRate => GameField::FrameRate,
             Self::Resolution => GameField::Resolution,
             Self::QualityBy | Self::Bitrate => GameField::RateControl,
-            Self::Hdr => GameField::Hdr,
             Self::FullChroma => GameField::FullChroma,
             Self::KeepLast => GameField::ReplayBuffer,
             Self::StartWithGame => GameField::BufferWithGame,
@@ -151,7 +150,6 @@ impl RowId {
             Self::Resolution => Field::Resolution,
             Self::QualityBy => Field::RateControl,
             Self::Bitrate => Field::Bitrate,
-            Self::Hdr => Field::Hdr,
             Self::FullChroma => Field::FullChroma,
             Self::KeepLast => Field::ReplayBuffer,
             Self::StartWithGame => Field::BufferWithGame,
@@ -181,6 +179,7 @@ impl RowId {
             Self::CleanUp => Field::MaxAge,
             Self::Places => Field::Addons,
             Self::StartWithWindows => Field::StartWithWindows,
+            Self::Language => Field::Language,
             Self::Theme => Field::Theme,
             Self::ClipSound => Field::ClipSound,
             Self::BestClipBig => Field::BestClipBig,

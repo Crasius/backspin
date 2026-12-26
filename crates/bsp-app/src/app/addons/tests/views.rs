@@ -5,16 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon::section::Local;
-use bsp_model::time::QpcClock;
 use egui::Rect;
 use ui_theme::test_support::wait::Wakes;
 
-use super::{ID, found, host, ready, switched_on, until};
+use super::{ID, found, host, ready, standing_clock, switched_on, until};
 use crate::app::addons::Addons;
 use crate::app::addons::fake::{self, FakeDial, FakeView, InMemory};
 use crate::app::addons::view::page::PageState;
 use crate::app::addons::view::{View, ViewState};
-use crate::app::walkthrough::{WATCHDOG, Watchdog};
 
 /// One frame of `ctx`, its texture changes taken as the renderer takes them.
 fn run(ctx: &egui::Context, input: egui::RawInput, ui: impl FnMut(&mut egui::Ui)) {
@@ -56,12 +54,8 @@ fn frames(
 #[test]
 fn a_view_in_memory_is_drawn_at_its_anchor_and_takes_the_click_meant_for_it() {
     let local = Arc::new(Local::new());
-    let mut view = View::new(
-        Box::new(InMemory(Arc::clone(&local))),
-        Arc::new(QpcClock),
-        1,
-        egui::Order::Middle,
-    );
+    let mut view =
+        View::new(Box::new(InMemory(Arc::clone(&local))), standing_clock(), 1, egui::Order::Middle);
     let mut runner = FakeView::default();
     let ctx = egui::Context::default();
     let page = Rect::from_min_max(egui::pos2(240.0, 60.0), egui::pos2(1000.0, 700.0));
@@ -114,8 +108,7 @@ fn a_page_is_hosted_through_the_real_section_and_fails_when_its_addon_ends() {
                 let attached =
                     crate::app::addons::view::platform::Attached::open(&section).unwrap();
                 let (mut runner, mut frame, mut last) = (FakeView::default(), Vec::new(), 0);
-                // Ends once no frame-in came for 2 s: the test is over.
-                while let Some(number) = attached.next_frame(last, 2_000, &mut frame) {
+                while let Some(number) = attached.next_frame(last, &mut frame) {
                     last = number;
                     let painted = runner.answer(&frame).map(<[u8]>::to_vec);
                     // Counted before the list goes out, whose wake ends the test's wait.
@@ -154,7 +147,7 @@ fn a_page_is_hosted_through_the_real_section_and_fails_when_its_addon_ends() {
 
 /// Regression: the thread that opens a view handed the page its transport and woke nobody; the page
 /// found it only by asking for a frame every 16 ms, and the test above, which runs frames only when
-/// woken, waited past its hang guard when the page looked before the handover. The handover wakes
+/// woken, never ended when the page looked before the handover. The handover wakes
 /// the app now. The add-on holds its answer to `OpenView` until the test let it go, so the handover
 /// comes after the test's first look; the host's wake is the test's own from then on, which the
 /// link (started with the one before) never tells.
@@ -184,7 +177,8 @@ fn the_thread_that_opens_a_view_wakes_the_app_once_the_page_can_take_it() {
     frames(&mut addons, &ctx, open, 1, None);
     assert!(addons.view(open).unwrap().view().is_none(), "the add-on holds the open");
     go.send(()).unwrap();
-    assert!(handed.wait(&mut Watchdog::new(WATCHDOG)), "the open's thread woke nobody");
+    // Blocks until the open's thread wakes the app.
+    handed.next();
     frames(&mut addons, &ctx, open, 1, None);
     assert!(addons.view(open).unwrap().view().is_some(), "the page took the transport");
 }
@@ -225,7 +219,7 @@ fn tab() -> egui::Event {
 fn tab_hands_a_view_the_keyboard_and_the_view_hands_it_back() {
     let local = Arc::new(Local::new());
     let transport = Box::new(InMemory(Arc::clone(&local)));
-    let mut view = View::new(transport, Arc::new(QpcClock), 1, egui::Order::Middle);
+    let mut view = View::new(transport, standing_clock(), 1, egui::Order::Middle);
     let mut runner = FakeView::default();
     let ctx = egui::Context::default();
     let (before, after) = (egui::Id::unique("before"), egui::Id::unique("after"));
@@ -263,7 +257,7 @@ fn tab_hands_a_view_the_keyboard_and_the_view_hands_it_back() {
 fn a_frame_in_carries_the_apps_theme_and_a_switch_sends_one() {
     let local = Arc::new(Local::new());
     let transport = Box::new(InMemory(Arc::clone(&local)));
-    let mut view = View::new(transport, Arc::new(QpcClock), 1, egui::Order::Middle);
+    let mut view = View::new(transport, standing_clock(), 1, egui::Order::Middle);
     let ctx = egui::Context::default();
     ui_theme::theme::install(&ctx, bsp_model::settings::Theme::Dark, true);
     let page = Rect::from_min_max(egui::pos2(240.0, 60.0), egui::pos2(1000.0, 700.0));

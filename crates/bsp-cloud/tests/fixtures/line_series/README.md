@@ -4,7 +4,7 @@ Each file is one recording of the byte counters of the network interface that ro
 internet, read once a second by `bsp_cloud::LineCounters` on a PC with a 2.5 Gbit/s Ethernet
 adapter. A line holds the milliseconds since the first sample, the interface's `InOctets` and
 `OutOctets`, and the bytes of our own upload since the sample before. The tests in
-`src/gate/line_tests.rs` and `src/measure/measure_tests.rs` read them.
+`src/gate/line_tests.rs` read them.
 
 | File | What ran |
 |---|---|
@@ -16,13 +16,8 @@ The series of a wrapping counter and of a changed interface are made from these 
 
 ## How they were recorded
 
-The counters, from the crate's folder:
-
-```
-BSP_LINE_OUT=<file> BSP_LINE_SECONDS=<n> cargo test -p bsp-cloud --lib -- --ignored record_a_counter_series
-```
-
-It writes `ms wall-clock-ms received sent`. Beside it ran:
+A loop took one `LineCounters::sample` a second and wrote `ms wall-clock-ms received sent` (the
+recorder is no longer in the repository). Beside it ran:
 
 - `busy.txt`: `curl -s -o /dev/null --limit-rate 3M "https://speed.cloudflare.com/__down?bytes=99000000"`.
   The lines before and after the download are cut off.

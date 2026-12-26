@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use bsp_i18n::t;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -48,20 +49,20 @@ impl FacetKind {
     pub const ALL: [Self; 3] = [Self::Mode, Self::Map, Self::Scenario];
 
     /// "Mode", "Map": one value, the heading of a filter and the label of a clip's detail.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Mode => "Mode",
-            Self::Map => "Map",
-            Self::Scenario => "Scenario",
+            Self::Mode => t!("facet.mode.one"),
+            Self::Map => t!("facet.map.one"),
+            Self::Scenario => t!("facet.scenario.one"),
         }
     }
 
     /// "Modes", "Maps": every value of the kind ("All maps").
-    pub const fn plural(self) -> &'static str {
+    pub fn plural(self) -> &'static str {
         match self {
-            Self::Mode => "Modes",
-            Self::Map => "Maps",
-            Self::Scenario => "Scenarios",
+            Self::Mode => t!("facet.mode.many"),
+            Self::Map => t!("facet.map.many"),
+            Self::Scenario => t!("facet.scenario.many"),
         }
     }
 }
@@ -247,20 +248,6 @@ mod tests {
         ];
         assert_eq!(cleaned(listed), expected, "an empty value does not take its kind's place");
         assert_eq!(cleaned([]), []);
-    }
-
-    /// The names in sidecars and the words on the page; the list's order is the kinds' order.
-    #[test]
-    fn kinds_are_stored_by_stable_words_and_listed_in_one_order() {
-        let words: Vec<String> =
-            FacetKind::ALL.iter().map(|kind| serde_json::to_string(kind).unwrap()).collect();
-        assert_eq!(words, [r#""mode""#, r#""map""#, r#""scenario""#]);
-        let labels: Vec<(&str, &str)> =
-            FacetKind::ALL.iter().map(|kind| (kind.label(), kind.plural())).collect();
-        assert_eq!(labels, [("Mode", "Modes"), ("Map", "Maps"), ("Scenario", "Scenarios")]);
-        let mut sorted = FacetKind::ALL;
-        sorted.sort();
-        assert_eq!(sorted, FacetKind::ALL);
     }
 
     /// The three files a build meets: one from before the facets, its own, and a newer build's.

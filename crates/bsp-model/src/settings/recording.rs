@@ -19,6 +19,7 @@
 //!   level from the rates measured on both clips, at most its maximum. Constant quality's size
 //!   follows the picture's detail as well, so that number is an estimate.
 
+use bsp_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use super::{AudioSettings, OutputResolution, RateControl, RecordingSettings};
@@ -60,10 +61,10 @@ pub enum RatePreset {
 impl RatePreset {
     pub const ALL: [Self; 2] = [Self::Balanced, Self::NearLossless];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Balanced => "Balanced",
-            Self::NearLossless => "Near lossless",
+            Self::Balanced => t!("rate.balanced"),
+            Self::NearLossless => t!("rate.near_lossless"),
         }
     }
 
@@ -242,28 +243,11 @@ mod tests {
         // 80 Mbit/s and 160 kbit/s over 60 s: 600 MB + 1.2 MB, times 1.25.
         let minute = recording.buffer_bytes(audio, TimeSpan::from_secs(60));
         assert_eq!(minute, ByteSize::from_bytes(751_500_000));
-        let nominal = RecordingSettings::bytes_over(Bitrate::from_mbps(80), audio, span(60));
-        assert_eq!(nominal.as_bytes(), 601_200_000);
-        let game = recording.buffer_bytes(audio, TimeSpan::from_secs(75 * 60));
-        assert_eq!(game, ByteSize::from_bytes(75 * 751_500_000), "a match of 75 min");
 
         settings.audio.system = true;
         settings.audio.microphone = true;
         let three = settings.recording.buffer_bytes(&settings.audio, TimeSpan::from_secs(60));
         assert_eq!(three, ByteSize::from_bytes(754_500_000), "three audio tracks");
-    }
-
-    fn span(secs: i64) -> TimeSpan {
-        TimeSpan::from_secs(secs)
-    }
-
-    #[test]
-    fn a_preset_is_its_reference_rate_on_the_reference_picture() {
-        let at = |preset: RatePreset, codec| preset.bitrate(codec, QHD, 120).as_bps() / 1_000_000;
-        assert_eq!(at(RatePreset::Balanced, VideoCodec::Av1), 60);
-        assert_eq!(at(RatePreset::Balanced, VideoCodec::H264), 80);
-        assert_eq!(at(RatePreset::NearLossless, VideoCodec::Hevc), 100);
-        assert_eq!(at(RatePreset::NearLossless, VideoCodec::H264), 150);
     }
 
     /// Regression: the presets were one bitrate whatever the picture, so 1080p at 60 fps

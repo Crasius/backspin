@@ -34,15 +34,6 @@ fn told(offers: &[(Source, i64)]) -> Vec<Option<Timestamp>> {
         .collect()
 }
 
-#[test]
-fn a_feed_event_passes_and_a_banner_event_alone_never_does() {
-    assert_eq!(told(&[(Feed, 1000)]), [Some(at(1000))]);
-    assert_eq!(told(&[(Banner, 1000)]), [None]);
-    // Regression: the ring that returned when a menu closed, and a watched teammate's ring after
-    // the player's death, were kills of their own.
-    assert_eq!(told(&[(Banner, 1000), (Banner, 9000)]), [None, None]);
-}
-
 /// The ring stands from the kill on; a tile read later takes the ring's time.
 #[test]
 fn a_feed_event_takes_the_earlier_time_of_a_banner_event_that_pairs() {

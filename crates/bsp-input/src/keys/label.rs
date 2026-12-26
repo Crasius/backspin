@@ -6,6 +6,7 @@
 //! QWERTZ board. A key the track never saw changing (held through the whole clip, or shown but
 //! never pressed) falls back to its name on a US board.
 
+use bsp_i18n::t;
 use bsp_model::clip::overlay::{CapKey, KeyPos};
 use bsp_model::settings::vk_name;
 
@@ -96,18 +97,18 @@ pub fn label(key: CapKey, names: &KeyNames) -> String {
     };
     let Some(vkey) = names.vkey(key) else { return "?".to_owned() };
     let short = match vkey {
-        0x08 => "Bksp",
-        0x10 | 0xA0 | 0xA1 => "Shift",
-        0x11 | 0xA2 | 0xA3 => "Ctrl",
+        0x08 => t!("cap.backspace"),
+        0x10 | 0xA0 | 0xA1 => t!("cap.shift"),
+        0x11 | 0xA2 | 0xA3 => t!("cap.ctrl"),
         0x12 | 0xA4 | 0xA5 => "Alt",
-        0x14 => "Caps",
+        0x14 => t!("cap.caps_lock"),
         0x20 => "",
-        0x21 => "PgUp",
-        0x22 => "PgDn",
-        0x2D => "Ins",
-        0x2E => "Del",
+        0x21 => t!("cap.page_up"),
+        0x22 => t!("cap.page_down"),
+        0x2D => t!("cap.insert"),
+        0x2E => t!("cap.delete"),
         0x5B | 0x5C => "Win",
-        0x5D => "Menu",
+        0x5D => t!("cap.menu"),
         _ => return vk_name(u16::from(vkey)),
     };
     short.to_owned()

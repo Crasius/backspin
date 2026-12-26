@@ -66,12 +66,6 @@ fn a_walk_of_a_recording_reads_every_fragment_and_its_layout_is_its_index() {
     let headers = log.reads().iter().filter(|range| range.end - range.start <= 16).count();
     assert_eq!(headers, 9, "a header read per top-level box, across the whole file");
     let stored = layout.encode().unwrap().len();
-    let file = Mp4File::from_source(Box::new(source)).unwrap();
-    let samples: usize = file.tracks().iter().map(|track| track.samples.len()).sum();
-    eprintln!(
-        "layout: {stored} bytes for {} bytes of recording, 3 fragments, {samples} samples",
-        bytes.len()
-    );
     assert!(stored < bytes.len() / 4, "{stored} of {}", bytes.len());
 }
 

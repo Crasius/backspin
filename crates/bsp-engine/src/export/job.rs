@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
 use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
-use bsp_model::settings::{Limit, Picture, Plan, RateCap, RateControl};
+use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -31,19 +31,23 @@ pub struct Job {
     /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
     /// is left out of a preset's export.
     pub overlay: Option<InputOverlay>,
-    /// A picture over the first part of the new file (`frames::cover`); `None` shows the clip at once.
+    /// A title before the clip (`frames::cover`); `None` starts with the clip and ends as it does.
     pub cover: Option<Cover>,
-    /// The LUID of the adapter the settings name; `None` takes the high-performance one.
-    pub adapter: Option<u64>,
+    /// The settings' GPU; `None` takes the high-performance one.
+    pub adapter: Option<GpuChoice>,
 }
 
-/// A title over the first part of the new file.
+/// A title before the clip. A mixed sound fades with the picture; a copied one only waits for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cover {
     /// Its rows from the top, premultiplied RGBA, of the clip's size.
     pub pixels: PathBuf,
-    /// How long it shows, the wipe included.
+    /// How long it stands alone: the clip has not started and nothing is heard.
     pub shown: TimeSpan,
+    /// How long it then fades off the clip, which plays from its first frame and gets loud.
+    pub fade: TimeSpan,
+    /// How long picture and sound take to fade out at the new file's end.
+    pub ending: TimeSpan,
 }
 
 /// The picture a job asks for.
@@ -56,6 +60,9 @@ pub enum Video {
     /// A re-encode in place: resolved with `bsp_model::settings::Recode::plan`. Its
     /// result replaces a library clip, so a 4:4:4 clip is refused as for [`Video::AsSource`].
     Recode { codec: VideoCodec, rate: RateControl, lines: Option<u32>, fps: Option<u32> },
+    /// The clip's picture as bytes, whatever its codec, depth and chroma (`keep`): nothing is
+    /// decoded, so no overlay is burnt in and no graphics card is asked.
+    Keep,
 }
 
 /// The sound a job asks for.
@@ -130,7 +137,7 @@ pub struct Report {
     /// How long the export took.
     pub elapsed: TimeSpan,
     pub bytes: ByteSize,
-    /// The encode passes: 1, or more for a size the first did not fit.
+    /// The encode passes: 1, more for a size the first did not fit, 0 for a kept picture.
     pub passes: u8,
     /// What the job was resolved to.
     pub plan: Plan,

@@ -13,6 +13,7 @@
 //!   the line says what that means for the clips.
 //! - **A game without a report has no words**, so its page has no row.
 
+use bsp_i18n::t;
 use bsp_integration::ReportDef;
 use bsp_model::game::{GameId, GameProfile, GameSource};
 use bsp_model::settings::{AudioSettings, BufferStorage, RecordingSettings, Settings};
@@ -66,22 +67,14 @@ fn words_of(
             let span = def.holds.max(recording.replay_buffer);
             let gb = recording.buffer_bytes(audio, span).as_bytes().div_ceil(GB);
             let min = span.as_millis().max(0) / 60_000;
-            format!("Holds the match on the SSD: up to {gb}\u{a0}GB for {min}\u{a0}min.")
+            t!("report.on_ssd", gb, min)
         }
         BufferStorage::Memory => {
             let length = lists::span_words(recording.replay_buffer);
-            format!("Buffer in memory: only its last {length} can become clips.")
+            t!("report.in_memory", length)
         }
     };
-    ReportWords {
-        row: format!("Match data from {provider}"),
-        hint: format!(
-            "On: clips come from {provider} after each match, through your {provider} client. \
-             Off: {}.",
-            if live { "clips come live" } else { "no auto clips" }
-        ),
-        disk,
-    }
+    ReportWords { row: t!("report.row", provider), hint: t!("report.hint", provider, live), disk }
 }
 
 /// A match report of a provider of the test's own for a registered game in the page's tests:

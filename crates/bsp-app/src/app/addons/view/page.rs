@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::time::Clock;
 use egui::{Align2, Order, Rect, Ui};
 use ui_theme::theme::{self, tokens::TypeRole};
@@ -19,9 +20,9 @@ use ui_theme::theme::{self, tokens::TypeRole};
 use super::{Transport, View, ViewState};
 
 enum Phase {
-    Opening(Receiver<Result<Box<dyn Transport>, String>>),
+    Opening(Receiver<Result<Box<dyn Transport>, Kept>>),
     Open(Box<View>),
-    Failed(String),
+    Failed(Kept),
 }
 
 /// One view the app opened.
@@ -42,7 +43,7 @@ pub enum PageState {
     Opening,
     Ready,
     /// In words: not responding, refused, failed.
-    Trouble(String),
+    Trouble(Kept),
 }
 
 impl OpenView {
@@ -50,7 +51,7 @@ impl OpenView {
     /// `Middle`, a sheet's `Foreground`.
     pub fn opening(
         (addon, open): (String, u32),
-        ready: Receiver<Result<Box<dyn Transport>, String>>,
+        ready: Receiver<Result<Box<dyn Transport>, Kept>>,
         clock: Arc<dyn Clock>,
         order: Order,
     ) -> Self {
@@ -82,7 +83,7 @@ impl OpenView {
     }
 
     /// The view failed or its add-on ended under it.
-    pub fn fail(&mut self, ctx: &egui::Context, sentence: String) {
+    pub fn fail(&mut self, ctx: &egui::Context, sentence: Kept) {
         if let Phase::Open(view) = std::mem::replace(&mut self.phase, Phase::Failed(sentence)) {
             view.close(ctx);
         }
@@ -101,7 +102,7 @@ impl OpenView {
             }
             Ok(Err(sentence)) => Phase::Failed(sentence),
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Phase::Failed("The view did not open.".to_owned()),
+            Err(TryRecvError::Disconnected) => Phase::Failed(text!("view.unopened").into()),
         };
     }
 
@@ -112,10 +113,10 @@ impl OpenView {
             Phase::Open(view) => match view.state() {
                 ViewState::Opening => PageState::Opening,
                 ViewState::Ready => PageState::Ready,
-                ViewState::Silent => PageState::Trouble("Not responding".to_owned()),
-                ViewState::Refused(refusal) => PageState::Trouble(format!(
-                    "The view drew something the app refuses: {refusal:?}"
-                )),
+                ViewState::Silent => PageState::Trouble(text!("view.silent").into()),
+                ViewState::Refused(refusal) => {
+                    PageState::Trouble(kept!("view.refused", what = format!("{refusal:?}")))
+                }
             },
         }
     }
@@ -132,8 +133,8 @@ impl OpenView {
         }
         let words = match self.state() {
             PageState::Ready => return,
-            PageState::Opening => "Opening…".to_owned(),
-            PageState::Trouble(sentence) => sentence,
+            PageState::Opening => t!("view.opening").to_owned(),
+            PageState::Trouble(sentence) => sentence.said(),
         };
         let palette = theme::palette(ui.ctx());
         let font = TypeRole::Body.font();

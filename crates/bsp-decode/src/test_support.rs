@@ -17,12 +17,6 @@ use crate::pattern::{Plan, hold_hardware};
 
 pub use crate::pattern::picture;
 
-/// Releases the CUDA context the decoder keeps alive after its last user (NVDEC's `LINGER`) and
-/// returns once it is gone, so the next decode starts cold.
-pub fn release_kept_context() {
-    crate::platform::nvdec::release_kept();
-}
-
 /// The pattern backend's GPU: it decodes every stream and hands each frame out at once.
 pub fn pattern() -> Gpu {
     Gpu::pattern(Plan::default())

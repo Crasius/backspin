@@ -72,3 +72,5 @@ outcome below holds after a change to one of them.
 
 ## Pipeline
 - The project's Windows checks and Linux pipeline have different jobs. See `docs/release.md`, Tests.
+- Keep the per-crate rustdoc output directories in `ci/rustdoc-own-folder.sh` so crates build in parallel.
+- Shard suites by measured crate durations only when the time saved exceeds runner startup and queue time.

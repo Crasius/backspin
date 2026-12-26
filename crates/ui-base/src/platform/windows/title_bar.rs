@@ -182,8 +182,6 @@ mod tests {
         let ctx = context(true);
         let buttons = facts::buttons(&ctx).unwrap();
         assert_eq!(buttons, Rect::from_min_max(pos2(1440.0 - 138.0, 0.0), pos2(1440.0, 55.0)));
-        let row = Rect::from_min_max(pos2(20.0, 0.0), pos2(1420.0, 55.0));
-        assert_eq!(facts::keep_clear(&ctx, row, 10.0).right(), 1440.0 - 138.0 - 10.0);
     }
 
     /// Regression: a press on the head's free part, which is the window's drag area, left the

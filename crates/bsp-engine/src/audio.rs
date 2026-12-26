@@ -88,7 +88,7 @@ impl AudioTracks {
             if whole_system && matches!(source, CaptureSource::AllButTree { .. }) {
                 tracing::info!(
                     "the {} track is left out: the game track holds the whole PC sound",
-                    track.label()
+                    track.text().source()
                 );
                 continue;
             }
@@ -221,7 +221,10 @@ impl EncoderThread {
             let finished =
                 track.encoder.finish(|packet| route.packet(kind, packet.time, packet.data));
             if let Err(error) = finished {
-                tracing::warn!("the {} AAC encoder did not finish cleanly: {error}", kind.label());
+                tracing::warn!(
+                    "the {} AAC encoder did not finish cleanly: {error}",
+                    kind.text().source()
+                );
             }
         }
     }
@@ -229,10 +232,14 @@ impl EncoderThread {
     /// The encoder of one track, its spec published; `None` (logged) when Media Foundation fails.
     fn track(&self, kind: AudioTrackKind, consumer: AudioConsumer) -> Option<Track> {
         let encoder = AacEncoder::new(self.bitrate)
-            .inspect_err(|e| tracing::error!("no AAC encoder for the {} track: {e}", kind.label()))
+            .inspect_err(|e| {
+                tracing::error!("no AAC encoder for the {} track: {e}", kind.text().source());
+            })
             .ok()?;
         let spec = AudioSpec::new(kind, encoder.audio_specific_config(), bsp_audio::AAC_PRIMING)
-            .inspect_err(|e| tracing::error!("the {} track's AAC config: {e}", kind.label()))
+            .inspect_err(|e| {
+                tracing::error!("the {} track's AAC config: {e}", kind.text().source());
+            })
             .ok()?;
         let published = self.specs.publish_audio(TrackSpec::Audio(spec), |specs, video| {
             self.ring.start_over(specs, video);
@@ -240,7 +247,7 @@ impl EncoderThread {
         if published == AudioPublished::Differs {
             tracing::warn!(
                 "the {} track's AAC config changed: the replay buffer starts over",
-                kind.label()
+                kind.text().source()
             );
         }
         Some(Track { kind, consumer, encoder, lost_counted: 0 })
@@ -274,7 +281,7 @@ fn encode_next(track: &mut Track, route: &mut AudioRoute) -> bool {
         failed = encoded.err();
     });
     if let Some(error) = failed {
-        tracing::warn!("the {} AAC encoder dropped a block: {error}", kind.label());
+        tracing::warn!("the {} AAC encoder dropped a block: {error}", kind.text().source());
     }
     popped
 }

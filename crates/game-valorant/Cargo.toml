@@ -11,6 +11,7 @@ publish = false
 workspace = true
 
 [dependencies]
+bsp-i18n.workspace = true
 # The Basic credentials of the Riot Client's local API (module `riot`).
 base64.workspace = true
 bsp-integration.workspace = true
@@ -19,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # The pin of the shipped root's SHA-256: rustls reads the PEM, ring hashes the certificate.
 ring.workspace = true
 rustls.workspace = true

@@ -16,9 +16,11 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use bsp_addon::message::ToAddon;
 use bsp_ipc::ClientId;
+use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
 
+use super::sends::Sending;
 use super::work::Outcome;
 use crate::pacing::Pacing;
 
@@ -31,12 +33,18 @@ pub(super) enum Mail<M> {
     Tick,
     /// The app asked for something on the add-on's pipe.
     Command { client: ClientId, command: ToAddon },
+    /// The app `client` left the add-on's pipe.
+    Gone { client: ClientId },
     /// The recorder reported its state.
     Recorder(RecorderState),
     /// The pipe to the recorder closed.
     RecorderLost,
     /// The worker's job `job` ended (`super::work`).
     Done { job: u64, outcome: Outcome },
+    /// A job of the add-on's own needs this clip at the place (`super::sends`).
+    Send(Sending),
+    /// That job was stopped, and so is the clip's copy.
+    Unsend(ClipId),
     /// What the add-on posted to itself: a page's ask, the end of its own work.
     Own(M),
 }

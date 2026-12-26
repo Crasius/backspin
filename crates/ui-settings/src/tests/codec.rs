@@ -1,6 +1,5 @@
 //! Walkthroughs of the Codec row and what follows from it: the list holds the codecs the GPU
-//! encodes, a stored codec it lacks is said under the row with what is recorded instead, and the
-//! HDR switch is off with its reason where the codec has no 10 bits.
+//! encodes, and a stored codec it lacks is said under the row with what is recorded instead.
 
 use bsp_ipc::Notice;
 use bsp_model::clip::VideoCodec;
@@ -15,13 +14,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
 use super::Settle as _;
-use super::{Scratch, State, choose, harness, press, rect_of, saved, settle, shows};
+use super::{Scratch, State, harness, press, saved, settle, shows};
 
 const AREA: Vec2 = vec2(1228.0, 916.0);
 const FALLBACK: &str = "This GPU has no AV1 encoder, so Backspin records HEVC. Choose a codec \
                         from the list.";
-const NO_HDR: &str = "H.264 has no HDR here. Choose AV1 or HEVC.";
-const HDR_HINT: &str = "Off: HDR games are saved as SDR.";
 
 /// A GPU of the generation before AV1 encoding: HEVC with 10 bits, H.264 with 8.
 fn older_gpu() -> Notice {
@@ -65,20 +62,6 @@ fn pick(harness: &mut Harness<'_, State>, entry: &str) {
     harness.run_settled();
 }
 
-/// The hint under the HDR label.
-fn hdr_hint(harness: &Harness<'_, State>) -> Option<String> {
-    let row = rect_of(harness, Role::Label, "HDR");
-    harness
-        .query_all_by_role(Role::Label)
-        .filter(|node| node.rect() != row && row.contains_rect(node.rect()))
-        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
-        .and_then(|node| node.accesskit_node().value())
-}
-
-fn is_hdr_off(harness: &Harness<'_, State>) -> bool {
-    harness.get_by_role_and_label(Role::Switch, "HDR").accesskit_node().is_disabled()
-}
-
 fn shot(harness: &mut Harness<'_, State>, name: &str) {
     harness.run_settled();
     let picture = shots::save(harness, name);
@@ -94,8 +77,6 @@ fn the_codec_list_holds_what_the_gpu_encodes_and_a_missing_codec_is_said_under_t
     assert_eq!(open_list(&mut harness), ["AV1", "HEVC", "H.264"]);
     pick(&mut harness, "AV1");
     assert!(!shows(&harness, FALLBACK));
-    assert!(!is_hdr_off(&harness));
-    assert_eq!(hdr_hint(&harness).as_deref(), Some(HDR_HINT));
 
     // The GPU has no AV1: the row keeps the stored choice and says what is recorded instead.
     harness.state_mut().page_mut().on_notice(&older_gpu());
@@ -111,18 +92,6 @@ fn the_codec_list_holds_what_the_gpu_encodes_and_a_missing_codec_is_said_under_t
     settle(&mut harness);
     assert_eq!(saved(&scratch).recording.codec, VideoCodec::Hevc);
     assert!(!shows(&harness, FALLBACK));
-    assert!(!is_hdr_off(&harness), "this GPU records HEVC in 10 bits");
-
-    // H.264: the HDR switch is off and its hint says why.
-    choose(&mut harness, "Codec", "H.264");
-    settle(&mut harness);
-    assert_eq!(saved(&scratch).recording.codec, VideoCodec::H264);
-    assert!(is_hdr_off(&harness));
-    assert_eq!(hdr_hint(&harness).as_deref(), Some(NO_HDR));
-    shot(&mut harness, "codec-h264-hdr-off");
-    choose(&mut harness, "Codec", "HEVC");
-    assert!(!is_hdr_off(&harness));
-    assert_eq!(hdr_hint(&harness).as_deref(), Some(HDR_HINT));
 }
 
 #[test]

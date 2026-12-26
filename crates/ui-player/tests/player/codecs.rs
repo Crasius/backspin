@@ -1,10 +1,9 @@
 //! Every codec the recorder writes in the player, on bsp-decode's pattern backend: AV1, HEVC and
 //! H.264 in 4:2:0 and HEVC in 4:4:4 open, seek, step and play, each frame the pattern of its own
-//! sample; a clip the GPU refuses fails once with the refusal's sentence and stays failed, and
+//! sample; a clip the GPU refuses fails once with that refusal and stays failed, and
 //! nothing decodes it in its place.
 
 use std::path::Path;
-use std::time::Duration;
 
 use bsp_decode::test_support::refusing;
 use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
@@ -13,13 +12,10 @@ use bsp_media::test_support::{
 };
 use bsp_model::clip::VideoCodec;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use ui_player::test_support::pattern_samples;
 use ui_player::{FailReason, PlayerState};
 
 use crate::support::Rig;
-
-const DEADLINE: Duration = Duration::from_secs(120);
 
 /// A fixture clip of each codec the recorder writes, and whether it is 4:4:4.
 pub fn write_each(dir: &TempDir) -> Vec<(String, std::path::PathBuf, bool)> {
@@ -67,7 +63,6 @@ pub fn walk(rig: &mut Rig, shows: &dyn Fn(&Rig, usize)) {
 
 #[test]
 fn every_codec_seeks_steps_and_plays_with_each_frame_its_own_sample() {
-    let _watchdog = Watchdog::new("codecs-pattern", DEADLINE);
     let dir = TempDir::new("codecs-pattern");
     for (name, path, full) in write_each(&dir) {
         let mut rig = Rig::open(&path);
@@ -98,8 +93,7 @@ fn fails_once(path: &Path, error: DecodeError) {
 }
 
 #[test]
-fn a_clip_the_gpu_refuses_fails_once_with_the_refusals_sentence() {
-    let _watchdog = Watchdog::new("codecs-refused", DEADLINE);
+fn a_clip_the_gpu_refuses_fails_once_with_the_refusal() {
     let dir = TempDir::new("codecs-refused");
     let path = dir.join("hevc444.mp4");
     write_full_chroma_clip(&path);
@@ -109,20 +103,13 @@ fn a_clip_the_gpu_refuses_fails_once_with_the_refusals_sentence() {
         bit_depth: 8,
         why: Refusal::FullChroma,
     };
-    let cases = [
-        (full_chroma, "This graphics card cannot decode HEVC in 4:4:4."),
-        (
-            DecodeError::NoBackend { vendor: 0x1414 },
-            "This computer's graphics card has no video decoder Backspin can use.",
-        ),
-        (DecodeError::Runtime(RuntimeState::Missing), "Update the graphics driver to play clips."),
-        (
-            DecodeError::Failed { backend: Backend::Nvdec, call: "cuvidCreateDecoder", code: 999 },
-            "The graphics card's decoder failed.",
-        ),
+    let refusals = [
+        full_chroma,
+        DecodeError::NoBackend { vendor: 0x1414 },
+        DecodeError::Runtime(RuntimeState::Missing),
+        DecodeError::Failed { backend: Backend::Nvdec, call: "cuvidCreateDecoder", code: 999 },
     ];
-    for (error, sentence) in cases {
+    for error in refusals {
         fails_once(&path, error);
-        assert_eq!(FailReason::Video(error).sentence(), sentence);
     }
 }

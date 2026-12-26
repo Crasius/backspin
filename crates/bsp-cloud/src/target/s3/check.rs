@@ -20,6 +20,8 @@
 
 use std::io::Cursor;
 
+use bsp_i18n::text;
+
 use super::{CHECKSUM_HEADER, S3Target, odd, place, takes_no_header, versions};
 use crate::target::{ByteRange, Piece, Probe, Problem, RemoteRef, TargetError};
 use crate::verify::{Crc64Nvme, Md5, bare_etag};
@@ -46,7 +48,7 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
     let from = usize::try_from(PROBE_RANGE.start).unwrap_or(usize::MAX);
     let expected = PROBE_BYTES.get(from..from.saturating_add(got));
     if got == 0 || read.get(..got) != expected {
-        return Err(odd("Reading the test object", "a range read returned other bytes"));
+        return Err(odd(text!("call.read_test"), text!("odd.other_bytes")));
     }
 
     let stat = match target.head(&object, sent_checksum) {
@@ -56,7 +58,7 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
     let whole = stat.size.as_bytes() == u64::try_from(PROBE_BYTES.len()).unwrap_or(u64::MAX)
         && bare_etag(&stat.etag) == Md5::of(PROBE_BYTES).to_string();
     if !whole {
-        return Err(odd("Asking for the test object", "its size or ETag is not the one written"));
+        return Err(odd(text!("call.ask_test"), text!("odd.not_written")));
     }
     let stores_crc64nvme = sent_checksum && stat.crc64nvme == Some(crc);
 

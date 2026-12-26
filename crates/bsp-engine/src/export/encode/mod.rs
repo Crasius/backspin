@@ -27,7 +27,7 @@ use bsp_encode::{
 };
 use bsp_gpu::{AdapterChoice, GpuDevice, Lease, OutputFormat, OutputPool, OutputTexture};
 use bsp_model::clip::VideoCodec;
-use bsp_model::settings::{RateControl, SharpRegions};
+use bsp_model::settings::{GpuChoice, RateControl, SharpRegions};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
@@ -78,7 +78,7 @@ fn encoder_failed(error: &EncodeError) -> ExportError {
 impl Stage {
     /// Opens the GPU and the encoder for `stream`; `adapter` is the settings' adapter, if the
     /// user chose one.
-    pub(crate) fn open(stream: Stream, adapter: Option<u64>) -> Result<Self, ExportError> {
+    pub(crate) fn open(stream: Stream, adapter: Option<&GpuChoice>) -> Result<Self, ExportError> {
         let choice = AdapterChoice::of_setting(adapter);
         let gpu = |error: bsp_gpu::GpuError| ExportError::Gpu(error.to_string());
         let device = GpuDevice::new(choice).map_err(gpu)?;

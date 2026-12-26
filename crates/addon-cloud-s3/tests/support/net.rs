@@ -1,15 +1,13 @@
 //! What the checks against the local S3 server share (`e2e.rs`, `shipped.rs`): the server from
-//! the environment, the add-on's settings for a target on it, a block's request on a data pipe
-//! and a process's CPU time. Included by `#[path]`, so a test file without a server does not
+//! the environment, the add-on's settings for a target on it and a block's request on a data
+//! pipe. Included by `#[path]`, so a test file without a server does not
 //! carry it. Like the rest of the support, nothing here waits a time: the add-on runs on a
 //! clock the test steps (`support`, module doc).
 
 use std::fs::{File, OpenOptions};
-use std::os::windows::process::CommandExt as _;
 use std::path::Path;
-use std::process::Command;
 
-use bsp_addon::block::{BlockRequest, BlockStatus};
+use bsp_addon::block::{BlockAnswer, BlockRequest};
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudSettings, HandSet, LineMeasurement};
@@ -17,34 +15,11 @@ use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{RemoteRef, Target as _};
 use bsp_cloud::{CloudCopy, files};
 use bsp_ipc::data;
-use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
+use bsp_model::ids::ClipId;
+use bsp_model::time::Timestamp;
 use bsp_model::units::Bitrate;
 
-use crate::support::{FakeApp, Rig, Stopwatch, checked, place};
-
-/// No console window for a child (`CREATE_NO_WINDOW`).
-pub const NO_WINDOW: u32 = 0x0800_0000;
-
-/// The CPU time and the working set in bytes of the process `pid`, read by a PowerShell child.
-/// Windows charges CPU time in clock ticks of about 15.6 ms. For the test process itself this
-/// counts every test that runs beside it, so a number of it is the add-on's only when the test
-/// runs alone (`--exact`); the add-on's program as a child process is measured on its own.
-pub fn usage(pid: u32) -> (TimeSpan, u64) {
-    let script = format!(
-        "$p = Get-Process -Id {pid}; '{{0}} {{1}}' -f $p.TotalProcessorTime.Ticks, $p.WorkingSet64"
-    );
-    #[expect(clippy::disallowed_methods, reason = "the test driver owns this thread")]
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(NO_WINDOW)
-        .output()
-        .expect("Windows PowerShell is on every Windows");
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut numbers = text.split_whitespace().map(str::parse::<i64>);
-    let mut next = || numbers.next().and_then(Result::ok).expect("PowerShell prints two numbers");
-    let (cpu, working_set) = (next(), next());
-    (TimeSpan::from_hns(cpu), u64::try_from(working_set).unwrap_or(0))
-}
+use crate::support::{FakeApp, Rig, WALL, checked, place};
 
 /// The local server (`e2e.rs`, The server).
 pub struct Server {
@@ -82,30 +57,29 @@ impl Server {
     /// The interface that routes to the server: loopback's.
     pub fn interface(&self) -> u64 {
         let address = self.target("", false).address().expect("a loopback address");
-        let sample = bsp_cloud::LineCounters::to(address).sample(QpcClock.now());
+        let sample = bsp_cloud::LineCounters::to(address).sample(Timestamp::from_hns(1));
         sample.expect("Windows reads the loopback interface's counters").interface
     }
 }
 
-/// The module on with the rig's target on the local server, at `rate`.
-pub fn cloud_on(rig: &Rig, server: &Server, prefix: &str, rate: Option<Bitrate>) -> CloudSettings {
+/// The module on with the rig's target on the local server, without a rate limit.
+pub fn cloud_on(rig: &Rig, server: &Server, prefix: &str) -> CloudSettings {
     let probe = server.target(prefix, false).check().expect(
         "the local server answers and holds the bucket (run bsp-cloud's own check first; it \
          makes the bucket)",
     );
     let place = place(&server.endpoint, &server.bucket, prefix);
     let mut cloud = rig.cloud(place, Some(checked(probe.stores_crc64nvme)));
-    cloud.network.rate_limit = rate;
-    // Other tests use this PC's loopback at the same time; the quiet-line rule has its own:
-    // 20 % of an example line of 1.25 Gbit/s, typed in as a user would.
-    cloud.network.line = Some(Bitrate::from_mbps(1250));
-    cloud.network.quiet_line = Bitrate::from_mbps(250);
+    // The clock's second is a few real milliseconds long, and other tests and the test's own proxy
+    // use this PC's loopback too: a line none of them makes busy, typed in as a user would. The
+    // quiet-line rule has tests of its own.
+    cloud.network.line = Some(Bitrate::from_mbps(4000));
+    cloud.network.quiet_line = Bitrate::from_mbps(800);
     // Both are this test's own choice, and the line counts as tested: a speed test times a real
-    // upload, which a clock the test steps cannot (`net_the_line_measures_itself...` runs one
-    // on the real clock).
+    // upload, which a clock the test steps cannot (`line_measure.rs` runs one on the real clock).
     cloud.network.by_hand = HandSet { rate_limit: true };
     cloud.network.measured = Some(LineMeasurement {
-        at: QpcClock.wall_now(),
+        at: WALL,
         interface: server.interface(),
         upload: Bitrate::from_mbps(100),
         download: Some(Bitrate::from_mbps(100)),
@@ -129,18 +103,23 @@ pub fn copy_is_up(rig: &Rig, target: &S3Target, video: &Path, len: u64) {
     target.delete(&beside).expect("the test's own object can be removed");
 }
 
-/// The time of one block's request and answer on `pipe`, and the answer's status.
+/// Blocks until the add-on said that the sidecar of `clip` changed.
+pub fn changed(app: &FakeApp, clip: ClipId) {
+    let clip = clip.to_string();
+    app.message(|message| {
+        matches!(message, FromAddon::ClipChanged { clip: changed } if changed == clip).then_some(())
+    });
+}
+
+/// Asks for one block on `pipe`; the answer.
 pub fn ask_block(
     mut pipe: &File,
     stream: u32,
     block: u64,
     into: &mut [u8],
-) -> (TimeSpan, BlockStatus) {
-    let watch = Stopwatch::start();
-    data::write_request(&mut pipe, BlockRequest { stream, track: 0, block })
-        .expect("the add-on serves the pipe");
-    let answer = data::read_answer_into(&mut pipe, into).expect("the add-on answers");
-    (watch.elapsed(), answer.status)
+) -> std::io::Result<BlockAnswer> {
+    data::write_request(&mut pipe, BlockRequest { stream, track: 0, block })?;
+    data::read_answer_into(&mut pipe, into)
 }
 
 /// Opens stream `stream` of `clip` on `app` and connects to its wanted and its read-ahead
@@ -151,7 +130,7 @@ pub fn open_cold(rig: &Rig, app: &FakeApp, stream: u32, clip: &str) -> (File, Fi
         std::fs::remove_dir_all(&cache).expect("the test's own cache folder can be removed");
     }
     app.send(&ToAddon::OpenStream { stream, clip: clip.to_owned(), near: false });
-    let opened = app.message(TimeSpan::from_secs(30), |message| match message {
+    let opened = app.message(|message| match message {
         FromAddon::Opened { stream: opened, tracks } if opened == stream => Some(Ok(tracks)),
         FromAddon::StreamFailed { sentence, .. } => Some(Err(sentence)),
         _ => None,

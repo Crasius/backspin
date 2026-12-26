@@ -92,8 +92,6 @@ impl SessionEnd {
 mod tests {
     use std::thread;
 
-    use bsp_testkit::Watchdog;
-
     use super::*;
 
     fn next(queue: &ControlQueue) -> ControlMsg {
@@ -102,9 +100,8 @@ mod tests {
 
     #[test]
     fn a_session_end_asks_for_quit_and_holds_until_the_recorder_stopped_or_the_bound_passed() {
-        let _watchdog = Watchdog::new("session end", Duration::from_secs(20));
         let queue = ControlQueue::new();
-        let (end, stopped) = SessionEnd::new(queue.clone(), Duration::from_secs(3600));
+        let (end, stopped) = SessionEnd::new(queue.clone(), Duration::MAX);
         let control = {
             let queue = queue.clone();
             thread::spawn(move || {
@@ -117,12 +114,12 @@ mod tests {
         assert_eq!(end.run(), SessionStop::Stopped);
         assert!(matches!(control.join().unwrap(), ControlMsg::Quit));
 
-        let (end, _still_stopping) = SessionEnd::new(queue.clone(), Duration::from_millis(10));
+        let (end, _still_stopping) = SessionEnd::new(queue.clone(), Duration::ZERO);
         assert_eq!(end.run(), SessionStop::StillStopping);
         assert!(matches!(next(&queue), ControlMsg::Quit));
 
         while queue.push(ControlMsg::HotkeysTaken(Vec::new())).is_ok() {}
-        let (end, _stopped) = SessionEnd::new(queue, Duration::from_secs(3600));
+        let (end, _stopped) = SessionEnd::new(queue, Duration::MAX);
         assert_eq!(end.run(), SessionStop::QuitRefused, "no wait for a stop nobody asked for");
     }
 }

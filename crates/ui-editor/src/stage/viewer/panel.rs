@@ -10,6 +10,7 @@
 //! not fit, and a row that leaves them less than [`WORDS_ROOM`] keeps only its icon and "Try
 //! again" as an icon.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -27,10 +28,6 @@ const GAP: f32 = tokens::SPACE_S;
 /// The least room the copy's words keep before only its icon stays (our own: "Waits: game"
 /// and an ellipsis).
 const WORDS_ROOM: f32 = 96.0;
-/// Close's tooltip and spoken name: where it goes and its key.
-const CLOSE_TIP: &str = "Close (Esc)";
-/// "Try again"'s words and tooltip.
-const TRY_AGAIN: (&str, &str) = ("Try again", "Upload it again");
 
 /// What the open clip's copies do now (module doc, The copy's line).
 #[derive(Clone, Debug, PartialEq)]
@@ -63,13 +60,13 @@ pub(in super::super) fn show(
     let head = Rect::from_min_size(inner.min, vec2(inner.width(), viewer::PANEL_HEAD - inset));
     if let Some(part) = stage.session.overlay.as_ref().and_then(|overlay| overlay.edit.selected) {
         let back = ui_widgets::layout::panel::page_head_in(ui, head, |ui| {
-            let back = Button::secondary("Back")
+            let back = Button::secondary(t!("hint.back"))
                 .with_icon(icons::CARET_LEFT)
                 .head()
-                .named("Back to clip details")
-                .tooltip("Back to clip details")
+                .named(t!("viewer.back_to_details"))
+                .tooltip(t!("viewer.back_to_details"))
                 .show(ui);
-            ui_widgets::layout::panel::head_title(ui, "Overlay");
+            ui_widgets::layout::panel::head_title(ui, t!("overlay.name"));
             back.clicked()
         });
         if back {
@@ -125,7 +122,7 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let palette = theme::palette(ui.ctx());
     let is_favourite = stage.session.is_favourite();
     let favourite = buttons::favourite(is_favourite).head();
-    let close = Button::icon(icons::X, CLOSE_TIP).head();
+    let close = Button::icon(icons::X, t!("full.close_key")).head();
     let right = favourite.width(ui) + close.width(ui) + GAP;
     ui_widgets::within(ui, rect, |ui| {
         ui.horizontal_centered(|ui| {
@@ -138,7 +135,7 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 (TypeRole::Body.font(), palette.text_secondary),
                 room,
             );
-            let undo = Button::icon(icons::ARROW_COUNTER_CLOCKWISE, "Undo (Ctrl+Z)").head();
+            let undo = Button::icon(icons::ARROW_COUNTER_CLOCKWISE, t!("viewer.undo")).head();
             if stage.session.organizer.undo.is_some()
                 && ui.available_width() >= right + GAP + undo.width(ui)
                 && undo.show(ui).clicked()
@@ -161,8 +158,11 @@ fn facts(ui: &mut Ui, stage: &Stage<'_>, rect: Rect) {
     let details = &stage.session.details;
     let palette = theme::palette(ui.ctx());
     let mut x = rect.left();
-    let fields =
-        [("Size", &details.size), ("Length", &details.length), ("Saved by", &details.saved_by)];
+    let fields = [
+        (t!("viewer.size"), &details.size),
+        (t!("trim.length"), &details.length),
+        (t!("viewer.saved_by"), &details.saved_by),
+    ];
     for (n, (label, value)) in fields.into_iter().enumerate() {
         let color = if n == 0 { palette.text_strong } else { palette.text_secondary };
         let face = if n == 0 { TypeRole::Control } else { TypeRole::Body };
@@ -252,9 +252,11 @@ fn copy_width(ui: &Ui, line: &CopyLine, words_room: Option<f32>) -> f32 {
 
 fn try_again(is_compact: bool) -> Button<'static> {
     if is_compact {
-        Button::icon(icons::ARROW_CLOCKWISE, TRY_AGAIN.1)
+        Button::icon(icons::ARROW_CLOCKWISE, t!("viewer.upload_again"))
     } else {
-        Button::secondary(TRY_AGAIN.0).with_icon(icons::ARROW_CLOCKWISE).tooltip(TRY_AGAIN.1)
+        Button::secondary(t!("try_again"))
+            .with_icon(icons::ARROW_CLOCKWISE)
+            .tooltip(t!("viewer.upload_again"))
     }
 }
 
@@ -292,15 +294,16 @@ fn foot_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.add_space(tokens::SPACE_S);
-            let delete = Button::icon(icons::TRASH, "Delete clip (Delete)").bar().named("Delete");
+            let delete =
+                Button::icon(icons::TRASH, t!("viewer.delete_key")).bar().named(t!("menu.delete"));
             if delete.show(ui).clicked() {
                 stage.intents.push(Intent::Command(Command::Delete));
             }
-            let copy = Button::icon(icons::COPY, "Copy file (Ctrl+C)");
-            let folder = Button::icon(icons::FOLDER_SIMPLE, "Show in folder");
+            let copy = Button::icon(icons::COPY, t!("viewer.copy_key"));
+            let folder = Button::icon(icons::FOLDER_SIMPLE, t!("show_in_folder"));
             let width = ui.available_width() - copy.width(ui) - folder.width(ui) - 2.0 * GAP;
-            let tip = stage.list_blocker.unwrap_or(presets::TIP);
-            let export = Button::primary("Export")
+            let tip = stage.list_blocker.unwrap_or(presets::TIP.get());
+            let export = Button::primary(t!("viewer.export"))
                 .with_icon(icons::EXPORT)
                 .bar()
                 .min_width(width)

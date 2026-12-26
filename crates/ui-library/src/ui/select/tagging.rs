@@ -7,6 +7,7 @@
 //! clip can, is left as it is (`bsp_model::clip::tags::with_tag`). One clip adds its tags in the
 //! details panel.
 
+use bsp_i18n::t;
 use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -16,7 +17,7 @@ use ui_theme::theme::tokens;
 use ui_theme::theme::{self, motion, style};
 use ui_widgets::controls::field;
 
-use crate::logic::{Change, words};
+use crate::logic::Change;
 use crate::ui::Page;
 use crate::ui::collections::{place, rows};
 
@@ -83,7 +84,7 @@ pub(in crate::ui) fn show(ui: &Ui, page: &mut Page<'_>) {
         return;
     }
     let shown = suggestions(page.tags, &entries);
-    let hint = format!("Add a tag to {}", words::clips(entries.len()));
+    let hint = t!("select.tag_hint", count = entries.len());
     let rows_height = crate::ui::layout::float(shown.len()) * rows::ROW;
     let height = 2.0 * PAD + tokens::HEAD_CONTROL + FIELD_GAP + rows_height;
     let frame = place(open.anchor, vec2(WIDTH, height), ctx.content_rect());
@@ -106,7 +107,7 @@ pub(in crate::ui) fn show(ui: &Ui, page: &mut Page<'_>) {
         for suggestion in &shown {
             let rect = Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), rows::ROW));
             let tail = if suggestion.held > 0 {
-                format!("{} of {}", suggestion.held, entries.len())
+                t!("select.held", held = suggestion.held, count = entries.len())
             } else {
                 String::new()
             };

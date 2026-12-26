@@ -222,7 +222,4 @@ fn the_output_size_is_set_by_the_first_frame_and_grows_only_when_the_encoder_tak
     assert_eq!(output.proposal(), Some(large));
     assert_eq!(output.accept(), Some(large));
     assert_eq!((output.current(), output.proposal()), (Some(large), None));
-    assert_eq!(output.max(), None);
-    output.set_max(size(8192, 8192));
-    assert_eq!(output.max(), Some(size(8192, 8192)));
 }

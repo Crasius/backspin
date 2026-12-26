@@ -8,6 +8,7 @@
 //! - **While it runs and once it ended** ([`run`]): how far it is with its button, what it does
 //!   now or why it waits, with the way out where the user has one, and the clips that failed.
 
+use bsp_i18n::{Text, t, text};
 use egui::{Id, Ui};
 use ui_theme::theme::tokens;
 use ui_widgets::controls::chips::Tone;
@@ -18,7 +19,7 @@ use super::super::controls;
 use crate::logic::lists::Choices;
 use crate::page::{Action, MoveAsked, MovePlan, MoveRun, Moving, PlaceTone, SettingsPage};
 
-const KEEP: [&str; 2] = ["Keep", "Delete"];
+const KEEP: [Text; 2] = [text!("move.keep"), text!("move.delete")];
 
 /// Whether the card is there.
 pub(crate) fn is_shown(page: &SettingsPage) -> bool {
@@ -56,20 +57,20 @@ fn plan(ui: &mut Ui, card: &mut Card, plan: &MovePlan) -> Option<MoveAsked> {
         })?;
         plan.places.get(picked).map(|(id, _)| id.clone())
     };
-    let mut asked = pick(ui, "From", plan.from).map(MoveAsked::From);
-    asked = pick(ui, "To", plan.to).map(MoveAsked::To).or(asked);
+    let mut asked = pick(ui, t!("move.from"), plan.from).map(MoveAsked::From);
+    asked = pick(ui, t!("move.to"), plan.to).map(MoveAsked::To).or(asked);
     let name = |at: usize| plan.places.get(at).map_or("", |(_, name)| name.as_str());
-    let copies = format!("Copies in {}", name(plan.from));
-    let hint = plan.is_delete.then(|| format!("Once {} has a checked copy.", name(plan.to)));
+    let copies = t!("move.copies", place = name(plan.from));
+    let hint = plan.is_delete.then(|| t!("move.checked", place = name(plan.to)));
     let words = Words::new(&copies, hint.as_deref());
     let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-        controls::segments(ui, &KEEP, usize::from(plan.is_delete))
+        controls::segments(ui, &KEEP.map(Text::get), usize::from(plan.is_delete))
     });
     asked = picked.map(|at| MoveAsked::Delete(at == 1)).or(asked);
-    let hint = plan.can_start.then_some("Only while Backspin is open and no game runs.");
+    let hint = plan.can_start.then_some(t!("move.when"));
     let words = Words::new(&plan.amount, hint);
     let starts = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-        plan.can_start && controls::button(ui, "Start", "Start moving the clips")
+        plan.can_start && controls::button(ui, t!("button.start"), t!("move.start"))
     });
     if let Some(warning) = &plan.warning {
         card.line(ui, warning, Tone::Warning, None);
@@ -86,7 +87,7 @@ fn confirm(ui: &Ui, plan: &MovePlan, asking: &mut Option<bool>) -> Option<MoveAs
         id: Id::unique("move clips question"),
         title,
         lines,
-        yes: "Move and delete",
+        yes: t!("move.yes"),
         is_destructive: true,
         focus: Focus::No,
         is_new,
@@ -100,7 +101,7 @@ fn run(ui: &mut Ui, card: &mut Card, run: &MoveRun) -> Option<MoveAsked> {
     let mut asked = None;
     let words = Words::new(&run.title, Some(&run.places));
     card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-        controls::bar(ui, run.fraction, &run.amount, "Clips moved");
+        controls::bar(ui, run.fraction, &run.amount, t!("move.moved"));
     });
     for line in &run.lines {
         let tone = match line.tone {

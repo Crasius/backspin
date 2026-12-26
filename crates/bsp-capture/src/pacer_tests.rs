@@ -1,4 +1,4 @@
-use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
+use bsp_model::time::{HNS_PER_SEC, Timestamp};
 use bsp_model::units::FrameRate;
 use bsp_testkit::{CountingAllocator, count_allocations};
 
@@ -387,5 +387,4 @@ fn pacing_allocates_nothing_in_steady_state() {
     });
     assert_eq!(allocations, 0);
     assert!(pacer.stats().fresh > 9_000);
-    assert!(TimeSpan::from_hns(offset) > TimeSpan::from_secs(60));
 }

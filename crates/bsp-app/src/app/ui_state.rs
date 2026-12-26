@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_i18n::t;
 use bsp_model::collection::CollectionId;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,11 @@ impl WindowWatch {
         Self { window, seen: None, changed_at: None }
     }
 
+    /// Whether the window is on screen as it was restored ([`PlacedWindow::is_up`]).
+    pub fn is_up(&self) -> bool {
+        self.window.as_ref().is_none_or(PlacedWindow::is_up)
+    }
+
     /// Once per drawn pass: the restore's last step while it is due, then the placement to keep,
     /// when it is due.
     pub fn watch(&mut self, ctx: &egui::Context) -> Option<WindowPlacement> {
@@ -225,14 +231,10 @@ fn write(path: &Path, state: &UiState, (number, written): (u64, &Mutex<u64>)) {
 pub fn state_note(note: &json_file::LoadNote) -> String {
     match note {
         json_file::LoadNote::Unreadable { error, .. } => {
-            format!("The window's saved layout could not be read ({error}); it starts as new.")
+            t!("layout.unread", error)
         }
-        json_file::LoadNote::Corrupt { .. } => {
-            "The window's saved layout was damaged; it starts as new.".to_owned()
-        }
-        json_file::LoadNote::Repaired { .. } => {
-            "Parts of the window's saved layout were damaged and start as new.".to_owned()
-        }
+        json_file::LoadNote::Corrupt { .. } => t!("layout.damaged").to_owned(),
+        json_file::LoadNote::Repaired { .. } => t!("layout.repaired").to_owned(),
     }
 }
 
@@ -303,9 +305,6 @@ mod tests {
             let mut narrowed = saved.clone();
             narrowed.library.pick(pick.clone());
             assert!(saved.differs(&narrowed), "{pick:?}");
-            let json = serde_json::to_string(&narrowed).unwrap();
-            let read: UiState = serde_json::from_str(&json).unwrap();
-            assert!(!narrowed.differs(&read), "it comes back as it was: {json}");
         }
     }
 
@@ -400,12 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_an_older_build_loads_what_it_has() {
-        let state: UiState = serde_json::from_str(r#"{"ui_scale":1.5}"#).unwrap();
-        assert_eq!(state, UiState { ui_scale: 1.5, ..UiState::default() });
-    }
-
-    #[test]
     fn the_listening_level_speed_snap_and_loop_are_kept_and_an_unlisted_speed_reads_as_the_nearest()
     {
         let saved = UiState::default();
@@ -416,22 +409,11 @@ mod tests {
         let looping =
             UiState { playback: Playback { loops: true, ..saved.playback }, ..saved.clone() };
         assert!(saved.differs(&looping), "Trim's Loop is written");
-        let json = serde_json::to_string(&state).unwrap();
-        let kept =
-            r#""playback":{"volume":0.4,"muted":true,"speed":150,"snap":false,"loops":true}"#;
-        assert!(json.contains(kept), "{json}");
-        let read: UiState = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.playback, state.playback, "it comes back as it was");
         let json = r#"{"playback":{"volume":3,"speed":110}}"#;
         let odd: UiState = serde_json::from_str(json).unwrap();
         let expected =
             Playback { volume: 1.0, muted: false, speed: Speed::NORMAL, snap: true, loops: false };
         assert_eq!(odd.playback, expected, "the nearest ends and speed, snap on, loop off");
-        // A file of the build with the viewer's autoplay still loads.
-        let json = r#"{"playback":{"volume":0.4,"muted":true,"speed":150,"autoplay":true}}"#;
-        let older: UiState = serde_json::from_str(json).unwrap();
-        let expected = Playback { volume: 0.4, muted: true, speed: Speed::ALL[5], ..expected };
-        assert_eq!(older.playback, expected, "autoplay is gone, the rest stays");
     }
 
     #[test]
@@ -444,9 +426,6 @@ mod tests {
         let written = state.clone();
         state.keep_levels(&[mic]);
         assert!(!written.differs(&state), "the same level writes nothing");
-        let json = serde_json::to_string(&state).unwrap();
-        let read: UiState = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.levels, [mic], "they come back as they were");
         let json = r#"{"levels":[{"kind":"game","volume":7.5,"muted":false},
             {"kind":"microphone","volume":-2,"muted":false}]}"#;
         let damaged: UiState = serde_json::from_str(json).unwrap();

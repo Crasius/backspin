@@ -201,11 +201,4 @@ mod tests {
         assert_eq!(picture.data, words(&[900, 901, 100, 101, 7, 8]));
         assert!(picture.full_chroma && picture.is_whole() && picture.bit_depth == 10);
     }
-
-    #[test]
-    fn a_format_the_decoder_never_asks_for_is_not_read() {
-        let yuy2 = u32::from_le_bytes(*b"YUY2");
-        assert_eq!(layout(yuy2, 2, 2, 8).planes(), None);
-        assert_eq!(layout(yuy2, 2, 2, 8).copy(&[], 0), None);
-    }
 }

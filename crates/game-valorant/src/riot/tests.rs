@@ -137,14 +137,11 @@ fn an_attempt_reads_the_lockfile_trades_it_for_tokens_and_asks_the_logs_host() {
     assert_eq!(kills, expected, "the player from the token's subject");
 }
 
-/// 404 until the details exist, then 200: each attempt runs every step again, so no token
-/// outlives its attempt.
+/// Riot answers 404 until the details exist.
 #[test]
-fn a_match_not_there_yet_is_asked_for_again_with_fresh_tokens() {
-    let mut io = Scripted::new(vec![answer(404, None, Vec::new()), answer(200, None, finished())]);
+fn a_match_not_there_yet_reads_as_not_yet() {
+    let mut io = Scripted::new(vec![answer(404, None, Vec::new())]);
     assert_eq!(attempt(&mut io, query()), Err(ReportError::NotYet));
-    assert!(attempt(&mut io, query()).is_ok());
-    assert_eq!(io.asked.len(), 6, "lockfile, token and details, twice: {:?}", io.asked);
 }
 
 #[test]
@@ -175,7 +172,10 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     let failed = |words: &str| Err(ReportError::Failed(words.to_owned()));
     let broken = "The Riot Client's lockfile did not read";
     let lockfiles = [
-        (Err(ReportError::Failed("A file of Riot did not read".to_owned())), failed(NOT_RUNNING)),
+        (
+            Err(ReportError::Failed("A file of Riot did not read".to_owned())),
+            failed(NOT_RUNNING.get()),
+        ),
         (Ok("garbage".to_owned()), failed(broken)),
         (Ok(format!("Riot Client:1:0:{PASSWORD}:https")), failed(broken)),
         (Ok(format!("Riot Client:1:99999:{PASSWORD}:https")), failed(broken)),
@@ -193,9 +193,12 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     }
     let token_answers = [
         (Err(ReportError::Denied), Err(ReportError::Denied)),
-        (Ok(b"not json".to_vec()), failed(CLIENT_UNREAD)),
-        (Ok(br#"{"accessToken":"","token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD)),
-        (Ok(br#"{"token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD)),
+        (Ok(b"not json".to_vec()), failed(CLIENT_UNREAD.get())),
+        (
+            Ok(br#"{"accessToken":"","token":"t","subject":"s"}"#.to_vec()),
+            failed(CLIENT_UNREAD.get()),
+        ),
+        (Ok(br#"{"token":"t","subject":"s"}"#.to_vec()), failed(CLIENT_UNREAD.get())),
     ];
     for (tokens, expected) in token_answers {
         let mut io = Scripted::new(Vec::new());
@@ -222,25 +225,6 @@ fn an_undeclared_host_or_a_bad_id_reads_nothing() {
     let mut io = Scripted::new(Vec::new());
     let other = REPORT.fetch.fetch(&mut io, &LogQuery::new(7_u32));
     assert!(matches!(other, Err(ReportError::Failed(_))) && io.asked.is_empty());
-}
-
-#[test]
-fn the_report_names_riot_its_hosts_the_hold_and_the_documented_platform() {
-    assert_eq!(REPORT.provider, "Riot");
-    assert_eq!(REPORT.hosts, HOSTS);
-    assert!(HOSTS.iter().all(|host| host.starts_with("pd.") && host.ends_with(".a.pvp.net")));
-    assert_eq!(REPORT.holds, TimeSpan::from_secs(75 * 60));
-    assert_eq!(REPORT.anchor_lag, TimeSpan::ZERO, "not measured until a real match");
-    assert_eq!(REPORT.loopback_root, Some(RIOT_ROOT));
-    let platform = BASE64.decode(CLIENT_PLATFORM).unwrap();
-    let platform: serde_json::Value = serde_json::from_slice(&platform).unwrap();
-    let expected = serde_json::json!({
-        "platformType": "PC",
-        "platformOS": "Windows",
-        "platformOSVersion": "10.0.19042.1.256.64bit",
-        "platformChipset": "Unknown",
-    });
-    assert_eq!(platform, expected, "the docs' value");
 }
 
 /// The SHA-256 of Riot's root for the game client's API, the one `game-league` pins

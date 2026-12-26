@@ -1,6 +1,7 @@
 //! The kill feed under a preview's words, as a game shows it: one row a kill with who did it, the
 //! moment's marker and whom it hit with their name, and small at the right who helped.
 
+use bsp_i18n::t;
 use egui::{Align2, Rect, TextureHandle, Ui, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::Palette;
@@ -54,8 +55,10 @@ impl Feed<'_> {
     /// What a screen reader says of it: "Twitch killed Ashe, Twitch killed Jinx".
     pub(super) fn said(&self) -> String {
         let line = |kill: &&Kill| match &kill.killer {
-            Some(killer) => format!("{} killed {}", killer.name, kill.victim.name),
-            None => format!("{} died", kill.victim.name),
+            Some(killer) => {
+                t!("feed.killed", killer = &killer.name, victim = &kill.victim.name)
+            }
+            None => t!("feed.died", victim = &kill.victim.name),
         };
         self.kills.iter().map(line).collect::<Vec<_>>().join(", ")
     }

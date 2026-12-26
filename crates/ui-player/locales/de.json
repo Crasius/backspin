@@ -1,0 +1,18 @@
+{
+  "fail": {
+    "missing": "Die Clipdatei fehlt. Verschiebe sie zurück in ihren Ordner, um sie abzuspielen.",
+    "locked": "Ein anderes Programm hat die Clipdatei geöffnet. Schließe es und versuche es erneut.",
+    "unreadable": "Windows konnte die Clipdatei nicht lesen. Prüfe das Laufwerk und versuche es erneut.",
+    "damaged": "Die Clipdatei ist beschädigt und lässt sich nicht abspielen.",
+    "unsupported": "Dieser Clip hat ein Videoformat, das Backspin nicht abspielen kann.",
+    "no_video": "Die Clipdatei enthält kein Video.",
+    "decoder": "Der Ton in diesem Clip ließ sich nicht dekodieren."
+  },
+  "speed": {
+    "quarter": "0,25×",
+    "half": "0,5×",
+    "three_quarters": "0,75×",
+    "five_quarters": "1,25×",
+    "one_and_a_half": "1,5×"
+  }
+}

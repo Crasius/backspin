@@ -14,6 +14,7 @@
 
 pub(super) mod tagging;
 
+use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
 use egui::{Align, Id, Key, Layout, Modifiers, Rect, Ui};
@@ -62,16 +63,10 @@ pub(super) fn favourite(page: &mut Page<'_>, clips: &[ClipId], is_favourite: boo
     }
 }
 
-/// "1 clip" or "3 clips".
-fn clips(count: usize) -> String {
-    if count == 1 { "1 clip".to_owned() } else { format!("{count} clips") }
-}
-
 /// The selection bar in the head's `row` (module doc).
 pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
     let count = page.state.selection.len();
     let palette = theme::palette(ui.ctx());
-    let what = clips(count);
     let order = page.order();
     let chosen: Vec<ClipId> = page.state.selection.in_order(&order).collect();
     let is_all_starred = !chosen.is_empty()
@@ -79,21 +74,21 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
             .iter()
             .all(|&clip| page.model.entry(clip).is_some_and(|entry| entry.sidecar.favourite));
     let star_name = if is_all_starred {
-        format!("Remove the {what} selected from favourites")
+        t!("select.unstar_name", count)
     } else {
-        format!("Add the {what} selected to favourites")
+        t!("select.star_name", count)
     };
-    let collect_name = format!("Add the {what} selected to a collection");
-    let delete_name = format!("Delete the {what} selected");
+    let collect_name = t!("select.collect_name", count);
+    let delete_name = t!("select.delete_name", count);
     let asked = ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
-            let clear = Button::icon(icons::X, "Clear selection (Esc)").head();
-            let clear = clear.named("Clear selection").show(ui);
-            let delete = Button::danger("Delete").head().named(&delete_name).show(ui);
+            let clear = Button::icon(icons::X, t!("select.clear_tip")).head();
+            let clear = clear.named(t!("select.clear")).show(ui);
+            let delete = Button::danger(t!("select.delete")).head().named(&delete_name).show(ui);
             let star = buttons::favourite(is_all_starred).head().named(&star_name).show(ui);
-            let collect = Button::secondary("Add to collection").with_icon(icons::STACK);
-            let collect = collect.tooltip("Add to a collection (C)").head().named(&collect_name);
+            let collect = Button::secondary(t!("select.collect")).with_icon(icons::STACK);
+            let collect = collect.tooltip(t!("select.collect_tip")).head().named(&collect_name);
             let collect = collect.show(ui);
             let left = ui.min_rect().left();
             let collect = collect.clicked().then_some((collect.rect, collect.id));
@@ -106,7 +101,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         row.min,
         egui::pos2((left - row.height() / 2.0).max(row.left()), row.bottom()),
     );
-    let text = format!("{what} selected");
+    let text = t!("select.selected", count);
     let shown = (text.as_str(), TypeRole::Heading.font(), palette.text_primary);
     let response =
         elide::in_rect(ui, room, Id::unique("library selection count"), shown, Align::Min);

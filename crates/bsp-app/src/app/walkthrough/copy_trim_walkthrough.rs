@@ -42,15 +42,24 @@ fn dial(video: PathBuf) -> Arc<FakeDial> {
         }],
         ToAddon::Invoke { job, action, .. } if action == FETCH_VIDEO => vec![
             FromAddon::Started { job: *job },
-            FromAddon::Progress { job: *job, progress: Progress { done: 50, total: 100 } },
+            FromAddon::Progress {
+                job: *job,
+                progress: Progress { done: 50, total: 100 },
+                step: None,
+            },
         ],
         ToAddon::Invoke { job, action, .. } if action == REMOVE_FROM_PC => {
             std::fs::remove_file(&video).unwrap();
             let sentence = Some("The video left this PC.".to_owned());
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Changed, sentence }]
+            vec![FromAddon::Done { job: *job, outcome: Outcome::Changed, sentence, copies: None }]
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         ToAddon::Cancel { job } => vec![FromAddon::Failed {
             job: *job,
@@ -100,6 +109,7 @@ fn rig(name: &str) -> Rig {
     let found = vec![Discovered { folder, manifest: Ok(fake::manifest(ID)) }];
     parts.addons = AddonParts { found, dial: Arc::clone(&dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -177,7 +187,7 @@ impl Rig {
         std::fs::write(&self.entry.video_path, &*self.bucket.lock().unwrap()).unwrap();
         self.dial.push(FromAddon::ClipChanged { clip: self.id().to_string() });
         let sentence = Some("The clip's video is on this PC.".to_owned());
-        self.dial.push(FromAddon::Done { job, outcome: Outcome::Changed, sentence });
+        self.dial.push(FromAddon::Done { job, outcome: Outcome::Changed, sentence, copies: None });
         let (dial, id) = (Arc::clone(&self.dial), self.id());
         self.stage
             .until("the upload to be asked for", |_| asked(&dial, id, UPLOAD_EDITED).is_some());

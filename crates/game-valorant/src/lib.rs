@@ -63,6 +63,9 @@ pub mod events;
 pub mod log;
 pub mod riot;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::{Text, text};
 use bsp_integration::{
     ColourNeed, ElementRole, Game, HudDef, HudElement, HudNeeds, HudPart, LogDef, LogRoot,
     LogTrackerDef, SourceAbout, hud_language,
@@ -76,8 +79,7 @@ pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
 pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
 /// The credit of the built-in art: the notice Riot's "Legal Jibber Jabber" policy asks
 /// a fan project that uses its assets to carry.
-pub const ART_CREDIT: &str = "Backspin was created under Riot Games' \"Legal Jibber Jabber\" \
-    policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.";
+pub const ART_CREDIT: Text = text!("credit");
 
 /// VALORANT (crate doc).
 pub const GAME: Game = Game {
@@ -90,10 +92,10 @@ pub const GAME: Game = Game {
     round_ends: &[],
     auto_clip_facts: &[],
     about: &[
-        SourceAbout { source: GameSource::LogFile, delivers: "Match, mode and rounds", fires: &[] },
+        SourceAbout { source: GameSource::LogFile, delivers: text!("sources.log"), fires: &[] },
         SourceAbout {
             source: GameSource::MatchReport,
-            delivers: "Kills, assists, rounds and the spike",
+            delivers: text!("sources.report"),
             fires: &[
                 "kill",
                 "knife_kill",
@@ -111,26 +113,26 @@ pub const GAME: Game = Game {
         },
         SourceAbout {
             source: GameSource::ScreenRules,
-            delivers: "Your kills and deaths",
+            delivers: text!("sources.hud"),
             fires: &["kill", "death"],
         },
     ],
     hud_elements: &[
         HudElement {
-            name: "Kill feed",
-            place: "top right",
+            name: text!("hud.kill_feed.name"),
+            place: text!("hud.kill_feed.place"),
             role: ElementRole::Fires(&["kill", "death"]),
             parts: &[HudPart::Feed],
         },
         HudElement {
-            name: "Kill banner",
-            place: "below the crosshair",
+            name: text!("hud.kill_banner.name"),
+            place: text!("hud.kill_banner.place"),
             role: ElementRole::Times("kill"),
             parts: &[HudPart::Ring],
         },
         HudElement {
-            name: "Spectator prompt",
-            place: "bottom left",
+            name: text!("hud.spectator_prompt.name"),
+            place: text!("hud.spectator_prompt.place"),
             role: ElementRole::Pauses,
             parts: &[HudPart::Dead],
         },
@@ -146,9 +148,7 @@ pub const GAME: Game = Game {
         tracker: LogTrackerDef::of::<log::ValorantLog>(),
     }),
     report: Some(riot::REPORT),
-    hud: Some(HudDef {
-        languages: &[hud_language!("any", "any language", ["profile.json", "manifest.json"])],
-    }),
+    hud: Some(HudDef { languages: &[hud_language!("any", ["profile.json", "manifest.json"])] }),
 };
 
 /// What the profile needs of the game's settings (crate doc).

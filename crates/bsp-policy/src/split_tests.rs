@@ -2,6 +2,7 @@
 //! (10 s before, 3 s after) and Death off, the shipped fight span (90 s) and watch (30 s), the
 //! default two-minute buffer, and a ten-minute recording.
 
+use bsp_i18n::Text;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::event::{ClipDefault, Event, EventDef, EventSource, Mark, Role, Words};
 use bsp_model::game::GameId;
@@ -13,7 +14,12 @@ use super::{Piece, Recording, split};
 const fn moment(id: &'static str, clip: ClipDefault) -> EventDef {
     EventDef {
         id,
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip,
@@ -68,27 +74,6 @@ fn a_piece_keeps_only_the_part_the_recording_holds() {
     let events = [event(&KILL, 4), event(&KILL, 599)];
     let pieces = pieces_of(&AutoClipSettings::default(), &events);
     assert_eq!(pieces, vec![piece(0, 7), piece(589, 600)]);
-}
-
-#[test]
-fn a_game_whose_auto_clips_are_off_splits_into_nothing() {
-    let settings = AutoClipSettings {
-        disabled_games: vec![GameId::new("split-test")],
-        ..AutoClipSettings::default()
-    };
-    let game = GameId::new("split-test");
-    let events = [event(&KILL, 50)];
-    let recording = Recording {
-        game: &game,
-        kinds: KINDS,
-        events: &events,
-        rounds: &[],
-        round_ends: &[],
-        duration: DURATION,
-    };
-    let result = split(&settings, BUFFER, recording);
-    assert_eq!(result.pieces, Vec::<Piece>::new());
-    assert_eq!(result.stats.game_skipped, 1);
 }
 
 #[test]

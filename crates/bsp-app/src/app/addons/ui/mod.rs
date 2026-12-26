@@ -15,35 +15,50 @@
 //!   (with its progress): "Bringing back 42 %" and the bar from the frame the user picked it, as
 //!   the trim's fetch shows its own (`super::trim`). It goes with the job; what the job did is the
 //!   toast's sentence and the clip the library reads again.
-//! - `list`: the settings' Add-ons page.
+//! - A link that is being made for a clip (`bsp_addon::message::action::SHARE_LINK`) names the step
+//!   it is at, each with an icon, a percent and a piece of the bar of its own: "Re-encoding 42 %",
+//!   "Uploading 42 %", "Creating link" ([`linking`]). A clip that has a link carries the link mark
+//!   for good ([`ui_library::Copies::link`]).
+//! - The entries of a link stand at the top of the menu, so they must not come in late and move
+//!   what is under the pointer, and a click never waits: until the add-on answered for the clip,
+//!   the app's own entries stand in their places ([`awaited`]) and run at once. The add-on then
+//!   shares in the quality of its settings, and a job it cannot do ends with its reason.
+//! - `list`: the settings' Add-ons page, `details` what it shows of the add-on the user opened, and
+//!   `uninstall` its question and what a yes does.
 //! - `page`: an add-on's page in the settings, hosted in the section's place.
 //! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
 //! - `storage`: what the clips use on a storage add-on's targets, at the top of its page.
 //! - `sheet`: an add-on's sheet in a modal of the app's over the library or the Viewer.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
+mod details;
 pub mod list;
 pub mod page;
 pub mod places;
 pub mod sheet;
+mod standing;
 pub mod storage;
+pub mod uninstall;
 
 use std::collections::HashMap;
 
 use super::stream::PipeState;
 use super::stream::open::Streamed;
+use bsp_i18n::{Text, language, t, text};
 use bsp_model::time::TimeSpan;
 use ui_editor::{Buffered, CopyLine, Fare, FeedKill, RemoteStream};
 use ui_widgets::controls::filmstrip::feed::{Fighter, Kill};
 
 use bsp_addon::manifest::{PagePlace, ViewKind};
+use bsp_addon::message::Doing;
 use bsp_addon::message::action::{
-    Action, BRING_BACK, DELETE_REMOTE, Does, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
+    Action, BRING_BACK, COPY_LINK, Choice, DELETE_REMOTE, Does, FETCH_VIDEO, REMOVE_FROM_PC,
+    SHARE_LINK, STOP_SHARING, UPLOAD_NOW, is_about_a_link,
 };
 use bsp_addon::message::slot::{Phase, Tone};
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use ui_library::{Answer, Confirm, Live, Offer, Upload};
+use ui_library::{Answer, Confirm, Live, Offer, SharedClip, Upload, Variant};
 use ui_theme::theme::icons;
 
 use super::Addons;
@@ -56,6 +71,8 @@ pub struct Kept {
     pub follow: Option<u64>,
     /// The add-on page whose view is open (`page`).
     pub page: Option<page::Held>,
+    /// The question before an add-on is uninstalled, while it stands (`uninstall`).
+    pub uninstalling: Option<uninstall::Asking>,
     /// The add-on sheet that is open over the app (`sheet`).
     pub sheet: Option<sheet::Held>,
     /// What the clips use on each add-on target, built when the library changed (`storage`).
@@ -69,7 +86,7 @@ pub struct Kept {
 }
 
 /// What a lost stream says when its add-on gave no reason (it stopped or did not answer).
-pub const LOST: &str = "The connection to the copy was lost.";
+pub const LOST: Text = text!("copies.lost");
 
 /// The editor's handle on a copy's stream (`ui_editor::RemoteStream`).
 pub struct Streaming(Option<Streamed>);
@@ -88,7 +105,10 @@ impl RemoteStream for Streaming {
             // The add-on's own sentence (the storage refused, cannot be reached, the clip
             // is gone there); ours only when it went without a word.
             Some(PipeState::Lost) | None => Fare::Lost(
-                self.0.as_ref().and_then(Streamed::why_lost).unwrap_or_else(|| LOST.to_owned()),
+                self.0
+                    .as_ref()
+                    .and_then(Streamed::why_lost)
+                    .map_or_else(|| LOST.into(), bsp_i18n::Kept::from),
             ),
         }
     }
@@ -106,7 +126,7 @@ impl RemoteStream for Streaming {
 }
 
 /// Why an entry that opens an add-on's own window is disabled (module doc).
-const NO_WINDOWS: &str = "This version of Backspin does not show an add-on's own window.";
+const NO_WINDOWS: Text = text!("copies.no_windows");
 
 /// The library's view of the add-ons (module doc).
 pub struct HostCopies<'a> {
@@ -122,7 +142,7 @@ impl ui_library::Copies for HostCopies<'_> {
     }
 
     fn unreachable(&self, entry: &ClipEntry) -> Option<String> {
-        self.addons.serves(entry).err()
+        self.addons.serves(entry).err().map(|why| why.said())
     }
 
     fn offers(&self, clip: ClipId) -> Vec<Offer> {
@@ -131,12 +151,18 @@ impl ui_library::Copies for HostCopies<'_> {
             addon,
             action: STOP.to_owned(),
             label: stop_label(&action).to_owned(),
-            disabled: None,
-            confirm: None,
-            for_selection: false,
+            is_sharing: action == SHARE_LINK,
+            ..Offer::default()
         });
+        let is_making = stop.as_ref().is_some_and(|stop| stop.is_sharing);
+        let awaited = self.addons.sharing(&clip).filter(|_| !is_making).map(awaited);
         let offers = self.addons.offers(&clip).into_iter();
-        stop.into_iter().chain(offers.map(|(addon, action)| offer_of(addon, action))).collect()
+        let offers = offers.map(|(addon, action)| offer_of(addon, action));
+        stop.into_iter().chain(awaited.into_iter().flatten()).chain(offers).collect()
+    }
+
+    fn link(&self, clip: ClipId) -> Option<SharedClip> {
+        shared(self.addons, &clip.to_string())
     }
 
     fn answered(&self, addon: &str, clip: ClipId) -> bool {
@@ -152,10 +178,34 @@ impl ui_library::Copies for HostCopies<'_> {
     }
 }
 
+/// The public link of `clip`, in the library's words.
+fn shared(addons: &Addons, clip: &str) -> Option<SharedClip> {
+    addons.link_on(clip).map(|is_blocked| SharedClip { is_blocked })
+}
+
+/// The app's own entries about a link (module doc) in the menu of a clip its add-on
+/// `(id, can_share, has_link)` has not answered for.
+fn awaited((addon, can_share, has_link): (String, bool, bool)) -> Vec<Offer> {
+    let entry = |action: &str, label: &str| Offer {
+        addon: addon.clone(),
+        action: action.to_owned(),
+        label: label.to_owned(),
+        is_sharing: true,
+        ..Offer::default()
+    };
+    if !has_link {
+        return vec![entry(SHARE_LINK, t!("copies.share"))];
+    }
+    let copy = can_share.then(|| entry(COPY_LINK, t!("copies.copy_link")));
+    copy.into_iter().chain([entry(STOP_SHARING, t!("copies.stop_sharing"))]).collect()
+}
+
 /// What runs on `clip` in the library's words: a Bring back of the app's first
-/// ([`bringing_back`]), else what its add-on reports ([`live_of`]).
+/// ([`bringing_back`]), then a link that is being made ([`linking`]), else what its add-on reports
+/// ([`live_of`]).
 fn live_on(addons: &Addons, clip: &str) -> Option<Live> {
-    bringing_back(addons, clip).or_else(|| addons.live(clip).map(live_of))
+    let reported = || addons.live(clip).map(live_of);
+    bringing_back(addons, clip).or_else(|| linking(addons, clip, reported())).or_else(reported)
 }
 
 /// The Bring back that runs on `clip` (module doc): a pill with how far the download is, once
@@ -163,16 +213,63 @@ fn live_on(addons: &Addons, clip: &str) -> Option<Live> {
 pub fn bringing_back(addons: &Addons, clip: &str) -> Option<Live> {
     let (addon, job) = addons.job_of(clip).filter(|(_, job)| job.action == BRING_BACK)?;
     let progress = job.progress.map(|progress| (progress.done, progress.total));
+    let work = (icons::ARROW_DOWN, t!("copies.back_short"), t!("copies.back_long"));
+    Some(job_live(addon, progress, work))
+}
+
+/// The link that is being made for `clip` (module doc), with what its add-on has `reported` of the
+/// clip: the clip's own upload is the add-on's to run, so its progress is the step's, and an
+/// upload that is held or failed says so itself.
+fn linking(addons: &Addons, clip: &str, reported: Option<Live>) -> Option<Live> {
+    let (addon, job) = addons.job_of(clip).filter(|(_, job)| job.action == SHARE_LINK)?;
+    let of_job = job.progress.map(|progress| (progress.done, progress.total));
+    let Some(step) = job.step else {
+        let work = (icons::LINK_SIMPLE, t!("copies.link_short"), t!("copies.link_long"));
+        return Some(job_live(addon, of_job, work));
+    };
+    let mut progress = of_job;
+    if step.does == Doing::Uploading
+        && let Some(live) = reported
+    {
+        match live.upload {
+            Some(Upload::Queued | Upload::Waiting | Upload::Failed) => return Some(live),
+            Some(Upload::Going) => progress = live.progress,
+            Some(Upload::Done) | None => {}
+        }
+    }
+    let (at, of) = (usize::from(step.at), usize::from(step.of));
+    let (icon, short, long) = match step.does {
+        Doing::Downloading => {
+            (icons::ARROW_DOWN, t!("share.download"), t!("share.download_long", at, of))
+        }
+        Doing::Preparing => {
+            (icons::FILM_STRIP, t!("share.prepare"), t!("share.prepare_long", at, of))
+        }
+        Doing::Encoding => (icons::FILM_STRIP, t!("share.encode"), t!("share.encode_long", at, of)),
+        Doing::Uploading => (icons::ARROW_UP, t!("share.upload"), t!("share.upload_long", at, of)),
+        Doing::Linking => (icons::LINK_SIMPLE, t!("share.link"), t!("share.link_long", at, of)),
+    };
+    let live = job_live(addon, progress, (icon, short, &long));
+    Some(Live { step: Some((step.at, step.of)), ..live })
+}
+
+/// A job of the app's as a pill with `icon` that says `short`, and `long` where there is room.
+fn job_live(
+    addon: String,
+    progress: Option<(u64, u64)>,
+    (icon, short, long): (icons::Icon, &str, &str),
+) -> Live {
     // Queued is the phase whose pill reads the badge (`ui_library::logic::upload::pill`).
-    let mut live = Live { addon, upload: Some(Upload::Queued), progress, ..Live::default() };
+    let upload = Some(Upload::Queued);
+    let mut live = Live { addon, upload, progress, icon: Some(icon), ..Live::default() };
     let part = live.fraction().map(ui_library::logic::upload::percent);
     let said = |words: &str, joint: &str| match &part {
         Some(part) => format!("{words}{joint}{part}"),
         None => words.to_owned(),
     };
-    live.badge = Some(said("Bringing back", " "));
-    live.words = Some(said("Bringing back to this PC", ": "));
-    Some(live)
+    live.badge = Some(said(short, " "));
+    live.words = Some(said(long, ": "));
+    live
 }
 
 /// What runs on a clip in the library's words: the slot's phase as the upload, its line as the
@@ -203,6 +300,8 @@ pub fn live_of(on: super::OnClip) -> Live {
         is_warning,
         done_at,
         portrait: slot.portrait.map(|portrait| (portrait.file, portrait.words)),
+        icon: None,
+        step: None,
     }
 }
 
@@ -238,30 +337,35 @@ pub fn copy_line(
 ) -> Option<CopyLine> {
     use ui_library::logic::upload::{self, Shown};
     let now = ctx.input(|input| input.time);
-    let live = live_on(addons, &entry.id.to_string());
+    let clip = entry.id.to_string();
+    let live = live_on(addons, &clip);
     if let Some(left) = live.as_ref().and_then(|live| live.moment_left(now)) {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
     }
     let place = bsp_model::clip::ClipPlace::of(is_here, &entry.sidecar.copies);
     let place = place.as_ref().and_then(ui_library::logic::place::mark);
     let (shown, said) = upload::shown(live.as_ref(), place, now);
-    let said = said.unwrap_or_default();
-    Some(match shown? {
+    let shared = shared(addons, &clip);
+    let words = shared.as_ref().map(|shared| shared.words().to_owned());
+    let of_link = shared.as_ref().map(|shared| shared.sentence().to_owned());
+    let said = [said, of_link].into_iter().flatten().collect::<Vec<_>>().join(". ");
+    Some(match shown.or_else(|| shared.as_ref().map(|_| Shown::Quiet))? {
         Shown::Quiet => CopyLine {
-            icon: icons::CLOUD,
-            words: None,
+            icon: if shared.is_some() { icons::LINK_SIMPLE } else { icons::CLOUD },
+            words,
             long: None,
             said,
-            is_warning: false,
+            is_warning: shared.is_some_and(|shared| shared.is_blocked),
             retry: false,
         },
         Shown::Pill { upload, words } => {
             let failed = upload == Some(Upload::Failed);
             // A wait reads whole in the header where it fits: why and what ends it.
             let held = matches!(upload, Some(Upload::Waiting | Upload::Queued));
+            let icon = live.as_ref().and_then(|live| live.icon);
             let long = live.filter(|live| held && live.badge.is_some()).and_then(|live| live.words);
             CopyLine {
-                icon: ui_library::upload_icon(upload),
+                icon: icon.unwrap_or_else(|| ui_library::upload_icon(upload)),
                 words: Some(words),
                 long,
                 said,
@@ -279,19 +383,32 @@ pub const STOP: &str = "bsp-app.stop-job";
 /// The Stop entry's words for a job running `action`: the verb of what it stops.
 fn stop_label(action: &str) -> &'static str {
     match action {
-        BRING_BACK => "Stop bringing back",
-        FETCH_VIDEO => "Stop getting the clip",
-        UPLOAD_NOW => "Stop upload",
-        REMOVE_FROM_PC => "Stop removing from this PC",
-        DELETE_REMOTE => "Stop deleting",
-        _ => "Stop",
+        BRING_BACK => t!("copies.stop_back"),
+        FETCH_VIDEO => t!("copies.stop_fetch"),
+        UPLOAD_NOW => t!("copies.stop_upload"),
+        REMOVE_FROM_PC => t!("copies.stop_remove"),
+        DELETE_REMOTE => t!("copies.stop_delete"),
+        SHARE_LINK => t!("copies.stop_link"),
+        _ => t!("copies.stop"),
     }
 }
 
 /// An add-on's entry in the library's words (module doc).
 fn offer_of(addon: String, action: Action) -> Offer {
-    let for_selection = action.acts_on_selection();
+    let (for_selection, is_sharing) = (action.acts_on_selection(), is_about_a_link(&action.id));
+    let (mut variants, mut below) = (Vec::new(), None);
     let (disabled, confirm) = match action.does {
+        Does::Picks { choices, note } => {
+            let variant = |choice: Choice| Variant {
+                id: choice.id,
+                label: choice.label,
+                detail: choice.detail.unwrap_or_default(),
+                is_default: choice.suggested,
+            };
+            variants = choices.into_iter().map(variant).collect();
+            below = note;
+            (action.disabled, None)
+        }
         Does::Confirms { title, text, choices } => {
             let answers = choices
                 .into_iter()
@@ -304,9 +421,21 @@ fn offer_of(addon: String, action: Action) -> Offer {
             (action.disabled, Some(Confirm { title, text, answers }))
         }
         Does::Runs | Does::OpensSheet { .. } | Does::CopiesText { .. } => (action.disabled, None),
-        Does::OpensOwnWindow => (action.disabled.or_else(|| Some(NO_WINDOWS.to_owned())), None),
+        Does::OpensOwnWindow => {
+            (action.disabled.or_else(|| Some(NO_WINDOWS.get().to_owned())), None)
+        }
     };
-    Offer { addon, action: action.id, label: action.label, disabled, confirm, for_selection }
+    Offer {
+        addon,
+        action: action.id,
+        label: action.label,
+        disabled,
+        confirm,
+        variants,
+        note: below,
+        for_selection,
+        is_sharing,
+    }
 }
 
 /// The icon of the set that the page at `at` of the host's list names in its manifest
@@ -330,8 +459,9 @@ pub fn settings_pages(addons: &Addons) -> Vec<(usize, String, String)> {
         .filter_map(|(at, found)| {
             let manifest = found.manifest.as_ref().ok()?;
             manifest.views.iter().find_map(|view| match &view.kind {
-                ViewKind::Page { title, place: PagePlace::Settings, .. } => {
-                    Some((at, view.id.clone(), title.clone()))
+                ViewKind::Page { place: PagePlace::Settings, .. } => {
+                    let title = manifest.title_in(&view.id, language().tag)?;
+                    Some((at, view.id.clone(), title.to_owned()))
                 }
                 _ => None,
             })
@@ -341,9 +471,7 @@ pub fn settings_pages(addons: &Addons) -> Vec<(usize, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use bsp_addon::message::action::{
-        Action, BRING_BACK, Choice, Does, REMOVE_FROM_PC, UPLOAD_NOW,
-    };
+    use bsp_addon::message::action::{Action, Choice, Does};
 
     use super::{NO_WINDOWS, offer_of};
 
@@ -362,29 +490,18 @@ mod tests {
                 id: "yes".to_owned(),
                 label: "Delete".to_owned(),
                 destructive: true,
+                suggested: false,
+                detail: None,
             }],
         });
         let asks = offer_of("cloud-s3".to_owned(), asks);
         let confirm = asks.confirm.unwrap();
         assert_eq!((confirm.title.as_str(), confirm.answers[0].destructive), ("Sure?", true));
         let window = offer_of("cloud-s3".to_owned(), action(Does::OpensOwnWindow));
-        assert_eq!(window.disabled.as_deref(), Some(NO_WINDOWS));
+        assert_eq!(window.disabled.as_deref(), Some(NO_WINDOWS.get()));
         let sheet = offer_of("share".to_owned(), action(Does::OpensSheet { view: "u".into() }));
         assert_eq!((sheet.disabled, sheet.confirm), (None, None));
         let text = Does::CopiesText { text: "https://example.invalid".to_owned(), sentence: None };
         assert_eq!(offer_of("share".to_owned(), action(text)).disabled, None);
-    }
-
-    /// An add-on's upload and its Bring back that run at once take a multi-selection; nothing
-    /// else does.
-    #[test]
-    fn only_an_upload_and_a_bring_back_act_on_the_selection() {
-        for id in [UPLOAD_NOW, BRING_BACK] {
-            let entry = Action { id: id.to_owned(), ..action(Does::Runs) };
-            assert!(offer_of("cloud-s3".to_owned(), entry).for_selection, "{id}");
-        }
-        let remove = Action { id: REMOVE_FROM_PC.to_owned(), ..action(Does::Runs) };
-        assert!(!offer_of("cloud-s3".to_owned(), remove).for_selection);
-        assert!(!offer_of("cloud-s3".to_owned(), action(Does::Runs)).for_selection);
     }
 }

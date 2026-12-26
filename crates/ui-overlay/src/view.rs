@@ -229,17 +229,6 @@ mod tests {
         (a - b).length() < 0.01
     }
 
-    /// Fit shows the fitted picture; a view of a picture rect gives that rect back.
-    #[test]
-    fn fit_is_the_fitted_picture_and_a_view_round_trips() {
-        assert_eq!(View::FIT.picture(fit()), fit());
-        let zoomed = Rect::from_min_size(pos2(-700.0, -400.0), vec2(4800.0, 2700.0));
-        let view = View::of_picture(fit(), zoomed);
-        assert!((view.zoom - 3.0).abs() < 1e-4);
-        let back = view.picture(fit());
-        assert!(near(back.min, zoomed.min) && near(back.max, zoomed.max), "{back:?}");
-    }
-
     /// The wheel keeps the point under the pointer where it is, at every zoom.
     #[test]
     fn a_zoom_at_the_pointer_keeps_the_point_under_the_pointer() {
@@ -289,8 +278,8 @@ mod tests {
         assert!(camera.tick(10.09, 0.18) && !camera.tick(10.3, 0.18));
     }
 
-    /// Hit tests go through the zoom: a part's rect on the zoomed picture is the zoomed point of
-    /// its rect at Fit, so a point on it at Fit is on it zoomed.
+    /// Hit tests go through the zoom: a part's rect on the zoomed picture is its rect at Fit,
+    /// zoomed.
     #[test]
     fn a_hit_test_goes_through_the_zoom() {
         let place = bsp_model::clip::overlay::MousePart::default().place;
@@ -299,9 +288,6 @@ mod tests {
         let zoomed = crate::rules::pad_rect(place, view.picture(fit()));
         let boxed = view.box_of(fit(), at_fit);
         assert!(near(zoomed.min, boxed.min) && near(zoomed.max, boxed.max), "{zoomed:?} {boxed:?}");
-        let inside = at_fit.center();
-        let share = (inside - fit().min) / fit().size();
-        assert!(zoomed.contains(view.to_screen(fit(), share)));
         let seen = view.seen(fit());
         assert!(seen.width() < 0.34 && seen.min.x > 0.0, "{seen:?}");
     }

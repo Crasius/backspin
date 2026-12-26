@@ -28,15 +28,14 @@
 //!   codec, `ffprobe` reading 4:2:0, its first frame's luma and chroma held against the clip's.
 //! - [`an_exported_part_holds_its_frames_to_the_frame`]: a part of the clip, each frame of the
 //!   result nearest to the clip's frame at its place, not to a neighbour.
-//! - [`export_speed_against_real_time`]: the export's speed. It makes its own 1440p pattern clip
-//!   with the export's encoder and exports it.
+//!
+//! The export's speed is measured in `speed_measure`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
-use std::time::Duration;
 
-use bsp_decode::{RuntimeState, test_support as decode_support};
+use bsp_decode::test_support as decode_support;
 use bsp_input::synthetic;
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
@@ -46,13 +45,13 @@ use bsp_model::clip::overlay::{
     CapCell, CapKey, CapPlace, KeyPos, KeysPreset, KeysStyle, MousePreset, MouseStyle, Place,
 };
 use bsp_model::clip::{AudioTrackKind, InputOverlay, Trim, VideoCodec};
-use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
-use bsp_model::time::QpcClock;
+use bsp_model::settings::{ExportPreset, Limit, Picture, Plan, RateCap, RateControl};
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::library::input::input_path;
-use bsp_testkit::Watchdog;
 
 use super::encode::Stream;
+use super::fit::Held;
 use super::frames::{Part, decode, decoder_on, open_decoder};
 use super::pick::Pick;
 use super::spool::SpoolReader;
@@ -79,6 +78,26 @@ fn pattern_clip(dir: &TempDir, kinds: &[AudioTrackKind]) -> PathBuf {
     test_support::write_clip(&path, kinds, None);
     std::fs::write(input_path(&path), synthetic::file(9, 7)).unwrap();
     path
+}
+
+/// A clock that stands still: only an encoder that takes nothing for 10 s would end an export.
+fn still() -> ManualClock {
+    ManualClock::new(Timestamp::default(), WallTime::default())
+}
+
+/// A clock whose every reading is [`TOLD_EVERY`] after the one before, so an export tells its
+/// progress after each frame.
+struct Stepping(ManualClock);
+
+impl Clock for Stepping {
+    fn now(&self) -> Timestamp {
+        self.0.advance(TOLD_EVERY);
+        self.0.now()
+    }
+
+    fn wall_now(&self) -> WallTime {
+        self.0.wall_now()
+    }
 }
 
 /// "Save with overlay" of `source` into `destination`.
@@ -148,7 +167,7 @@ fn handed_on(
     for _ in 0..room {
         back.send(blank.clone()).unwrap();
     }
-    let clocked = (&QpcClock as &dyn Clock, &Control::new());
+    let clocked = (&still() as &dyn Clock, &Control::new());
     decode(part, pick, decoder, clocked, (&free, &filled)).unwrap();
     drop(filled);
     pictures.into_iter().collect()
@@ -220,26 +239,17 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
     let full = dir.join("full.mp4");
     test_support::write_full_chroma_clip(&full);
     let clip = Clip::open(&full, None).unwrap();
-    let refusals = [
-        DecodeError::Refused {
-            codec: VideoCodec::Hevc,
-            full_chroma: true,
-            bit_depth: 8,
-            why: Refusal::FullChroma,
-        },
-        DecodeError::NoBackend { vendor: 0x1414 },
-        DecodeError::Runtime(RuntimeState::Missing),
-    ];
-    for refusal in refusals {
-        let Err(failed) = decoder_on(&decode_support::refusing(refusal), &clip) else {
-            panic!("{refusal}: the open is refused");
-        };
-        assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
-        assert_eq!(failed.cause(), Cause::Undecodable(refusal));
-    }
-    // The export decodes on the adapter it encodes on: one that is not there is no decoder.
-    let Err(gone) = open_decoder(Some(u64::MAX), &clip) else { panic!("no such adapter") };
-    assert_eq!(gone.cause(), Cause::Undecodable(DecodeError::NoAdapter), "{gone}");
+    let refusal = DecodeError::Refused {
+        codec: VideoCodec::Hevc,
+        full_chroma: true,
+        bit_depth: 8,
+        why: Refusal::FullChroma,
+    };
+    let Err(failed) = decoder_on(&decode_support::refusing(refusal), &clip) else {
+        panic!("{refusal}: the open is refused");
+    };
+    assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
+    assert_eq!(failed.cause(), Cause::Undecodable(refusal));
 }
 
 /// A rectangle of a picture: left, top, right, bottom in pixels.
@@ -349,11 +359,14 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let own = decoded_sound(&track.spec, sample_bytes(&clip.file, first).iter().map(Vec::as_slice));
     let hidden = usize::try_from(track.presented_range().0).unwrap();
     let part = &own[(hidden + 48_000) * CHANNELS..];
-    let watch = (&QpcClock as &dyn Clock, &Control::new());
+    let watch = (&still() as &dyn Clock, &Control::new());
     let mut heard = Vec::new();
     let mut mix_of = |gains: &[u16]| {
         let rate = Bitrate::from_kbps(192);
-        mix::mix(&clip, gains, rate, watch, &mut |done, total| heard.push((done, total))).unwrap()
+        mix::mix(&clip, (gains, rate), (Held::default(), None), watch, &mut |done, total| {
+            heard.push((done, total));
+        })
+        .unwrap()
     };
 
     // Two tracks, one at half its level: one and a half times the sine, one second of it.
@@ -390,7 +403,13 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let cancelled = Control::new();
     cancelled.cancel();
     let rate = Bitrate::from_kbps(128);
-    let ended = mix::mix(&clip, &[], rate, (&QpcClock, &cancelled), &mut |_, _| {});
+    let ended = mix::mix(
+        &clip,
+        (&[], rate),
+        (Held::default(), None),
+        (&still(), &cancelled),
+        &mut |_, _| {},
+    );
     assert!(matches!(ended, Err(ExportError::Cancelled)));
 }
 
@@ -417,13 +436,15 @@ fn the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_not
     let control = Control::new();
     let mut heard = Vec::new();
     let mut told = |event| heard.push(event);
-    let tracks = Tracks::read(&sound, &clip, (&QpcClock, &control), 30, &mut told).unwrap();
+    let tracks =
+        Tracks::read(&sound, &clip, (Held::default(), None), (&still(), &control), 30, &mut told)
+            .unwrap();
     let reader = spooled(&destination, 30..60);
     let video_bytes = reader.bytes();
     let encoded = Encoded { spec: fixture().video.clone(), reader };
     let progress = Progress { step: Step::Writing, pass: 1, frames_done: 0, frames: 30 };
     let file = NewFile { clip: &clip, target: &target, tracks: &tracks, progress };
-    let summary = file.write(encoded, &destination, (&QpcClock, &control), &mut told).unwrap();
+    let summary = file.write(encoded, &destination, (&still(), &control), &mut told).unwrap();
     let reading = Progress { step: Step::Reading, pass: 1, frames_done: 30, frames: 30 };
     assert_eq!(heard.last(), Some(&Event::Progress(reading)), "the mix told its end");
     assert_eq!(
@@ -481,7 +502,9 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     };
     assert_eq!(target.pick.frames(), 45);
     let control = Control::new();
-    let tracks = Tracks::read(&sound, &clip, (&QpcClock, &control), 45, &mut |_| {}).unwrap();
+    let tracks =
+        Tracks::read(&sound, &clip, (Held::default(), None), (&still(), &control), 45, &mut |_| {})
+            .unwrap();
     let TrackSpec::Video(video) = fixture().video.clone() else { panic!("the fixture's video") };
     let spec = TrackSpec::Video(VideoSpec { frame_rate: rate, ..video });
     let progress = Progress { step: Step::Writing, pass: 1, frames_done: 0, frames: 45 };
@@ -491,11 +514,11 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     let cancelled = Control::new();
     cancelled.cancel();
     let encoded = Encoded { spec: spec.clone(), reader: spooled(&destination, 0..45) };
-    assert!(file.write(encoded, &destination, (&QpcClock, &cancelled), &mut |_| {}).is_err());
+    assert!(file.write(encoded, &destination, (&still(), &cancelled), &mut |_| {}).is_err());
     assert_eq!(files_in(&dir), ["clip.bspinput", "clip.mp4"]);
 
     let encoded = Encoded { spec, reader: spooled(&destination, 0..45) };
-    let summary = file.write(encoded, &destination, (&QpcClock, &control), &mut |_| {}).unwrap();
+    let summary = file.write(encoded, &destination, (&still(), &control), &mut |_| {}).unwrap();
     let after = Mp4File::open(&destination).unwrap();
     let video = after.track(after.video_track().unwrap()).unwrap();
     let ticks = 2 * fixture().frame_ticks();
@@ -515,7 +538,6 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
 fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
-    let _watchdog = Watchdog::new("export end to end", Duration::from_mins(2));
     let dir = TempDir::new("export-e2e");
     let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
     let source = pattern_clip(&dir, &kinds);
@@ -523,7 +545,7 @@ fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
     let job = overlay_job(&source, destination.clone());
     let overlay = job.overlay.clone().unwrap();
     let mut heard = Vec::new();
-    let report = run(&job, &QpcClock, &Control::new(), &mut |event| heard.push(event))
+    let report = run(&job, &still(), &Control::new(), &mut |event| heard.push(event))
         .expect("the export runs");
     eprintln!("export: {report:?}");
     assert_eq!((report.frames, report.passes), (test_support::FRAMES as u64, 1));
@@ -638,7 +660,6 @@ fn assert_sound(before: &Mp4File, after: &Mp4File, video: &Track) {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
 fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
-    let _watchdog = Watchdog::new("export cancel", Duration::from_mins(2));
     let dir = TempDir::new("export-cancel");
     let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
     let job = overlay_job(&source, dir.join("out.mp4"));
@@ -646,12 +667,12 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     // Cancelled before its first frame, with the encoder open and the spool made.
     let control = Control::new();
     control.cancel();
-    let cancelled = run(&job, &QpcClock, &control, &mut |_| {});
+    let cancelled = run(&job, &still(), &control, &mut |_| {});
     assert!(matches!(cancelled, Err(ExportError::Cancelled)), "{cancelled:?}");
     assert_eq!(files_in(&dir), kept);
     // Cancelled while the file is written: the word comes with the writing's first progress.
     let control = Control::new();
-    let late = run(&job, &QpcClock, &control, &mut |event| {
+    let late = run(&job, &still(), &control, &mut |event| {
         if matches!(event, Event::Progress(Progress { step: Step::Writing, .. })) {
             control.cancel();
         }
@@ -665,7 +686,7 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     let mut asked = false;
     let resumed = std::thread::scope(|scope| {
         scope.spawn(move || heard.recv().is_ok().then(|| control.resume()));
-        let report = run(&job, &QpcClock, control, &mut |event| {
+        let report = run(&job, &Stepping(still()), control, &mut |event| {
             let encoding = matches!(event, Event::Progress(Progress { step: Step::Encoding, .. }));
             if encoding && !std::mem::replace(&mut asked, true) {
                 control.pause();
@@ -680,11 +701,11 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     // The layer switched off: refused before anything is opened. A preset exports such a clip
     // without the overlay instead, which `every_shipped_preset_exports...` runs.
     let off = Job { overlay: Some(InputOverlay::default()), ..job.clone() };
-    let refused = run(&off, &QpcClock, &Control::new(), &mut |_| {});
+    let refused = run(&off, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(refused, Err(ExportError::NothingToDraw)), "{refused:?}");
     // A clip without its companion.
     std::fs::remove_file(input_path(&job.source)).unwrap();
-    let bare = run(&job, &QpcClock, &Control::new(), &mut |_| {});
+    let bare = run(&job, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(bare, Err(ExportError::NoInput)), "{bare:?}");
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 }
@@ -745,7 +766,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
     let mut picture = Nv12::new(width, height, false);
     for frame in 0..frames {
         pattern(&mut picture, &tile, frame);
-        stage.encode(&picture, &mut spool, &QpcClock).unwrap();
+        stage.encode(&picture, &mut spool, &still()).unwrap();
     }
     stage.finish(&mut spool).unwrap();
     let mut reader = spool.finish().unwrap();
@@ -859,9 +880,8 @@ fn assert_exported(job: &Job, report: &Report, codec: VideoCodec, source_first: 
 }
 
 #[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder;             release mode, `cargo test --release`: the debug build reads back and fills 1440p             frames unoptimised and runs past the watchdog"]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder;             release mode, `cargo test --release`: the debug build reads back and fills 1440p             frames unoptimised"]
 fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
-    let _watchdog = Watchdog::new("export presets", Duration::from_mins(10));
     let dir = TempDir::new("export-presets");
     let source = dir.join("pattern.mp4");
     write_pattern_clip(&source, pattern_1440p(VideoCodec::Av1, 120, 2, 50));
@@ -876,7 +896,7 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
             let name = format!("pattern - {} {}.mp4", preset.name, codec.label());
             let job = preset_job(&source, dir.join(&name), preset, codec);
             let mut heard = Vec::new();
-            let exported = run(&job, &QpcClock, &Control::new(), &mut |event| heard.push(event));
+            let exported = run(&job, &still(), &Control::new(), &mut |event| heard.push(event));
             let report = match exported {
                 Ok(report) => report,
                 Err(ExportError::NoCodec(_)) => {
@@ -916,7 +936,7 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
     // A clip whose overlay shows nothing is exported without it, not refused.
     std::fs::remove_file(input_path(&source)).unwrap();
     let job = preset_job(&source, dir.join("bare.mp4"), &presets[2], VideoCodec::H264);
-    let bare = run(&job, &QpcClock, &Control::new(), &mut |_| {}).expect("without its overlay");
+    let bare = run(&job, &still(), &Control::new(), &mut |_| {}).expect("without its overlay");
     assert_eq!((bare.rasters, bare.frames), (0, 120));
     assert_eq!(bare.plan.size.height, 1080, "Compact: the smaller picture");
 }
@@ -929,7 +949,6 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
             release mode, `cargo test --release`: the debug build reads back 1440p frames \
             unoptimised"]
 fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
-    let _watchdog = Watchdog::new("re-encode", Duration::from_mins(10));
     let dir = TempDir::new("export-recode");
     let source = dir.join("pattern.mp4");
     write_pattern_clip(&source, pattern_1440p(VideoCodec::Av1, 120, 2, 50));
@@ -949,7 +968,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
                 cover: None,
                 adapter: None,
             };
-            let report = match run(&job, &QpcClock, &Control::new(), &mut |_| {}) {
+            let report = match run(&job, &still(), &Control::new(), &mut |_| {}) {
                 Ok(report) => report,
                 Err(ExportError::NoCodec(_)) => {
                     eprintln!("{}: this graphics card does not encode it", codec.label());
@@ -989,7 +1008,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
         cover: None,
         adapter: None,
     };
-    let refused = run(&job, &QpcClock, &Control::new(), &mut |_| {});
+    let refused = run(&job, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(refused, Err(ExportError::FullChroma)), "{refused:?}");
 }
 
@@ -1009,7 +1028,6 @@ fn probed(path: &Path) -> String {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
 fn a_full_chroma_clip_exports_with_a_preset_as_420() {
-    let _watchdog = Watchdog::new("export 4:4:4", Duration::from_mins(3));
     let dir = TempDir::new("export-full-chroma");
     let source = dir.join("full.mp4");
     test_support::write_full_chroma_clip(&source);
@@ -1020,7 +1038,7 @@ fn a_full_chroma_clip_exports_with_a_preset_as_420() {
     for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
         let name = format!("full - {} {}.mp4", preset.name, codec.label());
         let job = preset_job(&source, dir.join(&name), preset, codec);
-        let report = match run(&job, &QpcClock, &Control::new(), &mut |_| {}) {
+        let report = match run(&job, &still(), &Control::new(), &mut |_| {}) {
             Ok(report) => report,
             Err(ExportError::NoCodec(_)) => {
                 eprintln!("{}: this graphics card does not encode it", codec.label());
@@ -1047,14 +1065,13 @@ fn a_full_chroma_clip_exports_with_a_preset_as_420() {
     assert!(made > 0, "at least one codec exports");
     // "Save with overlay" of a 4:4:4 clip stays refused: its result would lose the chroma.
     let refused =
-        run(&overlay_job(&source, dir.join("o.mp4")), &QpcClock, &Control::new(), &mut |_| {});
+        run(&overlay_job(&source, dir.join("o.mp4")), &still(), &Control::new(), &mut |_| {});
     assert!(matches!(refused, Err(ExportError::FullChroma)), "{refused:?}");
 }
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
 fn an_exported_part_holds_its_frames_to_the_frame() {
-    let _watchdog = Watchdog::new("export part", Duration::from_mins(2));
     let dir = TempDir::new("export-part");
     let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
     let destination = dir.join("part.mp4");
@@ -1065,7 +1082,7 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
         cover: None,
         ..overlay_job(&source, destination.clone())
     };
-    let report = run(&job, &QpcClock, &Control::new(), &mut |_| {}).expect("the export runs");
+    let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
     assert_eq!(report.frames, 30);
     let all: Vec<usize> = (0..test_support::FRAMES).collect();
     let clip = decoded(&source, &all);
@@ -1082,117 +1099,68 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
     }
 }
 
-/// The export's speed (module doc). `BSP_EXPORT_BENCH=<codec>:<fps>:<seconds>:<rounds>:<mbps>`
-/// picks the 1440p pattern clip and how often it is exported; `av1:144:10:1:50` by default.
-/// `BSP_EXPORT_SOURCE=<file>` exports a pattern clip an earlier run kept instead of making one,
-/// so the process's memory is the export's alone.
-/// `BSP_EXPORT_PRESETS` names what is exported, separated by commas: `overlay` ("Save with
-/// overlay", the default), `discord`, `youtube`, `compact` (the shipped presets by their id).
-/// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip, its input track and every
-/// exported file there.
+/// The clip waits for its title on its first frame, whichever way its sound goes.
 #[test]
-#[ignore = "bench: GPU and its hardware encoder, release mode on request, `cargo test --release \
-            -p bsp-engine --lib -- --ignored export_speed --nocapture`"]
-fn export_speed_against_real_time() {
-    let _watchdog = Watchdog::new("export speed", Duration::from_mins(60));
-    let asked = std::env::var("BSP_EXPORT_BENCH").unwrap_or_else(|_| "av1:144:10:1:50".to_owned());
-    let mut parts = asked.split(':');
-    let codec = match parts.next() {
-        Some("hevc") => VideoCodec::Hevc,
-        Some("h264") => VideoCodec::H264,
-        _ => VideoCodec::Av1,
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
+fn a_title_stands_before_the_whole_clip() {
+    let dir = TempDir::new("export-cover");
+    let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
+    let size = Clip::open(&source, None).unwrap().size();
+    let pixels = dir.join("title.rgba");
+    std::fs::write(&pixels, vec![255u8; (size.width * size.height * 4) as usize]).unwrap();
+    let cover = Cover {
+        pixels,
+        shown: TimeSpan::from_secs(1),
+        fade: TimeSpan::from_millis(200),
+        ending: TimeSpan::from_millis(200),
     };
-    let mut number = |default: u32| parts.next().and_then(|n| n.parse().ok()).unwrap_or(default);
-    let (fps, seconds, rounds, mbps) = (number(144), number(10), number(1), number(50));
-    let presets = std::env::var("BSP_EXPORT_PRESETS").unwrap_or_else(|_| "overlay".to_owned());
-    let keep = std::env::var_os("BSP_EXPORT_KEEP").map(PathBuf::from);
-    let dir = TempDir::new("export-speed");
-    let kept = std::env::var_os("BSP_EXPORT_SOURCE").map(PathBuf::from);
-    let source = kept.clone().unwrap_or_else(|| dir.join("pattern.mp4"));
-    if kept.is_none() {
-        write_pattern_clip(&source, pattern_1440p(codec, fps, seconds, mbps));
-    }
-    let size = std::fs::metadata(&source).unwrap().len();
-    let decoded = {
-        let clip = Clip::open(&source, None).unwrap();
-        eprintln!(
-            "pattern clip: {:?} {} at {} fps, {:.1} s, {size} bytes",
-            clip.spec.config.codec(),
-            clip.size(),
-            clip.spec.frame_rate.rounded(),
-            clip.length().as_secs_f64()
-        );
-        u32::try_from(clip.last - clip.key + 1).unwrap()
+    let sounds = [
+        ("mix.mp4", Sound::Mix { bitrate: Bitrate::from_kbps(192), gains: Vec::new() }),
+        ("copy.mp4", Sound::Copy { keep: Vec::new() }),
+    ];
+    let own = decoded(&source, &[45]).remove(0);
+    let sound_ends = |path: &Path| {
+        let file = Mp4File::open(path).unwrap();
+        let track = file.track(file.audio_tracks().next().unwrap()).unwrap();
+        let (start, end) = track.presented_range();
+        [start, end].map(|at| track.spec.span(at + track.shift()).as_millis())
     };
-    if let (Some(keep), None) = (&keep, &kept) {
-        // For a run of the worker process on the same clip.
-        std::fs::copy(&source, keep.join("pattern.mp4")).unwrap();
-        std::fs::copy(input_path(&source), keep.join("pattern.bspinput")).unwrap();
-    }
-    let shipped = ExportPreset::shipped();
-    for name in presets.split(',') {
-        let preset = shipped.iter().find(|preset| preset.id.as_str() == name);
-        for round in 0..rounds {
-            let destination = dir.join(&format!("out-{name}-{round}.mp4"));
-            let job = match preset {
-                Some(preset) => preset_job(&source, destination.clone(), preset, preset.codec),
-                None => Job {
-                    overlay: preset_job(&source, destination.clone(), &shipped[0], codec).overlay,
-                    ..overlay_job(&source, destination.clone())
-                },
-            };
-            let mut peak = (0u64, 0u64);
-            let report = run(&job, &QpcClock, &Control::new(), &mut |_| {
-                let (private, working) = crate::clips::platform::probes::process_memory();
-                peak = (peak.0.max(private), peak.1.max(working));
-            })
-            .unwrap();
-            print_speed(&format!("{name} {round}"), &job, &report, (decoded, peak));
-            if let Some(keep) = &keep {
-                std::fs::copy(&destination, keep.join(format!("out-{name}.mp4"))).unwrap();
-            }
-            std::fs::remove_file(&destination).unwrap();
-        }
+    let [_, sound_end] = sound_ends(&source);
+    for (name, sound) in sounds {
+        let is_copy = matches!(sound, Sound::Copy { .. });
+        // At the clip's own frame times; in H.264, which every graphics card encodes.
+        let video = Video::Preset {
+            codec: VideoCodec::H264,
+            limit: Limit::Bitrate(Bitrate::from_mbps(8)),
+            picture: Picture::Source,
+            frame_rate: RateCap::Source,
+        };
+        let job = Job {
+            video,
+            overlay: None,
+            sound,
+            cover: Some(cover.clone()),
+            ..overlay_job(&source, dir.join(name))
+        };
+        let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+        assert_eq!(report.frames, test_support::FRAMES as u64 + 30, "{name}: a second of title");
+        assert_eq!(report.duration, frames(120), "{name}");
+        let last = test_support::FRAMES + 29;
+        let shown = decoded(&job.destination, &[0, 29, 75, last]);
+        let mean = |picture: &Nv12| {
+            let sum: u64 = picture.luma().iter().map(|luma| u64::from(*luma)).sum();
+            sum / picture.luma().len() as u64
+        };
+        assert!(mean(&shown[0]) > 225 && mean(&shown[1]) > 225, "{name}: the title alone");
+        let off = luma_difference(&shown[2], &own, &[], false);
+        assert!(off < 6.0, "{name}: frame 75 is the clip's 45, off by {off:.2}");
+        assert!(mean(&shown[3]) < mean(&own), "{name}: it ends dark");
+        let [start, end] = sound_ends(&job.destination);
+        assert_eq!(start, if is_copy { 1_000 } else { 0 }, "{name}");
+        assert!((end - sound_end - 1_000).abs() <= 40, "{name}: {end} for {sound_end}");
     }
 }
 
-/// One line of [`export_speed_against_real_time`]: `decoded` is the clip's frames, `peak` the
-/// process's largest private bytes and working set as the progress saw them.
-fn print_speed(name: &str, job: &Job, report: &Report, (decoded, peak): (u32, (u64, u64))) {
-    let Timings { decode, paint, scale, encode, mix, write } = report.timings;
-    let passes = f64::from(report.passes);
-    #[expect(clippy::cast_precision_loss, reason = "a frame count")]
-    let per_encoded = |span: TimeSpan| span.as_secs_f64() * 1e3 / (report.frames as f64 * passes);
-    let per_decoded = decode.as_secs_f64() * 1e3 / (f64::from(decoded) * passes);
-    let Plan { size, frame_rate, video_bitrate, .. } = report.plan;
-    let limit = match job.video {
-        Video::Preset { limit: Limit::Size(limit), .. } => limit.as_bytes(),
-        _ => 0,
-    };
-    // What stands beside the video in the file, and so the first pass's size as the fit loop
-    // reckoned it (a little above the file it would have been: the container's bound).
-    let last = report.pass_bytes[usize::from(report.passes) - 1];
-    let first = report.pass_bytes[0] + (report.bytes.as_bytes() - last);
-    eprintln!(
-        "export {name}: {size} at {} fps and {video_bitrate}; {} frames of {:.2} s in {:.2} s, \
-         {:.2}x real time; decode {per_decoded:.2} ms per decoded frame; per encoded frame: \
-         paint {:.2} ms, scale {:.2} ms, encode {:.2} ms; mix {:.2} s; write {:.2} s; {} \
-         rasters; {} bytes in {} pass(es), the first pass {first} bytes of a limit of {limit}; \
-         peak {} MB private, {} MB working set",
-        frame_rate.rounded(),
-        report.frames,
-        report.duration.as_secs_f64(),
-        report.elapsed.as_secs_f64(),
-        report.duration.as_secs_f64() / report.elapsed.as_secs_f64(),
-        per_encoded(paint),
-        per_encoded(scale),
-        per_encoded(encode),
-        mix.as_secs_f64(),
-        write.as_secs_f64(),
-        report.rasters,
-        report.bytes.as_bytes(),
-        report.passes,
-        peak.0 / 1_000_000,
-        peak.1 / 1_000_000,
-    );
-}
+/// The export's speed.
+#[path = "speed_measure.rs"]
+mod speed;

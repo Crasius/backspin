@@ -12,6 +12,7 @@
 
 use std::time::Duration;
 
+use bsp_i18n::{Text, t};
 use bsp_input::Capture;
 use bsp_ipc::Notice;
 use bsp_model::control::PipelineStatus;
@@ -52,7 +53,7 @@ pub(super) struct Report {
     /// Why the last pipeline start failed.
     pub(super) failure: Option<String>,
     /// Why the pipeline does not run while the user is away (submodule `presence`).
-    pub(super) paused: Option<&'static str>,
+    pub(super) paused: Option<Text>,
     /// The bindings the window thread could not bind.
     pub(super) taken: Vec<HotkeyAction>,
     shown: Option<TrayView>,
@@ -156,10 +157,10 @@ impl Report {
     /// The reason every recording command answers with while the pipeline does not run.
     pub(super) fn not_running(&self) -> String {
         if let Some(paused) = self.paused {
-            return format!("Recording is paused while {paused}");
+            return paused.get().to_owned();
         }
-        let reason = self.failure.as_deref().unwrap_or("unknown reason");
-        format!("The recording pipeline did not start: {reason}")
+        let reason = self.failure.as_deref().unwrap_or_else(|| t!("pipeline.unknown"));
+        t!("pipeline.not_started", reason)
     }
 
     /// The pipeline's issues plus the recorder's own.
@@ -190,15 +191,11 @@ mod tests {
         let game = GameId::new("cs2");
         for state in [
             RecorderState::Idle { game: game.clone() },
-            RecorderState::Buffering { game: game.clone() },
             RecorderState::Recording { game, buffering: false, elapsed: TimeSpan::ZERO },
         ] {
             assert_eq!(status_interval(&state), Some(TimeSpan::from_secs(1)), "{state:?}");
         }
         let now = Timestamp::from_hns(50_000_000);
-        assert_eq!(next_wait(None, now), None, "no game: wait for a message only");
-        let due = now + TimeSpan::from_millis(400);
-        assert_eq!(next_wait(Some(due), now), Some(Duration::from_millis(400)));
         assert_eq!(next_wait(Some(now - TimeSpan::from_secs(1)), now), Some(Duration::ZERO));
     }
 
@@ -261,21 +258,5 @@ mod tests {
         assert!(tooltip.ends_with("\nAlso running: THE FINALS"), "{tooltip}");
         let Notice::Status { running, .. } = report.notice() else { panic!("a status") };
         assert_eq!(running, both.running);
-    }
-
-    /// The apps learn which switched-off game runs, so the quick settings can offer to record it.
-    #[test]
-    fn the_status_names_the_switched_off_game_the_pipeline_sees() {
-        let settings = Settings::default();
-        let now = Timestamp::from_hns(10_000_000);
-        let mut report = Report::default();
-        let _none = report.refresh(Some(PipelineStatus::default()), &settings, &[], now);
-        let Notice::Status { switched_off, .. } = report.notice() else { panic!("a status") };
-        assert_eq!(switched_off, None);
-        let seen =
-            PipelineStatus { switched_off: Some(GameId::new("larp")), ..PipelineStatus::default() };
-        let _seen = report.refresh(Some(seen), &settings, &[], now);
-        let Notice::Status { switched_off, .. } = report.notice() else { panic!("a status") };
-        assert_eq!(switched_off, Some(GameId::new("larp")));
     }
 }

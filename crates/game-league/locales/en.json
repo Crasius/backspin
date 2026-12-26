@@ -1,0 +1,35 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multi-kill",
+      "many": "Multi-kills",
+      "title": "multi-kill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "match_win": {
+      "one": "Match won",
+      "many": "Match wins",
+      "title": "match won"
+    },
+    "death": {
+      "one": "Death",
+      "many": "Deaths",
+      "title": "death"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "assist"
+    }
+  },
+  "sources": {
+    "game": "Your kills, assists, deaths and wins"
+  },
+  "credit": "Backspin was created under Riot Games' \"Legal Jibber Jabber\" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project."
+}

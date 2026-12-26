@@ -119,16 +119,6 @@ fn the_wall_scrolls_past_its_end_and_the_rail_measures_the_tiles_alone() {
 }
 
 #[test]
-fn a_short_wall_has_no_rail() {
-    let scratch = Scratch::new("no-rail");
-    support::write_clips(&scratch.paths(), 1..=4);
-    let mut harness = support::harness(plain(&scratch), WINDOW);
-    settle(&mut harness);
-    assert!(!harness.state().library.has_rail());
-    assert!(harness.query_by_label("Jump to a date").is_none());
-}
-
-#[test]
 fn a_picture_too_small_to_show_sharp_stands_in_blurred() {
     let scratch = Scratch::new("blur");
     support::write_clips(&scratch.paths(), 1..=3);

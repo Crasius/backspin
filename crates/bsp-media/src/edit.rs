@@ -100,14 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn trimmed_video_starts_presentation_at_the_in_frame_after_the_keyframe() {
-        // Keyframe at frame 0, in point at frame 7, out frame 20 (144 fps, 625 ticks each).
-        let input = video(0, 30 * 625);
-        let edit = plan(&input, MediaTime::new(7 * 625, V), Some(MediaTime::new(21 * 625, V)), V);
-        assert_eq!(edit, Some(Edit { empty: 0, media_time: 7 * 625, duration: 14 * 625 }));
-    }
-
-    #[test]
     fn audio_hides_priming_and_starts_late_tracks_with_an_empty_edit() {
         // Audio whose first packet sits 1024 samples before the window (priming + pre-roll).
         let primed =

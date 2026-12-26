@@ -35,13 +35,18 @@ fn first_line(harness: &Harness<'_, State>) -> (Rect, Option<Rect>) {
     let left = line.find(|group| !group.right).expect("General's first line has a left group");
     let right = table::groups_of(Page::General).find(|group| group.line == 0 && group.right);
     (
-        rect_of(harness, Role::Label, left.title),
-        right.map(|group| rect_of(harness, Role::Label, group.title)),
+        rect_of(harness, Role::Label, left.title.get()),
+        right.map(|group| rect_of(harness, Role::Label, group.title.get())),
     )
 }
 
 #[test]
 fn general_fills_the_area_at_every_window_width() {
+    general("");
+}
+
+/// General at every width; `tag` ends its shots' names.
+pub(super) fn general(tag: &str) {
     let scratch = Scratch::new("settings-widths");
     for window in WINDOWS {
         for theme in [Theme::Dark, Theme::Light] {
@@ -57,7 +62,7 @@ fn general_fills_the_area_at_every_window_width() {
             let problems = ui_theme::test_support::clip_check::inspect(&mut harness);
             assert!(problems.is_empty(), "{window}: {problems:?}");
             let palette = if theme == Theme::Light { "light" } else { "dark" };
-            let name = format!("settings-width-{window}-{palette}");
+            let name = format!("settings-width-{window}-{palette}{tag}");
             ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
         }
     }
@@ -68,6 +73,11 @@ fn general_fills_the_area_at_every_window_width() {
 /// 1920 px in both palettes, shot as `settings-column-<page>-<window>-<palette>`.
 #[test]
 fn every_cards_dropdowns_stand_in_one_column() {
+    dropdowns("");
+}
+
+/// The cards' dropdowns; `tag` ends their shots' names.
+pub(super) fn dropdowns(tag: &str) {
     let scratch = Scratch::new("settings-column");
     for (page, page_name) in [(Page::General, "general"), (Page::Recording, "recording")] {
         for window in [1280.0, 1920.0] {
@@ -79,7 +89,7 @@ fn every_cards_dropdowns_stand_in_one_column() {
                 show_page(&mut harness, page);
                 harness.run();
                 let titles: Vec<Rect> = table::groups_of(page)
-                    .map(|group| rect_of(&harness, Role::Label, group.title))
+                    .map(|group| rect_of(&harness, Role::Label, group.title.get()))
                     .collect();
                 let mut cards: Vec<(usize, Rect)> = Vec::new();
                 for node in harness.query_all_by_role(Role::ComboBox) {
@@ -105,7 +115,7 @@ fn every_cards_dropdowns_stand_in_one_column() {
                 }
                 assert!(!cards.is_empty(), "{page_name}: dropdowns found");
                 let palette = if theme == Theme::Light { "light" } else { "dark" };
-                let name = format!("settings-column-{page_name}-{window}-{palette}");
+                let name = format!("settings-column-{page_name}-{window}-{palette}{tag}");
                 ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
             }
         }

@@ -1,0 +1,71 @@
+{
+  "clip": {
+    "buffer_off": "Der Replay-Puffer ist aus",
+    "buffer_empty": "Der Replay-Puffer ist noch leer",
+    "not_held": "Der Replay-Puffer enthält nichts von diesem Moment",
+    "waiting": "Frühere Clips werden noch gespeichert; versuche es gleich noch einmal",
+    "failed_check": "Der gespeicherte Clip hat die Prüfung nicht bestanden: {flaw}. Seine Datei bleibt unter {path}.",
+    "flaw": {
+      "unreadable": "er lässt sich nicht wieder einlesen ({error})",
+      "no_video": "er enthält kein Video",
+      "torn": "er endet zu früh, die letzten Bilder fehlen",
+      "duration": "er läuft {found} statt {written}"
+    }
+  },
+  "session": {
+    "no_game": "Es läuft kein Spiel",
+    "not_running": "Die Aufnahme-Pipeline läuft nicht",
+    "busy": "Der Recorder ist beschäftigt; versuche es noch einmal",
+    "stopped": "Die Aufnahme-Pipeline ist beendet",
+    "threads": "die Threads der Aufnahme sind nicht gestartet: {error}",
+    "audio": "Die Tonspur „{track}“ ist nicht gestartet: {reason}"
+  },
+  "video": {
+    "capture": "Bilderfassung: {error}",
+    "gpu": "Grafikkarte: {error}",
+    "given_up": "{removal}; Bilderfassung und Encoder kamen nach {tries} Versuchen nicht zurück. Starte das Spiel oder den Recorder neu.",
+    "rebuilding": "{removal}; Bilderfassung und Encoder werden neu aufgebaut (Versuch {tries} von {most})",
+    "resume_given_up": "die Bilderfassung von {game} kam nach {tries} Versuchen nicht zurück. Wechsle zu einem anderen Spiel und zurück, oder schalte den Replay-Puffer aus und wieder ein.",
+    "resuming": "die Bilderfassung von {game} lief nicht wieder an: {error} (Versuch {tries} von {most})",
+    "encoder": "der Encoder ({backend}) ist {tries}-mal in einer Minute ausgefallen; zuletzt: {last}",
+    "no_detail": "ohne Angabe",
+    "header": "der Stream-Header des Encoders: {error}"
+  },
+  "detector": {
+    "profile": "das HUD-Profil wurde nicht geladen: {error}",
+    "region_pass": "die Bildauswertung der Erkennung: {error}",
+    "stopped": "die Erkennung ruht bis zum nächsten Start des Spiels: {error}"
+  },
+  "source": {
+    "games": "Spiel-Integrationen",
+    "again": "{why}; nächster Versuch alle {every} s",
+    "log_thread": "der Log-Thread startet nicht: {error}",
+    "stats_thread": "der Statistik-Thread startet nicht: {error}",
+    "token": "die GSI-Token-Datei: {error}",
+    "no_folder": "{game} wurde in keiner Steam-Bibliothek gefunden",
+    "config": "die Konfigurationsdatei: {error}"
+  },
+  "report": {
+    "not_started": "Der Abruf ist nicht gestartet: {error}",
+    "not_in_time": "Die Matchdaten von {provider} kamen nicht rechtzeitig an. Für dieses Match gibt es keine Auto-Clips.",
+    "refused": "{provider} hat die Anfrage abgelehnt. Für dieses Match gibt es keine Auto-Clips.",
+    "busy": "Die Server von {provider} sind ausgelastet. Für dieses Match gibt es keine Auto-Clips.",
+    "failed": "{why}. Für dieses Match gibt es keine Auto-Clips.",
+    "not_aligned": "Die Matchdaten von {provider} passten nicht zur Aufnahme. Für dieses Match gibt es keine Auto-Clips.",
+    "missed": "{missed, plural, one {# Runde des letzten Matches war} other {# Runden des letzten Matches waren}} nicht mehr im Replay-Puffer."
+  },
+  "recording": {
+    "stopped_early": "Die Aufnahme endete vorzeitig: {reason}",
+    "stopped": "Die Aufnahme wurde beendet: {reason}",
+    "not_started": "Die Aufnahme ist nicht gestartet: {error}",
+    "no_frame": "die Aufnahme endete vor ihrem ersten Bild",
+    "no_header": "der Encoder hat noch keinen Sequence-Header",
+    "folder": "in den Clip-Ordner {folder} kann nicht geschrieben werden ({error}). Schließe sein Laufwerk an oder wähle einen anderen Ordner.",
+    "disk_behind": "das Laufwerk kam nicht hinterher",
+    "writer_failed": "das Schreiben der Aufnahme ist abgebrochen",
+    "writer_thread": "der Schreib-Thread der Aufnahme: {error}",
+    "device_lost": "die Grafikkarte fiel aus und kam nicht zurück",
+    "format_changed": "das Videoformat hat sich geändert",
+    "capture_lost": "die Bilderfassung des Spiels kam nicht zurück"
+  }
+}

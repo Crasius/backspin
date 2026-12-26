@@ -13,6 +13,7 @@
 
 use std::path::PathBuf;
 
+use bsp_i18n::{Text, kept, t, text};
 use egui::{Id, Ui};
 use ui_base::platform::PickedFolder;
 use ui_theme::theme::tokens;
@@ -25,10 +26,11 @@ use crate::logic::fields::{Field, FieldMessage};
 use crate::logic::limits;
 use crate::page::{Action, SettingsPage};
 use crate::save::When;
+use crate::ui::bind::UNREADABLE;
 use crate::ui::card::{self, Words};
 use crate::ui::controls;
 
-const EMPTY: &str = "Empty";
+const EMPTY: Text = text!("export.empty");
 
 /// The folder exports go to now.
 pub(super) fn folder(page: &SettingsPage) -> PathBuf {
@@ -37,21 +39,21 @@ pub(super) fn folder(page: &SettingsPage) -> PathBuf {
 
 /// The card (module doc).
 pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
-    title(ui, "When an export is done");
+    title(ui, t!("group.export_done"));
     let folder = folder(page);
     let read = page.view.export.folder.of(&folder);
     let holds = read.found().is_some_and(|found| found.files > 0);
     card::card(ui, None, |ui, card| {
         let words = logic::folder_words(read);
-        if head(ui, &words, (EMPTY, "Empty the Exports folder"), holds) {
+        if head(ui, &words, (EMPTY.get(), t!("export.empty_name")), holds) {
             page.view.export.asking = Some(true);
         }
         let path = folder.display().to_string();
-        let row = Words::new("Exports folder", Some(&path));
+        let row = Words::new(t!("row.export_folder"), Some(&path));
         let (change, open) = card.row(ui, row, tokens::SETTINGS_ROW, |ui, _| {
             // Right to left: Open at the end.
-            let open = controls::button(ui, "Open", "Open the Exports folder");
-            let change = controls::button(ui, "Change", "Change the Exports folder");
+            let open = controls::button(ui, t!("button.open"), t!("export.open_folder"));
+            let change = controls::button(ui, t!("button.change"), t!("export.change_folder"));
             (change, open)
         });
         if change && page.view.export.picking.is_none() {
@@ -62,18 +64,18 @@ pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
         if open {
             match std::fs::create_dir_all(&folder) {
                 Ok(()) => page.request(Action::OpenFolder(folder.clone())),
-                Err(error) => page.refuse(
-                    Field::ExportFolder,
-                    FieldMessage::error(format!("The Exports folder cannot be made: {error}.")),
-                ),
+                Err(error) => {
+                    let why = kept!("export.no_folder", error = error.to_string());
+                    page.messages
+                        .refuse(Field::ExportFolder, move || FieldMessage::error(why.said()));
+                }
             }
         }
         message(ui, page, Field::ExportFolder, now);
-        let words =
-            Words::new("Open the folder", Some("With the new files selected. Never over a game."));
+        let words = Words::new(t!("row.export_reveal"), Some(t!("row.export_reveal_hint")));
         let mut reveal = page.draft.export.reveal;
         if card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
-            controls::switch(ui, &mut reveal, ("Open the folder", label))
+            controls::switch(ui, &mut reveal, (t!("row.export_reveal"), label))
         }) {
             page.draft.export.reveal = reveal;
             page.commit(Field::ExportFolder, When::Now, now);
@@ -87,7 +89,7 @@ fn emptied(ui: &mut Ui, page: &mut SettingsPage, folder: &std::path::Path) {
     let Some(words) = page.view.export.folder.emptied(folder).and_then(emptied_words) else {
         return;
     };
-    if panel::message(ui, &words, Tone::Warning, Some("Open folder")) {
+    if panel::message(ui, &words, Tone::Warning, Some(t!("export.open_after"))) {
         page.view.export.folder.forget_emptied();
         page.request(Action::OpenFolder(folder.to_path_buf()));
     }
@@ -101,20 +103,17 @@ pub(super) fn question(ui: &Ui, page: &mut SettingsPage, now: f64) {
         page.view.export.asking = None;
         return;
     };
-    let count = match found.files {
-        1 => "the 1 export".to_owned(),
-        files => format!("the {files} exports"),
-    };
-    let line = format!(
-        "Deletes {count} ({}) in {} permanently. This can't be undone. Your clips stay.",
-        size_words(found.bytes),
-        folder.display()
+    let line = t!(
+        "export.empty_line",
+        count = found.files,
+        size = size_words(found.bytes),
+        folder = folder.display().to_string()
     );
     let question = dialog::Question {
         id: Id::unique("ui-settings empty exports"),
-        title: "Empty the Exports folder?",
+        title: t!("export.empty_question"),
         lines: &[&line],
-        yes: "Empty folder",
+        yes: t!("export.empty_yes"),
         is_destructive: true,
         focus: dialog::Focus::No,
         is_new,
@@ -136,14 +135,14 @@ pub(super) fn take_picked(page: &mut SettingsPage, now: f64) {
         Ok(answer) => answer,
         Err(std::sync::mpsc::TryRecvError::Empty) => return,
         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            PickedFolder::Failed("the picker stopped without an answer".to_owned())
+            PickedFolder::Failed(t!("picker.stopped").to_owned())
         }
     };
     page.view.export.picking = None;
     let field = Field::ExportFolder;
     let refused = match answer {
         PickedFolder::Cancelled => return,
-        PickedFolder::Failed(why) => format!("The folder picker did not open: {why}."),
+        PickedFolder::Failed(why) => kept!("export.no_picker", why),
         PickedFolder::Chosen(chosen) => match chosen.to_str().map(limits::parse_folder) {
             Some(Ok(Some(picked))) => {
                 let default = page.paths.clips_dir().join(bsp_model::settings::DEFAULT_FOLDER_NAME);
@@ -152,10 +151,11 @@ pub(super) fn take_picked(page: &mut SettingsPage, now: f64) {
                 return;
             }
             Some(Ok(None)) => return,
-            Some(Err(refusal)) => refusal.message().to_owned(),
-            None => "This folder's name cannot be saved in the settings. Choose another folder."
-                .to_owned(),
+            Some(Err(refusal)) => {
+                return page.messages.refuse(field, move || FieldMessage::error(refusal.message()));
+            }
+            None => UNREADABLE.into(),
         },
     };
-    page.refuse(field, FieldMessage::error(refused));
+    page.messages.refuse(field, move || FieldMessage::error(refused.said()));
 }

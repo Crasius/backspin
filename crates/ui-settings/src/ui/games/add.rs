@@ -37,6 +37,7 @@ mod spotlight;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::{Command, RunningProgram};
 use bsp_model::game::GameId;
 use egui::{Context, Id, ScrollArea, Ui};
@@ -61,28 +62,27 @@ const LIST_ROWS: (f32, f32) = (2.0, 5.0);
 /// words, the Running now row, the spotlight with "Also running", the program row with a message
 /// of two lines, Close and the frame).
 const BESIDE_LISTS: f32 = 560.0;
-pub(crate) const TITLE: &str = "Add a game";
-const SAYS: &str = "It gets its own recording and audio settings.";
+pub(crate) const TITLE: Text = text!("row.add_game");
+const SAYS: Text = text!("add.says");
 /// The Close button's name for screen readers, apart from the window's own Close.
-pub(crate) const CLOSE: &str = "Close Add a game";
-pub(crate) const CHOOSE: &str = "Choose a program file\u{2026}";
-const RUNNING: &str = "Running now";
-pub(crate) const REFRESH: &str = "Refresh";
-const REFRESH_NAME: &str = "Refresh the running programs";
-pub(crate) const LOOKING: &str = "Looking for running programs\u{2026}";
-pub(crate) const NONE_RUNNING: &str = "No program draws with the GPU right now";
-const NONE_RUNNING_HINT: &str = "Start the game, then Refresh.";
-const NONE_SEEN: &str = "No other game seen yet";
-const NONE_SEEN_HINT: &str = "A game shows here once it ran while the recorder was on.";
-const ANOTHER: &str = "Another game";
-const ANOTHER_HINT: &str = "By its program file (.exe).";
-const WAITING: &str = "The recorder looks at the file.";
-pub(crate) const OFFLINE: &str =
-    "The recorder is not running, and only the recorder can tell which game a program is.";
-pub(crate) const START: &str = "Start the recorder";
+pub(crate) const CLOSE: Text = text!("add.close");
+pub(crate) const CHOOSE: Text = text!("add.choose");
+const RUNNING: Text = text!("list.running");
+pub(crate) const REFRESH: Text = text!("button.refresh");
+const REFRESH_NAME: Text = text!("add.refresh");
+pub(crate) const LOOKING: Text = text!("add.looking");
+pub(crate) const NONE_RUNNING: Text = text!("add.none_running");
+const NONE_RUNNING_HINT: Text = text!("add.none_running_hint");
+const NONE_SEEN: Text = text!("add.none_seen");
+const NONE_SEEN_HINT: Text = text!("add.none_seen_hint");
+const ANOTHER: Text = text!("add.another");
+const ANOTHER_HINT: Text = text!("add.another_hint");
+const WAITING: Text = text!("add.waiting");
+pub(crate) const OFFLINE: Text = text!("add.offline");
+pub(crate) const START: Text = text!("add.start");
 /// Why a program file never reached the recorder.
-pub(crate) const NOT_SENT: &str = "The recorder did not take the file. Is it running?";
-const UNANSWERED: &str = "The recorder stopped before it answered. Start it and choose again.";
+pub(crate) const NOT_SENT: Text = text!("add.not_sent");
+const UNANSWERED: Text = text!("add.unanswered");
 
 /// What the user chose in the Running now card.
 enum Chosen {
@@ -92,9 +92,9 @@ enum Chosen {
     Open(GameId),
 }
 
-/// `Command::AddGame`'s label, which names the command in a `Notice::CommandFailed`.
-pub(crate) fn command() -> &'static str {
-    Command::AddGame { path: PathBuf::new() }.label()
+/// `Command::AddGame`, whose words name it in a `Notice::CommandFailed`.
+pub(crate) fn command() -> Command {
+    Command::AddGame { path: PathBuf::new() }
 }
 
 /// The dialog's state (module doc).
@@ -109,7 +109,7 @@ pub(crate) struct AddGame {
     /// game's picture when it has no other (`crate::ui::art`, Programs).
     program: Option<PathBuf>,
     /// Why the last program file was not added.
-    failure: Option<String>,
+    failure: Option<Kept>,
     /// The programs that draw with the GPU, as the recorder last listed them; `None` while it
     /// measures.
     running: Option<Vec<RunningProgram>>,
@@ -146,10 +146,10 @@ impl AddGame {
     }
 
     /// The program file was not added for `reason`, while one waits for its answer.
-    pub(crate) fn failed(&mut self, reason: &str) {
+    pub(crate) fn failed(&mut self, reason: impl Into<Kept>) {
         self.program = None;
         if std::mem::take(&mut self.is_waiting) {
-            self.failure = Some(reason.to_owned());
+            self.failure = Some(reason.into());
         }
     }
 
@@ -191,9 +191,7 @@ pub(crate) fn take_picked(page: &mut SettingsPage, ctx: &Context) {
     let answer = match picking.try_recv() {
         Ok(answer) => answer,
         Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => {
-            PickedExe::Failed("the picker stopped without an answer".to_owned())
-        }
+        Err(TryRecvError::Disconnected) => PickedExe::Failed(t!("picker.stopped").to_owned()),
     };
     let add = &mut page.view.add;
     add.picking = None;
@@ -202,7 +200,7 @@ pub(crate) fn take_picked(page: &mut SettingsPage, ctx: &Context) {
         PickedExe::Cancelled => {}
         PickedExe::Failed(why) => {
             add.is_from_running = false;
-            add.failure = Some(format!("The file picker did not open: {why}."));
+            add.failure = Some(kept!("add.no_picker", why));
         }
     }
 }
@@ -215,8 +213,8 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage, now: f64) {
     let is_new = page.view.add.dialog == Dialog::Opening;
     let id = Id::unique("ui-settings add a game");
     let modal = dialog::show(ui.ctx(), id, dialog::WIDE, |ui| {
-        dialog::title(ui, TITLE);
-        dialog::text(ui, SAYS);
+        dialog::title(ui, TITLE.get());
+        dialog::text(ui, SAYS.get());
         dialog::gap(ui);
         let room = list_room(ui);
         let picked = card::card(ui, None, |ui, card| running(ui, page, card, room));
@@ -225,7 +223,7 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage, now: f64) {
         dialog::gap(ui);
         card::card(ui, None, |ui, card| program(ui, page, card));
         let close = dialog::foot(ui, |ui| {
-            let close = Button::secondary("Close").named(CLOSE).show(ui);
+            let close = Button::secondary(t!("button.close")).named(CLOSE.get()).show(ui);
             if is_new {
                 close.request_focus();
             }
@@ -270,22 +268,23 @@ fn game_of(page: &SettingsPage, file: &str) -> Option<(GameId, bool)> {
 fn running_head(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card) -> Option<()> {
     let is_online = page.is_online();
     let can_refresh = is_online && page.view.add.running.is_some();
-    let refresh = card.row(ui, Words::new(RUNNING, None), tokens::SETTINGS_ROW, |ui, _| {
-        ui.add_enabled_ui(can_refresh, |ui| controls::button(ui, REFRESH, REFRESH_NAME)).inner
+    let refresh = card.row(ui, Words::new(RUNNING.get(), None), tokens::SETTINGS_ROW, |ui, _| {
+        ui.add_enabled_ui(can_refresh, |ui| controls::button(ui, REFRESH.get(), REFRESH_NAME.get()))
+            .inner
     });
     if refresh {
         page.view.add.running = None;
         page.send_later(ui.ctx(), Command::ListRunningPrograms);
     }
     if !is_online {
-        let message = FieldMessage::warning(OFFLINE).with(START, Fix::StartRecorder);
+        let message = FieldMessage::warning(OFFLINE.get()).with(START.get(), Fix::StartRecorder);
         if card.message(ui, &message) {
             page.request(Action::StartRecorder);
         }
         return None;
     }
     if page.view.add.running.is_none() {
-        card.row(ui, Words::new(LOOKING, None), tokens::SETTINGS_ROW, |_, _| ());
+        card.row(ui, Words::new(LOOKING.get(), None), tokens::SETTINGS_ROW, |_, _| ());
         return None;
     }
     Some(())
@@ -303,7 +302,7 @@ fn running(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, room: f32) -> 
             .map(|(program, known)| (program.clone(), known))
             .collect();
     let Some(((first, first_known), others)) = programs.split_first() else {
-        let words = Words::new(NONE_RUNNING, Some(NONE_RUNNING_HINT));
+        let words = Words::new(NONE_RUNNING.get(), Some(NONE_RUNNING_HINT.get()));
         card.row(ui, words, tokens::SETTINGS_ROW, |_, _| ());
         return None;
     };
@@ -312,7 +311,7 @@ fn running(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, room: f32) -> 
     let waits_for = add.program.clone().filter(|_| add.is_waiting);
     let second = |program: &RunningProgram, words: Option<String>| -> String {
         if waits_for.as_ref() == Some(&program.path) {
-            WAITING.to_owned()
+            WAITING.get().to_owned()
         } else {
             words.unwrap_or_else(|| program.path.display().to_string())
         }
@@ -349,7 +348,7 @@ fn running(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, room: f32) -> 
     if add.is_from_running
         && let Some(reason) = &add.failure
     {
-        card.message(ui, &FieldMessage::error(reason.clone()));
+        card.message(ui, &FieldMessage::error(reason.said()));
     }
     picked
 }
@@ -358,7 +357,12 @@ fn running(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, room: f32) -> 
 fn seen(ui: &mut Ui, page: &SettingsPage, card: &mut Card, room: f32) -> Option<GameId> {
     let games = offered(page.seen_games(), |game| page.texts.tile(game).is_some());
     if games.is_empty() {
-        card.row(ui, Words::new(NONE_SEEN, Some(NONE_SEEN_HINT)), tokens::SETTINGS_ROW, |_, _| ());
+        card.row(
+            ui,
+            Words::new(NONE_SEEN.get(), Some(NONE_SEEN_HINT.get())),
+            tokens::SETTINGS_ROW,
+            |_, _| (),
+        );
         return None;
     }
     let mut added = None;
@@ -367,7 +371,7 @@ fn seen(ui: &mut Ui, page: &SettingsPage, card: &mut Card, room: f32) -> Option<
         for game in games {
             let words = Words::new(&game.name, Some(game.found.label()));
             let add = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-                controls::button(ui, "Add", &format!("Add {}", game.name))
+                controls::button(ui, t!("button.add"), &t!("button.add_name", name = &game.name))
             });
             if add {
                 added = Some(game.id.clone());
@@ -382,11 +386,15 @@ fn program(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card) {
     let add = &page.view.add;
     let is_busy = add.is_waiting || add.picking.is_some();
     let is_online = page.is_online();
-    let hint = if add.is_waiting && !add.is_from_running { WAITING } else { ANOTHER_HINT };
-    let choose = card.row(ui, Words::new(ANOTHER, Some(hint)), tokens::SETTINGS_ROW, |ui, _| {
-        ui.add_enabled_ui(is_online && !is_busy, |ui| Button::secondary(CHOOSE).show(ui).clicked())
+    let hint =
+        if add.is_waiting && !add.is_from_running { WAITING.get() } else { ANOTHER_HINT.get() };
+    let choose =
+        card.row(ui, Words::new(ANOTHER.get(), Some(hint)), tokens::SETTINGS_ROW, |ui, _| {
+            ui.add_enabled_ui(is_online && !is_busy, |ui| {
+                Button::secondary(CHOOSE.get()).show(ui).clicked()
+            })
             .inner
-    });
+        });
     if choose {
         page.view.add.failure = None;
         page.view.add.picking = Some((page.pick_exe)(ui.ctx()));
@@ -395,8 +403,8 @@ fn program(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card) {
     let add = &page.view.add;
     if is_online
         && !add.is_from_running
-        && let Some(reason) = add.failure.clone()
+        && let Some(reason) = &add.failure
     {
-        card.message(ui, &FieldMessage::error(reason));
+        card.message(ui, &FieldMessage::error(reason.said()));
     }
 }

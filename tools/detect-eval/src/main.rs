@@ -29,6 +29,8 @@ mod sheets;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 use bsp_detect::profile::{MANIFEST_FILE, Manifest, Profile};
 use bsp_model::game::GameId;
@@ -116,6 +118,8 @@ fn evaluate(flags: &Flags<'_>) -> Result<(), String> {
         fps: fps.clamp(1.0, 60.0) as u32,
         tolerance_s: flags.number("--tolerance", 1.5)?,
         cache: flags.get("--cache").map(PathBuf::from),
+        decoder: Mutex::default(),
+        stop: AtomicBool::default(),
         sheets: match flags.get("--sheets") {
             None => true,
             Some("none") => false,

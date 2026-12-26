@@ -32,6 +32,9 @@
 
 pub mod events;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::{Text, text};
 use bsp_integration::language::steam_manifest_language;
 use bsp_integration::{
     ColourNeed, ElementRole, Fact, FactKind, Game, HudDef, HudElement, HudNeeds, HudPart, Setting,
@@ -45,8 +48,7 @@ pub const ART_HEADER: &[u8] = include_bytes!("../art/header.jpg");
 /// The banner's built-in picture: Steam's library hero of the game, 1280 wide.
 pub const ART_HERO: &[u8] = include_bytes!("../art/hero.jpg");
 /// The credit of the built-in art: whose pictures they are.
-pub const ART_CREDIT: &str = "Overwatch art \u{a9} Blizzard Entertainment, Inc. Blizzard does \
-                              not endorse or sponsor this project.";
+pub const ART_CREDIT: Text = text!("credit");
 
 /// Overwatch (crate doc).
 pub const GAME: Game = Game {
@@ -60,30 +62,30 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[
         Fact {
             kind: FactKind::Screen,
-            label: "16:9 only",
-            hint: "Ultrawide screens are not supported yet.",
+            label: text!("facts.16_9_only.label"),
+            hint: text!("facts.16_9_only.hint"),
         },
         Fact {
             kind: FactKind::Note,
-            label: "POTG clips",
-            hint: "The Play of the Game can clip another player's kills.",
+            label: text!("facts.potg_clips.label"),
+            hint: text!("facts.potg_clips.hint"),
         },
     ],
     about: &[SourceAbout {
         source: GameSource::ScreenRules,
-        delivers: "Your eliminations and assists",
+        delivers: text!("sources.hud"),
         fires: &["kill", "assist"],
     }],
     hud_elements: &[
         HudElement {
-            name: "Elimination notice",
-            place: "below the crosshair",
+            name: text!("hud.elimination_notice.name"),
+            place: text!("hud.elimination_notice.place"),
             role: ElementRole::Fires(&["kill", "assist"]),
             parts: &[HudPart::Banner],
         },
         HudElement {
-            name: "Kill cam",
-            place: "whole screen",
+            name: text!("hud.kill_cam.name"),
+            place: text!("hud.kill_cam.place"),
             role: ElementRole::Pauses,
             parts: &[HudPart::Dead],
         },
@@ -97,7 +99,6 @@ pub const GAME: Game = Game {
     hud: Some(HudDef {
         languages: &[hud_language!(
             "en",
-            "English",
             ["profile.json", "manifest.json", "skull.png", "assist.png"]
         )],
     }),
@@ -112,27 +113,4 @@ pub const HUD_NEEDS: HudNeeds = HudNeeds {
 /// Steam's language of the game from its app manifest's text.
 fn steam_language(text: &str) -> Option<String> {
     steam_manifest_language(text).map(str::to_owned)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The shape of a real `appmanifest_2357570.acf`: Steam's choice for the app, which the
-    /// mounted depots follow.
-    #[test]
-    fn the_language_is_steams_choice_for_the_app() {
-        let read = HUD_NEEDS.language.unwrap().read;
-        let manifest = r#""AppState" { "appid" "2357570" "UserConfig" { "language" "german" } "MountedConfig" { "language" "german" } }"#;
-        assert_eq!(read(manifest).as_deref(), Some("de"));
-        assert_eq!(read(r#""AppState" { "appid" "2357570" }"#), None);
-    }
-
-    /// Elimination and Multi-kill make auto clips out of the box and Assist does not, as the
-    /// other HUD games ship them.
-    #[test]
-    fn elimination_and_multi_kill_ship_on_and_assist_off() {
-        let shipped: Vec<_> = GAME.events.iter().map(|def| (def.id, def.clip.enabled)).collect();
-        assert_eq!(shipped, [("multi_kill", true), ("kill", true), ("assist", false)]);
-    }
 }

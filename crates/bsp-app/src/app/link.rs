@@ -30,6 +30,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
+use bsp_i18n::Kept;
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcError, Notice};
 use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
@@ -48,6 +49,49 @@ pub struct Recorder {
     /// Starts it without waiting (`platform::start_recorder` in the app); `NotFound` when the
     /// file is not there.
     pub start: Box<dyn FnMut() -> io::Result<()> + Send>,
+    pub pause: Pause,
+}
+
+/// How the pause between two tries at the pipe passes ([`connector`], Pauses).
+#[derive(Default)]
+pub enum Pause {
+    /// On the system's timer: nothing announces a recorder that opens its pipe.
+    #[default]
+    Timed,
+    /// The walkthrough's stand-in for the recorder says when one passed.
+    #[cfg(test)]
+    Stepped(Arc<Steps>),
+}
+
+/// The steps of a [`Pause::Stepped`], from the stand-in to the link that started last.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Steps(Mutex<Option<Sender<Control>>>);
+
+#[cfg(test)]
+impl Steps {
+    /// The stand-in's pipe opened or closed: the next try finds it so.
+    pub fn pipe_changed(&self) {
+        self.pass(1);
+    }
+
+    /// A start stepped aside: the tries pass until the link starts it again.
+    pub fn stepped_aside(&self) {
+        self.pass(connector::RESTART_LOOKS);
+    }
+
+    /// Lets `pauses` pauses pass; a connector that waits for none forgets them.
+    fn pass(&self, pauses: u32) {
+        let to = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for _ in 0..pauses {
+            // Fails only once the link has closed; nobody waits any more.
+            let _closed = to.as_ref().map(|to| to.send(Control::Passed));
+        }
+    }
+
+    fn lead_to(&self, control: Sender<Control>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(control);
+    }
 }
 
 /// What the link is doing, as the title row and the notice say it.
@@ -63,7 +107,7 @@ pub enum LinkState {
     /// The recorder's file is not in the app's folder.
     Missing,
     /// It could not be started, or the pipe refused us; the plain reason.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// The recorder's last status, as the window shows it.
@@ -101,7 +145,7 @@ pub struct Link {
     restart_after_stop: bool,
     reports: Receiver<Report>,
     latest: Arc<Mutex<Option<Notice>>>,
-    control: Option<Sender<Control>>,
+    control: Sender<Control>,
     connector: Option<JoinHandle<()>>,
 }
 
@@ -111,14 +155,23 @@ impl Link {
         let (report, reports) = mpsc::channel();
         let (control, controls) = mpsc::channel();
         let latest = Arc::new(Mutex::new(None));
-        let connector =
-            Connector { recorder, report, latest: Arc::clone(&latest), ctx: ctx.clone() };
+        #[cfg(test)]
+        if let Pause::Stepped(steps) = &recorder.pause {
+            steps.lead_to(control.clone());
+        }
+        let connector = Connector {
+            recorder,
+            report,
+            latest: Arc::clone(&latest),
+            ctx: ctx.clone(),
+            control: control.clone(),
+        };
         let connector = std::thread::Builder::new()
             .name("bsp-app-link".to_owned())
             .spawn(move || connector.run(&controls));
         let (state, connector) = match connector {
             Ok(handle) => (LinkState::Connecting, Some(handle)),
-            Err(error) => (LinkState::Failed(error.to_string()), None),
+            Err(error) => (LinkState::Failed(error.to_string().into()), None),
         };
         Self {
             client: None,
@@ -128,7 +181,7 @@ impl Link {
             restart_after_stop: false,
             reports,
             latest,
-            control: Some(control),
+            control,
             connector,
         }
     }
@@ -147,8 +200,6 @@ impl Link {
         }
         while let Ok(report) = self.reports.try_recv() {
             match report {
-                #[cfg(test)]
-                Report::RetryAfterStart => self.tell(Control::Look),
                 Report::Client(client) => {
                     // A client that is gone already is noticed below; its queue is empty right
                     // after the connect, so it cannot be full.
@@ -219,10 +270,8 @@ impl Link {
     }
 
     fn tell(&self, control: Control) {
-        if let Some(sender) = &self.control {
-            // Fails only when the connector thread never started; the state already says so.
-            let _connector_gone = sender.send(control);
-        }
+        // Fails only when the connector thread never started; the state already says so.
+        let _connector_gone = self.control.send(control);
     }
 }
 
@@ -235,9 +284,9 @@ impl RecorderLink for Link {
 }
 
 impl Drop for Link {
-    /// Ends the connector (its control channel closes) and disconnects.
+    /// Ends the connector and disconnects.
     fn drop(&mut self) {
-        self.control = None;
+        self.tell(Control::Close);
         self.client = None;
         if let Some(connector) = self.connector.take() {
             // A panicked connector already reported through the panic hook.

@@ -8,6 +8,7 @@
 //!   removed after the upload.
 //! - Nothing but the clip and its match's words is sent, and to no other host.
 
+use bsp_i18n::t;
 use std::io;
 use std::path::Path;
 
@@ -75,23 +76,25 @@ pub fn send(
     folder: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
-    let address = kept().ok_or("No Discord channel is set in the add-on's settings.")?;
-    let size = std::fs::metadata(video).map_err(|error| format!("The clip: {error}."))?.len();
+    let address = kept().ok_or(t!("discord.no_channel"))?;
+    let size = std::fs::metadata(video)
+        .map_err(|error| t!("discord.clip", error = error.to_string()))?
+        .len();
     let smaller = (size > LARGEST).then(|| folder.join("discord.mp4"));
     let sent = smaller
         .as_ref()
         .map_or(Ok(()), |smaller| {
-            export::copy((video, smaller), SMALLER, "Discord", progress, &|| true)
+            export::copy((video, smaller), SMALLER, "discord", progress, &|| true)
         })
         .and_then(|()| {
             let bytes = std::fs::read(smaller.as_deref().unwrap_or(video));
-            let bytes = bytes.map_err(|error| format!("The clip: {error}."))?;
+            let bytes = bytes.map_err(|error| t!("discord.clip", error = error.to_string()))?;
             post(&http::agent(true), address.expose(), words, &bytes)
         });
     if let Some(smaller) = smaller {
         export::remove(&smaller);
     }
-    sent.map(|()| "Sent to Discord.".to_owned())
+    sent.map(|()| t!("discord.sent").to_owned())
 }
 
 /// Posts the video `bytes` with the message `words` to `address`.
@@ -112,15 +115,13 @@ fn post(agent: &Agent, address: &str, words: &str, bytes: &[u8]) -> Result<(), S
     let kind = format!("multipart/form-data; boundary={line}");
     let answer = agent.post(address).header("Content-Type", kind).send(&body);
     // The client's own error text could hold the address.
-    let answer = answer.map_err(|_| "Discord could not be reached.".to_owned())?;
+    let answer = answer.map_err(|_| t!("discord.unreachable").to_owned())?;
     match answer.status().as_u16() {
         200..=299 => Ok(()),
-        401 | 403 | 404 => {
-            Err("Discord does not know the channel's webhook any more. Set a new one.".to_owned())
-        }
-        413 => Err("The clip is too large for this Discord server.".to_owned()),
-        429 => Err("Discord takes no more for now. Try again in a minute.".to_owned()),
-        status => Err(format!("Discord did not take the clip (error {status}).")),
+        401 | 403 | 404 => Err(t!("discord.unknown").to_owned()),
+        413 => Err(t!("discord.too_large").to_owned()),
+        429 => Err(t!("discord.wait").to_owned()),
+        status => Err(t!("discord.refused", status)),
     }
 }
 

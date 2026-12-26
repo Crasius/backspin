@@ -5,10 +5,8 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use bsp_model::units::FrameRate;
-use bsp_testkit::Watchdog;
 use bsp_testkit::pattern::PatternWindow;
 
 /// Set for the child process that shows the pattern window.
@@ -21,7 +19,6 @@ fn pattern_window_process() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    let _watchdog = Watchdog::new("pattern window process", Duration::from_secs(300));
     let window = PatternWindow::open((640, 360), FrameRate::fps(60)).unwrap();
     println!("hwnd {}", window.hwnd());
     let mut rest = Vec::new();
@@ -33,7 +30,6 @@ fn pattern_window_process() {
 #[ignore = "platform: GPU, display (runs ac-proof against the pattern window process)"]
 #[expect(clippy::disallowed_methods, reason = "the test waits for the proof it runs")]
 fn the_reads_open_no_other_process_and_message_no_foreign_window() {
-    let _watchdog = Watchdog::new("ac-proof", Duration::from_secs(240));
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["pattern_window_process", "--exact", "--ignored", "--nocapture"])
         .env(CHILD, "1")

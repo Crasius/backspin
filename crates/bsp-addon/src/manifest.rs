@@ -9,8 +9,15 @@
 //! - **Compatibility is one number** ([`Manifest::standing`]): a contract this build does not
 //!   speak, or a capability or view kind it does not know, leaves the add-on listed and never
 //!   started.
+//! - **What it may do** ([`Manifest::rules`]): the add-on names each thing it does beyond drawing its
+//!   views ([`Permission`]), of a fixed set of kinds and with its exact rule in its own words. The
+//!   base has the kinds' names, so every add-on reads the same way. Connecting and working in the
+//!   background also stand in `hosts` and `background`: the base lists them whether or not the
+//!   add-on wrote a rule for them.
 //! - **Additions are optional fields.** Every field but `id`, `name`, `version` and `contract`
 //!   has a default, and a field this build does not know is ignored.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +50,9 @@ pub struct Manifest {
     pub id: String,
     /// What the user reads on the add-ons page.
     pub name: String,
+    /// What it is for, in one sentence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     pub version: String,
     #[serde(default)]
     pub author: String,
@@ -57,6 +67,9 @@ pub struct Manifest {
     /// Where it connects, for the add-ons page.
     #[serde(default)]
     pub hosts: Hosts,
+    /// What it may do, each kind at most once (module doc).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<Permission>,
     /// It may open one window of its own, for a sign-in.
     #[serde(default)]
     pub own_window: bool,
@@ -66,12 +79,81 @@ pub struct Manifest {
     /// What it brings.
     #[serde(default)]
     pub capabilities: Vec<Capability>,
+    /// The manifest's words in other languages than English, by language tag: the base shows
+    /// them before the add-on's program runs. The words the program itself says are its own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, ManifestWords>,
+}
+
+/// The words of a manifest in one language; what is missing reads as the manifest says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManifestWords {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The titles of its pages by the view's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
+    /// The labels of its targets by the target's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
+    /// The rules of its permissions by the permission's kind, spelt as in `permissions`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, String>,
+}
+
+/// One thing an add-on may do, with its exact rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    pub kind: PermissionKind,
+    /// When and to what, in a sentence of the add-on's own.
+    pub rule: String,
+}
+
+/// The kinds of permission, in the order the base lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionKind {
+    /// It connects to something outside this PC; [`Hosts`] says to what.
+    Network,
+    /// It reads clips and what the library knows about them.
+    Clips,
+    /// It deletes videos of clips from this PC.
+    RemoveVideos,
+    /// It keeps a key, a password or a sign-in.
+    Credentials,
+    /// It runs while the app's window is closed.
+    Background,
+    /// It opens pages in the user's browser.
+    Browser,
+    /// It encodes videos on the graphics card.
+    GraphicsCard,
+    /// A kind a newer base has a name for.
+    #[serde(other)]
+    Unknown,
+}
+
+impl PermissionKind {
+    /// The kind as `addon.json` spells it.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Clips => "clips",
+            Self::RemoveVideos => "remove_videos",
+            Self::Credentials => "credentials",
+            Self::Background => "background",
+            Self::Browser => "browser",
+            Self::GraphicsCard => "graphics_card",
+            Self::Unknown => "",
+        }
+    }
 }
 
 /// Where an add-on's program connects. A promise the add-on's own tests hold; anything but
-/// [`Hosts::Nowhere`] and [`Hosts::Loopback`] binds it to the game clause of the contract: no
-/// connection past this machine while a game runs, except to serve a stream the app opened or
-/// an upload or a Bring back the user started by hand.
+/// [`Hosts::Nowhere`] and [`Hosts::Loopback`] binds it to the game clause of the contract: while a
+/// game runs it uploads nothing by itself. Everything else goes on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Hosts {
@@ -86,9 +168,17 @@ pub enum Hosts {
 }
 
 impl Hosts {
-    /// Whether the add-on connects past this machine.
-    pub const fn leaves_this_pc(&self) -> bool {
-        matches!(self, Self::Configured | Self::List { .. })
+    /// The servers to show the user: a host and everything under it (`*.host`) are one entry.
+    pub fn servers(&self) -> impl Iterator<Item = &str> {
+        let hosts = match self {
+            Self::List { hosts } => hosts.as_slice(),
+            Self::Nowhere | Self::Loopback | Self::Configured => &[],
+        };
+        let is_named = |host: &str| hosts.iter().any(|other| other == host);
+        hosts
+            .iter()
+            .map(String::as_str)
+            .filter(move |host| !host.strip_prefix("*.").is_some_and(is_named))
     }
 }
 
@@ -195,7 +285,7 @@ pub enum Playback {
     TwoTracks,
 }
 
-/// Why a manifest is not one the base accepts.
+/// Why a manifest is not one the base accepts. Who shows it brings the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManifestProblem {
     /// The id is not spelt as an id.
@@ -212,24 +302,7 @@ pub enum ManifestProblem {
     NeedsExe,
 }
 
-impl std::fmt::Display for ManifestProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadId => f.write_str("its id is not lower-case words joined by hyphens"),
-            Self::IdIsNotFolder { folder } => {
-                write!(f, "its id is not the name of its folder, {folder}")
-            }
-            Self::NoName => f.write_str("it has no name"),
-            Self::BadExe => {
-                write!(f, "its program is not a file name that starts with \"{EXE_PREFIX}\"")
-            }
-            Self::BadViewId(id) => write!(f, "its view id {id:?} is misspelt or used twice"),
-            Self::NeedsExe => f.write_str("it names no program but needs one"),
-        }
-    }
-}
-
-/// Whether the base can run an add-on.
+/// Whether the base can run an add-on. Who shows it brings the words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Usable,
@@ -237,17 +310,6 @@ pub enum Standing {
     NeedsUpdate,
     /// It brings a capability or a view of a kind this build does not know.
     NeedsNewerBase,
-}
-
-impl Standing {
-    /// The line on the add-ons page; `None` for a usable add-on.
-    pub const fn sentence(self) -> Option<&'static str> {
-        match self {
-            Self::Usable => None,
-            Self::NeedsUpdate => Some("Needs an update for this version of Backspin"),
-            Self::NeedsNewerBase => Some("Needs a newer Backspin"),
-        }
-    }
 }
 
 impl Manifest {
@@ -291,6 +353,61 @@ impl Manifest {
         } else {
             Standing::Usable
         }
+    }
+
+    /// The add-on's name in the language `tag`.
+    pub fn name_in(&self, tag: &str) -> &str {
+        self.words(tag).and_then(|words| words.name.as_deref()).unwrap_or(&self.name)
+    }
+
+    /// The title of the page `view` in the language `tag`; `None` for a view that is no page.
+    pub fn title_in(&self, view: &str, tag: &str) -> Option<&str> {
+        let ViewKind::Page { title, .. } = &self.view(view)?.kind else { return None };
+        let told = self.words(tag).and_then(|words| words.titles.get(view));
+        Some(told.unwrap_or(title))
+    }
+
+    /// The label of the kind of target `target` in the language `tag`.
+    pub fn label_in(&self, target: &str, tag: &str) -> Option<&str> {
+        let declared = self.targets().find(|declared| declared.id == target)?;
+        let told = self.words(tag).and_then(|words| words.labels.get(target));
+        Some(told.unwrap_or(&declared.label))
+    }
+
+    /// What the add-on is for in the language `tag`; empty when it does not say.
+    pub fn description_in(&self, tag: &str) -> &str {
+        let told = self.words(tag).and_then(|words| words.description.as_deref());
+        told.unwrap_or(&self.description)
+    }
+
+    /// Everything the add-on may do in the language `tag`, in the kinds' order (module doc). A kind
+    /// without a rule is one the add-on's `hosts` or `background` say and its `permissions` do not.
+    pub fn rules(&self, tag: &str) -> Vec<(PermissionKind, Option<&str>)> {
+        let words = self.words(tag);
+        let told = |permission: &'_ Permission| {
+            words.and_then(|words| words.rules.get(permission.kind.key())).map(String::as_str)
+        };
+        let mut rules: Vec<(PermissionKind, Option<&str>)> = self
+            .permissions
+            .iter()
+            .map(|permission| {
+                (permission.kind, Some(told(permission).unwrap_or(permission.rule.as_str())))
+            })
+            .collect();
+        for (is_so, kind) in [
+            (self.hosts != Hosts::Nowhere, PermissionKind::Network),
+            (self.background, PermissionKind::Background),
+        ] {
+            if is_so && !rules.iter().any(|(declared, _)| *declared == kind) {
+                rules.push((kind, None));
+            }
+        }
+        rules.sort_by_key(|(kind, _)| *kind);
+        rules
+    }
+
+    fn words(&self, tag: &str) -> Option<&ManifestWords> {
+        self.translations.get(tag)
     }
 
     /// The declared view with `id`.

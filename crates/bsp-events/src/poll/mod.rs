@@ -42,7 +42,7 @@ pub use thread::{POLL_EVERY, PollError, PollStats, PollThread};
 pub use trackers::PollTrackers;
 
 // The loopback step of a match report dials through the same client (`crate::report::io`).
-pub(crate) use client::ApiClient;
 #[cfg(test)]
 pub(crate) use client::tests::{ca, recording_server};
+pub(crate) use client::{ApiClient, Timeouts};
 pub(crate) use verify::PinnedRoot;

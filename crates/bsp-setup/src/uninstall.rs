@@ -5,7 +5,7 @@
 //! clips folder (rule `desktop`), never here, and are not touched.
 //!
 //! Only names the setup knows are removed: the base's files, the setup's copy, the add-on
-//! folders with a manifest. A file someone put into the folder keeps it, and the folder, alive.
+//! folders with a manifest, and what is left of an add-on the app uninstalled. A file someone put into the folder keeps it, and the folder, alive.
 //!
 //! The running setup is never the copy in the folder: a start of that copy hands over to a copy in
 //! the temp folder first ([`crate::handover`]), so every file here can go.
@@ -41,6 +41,7 @@ pub fn run(dir: &Path, base: &[String], (host, places): (&dyn Host, &Places)) ->
         return Err(error);
     }
     swap.commit()?;
+    bsp_store::addons::sweep(dir);
     remove_if_empty(&dir.join(ADDONS_DIR))?;
     remove_if_empty(dir)
 }

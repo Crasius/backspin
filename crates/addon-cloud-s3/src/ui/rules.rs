@@ -10,20 +10,21 @@
 
 use bsp_addon_kit::view::rules::{self, Rules, RulesWords};
 use bsp_cloud::settings::{AfterUpload, AgeUnit, CloudSettings};
+use bsp_i18n::text;
 use egui::Ui;
 
 use super::page::Page;
-use super::{Ask, Model, words};
+use super::{Ask, Model};
 
 /// This add-on's words on the kit's cards.
 const WORDS: RulesWords = RulesWords {
-    what: "What uploads",
-    age: "Upload clips older than",
-    after: "After upload",
-    kept: "The video stays on this PC; the bucket holds a copy.",
-    remove_explained: words::REMOVE_EXPLAINED,
-    question: "Remove videos after a checked upload?",
-    confirm: "Remove after upload",
+    what: text!("rules.what"),
+    age: text!("rules.age"),
+    after: text!("rules.after"),
+    kept: text!("rules.kept"),
+    remove_explained: text!("rules.remove_explained"),
+    question: text!("rules.question"),
+    confirm: text!("rules.confirm"),
 };
 
 /// Draws both groups (module doc).

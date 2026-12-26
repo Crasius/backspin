@@ -1,6 +1,7 @@
 //! What the add-on says of a match in a clip's menu.
 
 use crate::matches::Match;
+use bsp_i18n::t;
 
 /// "Kha'Zix 8/3/12, Victory"; in Arena "Kha'Zix 8/3/12, 3rd place".
 pub fn label(found: &Match) -> String {
@@ -26,20 +27,10 @@ pub fn score(found: &Match) -> String {
 /// How the match ended, as far as it is known.
 pub fn result(found: &Match) -> Option<String> {
     match (found.place, found.won) {
-        (Some(place), _) => Some(format!("{place}{} place", ordinal(place))),
-        (None, Some(true)) => Some("Victory".to_owned()),
-        (None, Some(false)) => Some("Defeat".to_owned()),
+        (Some(place), _) => Some(t!("match.place", place)),
+        (None, Some(true)) => Some(t!("match.victory").to_owned()),
+        (None, Some(false)) => Some(t!("match.defeat").to_owned()),
         (None, None) => None,
-    }
-}
-
-/// The ending of a place's number; a match has fewer than eleven teams.
-fn ordinal(place: u32) -> &'static str {
-    match place {
-        1 => "st",
-        2 => "nd",
-        3 => "rd",
-        _ => "th",
     }
 }
 
@@ -51,11 +42,11 @@ pub fn about(found: &Match) -> String {
 /// A mode as players call it; one we do not know as the game does.
 pub fn mode(id: &str) -> &str {
     match id {
-        "CLASSIC" => "Summoner's Rift",
+        "CLASSIC" => t!("mode.rift"),
         "ARAM" => "ARAM",
-        "KIWI" => "ARAM: Mayhem",
-        "CHERRY" => "Arena",
-        "PRACTICETOOL" => "Practice Tool",
+        "KIWI" => t!("mode.mayhem"),
+        "CHERRY" => t!("mode.arena"),
+        "PRACTICETOOL" => t!("mode.practice"),
         other => other,
     }
 }
@@ -83,11 +74,11 @@ pub fn region(platform: &str) -> &str {
 /// The player by the role the game's log names; `None` in a mode without roles.
 pub fn role(id: &str) -> Option<&'static str> {
     Some(match id {
-        "TOP" => "Top player",
-        "JUNGLE" => "Jungle player",
-        "MIDDLE" => "Mid player",
-        "BOTTOM" => "Bot player",
-        "UTILITY" => "Support player",
+        "TOP" => t!("role.top"),
+        "JUNGLE" => t!("role.jungle"),
+        "MIDDLE" => t!("role.mid"),
+        "BOTTOM" => t!("role.bot"),
+        "UTILITY" => t!("role.support"),
         _ => return None,
     })
 }

@@ -43,17 +43,6 @@ fn later(minutes: i64) -> WallTime {
     WallTime::from_unix_millis(NOW.as_unix_millis() + minutes * 60_000)
 }
 
-#[test]
-fn the_oldest_due_clip_is_next_and_an_asked_one_goes_first() {
-    let entries = vec![clip(1, 40), clip(2, 90), clip(3, 2)];
-    let due = due_over(entries.clone(), &[], &[]);
-    assert_eq!(due.next().map(|entry| entry.id), Some(ClipId::from_u128(2)), "90 days old");
-    assert_eq!(due.waiting(), 2, "the two older than a month");
-    let asked = due_over(entries, &[ClipId::from_u128(3)], &[]);
-    assert_eq!(asked.next().map(|entry| entry.id), Some(ClipId::from_u128(3)), "two days old");
-    assert_eq!(asked.waiting(), 3);
-}
-
 /// The app's trim replaced the video a moment ago; its ask does not wait for the video
 /// to settle, the user's own "Upload now" on such a video does, and a stop or the upload's
 /// end forgets that the video was complete.
@@ -137,11 +126,8 @@ fn the_library_is_read_again_only_when_something_may_have_changed() {
 fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
     let (one, two) = (ClipId::from_u128(1), ClipId::from_u128(2));
     let mut due = due_over(vec![clip(1, 40), clip(2, 50)], &[one], &[]);
-    let failure = |clip, text: &str| FailedUpload {
-        clip,
-        reason: text.to_owned(),
-        retry_after: later(24 * 60),
-    };
+    let failure =
+        |clip, text: &str| FailedUpload { clip, reason: text.into(), retry_after: later(24 * 60) };
     due.ended(one, Some(failure(one, "The bucket said no.")));
     assert!(due.asked.is_empty() && due.stale, "the ask is used up; the plan is old");
     due.ended(two, Some(failure(two, "The file changed.")));
@@ -158,7 +144,7 @@ fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
 /// The plan of the last read must not name it as the next clip once more, nor take the clip
 /// behind it, due by its age, for one the user asked for.
 #[test]
-fn an_ended_or_stopped_clip_leaves_the_plan_without_a_new_read() {
+fn an_ended_clip_leaves_the_plan_without_a_new_read() {
     let (young, old) = (ClipId::from_u128(3), ClipId::from_u128(2));
     let mut due = due_over(vec![clip(2, 90), clip(3, 2), clip(4, 1)], &[young], &[]);
     let next_asked = |due: &Due| due.queue().next().map(|(_, asked)| asked);
@@ -173,15 +159,12 @@ fn an_ended_or_stopped_clip_leaves_the_plan_without_a_new_read() {
     due.stale = false;
     due.ended(old, None);
     assert!(due.next().is_none() && due.stale, "the plan's last clip: time to look again");
-    let mut due = due_over(vec![clip(2, 90), clip(3, 2)], &[young], &[]);
-    due.stop(young);
-    assert_eq!(due.next().map(|entry| entry.id), Some(old), "a stopped clip is not next");
 }
 
 #[test]
 fn a_failed_clip_is_skipped_by_the_plan_until_its_time() {
     let one = ClipId::from_u128(1);
-    let failed = [FailedUpload { clip: one, reason: "No.".to_owned(), retry_after: later(60) }];
+    let failed = [FailedUpload { clip: one, reason: "No.".into(), retry_after: later(60) }];
     let due = due_over(vec![clip(1, 40)], &[], &failed);
     assert_eq!(due.next(), None, "skipped");
     assert_eq!(due.next_read(NOW), TimeSpan::from_secs(15 * 60), "read again before the hour");

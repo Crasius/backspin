@@ -18,12 +18,18 @@
 //!   the squad wipe and the assist missed recall and ship off, for the user to switch on in the
 //!   game's page.
 
+use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, Words};
 
 /// The player knocked an enemy down: `KNOCKED DOWN` and the enemy's name.
 pub static KNOCK: EventDef = EventDef {
     id: "knock",
-    words: Words { one: "Knock", many: "Knocks", title: "knock", hint: None },
+    words: Words {
+        one: text!("events.knock.one"),
+        many: text!("events.knock.many"),
+        title: text!("events.knock.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Diamond,
     clip: ClipDefault::new(true, 10, 3),
@@ -36,7 +42,12 @@ pub static KNOCK: EventDef = EventDef {
 /// leader's `ELIMINATED KILL LEADER,`, and the enemy's name.
 pub static KILL: EventDef = EventDef {
     id: "kill",
-    words: Words { one: "Elimination", many: "Eliminations", title: "elimination", hint: None },
+    words: Words {
+        one: text!("events.kill.one"),
+        many: text!("events.kill.many"),
+        title: text!("events.kill.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Cross,
     clip: ClipDefault::new(true, 10, 3),
@@ -48,7 +59,12 @@ pub static KILL: EventDef = EventDef {
 /// The player's squad wiped out a whole enemy squad: `SQUAD WIPE` and the squad's names below.
 pub static SQUAD_WIPE: EventDef = EventDef {
     id: "squad_wipe",
-    words: Words { one: "Squad wipe", many: "Squad wipes", title: "squad wipe", hint: None },
+    words: Words {
+        one: text!("events.squad_wipe.one"),
+        many: text!("events.squad_wipe.many"),
+        title: text!("events.squad_wipe.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Trophy,
     clip: ClipDefault::new(false, 10, 4),
@@ -61,7 +77,12 @@ pub static SQUAD_WIPE: EventDef = EventDef {
 /// the enemy's name in white.
 pub static ASSIST: EventDef = EventDef {
     id: "assist",
-    words: Words { one: "Assist", many: "Assists", title: "assist", hint: None },
+    words: Words {
+        one: text!("events.assist.one"),
+        many: text!("events.assist.many"),
+        title: text!("events.assist.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::TriangleUp,
     clip: ClipDefault::new(false, 8, 3),

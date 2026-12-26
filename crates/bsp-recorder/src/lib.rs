@@ -78,6 +78,8 @@
 //! and the `bsp-analog` thread's only while its keyboard sends reports ([`input::DRAIN_PERIOD`]).
 //! `EcoQoS` is on while no game runs (PL-07).
 
+bsp_i18n::catalog!("en", "de");
+
 pub mod analog;
 pub mod autostart;
 pub mod control;

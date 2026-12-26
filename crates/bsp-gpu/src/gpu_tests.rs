@@ -1,31 +1,28 @@
 //! The crate's GPU tests: the conversion against a CPU BT.709 reference, an HDR capture's
 //! conversion against the CPU tone map (module `tone`), the region pass against
-//! `bsp_model::detect::reduce` on SDR and HDR captures, the allocation-free steady state, the
-//! conversion's GPU time beside the capture copy's, what one more submission a frame costs a
-//! GPU-bound load, and the region pass's GPU time against its DT-04 budget. Each needs a D3D11 device on the high-performance
-//! adapter, so each is ignored in the normal run: `cargo test -p bsp-gpu -- --ignored`.
-
-use std::time::Duration;
+//! `bsp_model::detect::reduce` on SDR and HDR captures, the allocation-free steady state. Each
+//! needs a
+//! D3D11 device on the high-performance adapter, so each is ignored in the normal run:
+//! `cargo test -p bsp-gpu -- --ignored`.
 
 use bsp_model::detect::{
     ClassMasks, ColourClass, Constraint, Contrast, FrameView, PixelLayout, RegionSpec, reduce,
 };
 use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
-use bsp_testkit::gpu::{GpuLoad, GpuLoadConfig, ProcessGpu};
-use bsp_testkit::{Watchdog, count_allocations};
+use bsp_testkit::count_allocations;
 
 use crate::{
-    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, GpuTimer, MAX_REGIONS,
-    OutputFormat, OutputPool, PoolTexture, RegionStats, ToneState,
+    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
+    OutputPool, PoolTexture, RegionStats, ToneState,
 };
 
-fn device() -> GpuDevice {
+pub(super) fn device() -> GpuDevice {
     GpuDevice::new(AdapterChoice::HighPerformance).expect("a D3D11 device on the GPU")
 }
 
 /// A frame of tightly packed BGRA8 bytes, each pixel from `rgb`.
-fn frame(size: FrameSize, rgb: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+pub(super) fn frame(size: FrameSize, rgb: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
     let mut bgra = Vec::with_capacity(size.width as usize * size.height as usize * 4);
     for y in 0..size.height {
         for x in 0..size.width {
@@ -51,7 +48,7 @@ fn code(v: f64) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
-fn capture_texture(device: &GpuDevice, size: FrameSize, bgra: &[u8]) -> CaptureTexture {
+pub(super) fn capture_texture(device: &GpuDevice, size: FrameSize, bgra: &[u8]) -> CaptureTexture {
     let texture = CaptureTexture::create(device, size, CaptureFormat::Bgra8).unwrap();
     texture.upload_bgra(device, bgra);
     texture
@@ -104,7 +101,6 @@ fn max_difference(name: &str, got: &[u8], want: &[u8]) -> u8 {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn conversion_matches_the_cpu_bt709_reference_within_one_code_value() {
-    let _watchdog = Watchdog::new("conversion reference", Duration::from_secs(60));
     let device = device();
     let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
     let cases = [
@@ -163,7 +159,6 @@ fn bt709_packed_reference(dst: FrameSize, factor: u32) -> Vec<u8> {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn full_chroma_conversion_matches_the_cpu_bt709_reference_within_one_code_value() {
-    let _watchdog = Watchdog::new("4:4:4 conversion reference", Duration::from_secs(60));
     let device = device();
     device.writes_full_chroma().expect("this GPU writes AYUV");
     let mut converter = Converter::new(&device, OutputFormat::Ayuv).unwrap();
@@ -191,10 +186,10 @@ fn full_chroma_conversion_matches_the_cpu_bt709_reference_within_one_code_value(
 }
 
 /// A 200-nit SDR white on a 1000-nit display.
-const HDR: HdrLevels = HdrLevels { sdr_white_nits: 200, peak_nits: 1000 };
+pub(super) const HDR: HdrLevels = HdrLevels { sdr_white_nits: 200, peak_nits: 1000 };
 
 /// An FP16 capture texture of `size` with `levels`, each pixel's scRGB value from `rgb`.
-fn scrgb_texture(
+pub(super) fn scrgb_texture(
     device: &GpuDevice,
     size: FrameSize,
     levels: HdrLevels,
@@ -212,7 +207,7 @@ fn scrgb_texture(
 /// The scRGB value whose tone map is the BGRA8 byte `byte` on a display whose white is `white`
 /// nits and whose peak is that white (no roll-off): the byte's linear light scaled to the white.
 #[expect(clippy::cast_possible_truncation, reason = "f32 for the texture")]
-fn scrgb_of_byte(byte: u8, white: u16) -> f32 {
+pub(super) fn scrgb_of_byte(byte: u8, white: u16) -> f32 {
     let encoded = f64::from(byte) / 255.0;
     let linear =
         if encoded <= 0.04045 { encoded / 12.92 } else { ((encoded + 0.055) / 1.055).powf(2.4) };
@@ -227,7 +222,6 @@ fn scrgb_of_byte(byte: u8, white: u16) -> f32 {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn an_hdr_capture_converts_to_the_tone_mapped_sdr_codes() {
-    let _watchdog = Watchdog::new("hdr conversion", Duration::from_secs(60));
     let device = device();
     let white = f32::from(HDR.sdr_white_nits) / 80.0;
     // (case, scRGB)
@@ -302,7 +296,6 @@ fn an_hdr_capture_converts_to_the_tone_mapped_sdr_codes() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn an_sdr_picture_in_an_hdr_capture_converts_as_its_bgra8_capture_until_the_latch() {
-    let _watchdog = Watchdog::new("hdr sdr picture", Duration::from_secs(60));
     let device = device();
     let size = FrameSize::new(640, 360);
     let sdr = capture_texture(&device, size, &frame(size, pattern));
@@ -343,7 +336,6 @@ fn an_sdr_picture_in_an_hdr_capture_converts_as_its_bgra8_capture_until_the_latc
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn a_broken_hdr_texel_does_not_black_out_its_output_pixels() {
-    let _watchdog = Watchdog::new("hdr broken texel", Duration::from_secs(60));
     let device = device();
     let grey = 0.2 * f32::from(HDR.sdr_white_nits) / 80.0;
     let (source, out) = (FrameSize::new(64, 64), FrameSize::new(16, 16));
@@ -378,7 +370,6 @@ fn a_broken_hdr_texel_does_not_black_out_its_output_pixels() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn region_pass_reads_an_hdr_capture_as_its_sdr_bytes() {
-    let _watchdog = Watchdog::new("region pass hdr", Duration::from_secs(120));
     let device = device();
     let classes = [crimson(), white(), near_threshold(), always()];
     let regions = regions();
@@ -396,7 +387,7 @@ fn region_pass_reads_an_hdr_capture_as_its_sdr_bytes() {
     let sdr = capture_texture(&device, size, &bgra);
     for (tag, source) in [(1, &sdr), (2, &hdr)] {
         stats.submit(&device, source, Timestamp::from_hns(tag)).unwrap();
-        assert_eq!(poll_until_done(&device, &mut stats, &mut masks), Timestamp::from_hns(tag));
+        assert_eq!(read_masks(&device, &mut stats, &mut masks), Timestamp::from_hns(tag));
         let view = FrameView {
             width: size.width,
             height: size.height,
@@ -453,7 +444,7 @@ fn always() -> ColourClass {
 }
 
 /// Noise around 100 with a red block and a white block whose edges cut through cells.
-fn hud_pixel(size: FrameSize) -> impl Fn(u32, u32) -> [u8; 3] {
+pub(super) fn hud_pixel(size: FrameSize) -> impl Fn(u32, u32) -> [u8; 3] {
     move |x, y| {
         let mut state =
             (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)).wrapping_mul(2_654_435_761);
@@ -495,24 +486,19 @@ fn regions() -> [RegionSpec; MAX_REGIONS] {
     ]
 }
 
-/// Polls until the GPU delivers (the watchdog guards the loop).
-fn poll_until_done(
+/// Waits until the GPU ran the pass, then reads its masks.
+pub(super) fn read_masks(
     device: &GpuDevice,
     stats: &mut RegionStats,
     masks: &mut [ClassMasks],
 ) -> Timestamp {
-    loop {
-        if let Some(tag) = stats.poll(device, masks).unwrap() {
-            return tag;
-        }
-        std::hint::spin_loop();
-    }
+    stats.finish(device);
+    stats.poll(device, masks).unwrap().expect("the masks of a finished pass")
 }
 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn region_pass_equals_the_cpu_reduction_bit_for_bit() {
-    let _watchdog = Watchdog::new("region pass reference", Duration::from_secs(120));
     let device = device();
     let classes = [crimson(), white(), near_threshold(), always()];
     let regions = regions();
@@ -524,7 +510,7 @@ fn region_pass_equals_the_cpu_reduction_bit_for_bit() {
         let bgra = frame(size, hud_pixel(size));
         let texture = capture_texture(&device, size, &bgra);
         stats.submit(&device, &texture, Timestamp::from_hns(i64::from(size.width))).unwrap();
-        let tag = poll_until_done(&device, &mut stats, &mut masks);
+        let tag = read_masks(&device, &mut stats, &mut masks);
         assert_eq!(tag, Timestamp::from_hns(i64::from(size.width)));
         let view = FrameView {
             width: size.width,
@@ -576,7 +562,6 @@ fn standing_out(name: &str, rules: &ColourClass, contrast: (u8, u8, u8, u8)) -> 
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn region_pass_contrast_equals_the_cpu_reduction_bit_for_bit() {
-    let _watchdog = Watchdog::new("region pass contrast", Duration::from_secs(120));
     let device = device();
     let classes = [
         // Any colour: the least block, a threshold inside the noise.
@@ -607,7 +592,7 @@ fn region_pass_contrast_equals_the_cpu_reduction_bit_for_bit() {
         let bgra = frame(size, lined_pixel(size));
         let texture = capture_texture(&device, size, &bgra);
         stats.submit(&device, &texture, Timestamp::from_hns(i64::from(size.width))).unwrap();
-        poll_until_done(&device, &mut stats, &mut masks);
+        read_masks(&device, &mut stats, &mut masks);
         let view = FrameView {
             width: size.width,
             height: size.height,
@@ -634,7 +619,6 @@ fn region_pass_contrast_equals_the_cpu_reduction_bit_for_bit() {
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn convert_submit_and_poll_allocate_nothing_in_steady_state() {
-    let _watchdog = Watchdog::new("steady state allocations", Duration::from_secs(120));
     let device = device();
     let size = FrameSize::new(640, 360);
     let bgra = frame(size, pattern);
@@ -670,220 +654,7 @@ fn convert_submit_and_poll_allocate_nothing_in_steady_state() {
     assert_eq!(allocations, 0);
 }
 
-/// The tone state a timing run sets before each frame, if any.
-type ToneAt = fn(u16) -> Option<ToneState>;
-
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter; prints GPU times"]
-fn conversion_gpu_time_at_1440p() {
-    let _watchdog = Watchdog::new("conversion timing", Duration::from_secs(120));
-    let device = device();
-    let src = FrameSize::new(2560, 1440);
-    let bgra = frame(src, hud_pixel(src));
-    let sdr = capture_texture(&device, src, &bgra);
-    // The same picture's light as an HDR capture, with highlights up to 4x the white.
-    let hdr = scrgb_texture(&device, src, HDR, |x, y| {
-        let at = (y * src.width + x) as usize * 4;
-        let boost = if (x / 64 + y / 64) % 5 == 0 { 4.0 } else { 1.0 };
-        [bgra[at + 2], bgra[at + 1], bgra[at]]
-            .map(|byte| boost * scrgb_of_byte(byte, HDR.sdr_white_nits))
-    });
-    // The FP16 source in the tone map's two states, and easing: a new state, so new constants,
-    // every frame (module `tone`, Peak and state).
-    let easing = |frame: u16| Some(ToneState::between(f32::from(frame) / 600.0));
-    let runs: [(&str, &CaptureTexture, ToneAt); 4] = [
-        ("BGRA8", &sdr, |_| None),
-        ("FP16 SDR state", &hdr, |_| Some(ToneState::SDR)),
-        ("FP16 HDR state", &hdr, |_| Some(ToneState::HDR)),
-        ("FP16 easing", &hdr, easing),
-    ];
-    for (source, surface, tone) in runs {
-        for format in [OutputFormat::Nv12, OutputFormat::Ayuv] {
-            let mut converter = Converter::new(&device, format).unwrap();
-            for dst in [FrameSize::new(2560, 1440), FrameSize::new(1920, 1080)] {
-                let outputs = OutputPool::new(&device, dst, format, 1).unwrap();
-                let output = outputs.acquire().unwrap();
-                for frame in 0..600 {
-                    if let Some(state) = tone(frame) {
-                        converter.set_tone(state);
-                    }
-                    converter.convert(&device, surface, output.texture()).unwrap();
-                    device.flush();
-                }
-                let mean = converter.take_mean_gpu_us().expect("timer samples");
-                println!("conversion {source} {src} -> {dst} {format:?}: {mean} us mean GPU time");
-            }
-        }
-    }
-}
-
-/// The capture copy (`CaptureTexture::copy_from_surface`, the WGC callback's one GPU command)
-/// beside the conversion of the copy at the same size: what converting straight from the WGC
-/// surface would save in GPU time. It also prints the command buffers this process submitted per
-/// copy, conversion and flush (`bsp_testkit::gpu::ProcessGpu`): the frame path's own share of the
-/// submissions the engine's end-to-end check counts.
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter; prints GPU times"]
-fn capture_copy_gpu_time_beside_the_conversion() {
-    const ROUNDS: u64 = 600;
-    let _watchdog = Watchdog::new("copy timing", Duration::from_secs(120));
-    let device = device();
-    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    let mut copies = GpuTimer::new(&device).unwrap();
-    let sizes = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
-    for size in sizes.map(|(w, h)| FrameSize::new(w, h)) {
-        let surface = capture_texture(&device, size, &frame(size, pattern));
-        let captures = CapturePool::new(&device, size, CaptureFormat::Bgra8, 1).unwrap();
-        let capture = captures.acquire().unwrap();
-        let outputs = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
-        let output = outputs.acquire().unwrap();
-        let before = ProcessGpu::read(device.luid()).unwrap();
-        for _ in 0..ROUNDS {
-            copies.poll(&device).unwrap();
-            copies.begin(&device);
-            capture.texture().copy_from_surface(&device, surface.texture()).unwrap();
-            copies.end(&device);
-            converter.convert(&device, capture.texture(), output.texture()).unwrap();
-            device.flush();
-        }
-        let usage = ProcessGpu::read(device.luid()).unwrap().since(&before);
-        let (copy, conversion) = (copies.take_mean_us(), converter.take_mean_gpu_us());
-        println!(
-            "{size}: copy {copy:?} us, conversion {conversion:?} us mean GPU time; per round:"
-        );
-        print!("{}", usage.describe(ROUNDS));
-    }
-}
-
-/// What a GPU-bound game loses to the frame path's own commands, by how often they are
-/// submitted: a back-to-back `bsp_testkit::gpu::GpuLoad` (`144:1`) on the display's adapter, 5 s
-/// alone, then 5 s each of a 720p copy and conversion at 60 Hz, submitted with one flush a frame
-/// and with a flush after each. The same GPU work in both, so the difference between them is the
-/// cost of one more submission a frame. Both run in this process, so they share its GPU class.
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter and a GPU load; prints rates"]
-fn submissions_cost_a_gpu_bound_load() {
-    let _watchdog = Watchdog::new("submission cost", Duration::from_secs(120));
-    let device = device();
-    let size = FrameSize::new(1280, 720);
-    let surface = capture_texture(&device, size, &frame(size, pattern));
-    let captures = CapturePool::new(&device, size, CaptureFormat::Bgra8, 1).unwrap();
-    let capture = captures.acquire().unwrap();
-    let outputs = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
-    let output = outputs.acquire().unwrap();
-    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    let load = GpuLoad::start(GpuLoadConfig::parse("144:1").unwrap()).unwrap();
-    #[expect(clippy::disallowed_methods, reason = "the test paces its frames like a game")]
-    let pause = |span: Duration| std::thread::sleep(span);
-    pause(Duration::from_secs(3));
-    drop(load.phase("alone"));
-    pause(Duration::from_secs(5));
-    for flushes in [1, 2] {
-        let name = format!("{flushes} flushes a frame");
-        println!("{}", load.phase(&name));
-        let before = ProcessGpu::read(device.luid()).unwrap();
-        for _ in 0..5 * 60 {
-            capture.texture().copy_from_surface(&device, surface.texture()).unwrap();
-            if flushes == 2 {
-                device.flush();
-            }
-            converter.convert(&device, capture.texture(), output.texture()).unwrap();
-            device.flush();
-            pause(Duration::from_nanos(1_000_000_000 / 60));
-        }
-        let usage = ProcessGpu::read(device.luid()).unwrap().since(&before);
-        print!("{name}, per frame:\n{}", usage.describe(5 * 60));
-    }
-    println!("{}\n{}", load.phase("idle"), load.stop().unwrap());
-}
-
-/// The colour classes of the shipped THE FINALS profile (`crates/game-the-finals/hud/en`): their
-/// constraint counts set the shader's work per cell. bsp-gpu cannot load the profile (rule
-/// `rust`, Workspace); the engine's `detector_gpu_cost` test runs the profile itself.
-fn finals_classes() -> [ColourClass; 3] {
-    let rule = |weights, threshold| Constraint { weights, threshold };
-    [
-        ColourClass {
-            name: "text".to_owned(),
-            contrast: None,
-            constraints: vec![rule([0, 0, 0, 0, 1], 200), rule([0, 0, 0, -1, 1], -35)],
-        },
-        ColourClass {
-            name: "enemy".to_owned(),
-            contrast: None,
-            constraints: vec![
-                rule([1, -1, 0, 0, 0], 140),
-                rule([0, 0, 1, 0, 0], 40),
-                rule([0, 0, -1, 0, 0], -120),
-                rule([0, -1, 0, 0, 0], -80),
-            ],
-        },
-        ColourClass {
-            name: "team".to_owned(),
-            contrast: None,
-            constraints: vec![
-                rule([0, 0, 1, 0, 0], 150),
-                rule([-1, 0, 1, 0, 0], 100),
-                rule([0, 1, 0, 0, 0], 110),
-                rule([-1, 0, 0, 0, 0], -80),
-            ],
-        },
-    ]
-}
-
 /// The banner region of the shipped THE FINALS profile, with `grid_h` rows of 512 cells.
-fn finals_banner(grid_h: u16) -> RegionSpec {
+pub(super) fn finals_banner(grid_h: u16) -> RegionSpec {
     RegionSpec { x: 0.30, y: 0.58, w: 0.40, h: 0.22, grid_w: 512, grid_h }
-}
-
-/// Ticks per measurement (DT-04's budget holds for the mean of at least 200).
-const BUDGET_TICKS: i64 = 240;
-
-/// The mean GPU time of [`BUDGET_TICKS`] passes over `source`, each read before the next.
-fn mean_gpu_us(device: &GpuDevice, source: &CaptureTexture, region: RegionSpec) -> u32 {
-    let mut stats = RegionStats::new(device, &[region], &finals_classes()).unwrap();
-    let mut masks = stats.masks();
-    for i in 0..BUDGET_TICKS {
-        stats.submit(device, source, Timestamp::from_hns(i)).unwrap();
-        poll_until_done(device, &mut stats, &mut masks);
-    }
-    // The last pass's timer is read at the next submit.
-    stats.submit(device, source, Timestamp::from_hns(BUDGET_TICKS)).unwrap();
-    poll_until_done(device, &mut stats, &mut masks);
-    stats.take_mean_gpu_us().expect("timer samples")
-}
-
-/// DT-04: our own budget of GPU time per detector tick.
-const BUDGET_US: u32 = 100;
-
-#[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter; prints GPU times"]
-fn region_pass_gpu_time_with_the_finals_banner_at_1440p_and_2160p() {
-    let _watchdog = Watchdog::new("region pass timing", Duration::from_secs(120));
-    let device = device();
-    let mut over = Vec::new();
-    for size in [FrameSize::new(2560, 1440), FrameSize::new(3840, 2160)] {
-        let bgra = frame(size, hud_pixel(size));
-        let sdr = capture_texture(&device, size, &bgra);
-        // The same picture's light as an HDR capture: every texel read is tone-mapped.
-        let hdr = scrgb_texture(&device, size, HDR, |x, y| {
-            let at = (y * size.width + x) as usize * 4;
-            [bgra[at + 2], bgra[at + 1], bgra[at]]
-                .map(|byte| scrgb_of_byte(byte, HDR.sdr_white_nits))
-        });
-        for (source, surface) in [("BGRA8", &sdr), ("FP16", &hdr)] {
-            // 127 rows: the most the pass held before (65,024 cells); 158: the shipped grid.
-            for grid_h in [127, 158] {
-                let mean = mean_gpu_us(&device, surface, finals_banner(grid_h));
-                println!(
-                    "region pass {source} at {size}, banner 512x{grid_h}, 3 classes, \
-                     {BUDGET_TICKS} ticks: {mean} us mean GPU time"
-                );
-                if mean > BUDGET_US {
-                    over.push((source, size, grid_h, mean));
-                }
-            }
-        }
-    }
-    assert!(over.is_empty(), "over the {BUDGET_US} us of DT-04: {over:?}");
 }

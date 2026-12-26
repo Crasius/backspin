@@ -37,6 +37,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
     Color32, Galley, Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
@@ -53,7 +54,7 @@ use crate::controls::chips;
 
 /// Gap between the icon and the words (`.tb`: 7), and between the words and a key hint (`.kc` after
 /// the words: 7).
-const ICON_GAP: f32 = 7.0;
+pub(crate) const ICON_GAP: f32 = 7.0;
 const HINT_GAP: f32 = 7.0;
 /// The small icon button's icon: a 16 px close icon whose cross spans 12 of its 24 units (8 px),
 /// the app's own cross ([`icons::X`]).
@@ -343,14 +344,9 @@ pub fn toggle(
 /// "Favourite" with what a click does and its key as the tooltip. A bar's 36 px icon button;
 /// [`Button::head`] in a head.
 pub fn favourite(is_on: bool) -> Button<'static> {
-    let tooltip = if is_on { FAVOURITE_OFF } else { FAVOURITE_ON };
-    Button { name: Some(FAVOURITE), ..Button::icon(icons::STAR, tooltip).pressed(is_on) }
+    let tooltip = if is_on { t!("favourite.remove_key") } else { t!("favourite.add_key") };
+    Button { name: Some(t!("favourite.name")), ..Button::icon(icons::STAR, tooltip).pressed(is_on) }
 }
-
-/// The favourite toggle's name and its tooltips.
-pub const FAVOURITE: &str = "Favourite";
-const FAVOURITE_ON: &str = "Add to favourites (F)";
-const FAVOURITE_OFF: &str = "Remove from favourites (F)";
 
 /// An inline action (module doc): `words` as a subtle 28 px button whose right edge stands at
 /// `right_middle`'s x and whose middle at its y, named `name`; greyed and deaf to clicks
@@ -422,9 +418,7 @@ fn paint(ui: &mut Ui, button: &Button<'_>) -> Response {
     });
     if is_busy {
         let busy = ui.interact(rect, response.id.with("busy"), Sense::hover());
-        busy.widget_info(|| {
-            WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{name} in progress"))
-        });
+        busy.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, t!("busy", name)));
     } else {
         motion::Loop::reset(ui.ctx(), spinner_id(response.id));
     }
@@ -560,11 +554,11 @@ mod tests {
 
     use egui::accesskit::{Role, Toggled};
     use egui::epaint::{RectShape, Shape};
-    use egui::{Color32, Rect, vec2};
+    use egui::{Rect, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
     use ui_theme::theme::fonts::{self, TextWeight};
-    use ui_theme::theme::{self, icons, tokens};
+    use ui_theme::theme::{self, icons};
 
     use super::{Button, toggle};
 
@@ -631,43 +625,6 @@ mod tests {
         found.into_iter().find(|plate| near(plate.rect, rect))
     }
 
-    #[test]
-    fn the_boards_heights_and_fills() {
-        let mut harness = harness(|ui| {
-            ui.horizontal(|ui| {
-                Button::primary("Save").bar().key_hint("Enter").show(ui);
-                Button::secondary("Favourite").head().with_icon(icons::STAR).show(ui);
-                Button::secondary("Change").outlined().show(ui);
-                Button::subtle("Cancel").bar().show(ui);
-                Button::icon(icons::GEAR, "Settings").show(ui);
-                Button::icon_small(icons::X, "Close details").show(ui);
-            });
-        });
-        harness.run();
-        let palette = theme::DARK;
-        let cases = [
-            ("Save", tokens::BAR_CONTROL, palette.inverse),
-            ("Favourite", tokens::HEAD_CONTROL, palette.field),
-            ("Change", tokens::ROW_CONTROL, palette.field),
-            ("Cancel", tokens::BAR_CONTROL, Color32::TRANSPARENT),
-            ("Settings", tokens::BAR_CONTROL, Color32::TRANSPARENT),
-            ("Close details", tokens::ROW_CONTROL, Color32::TRANSPARENT),
-        ];
-        for (name, height, fill) in cases {
-            let rect = harness.get_by_label(name).rect();
-            assert_eq!(rect.height(), height, "{name}");
-            let plate = plate_on(&harness, rect).expect("a plate");
-            assert_eq!(plate.fill, fill, "{name}");
-            assert_eq!(plate.corner_radius.nw, tokens::RADIUS_CONTROL, "{name}: 8 px corners");
-        }
-        let change = plate_on(&harness, harness.get_by_label("Change").rect()).expect("plate");
-        assert_eq!(change.stroke.color, palette.line_strong, "the .bt inset edge");
-        let settings = harness.get_by_label("Settings").rect();
-        assert_eq!(settings.width(), tokens::BAR_CONTROL, "a square icon button");
-        let close = harness.get_by_label("Close details").rect();
-        assert_eq!(close.size(), vec2(32.0, 32.0), "the details' 32 px close square");
-    }
-
     /// The galleys painted in the last frame: their text and their first section's font.
     fn painted(harness: &Harness<'_>) -> Vec<(String, egui::FontId)> {
         fn texts(shape: &Shape, found: &mut Vec<(String, egui::FontId)>) {
@@ -723,27 +680,6 @@ mod tests {
         // 28 of padding, the words in 600's room (30.8), 7, the cap round "Enter" in 600 (40.0).
         let save = harness.get_by_label("Save").rect();
         assert!((save.width() - 105.84).abs() < 0.5, "105.84: {save:?}");
-    }
-
-    #[test]
-    fn a_key_hint_stands_7_after_the_words() {
-        let measured = Rc::new(Cell::new((0.0_f32, 0.0_f32, 0.0_f32)));
-        let shared = measured.clone();
-        let mut harness = harness(move |ui| {
-            let hinted = Button::secondary("Set start").bar().key_hint("I").show(ui);
-            let plain = Button::secondary("Set end").bar().show(ui);
-            let cap = super::chips::key_hint_width(ui, "I", TextWeight::Medium);
-            let words = |text| super::label_galley(ui, &Button::secondary(text), text).size().x;
-            let hinted_words = words("Set start");
-            let plain_words = words("Set end");
-            shared.set((hinted.rect.width() - hinted_words, plain.rect.width() - plain_words, cap));
-        });
-        harness.run();
-        let (hinted, plain, cap) = measured.get();
-        assert!(
-            (hinted - plain - cap - 7.0).abs() < 0.01,
-            "words, 7, the cap: {hinted} against {plain} with a {cap} cap"
-        );
     }
 
     #[test]

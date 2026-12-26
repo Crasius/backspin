@@ -249,7 +249,7 @@ fn controls_at_the_boards_rows(stage: &Stage, section: Section) {
         Section::Recording => {
             top_at(rect(stage, Role::RadioButton, "30"), 179.0, "Frame rate, a second row");
             top_at(rect(stage, Role::ComboBox, "Resolution"), 232.0, "Resolution, a third row");
-            top_at(rect(stage, Role::ComboBox, "Graphics card"), 616.0, "Graphics card");
+            top_at(rect(stage, Role::ComboBox, "Graphics card"), 595.5, "Graphics card");
         }
         Section::Audio => {
             // The level bar's 6 over its caption's 15 line (`.mu`), 5 apart.
@@ -265,7 +265,7 @@ fn controls_at_the_boards_rows(stage: &Stage, section: Section) {
         }
         Section::General => {
             let dark = rect(stage, Role::RadioButton, "Dark");
-            top_at(dark, 179.0, "Theme, a second row");
+            top_at(dark, 234.5, "Theme, the row under Language");
             assert!((dark.left() - 651.0).abs() <= 0.5, "Dark: {dark:?}");
         }
         _ => {}
@@ -321,15 +321,12 @@ fn the_games_pages_render_as_their_boards() {
     let pill = rect(&stage, Role::Switch, "Auto clips in this game");
     let end = banner.right() - 1.0 - 24.0 - 15.0;
     assert!((pill.right() - end).abs() <= 0.5, "the pill's switch: {pill:?}");
-    assert!(stage.harness.query_by_role_and_label(Role::Switch, "Other modes").is_none());
-    assert!(stage.harness.query_by_role_and_label(Role::Label, "Detection").is_none(), "no card");
-    // The rows are the kinds the game declares, in its order, and no Bookmark; the recorder's
-    // status names none of them.
+    // The rows are the kinds the game declares, in its order; the recorder's status names none
+    // of them.
     let declared = bsp_games::by_id(&GameId::new("cs2")).expect("CS2 is registered").events;
     let tops: Vec<f32> =
-        declared.iter().map(|def| rect(&stage, Role::Label, def.words.one).top()).collect();
+        declared.iter().map(|def| rect(&stage, Role::Label, def.words.one.get()).top()).collect();
     assert!(tops.is_sorted_by(|above, below| above < below), "declared order: {tops:?}");
-    assert!(stage.harness.query_by_role_and_label(Role::Switch, "Bookmark On").is_none());
     let first = rect(&stage, Role::Switch, "Multi-kill On");
     let last = rect(&stage, Role::Switch, "Death On");
     // The switch column (40 wide) inside the targets' card, and its settings rows of 56.
@@ -399,7 +396,7 @@ fn no_rounds_shot(stage: &mut Stage) {
 }
 
 /// The banner's (i) after the source chips, and the list of how the game's clips are made
-/// under it; the integration port is not on a game's page (it sits in the gallery's head).
+/// under it.
 fn detection_shot(stage: &mut Stage, banner: Rect) {
     const HOW_MADE: &str = "How clips are made in Counter-Strike 2";
     let info = rect(stage, Role::Button, HOW_MADE);
@@ -409,7 +406,6 @@ fn detection_shot(stage: &mut Stage, banner: Rect) {
     stage.settle();
     let source = rect(stage, Role::ListItem, "Game events: On");
     assert!(source.top() > info.bottom(), "the list opens under its button: {source:?}");
-    assert!(stage.harness.query_by_role_and_label(Role::Label, "Integration port").is_none());
     shoot(stage, "set-game-cs2-detection");
     stage.harness.key_press(egui::Key::Escape);
     stage.settle();

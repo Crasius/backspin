@@ -5,6 +5,7 @@
 //! The channel's address is typed into a masked field and leaves it with the save; the page says
 //! only whether one is kept.
 
+use bsp_i18n::{Kept, t};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -30,14 +31,6 @@ const COLUMN_MIN: f32 = 520.0;
 /// How often the page looks at its model (our own).
 const REFRESH: Duration = Duration::from_millis(500);
 
-const PLAY: &str = "Play of the game after every match";
-/// How the play is chosen (`crate::play`).
-const HOW: &str = "How the play is chosen:\n\
-    1. The best multi-kill the game counted: a penta kill before a quadra kill.\n\
-    2. Of equal ones, the one with more kills, then the shorter one.\n\
-    3. Without a multi-kill, the moment with the most kills and assists. \
-    The title then also shows the damage of the match.";
-
 /// What the page shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Model {
@@ -45,7 +38,7 @@ pub struct Model {
     /// A Discord channel is set.
     pub has_channel: bool,
     /// Why the score of Counter-Strike 2 is not read although it is switched on.
-    pub cs2_problem: Option<String>,
+    pub cs2_problem: Option<Kept>,
 }
 
 /// What the user asked for.
@@ -79,24 +72,20 @@ impl Page {
     fn channel(&mut self, ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
         group_title(ui, "Discord");
         card(ui, None, |ui, rows| {
-            let hint = if model.has_channel {
-                "Stored. Paste one to replace it."
-            } else {
-                "From the channel in Discord."
-            };
-            rows.setting(ui, ("Channel webhook", Some(hint)), |ui| {
-                row_secret_field(ui, &mut self.typed, ("", "Channel webhook"))
+            let hint = if model.has_channel { t!("page.stored") } else { t!("page.from") };
+            rows.setting(ui, (t!("page.webhook"), Some(hint)), |ui| {
+                row_secret_field(ui, &mut self.typed, ("", t!("page.webhook")))
             });
             let address = discord::address(&self.typed);
             let is_wrong = !self.typed.trim().is_empty() && address.is_none();
-            rows.setting(ui, ("Channel", None), |ui| {
+            rows.setting(ui, (t!("page.channel"), None), |ui| {
                 if model.has_channel && self.typed.is_empty() {
-                    if Button::secondary("Remove").show(ui).clicked() {
+                    if Button::secondary(t!("page.remove")).show(ui).clicked() {
                         asks.push(Ask::ForgetChannel);
                     }
                     return;
                 }
-                let save = Button::primary("Save");
+                let save = Button::primary(t!("page.save"));
                 let is_pressed = ui.add_enabled_ui(address.is_some(), |ui| save.show(ui)).inner;
                 if let Some(address) = address.filter(|_| is_pressed.clicked()) {
                     self.typed.clear();
@@ -104,11 +93,11 @@ impl Page {
                 }
             });
             let (words, tone) = if is_wrong {
-                ("This is no Discord webhook address.", Tone::Warning)
+                (t!("page.wrong"), Tone::Warning)
             } else if model.has_channel {
-                ("A clip's menu has Send to Discord. Nothing is sent by itself.", Tone::Neutral)
+                (t!("page.has_channel"), Tone::Neutral)
             } else {
-                ("In Discord: Edit channel, Integrations, Webhooks, Copy URL.", Tone::Neutral)
+                (t!("page.where"), Tone::Neutral)
             };
             message(ui, words, tone, None);
         });
@@ -116,30 +105,31 @@ impl Page {
 }
 
 fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, "Matches");
+    group_title(ui, t!("page.title"));
     card(ui, None, |ui, rows| {
         let mut prefs = model.prefs;
         let Prefs { cs2, tags, highlights, play, whole } = &mut prefs;
         let all: [(&str, &str, &mut bool); 5] = [
-            ("Counter-Strike 2 score", "Restart the game once after switching it on.", cs2),
-            ("Tag clips", "Champion or map, mode, result and best kills.", tags),
-            ("Highlights after every match", "The best kills in one video.", highlights),
-            (PLAY, "The best run of kills behind a title.", play),
-            ("Record whole matches", "Needs several GB a match.", whole),
+            (t!("page.cs2"), t!("page.cs2_hint"), cs2),
+            (t!("page.tags"), t!("page.tags_hint"), tags),
+            (t!("page.highlights"), t!("page.highlights_hint"), highlights),
+            (t!("page.play"), t!("page.play_hint"), play),
+            (t!("page.whole"), t!("page.whole_hint"), whole),
         ];
         for (label, hint, on) in all {
-            let explains = label == PLAY;
+            let explains = label == t!("page.play");
             rows.setting(ui, (label, Some(hint)), |ui| {
                 switch(ui, on, label);
                 if explains {
                     let color = theme::palette(ui.ctx()).text_secondary;
-                    let icon = glyph::named(ui, icons::INFO, tokens::ICON_SMALL, color, HOW);
-                    icon.on_hover_text(HOW);
+                    let icon =
+                        glyph::named(ui, icons::INFO, tokens::ICON_SMALL, color, t!("page.how"));
+                    icon.on_hover_text(t!("page.how"));
                 }
             });
         }
         if let Some(problem) = model.cs2_problem.as_ref().filter(|_| model.prefs.cs2) {
-            message(ui, problem, Tone::Warning, None);
+            message(ui, &problem.said(), Tone::Warning, None);
         }
         if prefs != model.prefs {
             asks.push(Ask::Switch(prefs));
@@ -216,9 +206,9 @@ mod tests {
     fn the_info_tip_tells_how_a_play_is_chosen() {
         let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
         harness.run();
-        harness.get_by_label(HOW).hover();
+        harness.get_by_label(t!("page.how")).hover();
         harness.run_steps(60);
-        assert_eq!(harness.query_all_by_label(HOW).count(), 2, "the icon and its tip");
+        assert_eq!(harness.query_all_by_label(t!("page.how")).count(), 2, "the icon and its tip");
         shot(&mut harness, "how");
     }
 
@@ -253,7 +243,7 @@ mod tests {
         let mut model = Model {
             prefs: Prefs { cs2: true, tags: true, highlights: true, play: true, whole: false },
             has_channel: true,
-            cs2_problem: Some("Counter-Strike 2 was not found in a Steam library.".to_owned()),
+            cs2_problem: Some(bsp_i18n::kept!("cs2.not_found")),
         };
         let mut on = harness(model.clone(), Theme::Dark, 640.0);
         on.run();

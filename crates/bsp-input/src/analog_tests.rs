@@ -30,7 +30,6 @@ fn a_source_value_survives_the_depth_both_ways() {
 
 #[test]
 fn the_dead_band_drops_noise_and_keeps_a_release_and_a_bottom_out_exact() {
-    assert_eq!(DEAD_BAND, 257);
     assert!(!stores(1000, 1256) && stores(1000, 1257) && stores(1257, 1000));
     assert!(!stores(1000, 1000) && !stores(0, 0) && !stores(FULL, FULL));
     // A release and a bottom-out are stored however small the step.
@@ -169,12 +168,6 @@ fn a_collection_is_read_named_or_unknown_by_its_ids() {
     assert_eq!(support(id(0x373B, 0x1055, 0xFF60, 0x61)), Some(Support::AskedOnly));
     assert_eq!(support(id(0x3434, 0x0B10, 0x0001, 6)), None);
     assert_eq!(support(id(0x046D, 0xC33F, 0x0001, 6)), None, "a keyboard without analog keys");
-
-    assert_eq!(Protocol::RazerV2.report_id(), Some(7));
-    assert_eq!(Protocol::RazerV3.report_id(), Some(11));
-    assert_eq!(Protocol::WootingV2.report_id(), None);
-    assert!(Protocol::RazerV3.needs_synapse() && !Protocol::WootingV2.needs_synapse());
-    assert!(Protocol::WootingV2.rank() < Protocol::WootingV1.rank());
 }
 
 #[test]

@@ -10,6 +10,7 @@
 
 use std::borrow::Cow;
 
+use bsp_i18n::t;
 use bsp_model::settings::{Lowered, Template};
 use bsp_model::units::ByteSize;
 use ui_widgets::feedback::job_card::{Act, Lines, Mark};
@@ -43,60 +44,41 @@ pub struct Question {
 
 /// The question for `asked` (module doc).
 pub fn question(asked: &Asked) -> Question {
-    let one = asked.count == 1;
-    let (title, yes) = if one {
-        ("Re-encode this clip?".to_owned(), "Re-encode".to_owned())
-    } else {
-        (format!("Re-encode {} clips?", asked.count), format!("Re-encode {} clips", asked.count))
-    };
+    let count = asked.count;
     let target = match (asked.template, &asked.made) {
-        (Template::Recording, Some(made)) => format!("its game's recording settings ({made})"),
-        (Template::Recording, None) => "each game's recording settings".to_owned(),
+        (Template::Recording, Some(made)) => t!("recode.target.recording", made),
+        (Template::Recording, None) => t!("recode.target.recordings").to_owned(),
         (template, Some(made)) => format!("{} ({made})", template.name()),
         (template, None) => template.name().to_owned(),
     };
-    let what = if one { "The clip" } else { "Each clip" };
-    let cloud = match asked.with_copies {
-        0 => "",
-        1 if one => ", also its copy in the cloud storage",
-        _ => ", also the copies in the cloud storage",
+    let copies = match asked.with_copies {
+        0 => "none",
+        1 if count == 1 => "one",
+        _ => "other",
     };
-    let mut lines = vec![format!(
-        "{what} ({}{}) is encoded again at {target} and replaces the original{cloud}. This \
-         can't be undone.",
-        asked.bytes,
-        if one { "" } else { " together" },
-    )];
+    let bytes = asked.bytes.to_string();
+    let mut lines = vec![t!("recode.what", count, bytes, target, copies)];
     if asked.lowered > 0 {
         lines.push(lowered_line(asked));
     }
-    lines.push(if one {
-        "If it would not get smaller, it stays as it is.".to_owned()
-    } else {
-        "Clips that would not get smaller stay as they are.".to_owned()
-    });
-    Question { title, lines, yes }
+    lines.push(t!("recode.no_gain", count));
+    Question { title: t!("recode.title", count), lines, yes: t!("recode.yes", count) }
 }
 
 /// "3 of 30 clips go below what they were recorded at: 1440p to 1080p, 144 to 60 fps."
 fn lowered_line(asked: &Asked) -> String {
     let mut sides = Vec::new();
     if let Some((was, now)) = asked.example.lines {
-        sides.push(format!("{was}p to {now}p"));
+        sides.push(t!("recode.lines", was, now));
     }
     if let Some((was, now)) = asked.example.fps {
-        sides.push(format!("{was} to {now} fps"));
+        sides.push(t!("recode.fps", was, now));
     }
     let numbers = sides.join(", ");
     if asked.count == 1 {
-        format!("It goes below what it was recorded at: {numbers}.")
-    } else if asked.lowered == 1 {
-        format!("1 of {} clips goes below what it was recorded at: {numbers}.", asked.count)
+        t!("recode.lowered_one", numbers)
     } else {
-        format!(
-            "{} of {} clips go below what they were recorded at, such as {numbers}.",
-            asked.lowered, asked.count
-        )
+        t!("recode.lowered", lowered = asked.lowered, count = asked.count, numbers)
     }
 }
 
@@ -168,20 +150,20 @@ pub fn card(standing: &Standing) -> Lines<'_> {
                     what: Some((clip.as_str(), template)),
                     bar: Some((fraction, true)),
                     meta: Some((
-                        Cow::Owned(format!("Goes on when {game} is not in front")),
+                        Cow::Owned(t!("recode.goes_on", game)),
                         Cow::Owned(percent(fraction)),
                     )),
-                    ..titled(Cow::Borrowed("Waits while you play"))
+                    ..titled(Cow::Borrowed(t!("recode.waits")))
                 };
             }
             let title = if *of > 1 {
-                Cow::Owned(format!("Re-encoding {at} of {of}"))
+                Cow::Owned(t!("recode.running_of", at = *at, of = *of))
             } else {
-                Cow::Borrowed("Re-encoding")
+                Cow::Borrowed(t!("recode.running"))
             };
             let step = match doing {
-                Doing::Getting(_) => "Getting the clip from its copy",
-                Doing::Encoding(_) => "Encoding",
+                Doing::Getting(_) => t!("recode.getting"),
+                Doing::Encoding(_) => t!("exports.step.encoding"),
             };
             Lines {
                 close: Act::CancelAll,
@@ -192,15 +174,8 @@ pub fn card(standing: &Standing) -> Lines<'_> {
             }
         }
         Standing::Uploading(count) => Lines {
-            meta: Some((
-                Cow::Owned(if *count == 1 {
-                    "1 clip goes up to its cloud storage".to_owned()
-                } else {
-                    format!("{count} clips go up to their cloud storage")
-                }),
-                Cow::Borrowed(""),
-            )),
-            ..titled(Cow::Borrowed("Uploading the re-encoded clips"))
+            meta: Some((Cow::Owned(t!("recode.uploads", count = *count)), Cow::Borrowed(""))),
+            ..titled(Cow::Borrowed(t!("recode.uploading")))
         },
         Standing::Ended(ended) => ended_lines(ended, titled),
     }
@@ -208,48 +183,42 @@ pub fn card(standing: &Standing) -> Lines<'_> {
 
 fn ended_lines<'a>(ended: &'a Ended, titled: impl Fn(Cow<'static, str>) -> Lines<'a>) -> Lines<'a> {
     let title = match (ended.replaced, ended.of) {
-        (1, 1) => Cow::Borrowed("Clip re-encoded"),
-        (0, 1) => Cow::Borrowed("Clip not re-encoded"),
-        (replaced, of) if replaced == of => Cow::Owned(format!("{of} clips re-encoded")),
-        (replaced, of) => Cow::Owned(format!("{replaced} of {of} clips re-encoded")),
+        (1, 1) => Cow::Borrowed(t!("recode.done_one")),
+        (0, 1) => Cow::Borrowed(t!("recode.none_one")),
+        (replaced, of) if replaced == of => Cow::Owned(t!("recode.done", of)),
+        (replaced, of) => Cow::Owned(t!("recode.done_of", replaced, of)),
     };
     let mut notes: Vec<(Option<Mark>, Cow<'a, str>)> = Vec::new();
     if ended.kept > 0 {
-        let said = if ended.kept == 1 && ended.of == 1 {
-            "It stayed as it was: it would not get smaller.".to_owned()
-        } else if ended.kept == 1 {
-            "1 clip stayed as it was: it would not get smaller.".to_owned()
+        let said = if ended.of == 1 {
+            t!("recode.kept_one").to_owned()
         } else {
-            format!("{} clips stayed as they were: they would not get smaller.", ended.kept)
+            t!("recode.kept", count = ended.kept)
         };
         notes.push((None, Cow::Owned(said)));
     }
     if ended.cancelled > 0 {
-        notes.push((None, Cow::Owned(format!("{} cancelled.", clips(ended.cancelled)))));
+        notes.push((None, Cow::Owned(t!("recode.cancelled", count = ended.cancelled))));
     }
     for (clip, sentence) in ended.failures.iter().take(NAMED_FAILURES) {
         notes.push((Some(Mark::Error), Cow::Owned(format!("{clip}: {sentence}"))));
     }
     let more = ended.failures.len().saturating_sub(NAMED_FAILURES);
     if more > 0 {
-        notes.push((Some(Mark::Error), Cow::Owned(format!("{} more failed.", clips(more)))));
+        notes.push((Some(Mark::Error), Cow::Owned(t!("recode.more_failed", count = more))));
     }
     let mark = if ended.failures.is_empty() { Mark::Done } else { Mark::Warning };
     Lines {
         mark: Some(mark),
         meta: (ended.replaced > 0).then(|| {
             (
-                Cow::Owned(format!("{} freed", ended.saved)),
-                Cow::Owned(format!("took {}", ended.took)),
+                Cow::Owned(t!("recode.freed", size = ended.saved.to_string())),
+                Cow::Owned(t!("recode.took", time = &ended.took)),
             )
         }),
         notes,
         ..titled(title)
     }
-}
-
-fn clips(count: usize) -> String {
-    if count == 1 { "1 clip".to_owned() } else { format!("{count} clips") }
 }
 
 /// "63 %": the whole percent done, never 100 before the end.

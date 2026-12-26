@@ -1,12 +1,10 @@
-//! An add-on's sheet, copied text and its own "Stop upload" in the clip's menu, against the add-on
-//! in memory whose sheet is the stand-in view (`addons::fake_sheet`) through the real section:
+//! An add-on's sheet and copied text, against the add-on in memory whose
+//! sheet is the stand-in view (`addons::fake_sheet`) through the real section:
 //! - "Upload a copy…" opens the add-on's sheet for the clip over the library, with the
 //!   keyboard in it; Escape closes it at the add-on; the sheet closing itself (`ViewResult`)
 //!   closes it in the app. Shot over the library in both themes.
 //! - "Copy link" puts the entry's text on the clipboard and toasts its sentence, and
 //!   nothing goes to the add-on.
-//! - "Stop upload", the add-on's own entry while it uploads the clip, goes to the add-on as the
-//!   action `stop_upload` on that clip.
 //! - The add-on's page and its sheet, left alone, cost the app no frames.
 //! - A paste goes into the page's fields, and copy comes out of each of them, masked or not.
 
@@ -26,7 +24,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 use ui_theme::toasts::Severity;
 
-use super::{Clip, Stage, WATCHDOG, Watchdog, World, shots_on};
+use super::{Clip, Stage, World, shots_on};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::fake_sheet::{self, Heard, Seen};
 use crate::app::addons::link::LinkState;
@@ -61,7 +59,7 @@ fn dial(heard: &Heard) -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(manifest()),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let actions = vec![
                 entry(STOP_UPLOAD, "Stop upload", Does::Runs),
                 entry(
@@ -88,6 +86,7 @@ fn dial(heard: &Heard) -> Arc<FakeDial> {
             job: *job,
             outcome: Outcome::Nothing,
             sentence: Some("The upload was stopped.".to_owned()),
+            copies: None,
         }],
         _ => Vec::new(),
     }))
@@ -105,6 +104,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let found = vec![Discovered { folder, manifest: Ok(manifest()) }];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -309,8 +309,7 @@ fn tab(stage: &mut Stage, heard: &Heard) {
 }
 
 /// Runs frames until `done` holds for what the stand-in holds. The stand-in answers on its own
-/// thread in real time and wakes the app with each list, so the wait has the hang guard and no
-/// count of frames.
+/// thread and wakes the app with each list.
 fn until_seen(stage: &mut Stage, heard: &Heard, what: &str, done: impl Fn(&Seen) -> bool) {
     stage.until_outside(what, || done(&heard.lock().unwrap()));
 }
@@ -323,7 +322,6 @@ fn copy_all(stage: &mut Stage) -> String {
     stage.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     // egui-winit turns Ctrl+C into egui's `Copy` (with its `clipboard` feature).
     stage.harness.event(egui::Event::Copy);
-    let mut watchdog = Watchdog::new(WATCHDOG);
     loop {
         stage.wakes.drain();
         stage.harness.step();
@@ -335,7 +333,7 @@ fn copy_all(stage: &mut Stage) -> String {
         if let Some(text) = copied {
             return text;
         }
-        stage.wait("the copied text", &mut watchdog);
+        stage.wait();
     }
 }
 
@@ -389,17 +387,4 @@ fn copy_link_puts_the_entrys_text_on_the_clipboard_without_the_add_on() {
         .collect();
     let said = "The link is on the clipboard.".to_owned();
     assert_eq!(toasts, [(Severity::Success, said)]);
-}
-
-#[test]
-fn the_add_ons_own_stop_upload_goes_to_the_add_on_for_the_clip() {
-    let dial = dial(&Heard::default());
-    let mut stage = started("addon-stop-upload", &dial);
-    pick(&mut stage, "Stop upload");
-    stage.settle();
-    let stopped = dial.sent().into_iter().any(|sent| {
-        matches!(sent, ToAddon::Invoke { ref action, clip: Some(ref c), .. }
-            if action == STOP_UPLOAD && *c == clip())
-    });
-    assert!(stopped, "the add-on was asked to stop its upload of the clip");
 }

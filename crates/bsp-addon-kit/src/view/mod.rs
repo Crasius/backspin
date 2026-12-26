@@ -15,7 +15,7 @@ mod runner;
 mod thread;
 
 pub use runner::Runner;
-pub use thread::{Alive, Draw, OpenView};
+pub use thread::{Draw, OpenView};
 
 use bsp_model::settings::Theme;
 

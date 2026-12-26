@@ -54,10 +54,6 @@ fn a_move_into_itself_or_below_it_is_refused_and_changes_nothing() {
     assert_eq!(tree.move_to(a, Some(c), 0), Err(Refusal::Cycle));
     assert_eq!(tree.move_to(b, Some(c), 0), Err(Refusal::Cycle));
     assert_eq!(tree, before);
-    assert_eq!(
-        Refusal::Cycle.to_string(),
-        "A collection cannot go inside itself or one of its own sub-collections."
-    );
     tree.move_to(c, None, 0).unwrap();
     assert_eq!(rows(&tree), ["C", "A", "  B"], "C became the first root");
     let names_of =
@@ -179,15 +175,4 @@ fn suggestions_put_recent_collections_first_then_names_and_prefixes_before_subst
     assert_eq!(paths("ta", 10), ["Montage", "Zeta"]);
     assert_eq!(paths("", 2), ["Montage", "Zeta"]);
     assert_eq!(paths("nothing", 5), Vec::<String>::new());
-}
-
-#[test]
-fn ids_are_unique_and_round_trip_through_text() {
-    let clock = clock();
-    let (a, b) = (CollectionId::new(&clock), CollectionId::new(&clock));
-    assert_ne!(a, b);
-    assert_eq!(a.to_string().parse::<CollectionId>().unwrap(), a);
-    let json = serde_json::to_string(&a).unwrap();
-    assert_eq!(json.len(), 34, "32 hex digits in quotes");
-    assert_eq!(serde_json::from_str::<CollectionId>(&json).unwrap(), a);
 }

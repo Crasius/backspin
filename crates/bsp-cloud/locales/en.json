@@ -1,0 +1,250 @@
+{
+  "call": {
+    "failed": "{what}: {why}",
+    "begin": "Beginning the upload",
+    "resume": "Resuming the upload",
+    "part": "Sending a part",
+    "object": "Sending the object",
+    "file": "Sending the file",
+    "parts": "Asking for the upload's parts",
+    "ask": "Asking for the object",
+    "read": "Reading the object",
+    "finish": "Finishing the upload",
+    "abort": "Aborting the upload",
+    "sweep": "Aborting unfinished uploads",
+    "unfinished": "Listing the unfinished uploads",
+    "versions": "Listing the object's versions",
+    "delete": "Deleting the object",
+    "read_test": "Reading the test object",
+    "ask_test": "Asking for the test object"
+  },
+  "why": {
+    "stopped": "stopped",
+    "timeout": "timed out ({phase})",
+    "no_name": "the endpoint's name does not resolve",
+    "no_connection": "no connection to the endpoint",
+    "tls": "TLS failed: {error}",
+    "not_http": "the answer was not HTTP",
+    "no_call": "the endpoint cannot be called",
+    "no_request": "the request could not be built",
+    "request_failed": "the request failed",
+    "answer_broke_off": "the answer broke off"
+  },
+  "line": {
+    "timed_out": "timed out",
+    "refused": "connection refused",
+    "reset": "connection reset",
+    "aborted": "connection aborted",
+    "not_connected": "not connected",
+    "host_unreachable": "host unreachable",
+    "network_unreachable": "network unreachable",
+    "network_down": "network down",
+    "broken_pipe": "broken pipe",
+    "ended": "unexpected end of file"
+  },
+  "s3": {
+    "answered": "{what}: {why} (HTTP {code})",
+    "says": "{named}. The storage says: {said}",
+    "busy": "the target is busy or failed inside",
+    "damaged": "the bytes arrived damaged",
+    "keys_refused": "the target refuses the keys or they lack the right",
+    "no_bucket": "the bucket is not there, or in another place than the settings say",
+    "missing": "the object or the upload is not there",
+    "replaced": "the object was replaced since it was stored",
+    "lacks_call": "the target lacks the call",
+    "rejected": "the target does not take the request",
+    "past_end": "the read starts past the object's end",
+    "failed": "the call failed",
+    "no_ranges": "the target does not read ranges",
+    "too_many_parts": "an upload has at most 10,000 parts"
+  },
+  "odd": {
+    "answer": "the answer was not understood ({why})",
+    "other_bytes": "a range read returned other bytes",
+    "not_written": "its size or ETag is not the one written",
+    "no_version_list": "not a list of versions",
+    "no_part_list": "not a part list",
+    "no_upload_list": "not a list of uploads",
+    "no_etag": "no ETag",
+    "no_length": "no length or ETag",
+    "no_upload_id": "no upload id"
+  },
+  "place": {
+    "no_url": "the endpoint is not a URL",
+    "no_host": "the endpoint has no host",
+    "too_much": "the endpoint holds more than a host and a port",
+    "plain_http": "the endpoint must be https; plain http is taken only for a loopback address",
+    "no_https": "the endpoint must start with https://",
+    "no_bucket": "the bucket has no name",
+    "no_address": "the endpoint and the bucket's name do not make a URL with this addressing",
+    "unresolved": "the target's name could not be resolved",
+    "no_object_name": "the file's name cannot name an object"
+  },
+  "share": {
+    "full": "the share is full",
+    "other_user": "Windows is already connected to this server with another user; disconnect that connection or use Windows' own access",
+    "wrong_login": "the user name or password is wrong",
+    "no_path": "the folder must be a network path like \\\\server\\share\\folder or a drive's folder like Z:\\clips",
+    "connecting": "Connecting {share}",
+    "free_space": "Reading the free space",
+    "unreachable": "the folder {folder} cannot be reached",
+    "gone": "the folder {folder} cannot be reached or is gone",
+    "no_file_name": "{name} is no file name",
+    "no_folder": "{folder} is no folder",
+    "not_found": "The folder {folder} was not found",
+    "opening": "Opening {folder}",
+    "writing_test": "Writing a test file to {folder}",
+    "reading_test": "Reading the test file in {folder}",
+    "may_not_write": "Windows may not write to {folder}: {error}",
+    "test_differs": "The test file read back from {folder} differs from what was written",
+    "not_begun": "the upload was not begun on this target",
+    "no_cut": "the upload's cut is no cut",
+    "unfinished_gone": "the unfinished copy is gone",
+    "damaged": "it arrived damaged",
+    "other_size": "the share holds {held} bytes, the parts {sent}",
+    "past_end": "the read starts past the copy's end",
+    "writing_part": "Writing part {part}",
+    "make_folder": "Making the clip's folder",
+    "start": "Starting the copy",
+    "finish": "Finishing the copy",
+    "name": "Giving the copy its name",
+    "remove": "Removing the copy",
+    "list_folder": "Listing the folder",
+    "list_unfinished": "Listing the unfinished copies",
+    "read_unfinished": "Reading the unfinished copy",
+    "open": "Opening the copy",
+    "read": "Reading the copy",
+    "read_back": "Reading the copy back",
+    "delete": "Deleting the copy"
+  },
+  "file": {
+    "open": "open the file",
+    "stamp": "read the file's length and time",
+    "read": "read the file",
+    "name": "name the file",
+    "make_folder": "make the clip's folder",
+    "place": "put the file in its place",
+    "create": "create the file",
+    "write": "write the file",
+    "finish": "finish the file",
+    "pace": "pace the download",
+    "write_journal": "write the journal",
+    "remove_journal": "remove the journal",
+    "start_thread": "start a part's thread"
+  },
+  "transfer": {
+    "file_changed": "the file changed while it was uploaded",
+    "wrong_copy": "the copy on the target is not the file: {why}",
+    "stopped": "the transfer was stopped",
+    "no_object_name": "the clip's file has no folder and name that can name an object"
+  },
+  "copy": {
+    "size": "its size differs from the file's",
+    "etag": "its ETag differs from the one of the bytes that were sent",
+    "checksum": "its CRC64NVME differs from the one of the bytes that were sent",
+    "ends_early": "the object ends before the length its copy records",
+    "layout_ends_early": "the layout object ends early"
+  },
+  "keep": {
+    "no_proof": "the target cannot prove an unchanged copy",
+    "set_so": "the target is set to keep the file on this PC",
+    "not_verified": "the copy in the cloud is not verified",
+    "file_changed": "the file changed since it was uploaded",
+    "target_changed": "the target no longer holds the copy as it was uploaded"
+  },
+  "fetch": {
+    "stopped": "it was stopped",
+    "not_written": "the file could not be written ({error})",
+    "other_bytes": "the bytes in the cloud storage are not the clip's"
+  },
+  "measure": {
+    "stopped": "the measurement was stopped",
+    "no_counters": "The network adapter's counters cannot be read: {error}.",
+    "nothing_sent": "The upload to the target moved no bytes.",
+    "nothing_read": "The read from the target moved no bytes."
+  },
+  "stream": {
+    "buffering": "Buffering",
+    "lost": "The cloud storage cannot be reached. Check the connection and try again.",
+    "replaced": "This clip was replaced in the cloud storage and cannot be played from there.",
+    "gone": "This clip is no longer in the cloud storage.",
+    "refused": "The cloud storage refused the access. Test the connection in the Cloud settings.",
+    "cache_failed": "The cache folder for cloud clips could not be written. Check the drive."
+  },
+  "age": {
+    "days": "Days",
+    "weeks": "Weeks",
+    "months": "Months"
+  },
+  "wait": {
+    "off": {
+      "text": "Cloud uploads are switched off.",
+      "badge": "Waits: uploads off",
+      "until": "Switch cloud uploads on to upload."
+    },
+    "no_target": {
+      "text": "No cloud target is set up.",
+      "badge": "Waits: no target",
+      "until": "Set up a cloud target to upload."
+    },
+    "no_keys": {
+      "text": "The target's keys are missing.",
+      "badge": "Waits: keys missing",
+      "until": "Enter the target's keys in its settings to upload."
+    },
+    "not_tested": {
+      "text": "The connection test has not passed yet.",
+      "badge": "Waits: connection test",
+      "until": "The upload starts once the test passes; the test runs while no game runs."
+    },
+    "no_recorder": {
+      "text": "The recorder is not running.",
+      "badge": "Waits: recorder",
+      "until": "Automatic uploads need the recorder to tell that no game runs; start Backspin Recorder. Upload now does not wait for it."
+    },
+    "game": {
+      "text": "A game is running.",
+      "badge": "Waits: game running",
+      "until": "Automatic uploads start a minute after the game ends; Upload now does not wait for it."
+    },
+    "after_game": {
+      "text": "Waiting for a minute without a game.",
+      "badge": "Waits: game just ended",
+      "until": "Automatic uploads start once a minute has passed without a game; Upload now does not wait for it."
+    },
+    "offline": {
+      "text": "No internet connection.",
+      "badge": "Waits: offline",
+      "until": "The upload starts when the connection is back."
+    },
+    "metered": {
+      "text": "The connection is metered.",
+      "badge": "Waits: metered connection",
+      "until": "The upload starts on an unmetered connection, or once metered ones are allowed."
+    },
+    "hours": {
+      "text": "Outside the upload hours.",
+      "badge": "Waits: upload hours",
+      "until": "Automatic uploads start when the hours begin; Upload now does not wait for them."
+    },
+    "checking_line": {
+      "text": "Checking that the connection is quiet.",
+      "badge": "Waits: checking line"
+    },
+    "line_busy": {
+      "text": "This PC is using the connection.",
+      "badge": "Waits: line busy",
+      "until": "Automatic uploads start after 30 s of a quiet line; Upload now does not wait for it."
+    },
+    "line_unreadable": {
+      "text": "The network adapter's counters cannot be read.",
+      "badge": "Waits: line unreadable",
+      "until": "Automatic uploads start once the counters read again; Upload now does not wait."
+    },
+    "paused": {
+      "text": "Uploads are paused.",
+      "badge": "Waits: paused",
+      "until": "Resume the uploads to start it."
+    }
+  }
+}

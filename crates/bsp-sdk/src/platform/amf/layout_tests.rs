@@ -68,7 +68,8 @@ fn fixture_facts() -> Facts {
         let key_words = match words.first().copied() {
             Some("size" | "const" | "guid" | "prop") => 2,
             Some("offset") => 3,
-            Some("dll" | "export") => words.len(),
+            // The library and its exports are no declarations to compare.
+            Some("dll" | "export") => continue,
             _ => panic!("unknown fixture line: {line}"),
         };
         let (key, value) = words.split_at(key_words.min(words.len()));
@@ -191,10 +192,6 @@ fn constant_facts(f: &mut Facts) {
         let data4 = u64::from_be_bytes(g.data4);
         let value = format!("{:08x} {:04x} {:04x} {data4:016x}", g.data1, g.data2, g.data3);
         insert(f, format!("guid {name}"), value);
-    }
-    // The library and its exports, by the literal names `library` loads.
-    for line in ["dll amfrt64.dll", "export AMFInit", "export AMFQueryVersion"] {
-        insert(f, line.to_owned(), String::new());
     }
 }
 
@@ -358,7 +355,7 @@ fn ffi_declarations_match_the_vendored_headers() {
         differences.join("\n")
     );
     // The fixture is not empty or truncated: every kind of line is there.
-    for kind in ["size ", "offset ", "const ", "prop ", "guid ", "dll ", "export "] {
+    for kind in ["size ", "offset ", "const ", "prop ", "guid "] {
         assert!(c.keys().any(|k| k.starts_with(kind)), "no {kind}lines in the fixture");
     }
 }

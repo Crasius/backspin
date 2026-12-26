@@ -19,6 +19,7 @@
 //! - On a game's page the three recording rows are the game's own rows like every other
 //!   (`super`), and the board edits the game's keys.
 
+use bsp_i18n::{Text, t, text};
 use bsp_input::keys::{self, KeyNames, Layout};
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{
@@ -43,18 +44,17 @@ use crate::ui::table::RowId;
 
 /// The dialog's width, which is the drawing's (as the Sharper regions board's).
 const WIDTH: f32 = 720.0;
-pub(crate) const TITLE: &str = "Keys to record";
-const SAYS: &str = "Click a key to record it or to leave it out. A key that is not marked is \
-                    never stored, and no key is while you type.";
+pub(crate) const TITLE: Text = text!("row.input_keys");
+const SAYS: Text = text!("input.says");
 /// The row's button and the dialog's buttons, as screen readers name them.
-pub(crate) const EDIT: &str = "Edit the keys to record";
-pub(crate) const DONE: &str = "Close the keys to record";
-pub(crate) const LEFT_HAND: &str = "Record the left hand's keys";
-pub(crate) const NONE: &str = "Record no keys";
+pub(crate) const EDIT: Text = text!("input.edit");
+pub(crate) const DONE: Text = text!("input.done");
+pub(crate) const LEFT_HAND: Text = text!("input.left_hand_name");
+pub(crate) const NONE: Text = text!("input.none_name");
 /// Why "Record press depth" is off while input is not recorded.
-pub(crate) const DEPTH_OFF: &str = "Record input is off.";
+pub(crate) const DEPTH_OFF: Text = text!("input.depth_off");
 /// A look of the user's own values, which only the editor sets.
-const CUSTOM: &str = "Custom";
+const CUSTOM: Text = text!("input.custom");
 
 /// The board of the keys to record between frames.
 #[derive(Default)]
@@ -68,11 +68,7 @@ pub(crate) struct KeysBoard {
 
 /// "26 keys" beside Edit; without a key the mouse alone is recorded.
 pub(crate) fn count_words(count: usize) -> String {
-    match count {
-        0 => "Mouse only".to_owned(),
-        1 => "1 key".to_owned(),
-        count => format!("{count} keys"),
-    }
+    t!("input.count", count)
 }
 
 /// The control of the input row `id`, as `super::control` says.
@@ -85,7 +81,7 @@ pub(super) fn row(
     match id {
         RowId::Input => switch(ui, &mut page.recording_mut().input, (name, label)),
         RowId::InputKeys => {
-            if controls::button(ui, "Edit", EDIT) {
+            if controls::button(ui, t!("button.edit"), EDIT.get()) {
                 let game = page.scope().cloned();
                 let board = &mut page.view.input_keys;
                 board.dialog = Dialog::Opening;
@@ -126,7 +122,7 @@ fn change(page: &mut SettingsPage, change: impl FnOnce(&mut InputOverlay)) -> Wh
 
 /// A part's presets as a list, with "Custom" as its words while the look is the user's own.
 fn looks(labels: [&str; 3], preset: Option<usize>) -> Choices {
-    let current = preset.and_then(|index| labels.get(index)).copied().unwrap_or(CUSTOM);
+    let current = preset.and_then(|index| labels.get(index)).copied().unwrap_or(CUSTOM.get());
     Choices {
         current: current.to_owned(),
         entries: labels.iter().map(|label| ((*label).to_owned(), "")).collect(),
@@ -221,11 +217,7 @@ fn drawing() -> Layout {
 
 /// The line under the drawing: how many keys are recorded.
 fn summary(set: KeySet) -> String {
-    match set.len() {
-        0 => "No key is recorded: the mouse alone.".to_owned(),
-        1 => "1 key is recorded.".to_owned(),
-        count => format!("{count} keys are recorded."),
-    }
+    t!("input.summary", count = set.len())
 }
 
 /// The dialog; true when the user closed it.
@@ -233,8 +225,8 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
     let is_new = page.view.input_keys.dialog == Dialog::Opening;
     let before = page.recording().input_keys;
     let modal = dialog::show(ui.ctx(), Id::unique("ui-settings keys to record"), WIDTH, |ui| {
-        dialog::title(ui, TITLE);
-        dialog::text(ui, SAYS);
+        dialog::title(ui, TITLE.get());
+        dialog::text(ui, SAYS.get());
         dialog::gap(ui);
         let mut set = before;
         let layout = page.view.input_keys.drawing.get_or_insert_with(drawing);
@@ -245,13 +237,13 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
                 cell: [cap.cell.x, cap.cell.y, u16::from(cap.cell.w), u16::from(cap.cell.h)],
                 label: &cap.label,
                 // Space is a bar without a word.
-                name: if cap.label.is_empty() { "Space" } else { &cap.label },
+                name: if cap.label.is_empty() { t!("key.play_cap") } else { &cap.label },
                 is_on: matches!(cap.key, CapKey::Key(key) if set.contains(key)),
                 is_marked: false,
             })
             .collect();
         let grid = (layout.width, layout.height);
-        let switched = keyboard::board(ui, &board, grid, "keys to record")
+        let switched = keyboard::board(ui, &board, grid, t!("input.board"))
             .and_then(|index| layout.caps.get(index))
             .map(|cap| cap.key);
         if let Some(CapKey::Key(key)) = switched {
@@ -277,14 +269,14 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
 /// "Left hand", "None" and Done in the dialog's foot; whether Done was pressed.
 fn foot(ui: &mut Ui, set: &mut KeySet, is_new: bool) -> bool {
     dialog::foot(ui, |ui| {
-        let done = Button::primary("Done").named(DONE).show(ui);
+        let done = Button::primary(t!("button.done")).named(DONE.get()).show(ui);
         if is_new {
             done.request_focus();
         }
-        if Button::secondary("None").named(NONE).show(ui).clicked() {
+        if Button::secondary(t!("input.none")).named(NONE.get()).show(ui).clicked() {
             *set = KeySet::EMPTY;
         }
-        if Button::secondary("Left hand").named(LEFT_HAND).show(ui).clicked() {
+        if Button::secondary(t!("input.left_hand")).named(LEFT_HAND.get()).show(ui).clicked() {
             *set = KeySet::LEFT_HAND;
         }
         done.clicked()

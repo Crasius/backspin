@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fails unless the CI image this job runs in was built from a commit on main: the release build's
-# check besides the registry's protection of `latest` (docs/release.md, CI image). The image names
+# check besides the registry's protection of `latest`. The image names
 # its commit in $CARGO_TARGET_DIR/ci-image-commit (ci/image.sh). Needs the full history
 # (GIT_DEPTH 0).
 set -eu

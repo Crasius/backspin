@@ -1,6 +1,7 @@
 //! The collection rows in the details card. Keep one ordered list for this clip. Build
 //! paths and evaluate rules on a changed library snapshot, never per playback frame.
 
+use bsp_i18n::t;
 use bsp_model::collection::{ClipFacts, CollectionId, Collections, Edit, suggestions};
 use bsp_model::time::WallTime;
 use bsp_store::library::ClipEntry;
@@ -158,7 +159,7 @@ pub(super) fn choice(
         ui.painter().text(
             pos2(rect.right() - tokens::SPACE_XS, center),
             egui::Align2::RIGHT_CENTER,
-            "Auto",
+            t!("organize.auto"),
             TypeRole::Small.font(),
             palette.text_tint,
         );
@@ -187,7 +188,7 @@ pub(super) fn choice(
     let clicked = !auto && response.clicked();
     response.on_hover_ui(|ui| {
         if auto {
-            ui.label(format!("{name} · Included automatically by a collection rule"));
+            ui.label(t!("organize.auto_tip", collection = name));
         } else {
             ui.label(name);
         }

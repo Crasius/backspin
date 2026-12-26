@@ -54,18 +54,14 @@ pub struct Seen {
 /// The stand-in's [`Seen`], shared with the test.
 pub type Heard = Arc<Mutex<Seen>>;
 
-/// How long the stand-in waits for a frame-in before it takes the test as over: longer than a
-/// shot takes to render, so a theme switch after one is still answered (our own).
-const IDLE_MS: u32 = 30_000;
-
-/// The stand-in on a thread of its own against the section `token`, until no frame-in came for
-/// [`IDLE_MS`] (the test is over); what it hears goes to `heard`.
+/// The stand-in on a thread of its own against the section `token`, until the app closes the view;
+/// what it hears goes to `heard`.
 pub fn serve(token: String, heard: Heard) {
     std::thread::spawn(move || {
         let attached = Attached::open(&token).unwrap();
         let mut runner = StandIn::default();
         let (mut frame, mut last, mut out) = (Vec::new(), 0, vec![0; 8 << 20]);
-        while let Some(number) = attached.next_frame(last, IDLE_MS, &mut frame) {
+        while let Some(number) = attached.next_frame(last, &mut frame) {
             last = number;
             if let Some(len) = runner.answer(&frame, &mut out, &heard) {
                 attached.put(runner.serial, &out[..len]);

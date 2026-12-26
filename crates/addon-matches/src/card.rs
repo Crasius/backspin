@@ -19,8 +19,10 @@ const HEIGHT: f32 = 720.0;
 /// What a title says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Card {
-    /// The champion's art, or a side's emblem, a PNG.
+    /// The champion's art, a JPEG, or the map's picture, a PNG.
     pub art: Option<PathBuf>,
+    /// The emblem of the side the user played on, a PNG.
+    pub emblem: Option<PathBuf>,
     /// Who played: "Mid Player".
     pub name: String,
     /// Where: "LAN, ARAM: Mayhem".
@@ -51,22 +53,27 @@ impl Card {
     }
 
     fn drawing(&self, width: f32) -> String {
-        let is_emblem =
-            self.art.as_ref().is_some_and(|art| art.extension() == Some("png".as_ref()));
-        let art = self.art.as_ref().and_then(|art| std::fs::read(art).ok());
-        // The champion stands in the art's middle; the words need the left side.
-        let place = if is_emblem {
-            format!(r#"x="{}" y="180" width="360" height="360""#, width - 460.0)
-        } else {
-            let from = width * 0.2;
-            format!(
-                r#"x="{from}" y="0" width="{width}" height="720" preserveAspectRatio="xMidYMid slice""#
-            )
+        // Without a name the place starts the line.
+        let gap = if self.name.is_empty() { 0 } else { 10 };
+        let image = |file: &Option<PathBuf>, kind: &str, place: String| {
+            let bytes = std::fs::read(file.as_ref()?).ok()?;
+            let bytes = BASE64.encode(bytes);
+            Some(format!(r#"<image {place} href="data:image/{kind};base64,{bytes}"/>"#))
         };
-        let kind = if is_emblem { "png" } else { "jpeg" };
-        let art = art.map(|art| {
-            format!(r#"<image {place} href="data:image/{kind};base64,{}"/>"#, BASE64.encode(art))
-        });
+        let is_map = self.art.as_ref().is_some_and(|art| art.extension() == Some("png".as_ref()));
+        // The champion stands in the art's middle; the words need the left side.
+        let (from, kind) = if is_map { (0.0, "png") } else { (width * 0.2, "jpeg") };
+        let place = format!(
+            r#"x="{from}" y="0" width="{width}" height="720" preserveAspectRatio="xMidYMid slice""#
+        );
+        let art = image(&self.art, kind, place);
+        // Large where there is no map to see.
+        let place = if art.is_some() {
+            format!(r#"x="{}" y="48" width="120" height="120""#, width - 176.0)
+        } else {
+            format!(r#"x="{}" y="180" width="360" height="360""#, width - 460.0)
+        };
+        let emblem = image(&self.emblem, "png", place);
         let mark = MARK.replacen("<svg ", r#"<svg x="64" y="56" width="44" height="44" "#, 1);
         let github = GITHUB.replacen("<svg ", r#"<svg x="276" y="64" width="28" height="28" "#, 1);
         format!(
@@ -78,6 +85,7 @@ impl Card {
             <rect width="{width}" height="720" fill="#0E0E10"/>
             {art}
             <rect width="{width}" height="720" fill="url(#shade)"/>
+            {emblem}
             {mark}
             <text x="122" y="88" font-size="28" font-weight="700" fill="#fff">Backspin</text>
             {github}
@@ -89,10 +97,11 @@ impl Card {
             </g>
             <text x="68" y="560" font-size="40" font-weight="800" fill="#F97316">{run}</text>
             <text x="68" y="612" fill="#fff"><tspan font-size="36" font-weight="700">{name}</tspan>
-                <tspan dx="10" font-size="24" fill="#C9C9CF">{place}</tspan></text>
+                <tspan dx="{gap}" font-size="24" fill="#C9C9CF">{place}</tspan></text>
             <text x="68" y="654" font-size="26" font-weight="500" fill="#C9C9CF">{title}</text>
             </svg>"##,
             art = art.unwrap_or_default(),
+            emblem = emblem.unwrap_or_default(),
             run = plain(&self.run),
             title = plain(&self.title),
             name = plain(&self.name),
@@ -137,6 +146,7 @@ mod tests {
         for (width, height) in [(2560, 1440), (1440, 1080)] {
             let card = Card {
                 art: Some(path("BSP_ART")),
+                emblem: None,
                 name: "Backspin Player".to_owned(),
                 place: "LAN, ARAM: Mayhem".to_owned(),
                 title: "Victorious Kog'Maw 22/14/15".to_owned(),

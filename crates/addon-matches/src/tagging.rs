@@ -4,6 +4,7 @@
 //! took away never comes back, also not on a copy of the clip, and none of the user's own is
 //! touched.
 
+use bsp_i18n::in_english;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fs, io};
@@ -30,12 +31,13 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
     let mut due = Vec::new();
     let kills = feeds::of_clips(clips, known);
     for clip in clips {
-        let Some(told) = clip.told(known) else { continue };
+        // Tags stay in the clip's file, so they are in English whatever the app speaks.
+        let Some(told) = in_english(|| clip.told(known)) else { continue };
         let run = match kills.get(clip.id.as_str()) {
-            Some(feed) => feeds::best_run(feed),
+            Some(feed) => in_english(|| feeds::best_run(feed)),
             // A tag is never taken back: it waits for what the game counted.
             None if feeds::is_due(clip, known) => None,
-            None => told::best_run(&clip.sidecar),
+            None => in_english(|| told::best_run(&clip.sidecar)),
         };
         let run = run.map(str::to_owned);
         let tags = told.tags.into_iter().chain(run).filter_map(|tag| normalize_tag(&tag));

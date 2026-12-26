@@ -1,0 +1,26 @@
+{
+  "decode": {
+    "no_adapter": "Backspin found no graphics card to decode the video on.",
+    "no_backend": "This computer's graphics card has no video decoder Backspin can use.",
+    "runtime": "Update the graphics driver to play clips.",
+    "failed": "The graphics card's decoder failed."
+  },
+  "refused": {
+    "size": "This graphics card cannot decode a picture this large.",
+    "av1": {
+      "codec": "This graphics card cannot decode AV1.",
+      "chroma": "This graphics card cannot decode AV1 in 4:4:4.",
+      "depth": "This graphics card cannot decode 10-bit AV1."
+    },
+    "hevc": {
+      "codec": "This graphics card cannot decode HEVC.",
+      "chroma": "This graphics card cannot decode HEVC in 4:4:4.",
+      "depth": "This graphics card cannot decode 10-bit HEVC."
+    },
+    "h264": {
+      "codec": "This graphics card cannot decode H.264.",
+      "chroma": "This graphics card cannot decode H.264 in 4:4:4.",
+      "depth": "This graphics card cannot decode 10-bit H.264."
+    }
+  }
+}

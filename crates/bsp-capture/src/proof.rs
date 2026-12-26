@@ -4,8 +4,6 @@
 //! product's own code paths (`platform`), not copies: what the tool proves is what the recorder
 //! runs. Nothing in the recorder calls this module.
 
-use std::time::Duration;
-
 use crate::evidence::rule::BUCKETS;
 use crate::evidence::{CadenceProbe, Desk, GpuCounters, Probed};
 use crate::platform::desktop::{self, Desktop};
@@ -130,17 +128,13 @@ pub fn foreground_process() -> Option<u32> {
 
 /// One cadence probe of `hwnd` (`platform::probe`), waited for: the arrivals per 500 ms bucket,
 /// `None` when it could not run.
-#[expect(clippy::disallowed_methods, reason = "the proof tool's own thread waits for its probe")]
 pub fn probe(hwnd: isize) -> Option<[u32; BUCKETS]> {
     let mut probe = WgcProbe::default();
     if !probe.start(hwnd) {
         return None;
     }
-    loop {
-        match probe.collect() {
-            Probed::Running => std::thread::sleep(Duration::from_millis(50)),
-            Probed::Counted(buckets) => return Some(buckets),
-            Probed::Failed => return None,
-        }
+    match probe.wait() {
+        Probed::Counted(buckets) => Some(buckets),
+        Probed::Running | Probed::Failed => None,
     }
 }

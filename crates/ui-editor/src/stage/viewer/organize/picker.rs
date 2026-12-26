@@ -1,5 +1,6 @@
 //! The list remains open after each membership change. Enter accepts the highlighted
 //! result or creates a new entry when nothing matches. Esc first clears the query.
+use bsp_i18n::t;
 use bsp_model::clip::tags;
 use egui::{Key, Modifiers, ScrollArea, Ui};
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -18,12 +19,13 @@ pub(super) fn show(
     intents: &mut Vec<Intent>,
 ) {
     let is_tags = list == List::Tags;
-    let (title, count, hint) = if is_tags {
-        ("Tags", tags.len(), TAGS)
+    let (title, count, hint, done) = if is_tags {
+        (t!("organize.tags"), tags.len(), TAGS, t!("organize.done_tags"))
     } else {
-        ("Collections", org.folders.count, FOLDERS)
+        let done = t!("organize.done_collections");
+        (t!("organize.collections"), org.folders.count, FOLDERS, done)
     };
-    if heading(ui, title, count, "Done") {
+    if heading(ui, title, count, (t!("organize.done"), done)) {
         org.close();
         return;
     }
@@ -32,8 +34,12 @@ pub(super) fn show(
     }
     ui.add_space(tokens::SPACE_M);
     let enter = ui.input(|i| i.key_pressed(Key::Enter));
-    let response =
-        field::search_field(ui, &mut org.query, (hint, SearchLook::Header), ui.available_width());
+    let response = field::search_field(
+        ui,
+        &mut org.query,
+        (hint.get(), SearchLook::Header),
+        ui.available_width(),
+    );
     if std::mem::take(&mut org.focus) {
         response.request_focus();
         response.scroll_to_me(None);
@@ -90,7 +96,7 @@ fn new_entry(
     let mut picked = None;
     let message = if is_tags { tag_limit(tags, &org.query) } else { None };
     if can_create && message.is_none() {
-        let label = if is_tags { "Add tags" } else { "Create collection" };
+        let label = if is_tags { t!("organize.add_tags") } else { t!("organize.create") };
         let batch = is_tags && org.query.contains([',', ';']);
         if Button::secondary(label)
             .with_icon(icons::PLUS)
@@ -103,11 +109,7 @@ fn new_entry(
         }
         ui.add_space(tokens::SPACE_M);
     }
-    let note = if is_tags {
-        "Separate tags with commas."
-    } else {
-        "Use Parent / Name for a subcollection."
-    };
+    let note = if is_tags { t!("organize.commas") } else { t!("organize.parent") };
     let palette = theme::palette(ui.ctx());
     let ink = if message.is_some() { palette.warning } else { palette.text_secondary };
     parts::words(
@@ -123,7 +125,7 @@ fn new_entry(
 /// Reject a batch as a whole if the sidecar would drop a tag.
 fn tag_limit(tags: &[String], query: &str) -> Option<String> {
     if tags.len() >= tags::MAX_TAGS {
-        return Some(format!("Limit reached · {} tags", tags::MAX_TAGS));
+        return Some(t!("organize.limit", most = tags::MAX_TAGS));
     }
     if query.is_empty() {
         return None;
@@ -131,13 +133,13 @@ fn tag_limit(tags: &[String], query: &str) -> Option<String> {
     let mut planned = tags.to_vec();
     for word in query.split([',', ';', '\n']) {
         if word.trim().chars().count() > tags::MAX_TAG_CHARS {
-            return Some(format!("Up to {} characters per tag", tags::MAX_TAG_CHARS));
+            return Some(t!("organize.limit_chars", most = tags::MAX_TAG_CHARS));
         }
         if let Some(tag) = tags::normalize_tag(word)
             && !planned.contains(&tag)
         {
             if planned.len() == tags::MAX_TAGS {
-                return Some(format!("Up to {} tags per clip", tags::MAX_TAGS));
+                return Some(t!("organize.limit_clip", most = tags::MAX_TAGS));
             }
             planned.push(tag);
         }

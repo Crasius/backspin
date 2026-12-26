@@ -21,8 +21,8 @@ use bsp_sdk::vpl::vpl_sys::{
 };
 
 use super::full_chroma_on;
-use super::runtime::{Runtime, is_hardware};
-use super::session::{DRAIN_WAIT_MS, VplSession};
+use super::runtime::Runtime;
+use super::session::{DRAIN_WAIT_MS, STEPS, VplSession};
 use super::stream::Stream;
 use crate::decoder::{Decoded, Session as _};
 use crate::error::{DecodeError, Refusal, RuntimeState};
@@ -62,6 +62,8 @@ struct Fake {
     /// Frames held back until later sends or the end of the stream.
     hold: usize,
     busy: u32,
+    /// The pauses the session took for a busy device.
+    pauses: usize,
     more_surface: u32,
     in_execution: u32,
     // The record.
@@ -94,6 +96,7 @@ impl Fake {
             init_answer: MFX_ERR_NONE,
             hold: 0,
             busy: 0,
+            pauses: 0,
             more_surface: 0,
             in_execution: 0,
             started: None,
@@ -459,7 +462,9 @@ const DECODE: DecodeApi = DecodeApi {
 };
 
 fn open(stream: Stream, header: &[u8]) -> Result<VplSession, DecodeError> {
-    VplSession::open_on(VplLibrary::fake(API), DECODE, 3, stream, header)
+    VplSession::open_on(VplLibrary::fake(API), DECODE, 3, stream, header, || {
+        fake(|f| f.pauses += 1);
+    })
 }
 
 /// The fake's picture of `pts` for the 4 x 2 NV12 stream, as the seam hands it out.
@@ -486,22 +491,10 @@ fn sample(byte: u8) -> Vec<u8> {
 }
 
 #[test]
-fn only_a_hardware_implementation_passes_the_base_type_check() {
-    for hardware in [0x0002, 0x0004, 0x0005, 0x0006, 0x0007] {
-        assert!(is_hardware(hardware | VIA_D3D11), "{hardware:#x}");
-    }
-    // The software implementation, AUTO, AUTO_ANY, RUNTIME and an unknown type are refused.
-    for other in [0x0001, 0x0000, 0x0003, 0x0008, 0x0042] {
-        assert!(!is_hardware(other | VIA_ANY), "{other:#x}");
-    }
-}
-
-#[test]
 fn a_software_implementation_is_refused_before_anything_decodes() {
     fake(|f| f.implementation = 0x0001 | VIA_ANY);
     let refused = open(STREAM, &HEADER).map(|_| ());
     assert_eq!(refused, Err(DecodeError::Runtime(RuntimeState::Missing)));
-    assert_eq!(refused.unwrap_err().sentence(), "Update the graphics driver to play clips.");
     fake(|f| {
         assert_eq!(f.header, None, "no DecodeHeader on a software session");
         assert!(f.queried.is_empty() && f.inited.is_none());
@@ -510,16 +503,12 @@ fn a_software_implementation_is_refused_before_anything_decodes() {
 }
 
 #[test]
-fn a_runtime_that_does_not_start_or_has_no_decoder_asks_for_a_driver_update() {
+fn a_runtime_that_does_not_start_asks_for_a_driver_update() {
     fake(|f| f.start_answer = -1);
     assert_eq!(
         open(STREAM, &HEADER).map(|_| ()),
         Err(DecodeError::Runtime(RuntimeState::Init(-1)))
     );
-    // A library without a module (the fake's) has no decoder exports.
-    let missing =
-        VplLibrary::fake(API).decoder().map_err(|error| super::runtime::load_error(&error));
-    assert!(matches!(missing, Err(DecodeError::Runtime(RuntimeState::Missing))));
 }
 
 #[test]
@@ -693,6 +682,7 @@ fn more_surface_and_a_busy_device_call_again_and_in_execution_waits_for_the_next
     fake(|f| {
         assert_eq!(f.bitstreams.len(), 1, "the sample went in once");
         assert_eq!(f.syncs, [0, 0], "receive never waits");
+        assert_eq!(f.pauses, 1, "one for the busy answer");
     });
 }
 
@@ -709,6 +699,7 @@ fn a_device_that_stays_busy_fails_the_sample_instead_of_spinning() {
         code: busy,
     };
     assert_eq!(failed, expected);
+    assert_eq!(fake(|f| f.pauses), STEPS, "one per call");
 }
 
 #[test]

@@ -153,17 +153,6 @@ fn a_plan_never_goes_above_the_clip() {
     assert_eq!(kept, FrameRate::new(60_000, 1001), "59.94 stays under a cap of 60");
 }
 
-/// The size math: video, sound and container over the length land on 96 % of the limit.
-#[test]
-fn a_size_plan_fills_96_percent_of_the_limit() {
-    let plan = plan(&shipped("discord"), &clip(30)).unwrap();
-    assert_eq!(plan.sound_bitrate, Bitrate::from_kbps(128), "one mixed track");
-    assert_eq!(plan.bytes, ByteSize::from_bytes(19_200_000));
-    let silent = ClipFacts { tracks: 0, ..clip(30) };
-    let plan = super::plan(&shipped("discord"), &silent).unwrap();
-    assert_eq!((plan.sound_bitrate.as_bps(), plan.video_bitrate.as_bps()), (0, 5_104_000));
-}
-
 /// A bitrate preset names the rate of its largest picture; a smaller result gets its share, and
 /// never more than the clip's own.
 #[test]

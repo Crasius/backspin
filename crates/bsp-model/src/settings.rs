@@ -21,6 +21,7 @@
 //!   the all-games ones, and the settings a game runs on ([`Settings::for_game`]). The section is
 //!   new in a file of version 2 and moves no version: nothing reads the number to tell shapes
 //!   apart, and a file without the section is today's file with no game in the list.
+//! - [`HotkeySettings`] (module `hotkeys`): the actions and the keys they are bound to.
 //! - [`SharpRegions`] (module `regions`): the parts of the picture a game encodes sharper.
 //!   A file without the field has none.
 //! - [`ChangeClass`] (module `change`): what a change of a game's recording and audio settings
@@ -37,6 +38,9 @@
 mod auto_clips;
 mod change;
 mod export;
+mod general;
+mod gpu;
+mod hotkeys;
 mod library;
 mod overlay;
 mod per_game;
@@ -67,6 +71,11 @@ pub use export::{
     RateCap, SIZE_RANGE, SOUND_BITRATES, Sound, Step, TooLong, export_file_name, file_safe, plan,
 };
 pub use export::{Columns, Lowered, Recode, TRACK_BITRATE, Taken, Template, clip_facts, columns};
+pub use general::{GeneralSettings, LanguageChoice, Theme};
+pub use gpu::GpuChoice;
+pub use hotkeys::{
+    Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers, MouseButton, vk_name,
+};
 pub use library::{HoverPreview, LibraryGroups, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
@@ -239,7 +248,6 @@ pub struct RecordingSettings {
     pub buffer_storage: BufferStorage,
     pub clip_length: TimeSpan,
     pub short_clip_length: TimeSpan,
-    pub hdr: bool,
     /// Record a chroma sample per pixel (4:4:4) instead of one per four. A wish: the
     /// session records it only with a codec this GPU both encodes and hardware-decodes in 4:4:4
     /// ([`crate::control::PlaybackSupport::offered`]), and 4:2:0 otherwise.
@@ -275,7 +283,6 @@ impl Default for RecordingSettings {
             buffer_storage: BufferStorage::default(),
             clip_length: TimeSpan::from_secs(120),
             short_clip_length: TimeSpan::from_secs(30),
-            hdr: false,
             full_chroma: false,
             capture: CaptureSource::GameWindow,
             cursor: false,
@@ -323,214 +330,6 @@ impl Default for AudioSettings {
             microphone_device: None,
             bitrate: Bitrate::from_kbps(192),
         }
-    }
-}
-
-/// Modifier keys as bits: `CTRL | SHIFT`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Modifiers(u8);
-
-impl Modifiers {
-    pub const NONE: Self = Self(0);
-    pub const CTRL: Self = Self(1);
-    pub const ALT: Self = Self(2);
-    pub const SHIFT: Self = Self(4);
-    pub const WIN: Self = Self(8);
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    pub const fn from_bits(bits: u8) -> Self {
-        Self(bits & 0x0f)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MouseButton {
-    Middle,
-    /// Mouse button 4 (back).
-    X1,
-    /// Mouse button 5 (forward).
-    X2,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HotkeyInput {
-    /// A Windows virtual-key code (`VK_F8` = 0x77).
-    Key(u16),
-    Mouse(MouseButton),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Hotkey {
-    pub modifiers: Modifiers,
-    pub input: HotkeyInput,
-}
-
-impl Hotkey {
-    pub const fn key(modifiers: Modifiers, vk: u16) -> Self {
-        Self { modifiers, input: HotkeyInput::Key(vk) }
-    }
-
-    /// "Ctrl+Shift+F8", "Mouse 4": the key in running text and tooltips.
-    pub fn label(self) -> String {
-        self.joined("+")
-    }
-
-    /// "Ctrl + Shift + F8", "Mouse 4": the words of a key cap.
-    pub fn cap_label(self) -> String {
-        self.joined(" + ")
-    }
-
-    /// The modifiers and the input, `plus` between them.
-    fn joined(self, plus: &str) -> String {
-        let mut out = String::new();
-        for (bit, name) in [
-            (Modifiers::CTRL, "Ctrl"),
-            (Modifiers::ALT, "Alt"),
-            (Modifiers::SHIFT, "Shift"),
-            (Modifiers::WIN, "Win"),
-        ] {
-            if self.modifiers.contains(bit) && bit != Modifiers::NONE {
-                out.push_str(name);
-                out.push_str(plus);
-            }
-        }
-        match self.input {
-            HotkeyInput::Key(vk) => out.push_str(&vk_name(vk)),
-            HotkeyInput::Mouse(MouseButton::Middle) => out.push_str("Middle\u{a0}mouse"),
-            HotkeyInput::Mouse(MouseButton::X1) => out.push_str("Mouse\u{a0}4"),
-            HotkeyInput::Mouse(MouseButton::X2) => out.push_str("Mouse\u{a0}5"),
-        }
-        out
-    }
-}
-
-/// The key-cap name of a Windows virtual-key code. A name of two words holds them together with
-/// a non-breaking space: a key cap is one thing to its reader, so a wrapped line never splits it.
-pub fn vk_name(vk: u16) -> String {
-    let named = match vk {
-        0x08 => "Backspace",
-        0x09 => "Tab",
-        0x0D => "Enter",
-        0x13 => "Pause",
-        0x14 => "Caps\u{a0}Lock",
-        0x1B => "Esc",
-        0x20 => "Space",
-        0x21 => "Page\u{a0}Up",
-        0x22 => "Page\u{a0}Down",
-        0x23 => "End",
-        0x24 => "Home",
-        0x25 => "Left",
-        0x26 => "Up",
-        0x27 => "Right",
-        0x28 => "Down",
-        0x2C => "Print\u{a0}Screen",
-        0x2D => "Insert",
-        0x2E => "Delete",
-        0x6A => "Num\u{a0}*",
-        0x6B => "Num\u{a0}+",
-        0x6D => "Num\u{a0}-",
-        0x6E => "Num\u{a0}.",
-        0x6F => "Num\u{a0}/",
-        0x90 => "Num\u{a0}Lock",
-        0x91 => "Scroll\u{a0}Lock",
-        0xC0 => "`",
-        0xBD => "-",
-        0xBB => "=",
-        0xDB => "[",
-        0xDD => "]",
-        0xDC => "\\",
-        0xBA => ";",
-        0xDE => "'",
-        0xBC => ",",
-        0xBE => ".",
-        0xBF => "/",
-        _ => "",
-    };
-    if !named.is_empty() {
-        return named.to_owned();
-    }
-    match vk {
-        0x30..=0x39 | 0x41..=0x5A => {
-            char::from_u32(u32::from(vk)).map_or_else(String::new, String::from)
-        }
-        0x60..=0x69 => format!("Num\u{a0}{}", vk - 0x60),
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        _ => format!("Key\u{a0}0x{vk:02X}"),
-    }
-}
-
-/// The actions a hotkey can trigger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HotkeyAction {
-    SaveClip,
-    SaveShortClip,
-    ToggleReplayBuffer,
-    ToggleRecording,
-    Bookmark,
-}
-
-impl HotkeyAction {
-    pub const ALL: [Self; 5] = [
-        Self::SaveClip,
-        Self::SaveShortClip,
-        Self::Bookmark,
-        Self::ToggleRecording,
-        Self::ToggleReplayBuffer,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::SaveClip => "Save clip",
-            Self::SaveShortClip => "Save short clip",
-            Self::ToggleReplayBuffer => "Replay buffer on/off",
-            Self::ToggleRecording => "Start/stop recording",
-            Self::Bookmark => "Bookmark",
-        }
-    }
-}
-
-/// One binding per action; `None` leaves the action without a hotkey.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HotkeySettings {
-    pub bindings: BTreeMap<HotkeyAction, Option<Hotkey>>,
-}
-
-impl HotkeySettings {
-    pub fn binding(&self, action: HotkeyAction) -> Option<Hotkey> {
-        self.bindings.get(&action).copied().flatten()
-    }
-}
-
-impl Default for HotkeySettings {
-    fn default() -> Self {
-        const VK_F7: u16 = 0x76;
-        const VK_F8: u16 = 0x77;
-        const VK_F9: u16 = 0x78;
-        let bindings = BTreeMap::from([
-            (HotkeyAction::SaveClip, Some(Hotkey::key(Modifiers::NONE, VK_F8))),
-            (HotkeyAction::SaveShortClip, Some(Hotkey::key(Modifiers::SHIFT, VK_F8))),
-            (HotkeyAction::Bookmark, Some(Hotkey::key(Modifiers::NONE, VK_F7))),
-            (HotkeyAction::ToggleRecording, Some(Hotkey::key(Modifiers::NONE, VK_F9))),
-            (HotkeyAction::ToggleReplayBuffer, Some(Hotkey::key(Modifiers::CTRL, VK_F9))),
-        ]);
-        Self { bindings }
     }
 }
 
@@ -658,34 +457,10 @@ impl GameChoices {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Theme {
-    Dark,
-    Light,
-    System,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GeneralSettings {
-    pub start_with_windows: bool,
-    /// The short sound after a saved clip (the only feedback while a game runs).
-    pub clip_sound: bool,
-    /// The GPU by adapter LUID; `None` is the GPU that renders the game. Its vendor alone decides
-    /// the encoder (no choice).
-    pub gpu_luid: Option<u64>,
-    pub theme: Theme,
-}
-
-impl Default for GeneralSettings {
-    fn default() -> Self {
-        Self { start_with_windows: false, clip_sound: true, gpu_luid: None, theme: Theme::Dark }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use bsp_i18n::Text;
+
     use super::*;
     use crate::game::GameId;
 
@@ -719,32 +494,6 @@ mod tests {
         assert_eq!(n.recording.clip_length, TimeSpan::from_secs(15));
         assert_eq!(n.recording.rate_control, RateControl::Quality(1));
         assert_eq!(n.integrations.gsi_port, 52_317);
-    }
-
-    /// The merge window went; a file that holds one loads the shipped fight span and
-    /// watch and keeps the rest it stores, and the field leaves the file with the next save.
-    #[test]
-    fn a_stored_merge_window_gives_way_to_the_new_grouping_defaults() {
-        let old = r#"{"auto_clips":{"merge_window":50000000,"cooldown":100000000}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        let rules = s.auto_clips.rules_for(&GameId::new("cs2"), &[]);
-        assert_eq!(rules.fight_span, TimeSpan::from_secs(90));
-        assert_eq!(rules.watch, TimeSpan::from_secs(30));
-        assert_eq!(rules.cooldown, TimeSpan::from_secs(10), "the rest as stored");
-        let saved = serde_json::to_string(&s.normalized()).unwrap();
-        assert!(!saved.contains("merge_window"), "{saved}");
-    }
-
-    /// The encoder choice went. A file that names one (as older builds wrote it) loads with the
-    /// rest it stores, and the field leaves the file with the next save: `Settings` ignores fields
-    /// it does not know.
-    #[test]
-    fn a_stored_encoder_choice_is_ignored_and_leaves_the_file() {
-        let old = r#"{"general":{"gpu_luid":7,"encoder_backend":"media_foundation"}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        assert_eq!(s.general.gpu_luid, Some(7), "the rest as stored");
-        let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("encoder_backend"), "{saved}");
     }
 
     /// A game's stored grouping values and seconds stay in their ranges, its fight span within
@@ -806,35 +555,18 @@ mod tests {
     /// Two modes of a game: one with a switch, off by default, and one without.
     const CASUAL: ModeDef = ModeDef {
         key: "casual",
-        label: "Casual",
-        in_a_match: "Casual",
+        label: Text::plain("Casual"),
+        in_a_match: Text::plain("Casual"),
         on_by_default: false,
         switch: true,
     };
     const OTHER: ModeDef = ModeDef {
         key: "other",
-        label: "Other modes",
-        in_a_match: "this mode",
+        label: Text::plain("Other modes"),
+        in_a_match: Text::plain("this mode"),
         on_by_default: true,
         switch: false,
     };
-
-    /// A file without choices loads the defaults and keeps every other value the user set.
-    #[test]
-    fn a_file_without_game_choices_loads_their_defaults_and_keeps_the_rest() {
-        let old = r#"{"integrations":{"installed":["cs2"],"gsi_port":50000},
-                      "recording":{"frame_rate":240},"auto_clips":{"min_kills":3}}"#;
-        let s: Settings = serde_json::from_str(old).unwrap();
-        let cs2 = GameId::new("cs2");
-        assert_eq!(s.integrations.installed, BTreeSet::from([cs2.clone()]));
-        assert_eq!(s.integrations.gsi_port, 50_000);
-        let tiers = s.auto_clips.games[&cs2].events["multi_kill"].tiers.as_deref();
-        assert_eq!((s.recording.frame_rate, tiers), (240, Some(&[3, 4, 5][..])));
-        assert!(s.integrations.games.is_empty());
-        assert!(!s.integrations.auto_clips_in(&cs2, &CASUAL));
-        assert!(s.integrations.auto_clips_in(&cs2, &OTHER));
-        assert_eq!(s.integrations.language(&cs2), None);
-    }
 
     #[test]
     fn a_choice_is_stored_only_while_it_differs_from_the_default() {
@@ -878,25 +610,6 @@ mod tests {
         assert!(!s.integrations.report_on(&game, true), "off against an on default is stored");
     }
 
-    /// A user's choice holds whatever the game's default: a file of the time VALORANT's report
-    /// was on by default keeps a user's "off", and a "true" stays on after the default fell.
-    #[test]
-    fn a_stored_report_choice_wins_over_the_default() {
-        let game = GameId::new("valorant");
-        for (choice, on) in [("false", false), ("true", true)] {
-            let json =
-                format!(r#"{{"integrations":{{"games":{{"valorant":{{"report":{choice}}}}}}}}}"#);
-            let s: Settings = serde_json::from_str(&json).unwrap();
-            for by_default in [false, true] {
-                assert_eq!(
-                    s.integrations.report_on(&game, by_default),
-                    on,
-                    "{choice} {by_default}"
-                );
-            }
-        }
-    }
-
     /// A mode the game names without a switch makes auto clips as its default says, and no
     /// choice for it hides in the file.
     #[test]
@@ -914,19 +627,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_the_library_choices_shows_the_best_clip_big_and_previews_moments() {
+    fn a_file_without_the_library_choices_takes_the_defaults() {
         let s: Settings = serde_json::from_str(r#"{"general":{"clip_sound":false}}"#).unwrap();
         assert_eq!(s.library, LibrarySettings::default());
-        assert!(s.library.best_clip_big);
-        assert_eq!(s.library.hover_preview, HoverPreview::Moments);
-        assert_eq!(s.library.sort, LibrarySort::NewestFirst);
         let json = r#"{"library":{"hover_preview":"whole_clip","sort":"oldest_first"}}"#;
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.library.hover_preview, HoverPreview::WholeClip);
         assert_eq!((s.library.best_clip_big, s.library.sort), (true, LibrarySort::OldestFirst));
         assert_eq!(s.library.tile_size, TileSize::Medium, "an older file keeps today's wall");
-        let s: Settings = serde_json::from_str(r#"{"library":{"tile_size":"largest"}}"#).unwrap();
-        assert_eq!(s.library.tile_size, TileSize::Largest);
     }
 
     /// The wall's keys step the size one at a time and stop at the ends.
@@ -937,19 +645,5 @@ mod tests {
         assert_eq!(TileSize::Large.stepped(5), TileSize::Largest);
         assert_eq!(TileSize::Small.stepped(-3), TileSize::Smallest);
         assert_eq!(TileSize::Small.stepped(0), TileSize::Small);
-        let labels = TileSize::ALL.map(TileSize::label);
-        assert_eq!(labels, ["Smallest", "Small", "Medium", "Large", "Largest"]);
-    }
-
-    #[test]
-    fn settings_round_trip() {
-        let mut s = Settings::default();
-        s.auto_clips.edit(&GameId::new("cs2"), &[], |rules| {
-            rules.cooldown = TimeSpan::from_secs(30);
-        });
-        s.library.hover_preview = HoverPreview::Off;
-        s.library.tile_size = TileSize::Small;
-        let json = serde_json::to_string_pretty(&s).unwrap();
-        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
     }
 }

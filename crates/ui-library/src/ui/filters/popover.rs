@@ -23,6 +23,7 @@
 //! [`MAX_ROWS`] value rows at the right; a searched list keeps that height while the user types, so
 //! the popover does not shrink under the pointer.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
     Area, Color32, Context, EventFilter, Id, Key, Modifiers, Order, Rect, Response, ScrollArea,
@@ -57,7 +58,6 @@ const RULE: f32 = 1.0 + 2.0 * tokens::MENU_PAD;
 /// The value rows that show at once; a longer list scrolls and is searched (our own number).
 pub const MAX_ROWS: usize = 8;
 const SEARCH_GAP: f32 = tokens::SPACE_XS;
-const SEARCH_HINT: &str = "Find in list";
 /// Between a row's parts, and the share of a field's row its value may take.
 const PART_GAP: f32 = tokens::GAP_10;
 const VALUE_SHARE: f32 = 0.6;
@@ -307,10 +307,10 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         top += ROW;
     }
     let is_on = shown.filter.favourites;
-    let look = Look { label: "Favourites", tail: Tail::Check(is_on), is_lit: false };
+    let words = Field::Favourites.label();
+    let look = Look { label: words, tail: Tail::Check(is_on), is_lit: false };
     let response = row(ui, (id().with("favourites"), row_at(top)), &look, shown);
-    response
-        .widget_info(|| WidgetInfo::selected(Role::MenuItemCheckBox, true, is_on, "Favourites"));
+    response.widget_info(|| WidgetInfo::selected(Role::MenuItemCheckBox, true, is_on, words));
     drawn.stop(open, &response, true);
     if response.clicked() {
         drawn.act = Some(Act::Favourites);
@@ -320,19 +320,20 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
     let line = Stroke::new(1.0, shown.palette.line);
     ui.painter().hline(left..=right, save - RULE / 2.0, line);
     ui.painter().vline(right + RULE / 2.0, frame.top() + PAD..=frame.bottom() - PAD, line);
-    let save_look = Look { label: "Save as collection", tail: Tail::Check(false), is_lit: false };
+    let words = t!("filters.save");
+    let save_look = Look { label: words, tail: Tail::Check(false), is_lit: false };
     if shown.can_save {
         let response = row(ui, (id().with("save"), row_at(save)), &save_look, shown);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Save as collection"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
         drawn.stop(open, &response, true);
         if response.clicked() {
             drawn.act = Some(Act::SaveAsCollection);
         }
     } else {
         let response = ui.interact(row_at(save), id().with("save"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, false, "Save as collection"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, false, words));
         let ink = shown.palette.text_control.gamma_multiply(tokens::DISABLED_ALPHA);
-        let words = text::line(ui, "Save as collection", TypeRole::Body.font(), ink, f32::INFINITY);
+        let words = text::line(ui, words, TypeRole::Body.font(), ink, f32::INFINITY);
         let at =
             pos2(row_at(save).left() + ROW_PAD, row_at(save).center().y - words.size().y / 2.0);
         ui.painter().galley(at, words, ink);
@@ -345,7 +346,9 @@ fn clear_all(ui: &Ui, rect: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mu
     let is_enabled = shown.filter.is_scoped();
     let sense = if is_enabled { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, id().with("clear"), sense);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, is_enabled, "Clear all filters"));
+    response.widget_info(|| {
+        WidgetInfo::labeled(Role::Button, is_enabled, t!("filters.clear_all_name"))
+    });
     lock_keys(ui, &response);
     let ink = shown.palette.text_control;
     let ink = if is_enabled { ink } else { ink.gamma_multiply(tokens::DISABLED_ALPHA) };
@@ -353,7 +356,7 @@ fn clear_all(ui: &Ui, rect: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mu
         let fill = fill(&response, false, &shown.palette);
         ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, fill);
     }
-    let words = text::line(ui, "Clear all", TypeRole::Body.font(), ink, f32::INFINITY);
+    let words = text::line(ui, t!("filters.clear_all"), TypeRole::Body.font(), ink, f32::INFINITY);
     let at = pos2(rect.left() + ROW_PAD, rect.center().y - words.size().y / 2.0);
     ui.painter().galley(at, words, ink);
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
@@ -372,7 +375,7 @@ fn values(ui: &mut Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &
     if shown.has_search {
         let rect = Rect::from_min_max(pos2(left, top), pos2(right, top + tokens::HEAD_CONTROL));
         let response = ui_widgets::within(ui, rect, |ui| {
-            let look = (SEARCH_HINT, SearchLook::Header);
+            let look = (t!("filters.find"), SearchLook::Header);
             field::search_field(ui, &mut open.query, look, rect.width())
         });
         if open.focus == Some(Stop::Search) {
@@ -427,7 +430,8 @@ fn value_rows(ui: &mut Ui, shown: &Shown<'_>, open: &mut Open, drawn: &mut Drawn
     if found.is_empty() {
         let rect = next(ui);
         let ink = shown.palette.text_secondary;
-        let words = text::line(ui, "No match", TypeRole::Body.font(), ink, f32::INFINITY);
+        let words =
+            text::line(ui, t!("filters.no_match"), TypeRole::Body.font(), ink, f32::INFINITY);
         let at = pos2(rect.left() + ROW_PAD, rect.center().y - words.size().y / 2.0);
         ui.painter().galley(at, words, ink);
     }

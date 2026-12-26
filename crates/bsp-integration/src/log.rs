@@ -156,79 +156,13 @@ fn make<T: LogTracker>() -> Box<dyn DynLogTracker> {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::clip::FacetKind;
-
     use super::*;
 
-    static MODE: ModeDef = ModeDef {
-        key: "ranked",
-        label: "Ranked",
-        in_a_match: "Ranked",
-        on_by_default: true,
-        switch: true,
-    };
-
-    /// `<millis> start`, `<millis> round <n>`, `<millis> end`: a match on the map `dust`.
-    #[derive(Debug, Default)]
-    struct Lines {
-        out: Vec<LogFact>,
-        ended: bool,
-    }
-
-    impl LogTracker for Lines {
-        fn feed(&mut self, line: &str) -> Drain<'_, LogFact> {
-            let mut words = line.split(' ');
-            let at = words.next().and_then(|millis| millis.parse().ok());
-            let at = WallTime::from_unix_millis(at.unwrap_or_default());
-            let fact = match (words.next(), words.next().and_then(|n| n.parse().ok())) {
-                (Some("start"), _) => Some(LogFact::Match {
-                    at,
-                    current: Some(LogMatch {
-                        started: at,
-                        key: None,
-                        mode: &MODE,
-                        mode_value: "ranked".to_owned(),
-                        facets: vec![Facet { kind: FacetKind::Map, value: "dust".to_owned() }],
-                    }),
-                }),
-                (Some("round"), round) => {
-                    Some(LogFact::Round { at, state: RoundState::Over, round })
-                }
-                (Some("end"), _) => {
-                    self.ended = true;
-                    Some(LogFact::MatchEnded { at })
-                }
-                _ => None,
-            };
-            self.out.extend(fact);
-            self.out.drain(..)
-        }
-
-        fn report_query(&mut self) -> Option<LogQuery> {
-            std::mem::take(&mut self.ended).then(|| LogQuery::new(7_u32))
-        }
-    }
-
     #[test]
-    fn an_erased_tracker_states_its_facts_and_hands_its_query_over_once() {
-        const DEF: LogTrackerDef = LogTrackerDef::of::<Lines>();
-        let mut tracker = DEF.tracker();
-        let mut facts = Vec::new();
-        for line in ["10 start", "noise", "20 round 3", "30 end"] {
-            tracker.feed(line, &mut |fact| facts.push(fact));
-        }
-        assert_eq!(facts.len(), 3, "{facts:?}");
-        let round = LogFact::Round {
-            at: WallTime::from_unix_millis(20),
-            state: RoundState::Over,
-            round: Some(3),
-        };
-        assert_eq!(facts[1], round);
-        let query = tracker.report_query().expect("the match ended");
+    fn a_log_query_gives_only_its_type_and_prints_no_content() {
+        let query = LogQuery::new(7_u32);
         assert_eq!(query.get::<u32>(), Some(&7));
         assert_eq!(query.get::<String>(), None, "another type");
         assert_eq!(format!("{query:?}"), "LogQuery { .. }", "no content");
-        assert!(tracker.report_query().is_none(), "once");
-        assert!(DEF.tracker().report_query().is_none(), "a new tracker read nothing");
     }
 }

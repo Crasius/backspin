@@ -153,7 +153,7 @@ impl ValorantLog {
         };
         let Some((mode, folder)) = url_option(update, "game=").and_then(Mode::of) else { return };
         let map = between(update, "[Map Name: ", &[" |", "]"]).unwrap_or_default();
-        let shown = if mode.def.switch { mode.def.label } else { folder };
+        let shown = if mode.def.switch { mode.def.label.source() } else { folder };
         let mut facets = vec![Facet { kind: FacetKind::Mode, value: shown.to_owned() }];
         if !map.is_empty() {
             facets.push(Facet { kind: FacetKind::Map, value: map_name(map).to_owned() });

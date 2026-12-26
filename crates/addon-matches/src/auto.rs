@@ -63,7 +63,7 @@ impl Desk {
             match cs2::feed::open(&folder, sink) {
                 Ok(feed) => (self.feed, self.cs2_problem) = (Some(feed), None),
                 Err(problem) => {
-                    tracing::warn!("{problem}");
+                    tracing::warn!("{}", problem.source());
                     self.cs2_problem = Some(problem);
                 }
             }

@@ -1,6 +1,7 @@
 //! repo-lint: the repository rules that clippy cannot check (file length, type and module names,
 //! crate dependency direction, unsafe placement, folder budgets, manifest hygiene, anti-cheat-safe
-//! Win32 use, no add-on code and no library loading in the base, no video decoder on the CPU).
+//! Win32 use, no add-on code and no library loading in the base, no video decoder on the CPU, no
+//! test that waits on time).
 //! Each rule has a stable id (RL001..), documented with Rule, Why and Enforced by in the README.
 //!
 //! Usage: `cargo run -p repo-lint -- [--base <rev>] [PATH...]`. PATHs limit the checks to files
@@ -20,6 +21,7 @@ mod manifest;
 mod repo;
 mod scope;
 mod source_rules;
+mod test_clock;
 mod tree;
 
 use std::collections::BTreeMap;

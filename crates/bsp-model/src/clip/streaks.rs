@@ -16,6 +16,7 @@
 use super::{FacetKind, Sidecar, kinds};
 use crate::event::RoundState;
 use crate::time::TimeSpan;
+use bsp_i18n::t;
 
 /// How long after a kill the next one still goes on with the run.
 const NEXT: TimeSpan = TimeSpan::from_secs(10);
@@ -86,11 +87,11 @@ fn league(kills: &[TimeSpan], apart: impl Fn(TimeSpan, TimeSpan) -> TimeSpan) ->
 /// What League of Legends calls the kill of the number `run` in a run.
 pub fn league_name(run: usize) -> &'static str {
     match run {
-        0 | 1 => "Kill",
-        2 => "Double kill",
-        3 => "Triple kill",
-        4 => "Quadra kill",
-        _ => "Pentakill!",
+        0 | 1 => t!("streaks.kill"),
+        2 => t!("streaks.double"),
+        3 => t!("streaks.triple"),
+        4 => t!("streaks.quadra"),
+        _ => t!("streaks.penta"),
     }
 }
 

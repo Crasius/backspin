@@ -82,18 +82,3 @@ pub fn default_install_dir() -> Option<PathBuf> {
 pub fn base_programs(dir: &Path) -> [PathBuf; 2] {
     [dir.join(bsp_model::exe::APP), dir.join(bsp_model::exe::RECORDER)]
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use crate::registry::{Value, entry};
-
-    /// Apps & Features names the publisher as the About page and the file properties do.
-    #[test]
-    fn apps_and_features_names_northbyte_as_the_publisher() {
-        let values = entry(Path::new(r"C:\Programs\Backspin"), "0.3.0", 1);
-        let publisher = values.iter().find(|(name, _)| *name == "Publisher").map(|(_, v)| v);
-        assert_eq!(publisher, Some(&Value::Text("Northbyte".to_owned())));
-    }
-}

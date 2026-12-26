@@ -66,9 +66,12 @@ mod jobs;
 use std::sync::Arc;
 
 use bsp_addon::message::Status;
+use bsp_addon_kit::language::Said;
 use bsp_cloud::KeyStore;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
+use bsp_cloud::wait::Timing;
+use bsp_i18n::Text;
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
@@ -95,6 +98,7 @@ pub(crate) const SWEEP_RETRY: TimeSpan = TimeSpan::from_secs(3600);
 pub(crate) struct ControlSetup {
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) timing: Timing,
     pub(crate) keys: KeyStore,
     /// The base's settings: the add-on's switch and the library's folders.
     pub(crate) settings: Settings,
@@ -106,6 +110,8 @@ pub(crate) struct ControlSetup {
     pub(crate) board: Board,
     /// What the front and the settings page read.
     pub(crate) facts: Arc<Facts>,
+    /// Has the open views drawn again (`bsp_addon_kit::language`).
+    pub(crate) draw_again: Box<dyn Fn()>,
 }
 
 enum Flow {
@@ -118,6 +124,8 @@ enum Flow {
 pub(crate) struct Control {
     paths: AppPaths,
     clock: Arc<dyn Clock>,
+    /// How a job's waits follow `clock`.
+    timing: Timing,
     keys: KeyStore,
     /// The add-on's switch in the base's settings.
     enabled: bool,
@@ -159,6 +167,11 @@ pub(crate) struct Control {
     uploaded: Vec<ClipId>,
     /// The waits the log has told (`wait`).
     waits: wait::WaitLog,
+    /// Why nothing goes up, as the last round's status says it.
+    waits_for: Option<Text>,
+    /// The language the last round spoke (`bsp_addon_kit::language`).
+    said: Said,
+    draw_again: Box<dyn Fn()>,
 }
 
 impl Control {
@@ -166,6 +179,7 @@ impl Control {
         let ControlSetup {
             paths,
             clock,
+            timing,
             keys,
             settings,
             cloud,
@@ -174,12 +188,14 @@ impl Control {
             gates,
             board,
             facts,
+            draw_again,
         } = setup;
         let due = Due::new(paths.clone().with_storage(&settings.storage));
         let started = clock.now();
         let mut control = Self {
             paths,
             clock,
+            timing,
             keys,
             enabled: false,
             cloud: CloudSettings::default(),
@@ -206,6 +222,9 @@ impl Control {
             rates: Rates::default(),
             uploaded: Vec::new(),
             waits: wait::WaitLog::default(),
+            waits_for: None,
+            said: Said::now(),
+            draw_again,
         };
         control.apply(&settings, cloud);
         control
@@ -240,12 +259,14 @@ impl Control {
         let module = self.gates.module(&asked);
         let ends = matches!(module, Err(WaitReason::ModuleOff | WaitReason::NoTarget));
         let no_target = matches!(module, Err(WaitReason::NoTarget));
-        let new = self.clock.now().since(self.started) < RECONNECT;
-        if no_target && !self.quit && (new || self.board.has_apps()) {
-            // An app is connected and may set a target up on the settings page.
+        let age = self.clock.now().since(self.started);
+        let new = (age < RECONNECT).then(|| RECONNECT - age);
+        if no_target && !self.quit && (new.is_some() || self.board.has_apps()) {
+            // An app is connected and may set a target up on the settings page. Its leaving is mail
+            // (`Mail::Gone`), and the pipe names it no more by then.
             jobs::stop(self, Which::All);
-            status::publish(self, module.err());
-            return Flow::Wait(Some(RECONNECT));
+            self.publish(module.err());
+            return Flow::Wait(new);
         }
         if self.quit || ends {
             if !self.running.is_empty() {
@@ -263,11 +284,21 @@ impl Control {
         // refused (`crate::clip::actions`).
         self.gates.recorder.connect(self.clock.now());
         let (reason, wait) = self.advance(module);
-        status::publish(self, reason);
+        self.publish(reason);
         if self.gates.recorder.connected() {
             return Flow::Wait(wait);
         }
         Flow::Wait(Some(wait.map_or(RECONNECT, |wait| wait.min(RECONNECT))))
+    }
+
+    /// Step 5 of a round: the status, the slots and the page's model, and in another language
+    /// than the last round's the open views once more (`bsp_addon_kit::language`).
+    fn publish(&mut self, reason: Option<WaitReason>) {
+        let another_language = self.said.changes();
+        status::publish(self, reason);
+        if another_language {
+            (self.draw_again)();
+        }
     }
 
     /// Steps 2 to 4 of a round: the reason nothing more goes up, and how long to sleep.
@@ -277,8 +308,11 @@ impl Control {
     ) -> (Option<WaitReason>, Option<TimeSpan>) {
         if let Err(reason) = module {
             jobs::stop(self, Which::All);
-            let wait = if reason == WaitReason::NotTested { self.test_wait() } else { None };
-            return (Some(reason), wait);
+            // Its result comes as mail (`asks`).
+            if reason == WaitReason::NotTested {
+                asks::test_target(self);
+            }
+            return (Some(reason), None);
         }
         match self.live.as_ref().map(|live| &live.s3) {
             Some(Ok(_)) if self.halted.is_none() => {}
@@ -421,18 +455,6 @@ impl Control {
         Some(wait.map_or(read, |wait| wait.min(read)))
     }
 
-    /// The target waits for its connection test (`asks`): test it while no game runs. How long
-    /// to sleep: until the test's mail, the recorder's next report or the next try to reach it.
-    fn test_wait(&mut self) -> Option<TimeSpan> {
-        if !self.gates.recorder.connected() {
-            return Some(RECONNECT);
-        }
-        if self.gates.recorder.no_game() {
-            asks::test_target(self);
-        }
-        None
-    }
-
     /// How long to sleep with nothing to do: until the library is worth another read or the
     /// sweep is due; during a game until mail comes, or until the plan's next change while a
     /// clip the user asked for waits for its video to settle; without the recorder until the
@@ -464,6 +486,7 @@ impl Control {
             // The round after it looks at the stepped clock (`crate::mailbox`).
             Mail::Tick => {}
             Mail::Command { client, command } => asks::on_command(self, client, &command),
+            Mail::Gone { client } => self.board.gone(client),
             Mail::Recorder(state) => {
                 self.gates.recorder.report(&state, self.clock.now());
                 self.facts.set_no_game(self.gates.recorder.no_game());

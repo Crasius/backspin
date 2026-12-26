@@ -25,6 +25,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
 use bsp_model::collection::{Collections, Edit};
 use bsp_store::AppPaths;
@@ -35,7 +36,7 @@ use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
 use ui_editor::overlay_export::{ExportFailure, ExportWatch};
 use ui_library::Writes;
 
-use crate::app::Recorder;
+use crate::app::{Pause, Recorder};
 
 /// The variable that makes a start a shot start: the data folder.
 pub const DATA_VAR: &str = "BSP_SHOT_DATA";
@@ -58,6 +59,7 @@ pub fn recorder() -> Recorder {
         pipe: format!(r"\\.\pipe\Backspin-shot-{}", std::process::id()),
         exe: PathBuf::from(bsp_model::exe::RECORDER),
         start: Box::new(|| Err(refused())),
+        pause: Pause::default(),
     }
 }
 
@@ -133,8 +135,8 @@ impl ClipFiles for NoWrites {
         Err(refused())
     }
 
-    fn save_trimmed(&self, _plan: ExportPlan, _source: &Path) -> Result<ClipEntry, String> {
-        Err(REFUSED.to_owned())
+    fn save_trimmed(&self, _plan: ExportPlan, _source: &Path) -> Result<ClipEntry, Kept> {
+        Err(REFUSED.into())
     }
 
     fn save_parts(
@@ -142,12 +144,12 @@ impl ClipFiles for NoWrites {
         _plans: Vec<ExportPlan>,
         _source: &Path,
         _made: &mut dyn FnMut(ClipEntry),
-    ) -> Result<(), String> {
-        Err(REFUSED.to_owned())
+    ) -> Result<(), Kept> {
+        Err(REFUSED.into())
     }
 
-    fn cut(&self, _entry: &ClipEntry, _plan: &CutPlan) -> Result<ClipEntry, String> {
-        Err(REFUSED.to_owned())
+    fn cut(&self, _entry: &ClipEntry, _plan: &CutPlan) -> Result<ClipEntry, Kept> {
+        Err(REFUSED.into())
     }
 
     fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {

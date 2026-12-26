@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
@@ -21,8 +22,7 @@ use super::super::ui::places::size;
 use super::step::{Case, Facts, Step};
 
 /// What the user reads when the move the last start left does not read.
-pub const UNREAD: &str = "Backspin could not read how far the move of your clips was, so it does \
-    not go on. Your clips are safe where they are. Start the move again in Settings, Storage.";
+pub const UNREAD: Text = text!("moves.unread");
 
 /// What stays free on the drive beside the clip being moved (our own): the recorder writes there.
 const RESERVE: u64 = 1_000_000_000;
@@ -58,7 +58,7 @@ pub struct Run {
     pub failed: Vec<Failed>,
     /// Why it waits for the user's "Continue".
     #[serde(default)]
-    pub held: Option<String>,
+    pub held: Option<Kept>,
     /// The user stopped it; the clip on its way is put away first.
     #[serde(default)]
     pub stopping: bool,
@@ -72,7 +72,7 @@ pub struct Run {
 pub struct Failed {
     pub clip: ClipId,
     pub title: String,
-    pub reason: String,
+    pub reason: Kept,
 }
 
 impl Run {
@@ -101,9 +101,9 @@ pub fn load(file: &Path) -> (Option<Run>, bool) {
 }
 
 /// Writes `run`; the sentence when it cannot.
-pub fn save(file: &Path, run: Option<&Run>) -> Result<(), String> {
+pub fn save(file: &Path, run: Option<&Run>) -> Result<(), Kept> {
     json_file::save_json(file, &run)
-        .map_err(|error| format!("Backspin could not write down how far the move is: {error}."))
+        .map_err(|error| kept!("moves.unsaved", error = error.to_string()))
 }
 
 /// What a worker needs for a look at the clip on its way.
@@ -133,9 +133,9 @@ pub struct Looked {
 #[derive(Debug)]
 pub enum Unable {
     /// The clip cannot go; the next one can.
-    Clip(String),
+    Clip(Kept),
     /// The move cannot go on.
-    Move(String),
+    Move(Kept),
 }
 
 /// Reads the clip, decides its next step and writes down what the step needs (module doc).
@@ -150,7 +150,7 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
             save(&file, Some(&run)).map_err(Unable::Move)?;
             return Ok(Looked { run, step: Step::Done, entry: None });
         }
-        Err(error) => return Err(Unable::Clip(format!("The clip could not be read: {error}."))),
+        Err(error) => return Err(Unable::Clip(kept!("clip_unread", error = error.to_string()))),
     };
     let is_here = video.exists();
     let facts = Facts::of(&entry, is_here, (run.from.as_str(), run.to.as_str()));
@@ -178,19 +178,19 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
 
 /// Whether the drives take a clip of `clip` bytes: the drive of `video` its video, and the drive of
 /// `cache` the parts its add-on holds while it fetches it, which is all of the clip at the end.
-fn room((video, cache): (&Path, &Path), clip: ByteSize, free: FreeSpace) -> Result<(), String> {
+fn room((video, cache): (&Path, &Path), clip: ByteSize, free: FreeSpace) -> Result<(), Kept> {
     let drive = |path: &Path| path.components().next().map(|drive| drive.as_os_str().to_owned());
     let folder = video.parent().unwrap_or(video);
     let clip = clip.as_bytes();
     if drive(folder) == drive(cache) {
-        return fits("your clips", folder, clip.saturating_mul(2), free);
+        return fits(text!("moves.drive_clips"), folder, clip.saturating_mul(2), free);
     }
-    fits("your clips", folder, clip, free)?;
-    fits("Backspin's own files", cache, clip, free)
+    fits(text!("moves.drive_clips"), folder, clip, free)?;
+    fits(text!("moves.drive_own"), cache, clip, free)
 }
 
 /// Whether the drive of `folder`, which holds `what`, takes `bytes` and keeps [`RESERVE`].
-fn fits(what: &str, folder: &Path, bytes: u64, free: FreeSpace) -> Result<(), String> {
+fn fits(what: Text, folder: &Path, bytes: u64, free: FreeSpace) -> Result<(), Kept> {
     // A drive that does not say is left to the fetch, which fails without harm.
     let Ok(free) = free(folder) else { return Ok(()) };
     let needs = bytes.saturating_add(RESERVE);
@@ -198,12 +198,12 @@ fn fits(what: &str, folder: &Path, bytes: u64, free: FreeSpace) -> Result<(), St
         return Ok(());
     }
     let (free, needs) = (size(free.as_bytes()), size(needs));
-    Err(format!("The drive of {what} has {free} free, and moving this clip needs {needs}."))
+    Err(kept!("moves.no_room", what = &Kept::from(what), free = free, needs = needs))
 }
 
 /// Says in the clip's sidecar that the user moved it away from `addon`, so that add-on does not
 /// upload it again by itself (`Sidecar::moved_from`), or takes that back.
-fn mark(entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), String> {
+fn mark(entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), Kept> {
     if entry.sidecar.moved_from.contains(addon) == left {
         return Ok(());
     }
@@ -213,7 +213,7 @@ fn mark(entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), String> {
             sidecar.moved_from.push(addon.clone());
         }
     });
-    changed.map(drop).map_err(|error| format!("The clip's file could not be written: {error}."))
+    changed.map(drop).map_err(|error| kept!("moves.unmarked", error = error.to_string()))
 }
 
 #[cfg(test)]
@@ -244,6 +244,7 @@ mod tests {
         let cache = |drive: char| PathBuf::from(format!(r"{drive}:\Local\addons\cloud-s3"));
         let ask = |video: char, held: char, gb: u64| {
             room((&clips(video), &cache(held)), ByteSize::from_bytes(gb * GB), free)
+                .map_err(|why| why.said())
         };
         assert_eq!(
             (ask('C', 'C', 4), ask('D', 'C', 2), ask('C', 'D', 2)),

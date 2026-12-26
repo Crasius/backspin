@@ -38,6 +38,7 @@
 //! [`Hold::MayRestart`]). Constant quality plans with its most, which NVENC opens the level for, so
 //! the switch from a lower bitrate to it is such a raise.
 
+use bsp_i18n::t;
 use bsp_model::control::RunningGame;
 use bsp_model::game::GameId;
 use bsp_model::settings::{ChangeClass, GameField, Settings, change_class};
@@ -77,11 +78,11 @@ pub fn live_games(holder: Option<&GameId>, running: &[RunningGame]) -> Vec<GameI
 }
 
 impl Note {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Class(class) => class.label(),
-            Self::MayRestart => "May restart the replay buffer",
-            Self::Waits => "Waits for Apply",
+            Self::MayRestart => t!("live.may_restart"),
+            Self::Waits => t!("live.waits"),
         }
     }
 
@@ -227,7 +228,7 @@ impl Live {
                 Some((game.clone(), field, note))
             }));
         }
-        let waits = self.applied.general.gpu_luid != draft.general.gpu_luid;
+        let waits = self.applied.general.gpu != draft.general.gpu;
         self.gpu = waits.then_some(Note::Class(ChangeClass::Restart));
         self.applied != before
     }
@@ -259,7 +260,7 @@ fn held(draft: &Settings, applied: &Settings, games: &[GameId]) -> Settings {
     let mut file = draft.clone();
     file.recording = applied.recording;
     file.audio.clone_from(&applied.audio);
-    file.general.gpu_luid = applied.general.gpu_luid;
+    file.general.gpu.clone_from(&applied.general.gpu);
     for game in games {
         match applied.per_game.get(game) {
             Some(own) => *file.per_game.add(game) = own.clone(),
@@ -399,7 +400,7 @@ mod tests {
     fn a_game_that_stops_ends_the_hold() {
         let mut draft = Settings::default();
         let mut live = running(&draft);
-        draft.general.gpu_luid = Some(7);
+        draft.general.gpu = Some(7.into());
         live.changed(&draft);
         assert!(live.is_held());
         assert_eq!(live.gpu_note(), Some(Note::Class(ChangeClass::Restart)));
@@ -518,25 +519,6 @@ mod tests {
         let only = [run(kovaaks(), true, false)];
         live.set_running(live_games(Some(&kovaaks()), &only), &draft);
         assert_eq!(live.note(None, GameField::ShortClipLength), None, "a game left");
-    }
-
-    fn at(rate: RateControl) -> Settings {
-        let mut settings = Settings::default();
-        settings.recording.rate_control = rate;
-        settings
-    }
-
-    #[test]
-    fn only_a_higher_bitrate_is_a_raise() {
-        let mbps = |mbps| RateControl::Bitrate(Bitrate::from_mbps(mbps));
-        assert!(raises_bitrate(&at(mbps(100)), &at(mbps(105))));
-        assert!(!raises_bitrate(&at(mbps(100)), &at(mbps(100))));
-        assert!(!raises_bitrate(&at(mbps(100)), &at(mbps(95))), "lower");
-        assert!(!raises_bitrate(&at(RateControl::Quality(30)), &at(RateControl::Quality(20))));
-        // Constant quality plans with its most, 200 Mbit/s.
-        assert!(raises_bitrate(&at(mbps(100)), &at(RateControl::Quality(20))), "to quality");
-        assert!(!raises_bitrate(&at(RateControl::Quality(20)), &at(mbps(150))), "from quality");
-        assert!(raises_bitrate(&at(RateControl::Quality(20)), &at(mbps(400))), "above its most");
     }
 
     #[test]

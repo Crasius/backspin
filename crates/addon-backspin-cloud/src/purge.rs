@@ -36,8 +36,8 @@ pub(crate) fn run(
     if recorded.is_empty() {
         return Ok(Vec::new());
     }
-    let objects = target.objects().map_err(|error| error.what)?;
-    if target.account().map_err(|error| error.what)? != *account {
+    let objects = target.objects().map_err(|error| error.what.source())?;
+    if target.account().map_err(|error| error.what.source())? != *account {
         return Err("another account is signed in".to_owned());
     }
     let there: HashSet<&str> = objects.iter().map(|object| object.id.as_str()).collect();

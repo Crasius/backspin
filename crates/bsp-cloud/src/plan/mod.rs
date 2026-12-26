@@ -42,10 +42,10 @@
 //! [`SETTLE`] by this clock; it counts as settled, so a wrong clock at save time does not
 //! hold a clip back for ever.
 
+use bsp_i18n::Kept;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
-use serde::{Deserialize, Serialize};
 
 use bsp_model::addon::CLOUD_S3;
 
@@ -57,11 +57,11 @@ pub const SETTLE: TimeSpan = TimeSpan::from_secs(600);
 
 /// A clip the target would not take; the plan skips it until `retry_after` (24 hours in the
 /// architecture) and the status lists it as failed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailedUpload {
     pub clip: ClipId,
     /// Why, in the user's words.
-    pub reason: String,
+    pub reason: Kept,
     pub retry_after: WallTime,
 }
 

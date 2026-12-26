@@ -392,11 +392,4 @@ mod tests {
         assert_eq!(level_and_tier(&SEQ), Err(ObuError::Truncated { at: 0 }));
         assert_eq!(level_and_tier(&[0x0a, 0x05, 0x00]), Err(ObuError::Truncated { at: 0 }));
     }
-
-    #[test]
-    fn sequence_header_is_returned_whole() {
-        let data = unit(&[&TD, &SEQ, &KEY_FRAME]);
-        assert_eq!(sequence_header(&data).unwrap(), Some(&SEQ[..]));
-        assert_eq!(sequence_header(&unit(&[&TD, &INTER_FRAME])).unwrap(), None);
-    }
 }

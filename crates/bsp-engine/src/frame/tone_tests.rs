@@ -1,6 +1,4 @@
-//! Must-tests of the latch (module doc, Signal, Ease, Scope) on chosen thumbnails.
-
-use std::sync::Arc;
+//! Must-tests of the latch (module doc, Signal, Ease) on chosen thumbnails.
 
 use super::*;
 
@@ -76,20 +74,6 @@ fn the_state_eases_from_sdr_to_hdr_over_500_ms_from_the_latching_frame() {
     // A later latch does not restart it.
     latch.observe(at(5_000), true, highlights(&thumbnail(8, TWICE, 0)));
     assert_eq!(latch.state(at(5_100)), ToneState::HDR);
-}
-
-/// The latch belongs to the run (module doc, Scope): the conversion thread of a rebuilt session
-/// gets the same one and goes on in its state; a new run's starts in the SDR state.
-#[test]
-fn the_run_keeps_its_latch_across_sessions_and_a_new_run_starts_open() {
-    let run = Arc::new(ToneLatch::default());
-    let before_rebuild = Arc::clone(&run);
-    before_rebuild.observe(at(0), true, highlights(&thumbnail(8, TWICE, 0)));
-    drop(before_rebuild);
-    let after_rebuild = Arc::clone(&run);
-    assert_eq!(after_rebuild.state(at(60_000)), ToneState::HDR);
-    let next_run = ToneLatch::default();
-    assert_eq!(next_run.state(at(60_000)), ToneState::SDR);
 }
 
 #[test]

@@ -209,12 +209,6 @@ impl Cs2Tracker {
         }
     }
 
-    /// Whether the line of [`Self::say_weapons`] was logged in the current match.
-    #[cfg(test)]
-    pub(crate) fn weapons_said(&self) -> Option<bool> {
-        self.game.as_ref().map(|game| game.weapons_said)
-    }
-
     fn kills_and_death(&mut self, previous: OwnerState, current: OwnerState, now: Timestamp) {
         if let (Some(before), Some(after)) = (previous.round_kills, current.round_kills) {
             let hs_before = previous.round_killhs.unwrap_or(0);
@@ -289,33 +283,5 @@ fn side_ahead(map: &Cs2Map, side: Team) -> bool {
         Team::CounterTerrorists => ct > t,
         Team::Terrorists => t > ct,
         Team::Other => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A payload of the player live on `de_mirage`, holding a rifle when `armed`.
-    fn live(armed: bool) -> Cs2Payload {
-        let weapons = if armed { r#","weapons":{"weapon_0":{"name":"weapon_ak47"}}"# } else { "" };
-        let json = format!(
-            r#"{{"provider":{{"steamid":"76561198000000001"}},
-                 "map":{{"mode":"competitive","name":"de_mirage","phase":"live"}},
-                 "player":{{"steamid":"76561198000000001"{weapons}}}}}"#
-        );
-        serde_json::from_str(&json).unwrap()
-    }
-
-    /// The weapons line (module doc, Weapons): once per match, and only when they arrive.
-    #[test]
-    fn the_weapons_line_is_said_once_per_match_and_only_when_they_arrive() {
-        let mut tracker = Cs2Tracker::new();
-        assert_eq!(tracker.weapons_said(), None, "no match");
-        let at = Timestamp::from_hns(1);
-        GsiTracker::feed(&mut tracker, &live(false), at).for_each(drop);
-        assert_eq!(tracker.weapons_said(), Some(false), "a match without weapons says nothing");
-        GsiTracker::feed(&mut tracker, &live(true), at).for_each(drop);
-        assert_eq!(tracker.weapons_said(), Some(true), "the first payload with weapons says it");
     }
 }

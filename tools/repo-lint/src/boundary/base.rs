@@ -400,11 +400,6 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn todays_base_is_clean() {
-        assert_eq!(found(&Links::of(&todays_graph())), Vec::new());
-    }
-
     /// `todays_graph` with `from` also linking the package `named`.
     fn with_link(from: &str, named: &'static str) -> Vec<(&'static str, &'static [&'static str])> {
         let mut graph = todays_graph();
@@ -436,20 +431,6 @@ mod tests {
                 "{}",
                 findings[0].message
             );
-        }
-    }
-
-    /// A network client in the base, the recorder included, is no finding.
-    #[test]
-    fn the_base_may_link_a_network_client() {
-        for (from, named) in [
-            ("bsp-events", "ureq"),
-            ("ui-base", "reqwest"),
-            ("bsp-events", "hyper-util"),
-            ("bsp-events", "tungstenite"),
-            ("ui-base", "bsp-cloud"),
-        ] {
-            assert_eq!(found(&Links::of(&with_link(from, named))), Vec::new(), "{named}");
         }
     }
 

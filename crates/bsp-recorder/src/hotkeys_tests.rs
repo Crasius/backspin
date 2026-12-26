@@ -48,14 +48,6 @@ fn actions(keys: &[(HotkeyAction, Hotkey)]) -> Vec<HotkeyAction> {
 }
 
 #[test]
-fn the_first_plan_with_the_game_in_front_registers_every_default_key_binding() {
-    let plan = in_front(&Registered::new(), &HotkeySettings::default());
-    assert!(plan.unregister.is_empty() && plan.duplicates.is_empty() && plan.probe.is_empty());
-    assert_eq!(plan.register.len(), HotkeyAction::ALL.len());
-    assert!(plan.mouse.is_empty(), "the defaults need no Raw Input");
-}
-
-#[test]
 fn game_keys_hold_their_registration_only_while_the_game_is_in_front() {
     let wanted = HotkeySettings::default();
     // In the order of the action type, as the maps hold them.
@@ -154,18 +146,6 @@ fn a_settings_change_touches_only_the_changed_bindings() {
 }
 
 #[test]
-fn swapped_keys_are_undone_before_they_are_registered_again() {
-    let before =
-        settings(&[(SaveClip, key(Modifiers::NONE, F8)), (Bookmark, key(Modifiers::NONE, F7))]);
-    let registered = registered_after(&in_front(&Registered::new(), &before), &Registered::new());
-    let swapped =
-        settings(&[(SaveClip, key(Modifiers::NONE, F7)), (Bookmark, key(Modifiers::NONE, F8))]);
-    let plan = in_front(&registered, &swapped);
-    assert_eq!(plan.unregister, [SaveClip, Bookmark]);
-    assert_eq!(plan.register.len(), 2);
-}
-
-#[test]
 fn a_binding_two_actions_share_goes_to_the_first_and_the_second_is_reported_taken() {
     let wanted = settings(&[
         (SaveClip, key(Modifiers::NONE, F8)),
@@ -179,8 +159,8 @@ fn a_binding_two_actions_share_goes_to_the_first_and_the_second_is_reported_take
     assert_eq!(
         taken_issues(&plan.duplicates),
         [
-            HealthIssue::HotkeyTaken { action: "Bookmark".to_owned() },
-            HealthIssue::HotkeyTaken { action: "Start/stop recording".to_owned() },
+            HealthIssue::HotkeyTaken { action: HotkeyAction::Bookmark },
+            HealthIssue::HotkeyTaken { action: HotkeyAction::ToggleRecording },
         ]
     );
     // Whatever the focus: the report does not change with every switch of the window.

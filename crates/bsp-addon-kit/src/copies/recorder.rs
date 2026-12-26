@@ -15,6 +15,7 @@ use bsp_model::stats::RecorderState;
 use bsp_model::time::Timestamp;
 
 use super::mailbox::{Mail, Post};
+use crate::export::InFront;
 use crate::recorder::{self as link, Heard};
 
 /// The pipe to the recorder and what it said (module doc).
@@ -24,11 +25,23 @@ pub(super) struct RecorderLink {
 }
 
 impl RecorderLink {
-    pub(super) fn new<M: Send + 'static>(pipe: String, post: Post<M>) -> Self {
+    /// The link to the recorder's pipe `pipe`; `in_front` hears which games run, on the reader's
+    /// thread.
+    pub(super) fn new<M: Send + 'static>(
+        pipe: String,
+        post: Post<M>,
+        in_front: Arc<InFront>,
+    ) -> Self {
         let on = Arc::new(move |heard| {
             post.send(match heard {
-                Heard::State(state) => Mail::Recorder(state),
-                Heard::Lost => Mail::RecorderLost,
+                Heard::State { state, running } => {
+                    in_front.heard(&running);
+                    Mail::Recorder(state)
+                }
+                Heard::Lost => {
+                    in_front.heard(&[]);
+                    Mail::RecorderLost
+                }
             });
         });
         Self { link: link::RecorderLink::new(pipe, on), watch: GameWatch::new() }

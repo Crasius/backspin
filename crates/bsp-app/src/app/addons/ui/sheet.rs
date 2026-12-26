@@ -17,6 +17,7 @@
 //! - **Trouble** (the view failed, its add-on ended, it stopped answering) shows the sentence in
 //!   the frame and "Close".
 
+use bsp_i18n::{Kept, t};
 use bsp_model::ids::ClipId;
 use egui::{Id, Rect, Sense, Vec2, pos2, vec2};
 use ui_theme::theme::tokens;
@@ -47,7 +48,7 @@ pub fn open(
     addons: &mut Addons,
     held: &mut Option<Held>,
     (addon, view, clip): (&str, &str, ClipId),
-) -> Result<(), String> {
+) -> Result<(), Kept> {
     close(ctx, addons, held);
     let open = addons.open_view(addon, view, Some(clip.to_string()))?;
     *held = Some(Held { addon: addon.to_owned(), open, clip });
@@ -104,7 +105,7 @@ pub fn show(ctx: &egui::Context, body: Rect, addons: &mut Addons, held: &mut Opt
         let PageState::Trouble(_) = state else { return false };
         let size = vec2(120.0, tokens::ROW_CONTROL);
         let below = Rect::from_center_size(pos2(rect.center().x, rect.center().y + 40.0), size);
-        ui_widgets::within(ui, below, |ui| Button::secondary("Close").show(ui)).clicked()
+        ui_widgets::within(ui, below, |ui| Button::secondary(t!("close")).show(ui)).clicked()
     });
     if let Some([main, top]) = addons.view(open).and_then(OpenView::layers) {
         let parent = modal.response.layer_id;

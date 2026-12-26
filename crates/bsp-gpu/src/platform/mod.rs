@@ -2,8 +2,11 @@
 //! hold the policy and the pure math; these modules turn it into calls. COM objects live in owning
 //! wrappers (the `windows` interface types release on drop) and no raw pointer leaves here.
 
+mod adapter_type;
 pub(crate) mod compute;
 pub(crate) mod device;
+#[cfg(test)]
+mod finish;
 pub(crate) mod masks;
 pub(crate) mod priority;
 pub(crate) mod texture;

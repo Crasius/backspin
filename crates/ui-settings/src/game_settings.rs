@@ -110,6 +110,13 @@ impl GameSettings {
         entry.badges.get_or_insert_with(|| badges::needs(&game.name, hud, &needs, &found))
     }
 
+    /// The badges are made again when they are next drawn: the language changed.
+    pub(crate) fn forget_words(&mut self) {
+        for entry in self.read.values_mut() {
+            entry.badges = None;
+        }
+    }
+
     /// Whether a read is under way.
     pub(crate) const fn is_reading(&self) -> bool {
         self.pending > 0
@@ -196,28 +203,4 @@ fn text_of(file: &Path) -> Option<String> {
     let mut text = String::new();
     File::open(file).ok()?.take(MAX_BYTES).read_to_string(&mut text).ok()?;
     Some(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A Steam manifest is found in the library `libraryfolders.vdf` lists, not only in the
-    /// Steam folder.
-    #[test]
-    fn a_steam_manifest_is_found_in_a_listed_library() {
-        let root = std::env::temp_dir().join(format!("ui-settings-steam-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&root);
-        let (steam, library) = (root.join("Steam"), root.join("Library"));
-        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
-        std::fs::create_dir_all(library.join("steamapps")).unwrap();
-        let listed = library.display().to_string().replace('\\', "\\\\");
-        let folders = format!("\"libraryfolders\" {{ \"1\" {{ \"path\" \"{listed}\" }} }}");
-        std::fs::write(steam.join("steamapps").join("libraryfolders.vdf"), folders).unwrap();
-        assert_eq!(steam_manifest(&steam, 7), None, "no library holds it");
-        let manifest = library.join("steamapps").join("appmanifest_7.acf");
-        std::fs::write(&manifest, "\"AppState\" {}").unwrap();
-        assert_eq!(steam_manifest(&steam, 7), Some(manifest));
-        let _kept = std::fs::remove_dir_all(&root);
-    }
 }

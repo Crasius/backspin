@@ -23,12 +23,14 @@ test-support = ["dep:egui_kittest", "egui_kittest/wgpu", "egui_kittest/snapshot"
 # No `eframe` and no Windows crate: an add-on's view draws with this crate and
 # `ui-widgets` in a process that has no window of egui's.
 [dependencies]
+bsp-i18n.workspace = true
 bsp-model.workspace = true
 egui.workspace = true
 resvg.workspace = true
 egui_kittest = { workspace = true, optional = true }
 
 [dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The crate's own tests compile `test_support` by `cfg(test)`, without the feature `test-support`,
 # so they name the renderer features of `test_support::shots` themselves; `cargo test -p ui-theme`

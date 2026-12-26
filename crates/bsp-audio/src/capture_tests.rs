@@ -1,15 +1,16 @@
 //! Device tests. Each captures only the loopback of this test process, never the user's
 //! audio (rule `testing`): the include-tree loopback of our own PID hears what this process
 //! renders and nothing else.
+//!
+//! The clock is a stepped one. A loopback packet is stamped by the device, so a test with sound
+//! starts its clock at the device's own stamp of the tone's start.
 
-use std::time::Duration;
-
-use bsp_model::time::QpcClock;
-use bsp_testkit::Watchdog;
+use bsp_model::time::{ManualClock, WallTime};
 
 use super::*;
 use crate::platform::tone::TonePlayer;
 use crate::queue::{AudioConsumer, QUEUE_CHUNKS, audio_queue};
+use crate::timeline::IDLE_HOLD;
 use crate::{CHANNELS, SAMPLE_RATE};
 
 /// What arrived through the queue.
@@ -19,7 +20,7 @@ struct Received {
 }
 
 /// Pops blocks until `seconds` of audio arrived, checking that they are contiguous; between them
-/// it waits for the capture thread's next push (the test's watchdog is the hang guard).
+/// it waits for the capture thread's next push.
 fn receive(consumer: &mut AudioConsumer, seconds: u32) -> Received {
     let base = TimeBase::new(1, SAMPLE_RATE);
     let wanted = usize::try_from(seconds * SAMPLE_RATE).unwrap() * CHANNELS;
@@ -39,6 +40,25 @@ fn receive(consumer: &mut AudioConsumer, seconds: u32) -> Received {
     Received { first: first.unwrap(), samples }
 }
 
+/// The left channel of the second second of sound: what `consumer` brings from its first sample
+/// that is not silence on, so the time the stream took to open counts for nothing.
+fn second_of_sound(consumer: &mut AudioConsumer) -> Vec<f64> {
+    let second = usize::try_from(SAMPLE_RATE).unwrap();
+    let mut left = Vec::with_capacity(3 * second);
+    while left.len() < 2 * second {
+        while consumer.pop(|block| {
+            let frames = block.frames.as_chunks::<CHANNELS>().0.iter();
+            let samples = frames.map(|&[left, _]| f64::from(left));
+            let sounding = !left.is_empty();
+            left.extend(samples.skip_while(|&sample| !sounding && sample == 0.0));
+        }) {}
+        if left.len() < 2 * second {
+            consumer.await_chunk();
+        }
+    }
+    left[second..2 * second].to_vec()
+}
+
 fn own_tree() -> CaptureSource {
     CaptureSource::GameTree { pid: std::process::id() }
 }
@@ -46,10 +66,13 @@ fn own_tree() -> CaptureSource {
 #[test]
 #[ignore = "audio: opens a process-loopback stream of this test process, which plays nothing"]
 fn own_process_loopback_is_a_gap_free_silent_track() {
-    let _watchdog = Watchdog::new("own_process_loopback", Duration::from_secs(20));
     let (producer, mut consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
+    let clock = ManualClock::default();
     let capture =
-        AudioCapture::start(AudioTrackKind::Game, own_tree(), QpcClock, producer).unwrap();
+        AudioCapture::start(AudioTrackKind::Game, own_tree(), clock.clone(), producer).unwrap();
+    // Process loopback brings no packet while the tree plays nothing (`crate::timeline`), so the
+    // silence is what the capture thread fills up to its clock.
+    clock.advance(TimeSpan::from_secs(2) + IDLE_HOLD);
     let received = receive(&mut consumer, 2);
     let stats = capture.stats();
     drop(capture);
@@ -62,21 +85,17 @@ fn own_process_loopback_is_a_gap_free_silent_track() {
 #[test]
 #[ignore = "audio: plays a -70 dBFS 1 kHz tone on the default output device; run it by hand"]
 fn own_process_loopback_hears_the_tone_this_process_renders() {
-    let _watchdog = Watchdog::new("own_process_tone", Duration::from_secs(20));
     let (producer, mut consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
-    let capture =
-        AudioCapture::start(AudioTrackKind::Game, own_tree(), QpcClock, producer).unwrap();
     // -70 dBFS: far below what anyone hears at a normal listening level.
     let amplitude = 10_f64.powf(-70.0 / 20.0);
     let tone = TonePlayer::start(1000.0, amplitude).unwrap();
-    let received = receive(&mut consumer, 2);
+    let clock = ManualClock::new(tone.heard(), WallTime::default());
+    let capture = AudioCapture::start(AudioTrackKind::Game, own_tree(), clock, producer).unwrap();
+    let left = second_of_sound(&mut consumer);
     tone.finish().unwrap();
     let stats = capture.stats();
     drop(capture);
     eprintln!("own-process tone: {stats:?}");
-    // The last second, well after the tone started.
-    let tail = &received.samples[received.samples.len() - 2 * 48_000..];
-    let left: Vec<f64> = tail.as_chunks::<2>().0.iter().map(|&[l, _]| f64::from(l)).collect();
     let rms = (left.iter().map(|s| s * s).sum::<f64>() / 48_000.0).sqrt();
     let want = amplitude / 2_f64.sqrt();
     assert!((rms / want).log10().abs() * 20.0 < 3.0, "rms {rms} against {want}");
@@ -89,20 +108,18 @@ fn own_process_loopback_hears_the_tone_this_process_renders() {
 #[test]
 #[ignore = "audio: plays a -70 dBFS 1 kHz tone and hears the whole PC sound; run it by hand"]
 fn whole_system_loopback_hears_the_tone_this_process_renders() {
-    let _watchdog = Watchdog::new("whole_system_tone", Duration::from_secs(20));
     let (producer, mut consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
     let source = CaptureSource::WholeSystem;
-    let capture = AudioCapture::start(AudioTrackKind::Game, source, QpcClock, producer).unwrap();
-    assert_eq!(capture.source(), &CaptureSource::WholeSystem);
     let amplitude = 10_f64.powf(-70.0 / 20.0);
     let tone = TonePlayer::start(1000.0, amplitude).unwrap();
-    let received = receive(&mut consumer, 2);
+    let clock = ManualClock::new(tone.heard(), WallTime::default());
+    let capture = AudioCapture::start(AudioTrackKind::Game, source, clock, producer).unwrap();
+    assert_eq!(capture.source(), &CaptureSource::WholeSystem);
+    let left = second_of_sound(&mut consumer);
     tone.finish().unwrap();
     let stats = capture.stats();
     drop(capture);
     eprintln!("whole-system tone: {stats:?}");
-    let tail = &received.samples[received.samples.len() - 2 * 48_000..];
-    let left: Vec<f64> = tail.as_chunks::<2>().0.iter().map(|&[l, _]| f64::from(l)).collect();
     // A sine of amplitude `a` over `n` samples at a whole number of cycles has a Goertzel power
     // of (a * n / 2)^2.
     let heard = goertzel(&left, 1000.0).sqrt() * 2.0 / 48_000.0;
@@ -170,14 +187,6 @@ fn a_whole_system_fallback_that_fails_returns_its_own_error() {
     });
     assert_eq!(asked, [game, CaptureSource::WholeSystem]);
     assert!(matches!(opened, Err(AudioError::DeviceLost)));
-}
-
-#[test]
-#[ignore = "audio: reads this machine's capture endpoint list; no stream is opened"]
-fn capture_devices_have_ids_and_names() {
-    for device in crate::list_capture_devices().unwrap() {
-        assert!(!device.id.is_empty() && !device.name.is_empty());
-    }
 }
 
 /// The power of `samples` at `frequency` (48 kHz).

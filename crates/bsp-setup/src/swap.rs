@@ -12,6 +12,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_i18n::t;
+
 use crate::layout::{RETIRED_DIR, STAGING_DIR};
 
 /// One change of the install folder in progress.
@@ -64,7 +66,11 @@ impl Swap {
         fs::rename(&from, &to).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("{} is in use or cannot be moved: {error}", from.display()),
+                t!(
+                    "failed.not_moved",
+                    file = from.display().to_string(),
+                    error = error.to_string()
+                ),
             )
         })?;
         self.moves.push((from, to));

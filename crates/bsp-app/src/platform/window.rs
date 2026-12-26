@@ -9,15 +9,18 @@
 //! the marker of `bsp_ipc::SingleInstance` says our first instance runs.
 #![expect(
     unsafe_code,
-    reason = "FindWindowExW, IsWindowVisible, IsIconic, ShowWindow and SetForegroundWindow on the app's own window; one call per block"
+    reason = "FindWindowExW, IsWindowVisible, DwmGetWindowAttribute, IsIconic, ShowWindow and SetForegroundWindow on the app's own window; one call per block"
 )]
 
 use std::ptr;
 
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{DWM_CLOAKED_APP, DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
+
+use super::event::wide;
 
 /// winit's window class on Windows (`winit` 0.30, `platform_impl/windows/mod.rs`); egui-winit
 /// names no other one there.
@@ -26,6 +29,8 @@ const WINIT_CLASS: &str = "Window Class";
 /// How the window stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
+    /// Shown, and minimized or not cloaked by the app: it cloaks a window it is still maximizing
+    /// after its start (`ui_base::platform::PlacedWindow`), which would lose the foreground again.
     pub visible: bool,
     pub minimized: bool,
 }
@@ -51,7 +56,24 @@ impl AppWindow {
         let visible = unsafe { IsWindowVisible(self.0) } != 0;
         // SAFETY: as above; a closed window reads as not minimized.
         let minimized = unsafe { IsIconic(self.0) } != 0;
-        Shown { visible, minimized }
+        Shown { visible: visible && (minimized || !self.is_cloaked()), minimized }
+    }
+
+    /// Whether the app itself cloaked the window; Windows' own cloak, as on another virtual
+    /// desktop, does not count.
+    fn is_cloaked(&self) -> bool {
+        let mut cloak = 0_u32;
+        // SAFETY: any window handle may be asked; DWM writes the attribute's u32 into the local,
+        // alive for the call.
+        let result = unsafe {
+            DwmGetWindowAttribute(
+                self.0,
+                DWMWA_CLOAKED.cast_unsigned(),
+                (&raw mut cloak).cast(),
+                u32::BITS / 8,
+            )
+        };
+        result == 0 && cloak & DWM_CLOAKED_APP != 0
     }
 
     /// Restores the minimized window to where it stood.
@@ -67,9 +89,4 @@ impl AppWindow {
         // the foreground (module doc).
         unsafe { SetForegroundWindow(self.0) != 0 }
     }
-}
-
-/// `text` as a NUL-terminated UTF-16 string for a `PCWSTR` parameter.
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
 }

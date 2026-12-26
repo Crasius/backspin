@@ -16,6 +16,7 @@
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use bsp_events::stats_files::{StatsRoots, StatsThread, StatsUpdate, find_stats, local_low};
+use bsp_i18n::t;
 use bsp_integration::{Game, StatsDef};
 use bsp_model::game::GameSource;
 use bsp_model::time::Clock;
@@ -41,10 +42,10 @@ pub(super) fn follow(control: &mut Control) {
         let roots = StatsRoots { steam: bsp_store::steam::steam_folder(), local_low: local_low() };
         let place = find_stats(game, &roots).map_err(|why| {
             let every = stats_files::RETRY_EVERY.as_millis() / 1000;
-            format!("{why}; looking again every {every} s")
+            t!("source.again", why, every = every.to_string())
         })?;
         StatsThread::start(game.game_id(), def, place, sink(sender.clone(), clock.clone()))
-            .map_err(|error| format!("cannot start the stats thread: {error}"))
+            .map_err(|error| t!("source.stats_thread", error = error.to_string()))
     };
     let mut failures = Vec::new();
     let fail = |what: &str, reason| failures.push((what.to_owned(), reason));

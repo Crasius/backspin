@@ -4,8 +4,9 @@
 //!
 //! - [`program`]: the process frame: one program per add-on and session, its log, its control
 //!   pipe and the answer to the app's `Hello`.
-//! - [`recorder`]: the recorder's word on games, which binds every add-on that connects past
-//!   this machine (the contract's clause While a game runs).
+//! - [`language`]: the app's language, at the start and from its messages.
+//! - [`recorder`]: the recorder's word on games, which hold the uploads an add-on starts by itself
+//!   (the contract's clause While a game runs).
 //! - [`threads`]: the placement of the add-on's work threads: below normal priority, background
 //!   I/O, and the recorder's processors while a game runs (PL-07).
 //! - [`stream`]: the stream server: a clip's bytes in blocks on data pipes for the app's player.
@@ -14,6 +15,7 @@
 //! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
 //!   clip's lock, and how it finds the clips the app names.
 //! - [`check`]: whether the place holds its copy of a clip now, asked before another copy goes.
+//! - [`export`]: a file made from a clip by the recorder's program, and whether a game is in front.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
 //!   pipe.
 //! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
@@ -33,6 +35,8 @@ mod platform;
 
 pub mod check;
 pub mod copies;
+pub mod export;
+pub mod language;
 pub mod library;
 pub mod menu;
 pub mod pacing;
@@ -40,6 +44,8 @@ pub mod program;
 pub mod recorder;
 pub mod stream;
 pub mod view;
+
+bsp_i18n::catalog!("en", "de");
 
 /// The placement of an add-on's work threads (PL-07): [`NetworkThreads`](threads::NetworkThreads)
 /// for a thread that talks to the remote side, [`lower_thread_priority`](threads::lower_thread_priority)

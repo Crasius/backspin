@@ -8,6 +8,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_i18n::{Kept, Text, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::collection::Collections;
 use bsp_model::ids::ClipId;
@@ -20,7 +21,7 @@ use ui_library::Writes;
 use crate::app::parts::Parts;
 
 /// Why a clip on its way stays as it is.
-pub const MOVING: &str = "This clip is being moved to another place. Try it again after that.";
+pub const MOVING: Text = text!("moves.busy");
 
 /// The clip a move has on its way, for every thread.
 #[derive(Clone, Default)]
@@ -44,7 +45,7 @@ impl Held {
     /// The refusal for a write that `clip` does not take now.
     fn check(&self, clip: ClipId) -> io::Result<()> {
         if *self.0.lock().unwrap_or_else(PoisonError::into_inner) == Some(clip) {
-            return Err(io::Error::new(io::ErrorKind::ResourceBusy, MOVING));
+            return Err(io::Error::new(io::ErrorKind::ResourceBusy, MOVING.get()));
         }
         Ok(())
     }
@@ -114,7 +115,7 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
         self.writes.delete(entries, trigger)
     }
 
-    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, String> {
+    fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
         self.writes.save_trimmed(plan, source)
     }
 
@@ -123,11 +124,11 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
         plans: Vec<ExportPlan>,
         source: &Path,
         made: &mut dyn FnMut(ClipEntry),
-    ) -> Result<(), String> {
+    ) -> Result<(), Kept> {
         self.writes.save_parts(plans, source, made)
     }
 
-    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, String> {
+    fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept> {
         self.writes.cut(entry, plan)
     }
 

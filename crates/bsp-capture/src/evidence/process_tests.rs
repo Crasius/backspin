@@ -8,7 +8,7 @@ use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use super::{Ctx, Process, Row, Scene, Sight, State};
-use crate::evidence::rule::{BUCKETS, Gate, Wait};
+use crate::evidence::rule::{BUCKETS, Gate};
 use crate::evidence::{
     CadenceProbe, Desk, EngineTimes, Front, GpuCounters, Probed, Signals, Unavailable,
 };
@@ -37,8 +37,6 @@ struct World {
     /// The probe keeps running until this is false.
     hold_probe: bool,
     cancels: u32,
-    /// A counter query of the process is open: read opens it, close closes it.
-    open: bool,
 }
 
 impl Default for World {
@@ -56,7 +54,6 @@ impl Default for World {
             probes: 0,
             hold_probe: false,
             cancels: 0,
-            open: false,
         }
     }
 }
@@ -74,7 +71,6 @@ impl GpuCounters for FakeGpu {
     fn read(&mut self, _pid: u32) -> Result<Option<EngineTimes>, Unavailable> {
         with(&self.0, |w| {
             w.reads += 1;
-            w.open = true;
             if w.unavailable {
                 return Err(Unavailable);
             }
@@ -85,7 +81,7 @@ impl GpuCounters for FakeGpu {
         })
     }
     fn close(&mut self, _pid: u32) {
-        with(&self.0, |w| w.open = false);
+        with(&self.0, |_| ());
     }
 }
 
@@ -412,7 +408,6 @@ fn a_game_nobody_plays_yet_waits_for_input_and_a_still_window_is_none() {
         still.scan(FRONT);
     }
     assert_eq!(still.state(), format!("NoGame({:?})", Gate::Cadence));
-    assert_eq!(Wait::Still.ladder_gate(), Some(Gate::Cadence));
 }
 
 /// A window switch inside the process while its attempt runs (a launcher dialog, then the game
@@ -451,16 +446,9 @@ fn the_retry_ladder_starts_over_with_every_attempt_an_event_starts() {
     assert_eq!(run.state(), "Game", "the ladder's retry finds it playing");
 }
 
-/// A process whose last window goes mid-attempt closes its counter query and ends its probe
-///.
+/// A process whose last window goes while its probe runs ends the probe.
 #[test]
-fn a_process_that_vanishes_mid_attempt_leaves_no_query_or_probe_open() {
-    let mut run = Run::new(Row::Store);
-    run.scans(2, FRONT);
-    assert!(run.world.lock().unwrap().open, "the attempt's query is open");
-    run.vanish();
-    assert!(!run.world.lock().unwrap().open, "closed when the process vanished");
-
+fn a_process_that_vanishes_mid_probe_leaves_no_probe_open() {
     let mut probing = Run::new(Row::Store);
     probing.set(|w| w.hold_probe = true);
     settle(&mut probing, FRONT, 10);

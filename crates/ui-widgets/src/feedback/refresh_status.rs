@@ -3,6 +3,7 @@
 //! The slot has one width in every state, so the toolbar around it never shifts, and the text is
 //! cut to it with its whole sentence in a tooltip.
 
+use bsp_i18n::t;
 use egui::{Align, Layout, Rect, Response, Sense, Ui, vec2};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -36,7 +37,9 @@ pub fn refresh_status(ui: &mut Ui, state: Refresh<'_>, width: f32) -> bool {
                     spin(ui, &response, slot);
                 }
                 Refresh::Failed(text) => {
-                    retry = Button::icon(icons::ARROW_CLOCKWISE, "Retry").show(ui).clicked();
+                    retry = Button::icon(icons::ARROW_CLOCKWISE, t!("refresh.retry"))
+                        .show(ui)
+                        .clicked();
                     let palette = theme::palette(ui.ctx());
                     show_text(ui, text, palette.error, icons::SIZE + tokens::SPACE_XS);
                     crate::glyph::decorative(ui, icons::WARNING_CIRCLE, icons::SIZE, palette.error);

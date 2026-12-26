@@ -24,6 +24,7 @@
 mod chips;
 mod popover;
 
+use bsp_i18n::t;
 use egui::{PointerButton, Ui};
 use ui_theme::theme::icons;
 use ui_widgets::controls::dropdown::HeadButton;
@@ -55,10 +56,11 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
     let active = page.filter.narrowings().count();
     let is_open = page.state.filters.open.is_some();
     // Under an open popover the tooltip would cover its first row: the lit button shows none.
-    let response = HeadButton::new(icons::FUNNEL_SIMPLE, ("Filter", "Filter clips"))
+    let words = (t!("filters.button"), t!("filters.button_name"));
+    let response = HeadButton::new(icons::FUNNEL_SIMPLE, words)
         .lit(is_open)
         .count((active > 0).then(|| count_text(active)))
-        .value(format!("{active} active"))
+        .value(t!("filters.active", count = active))
         .show(ui);
     if response.clicked() {
         page.state.filters.open = if is_open {

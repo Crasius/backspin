@@ -4,11 +4,16 @@
 //! - **The gates**, in order: signed in, the account read, a plan running; then this PC's
 //!   connection (none, or metered).
 //! - **The account is read** (`GET` of the account and the space, on `cloud-account`) when the page
-//!   opens, after an upload ended, after the user deleted a clip there, and every [`ROUND`]. These
-//!   reads are the add-on's own: they wait while a game runs, and one on its way is hung up when
-//!   a game starts. By hand, and so also during a game, it is read when the pointer comes back to
-//!   the page after a trip to the account page, and for a clip the user asked to upload before the
-//!   account was known. Nothing asks in between.
+//!   opens, after an upload ended, after the user deleted a clip there or made or ended a link,
+//!   when a clip's menu opens and the last read is older than [`MENU`] (what the menu offers
+//!   follows the plan, and the next menu shows it), and every [`ROUND`]. The links are read with
+//!   it (`crate::share`). Also when the add-on starts, when the user signed in and when the pointer
+//!   comes back to the page after a trip to the account page. A read never waits, neither for a
+//!   game nor for the recorder: only the uploads the add-on starts by itself do. What asks for one
+//!   while another is on its way gets one of its own after it.
+//! - **The last read is kept** (`crate::seen`) and holds from the add-on's start until the next
+//!   one: the page shows the plan at once and a clip can be shared, before any answer. The
+//!   service still answers for each upload and link by the plan as it is.
 //! - **A sign-in** (`crate::service::sign_in`) ends with the browser's redirect, or after
 //!   [`TRIP`] without one. One asked for while a sign-out still speaks to the service starts after
 //!   it: both use the one line of the tokens, and the end of the sign-out closes the line and
@@ -21,8 +26,8 @@
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_addon::message::Status;
 use bsp_addon::message::status::Space;
+use bsp_addon::message::{Links, Status};
 use bsp_addon_kit::copies::Desk;
 use bsp_addon_kit::copies::control::Moves;
 use bsp_addon_kit::copies::mailbox::Post;
@@ -30,6 +35,7 @@ use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::target::Target;
 use bsp_cloud::{CloudSettings, TargetId};
+use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
 use bsp_store::AppPaths;
@@ -39,15 +45,19 @@ use crate::addon::LABEL;
 use crate::place::Standing;
 use crate::purge;
 use crate::run::World;
+use crate::seen::{self, Seen};
 use crate::service::answers::{Account, PlanStatus, Storage};
 use crate::service::sign_in::{self, Attempt, Outcome};
 use crate::service::{Api, News, NoRoom, Refused, Why};
 use crate::settings::{self, CloudStorageSettings, account_id};
+use crate::share::Shares;
 use crate::target::{CloudTarget, Ways, sweep};
 use crate::ui::{Ask, Model, Room, Stand};
 
 /// The add-on's normal round of the account (our own).
 const ROUND: TimeSpan = TimeSpan::from_secs(900);
+/// How old the account may be when a menu asks (our own).
+const MENU: TimeSpan = TimeSpan::from_secs(60);
 /// The shortest wait after a read that failed (our own).
 const SOONEST: TimeSpan = TimeSpan::from_secs(60);
 /// How long a sign-in waits for the browser (our own: time to sign up and find the mail).
@@ -82,6 +92,7 @@ pub(crate) struct Office {
     pub(crate) post: Post<Mail>,
     /// What the threads that serve the app know.
     pub(crate) standing: Arc<Mutex<Standing>>,
+    pub(crate) shares: Arc<Shares>,
     /// What the page shows.
     pub(crate) page: Arc<Mutex<Model>>,
 }
@@ -117,20 +128,22 @@ pub(crate) struct CloudDesk {
     storage: Storage,
     /// The add-on reads the account from then on.
     next_read: Timestamp,
-    /// The read on its way, and whether the user asked for it.
-    reading: Option<(Arc<Api>, bool)>,
+    /// When the last read that came back well was asked for.
+    read_at: Option<Timestamp>,
+    /// The read on its way, since when.
+    reading: Option<Timestamp>,
     /// Why the last read failed.
-    trouble: Option<String>,
+    trouble: Option<Kept>,
     /// The sign-in in the browser, and when it is given up.
     attempt: Option<(Attempt, Timestamp)>,
     /// What the last sign-in or sign-out came to, when it is worth a word.
-    note: Option<String>,
+    note: Option<Kept>,
     /// The user went to the account page and may come back with another plan.
     is_away: bool,
     shortage: Option<Shortage>,
-    /// The look for copies whose clip is gone waits; its calls while it runs.
+    /// The look for copies whose clip is gone waits, or runs.
     is_purge_due: bool,
-    purging: Option<Arc<CloudTarget>>,
+    is_purging: bool,
     /// The last such look (module doc).
     purged: Option<Purged>,
     /// The clips only in the cloud, while the page asks whether to sign out.
@@ -146,12 +159,21 @@ impl CloudDesk {
             tracing::warn!("The add-on's settings: {note:?}");
         }
         let next_read = office.ways.clock.now();
+        let settings = loaded.settings;
+        let mut seen = None;
+        if office.ways.tokens.is_signed_in() {
+            seen = seen::load(&office.paths, settings.account.as_ref());
+        } else {
+            seen::forget(&office.paths);
+        }
+        let (account, storage) = seen.map(|seen| (seen.account, seen.storage)).unzip();
         Self {
             office,
-            settings: loaded.settings,
-            account: None,
-            storage: Storage::default(),
+            settings,
+            account,
+            storage: storage.unwrap_or_default(),
             next_read,
+            read_at: None,
             reading: None,
             trouble: None,
             attempt: None,
@@ -159,7 +181,7 @@ impl CloudDesk {
             is_away: false,
             shortage: None,
             is_purge_due: false,
-            purging: None,
+            is_purging: false,
             purged: None,
             leaving: None,
             signing_out: None,
@@ -185,7 +207,7 @@ impl CloudDesk {
             Ask::Opened => self.next_read = self.now(),
             Ask::Back => {
                 if self.is_away {
-                    self.read(true);
+                    self.next_read = self.now();
                 }
             }
             Ask::Start => self.sign_in(),
@@ -222,7 +244,7 @@ impl CloudDesk {
     fn save(&self, moves: &mut Moves<Mail>) {
         moves.look_again();
         if let Err(error) = settings::save(&self.office.paths, &self.settings) {
-            moves.problem(format!("The settings were not saved: {error}."));
+            moves.problem(kept!("note.not_saved", error = error.to_string()));
         }
     }
 
@@ -243,7 +265,7 @@ impl CloudDesk {
                 self.browse(attempt.address().to_owned());
                 self.attempt = Some((attempt, self.now() + TRIP));
             }
-            Err(error) => self.note = Some(format!("The sign-in did not start: {error}.")),
+            Err(error) => self.note = Some(kept!("note.not_started", error)),
         }
     }
 
@@ -272,17 +294,17 @@ impl CloudDesk {
                     self.save(moves);
                 }
                 moves.go_on();
-                // Still the user's sign-in: the page follows it, also while a game runs.
-                self.read(true);
+                self.next_read = self.now();
             }
-            Outcome::Cancelled => self.note = Some("The sign-in was cancelled.".to_owned()),
+            Outcome::Cancelled => self.note = Some(kept!("note.cancelled")),
             Outcome::Failed(why) => self.note = Some(why),
         }
     }
 
     /// Everything of the account goes from this PC's view of it; the clips and their copies stay.
-    fn signed_out(&mut self, note: Option<&str>, moves: &mut Moves<Mail>) {
+    fn signed_out(&mut self, note: Option<Kept>, moves: &mut Moves<Mail>) {
         moves.stop_running();
+        seen::forget(&self.office.paths);
         self.account = None;
         self.storage = Storage::default();
         self.trouble = None;
@@ -290,7 +312,7 @@ impl CloudDesk {
         self.shortage = None;
         self.leaving = None;
         self.is_purge_due = false;
-        self.note = note.map(str::to_owned);
+        self.note = note;
     }
 
     fn sign_out(&mut self, moves: &mut Moves<Mail>) {
@@ -303,16 +325,24 @@ impl CloudDesk {
         });
     }
 
-    /// Reads the account on a thread of its own; `by_hand` when the user asked for it.
-    fn read(&mut self, by_hand: bool) {
+    /// Reads the account on a thread of its own.
+    fn read(&mut self) {
         if self.reading.is_some() || !self.is_signed_in() {
             return;
         }
-        let api = Arc::new(Api::new(Arc::clone(&self.office.ways.tokens)));
-        self.reading = Some((Arc::clone(&api), by_hand));
-        let post = self.office.post.clone();
+        let api = Api::new(Arc::clone(&self.office.ways.tokens));
+        let now = self.now();
+        self.reading = Some(now);
+        // What asks for a read from here on may have come too late for this one: it gets another.
+        self.next_read = now + ROUND;
+        let (post, shares) = (self.office.post.clone(), Arc::clone(&self.office.shares));
+        let paths = self.office.paths.clone();
         spawn("cloud-account", move || {
-            let read = api.account().and_then(|account| Ok((account, api.storage()?)));
+            let read = api.account().and_then(|account| {
+                let of = (&account_id(&account.email), account.can_share());
+                shares.refresh(&api, &paths, of);
+                Ok((account, api.storage()?))
+            });
             // Its connections close with it.
             drop(api);
             post.own(Mail::Read(read));
@@ -334,7 +364,7 @@ impl CloudDesk {
     }
 
     fn was_read(&mut self, read: Result<(Account, Storage), Refused>, moves: &mut Moves<Mail>) {
-        self.reading = None;
+        let asked_at = self.reading.take();
         if !self.is_signed_in() {
             return;
         }
@@ -350,8 +380,9 @@ impl CloudDesk {
                 return;
             }
         };
-        self.next_read = now + ROUND;
+        self.read_at = asked_at;
         self.trouble = None;
+        seen::save(&self.office.paths, &Seen { account: account.clone(), storage });
         self.storage = storage;
         self.take_account(account, moves);
         if self.has_running_plan() {
@@ -372,8 +403,8 @@ impl CloudDesk {
     fn purge(&mut self) {
         self.is_purge_due = false;
         let Some(account) = self.settings.account.clone() else { return };
-        let target = Arc::new(CloudTarget::new(self.office.ways.clone()));
-        self.purging = Some(Arc::clone(&target));
+        let target = CloudTarget::new(self.office.ways.clone());
+        self.is_purging = true;
         let (paths, post) = (self.office.paths.clone(), self.office.post.clone());
         spawn("cloud-purge", move || {
             let purged = purge::run(&paths, &account, &target);
@@ -383,7 +414,7 @@ impl CloudDesk {
     }
 
     fn was_purged(&mut self, purged: Result<Vec<ClipId>, String>, moves: &mut Moves<Mail>) {
-        self.purging = None;
+        self.is_purging = false;
         match purged {
             Ok(gone) => {
                 tracing::info!("{} clips are no longer in Backspin Cloud.", gone.len());
@@ -400,10 +431,16 @@ impl CloudDesk {
     fn on_news(&mut self, news: News, moves: &mut Moves<Mail>) {
         match news {
             News::SignInEnded => {
-                self.signed_out(Some("Your sign-in ended. Sign in again to go on."), moves);
+                self.signed_out(Some(kept!("note.ended")), moves);
             }
             News::Gone => self.is_purge_due = true,
-            News::Deleted => self.next_read = self.now(),
+            News::Changed => self.next_read = self.now(),
+            News::Menu => {
+                let now = self.now();
+                if self.trouble.is_none() && self.read_at.is_some_and(|at| now.since(at) >= MENU) {
+                    self.next_read = now;
+                }
+            }
             News::NoRoom(room) => {
                 let until = self.now() + AGAIN;
                 self.shortage = Some(Shortage { room, until, is_tried: false });
@@ -443,9 +480,10 @@ impl CloudDesk {
         Model {
             stand,
             email: self.account.as_ref().map(|account| account.email.clone()),
-            note: self.note.clone(),
-            trouble: self.trouble.clone(),
+            note: self.note.as_ref().map(Kept::said),
+            trouble: self.trouble.as_ref().map(Kept::said),
             leaving: self.leaving,
+            can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
             status: status.clone(),
             is_paused,
@@ -506,29 +544,27 @@ impl Desk for CloudDesk {
         closed
     }
 
-    fn waits_text(&self, reason: WaitReason) -> &'static str {
+    fn waits_text(&self, reason: WaitReason) -> Text {
         match reason {
-            WaitReason::NoTarget => "Sign in to Backspin Cloud to upload.",
-            WaitReason::NotTested if self.trouble.is_some() => {
-                "Backspin Cloud does not answer. Backspin tries again by itself."
-            }
-            WaitReason::NotTested => "Backspin Cloud has not answered yet.",
-            WaitReason::KeysMissing => "Choose a plan to upload.",
-            WaitReason::NoRecorder => "Waiting for the recorder to say that no game runs.",
-            other => other.text(),
+            WaitReason::NoTarget => text!("waits.signed_out"),
+            WaitReason::NotTested if self.trouble.is_some() => text!("waits.no_answer"),
+            WaitReason::NotTested => text!("waits.unread"),
+            WaitReason::KeysMissing => text!("waits.no_plan"),
+            WaitReason::NoRecorder => text!("waits.no_recorder"),
+            other => other.message(),
         }
     }
 
     fn badge(&self, reason: WaitReason) -> &'static str {
         match reason {
-            WaitReason::NoTarget => "Waits: sign in",
-            WaitReason::NotTested => "Waits: no answer yet",
-            WaitReason::KeysMissing => "Waits: no plan",
+            WaitReason::NoTarget => t!("badge.signed_out"),
+            WaitReason::NotTested => t!("badge.unread"),
+            WaitReason::KeysMissing => t!("badge.no_plan"),
             other => other.badge(),
         }
     }
 
-    fn target(&self) -> Result<Arc<dyn Target>, String> {
+    fn target(&self) -> Result<Arc<dyn Target>, Kept> {
         Ok(Arc::new(CloudTarget::new(self.office.ways.clone())))
     }
 
@@ -549,30 +585,21 @@ impl Desk for CloudDesk {
                 }
             }
             Mail::NoBrowser(error) => {
-                let why = format!("Your browser did not open: {error}.");
+                let why = kept!("note.no_browser", error = error.to_string());
                 moves.problem(why.clone());
                 self.note = Some(why);
             }
         }
     }
 
-    fn round(&mut self, in_game: bool, moves: &mut Moves<Mail>) {
+    fn round(&mut self, moves: &mut Moves<Mail>) {
         let now = self.now();
         if self.attempt.as_ref().is_some_and(|(_, until)| now >= *until) {
             self.attempt = None;
-            self.note = Some("Nobody came back from the browser. Start again.".to_owned());
+            self.note = Some(kept!("note.nobody_back"));
         }
-        if in_game {
-            if let Some((api, false)) = &self.reading {
-                api.hang_up();
-            }
-            if let Some(target) = &self.purging {
-                target.hang_up();
-            }
-        }
-        // A clip the user asked for does not wait for the add-on's own round.
-        if moves.has_asked() && self.account.is_none() && now >= self.next_read {
-            self.read(true);
+        if now >= self.next_read {
+            self.read();
         }
         if let Some(shortage) = &mut self.shortage
             && now >= shortage.until
@@ -584,10 +611,7 @@ impl Desk for CloudDesk {
     }
 
     fn is_due(&self) -> bool {
-        self.is_signed_in()
-            && self.reading.is_none()
-            && self.purging.is_none()
-            && (self.now() >= self.next_read || self.is_purge_due)
+        self.is_signed_in() && !self.is_purging && self.is_purge_due
     }
 
     /// Copies go on beside a read.
@@ -596,7 +620,7 @@ impl Desk for CloudDesk {
     }
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
-        if self.now() >= self.next_read { self.read(false) } else { self.purge() }
+        self.purge();
     }
 
     fn next_look(&self) -> Option<TimeSpan> {
@@ -619,6 +643,10 @@ impl Desk for CloudDesk {
         Some(Space { used: self.storage.used_bytes, limit, full })
     }
 
+    fn links(&self) -> Links {
+        self.office.shares.links()
+    }
+
     fn can_delete(&self) -> Option<bool> {
         Some(true)
     }
@@ -628,6 +656,8 @@ impl Desk for CloudDesk {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
             takes_clips: self.is_signed_in() && self.has_running_plan(),
+            can_share: self.is_signed_in() && self.account.as_ref().is_some_and(Account::can_share),
+            link_quality: self.settings.link_quality,
         };
         let model = self.model(status, paused);
         *self.office.page.lock().unwrap_or_else(PoisonError::into_inner) = model;

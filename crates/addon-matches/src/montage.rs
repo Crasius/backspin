@@ -7,6 +7,7 @@
 //! - **How** ([`make`]): `bsp_media::join` copies the pictures and the sound as they are, into a
 //!   new clip of the library made from the first clip it shows. No clip it is made of changes.
 
+use bsp_i18n::t;
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -185,10 +186,9 @@ pub fn make(
     sidecar.keep_markers(markers);
     keep(&sidecar, &video)?;
     let kills: usize = moments.iter().map(|moment| moment.kills).sum();
-    let s = if kills == 1 { "" } else { "s" };
     let seconds = sidecar.duration.as_millis() / 1000;
     let length = format!("{}:{:02}", seconds / 60, seconds % 60);
-    Ok((sidecar.id, format!("Made {title}: {kills} kill{s} in {length}.")))
+    Ok((sidecar.id, t!("made.highlights", title, kills, length)))
 }
 
 #[cfg(test)]

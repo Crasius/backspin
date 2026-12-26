@@ -9,6 +9,7 @@
 //!   found. It only gives this one file, takes nothing, and ends with the sheet or after
 //!   [`LASTS`]. The address is never logged. Nothing leaves the network.
 
+use bsp_i18n::t;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
@@ -84,7 +85,7 @@ impl Offer {
             }
         };
         if let Err(error) = std::thread::Builder::new().name("phone".to_owned()).spawn(run) {
-            set(&offer.stage, Stage::Failed(format!("The work did not start: {error}.")));
+            set(&offer.stage, Stage::Failed(t!("jobs.not_started", error = error.to_string())));
         }
         offer
     }
@@ -116,21 +117,21 @@ fn give(
     closed: &Receiver<()>,
 ) -> Result<(), String> {
     let secret = bsp_events::gsi_config::new_token()
-        .map_err(|error| format!("Windows gave no random number: {error}."))?;
-    let home = home().ok_or("This PC is in no home network.")?;
+        .map_err(|error| t!("phone.no_random", error = error.to_string()))?;
+    let home = home().ok_or(t!("phone.no_network"))?;
     let copy = folder.join(format!("{COPY}{}.mp4", bsp_model::ids::ClipId::new(&QpcClock)));
     let is_wanted = || closed.try_recv() != Err(TryRecvError::Disconnected);
     let mut progress = |done: u64, of: u64| {
         let percent = done.saturating_mul(100) / of.max(1);
         set(stage, Stage::Preparing(u8::try_from(percent).unwrap_or(100)));
     };
-    let made = export::copy((video, &copy), FITTED, "the phone", &mut progress, &is_wanted);
+    let made = export::copy((video, &copy), FITTED, "phone", &mut progress, &is_wanted);
     let served = made.and_then(|()| {
         if !is_wanted() {
             return Ok(());
         }
         let listener = TcpListener::bind((home, 0));
-        let listener = listener.map_err(|error| format!("Windows gave no port: {error}."))?;
+        let listener = listener.map_err(|error| t!("phone.no_port", error = error.to_string()))?;
         serve(&listener, &Shared::new(copy.clone(), title, &secret), stage, closed)
     });
     export::remove(&copy);
@@ -215,9 +216,9 @@ fn accept(
     answers: &Sender<()>,
 ) -> Result<(), String> {
     let address = listener.local_addr().and_then(|at| listener.set_nonblocking(true).map(|()| at));
-    let address = address.map_err(|error| format!("The port does not answer: {error}."))?;
+    let address = address.map_err(|error| t!("phone.no_answer", error = error.to_string()))?;
     let code = QrCode::encode_text(&format!("http://{address}{}", shared.path), QrCodeEcc::Medium);
-    let code = Arc::new(code.map_err(|_| "The address fits in no QR code.".to_owned())?);
+    let code = Arc::new(code.map_err(|_| t!("phone.no_code").to_owned())?);
     set(stage, Stage::Waiting(Arc::clone(&code)));
     let until = QpcClock.now() + LASTS;
     loop {
@@ -225,7 +226,7 @@ fn accept(
             return Ok(());
         }
         if QpcClock.now() >= until {
-            return Err("The address has expired. Open this again for a new one.".to_owned());
+            return Err(t!("phone.expired").to_owned());
         }
         if shared.is_saved.swap(false, Ordering::AcqRel) {
             set(stage, Stage::Saved(Arc::clone(&code)));

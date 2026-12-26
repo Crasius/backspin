@@ -1,8 +1,9 @@
 //! The messages between the app and an export worker: the recorder's binary
 //! started with [`EXPORT_ARG`] and a job file, one process per export. It makes "Save with
 //! overlay" (a library clip as its source, the overlay burnt in), every export preset (a
-//! re-encoded copy for sharing) and a re-encode in place (a smaller video for the same
-//! library clip, which the app puts in the clip's place).
+//! re-encoded copy for sharing), a re-encode in place (a smaller video for the same
+//! library clip, which the app puts in the clip's place) and a copy with the clip's own picture
+//! and its tracks mixed into one (an add-on's file for a link).
 //!
 //! This is not the recorder's pipe. The worker is a process of its own, so a fault in an export
 //! never ends the replay buffer, and it talks over its standard streams:
@@ -61,19 +62,23 @@ pub struct ExportJob {
     /// the clip without it.
     #[serde(default)]
     pub overlay: Option<InputOverlay>,
-    /// A picture over the first part of the new file; `None` shows the clip from its start.
+    /// A title before the clip; `None` starts with the clip and ends as it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<Cover>,
 }
 
-/// A title over the first part of a new file: the clip plays under it, and it is wiped away at
-/// its end.
+/// A title before the clip. With [`SoundAsk::Mix`] the sound fades with the picture; copied sound
+/// only waits for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cover {
     /// A file of the picture's rows from the top, premultiplied RGBA, of the clip's size.
     pub pixels: PathBuf,
-    /// How long it shows, the wipe included.
+    /// How long it stands alone: the clip has not started and nothing is heard.
     pub shown: TimeSpan,
+    /// How long it then fades off the clip, which plays from its first frame and gets loud.
+    pub fade: TimeSpan,
+    /// How long picture and sound take to fade out at the new file's end.
+    pub ending: TimeSpan,
 }
 
 /// The picture an export makes.
@@ -97,6 +102,9 @@ pub enum VideoAsk {
         #[serde(default)]
         fps: Option<u32>,
     },
+    /// The clip's picture as bytes, whatever its codec: only the sound becomes another one.
+    /// No overlay is burnt in, and the graphics card is not asked.
+    Keep,
 }
 
 /// The sound an export makes.
@@ -220,7 +228,8 @@ pub enum ExportNotice {
         elapsed: TimeSpan,
         /// The new file's size.
         bytes: ByteSize,
-        /// The encode passes it took: 1, or more for a size that the first did not fit.
+        /// The encode passes it took: 1, more for a size that the first did not fit, 0 for a
+        /// kept picture.
         passes: u8,
     },
     Failed {
@@ -258,179 +267,5 @@ impl ExportNotice {
     /// The notice of one line; `None` for a line that is none (another version's, or noise).
     pub fn from_line(line: &str) -> Option<Self> {
         serde_json::from_str(line.trim()).ok()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use bsp_model::units::{FrameRate, FrameSize};
-
-    use super::*;
-
-    fn overlay_job() -> ExportJob {
-        let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
-        overlay.keys.on = true;
-        ExportJob {
-            source: PathBuf::from(r"C:\Clips\cs2\Counter-Strike 2 2026-11-06 21-30-15 Clip.mp4"),
-            destination: PathBuf::from(
-                r"C:\Clips\cs2\Counter-Strike 2 2026-11-06 21-30-15 Clip (overlay).mp4",
-            ),
-            range: None,
-            video: VideoAsk::AsSource,
-            sound: SoundAsk::copy_all(),
-            overlay: Some(overlay),
-            cover: None,
-        }
-    }
-
-    fn preset_job() -> ExportJob {
-        ExportJob {
-            destination: PathBuf::from(r"C:\Clips\Exports\Clip - Discord.mp4"),
-            range: Some(Trim { start: TimeSpan::from_secs(3), end: TimeSpan::from_millis(31_700) }),
-            video: VideoAsk::Preset {
-                codec: VideoCodec::H264,
-                limit: Limit::megabytes(20),
-                picture: Picture::AsItFits,
-                frame_rate: RateCap::Fps60,
-            },
-            sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0, 65] },
-            overlay: None,
-            cover: Some(Cover {
-                pixels: PathBuf::from(r"C:\Temp\title.rgba"),
-                shown: TimeSpan::from_secs(3),
-            }),
-            ..overlay_job()
-        }
-    }
-
-    fn plan() -> Plan {
-        Plan {
-            size: FrameSize::new(1280, 720),
-            frame_rate: FrameRate::fps(60),
-            video_bitrate: Bitrate::from_kbps(2_400),
-            sound_bitrate: Bitrate::from_kbps(128),
-            bytes: ByteSize::from_bytes(19_080_000),
-        }
-    }
-
-    #[test]
-    fn a_job_round_trips_through_its_file() {
-        for job in [overlay_job(), preset_job()] {
-            let text = job.to_json().unwrap();
-            assert_eq!(ExportJob::from_json(&text).unwrap(), job, "{text}");
-        }
-        assert!(ExportJob::from_json("{}").is_err(), "a job names its files");
-    }
-
-    #[test]
-    fn a_job_file_names_what_to_make_in_plain_words() {
-        // The wire shape of the two asks: the queue writes it, another version reads it.
-        let text = serde_json::to_string(&preset_job().video).unwrap();
-        assert_eq!(
-            text,
-            r#"{"kind":"preset","codec":"h264","limit":{"size":20000000},"picture":"as_it_fits","frame_rate":"60"}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&preset_job().sound).unwrap(),
-            r#"{"kind":"mix","bitrate":128000,"gains":[100,0,65]}"#
-        );
-        assert_eq!(serde_json::to_string(&VideoAsk::AsSource).unwrap(), r#"{"kind":"as_source"}"#);
-        let recode = VideoAsk::Recode {
-            codec: VideoCodec::Av1,
-            rate: RateControl::Quality(24),
-            lines: Some(1080),
-            fps: None,
-        };
-        let text = serde_json::to_string(&recode).unwrap();
-        assert_eq!(
-            text,
-            r#"{"kind":"recode","codec":"av1","rate":{"quality":24},"lines":1080,"fps":null}"#
-        );
-        assert_eq!(serde_json::from_str::<VideoAsk>(&text).unwrap(), recode);
-        assert_eq!(
-            serde_json::to_string(&SoundAsk::copy_all()).unwrap(),
-            r#"{"kind":"copy","keep":[]}"#
-        );
-        // What a job may leave out: the whole file, every track, no overlay.
-        let short = r#"{"source":"a.mp4","destination":"b.mp4","video":{"kind":"as_source"},"sound":{"kind":"copy"}}"#;
-        let job = ExportJob::from_json(short).unwrap();
-        assert_eq!((job.range, job.overlay, job.sound), (None, None, SoundAsk::copy_all()));
-        assert_eq!(job.cover, None);
-    }
-
-    #[test]
-    fn every_notice_round_trips_through_a_line() {
-        let notices = [
-            ExportNotice::Started { plan: plan(), frames: 1_722 },
-            ExportNotice::Progress {
-                step: ExportStep::Reading,
-                pass: 1,
-                frames_done: 12,
-                frames: 2_880,
-            },
-            ExportNotice::Progress {
-                step: ExportStep::Encoding,
-                pass: 2,
-                frames_done: 12,
-                frames: 2_880,
-            },
-            ExportNotice::Done {
-                frames: 2_880,
-                duration: TimeSpan::from_secs(20),
-                elapsed: TimeSpan::from_secs(7),
-                bytes: ByteSize::from_bytes(19_400_000),
-                passes: 2,
-            },
-            ExportNotice::Failed {
-                reason: ExportFailure::NoEncoder,
-                detail: "no encoder: every session is in use".to_owned(),
-            },
-        ];
-        for notice in notices {
-            let line = notice.to_line().unwrap();
-            assert!(!line.contains('\n'), "one line: {line}");
-            assert_eq!(ExportNotice::from_line(&format!("{line}\r\n")), Some(notice));
-        }
-        assert_eq!(ExportNotice::from_line("warning: something else"), None);
-        assert_eq!(ExportNotice::from_line(r#"{"type":"paused"}"#), None, "a newer worker's");
-    }
-
-    #[test]
-    fn the_wire_shape_is_adjacently_tagged_snake_case() {
-        let progress = ExportNotice::Progress {
-            step: ExportStep::Encoding,
-            pass: 1,
-            frames_done: 1,
-            frames: 2,
-        };
-        assert_eq!(
-            progress.to_line().unwrap(),
-            r#"{"type":"progress","body":{"step":"encoding","pass":1,"frames_done":1,"frames":2}}"#
-        );
-        let started = ExportNotice::Started { plan: plan(), frames: 9 }.to_line().unwrap();
-        assert!(started.starts_with(r#"{"type":"started","body":{"plan":{"size":"#), "{started}");
-        for (reason, word) in [
-            (ExportFailure::FullChroma, "full_chroma"),
-            (ExportFailure::TooLong, "too_long"),
-            (ExportFailure::NoCodec, "no_codec"),
-            (ExportFailure::Destination, "destination"),
-        ] {
-            let failed = ExportNotice::Failed { reason, detail: String::new() };
-            assert_eq!(
-                failed.to_line().unwrap(),
-                format!(r#"{{"type":"failed","body":{{"reason":"{word}","detail":""}}}}"#)
-            );
-        }
-        // The decoder's refusal carries what its sentence names, and reads back as it was.
-        let lacks = DecodeLack::FullChroma;
-        let refused =
-            Undecodable::Refused { codec: VideoCodec::Av1, full_chroma: true, bit_depth: 8, lacks };
-        let failed = ExportNotice::Failed {
-            reason: ExportFailure::Undecodable(refused),
-            detail: String::new(),
-        };
-        let line = failed.to_line().unwrap();
-        assert!(line.contains(r#""reason":{"undecodable":{"refused":{"codec":"#), "{line}");
-        assert_eq!(ExportNotice::from_line(&line), Some(failed));
     }
 }

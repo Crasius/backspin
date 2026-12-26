@@ -200,7 +200,7 @@ pub(in crate::ui) fn answer(
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
-        Ask::Addon(index) => addon(page, view, clip, index),
+        Ask::Addon(index, variant) => addon(page, view, clip, (index, variant)),
     }
     ctx.request_repaint();
 }
@@ -239,9 +239,14 @@ pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
 }
 
 /// The add-on entry at `index` of the menu of `clip`: its question first when it asks one;
-/// else it runs, an entry for the selection for every selected clip that takes it, each on its
+/// else it runs, as the `variant` picked or as its default one, an entry for the selection for every selected clip that takes it, each on its
 /// own (module doc).
-fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
+fn addon(
+    page: &mut Page<'_>,
+    view: &mut View<'_>,
+    clip: ClipId,
+    (index, variant): (usize, Option<usize>),
+) {
     let Some(copies) = view.copies else { return };
     let joined = joined_of(page, clip);
     let Some(offer) = in_menu(copies, clip, &joined).into_iter().nth(index) else { return };
@@ -256,7 +261,12 @@ fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
     } else {
         vec![clip]
     };
-    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, None));
+    let picked = match variant {
+        Some(at) => offer.variants.get(at),
+        None => offer.variants.iter().find(|variant| variant.is_default),
+    };
+    let choice = picked.map(|variant| variant.id.clone());
+    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer, choice.clone()));
     view.actions.extend(asks.map(Action::Addon));
 }
 

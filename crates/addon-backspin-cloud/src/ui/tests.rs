@@ -5,15 +5,19 @@
 use bsp_addon::message::Status;
 use bsp_addon::message::status::{Activity, InFlight};
 use bsp_cloud::settings::AfterUpload;
+use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_theme::test_support::clip_audit::{WINDOWS, audit};
+use ui_theme::test_support::shots;
 use ui_theme::theme;
 
 use super::page::Page;
 use super::{Ask, Model, Room, Stand};
+use crate::share::Quality;
 
 type State = (Page, Model, Vec<Ask>);
 
@@ -49,6 +53,15 @@ fn shown(model: &Model) -> Harness<'static, State> {
 /// What a click on the button `label` asks for, past the pointer's coming to the page.
 fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
     harness.get_by_role_and_label(Role::Button, label).click();
+    harness.run();
+    let mut asks = std::mem::take(&mut harness.state_mut().2);
+    asks.retain(|ask| *ask != Ask::Back);
+    asks
+}
+
+/// What a click on the list entry `label` asks for.
+fn asked_of(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
+    harness.get_by_label(label).click();
     harness.run();
     let mut asks = std::mem::take(&mut harness.state_mut().2);
     asks.retain(|ask| *ask != Ask::Back);
@@ -95,6 +108,7 @@ fn states() -> Vec<(&'static str, Model)> {
         ("no-answer", Model { stand: Stand::Unread, trouble, ..Model::default() }),
         ("no-plan", signed_in(Stand::NoPlan)),
         ("running", working),
+        ("links", Model { can_share: true, ..running(120 * GB, Room::Fits) }),
         ("almost-full", running(231 * GB, Room::Fits)),
         ("full", full),
         ("held", held),
@@ -108,20 +122,6 @@ fn states() -> Vec<(&'static str, Model)> {
 fn state(name: &str) -> Model {
     let found = states().into_iter().find(|(state, _)| *state == name);
     found.expect("a state of the list").1
-}
-
-/// Every state draws in both palettes, and is shot there when shots are asked for (module doc).
-#[test]
-fn every_state_draws_in_both_palettes() {
-    for (theme, tone) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        let mut harness = harness(Model::default(), theme);
-        for (name, model) in states() {
-            harness.state_mut().1 = model;
-            harness.run();
-            let shot = format!("cloud-{name}-{tone}");
-            ui_theme::test_support::shots::save(&mut harness, &shot).unwrap();
-        }
-    }
 }
 
 /// Signed out there is one button and nothing else; while the browser is open one line says
@@ -180,6 +180,19 @@ fn running_it_shows_the_space_and_takes_the_rules() {
     assert_eq!(rules.after_upload, AfterUpload::Remove);
 }
 
+/// A plan with links has the choice of what they play; one without shows nothing of them.
+#[test]
+fn what_a_link_plays_is_picked_while_the_plan_includes_links() {
+    let mut page = shown(&state("links"));
+    page.get_by_label(super::words::plays(Quality::Original));
+    page.get_by_role_and_label(Role::ComboBox, "Default quality").click();
+    page.run();
+    let asks = asked_of(&mut page, "Balanced");
+    let [Ask::Rules(rules)] = asks.as_slice() else { panic!("{asks:?}") };
+    assert_eq!(rules.link_quality, Quality::Balanced);
+    assert!(shown(&state("running")).query_by_label("Default quality").is_none());
+}
+
 /// The one thing that is wrong with the space or the plan stands under the bar with the button
 /// that helps; space held by unfinished uploads offers nothing to buy.
 #[test]
@@ -194,7 +207,7 @@ fn what_is_wrong_is_said_once_with_what_helps() {
     assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
 
     let page = shown(&state("held"));
-    page.get_by_label(crate::target::HELD);
+    page.get_by_label(crate::target::HELD.source());
     assert!(page.query_by_label("Get more space").is_none(), "nothing to buy");
 
     let mut page = shown(&state("payment-failed"));
@@ -233,4 +246,30 @@ fn the_pointer_that_comes_back_is_told_once() {
     page.event(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
     page.run();
     assert_eq!(page.state().2, [Ask::Back, Ask::Back]);
+}
+
+#[test]
+#[ignore = "shots: only writes the page's boards; run with BSP_SHOTS set and --ignored"]
+fn every_state_is_shot_in_both_palettes() {
+    for (name, model) in states() {
+        for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+            let mut page = harness(model.clone(), theme);
+            page.run();
+            shots::save(&mut page, &format!("cloud-{name}-{palette}")).unwrap();
+        }
+    }
+}
+
+/// The German words are longer: every state holds them in each window of the audit.
+#[test]
+fn the_page_holds_its_german_words() {
+    let [english, german] = &LANGUAGES;
+    set_language(german);
+    let mut findings = Vec::new();
+    for (name, model) in states() {
+        let mut page = shown(&model);
+        findings.extend(audit(&mut page, name, &WINDOWS));
+    }
+    set_language(english);
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
 }

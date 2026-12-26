@@ -33,6 +33,7 @@
 //!   asks for frames only while the page shows and motion is on; under reduced motion the
 //!   picture holds one moment and asks for none.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::InputOverlay;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -70,18 +71,18 @@ const BETWEEN: f32 = tokens::SPACE_L;
 /// The tray's share of the body's height, held between its least and its most (ours).
 const TRAY_SHARE: f32 = 0.26;
 /// The row's button and its name for screen readers.
-pub(crate) const OPEN: &str = "Open";
-pub(crate) const EDIT: &str = "Open the overlay editor";
+pub(crate) const OPEN: Text = text!("button.open");
+pub(crate) const EDIT: Text = text!("overlay.edit");
 /// The picture, as screen readers name it.
-pub(crate) const PICTURE: &str = "Overlay preview";
+pub(crate) const PICTURE: Text = text!("overlay.picture");
 /// The head's words (module doc, The page).
-pub(crate) const OVERLAY_FOR: &str = "Overlay for";
-pub(crate) const ALL_GAMES: &str = "All games";
-pub(crate) const UNDO: &str = "Undo";
-pub(crate) const REDO: &str = "Redo";
+pub(crate) const OVERLAY_FOR: Text = text!("overlay.for");
+pub(crate) const ALL_GAMES: Text = text!("overlay.all_games");
+pub(crate) const UNDO: Text = text!("button.undo");
+pub(crate) const REDO: Text = text!("button.redo");
 /// A game's line while it follows all games, and its reset's name.
-const FOLLOWS_ALL: &str = "Follows All games";
-pub(crate) const RESET_GAME: &str = "Reset to All games";
+const FOLLOWS_ALL: Text = text!("overlay.follows");
+pub(crate) const RESET_GAME: Text = text!("overlay.reset_game");
 
 /// What one undo step keeps: the overlays and the backdrops (module doc, One saving rule).
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +92,26 @@ struct Kept {
 }
 
 /// The page between frames (module doc).
+/// Where the way back leads.
+#[derive(Clone, Debug, Default)]
+enum WayBack {
+    #[default]
+    Search,
+    Page(Page),
+    /// A game's page, by the game's name.
+    Game(String),
+}
+
+impl WayBack {
+    fn words(&self) -> &str {
+        match self {
+            Self::Search => t!("overlay.search"),
+            Self::Page(page) => page.label(),
+            Self::Game(name) => name,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Board {
     state: Dialog,
@@ -98,9 +119,9 @@ pub(crate) struct Board {
     from: Option<Page>,
     /// The game page under it when it opened, which the way back shows again.
     under: Option<GameId>,
-    /// The way back's words, set on its first frame.
-    back: String,
-    /// The scope list: `None` for all games, then each game of the gallery, with their names.
+    /// Where the way back leads, set on its first frame.
+    back: WayBack,
+    /// The scope list: `None` for all games, then each game of the gallery with its name.
     scopes: Vec<(Option<GameId>, String)>,
     /// The game whose overlay the page edits; `None` edits the default for all games.
     game: Option<GameId>,
@@ -194,7 +215,7 @@ impl Target for Scope<'_> {
 
 /// The row's control (module doc, The row).
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage) -> Option<When> {
-    if controls::button(ui, OPEN, EDIT) {
+    if controls::button(ui, OPEN.get(), EDIT.get()) {
         let game = page.scope().cloned();
         if let Some(game) = &game {
             page.art.forget_still(game);
@@ -256,11 +277,11 @@ fn first_frame(page: &mut SettingsPage, (which, query): (Page, &str)) {
             .map_or_else(|| game.as_str().to_owned(), |tile| tile.game.name.clone())
     };
     let back = match &under {
-        Some(game) => name_of(game),
-        None if table::normalized(query).is_some() => "Search".to_owned(),
-        None => which.label().to_owned(),
+        Some(game) => WayBack::Game(name_of(game)),
+        None if table::normalized(query).is_some() => WayBack::Search,
+        None => WayBack::Page(which),
     };
-    let mut scopes = vec![(None, ALL_GAMES.to_owned())];
+    let mut scopes = vec![(None, String::new())];
     scopes.extend(
         page.texts.tiles.iter().map(|tile| (Some(tile.game.id.clone()), tile.game.name.clone())),
     );
@@ -435,6 +456,11 @@ fn walk_history(page: &mut SettingsPage, start: &Kept, is_held: bool, asked: Opt
     }
 }
 
+/// The words of a scope in the list: "All games" or its game's name.
+fn scope_words<'a>(scope: Option<&GameId>, name: &'a str) -> &'a str {
+    if scope.is_some() { name } else { ALL_GAMES.get() }
+}
+
 /// The name of `game` in the scope list.
 fn name<'a>(scopes: &'a [(Option<GameId>, String)], game: &'a GameId) -> &'a str {
     scopes
@@ -463,7 +489,7 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
     let palette = theme::palette(ui.ctx());
     let board = &page.view.overlay;
     let mut asked = None;
-    let back = controls::back_link(ui, rect, &board.back, "ui-settings overlay back");
+    let back = controls::back_link(ui, rect, board.back.words(), "ui-settings overlay back");
     if is_new {
         back.request_focus();
     }
@@ -471,8 +497,13 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
         asked = Some(Asked::Back);
     }
     let mut left = back.rect.right() + tokens::SPACE_XL;
-    let label =
-        text::line(ui, OVERLAY_FOR, TypeRole::Label.font(), palette.text_primary, f32::INFINITY);
+    let label = text::line(
+        ui,
+        OVERLAY_FOR.get(),
+        TypeRole::Label.font(),
+        palette.text_primary,
+        f32::INFINITY,
+    );
     let label_width = label.size().x;
     ui.painter().galley(
         pos2(left, rect.center().y - label.size().y / 2.0),
@@ -481,13 +512,19 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
     );
     left += label_width + tokens::SPACE_S;
 
-    let options: Vec<&str> = board.scopes.iter().map(|(_, name)| name.as_str()).collect();
+    let options: Vec<&str> =
+        board.scopes.iter().map(|(scope, name)| scope_words(scope.as_ref(), name)).collect();
     let mut chosen = board.scopes.iter().position(|(scope, _)| *scope == board.game).unwrap_or(0);
     let list = Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right(), rect.bottom()));
     let (picked, list_right) = ui_widgets::within(ui, list, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let picked =
-                dropdown::choose(ui, dropdown::Look::Header, &options, &mut chosen, OVERLAY_FOR);
+            let picked = dropdown::choose(
+                ui,
+                dropdown::Look::Header,
+                &options,
+                &mut chosen,
+                OVERLAY_FOR.get(),
+            );
             (picked, ui.min_rect().right())
         })
         .inner
@@ -496,23 +533,14 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
         asked = Some(Asked::Scope(scope.clone()));
     }
 
-    let overlay = &page.draft.overlay;
-    let line = match &board.game {
-        Some(game) if overlay.game_has_own(game) => Line::Own { reset: "Reset", name: RESET_GAME },
-        Some(_) => Line::Follows(FOLLOWS_ALL),
-        None if overlay.defaults != InputOverlay::default() => {
-            Line::Own { reset: "Reset", name: whose::RESET_BUILT_IN }
-        }
-        None => Line::BuiltIn,
-    };
-    let undo = Button::subtle(UNDO).head();
-    let redo = Button::subtle(REDO).head();
+    let undo = Button::subtle(UNDO.get()).head();
+    let redo = Button::subtle(REDO.get()).head();
     let buttons = undo.width(ui) + redo.width(ui) + tokens::SPACE_XS;
     let line_rect = Rect::from_min_max(
         pos2(list_right + tokens::SPACE_L, rect.top()),
         pos2(rect.right() - buttons - tokens::SPACE_L, rect.bottom()),
     );
-    if whose::line(ui, line_rect, line) {
+    if whose::line(ui, line_rect, scope_line(page)) {
         asked = Some(Asked::Reset);
     }
 
@@ -521,8 +549,10 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
     ui_widgets::within(ui, ends, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_XS;
-            let undone = ui.add_enabled_ui(can_undo, |ui| undo.tooltip("Undo (Ctrl+Z)").show(ui));
-            let redone = ui.add_enabled_ui(can_redo, |ui| redo.tooltip("Redo (Ctrl+Y)").show(ui));
+            let undone =
+                ui.add_enabled_ui(can_undo, |ui| undo.tooltip(t!("overlay.undo_tip")).show(ui));
+            let redone =
+                ui.add_enabled_ui(can_redo, |ui| redo.tooltip(t!("overlay.redo_tip")).show(ui));
             if undone.inner.clicked() {
                 asked = Some(Asked::Undo);
             } else if redone.inner.clicked() {
@@ -531,6 +561,21 @@ fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<As
         });
     });
     asked
+}
+
+/// Whose overlay the page shows, beside the scope list.
+fn scope_line(page: &SettingsPage) -> Line<'static> {
+    let overlay = &page.draft.overlay;
+    match &page.view.overlay.game {
+        Some(game) if overlay.game_has_own(game) => {
+            Line::Own { reset: t!("button.reset"), name: RESET_GAME.get() }
+        }
+        Some(_) => Line::Follows(FOLLOWS_ALL.get()),
+        None if overlay.defaults != InputOverlay::default() => {
+            Line::Own { reset: t!("button.reset"), name: whose::RESET_BUILT_IN.get() }
+        }
+        None => Line::BuiltIn,
+    }
 }
 
 /// What stands behind the parts this frame and the clip it is a frame of.
@@ -604,7 +649,7 @@ fn picture<T: Target>(
     let aspect = still.map_or(vec2(16.0, 9.0), TextureHandle::size_vec2);
     let fit = fitted(aspect, room);
     let ground = still.map_or(Ground::Scene, Ground::Still);
-    ui_overlay::canvas::show(ui, ctx, Frame { room, fit }, (ground, PICTURE));
+    ui_overlay::canvas::show(ui, ctx, Frame { room, fit }, (ground, PICTURE.get()));
 }
 
 /// The inspector card: the selected part's title and its sections (module doc, The page).

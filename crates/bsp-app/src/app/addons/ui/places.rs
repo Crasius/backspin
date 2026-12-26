@@ -17,6 +17,7 @@
 //!   sidebar's search draw what holds in that frame.
 
 use bsp_addon::message::status::{Activity, Space, Status};
+use bsp_i18n::{Text, language, t, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
@@ -29,7 +30,7 @@ use crate::app::App;
 use crate::app::actions::navigate;
 use crate::app::nav::{Move, Page};
 
-const NEW_STAY: &str = "New clips stay on this PC.";
+const NEW_STAY: Text = text!("places.new_stay");
 
 /// Hands the settings their places while one of their pages shows (module doc).
 pub fn follow(app: &mut App, ctx: &Context) {
@@ -53,7 +54,7 @@ pub fn places(app: &App) -> Vec<Place> {
         if manifest.targets().next().is_none() {
             continue;
         }
-        let name = manifest.name.clone();
+        let name = manifest.name_in(language().tag).to_owned();
         let standing = match (switches.enabled(&manifest.id), found.runs_here()) {
             (false, true) => Standing::Off,
             (false, false) => continue,
@@ -78,10 +79,7 @@ pub fn places(app: &App) -> Vec<Place> {
         let words = if app.addons.listed().iter().any(is_folder) {
             cannot_run(&name)
         } else {
-            format!(
-                "{name} isn't installed any more, so no clips go there. The Backspin setup \
-                 installs it again."
-            )
+            t!("places.not_installed", name = &name)
         };
         places.push(Place { id: id.clone(), name, standing: Standing::Missing(words) });
     }
@@ -89,7 +87,7 @@ pub fn places(app: &App) -> Vec<Place> {
 }
 
 fn cannot_run(name: &str) -> String {
-    format!("{name} can't run with this version of Backspin, so no clips go there.")
+    t!("places.cannot_run", name = name)
 }
 
 /// What a place that is on does now, from its link and, while that is ready, its last status
@@ -101,43 +99,43 @@ fn state(link: Option<&LinkState>, status: Option<&Status>) -> PlaceState {
         tone: PlaceTone::Warning,
         fix: PlaceFix::StartAgain,
     };
-    let starting = || open(PlaceTone::Quiet, "Starting\u{2026}".to_owned());
+    let starting = || open(PlaceTone::Quiet, t!("starting").to_owned());
     let status = match link {
         Some(LinkState::Ready) => match status {
             Some(status) => status,
             None => return starting(),
         },
         Some(LinkState::Connecting) => return starting(),
-        Some(LinkState::Refused(_)) => return ended("It did not start."),
-        Some(LinkState::Gone(_)) | None => return ended("It stopped."),
+        Some(LinkState::Refused(_)) => return ended(t!("places.no_start")),
+        Some(LinkState::Gone(_)) | None => return ended(t!("places.stopped")),
     };
-    let used = status.space.as_ref().map(|space| format!(" {} used.", used_of(space)));
-    let with_used = |words: &str| format!("{words}{}", used.as_deref().unwrap_or_default());
+    let with_used = |words: &str| match &status.space {
+        Some(space) => t!("places.with_used", words = words, used = used_of(space)),
+        None => words.to_owned(),
+    };
     match status.activity {
         Activity::Stopped => {
             let why = status.last_problem.as_ref().map_or("", |problem| problem.message.as_str());
-            let why = if why.is_empty() { "It stopped working." } else { why };
+            let why = if why.is_empty() { t!("places.broken") } else { why };
             open(PlaceTone::Warning, format!("{} {NEW_STAY}", sentence(why)))
         }
         _ if status.space.is_some_and(|space| space.full) => {
-            open(PlaceTone::Warning, format!("Your storage is full. {NEW_STAY}"))
+            open(PlaceTone::Warning, format!("{} {NEW_STAY}", t!("places.full")))
         }
         Activity::Off => {
-            let why = status.waits_for.as_deref().unwrap_or("Nothing is set up yet.");
+            let why = status.waits_for.as_deref().unwrap_or(t!("places.not_set_up"));
             open(PlaceTone::Quiet, format!("{} {NEW_STAY}", sentence(why)))
         }
-        Activity::Paused => open(PlaceTone::Quiet, format!("Paused. {NEW_STAY}")),
-        Activity::Working => open(PlaceTone::Quiet, with_used("Copying clips.")),
+        Activity::Paused => open(PlaceTone::Quiet, format!("{} {NEW_STAY}", t!("places.paused"))),
+        Activity::Working => open(PlaceTone::Quiet, with_used(t!("places.copying"))),
         Activity::Waiting => match (&status.waits_for, status.failed.len(), status.waiting) {
             (Some(why), ..) => open(PlaceTone::Quiet, with_used(&sentence(why))),
-            (None, 0, 0) => open(PlaceTone::Good, with_used("Up to date.")),
-            (None, 0, 1) => open(PlaceTone::Quiet, with_used("1 clip waits.")),
+            (None, 0, 0) => open(PlaceTone::Good, with_used(t!("places.up_to_date"))),
             (None, 0, waiting) => {
-                open(PlaceTone::Quiet, with_used(&format!("{waiting} clips wait.")))
+                open(PlaceTone::Quiet, with_used(&t!("places.waiting", count = waiting)))
             }
-            (None, 1, _) => open(PlaceTone::Warning, with_used("1 clip was not copied.")),
             (None, failed, _) => {
-                open(PlaceTone::Warning, with_used(&format!("{failed} clips were not copied.")))
+                open(PlaceTone::Warning, with_used(&t!("places.failed", count = failed)))
             }
         },
     }
@@ -151,7 +149,7 @@ fn sentence(words: &str) -> String {
 
 /// "120 GB of 250 GB".
 pub fn used_of(space: &Space) -> String {
-    format!("{} of {}", size(space.used), size(space.limit))
+    t!("places.used_of", used = size(space.used), limit = size(space.limit))
 }
 
 /// A size as the app says it, without a decimal that is zero, and from 1,000 GB in TB as the
@@ -159,7 +157,8 @@ pub fn used_of(space: &Space) -> String {
 pub fn size(bytes: u64) -> String {
     const TB: u64 = 1_000_000_000_000;
     let (shown, is_tb) = if bytes >= TB { (bytes / 1000, true) } else { (bytes, false) };
-    let words = ByteSize::from_bytes(shown).to_string().replacen(".0\u{a0}", "\u{a0}", 1);
+    let whole = format!("{}0\u{a0}", language().decimal);
+    let words = ByteSize::from_bytes(shown).to_string().replacen(&whole, "\u{a0}", 1);
     if is_tb { words.replace("GB", "TB") } else { words }
 }
 
@@ -190,25 +189,18 @@ fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
     let mut stay: Vec<AddonId> = on.iter().map(|place| place.id.clone()).collect();
     for place in on.iter().filter(|place| Some(&place.id) != picked.as_ref()) {
         let why = if app.library.is_loading() {
-            Some(
-                "Backspin is still reading your clips and cannot tell yet whether some are only \
-                 there."
-                    .to_owned(),
-            )
+            Some(t!("places.still_reading").to_owned())
         } else {
             let others: Vec<&AddonId> = stay.iter().filter(|id| **id != place.id).collect();
             let is_here = |entry: &ClipEntry| app.library.is_here(entry.id);
             match only_there(app.library.entries(), is_here, (&place.id, &others)) {
                 0 => None,
-                1 => Some("1 clip is only there and would not play without it.".to_owned()),
-                clips => {
-                    Some(format!("{clips} clips are only there and would not play without it."))
-                }
+                clips => Some(t!("places.only_there", count = clips)),
             }
         };
         if let Some(why) = why {
             let name = &place.name;
-            app.toasts.info(now, format!("{name} stays on and still gets clips: {why}"));
+            app.toasts.info(now, t!("places.stays_on", name = name, why = why));
         } else {
             stay.retain(|id| *id != place.id);
             app.settings.set_addon(place.id.clone(), false, now);
@@ -317,8 +309,8 @@ mod tests {
     fn a_place_that_ended_never_shows_its_last_status() {
         let last = Status { activity: Activity::Waiting, ..Status::default() };
         for (link, said) in [
-            (LinkState::Gone("killed".to_owned()), "It stopped. New clips stay on this PC."),
-            (LinkState::Refused("no".to_owned()), "It did not start. New clips stay on this PC."),
+            (LinkState::Gone("killed".into()), "It stopped. New clips stay on this PC."),
+            (LinkState::Refused("no".into()), "It did not start. New clips stay on this PC."),
         ] {
             let expected = (said.to_owned(), PlaceTone::Warning, PlaceFix::StartAgain);
             assert_eq!(words(&link, Some(&last)), expected);

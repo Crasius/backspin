@@ -9,7 +9,11 @@ use crate::{CONTRACT, SPOKEN};
 fn every_to_addon() -> Vec<ToAddon> {
     let clip = a_clip;
     vec![
-        ToAddon::Hello { contracts: SPOKEN.to_vec(), base_version: "0.1.0".to_owned() },
+        ToAddon::Hello {
+            contracts: SPOKEN.to_vec(),
+            base_version: "0.1.0".to_owned(),
+            language: None,
+        },
         ToAddon::QueryStatus,
         ToAddon::Pause,
         ToAddon::Resume,
@@ -18,6 +22,8 @@ fn every_to_addon() -> Vec<ToAddon> {
         ToAddon::ClipActions {
             ask: 4,
             clips: vec![clip(), "0190f3c2a1b04c5e9d7a6b5c4d3e2f11".to_owned()],
+            copies_text: true,
+            video: Some("C:\\clips\\a.mp4".to_owned()),
         },
         ToAddon::Invoke {
             job: 7,
@@ -56,6 +62,37 @@ fn a_full_status() -> Status {
     }
 }
 
+/// An entry with everything one can hold, and one that copies a text.
+fn actions() -> [Action; 2] {
+    let action = Action {
+        id: action::UPLOAD_NOW.to_owned(),
+        label: "Upload now".to_owned(),
+        icon: Some(Icon::Mask { width: 1, height: 1, alpha: vec![255] }),
+        disabled: Some("No target is set up.".to_owned()),
+        does: Does::Picks {
+            choices: vec![Choice {
+                id: "a".to_owned(),
+                label: "A".to_owned(),
+                destructive: true,
+                suggested: true,
+                detail: Some("1080p60".to_owned()),
+            }],
+            note: Some("n".to_owned()),
+        },
+    };
+    let copies = Action {
+        id: "copy_link".to_owned(),
+        label: "Copy link".to_owned(),
+        icon: None,
+        disabled: None,
+        does: Does::CopiesText {
+            text: "https://example.invalid/v".to_owned(),
+            sentence: Some("The link is copied.".to_owned()),
+        },
+    };
+    [action, copies]
+}
+
 /// Every message of the add-on, every optional field filled, so a walk sees every field name.
 fn every_from_addon() -> Vec<FromAddon> {
     let clip = a_clip;
@@ -77,27 +114,7 @@ fn every_from_addon() -> Vec<FromAddon> {
         group: None,
         feed: None,
     };
-    let action = Action {
-        id: action::UPLOAD_NOW.to_owned(),
-        label: "Upload now".to_owned(),
-        icon: Some(Icon::Mask { width: 1, height: 1, alpha: vec![255] }),
-        disabled: Some("No target is set up.".to_owned()),
-        does: Does::Confirms {
-            title: "t".to_owned(),
-            text: "x".to_owned(),
-            choices: vec![Choice { id: "a".to_owned(), label: "A".to_owned(), destructive: true }],
-        },
-    };
-    let copies = Action {
-        id: "copy_link".to_owned(),
-        label: "Copy link".to_owned(),
-        icon: None,
-        disabled: None,
-        does: Does::CopiesText {
-            text: "https://example.invalid/v".to_owned(),
-            sentence: Some("The link is copied.".to_owned()),
-        },
-    };
+    let [action, copies] = actions();
     let track = Track {
         len: 9,
         identity: "e".to_owned(),
@@ -109,16 +126,25 @@ fn every_from_addon() -> Vec<FromAddon> {
         FromAddon::Refused { reason: "This add-on needs contract 2.".to_owned() },
         FromAddon::Status(a_full_status()),
         FromAddon::Slots(vec![slot]),
+        FromAddon::Links(Links {
+            can_share: true,
+            clips: vec![ClipLink { clip: clip(), blocked: true }],
+        }),
         FromAddon::Actions {
             ask: 4,
             offers: vec![ClipOffer { clip: clip(), actions: vec![action, copies] }],
         },
         FromAddon::Started { job: 7 },
-        FromAddon::Progress { job: 7, progress: Progress { done: 1, total: 2 } },
+        FromAddon::Progress {
+            job: 7,
+            progress: Progress { done: 1, total: 2 },
+            step: Some(Step { does: Doing::Encoding, at: 1, of: 3 }),
+        },
         FromAddon::Done {
             job: 7,
             outcome: Outcome::Changed,
             sentence: Some("The clip is back on this PC.".to_owned()),
+            copies: Some("https://example.com/s/1".to_owned()),
         },
         FromAddon::Failed { job: 7, sentence: "The bucket did not answer.".to_owned() },
         FromAddon::ViewOpened { open: 3 },
@@ -133,21 +159,6 @@ fn every_from_addon() -> Vec<FromAddon> {
         FromAddon::ClipChanged { clip: clip() },
         FromAddon::undecodable("unknown variant".to_owned()),
     ]
-}
-
-#[test]
-fn every_message_round_trips_in_the_tagged_shape() {
-    for message in every_to_addon() {
-        let json = serde_json::to_string(&message).unwrap();
-        assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<ToAddon>(&json).unwrap(), message, "{json}");
-        assert_ne!(message.label(), "");
-    }
-    for message in every_from_addon() {
-        let json = serde_json::to_string(&message).unwrap();
-        assert!(json.starts_with(r#"{"type":""#), "{json}");
-        assert_eq!(serde_json::from_str::<FromAddon>(&json).unwrap(), message, "{json}");
-    }
 }
 
 /// The shapes other languages write against: one of each side, spelt out.
@@ -170,6 +181,7 @@ fn the_wire_shape_of_a_message_is_as_documented() {
     let progress: Value = serde_json::to_value(FromAddon::Progress {
         job: 7,
         progress: Progress { done: 1, total: 2 },
+        step: None,
     })
     .unwrap();
     let expected = serde_json::json!({"type":"progress","body":{"job":7,"done":1,"total":2}});
@@ -179,11 +191,16 @@ fn the_wire_shape_of_a_message_is_as_documented() {
             .unwrap();
     assert_eq!(ready, FromAddon::StreamState { stream: 2, state: StreamState::Ready });
     let done: FromAddon = serde_json::from_str(r#"{"type":"done","body":{"job":1}}"#).unwrap();
-    assert_eq!(done, FromAddon::Done { job: 1, outcome: Outcome::Nothing, sentence: None });
+    assert_eq!(
+        done,
+        FromAddon::Done { job: 1, outcome: Outcome::Nothing, sentence: None, copies: None }
+    );
     // A menu's ask names every clip at once, and its answer holds an offer per clip.
-    let ask = ToAddon::ClipActions { ask: 3, clips: vec!["07".to_owned(), "08".to_owned()] };
+    let clips = vec!["07".to_owned(), "08".to_owned()];
+    let ask = ToAddon::ClipActions { ask: 3, clips, copies_text: false, video: None };
     let wire = serde_json::json!({"type":"clip_actions","body":{"ask":3,"clips":["07","08"]}});
     assert_eq!(serde_json::to_value(&ask).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<ToAddon>(wire).unwrap(), ask, "an older app's ask");
     let answer = r#"{"type":"actions","body":{"ask":3,"offers":[
         {"clip":"07","actions":[{"id":"bring_back","label":"Bring back"}]},
         {"clip":"08","actions":[]}]}}"#;

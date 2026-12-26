@@ -5,7 +5,9 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use bsp_decode::DecodeError;
 use bsp_decode::stills::{self, StillError};
+use bsp_i18n::t;
 use bsp_media::{MediaError, RgbaImage};
 use bsp_model::clip::tags;
 use bsp_model::collection::{Collections, member};
@@ -25,7 +27,7 @@ pub type PictureSource =
 
 /// Why a clip cannot play, in the user's words: its card greys out and says so with the folder to
 /// look in. The decoder's own wording names boxes and codes the user cannot act on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unplayable {
     /// The video is no longer where its sidecar says.
     Missing,
@@ -39,9 +41,9 @@ pub enum Unplayable {
     Damaged,
     /// The graphics card's decoder does not take the clip, or the computer has none Backspin can
     /// use. A clip plays in hardware or not at all, and nothing else makes its picture either.
-    /// `sentence` is the decoder's own reason, written for the user
-    /// (`bsp_decode::DecodeError::sentence`).
-    NoDecoder { sentence: &'static str },
+    /// The decoder's own error says why, in a sentence written for the user
+    /// ([`DecodeError::sentence`]).
+    NoDecoder(DecodeError),
 }
 
 impl Unplayable {
@@ -64,24 +66,24 @@ impl Unplayable {
     /// The veil's two or three words: "File missing".
     pub fn headline(self) -> &'static str {
         match self {
-            Self::Missing => "File missing",
-            Self::Unreadable => "Can't read file",
-            Self::Incomplete => "File incomplete",
-            Self::Unsupported => "Format not supported",
-            Self::Damaged => "Video damaged",
-            Self::NoDecoder { .. } => "Can't play",
+            Self::Missing => t!("unplayable.missing"),
+            Self::Unreadable => t!("unplayable.unreadable"),
+            Self::Incomplete => t!("unplayable.incomplete"),
+            Self::Unsupported => t!("unplayable.unsupported"),
+            Self::Damaged => t!("unplayable.damaged"),
+            Self::NoDecoder(_) => t!("unplayable.no_decoder"),
         }
     }
 
     /// The reason as a plain sentence, for the card's tooltip and its spoken name.
     pub fn sentence(self) -> &'static str {
         match self {
-            Self::Missing => "The video file is missing.",
-            Self::Unreadable => "Windows denied reading the file; another program may hold it.",
-            Self::Incomplete => "The file ends early; its recording did not finish.",
-            Self::Unsupported => "The file holds no video in a format Backspin can show.",
-            Self::Damaged => "The video could not be decoded.",
-            Self::NoDecoder { sentence } => sentence,
+            Self::Missing => t!("unplayable.missing_why"),
+            Self::Unreadable => t!("unplayable.unreadable_why"),
+            Self::Incomplete => t!("unplayable.incomplete_why"),
+            Self::Unsupported => t!("unplayable.unsupported_why"),
+            Self::Damaged => t!("unplayable.damaged_why"),
+            Self::NoDecoder(error) => error.sentence(),
         }
     }
 
@@ -90,7 +92,7 @@ impl Unplayable {
     /// else where the file was looked for or lies ([`Self::place`]).
     pub fn detail(self, folder: &Path) -> String {
         match self {
-            Self::NoDecoder { sentence } => sentence.to_owned(),
+            Self::NoDecoder(error) => error.sentence().to_owned(),
             _ => self.place(folder),
         }
     }
@@ -98,8 +100,8 @@ impl Unplayable {
     /// The line under the headline: where the file was looked for, or where it lies.
     pub fn place(self, folder: &Path) -> String {
         match self {
-            Self::Missing => format!("Not found in {}", folder.display()),
-            _ => format!("In {}", folder.display()),
+            Self::Missing => t!("unplayable.not_found_in", folder = folder.display().to_string()),
+            _ => t!("unplayable.lies_in", folder = folder.display().to_string()),
         }
     }
 }
@@ -115,7 +117,7 @@ fn decode_picture(video: &Path, moment: Moment, width: u32) -> Result<RgbaImage,
 fn unplayable(error: StillError) -> Unplayable {
     match error {
         StillError::Media(error) => Unplayable::of(&error),
-        StillError::Decode(error) => Unplayable::NoDecoder { sentence: error.sentence() },
+        StillError::Decode(error) => Unplayable::NoDecoder(error),
     }
 }
 
@@ -261,16 +263,7 @@ mod tests {
     use bsp_model::time::TimeSpan;
     use bsp_store::library::picture::Moment;
 
-    use super::{Unplayable, decode_picture, unplayable};
-
-    /// A clip the GPU's decoder refuses says so in the refusal's own sentence, not "Video damaged";
-    /// no other decoder tries.
-    #[test]
-    fn a_refusal_of_the_gpu_decoder_is_the_cards_sentence() {
-        let refusal = bsp_decode::DecodeError::NoBackend { vendor: 0x1414 };
-        let card = unplayable(bsp_decode::stills::StillError::Decode(refusal));
-        assert_eq!(card, Unplayable::NoDecoder { sentence: refusal.sentence() });
-    }
+    use super::{Unplayable, decode_picture};
 
     #[test]
     fn a_picture_that_fails_says_why_the_clip_cannot_play() {
@@ -294,6 +287,5 @@ mod tests {
         let folder = Path::new(r"D:\Clips\THE FINALS");
         assert_eq!(Unplayable::Missing.place(folder), r"Not found in D:\Clips\THE FINALS");
         assert_eq!(Unplayable::Damaged.place(folder), r"In D:\Clips\THE FINALS");
-        assert_eq!(Unplayable::Missing.headline(), "File missing");
     }
 }

@@ -1,0 +1,172 @@
+//! The check every crate with a catalog runs over its own files and sources, through the test
+//! [`crate::catalog!`] adds. It fails with every fault at once:
+//!
+//! - a message that does not read, or an amount that lacks a form its language has;
+//! - a key one language has and another lacks, or one whose values differ between them;
+//! - a `t!`, `kept!` or `text!` in the sources whose key no file has, or whose values are not the
+//!   message's;
+//! - a key no source names, so words go with the code that showed them.
+//!
+//! **A key built at run time** cannot be read from the sources; there is no such call: a choice
+//! between messages is a `match` over `t!` or `text!`, or a `select` in one message.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, iter};
+
+use crate::catalog::{Catalog, flatten};
+use crate::language::Language;
+use crate::message::Message;
+
+/// One language's messages by key.
+type File = BTreeMap<String, Message>;
+
+/// A `t!`, `kept!` or `text!` in the sources: its key and, but for a `text!`, the names of its
+/// values.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Call {
+    pub key: String,
+    pub names: Option<BTreeSet<String>>,
+}
+
+/// Panics with every fault of `catalog`, the one of the crate whose test runs (module doc).
+///
+/// # Panics
+/// When a fault is there, or the crate's sources cannot be read.
+pub fn assert_complete(catalog: &Catalog) {
+    let root = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo names the crate under test");
+    let mut calls = Vec::new();
+    for source in rust_files(&Path::new(&root).join("src")) {
+        let text = fs::read_to_string(&source).expect("a source of the crate reads");
+        calls.extend(calls_in(&text));
+    }
+    let faults = faults(catalog.files(), &calls);
+    assert!(faults.is_empty(), "locales:\n{}", faults.join("\n"));
+}
+
+fn rust_files(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).expect("a source folder of the crate reads");
+    let paths = entries.map(|entry| entry.expect("an entry of a source folder reads").path());
+    paths
+        .flat_map(|path| match path.extension() {
+            _ if path.is_dir() => rust_files(&path),
+            Some(kind) if kind == "rs" => vec![path],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+pub(crate) fn faults(files: &[(&str, &str)], calls: &[Call]) -> Vec<String> {
+    let mut faults = Vec::new();
+    let read: Vec<(&str, File)> =
+        files.iter().map(|(tag, json)| (*tag, read(tag, json, &mut faults))).collect();
+    let Some(((_, source), others)) = read.split_first() else { return faults };
+    for (tag, other) in others {
+        for key in source.keys().filter(|key| !other.contains_key(*key)) {
+            faults.push(format!("{tag}: `{key}` is missing"));
+        }
+        for (key, message) in other {
+            match source.get(key) {
+                None => faults.push(format!("{tag}: `{key}` is not in en")),
+                Some(en) if en.names() != message.names() => faults.push(format!(
+                    "{tag}: `{key}` takes {:?}, en takes {:?}",
+                    message.names(),
+                    en.names()
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    for Call { key, names } in calls {
+        match (source.get(key), names) {
+            (None, _) => faults.push(format!("code: no message `{key}`")),
+            (Some(message), Some(names))
+                if !message.names().into_iter().eq(names.iter().map(String::as_str)) =>
+            {
+                faults.push(format!("code: `{key}` takes {:?}, given {names:?}", message.names()));
+            }
+            _ => {}
+        }
+    }
+    let named: BTreeSet<&str> = calls.iter().map(|call| call.key.as_str()).collect();
+    let unused = source.keys().filter(|key| !named.contains(key.as_str()));
+    faults.extend(unused.map(|key| format!("en: no code says `{key}`")));
+    faults
+}
+
+fn read(tag: &str, json: &str, faults: &mut Vec<String>) -> File {
+    let mut file = File::new();
+    let json = match serde_json::from_str(json) {
+        Ok(json) => json,
+        Err(error) => {
+            faults.push(format!("{tag}: the file is no JSON: {error}"));
+            return file;
+        }
+    };
+    let Some(language) = Language::of_tag(tag).filter(|language| language.tag == tag) else {
+        faults.push(format!("{tag}: no language of the app"));
+        return file;
+    };
+    flatten(&json, "", &mut |key, words| match Message::parse(words) {
+        Ok(message) => {
+            if let Some(form) = message.missing_form(language) {
+                faults.push(format!("{tag}: `{key}` has an amount without `{form}`"));
+            }
+            file.insert(key.to_owned(), message);
+        }
+        Err(error) => faults.push(format!("{tag}: `{key}`: {error}")),
+    });
+    file
+}
+
+/// The calls in a source text. Lines that are comments are left out.
+pub(crate) fn calls_in(source: &str) -> Vec<Call> {
+    let lines = source.lines().filter(|line| !line.trim_start().starts_with("//"));
+    let code: String = lines.flat_map(|line| [line, "\n"]).collect();
+    let calls = code.match_indices("t!(").filter_map(|(at, found)| {
+        let before = code.get(..at)?;
+        let is_text = before.ends_with("tex");
+        let start = ["tex", "kep"].iter().find_map(|name| before.strip_suffix(name));
+        let start = start.unwrap_or(before);
+        // `format!(` and `assert!(` end in the same letters; `bsp_i18n::t!(` is a call.
+        if start.ends_with(|last: char| last.is_alphanumeric() || last == '_') {
+            return None;
+        }
+        let rest = code.get(at + found.len()..)?.trim_start().strip_prefix('"')?;
+        let (key, rest) = rest.split_once('"')?;
+        Some(Call { key: key.to_owned(), names: (!is_text).then(|| names(rest)) })
+    });
+    calls.collect()
+}
+
+/// The names of the values after a key, up to the bracket that closes the call.
+fn names(rest: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let (mut depth, mut in_text, mut last) = (0_u32, false, ' ');
+    let mut value = String::new();
+    for next in rest.chars().chain(iter::once(')')) {
+        let is_quote = next == '"' && last != '\\';
+        in_text ^= is_quote;
+        let ends = !in_text && depth == 0 && matches!(next, ',' | ')');
+        if ends {
+            let name: String =
+                value.trim().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !name.is_empty() {
+                names.insert(name);
+            }
+            value.clear();
+            if next == ')' {
+                break;
+            }
+        } else {
+            match next {
+                '(' | '[' | '{' if !in_text => depth += 1,
+                ')' | ']' | '}' if !in_text => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            value.push(next);
+        }
+        last = next;
+    }
+    names
+}

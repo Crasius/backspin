@@ -1,0 +1,16 @@
+{
+  "runtime": {
+    "missing": "the {backend} runtime is missing: {detail}",
+    "no_entry": "the {backend} runtime has no entry point {name}",
+    "too_old": "the {backend} runtime is too old ({detail}); update the driver"
+  },
+  "encoder": {
+    "none": "this GPU has no {backend} encoder ({status})",
+    "vendor": "Backspin has no encoder for GPUs of vendor {vendor}",
+    "no_session": "{backend} has no free session ({status}); another recorder or stream may hold them",
+    "codec": "this GPU's encoder cannot encode {codec}",
+    "ten_bit": "Backspin cannot record 10-bit {codec} on this GPU, which HDR needs",
+    "chroma": "Backspin cannot record 4:4:4 {codec} on this GPU",
+    "size": "the encoder encodes {codec} from {least} to {most}, not {size}"
+  }
+}

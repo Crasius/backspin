@@ -75,7 +75,7 @@ fn is_none(lead: &TimeSpan) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::test_markers::{OBJECTIVE, at, list, marker, valued};
+    use crate::clip::test_markers::{list, marker, valued};
 
     /// Version 6's shape: the id under the key every version used, the value and the lead only
     /// where the marker carries one, so a plain kind is the same text in every version.
@@ -137,27 +137,5 @@ mod tests {
             {"kind":"one_tap","at":6,"source":"game_api","confidence":100}]"#;
         let apart = read_list(&mut serde_json::Deserializer::from_str(json)).unwrap();
         assert_eq!(apart.len(), 2, "another time, another kill");
-    }
-
-    /// A marker is its event: the id of the event's kind, the event's value and lead, source
-    /// and confidence, at the offset the clip gives it.
-    #[test]
-    fn a_marker_carries_its_events_kind_value_and_lead() {
-        let time = crate::time::Timestamp::from_hns(0);
-        let run = TimeSpan::from_secs(60);
-        let event = Event {
-            value: 3,
-            confidence: Confidence::from_percent(80),
-            ..Event::new(&OBJECTIVE, time, EventSource::Detector).after(run)
-        };
-        let made = ClipMarker::of_event(&event, TimeSpan::from_secs(4));
-        let expected = ClipMarker {
-            value: 3,
-            lead: run,
-            source: EventSource::Detector,
-            confidence: Confidence::from_percent(80),
-            ..at("objective", 4)
-        };
-        assert_eq!(made, expected);
     }
 }

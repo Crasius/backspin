@@ -26,6 +26,8 @@
 //! | `clip` | one clip the app names: its menu, its actions, its stream |
 //! | `places` | the Bring backs that run at once and those that wait |
 //! | [`asked`] | the actions `Invoke` runs |
+//! | [`own`] | what an add-on adds to a clip's menu, and what its jobs work with |
+//! | `sends` | the clips such a job waits for |
 //!
 //! # Threads
 //! - **Control thread**, the caller of [`run::serve`]. Its file I/O is the settings files and the
@@ -40,24 +42,27 @@ pub mod asked;
 pub mod control;
 pub mod front;
 pub mod mailbox;
+pub mod own;
 pub mod run;
 
 mod clip;
 mod places;
 mod recorder;
+mod sends;
 mod status;
 mod work;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_addon::message::Status;
 use bsp_addon::message::status::Space;
+use bsp_addon::message::{Links, Status};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::StreamState;
 use bsp_cloud::target::{Target, TargetError};
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
+use bsp_i18n::{Kept, Text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
@@ -68,28 +73,32 @@ use self::control::Moves;
 use crate::view::Draw;
 
 /// What an add-on says about its place, in the sentences this module makes (module doc).
+///
+/// The first four go into sentences of `locales/`. In a language with cases each stands in one:
+/// in German `addon` and `place_first` are the subject and `place` follows "von" or "bei" ("von
+/// der Netzwerkfreigabe").
 #[derive(Clone, Copy, Debug)]
 pub struct Words {
     /// The add-on at the start of a sentence ("The network share add-on").
-    pub addon: &'static str,
+    pub addon: Text,
     /// The place within a sentence ("the network share").
-    pub place: &'static str,
+    pub place: Text,
     /// The place at the start of a sentence ("The network share").
-    pub place_first: &'static str,
+    pub place_first: Text,
     /// Where a copy lies ("on the network share").
-    pub at: &'static str,
-    /// The menu's entry that sends a clip, before the place's label ("Move to").
-    pub send: &'static str,
+    pub at: Text,
+    /// The menu's entry that sends a clip to the place of this label ("Move to NAS").
+    pub send: fn(&str) -> String,
     /// The icon of that entry, a name of the app's set.
     pub icon: &'static str,
     /// The menu's entry that stops a clip on its way ("Stop copy").
-    pub stop: &'static str,
-    /// A clip on its way, on its card, before the place's label ("Copying to").
-    pub going: &'static str,
-    /// A clip that went, on its card, before the place's label ("Moved to").
-    pub went: &'static str,
+    pub stop: Text,
+    /// A clip on its way to the place of this label, on its card ("Copying to NAS").
+    pub going: fn(&str) -> String,
+    /// A clip that went to the place of this label, on its card ("Moved to NAS").
+    pub went: fn(&str) -> String,
     /// Why nothing there can be deleted.
-    pub no_delete: &'static str,
+    pub no_delete: Text,
 }
 
 /// The place as the threads that serve the app reach it (module doc). Each call says what holds
@@ -110,13 +119,18 @@ pub trait Place: Send + Sync + 'static {
 
     /// The copy of `entry` on the place as it is set up now, by its target and account: where the
     /// next copy would go. Why that is not known (signed out, not set up), in the user's words.
-    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, String>;
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept>;
 
     /// The way to `copy`; building it touches nothing. Why not, in the user's words.
-    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, String>;
+    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept>;
+
+    /// What the add-on adds to a clip's menu ([`own`]); nothing, as most.
+    fn own(&self) -> Option<&dyn own::Own> {
+        None
+    }
 
     /// Why a stream of a copy ended, for the app; `None` for a state that ends none.
-    fn ended(&self, state: StreamState) -> Option<&'static str> {
+    fn ended(&self, state: StreamState) -> Option<Text> {
         state.sentence().filter(|_| state.is_ended())
     }
 }
@@ -157,7 +171,7 @@ pub trait Desk {
     }
 
     /// A gate in this add-on's words.
-    fn waits_text(&self, reason: WaitReason) -> &'static str;
+    fn waits_text(&self, reason: WaitReason) -> Text;
 
     /// A gate on the card of a clip that waits for it.
     fn badge(&self, reason: WaitReason) -> &'static str {
@@ -165,7 +179,7 @@ pub trait Desk {
     }
 
     /// The way to the place for a new copy; why not, in the user's words.
-    fn target(&self) -> Result<Arc<dyn Target>, String>;
+    fn target(&self) -> Result<Arc<dyn Target>, Kept>;
 
     /// The settings file may have changed: read it again.
     fn reload(&mut self);
@@ -173,17 +187,16 @@ pub trait Desk {
     /// One of the add-on's own messages.
     fn on(&mut self, mail: Self::Mail, moves: &mut Moves<Self::Mail>);
 
-    /// Once a round, before anything starts: `in_game` while the game gate is closed. A place
-    /// with work of its own on another thread ends here what it started by itself.
-    fn round(&mut self, _in_game: bool, _moves: &mut Moves<Self::Mail>) {}
+    /// Once a round, before anything starts.
+    fn round(&mut self, _moves: &mut Moves<Self::Mail>) {}
 
-    /// Work of the place's own waits for a time without a game.
+    /// Work of the place's own waits for its start.
     fn is_due(&self) -> bool;
 
     /// Work of the place's own runs, and no copy starts beside it.
     fn is_busy(&self) -> bool;
 
-    /// No game runs and no copy is on its way: starts the work that [`Self::is_due`].
+    /// No copy is on its way: starts the work that [`Self::is_due`].
     fn start_due(&mut self, moves: &mut Moves<Self::Mail>);
 
     /// When to look at [`Self::is_due`] again without any mail; `None` for never.
@@ -197,6 +210,11 @@ pub trait Desk {
     /// The space the place gives, for one that sets a limit.
     fn space(&self) -> Option<Space> {
         None
+    }
+
+    /// The public links to the clips, asked after [`Self::show`]; none, as most.
+    fn links(&self) -> Links {
+        Links::default()
     }
 
     /// Whether copies at the place may be deleted; `None` while that is not known.
@@ -240,22 +258,44 @@ impl Files {
 /// A place that is nowhere, for the tests of this module.
 #[cfg(test)]
 mod test_support {
+    use bsp_i18n::Catalog;
+
     use super::*;
 
     /// The id of the test's add-on and of its place.
     pub(super) const SHELF: &str = "shelf";
 
+    /// The shelf's own words in both languages, as an add-on brings its own.
+    static SHELF_WORDS: Catalog = Catalog::new(&[
+        (
+            "en",
+            r#"{ "addon": "The test add-on", "place": "the shelf", "place_first": "The shelf",
+                 "at": "on the shelf", "stop": "Stop copy",
+                 "no_delete": "Nothing on the shelf can be deleted." }"#,
+        ),
+        (
+            "de",
+            r#"{ "addon": "Das Test-Add-on", "place": "dem Regal", "place_first": "Das Regal",
+                 "at": "auf dem Regal", "stop": "Kopieren stoppen",
+                 "no_delete": "Auf dem Regal lässt sich nichts löschen." }"#,
+        ),
+    ]);
+
+    const fn shelf(key: &'static str) -> Text {
+        Text::new(&SHELF_WORDS, key)
+    }
+
     pub(super) const WORDS: Words = Words {
-        addon: "The test add-on",
-        place: "the shelf",
-        place_first: "The shelf",
-        at: "on the shelf",
-        send: "Move to",
+        addon: shelf("addon"),
+        place: shelf("place"),
+        place_first: shelf("place_first"),
+        at: shelf("at"),
+        send: |label| format!("Move to {label}"),
         icon: "hard_drives",
-        stop: "Stop copy",
-        going: "Copying to",
-        went: "Moved to",
-        no_delete: "Nothing on the shelf can be deleted.",
+        stop: shelf("stop"),
+        going: |label| format!("Copying to {label}"),
+        went: |label| format!("Moved to {label}"),
+        no_delete: shelf("no_delete"),
     };
 
     pub(super) struct Shelf;
@@ -281,12 +321,12 @@ mod test_support {
             None
         }
 
-        fn current_copy(&self, _entry: &ClipEntry) -> Result<Option<CloudCopy>, String> {
+        fn current_copy(&self, _entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {
             Ok(None)
         }
 
-        fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, String> {
-            Err("nowhere".to_owned())
+        fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
+            Err("nowhere".into())
         }
     }
 }

@@ -1,8 +1,8 @@
 //! The settings' Add-ons page and an add-on's page against the add-on in memory: every package
 //! found is listed, one that speaks another contract says it needs an update with its switch
 //! disabled, the switch is the setting the host follows, a running add-on brings its page into the
-//! sidebar, "Open" asks the add-on for its view, and an add-on that ends offers "Start again",
-//! which dials it anew. In the library, the delete dialog's "also delete the copy" asks the add-on
+//! sidebar, its details say what it may do, "Open" asks the add-on for its view, an add-on that ends
+//! offers "Start again", which dials it anew, and "Uninstall" takes it off this PC after a question. In the library, the delete dialog's "also delete the copy" asks the add-on
 //! first and deletes the clip here only once the add-on reports the copy gone, and an add-on's
 //! upload entry picked on a clip of a selection uploads every selected clip. A Bring back shows how
 //! far it is on the clip's card and, once the add-on moved the clip back, the card has no cloud
@@ -56,8 +56,10 @@ fn shipped() -> Discovered {
 }
 
 /// The S3 add-on's name and its page's title in the shipped manifest.
-const NAME: &str = "Cloud storage (S3)";
-const PAGE: &str = "Cloud storage";
+const NAME: &str = "Private Cloud";
+const PAGE: &str = "Private Cloud";
+/// The button that opens its details.
+const DETAILS: &str = "Details of Private Cloud";
 
 /// The add-on in memory: it welcomes the app and opens any view it is asked for.
 fn dial() -> Arc<FakeDial> {
@@ -77,6 +79,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let found = vec![shipped(), found("share", "Network share (NAS)", 99)];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.settle();
     stage.open(Page::Addons);
     stage
@@ -102,18 +105,125 @@ fn the_add_ons_page_lists_every_package_and_its_switch_starts_one() {
     let saved = settings_file::load(&stage.world.scratch.paths()).settings;
     assert!(saved.addons.enabled(ID), "the switch is the setting");
     assert!(!saved.addons.enabled("share"));
-    assert!(shows(&stage, "Running."), "what it does now");
+    assert!(shows(&stage, "Uploads older clips to your own S3 storage"), "what it is for");
     let item = stage.harness.query_by_role_and_label(Role::Button, PAGE);
     assert!(item.is_some(), "its page in the sidebar");
-    stage.harness.set_size(egui::vec2(1440.0, 900.0));
-    // What the user sees, in both themes: "Open" with the manifest's cloud.
-    for (theme, name) in [(Theme::Dark, "addons-list"), (Theme::Light, "addons-list-light")] {
-        ui_theme::theme::activate(&stage.harness.ctx, theme);
-        stage.settle();
-        if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
-            assert!(path.is_file(), "{}", path.display());
+    // Everything it may do, with its own rules.
+    assert!(!shows(&stage, "Network, "), "closed until asked");
+    details(&mut stage);
+    assert!(shows(&stage, "Network, Connects only to the S3 storage you enter."));
+    assert!(shows(&stage, "Background, Keeps uploading when the Backspin window is closed."));
+    details(&mut stage);
+    assert!(!shows(&stage, "Network, "), "a second click closes them");
+}
+
+/// Opens or closes the S3 add-on's details.
+fn details(stage: &mut Stage) {
+    stage.harness.get_by_role_and_label(Role::Button, DETAILS).click();
+    stage.settle();
+}
+
+/// Fifteen add-ons stand on one page of a 1080p window by their names, and the details of one name
+/// every server it connects to.
+#[test]
+fn fifteen_add_ons_fit_one_page_and_name_their_servers() {
+    let world = World::new("addons-many");
+    let mut parts = world.parts();
+    let cloud: Manifest =
+        serde_json::from_str(include_str!("../../../../addon-backspin-cloud/addon.json")).unwrap();
+    let folder = PathBuf::from(r"C:\nowhere\addons\backspin-cloud");
+    let mut all = vec![Discovered { folder, manifest: Ok(cloud) }, shipped()];
+    all.push(found("share", "Network share (NAS)", 99));
+    for n in 1..=12 {
+        let mut more =
+            found(&format!("more-{n:02}"), &format!("Sample {n:02}"), bsp_addon::CONTRACT);
+        if let Ok(manifest) = &mut more.manifest {
+            manifest.description = "Stands here to fill the list.".to_owned();
         }
+        all.push(more);
     }
+    parts.addons = AddonParts { found: all, dial: dial() as _ };
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    stage.open(Page::Addons);
+    stage.harness.set_size(egui::vec2(1920.0, 1080.0));
+    stage.settle();
+    let top = |stage: &Stage, name: &str| {
+        stage.harness.get_by_role_and_label(Role::Switch, name).rect().top()
+    };
+    let names = ["Backspin Cloud", "Network share (NAS)", NAME, "Sample 01", "Sample 12"];
+    let tops = names.map(|name| top(&stage, name));
+    assert!(tops.is_sorted(), "by name: {tops:?}");
+    assert!(tops[4] < 1040.0, "the last one is in view: {tops:?}");
+    for (theme, name) in [(Theme::Dark, "addons-many"), (Theme::Light, "addons-many-light")] {
+        shot(&mut stage, theme, name);
+    }
+    stage.harness.get_by_role_and_label(Role::Button, "Details of Backspin Cloud").click();
+    stage.settle();
+    assert!(shows(&stage, "cloud.backspin.northbyte.sh"), "each server by its name");
+    assert!(!shows(&stage, "*."), "a host and what is under it are one entry");
+    stage.harness.set_size(egui::vec2(1280.0, 800.0));
+    for (theme, name) in [(Theme::Dark, "addons-details"), (Theme::Light, "addons-details-light")] {
+        shot(&mut stage, theme, name);
+    }
+}
+
+fn shot(stage: &mut Stage, theme: Theme, name: &str) {
+    ui_theme::theme::activate(&stage.harness.ctx, theme);
+    stage.settle();
+    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
+        assert!(path.is_file(), "{}", path.display());
+    }
+}
+
+/// "Uninstall" asks first and says what plays no more; a no changes nothing. A yes takes the add-on
+/// off the page and the sidebar, ends it, switches it off and deletes its package, and the clip that
+/// is only there stays in the library.
+#[test]
+fn uninstall_asks_first_and_takes_the_add_on_off_this_pc() {
+    let world = World::new("addons-uninstall");
+    let entry = with_copy(&world);
+    std::fs::remove_file(&entry.video_path).unwrap();
+    let folder = world.scratch.root.join("program").join("addons").join(ID);
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = include_str!("../../../../addon-cloud-s3/addon.json");
+    std::fs::write(folder.join(bsp_addon::manifest::MANIFEST_FILE), manifest).unwrap();
+    let dial = dial();
+    let mut parts = world.parts();
+    let package = Discovered { folder: folder.clone(), manifest: Ok(shipped_manifest()) };
+    parts.addons = AddonParts { found: vec![package], dial: Arc::clone(&dial) as _ };
+    let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
+    stage.until("the add-on to be ready and the clip read", |app| {
+        app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
+            && app.library.entry(ClipId::from_u128(2)).is_some()
+    });
+    stage.settle();
+    stage.open(Page::Addons);
+    details(&mut stage);
+    let ask = |stage: &mut Stage, answer: &str| {
+        stage.harness.get_by_role_and_label(Role::Button, "Uninstall").click();
+        stage.settle();
+        assert!(shows(stage, "Uninstall Private Cloud?"));
+        assert!(shows(stage, "1 clip is only there."), "what plays no more");
+        shot(stage, Theme::Dark, "addons-uninstall");
+        // The dialog's button is the last one of its name.
+        let buttons = stage.harness.get_all_by_role_and_label(Role::Button, answer);
+        buttons.last().unwrap().click();
+        stage.settle();
+    };
+    ask(&mut stage, "Cancel");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, NAME).is_some());
+    assert!(folder.is_dir());
+
+    ask(&mut stage, "Uninstall");
+    assert!(stage.harness.query_by_role_and_label(Role::Switch, NAME).is_none(), "off the page");
+    assert!(stage.harness.query_by_role_and_label(Role::Button, PAGE).is_none(), "and the sidebar");
+    assert!(dial.sent().contains(&ToAddon::Shutdown), "its program ends");
+    let saved = settings_file::load(&stage.world.scratch.paths()).settings;
+    assert!(!saved.addons.enabled(ID), "switched off for the recorder too");
+    stage.until("the package to be deleted", |_| !folder.exists());
+    assert!(stage.harness.state().library.entry(ClipId::from_u128(2)).is_some(), "the clip stays");
 }
 
 #[test]
@@ -125,6 +235,7 @@ fn open_asks_the_add_on_for_its_page_and_start_again_dials_a_stopped_one() {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
     stage.settle();
+    details(&mut stage);
     stage.harness.get_by_role_and_label(Role::Button, "Open").click();
     stage.until("the view to be asked for", |_| {
         dial.sent()
@@ -145,6 +256,35 @@ fn open_asks_the_add_on_for_its_page_and_start_again_dials_a_stopped_one() {
     stage.settle();
     stage.harness.get_by_role_and_label(Role::Button, "Start again").click();
     stage.until("a new dial", |_| dial.dials.load(Ordering::SeqCst) > dials);
+}
+
+/// The page of an add-on that has not answered yet asks for no frame: the add-on's answer wakes it
+/// and opens the view.
+#[test]
+fn a_page_waiting_for_its_add_on_rests_until_the_answer_wakes_it() {
+    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
+        ToAddon::OpenView { open, .. } => vec![FromAddon::ViewOpened { open: *open }],
+        _ => Vec::new(),
+    }));
+    let mut stage = started("addons-starting", &dial);
+    stage.harness.get_by_role_and_label(Role::Switch, NAME).click();
+    stage.until_outside("the app's Hello", || {
+        dial.sent().iter().any(|sent| matches!(sent, ToAddon::Hello { .. }))
+    });
+    stage.open(Page::Addon(0));
+    let output = &stage.harness.output().viewport_output[&egui::ViewportId::ROOT];
+    assert_eq!(output.repaint_delay, std::time::Duration::MAX, "the page rests while it waits");
+    let asked =
+        |dial: &FakeDial| dial.sent().iter().any(|sent| matches!(sent, ToAddon::OpenView { .. }));
+    assert!(!asked(&dial), "no view before the add-on is ready");
+    let asks = stage.count_repaints();
+    dial.push(FromAddon::Welcome {
+        contract: bsp_addon::CONTRACT,
+        manifest: Box::new(shipped_manifest()),
+    });
+    assert!(asks.load(Ordering::SeqCst) > 0, "the answer itself asks for the frame");
+    stage.stop_counting();
+    stage.until_outside("the view to be asked for", || asked(&dial));
 }
 
 /// A copy of `entry`'s video at `addon`'s target `target`, labelled `label`, that stands for it.
@@ -201,6 +341,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     let mut parts = world.parts();
     parts.addons = AddonParts { found: vec![shipped()], dial: Arc::clone(&dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -218,7 +359,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     let said = line(1, gone);
     assert!(shows(&stage, &said), "the target's line: {said}");
     assert!(!shows(&stage, "Network share · NAS"), "another add-on's copy is not this page's");
-    assert!(!shows(&stage, storage::NONE_YET));
+    assert!(!shows(&stage, storage::NONE_YET.get()));
 
     for (width, name) in [(1280.0, "addon-storage-1280"), (1920.0, "addon-storage-1920")] {
         stage.harness.set_size(egui::vec2(width, 900.0));
@@ -253,7 +394,7 @@ fn deleting_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let delete = Action {
                 id: DELETE_REMOTE.to_owned(),
                 label: "Delete from Backblaze B2".to_owned(),
@@ -264,14 +405,19 @@ fn deleting_dial() -> Arc<FakeDial> {
             fake::offers(*ask, clips, |_| Some(vec![delete.clone()]))
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))
 }
 
 /// Clip 2 with a copy at the add-on that stands for its video and plays, the add-on switched on.
-fn with_copy(world: &World) -> ClipEntry {
+pub(super) fn with_copy(world: &World) -> ClipEntry {
     let entry = Clip::new(2).write(&world.scratch.paths());
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
@@ -292,11 +438,12 @@ fn with_copy(world: &World) -> ClipEntry {
 }
 
 /// The app started on `world` with the add-on in memory `dial`, once the add-on is ready.
-fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
+pub(super) fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
     let mut parts = world.parts();
     let found = vec![found(ID, "Cloud S3", bsp_addon::CONTRACT)];
     parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     let mut stage = world.start_with(parts);
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -339,7 +486,7 @@ fn bringing_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let bring = Action {
                 id: BRING_BACK.to_owned(),
                 label: "Bring back to this PC".to_owned(),
@@ -444,7 +591,7 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
     assert_eq!(bar(&stage), Some(("Bringing back".to_owned(), None)));
 
     for (done, percent) in [(1, 25), (2, 50)] {
-        dial.push(FromAddon::Progress { job, progress: Progress { done, total: 4 } });
+        dial.push(FromAddon::Progress { job, progress: Progress { done, total: 4 }, step: None });
         stage.settle();
         let said = card_says(&stage);
         assert!(said.contains(&format!(", bringing back to this pc: {percent} %")), "{said}");
@@ -457,7 +604,12 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
     bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.clear()).unwrap();
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     dial.push(FromAddon::ClipChanged { clip: clip.clone() });
-    dial.push(FromAddon::Done { job, outcome: Outcome::Changed, sentence: Some(moved.to_owned()) });
+    dial.push(FromAddon::Done {
+        job,
+        outcome: Outcome::Changed,
+        sentence: Some(moved.to_owned()),
+        copies: None,
+    });
     // The library's rescan and the add-on's `Done` arrive on separate paths, so the wait names
     // both: the clip read again and the job's toast standing.
     stage.until("the library to read the clip again and the job's toast", |app| {
@@ -503,7 +655,7 @@ fn a_bring_back_whose_copy_stays_ends_with_a_warning() {
                 this cloud storage may not delete.";
     dial.push(FromAddon::ClipChanged { clip: clip.clone() });
     let outcome = Outcome::ChangedInPart;
-    dial.push(FromAddon::Done { job, outcome, sentence: Some(kept.to_owned()) });
+    dial.push(FromAddon::Done { job, outcome, sentence: Some(kept.to_owned()), copies: None });
     stage.until("the library to see the video and the job's toast", |app| {
         app.library.is_here(id) && app.toasts.standing().next().is_some()
     });
@@ -524,7 +676,7 @@ fn uploading_dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => {
+        ToAddon::ClipActions { ask, clips, .. } => {
             let upload = Action {
                 id: UPLOAD_NOW.to_owned(),
                 label: "Upload to Backblaze B2 (backspin)".to_owned(),
@@ -535,7 +687,12 @@ fn uploading_dial() -> Arc<FakeDial> {
             fake::offers(*ask, clips, |_| Some(vec![upload.clone()]))
         }
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))

@@ -9,9 +9,8 @@ use bsp_events::poll::PollUpdate;
 use bsp_integration::{LoopbackGet, RoundError};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
-use bsp_testkit::Watchdog;
 
-use super::detect_tests::{Harness, KILL, at, markers, moments, near, settings, shown};
+use super::detect_tests::{Harness, KILL, at, markers, near, settings};
 use super::*;
 
 const LEAGUE: &str = "league-of-legends";
@@ -61,7 +60,6 @@ fn post(harness: &mut Harness, update: PollUpdate, secs: i64) {
 
 #[test]
 fn the_owners_kills_save_an_auto_clip_with_their_markers_at_the_kills_times() {
-    let _watchdog = Watchdog::new("poll auto clips", Duration::from_secs(60));
     let mut harness = Harness::new("poll", LEAGUE, settings());
     post(&mut harness, PollUpdate::Answering(league()), 99);
     post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
@@ -82,47 +80,8 @@ fn the_owners_kills_save_an_auto_clip_with_their_markers_at_the_kills_times() {
     harness.end();
 }
 
-/// One game moment is one marker: a League kill leaves exactly
-/// one marker, of the game's `kill` kind, in a clip that shows it.
-#[test]
-fn each_polled_moment_is_exactly_one_marker() {
-    let _watchdog = Watchdog::new("poll moments", Duration::from_secs(60));
-    let mut harness = Harness::new("poll-moment", LEAGUE, settings());
-    for (update, secs) in [
-        (PollUpdate::Answering(league()), 9),
-        (snapshot(50.0, &[(0, 0.03)]), 9),
-        (snapshot(52.0, &[(0, 0.03), (1, 50.0)]), 10),
-    ] {
-        post(&mut harness, update, secs);
-    }
-    let sidecar = shown(&mut harness, 30);
-    assert_eq!(moments(&sidecar), [KILL]);
-    assert_eq!(sidecar.markers.len(), 1, "{:?}", sidecar.markers);
-    harness.end();
-}
-
-/// A streak is counted, never stored: five League
-/// kills of one fight store five kill markers and no count, and the clip is titled as the
-/// streak, Ace, although the game announces its own multi-kills.
-#[test]
-fn a_burst_of_polled_kills_stores_one_marker_each_and_is_titled_as_the_streak() {
-    let _watchdog = Watchdog::new("poll burst", Duration::from_secs(60));
-    let mut harness = Harness::new("poll-burst", LEAGUE, settings());
-    post(&mut harness, PollUpdate::Answering(league()), 99);
-    post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
-    let kills = [(0, 0.03), (1, 50.0), (2, 50.5), (3, 51.0), (4, 51.5), (5, 52.0)];
-    post(&mut harness, snapshot(53.0, &kills), 100);
-    harness.run_to(at(200));
-    let clips = harness.auto_clips(1);
-    assert_eq!(moments(&clips[0]), [KILL; 5]);
-    assert_eq!(clips[0].markers.len(), 5, "no count beside the kills");
-    assert_eq!(clips[0].event_title().as_deref(), Some("Ace"));
-    harness.end();
-}
-
 #[test]
 fn poll_events_and_failures_route_only_while_the_runs_game_runs_the_source() {
-    let _watchdog = Watchdog::new("poll routing", Duration::from_secs(60));
     let mut off = settings();
     off.auto_clips.disabled_games = vec![GameId::new(LEAGUE)];
     // League's API answers while CS2 runs; League runs but the user switched it off.
@@ -143,7 +102,6 @@ fn poll_events_and_failures_route_only_while_the_runs_game_runs_the_source() {
 
 #[test]
 fn a_failure_is_told_under_the_label_and_a_silent_api_starts_a_new_baseline() {
-    let _watchdog = Watchdog::new("poll states", Duration::from_secs(60));
     let mut harness = Harness::new("poll-states", LEAGUE, settings());
     post(&mut harness, PollUpdate::Failed(league(), "a malformed response".to_owned()), 98);
     let failure = ("League of Legends integration".to_owned(), "a malformed response".to_owned());

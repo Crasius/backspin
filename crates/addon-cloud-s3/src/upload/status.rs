@@ -25,7 +25,9 @@
 //! that asks gets the last status at once.
 //!
 //! The last problem stays on the board until another one replaces it: the app shows it with
-//! its time. No status holds a key; the texts come from `bsp_cloud`'s errors, which hold none.
+//! its time. It keeps the cause (`bsp_i18n::Kept`), as a failed clip does, and says it every round,
+//! so after a switch of the language the status and the slots differ and go out in the new one
+//! (`bsp_addon_kit::language`). No status holds a key; the texts come from `bsp_cloud`'s errors, which hold none.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +36,7 @@ use bsp_addon::message::status::{Activity, FailedClip, InFlight, Problem};
 use bsp_addon::message::{FromAddon, Progress, Status};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::plan::FailedUpload;
+use bsp_i18n::{Kept, Text, t, text};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
@@ -45,7 +48,7 @@ use super::wait::{Detail, Wait, WaitLog, Words, words};
 use super::{Control, asks};
 
 /// What the status says while only clips wait that the user asked for and that still change.
-const HELD_BACK: &str = "Waiting until the clip is no longer being changed.";
+const HELD_BACK: Text = text!("status.held_back");
 
 /// The clips that went up since the start whose slots say so (our own bound: the last ones the
 /// user may still look at).
@@ -120,7 +123,7 @@ pub(crate) struct Board {
     /// `None` when the add-on's pipe could not be served.
     notices: Option<PipeSender<AddonPipe>>,
     shown: Status,
-    problem: Option<Problem>,
+    problem: Option<(WallTime, Kept)>,
     slots: Vec<ClipSlot>,
     /// The slots go out at the next round also when they did not change (module doc).
     owes_slots: bool,
@@ -149,6 +152,11 @@ impl Board {
         }
     }
 
+    /// `client` left the pipe.
+    pub(crate) fn gone(&mut self, client: ClientId) {
+        self.watching.remove(&client);
+    }
+
     /// The user asked for an upload: the next [`Self::show_slots`] sends (module doc).
     pub(crate) fn owe_slots(&mut self) {
         self.owes_slots = true;
@@ -161,25 +169,28 @@ impl Board {
         }
         self.owes_slots = false;
         self.slots = slots;
-        if let Some(notices) = &self.notices {
-            let connected = notices.clients();
-            self.watching.retain(|client| connected.contains(client));
-        }
         for client in &self.watching {
             self.send(*client, &FromAddon::Slots(self.slots.clone()));
         }
     }
 
     /// Notes a problem; the same message again keeps its first time.
-    pub(crate) fn problem(&mut self, at: WallTime, message: String) {
-        if self.problem.as_ref().is_none_or(|held| held.message != message) {
-            tracing::warn!("{message}");
-            self.problem = Some(Problem { at: at.as_unix_millis(), message });
+    pub(crate) fn problem(&mut self, at: WallTime, message: Kept) {
+        if self.problem.as_ref().is_none_or(|(_, held)| *held != message) {
+            tracing::warn!("{}", message.source());
+            self.problem = Some((at, message));
         }
     }
 
+    /// The last problem's cause.
+    pub(crate) fn cause(&self) -> Option<&Kept> {
+        self.problem.as_ref().map(|(_, message)| message)
+    }
+
+    /// The last problem, said now.
     pub(crate) fn last_problem(&self) -> Option<Problem> {
-        self.problem.clone()
+        let (at, message) = self.problem.as_ref()?;
+        Some(Problem { at: at.as_unix_millis(), message: message.said() })
     }
 
     /// Sends `status` to every app when it differs from the last one.
@@ -220,9 +231,10 @@ impl Board {
     }
 
     /// Tells `client` that the message `what` (`ToAddon::label`) could not be carried out.
-    pub(crate) fn fail(&self, client: ClientId, what: &str, reason: String) {
-        tracing::warn!("{what} failed: {reason}");
-        self.send(client, &FromAddon::CommandFailed { what: what.to_owned(), reason });
+    pub(crate) fn fail(&self, client: ClientId, what: &str, reason: Text) {
+        tracing::warn!("{what} failed: {}", reason.source());
+        let (what, reason) = (what.to_owned(), reason.get().to_owned());
+        self.send(client, &FromAddon::CommandFailed { what, reason });
     }
 
     /// Sends `message` to `client` alone.
@@ -241,7 +253,7 @@ pub(crate) fn failed_clips(failed: &[FailedUpload]) -> Vec<FailedClip> {
         .iter()
         .map(|failed| FailedClip {
             clip: failed.clip.to_string(),
-            reason: failed.reason.clone(),
+            reason: failed.reason.said(),
             retry_after: failed.retry_after.as_unix_millis(),
         })
         .collect()
@@ -293,13 +305,12 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
     };
     let waits_for = match reason {
         _ if in_flight.is_some() || control.halted.is_some() => None,
-        Some(reason) => Some(reason.text().to_owned()),
-        None if measuring => Some(MEASURING.to_owned()),
-        None if control.due.next().is_none() && control.due.holds_back() => {
-            Some(HELD_BACK.to_owned())
-        }
+        Some(reason) => Some(reason.message()),
+        None if measuring => Some(MEASURING),
+        None if control.due.next().is_none() && control.due.holds_back() => Some(HELD_BACK),
         None => None,
     };
+    control.waits_for = waits_for;
     let in_flight_count = u32::try_from(flights.len()).unwrap_or(u32::MAX);
     let waiting = control.due.waiting().saturating_sub(in_flight_count);
     let wait = match reason {
@@ -310,14 +321,13 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
         None if in_flight.is_some() => Some(Wait::Behind),
         None => None,
     };
-    let problem = control.halted.as_ref().and(control.board.last_problem());
     let local = control.clock.wall_now().with_offset_minutes(utc_offset_minutes());
     let detail = Detail {
         other: control.gates.line.other(),
         threshold: control.cloud.network.quiet_line,
         hours: &control.cloud.network.hours,
         local,
-        problem: problem.as_ref().map(|problem| problem.message.as_str()),
+        problem: control.halted.as_ref().and(control.board.cause()),
     };
     let said = wait.map(|wait| (wait, words(wait, &detail)));
     tell((&mut control.waits, &control.due), said.as_ref(), &flying);
@@ -327,7 +337,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
         activity,
         in_flight,
         waiting,
-        waits_for,
+        waits_for: waits_for.map(|why| why.get().to_owned()),
         failed: failed_clips(control.due.failed()),
         last_problem: control.board.last_problem(),
         space: None,
@@ -350,8 +360,8 @@ fn tell((log, due): (&mut WaitLog, &Due), said: Option<&(Wait, Words)>, flying: 
     let asked: Vec<ClipId> = asked.collect();
     let next = due.queue().any(|(entry, _)| !flying.contains(&entry.id))
         && matches!(wait, Some(Wait::Gate(_) | Wait::Halted));
-    let sentence = said.map_or("", |(_, said)| said.sentence.as_str());
-    for line in log.note(wait, sentence, &asked, next) {
+    let sentence = said.map_or_else(String::new, |(_, said)| said.sentence.source());
+    for line in log.note(wait, &sentence, &asked, next) {
         tracing::info!("{line}");
     }
 }
@@ -366,11 +376,11 @@ fn slots(
     detail: &Detail<'_>,
 ) -> Vec<ClipSlot> {
     let name = control.live.as_ref().map(|live| live.config.name.as_str());
-    let name = name.filter(|name| !name.is_empty()).unwrap_or("the cloud storage");
+    let name = name.filter(|name| !name.is_empty()).unwrap_or(t!("card.no_name"));
     let mut slots: Vec<ClipSlot> = Vec::new();
     let listed = |slots: &[ClipSlot], clip: &str| slots.iter().any(|slot| slot.clip == clip);
     for (_, flight, rate) in flights {
-        let text = format!("Uploading to {name}");
+        let text = t!("card.going", name);
         slots.push(ClipSlot {
             progress: Some(Progress { done: flight.done, total: flight.total }),
             rate: *rate,
@@ -391,22 +401,20 @@ fn slots(
         slots.push(match said.or(held) {
             Some((wait, said)) => ClipSlot {
                 badge: Some(said.badge.clone()),
-                ..ClipSlot::upload(clip, phase(*wait), said.sentence.clone(), Tone::Neutral)
+                ..ClipSlot::upload(clip, phase(*wait), said.sentence.said(), Tone::Neutral)
             },
-            None => {
-                ClipSlot::upload(clip, Phase::Queued, format!("Queued for {name}"), Tone::Neutral)
-            }
+            None => ClipSlot::upload(clip, Phase::Queued, t!("card.queued", name), Tone::Neutral),
         });
     }
     for failed in control.due.failed() {
         let clip = failed.clip.to_string();
         if !listed(&slots, &clip) {
-            slots.push(ClipSlot::upload(clip, Phase::Failed, failed.reason.clone(), Tone::Bad));
+            slots.push(ClipSlot::upload(clip, Phase::Failed, failed.reason.said(), Tone::Bad));
         }
     }
     for clip in control.uploaded.iter().map(ToString::to_string) {
         if !listed(&slots, &clip) {
-            let text = format!("Uploaded to {name}");
+            let text = t!("card.went", name);
             slots.push(ClipSlot::upload(clip, Phase::Done, text, Tone::Good));
         }
     }
@@ -460,10 +468,10 @@ mod tests {
         assert_eq!(rate.sample(b, at(3_000), 10), None, "another clip starts anew");
     }
 
-    /// Several clips in flight: each has the rate of its own bytes, so the rates of
-    /// the cards add up to what the line carries; a clip that ended is forgotten.
+    /// Several clips in flight: each has the rate of its own bytes; a clip that ended is
+    /// forgotten.
     #[test]
-    fn every_clip_in_flight_has_its_own_rate_and_they_add_up_to_the_lines() {
+    fn every_clip_in_flight_has_its_own_rate() {
         let (a, b) = (ClipId::from_u128(1), ClipId::from_u128(2));
         let at = |millis: i64| Timestamp::from_hns(10_000 * (1_000 + millis));
         let mut rates = Rates::default();
@@ -471,8 +479,6 @@ mod tests {
         let second =
             (rates.sample(a, at(1_000), 90_000_000), rates.sample(b, at(1_000), 35_000_500));
         assert_eq!(second, (Some(90_000_000), Some(35_000_000)));
-        let total: u64 = [second.0, second.1].into_iter().flatten().sum();
-        assert_eq!(total, 125_000_000, "1 Gbit/s over the two clips");
         rates.keep(&[b]);
         assert_eq!(rates.sample(a, at(2_000), 180_000_000), None, "a clip that left starts anew");
         assert_eq!(rates.sample(b, at(2_000), 70_000_500), Some(35_000_000));

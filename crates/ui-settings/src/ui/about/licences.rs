@@ -16,6 +16,7 @@
 //! The list and the text keep the window's room for the rest of the dialog: at most 360 high
 //! (the activity log's list), less in a low window.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{Align, Id, Key, Layout, Rect, ScrollArea, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -30,11 +31,11 @@ use crate::about::notices::Package;
 use crate::page::SettingsPage;
 use crate::ui::card;
 
-pub(crate) const TITLE: &str = "Third-party licences";
+pub(crate) const TITLE: Text = text!("licences.title");
 /// The Close button's name for screen readers, apart from the window's own Close.
-pub(crate) const CLOSE: &str = "Close the licences";
-pub(crate) const SEARCH: &str = "Search packages or licences";
-const EMPTY_HINT: &str = "Search by a package's name or a licence, such as MIT.";
+pub(crate) const CLOSE: Text = text!("licences.close");
+pub(crate) const SEARCH: Text = text!("licences.search");
+const EMPTY_HINT: Text = text!("licences.search_hint");
 /// The most the list and the text take (the activity log's list), the fewest rows in a low
 /// window, and what the rest of the dialog takes of the window's height (our own numbers: the
 /// title, its line, the field or the source lines, the foot and the frame).
@@ -134,16 +135,13 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
 fn list(ui: &mut Ui, page: &mut SettingsPage, (height, is_new): (f32, bool)) -> Next {
     let notices = page.about.notices();
     let count = notices.packages.len();
-    dialog::title(ui, TITLE);
-    dialog::text(
-        ui,
-        &format!("Backspin is built with these {count} packages. Pick one to read its licence."),
-    );
+    dialog::title(ui, TITLE.get());
+    dialog::text(ui, &t!("licences.says", count));
     dialog::gap(ui);
     let width = ui.available_width();
     let field_top = ui.cursor().top();
     let query = &mut page.view.licences.query;
-    let response = field::search_field(ui, query, (SEARCH, SearchLook::Sidebar), width);
+    let response = field::search_field(ui, query, (SEARCH.get(), SearchLook::Sidebar), width);
     if is_new {
         response.request_focus();
     }
@@ -180,10 +178,10 @@ fn list(ui: &mut Ui, page: &mut SettingsPage, (height, is_new): (f32, bool)) -> 
     });
     let about = &page.about;
     dialog::foot(ui, |ui| {
-        let close = Button::primary("Close").named(CLOSE).show(ui);
+        let close = Button::primary(t!("button.close")).named(CLOSE.get()).show(ui);
         let copy = ui
             .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                Button::secondary("Copy all").with_icon(icons::COPY).show(ui)
+                Button::secondary(t!("button.copy_all")).with_icon(icons::COPY).show(ui)
             })
             .inner;
         if copy.clicked() {
@@ -199,7 +197,7 @@ fn list(ui: &mut Ui, page: &mut SettingsPage, (height, is_new): (f32, bool)) -> 
 /// "7 packages" at the right end inside the search `field`.
 fn found_count(ui: &Ui, field: Rect, count: usize) {
     let palette = theme::palette(ui.ctx());
-    let words = if count == 1 { "1 package".to_owned() } else { format!("{count} packages") };
+    let words = t!("licences.found", count);
     let galley =
         text::line(ui, &words, TypeRole::Small.font(), palette.text_secondary, field.width());
     let at = pos2(
@@ -219,20 +217,22 @@ fn found_count(ui: &Ui, field: Rect, count: usize) {
 fn nothing_found(ui: &mut Ui, query: &str, height: f32) {
     let palette = theme::palette(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let said = format!("No package matches \u{201c}{query}\u{201d}");
+    let said = t!("licences.none_found", query);
     let room = rect.width() - 2.0 * INSET;
     let title = text::line(ui, &said, TypeRole::Label.font(), palette.text_strong, room);
-    let hint = text::line(ui, EMPTY_HINT, TypeRole::Body.font(), palette.text_secondary, room);
+    let hint =
+        text::line(ui, EMPTY_HINT.get(), TypeRole::Body.font(), palette.text_secondary, room);
     let title_height = title.size().y;
     let top = rect.center().y - (title_height + tokens::GAP_6 + hint.size().y) / 2.0;
-    for (galley, words, y) in
-        [(title, said.as_str(), top), (hint, EMPTY_HINT, top + title_height + tokens::GAP_6)]
-    {
+    let below = top + title_height + tokens::GAP_6;
+    for (line, galley, words, y, ink) in [
+        ("title", title, said.as_str(), top, palette.text_strong),
+        ("hint", hint, EMPTY_HINT.get(), below, palette.text_secondary),
+    ] {
         let at = pos2(rect.center().x - galley.size().x / 2.0, y);
-        let id = ui.make_persistent_id(("ui-settings licences empty", words));
+        let id = ui.make_persistent_id(("ui-settings licences empty", line));
         let node = ui.interact(Rect::from_min_size(at, galley.size()), id, Sense::hover());
         node.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
-        let ink = if words == EMPTY_HINT { palette.text_secondary } else { palette.text_strong };
         ui.painter().galley(at, galley, ink);
     }
 }
@@ -245,7 +245,7 @@ fn package_row(ui: &mut Ui, package: &Package, (at, is_first): (usize, bool)) ->
         ui.interact(rect, ui.make_persistent_id(("ui-settings licence", at)), Sense::click());
     let name = &package.name;
     response.widget_info(|| {
-        WidgetInfo::labeled(Role::Button, true, format!("{name}, {}", package.licence))
+        WidgetInfo::labeled(Role::Button, true, format!("{name}, {}", package.licence_words()))
     });
     if !ui.is_rect_visible(rect) {
         return response.clicked();
@@ -260,7 +260,8 @@ fn package_row(ui: &mut Ui, package: &Package, (at, is_first): (usize, bool)) ->
     let middle = rect.center().y;
     let name_galley =
         text::line(ui, &package.name, TypeRole::Body.font(), palette.text_primary, name_room);
-    let licence = text::line(ui, &package.licence, small, palette.text_strong, LICENCE_WIDTH);
+    let licence =
+        text::line(ui, &package.licence_words(), small, palette.text_strong, LICENCE_WIDTH);
     let place = |galley: &std::sync::Arc<egui::Galley>, left: f32| {
         pos2(left, middle - galley.size().y / 2.0)
     };
@@ -286,7 +287,9 @@ fn package(
     let package = at.and_then(|at| notices.packages.get(at));
     let (title, says, licence) = match package {
         Some(package) => (package.name.clone(), notices.titles(package), notices.text(package)),
-        None => ("Backspin".to_owned(), OWN_LICENCE.to_owned(), page.about.licence().to_owned()),
+        None => {
+            ("Backspin".to_owned(), OWN_LICENCE.get().to_owned(), page.about.licence().to_owned())
+        }
     };
     dialog::title(ui, &title);
     dialog::text(ui, &says);
@@ -305,19 +308,21 @@ fn package(
     });
     let mut next = Next::Stay;
     dialog::foot(ui, |ui| {
-        let close = Button::primary("Close").named(CLOSE).show(ui);
+        let close = Button::primary(t!("button.close")).named(CLOSE.get()).show(ui);
         if is_new {
             close.request_focus();
         }
-        let copy =
-            Button::secondary("Copy").with_icon(icons::COPY).named("Copy the licence").show(ui);
+        let copy = Button::secondary(t!("button.copy"))
+            .with_icon(icons::COPY)
+            .named(t!("licences.copy"))
+            .show(ui);
         if copy.clicked() {
             ui.ctx().copy_text(licence.clone());
         }
         if package.is_some() {
             let back = ui
                 .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    Button::secondary("Back").named("Back to the licences").show(ui)
+                    Button::secondary(t!("button.back")).named(t!("licences.back")).show(ui)
                 })
                 .inner;
             if back.clicked() {
@@ -335,7 +340,8 @@ fn package(
 fn source_lines(ui: &mut Ui, package: &Package) {
     let palette = theme::palette(ui.ctx());
     let programs = package.programs.join(", ");
-    let lines = [("Source", package.source.as_str()), ("In", programs.as_str())];
+    let lines =
+        [(t!("licences.source"), package.source.as_str()), (t!("licences.in"), programs.as_str())];
     for (index, (label, value)) in
         lines.into_iter().filter(|(_, value)| !value.is_empty()).enumerate()
     {
@@ -351,7 +357,7 @@ fn source_lines(ui: &mut Ui, package: &Package) {
             Sense::hover(),
         );
         let value_at = pos2(rect.left() + META_LABEL + tokens::SPACE_M, rect.top());
-        let id = ui.make_persistent_id(("ui-settings licence meta", label));
+        let id = ui.make_persistent_id(("ui-settings licence meta", index));
         let node = ui.interact(Rect::from_min_size(value_at, words.size()), id, Sense::hover());
         node.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{label}: {value}")));
         ui.painter().galley(rect.min, name, palette.text_secondary);

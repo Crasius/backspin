@@ -9,15 +9,18 @@
 //! - **Keys are stable.** [`ModeDef::key`] is what the settings file stores and what the
 //!   integration status carries (`SourceState::ModeOff`); labels may change, keys never do.
 
+use bsp_i18n::Text;
+
 /// One match mode of a game (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeDef {
     /// The settings file's key (`competitive`).
     pub key: &'static str,
     /// The mode's name on its switch and in the summary ("Competitive and Premier").
-    pub label: &'static str,
-    /// The match in a sentence: "Auto clips are off in {this}."
-    pub in_a_match: &'static str,
+    pub label: Text,
+    /// The match in a sentence: "Auto clips are off in {this}." In a language with cases it has
+    /// the one this sentence asks for (German: "in diesem Modus").
+    pub in_a_match: Text,
     /// Whether the mode makes auto clips before the user chose.
     pub on_by_default: bool,
     /// Whether the settings show a switch for it (module doc, One mode for what we do not know).

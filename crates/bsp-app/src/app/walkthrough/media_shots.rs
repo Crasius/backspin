@@ -26,7 +26,7 @@ use bsp_store::addons::Discovered;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
-use egui::{Event, Key, PointerButton, pos2};
+use egui::{Event, PointerButton, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::shots_walkthrough::{
@@ -262,7 +262,7 @@ fn dial() -> Arc<FakeDial> {
             contract: bsp_addon::CONTRACT,
             manifest: Box::new(fake::manifest(ID)),
         }],
-        ToAddon::ClipActions { ask, clips } => fake::offers(*ask, clips, |clip| {
+        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
             let only_there = clip == ClipId::from_u128(ONLY_THERE).to_string();
             let (id, label) =
                 if only_there { ("bring_back", BRING_BACK) } else { (UPLOAD_NOW, UPLOAD) };
@@ -276,7 +276,12 @@ fn dial() -> Arc<FakeDial> {
             Some(vec![action])
         }),
         ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
+            vec![FromAddon::Done {
+                job: *job,
+                outcome: Outcome::Nothing,
+                sentence: None,
+                copies: None,
+            }]
         }
         _ => Vec::new(),
     }))
@@ -338,6 +343,7 @@ fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
         }];
         parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
     });
+    dial.set_wake(stage.wakes.wake());
     stage.until("the add-on to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
@@ -388,6 +394,4 @@ fn media_cloud_move_back_from_the_menu() {
     stage.harness.event(Event::PointerMoved(back.center()));
     stage.harness.run();
     shoot(&mut stage, "media2-cloud-move-back");
-    stage.harness.key_press(Key::Escape);
-    stage.harness.run();
 }

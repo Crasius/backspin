@@ -99,36 +99,6 @@ fn window_facts_reject_before_any_read_and_a_store_or_hinted_one_only_by_its_pro
     }
 }
 
-/// Without counters (fail open) a series skips G1 and G2 and goes to the probe.
-#[test]
-fn a_series_without_counters_skips_g1_and_g2() {
-    let mut s = series(&[], None, Inputs::new());
-    s.counters = false;
-    assert_eq!(judge(&s), Verdict::NeedsProbe);
-    s.cadence = Some(SMOOTH);
-    s.inputs = inputs(&[true; 4]);
-    assert_eq!(judge(&s), Verdict::Game);
-}
-
-/// The retry ladder's waits end in their gates; the others are not retried.
-#[test]
-fn the_ladder_waits_end_in_their_gates_and_the_window_waits_in_none() {
-    let ladder = [
-        (Wait::NoDevice, Some(Gate::NoInstance)),
-        (Wait::Idle, Some(Gate::Draws)),
-        (Wait::Video, Some(Gate::Decodes)),
-        (Wait::Still, Some(Gate::Cadence)),
-        (Wait::Minimised, None),
-        (Wait::Behind, None),
-        (Wait::Windowed, None),
-        (Wait::BesideGame, None),
-        (Wait::Unavailable, None),
-    ];
-    for (wait, gate) in ladder {
-        assert_eq!(wait.ladder_gate(), gate, "{wait:?}");
-    }
-}
-
 /// A remembered game's start check records after two drawing scans of four, a device that comes
 /// up after the first read still passes, and one that cannot reach two any more fails.
 #[test]

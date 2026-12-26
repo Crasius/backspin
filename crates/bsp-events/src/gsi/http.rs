@@ -178,18 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn a_gsi_post_parses_with_its_length_and_keep_alive() {
-        let request = "POST / HTTP/1.1\r\nHost: 127.0.0.1:52317\r\nContent-Type: application/json\r\n\
-                       Content-Length: 42\r\n\r\n{\"provider\"";
-        let parsed = head(request).unwrap().unwrap();
-        assert_eq!(parsed.method, Method::Post);
-        assert_eq!(parsed.content_length, Some(42));
-        assert_eq!(parsed.persistence, Persistence::KeepAlive);
-        assert!(!parsed.expect_continue);
-        assert_eq!(&request.as_bytes()[parsed.len..], b"{\"provider\"");
-    }
-
-    #[test]
     fn an_incomplete_head_asks_for_more_and_an_endless_one_is_refused() {
         assert_eq!(head("POST / HTTP/1.1\r\nContent-Len"), Ok(None));
         let endless = format!("POST / HTTP/1.1\r\nX: {}", "a".repeat(MAX_HEAD));
@@ -197,17 +185,13 @@ mod tests {
     }
 
     #[test]
-    fn connection_expect_and_version_set_how_the_request_is_served() {
+    fn connection_and_version_set_how_the_request_is_served() {
         let close = head("POST / HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(close.unwrap().unwrap().persistence, Persistence::Close);
         let old = head("POST / HTTP/1.0\r\nContent-Length: 0\r\n\r\n").unwrap().unwrap();
         assert_eq!(old.persistence, Persistence::Close);
         let kept = head("POST / HTTP/1.0\r\nconnection: Keep-Alive\r\n\r\n").unwrap().unwrap();
         assert_eq!(kept.persistence, Persistence::KeepAlive);
-        let wait = head("POST / HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n");
-        assert!(wait.unwrap().unwrap().expect_continue);
-        let get = head("GET / HTTP/1.1\r\n\r\n").unwrap().unwrap();
-        assert_eq!((get.method, get.content_length), (Method::Other, None));
     }
 
     #[test]

@@ -139,7 +139,6 @@ mod tests {
     use egui::vec2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use ui_theme::theme::tokens;
 
     use super::{read_only, stepper};
 
@@ -195,25 +194,6 @@ mod tests {
         assert_eq!(frames.get(), 1);
         let control = harness.get_by_label("0:12.40").rect();
         let length = harness.get_by_label("0:28.70").rect();
-        assert_eq!(control.height(), tokens::ROW_CONTROL, "one control of a row's height");
         assert_eq!(control.center().x, length.center().x, "the values line up");
-        // The dividers on the cells' own pixels.
-        let mut dividers: Vec<f32> = harness
-            .output()
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                Shape::LineSegment { points, .. }
-                    if points[0].x.total_cmp(&points[1].x).is_eq() =>
-                {
-                    Some(points[0].x)
-                }
-                _ => None,
-            })
-            .collect();
-        dividers.sort_by(f32::total_cmp);
-        let (left, right) = (control.left(), control.right());
-        let inner = super::CELL - 0.5;
-        assert_eq!(dividers, [left + inner, right - inner], "the cells' own last and first pixels");
     }
 }

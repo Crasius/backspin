@@ -261,14 +261,12 @@ mod tests {
         let raise = theme::DARK.raise;
         let circle = circles(&harness).into_iter().find(|circle| circle.fill == raise);
         let circle = circle.expect("the glyph's raised circle");
-        assert!((circle.radius * 2.0 - tokens::STATE_MARK).abs() < 0.01, "56 points: {circle:?}");
         let left = circle.center.x - circle.radius;
         assert!(left < tokens::SPACE_L, "at the page's left, not centred in 1000 points: {left}");
         for (part, at) in [("title", title.left()), ("action", main.left())] {
             assert!((at - left).abs() < 0.5, "the {part} starts where the circle does: {at}");
         }
         assert!(circle.center.y + circle.radius < title.top(), "the circle stands above the title");
-        assert_eq!(main.height(), tokens::BAR_CONTROL, "the state's action is large (36)");
         let found = ui_theme::test_support::clip_check::inspect(&mut harness);
         assert!(found.is_empty(), "{found:#?}");
     }

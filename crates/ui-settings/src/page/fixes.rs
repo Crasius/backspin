@@ -39,7 +39,7 @@ pub(super) fn apply(page: &mut SettingsPage, field: Field, now: f64) {
             page.commit(field, When::Now, now);
         }
         Fix::DefaultGpu => {
-            page.draft.general.gpu_luid = None;
+            page.draft.general.gpu = None;
             page.commit(field, When::Now, now);
         }
         Fix::OpenClipsFolder => {

@@ -1,0 +1,44 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multi-kill",
+      "many": "Multi-kills",
+      "title": "multi-kill",
+      "count": "{n}K"
+    },
+    "kill": {
+      "one": "Elimination",
+      "many": "Eliminations",
+      "title": "elimination"
+    },
+    "assist": {
+      "one": "Assist",
+      "many": "Assists",
+      "title": "assist"
+    }
+  },
+  "sources": {
+    "hud": "Your eliminations and assists"
+  },
+  "facts": {
+    "16_9_only": {
+      "label": "16:9 only",
+      "hint": "Ultrawide screens are not supported yet."
+    },
+    "potg_clips": {
+      "label": "POTG clips",
+      "hint": "The Play of the Game can clip another player's kills."
+    }
+  },
+  "hud": {
+    "elimination_notice": {
+      "name": "Elimination notice",
+      "place": "below the crosshair"
+    },
+    "kill_cam": {
+      "name": "Kill cam",
+      "place": "whole screen"
+    }
+  },
+  "credit": "Overwatch art © Blizzard Entertainment, Inc. Blizzard does not endorse or sponsor this project."
+}

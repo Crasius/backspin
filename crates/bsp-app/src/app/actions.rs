@@ -15,7 +15,8 @@
 //! (the menu of a selected clip for the selection's sample too); a picked entry runs as an add-on
 //! job (an entry for the selection as one job per selected clip; a clip on which that action
 //! already runs is left alone, and a job that ends without a sentence, as one does for a clip its
-//! add-on had nothing to do for, toasts nothing), opens the add-on's sheet over the app
+//! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
+//! the clipboard with its end, and its toast opens it), opens the add-on's sheet over the app
 //! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
 //! dialog deletes the clip here only once the add-on reports the copy gone (`addons::ui::Kept`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
@@ -31,10 +32,12 @@ use std::path::{Path, PathBuf};
 
 use bsp_addon::message::Outcome;
 use bsp_addon::message::action::{DELETE_REMOTE, Does, UPLOAD_NOW};
+use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
 use ui_settings::Section;
+use ui_theme::theme::icons;
 use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::App;
@@ -114,14 +117,22 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
 fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
     if let Err(error) = ui_base::platform::open_link(address) {
         let now = ctx.input(|input| input.time);
-        let ways_out = WaysOut::new(ToastAction::copy("Copy link", address.to_owned()));
-        toasts.error(now, format!("The browser did not open: {error}."), ways_out);
+        let ways_out = WaysOut::new(ToastAction::copy(t!("files.copy_link"), address.to_owned()));
+        toasts.error(now, t!("files.no_browser", error = error.to_string()), ways_out);
     }
+}
+
+/// The way from a toast to the web page `text` was copied for ("Open link"); `None` for text that
+/// is no address.
+fn opens(text: &str) -> Option<ToastAction> {
+    let address = text.starts_with("https://").then(|| text.to_owned())?;
+    let open = move |_: &egui::Context| ui_base::platform::open_link(&address);
+    Some(ToastAction::fallible(icons::ARROW_SQUARE_OUT, t!("files.open_link"), open))
 }
 
 pub fn on_notice(app: &mut App, ctx: &egui::Context, choice: Choice) {
     match choice {
-        Choice::Hide => app.words.hidden = Some(app.words.alerts.clone()),
+        Choice::Hide => app.words.hidden = Some(app.words.problems.clone()),
         Choice::Fix(Fix::Settings(section)) => open_settings(app, section),
         Choice::Fix(Fix::OpenFolder(folder)) => open_folder(&mut app.toasts, ctx, &folder),
         Choice::Fix(Fix::StartRecorder) => app.link.start_recorder(),
@@ -159,8 +170,10 @@ pub fn run_library_actions(
                 navigate(app, ctx, Move::Open(Page::Addons));
             }
             Action::AskOffers(clips) => {
+                let first = clips.first().and_then(|&clip| app.library.entry(clip));
+                let video = first.map(|entry| entry.video_path.to_string_lossy().into_owned());
                 let clips: Vec<String> = clips.iter().map(ToString::to_string).collect();
-                app.addons.ask_offers(&clips);
+                app.addons.ask_offers(&clips, video.as_deref());
             }
             Action::Addon(ask) => run_addon(app, ctx, ask),
             // The wall's Ctrl+wheel: saved as General > Library > Tile size.
@@ -189,7 +202,7 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         return;
     }
     if ask.action == DELETE_REMOTE && moving::holds(app, ask.clip) {
-        return app.toasts.info(now, moving::writes::MOVING);
+        return app.toasts.info(now, moving::writes::MOVING.get());
     }
     let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);
@@ -205,9 +218,10 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
             )
         }
         Some(Does::CopiesText { text, sentence }) => {
+            let open = opens(&text);
             ctx.copy_text(text);
-            let said = sentence.unwrap_or_else(|| "Copied to the clipboard.".to_owned());
-            app.toasts.success(now, said, None);
+            let said = sentence.unwrap_or_else(|| t!("files.copied_text").to_owned());
+            app.toasts.success(now, said, open);
             Ok(())
         }
         _ if runs => Ok(()),
@@ -218,7 +232,8 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         }),
     };
     if let Err(sentence) = started {
-        let ways = WaysOut::new(ToastAction::copy("Copy message", sentence.clone()));
+        let sentence = sentence.said();
+        let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
         app.toasts.error(now, sentence, ways);
     }
 }
@@ -237,11 +252,14 @@ fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
     run_addon(app, ctx, ask);
 }
 
-/// What the Add-ons page asked: an add-on's page, or an add-on started again.
+/// What the Add-ons page asked: an add-on's page, an add-on started again, or the question before
+/// one is uninstalled.
 pub fn on_addons_page(app: &mut App, ctx: &egui::Context, asked: super::addons::ui::list::Asked) {
+    use super::addons::ui::list::Asked;
     match asked {
-        super::addons::ui::list::Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
-        super::addons::ui::list::Asked::Restart(id) => app.addons.restart(&id),
+        Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
+        Asked::Restart(id) => app.addons.restart(&id),
+        Asked::Uninstall(at) => super::addons::ui::uninstall::ask(app, at),
     }
 }
 
@@ -274,7 +292,11 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         return;
     }
     match note {
-        Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
+        Note::Finished { clip, result: Ok((outcome, sentence)), copies, .. } => {
+            let open = copies.as_deref().and_then(opens);
+            if let Some(text) = copies {
+                ctx.copy_text(text);
+            }
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
             match (outcome, id) {
                 (Outcome::Deleted, Some(id)) => {
@@ -295,21 +317,22 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
                 }
-                Some(sentence) => app.toasts.success(now, sentence, None),
+                Some(sentence) => app.toasts.success(now, sentence, open),
                 None => {}
             }
         }
         Note::Finished { result: Err(sentence), .. } if stopped => {
             app.library.refresh(&app.background);
-            app.toasts.info(now, sentence);
+            app.toasts.info(now, sentence.said());
         }
         Note::Finished { result: Err(sentence), .. } => {
             // Half done is possible (a remote copy went, the local video stayed): read again.
             app.library.refresh(&app.background);
+            let sentence = sentence.said();
             app.toasts.error(
                 now,
                 sentence.clone(),
-                WaysOut::new(ToastAction::copy("Copy message", sentence)),
+                WaysOut::new(ToastAction::copy(t!("copy_message"), sentence)),
             );
         }
         Note::Changed(_) => app.library.refresh(&app.background),
@@ -335,27 +358,24 @@ pub(super) fn copy_files(
 ) {
     let paths: Vec<&Path> = videos.iter().map(PathBuf::as_path).collect();
     let copied = window.map_or_else(
-        || Err(std::io::Error::other("the window has no handle")),
+        || Err(std::io::Error::other(t!("files.no_handle"))),
         |owner| bsp_store::library::copy_to_clipboard(owner, &paths),
     );
     match copied {
-        Ok(()) if paths.len() == 1 => toasts.success(now, "File copied", None),
-        Ok(()) => toasts.success(now, format!("{} files copied", paths.len()), None),
-        Err(error) => file_failed(toasts, now, ("copied", &error), videos),
+        Ok(()) if paths.len() == 1 => toasts.success(now, t!("files.copied"), None),
+        Ok(()) => toasts.success(now, t!("files.copied_all", count = paths.len()), None),
+        Err(error) => {
+            let text = t!("files.not_copied", error = error.to_string());
+            file_failed(toasts, now, text, videos);
+        }
     }
 }
 
-/// The toast of files Copy file or a drag could not hand over (`what` they were not): why, and
-/// the first one's path to copy.
-pub(super) fn file_failed(
-    toasts: &mut Toasts,
-    now: f64,
-    (what, error): (&str, &std::io::Error),
-    videos: &[PathBuf],
-) {
-    let text = format!("The file was not {what}: {error}.");
+/// The toast of files Copy file or a drag could not hand over: `text` says why; the first one's
+/// path to copy.
+pub(super) fn file_failed(toasts: &mut Toasts, now: f64, text: String, videos: &[PathBuf]) {
     let first = videos.first().map(|video| video.display().to_string()).unwrap_or_default();
-    toasts.error(now, text, WaysOut::new(ToastAction::copy("Copy path", first)));
+    toasts.error(now, text, WaysOut::new(ToastAction::copy(t!("files.copy_path"), first)));
 }
 
 /// Carries out the editor's actions; `window` is the window's `HWND`, the clipboard's owner for
@@ -441,7 +461,8 @@ pub fn open_folder(toasts: &mut Toasts, ctx: &egui::Context, folder: &Path) {
 }
 
 fn explorer_failed(toasts: &mut Toasts, now: f64, path: &Path, error: &std::io::Error) {
-    let text = format!("Explorer did not open: {error}.");
-    let ways_out = WaysOut::new(ToastAction::copy("Copy path", path.display().to_string()));
+    let text = t!("files.no_explorer", error = error.to_string());
+    let ways_out =
+        WaysOut::new(ToastAction::copy(t!("files.copy_path"), path.display().to_string()));
     toasts.error(now, text, ways_out);
 }

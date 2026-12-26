@@ -15,6 +15,7 @@
 //!   its parts from the end of the left group (the speeds, Loop, "Set end", "Set start"); their
 //!   keys still work.
 
+use bsp_i18n::t;
 use egui::{Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use ui_player::PlayerState;
 use ui_theme::text;
@@ -57,15 +58,15 @@ pub(super) fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         ScrollArea::vertical().id_salt("trim aside").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(body.width());
-            parts::section(ui, "Keep", SECTION);
+            parts::section(ui, t!("trim.keep"), SECTION);
             keep(ui, stage);
             parts::divider(ui, 0.0, 0.0);
-            parts::section(ui, "Sound tracks", SECTION);
+            parts::section(ui, t!("trim.tracks"), SECTION);
             tracks(ui, stage);
             parts::divider(ui, 0.0, 0.0);
-            parts::section(ui, "Handles", SECTION);
+            parts::section(ui, t!("trim.handles"), SECTION);
             let mut snaps = stage.switches.snaps;
-            if switch_row(ui, "Snap to moments", &mut snaps, "Snap to moments", ROW) {
+            if switch_row(ui, t!("trim.snap"), &mut snaps, t!("trim.snap"), ROW) {
                 stage.intents.push(Intent::Snap(snaps));
             }
         });
@@ -82,11 +83,11 @@ fn keep(ui: &mut Ui, stage: &mut Stage<'_>) {
     let end = session.texts.end.of(range.kept_end(&grid)).to_owned();
     let length = session.texts.length.of(range.kept(&grid)).to_owned();
     let names = [
-        ("Start", "Start one frame earlier", "Start one frame later"),
-        ("End", "End one frame earlier", "End one frame later"),
+        (t!("trim.start"), (t!("trim.start_less"), t!("trim.start_more")), true),
+        (t!("trim.end"), (t!("trim.end_less"), t!("trim.end_more")), false),
     ];
-    for ((label, less, more), value) in names.into_iter().zip([start, end]) {
-        let steps = row(ui, label, |ui, width| stepper::stepper(ui, &value, (less, more), width));
+    for ((label, tips, is_start), value) in names.into_iter().zip([start, end]) {
+        let steps = row(ui, label, |ui, width| stepper::stepper(ui, &value, tips, width));
         let delta = if steps.less.clicked() {
             -1
         } else if steps.more.clicked() {
@@ -94,13 +95,13 @@ fn keep(ui: &mut Ui, stage: &mut Stage<'_>) {
         } else {
             continue;
         };
-        stage.intents.push(if label == "Start" {
+        stage.intents.push(if is_start {
             Intent::StepStart(delta)
         } else {
             Intent::StepEnd(delta)
         });
     }
-    row(ui, "Length", |ui, width| stepper::read_only(ui, &length, width));
+    row(ui, t!("trim.length"), |ui, width| stepper::read_only(ui, &length, width));
 }
 
 /// A `.fr` row: `label` in its column, then `add` with the width left.
@@ -139,7 +140,7 @@ pub(super) fn tracks(ui: &mut Ui, stage: &mut Stage<'_>) {
     let kinds: Vec<_> = stage.session.entry.sidecar.audio.iter().map(|track| track.kind).collect();
     for (index, kind) in kinds.into_iter().enumerate() {
         let mut is_kept = stage.session.keep.get(index).copied().unwrap_or(true);
-        let name = format!("Keep {}", kind.label());
+        let name = t!("trim.keep_track", track = kind.label());
         if switch_row(ui, kind.label(), &mut is_kept, &name, height) {
             stage.intents.push(Intent::Keep(index, is_kept));
         }
@@ -163,8 +164,13 @@ pub(super) fn new_size(ui: &mut Ui, stage: &mut Stage<'_>, foot: Rect) {
         vec2(foot.width() - 2.0 * SIDE_PAD, FOOT_LINE),
     );
     let body = TypeRole::Body.font();
-    let label =
-        text::line(ui, "New size", body.clone(), palette.text_secondary, line.width() / 2.0);
+    let label = text::line(
+        ui,
+        t!("trim.new_size"),
+        body.clone(),
+        palette.text_secondary,
+        line.width() / 2.0,
+    );
     let value = text::line(ui, text, body, palette.text_primary, line.width() / 2.0);
     let middle = |height: f32| line.center().y - height / 2.0;
     ui.painter().galley(pos2(line.left(), middle(label.size().y)), label, palette.text_secondary);
@@ -172,7 +178,11 @@ pub(super) fn new_size(ui: &mut Ui, stage: &mut Stage<'_>, foot: Rect) {
     ui.painter().galley(pos2(right, middle(value.size().y)), value, palette.text_primary);
     let (_, response) = ui.allocate_exact_size(Vec2::ZERO, Sense::hover());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, format!("New size: {text}"))
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Label,
+            true,
+            t!("trim.new_size_is", size = text.as_str()),
+        )
     });
 }
 
@@ -184,24 +194,24 @@ pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         if is_busy { button.busy(true) } else { button }
     };
     let is_cutting = stage.session.cut == Cut::Writing;
-    let export_tip = stage.list_blocker.unwrap_or(super::presets::TIP);
+    let export_tip = stage.list_blocker.unwrap_or(super::presets::TIP.get());
     let saves = [
-        Button::subtle("Cancel").bar().tooltip("Drop the start and end you set"),
-        Button::secondary("Export")
+        Button::subtle(t!("cancel")).bar().tooltip(t!("trim.cancel_tip")),
+        Button::secondary(t!("export.name"))
             .with_icon(icons::EXPORT)
             .bar()
             .key_hint("X")
             .pressed(stage.list.is_open)
             .tooltip(export_tip),
-        busy(Button::secondary("Trim this clip").bar(), is_cutting),
-        busy(Button::primary("Save as new clip").bar().key_hint("Enter"), stage.is_saving),
+        busy(Button::secondary(t!("save.cut")).bar(), is_cutting),
+        busy(Button::primary(t!("save.new")).bar().key_hint("Enter"), stage.is_saving),
     ];
     let right: f32 = saves.iter().map(|button| button.width(ui)).sum::<f32>() + 3.0 * ROW_GAP;
     let left = Rect::from_min_max(rect.min, pos2(rect.right() - right - ROW_GAP, rect.bottom()));
     ui_widgets::within(ui, left, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            let name = if is_playing { "Pause (Space)" } else { "Play the kept part (Space)" };
+            let name = if is_playing { t!("controls.pause") } else { t!("trim.play") };
             if parts::play_button(ui, is_playing, name, stage.mode).clicked() {
                 stage.intents.push(Intent::Command(Command::TogglePlay));
             }
@@ -218,18 +228,18 @@ pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 has_room &= ui.available_width() >= width;
                 has_room
             };
-            let set_start = Button::secondary("Set start").bar().key_hint("I");
+            let set_start = Button::secondary(t!("trim.set_start")).bar().key_hint("I");
             if fits(ui, set_start.width(ui)) && set_start.show(ui).clicked() {
                 stage.intents.push(Intent::Command(Command::SetIn));
             }
-            let set_end = Button::secondary("Set end").bar().key_hint("O");
+            let set_end = Button::secondary(t!("trim.set_end")).bar().key_hint("O");
             if fits(ui, ROW_GAP + set_end.width(ui)) && set_end.show(ui).clicked() {
                 stage.intents.push(Intent::Command(Command::SetOut));
             }
-            let looping = Button::secondary("Loop")
+            let looping = Button::secondary(t!("trim.loop"))
                 .bar()
                 .pressed(stage.switches.loops)
-                .tooltip("Play the kept part round and round");
+                .tooltip(t!("trim.loop_tip"));
             if fits(ui, ROW_GAP + looping.width(ui)) && looping.show(ui).clicked() {
                 stage.intents.push(Intent::Loop(!stage.switches.loops));
             }
@@ -277,10 +287,10 @@ pub(super) fn saves(ui: &mut Ui, stage: &mut Stage<'_>, cut: Button<'_>, new: Bu
         }
         .clicked()
     };
-    if save(ui, cut, parts::CUT_TIP) {
+    if save(ui, cut, parts::CUT_TIP.get()) {
         stage.intents.push(Intent::AskCut);
     }
-    if save(ui, new, parts::SAVE_NEW_TIP) {
+    if save(ui, new, parts::SAVE_NEW_TIP.get()) {
         stage.intents.push(Intent::SaveNew);
     }
 }

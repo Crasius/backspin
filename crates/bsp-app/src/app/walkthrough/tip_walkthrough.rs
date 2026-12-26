@@ -2,15 +2,12 @@
 //! by 900, never above or between the games, inside the window once scrolled to; its link "Leave a
 //! tip" a link to assistive technology, opened by the pointer and by Tab then Enter with exactly
 //! the sidebar's support page, the page staying on Games. No browser opens: a test build's
-//! `ui_base::platform::open_link` keeps the address. The store build has no note. With `BSP_SHOTS`
-//! set it writes the page scrolled to the note dark and light at both sizes.
+//! `ui_base::platform::open_link` keeps the address. The store build has no note.
 
-use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Key, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 use ui_base::platform::opened_links;
-use ui_theme::test_support::shots;
 use ui_theme::theme::tokens;
 
 use super::{Stage, World};
@@ -84,7 +81,10 @@ fn leave_a_tip_opens_the_support_page_by_pointer_and_keys() {
     assert_eq!(opened_links(), [SUPPORT_URL, SUPPORT_URL], "Tab from Add a game, then Enter");
     assert_eq!(stage.page(), Page::Settings(Section::Games), "still Games");
     assert!(stage.harness.query_by_role_and_label(Role::Heading, ADD).is_none(), "no dialog");
-    assert!(stage.harness.query_by_role_and_label(Role::Link, SUPPORT).is_some(), "the sidebar's");
+    assert!(
+        stage.harness.query_by_role_and_label(Role::Link, SUPPORT.get()).is_some(),
+        "the sidebar's"
+    );
     stage.audit("the Games page's note");
 }
 
@@ -103,29 +103,4 @@ fn the_store_build_has_no_note() {
     assert!(stage.harness.query_by_label(NOTE).is_none(), "no note");
     assert!(stage.harness.query_by_label(LINK).is_none(), "no tip link");
     stage.check_frame();
-}
-
-/// The page scrolled to the note dark and light at both sizes (module doc); without `BSP_SHOTS`
-/// only the drawing runs.
-#[test]
-fn the_note_renders_in_both_palettes() {
-    for (size, at) in [(SMALL, "720"), (LARGE, "1280")] {
-        for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-            let mut stage = start(&format!("tip-shots-{at}-{look}"), size);
-            ui_theme::theme::activate(&stage.harness.ctx, theme);
-            stage.settle();
-            shoot(&mut stage, &format!("games-tip-{at}-{look}"));
-            let link = rect(&stage, Role::Link, LINK).center();
-            stage.move_to(link);
-            stage.settle();
-            shoot(&mut stage, &format!("games-tip-{at}-{look}-hover"));
-        }
-    }
-}
-
-fn shoot(stage: &mut Stage, name: &str) {
-    stage.harness.run();
-    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
-        assert!(path.is_file(), "{}", path.display());
-    }
 }

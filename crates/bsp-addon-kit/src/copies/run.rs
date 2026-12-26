@@ -4,8 +4,8 @@
 //!    add-on steps aside at once, before it opens the log the first one writes.
 //! 2. In its own process ([`Setup::own_process`]): the log ([`Package::log`]) and below-normal
 //!    priority for the control thread.
-//! 3. The base's `settings.json` (the add-on's switch, the library) and the add-on's own part
-//!    ([`Parts`]). Switched off, the control thread ends in its first round.
+//! 3. The base's `settings.json` (the language, the add-on's switch, the library) and the add-on's
+//!    own part ([`Parts`]). Switched off, the control thread ends in its first round.
 //! 4. The add-on's pipe for the app, served by the front (`super::front`).
 //! 5. The control thread's rounds on the calling thread (`super::control`), until the add-on is
 //!    switched off or the app sent `Shutdown`.
@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 use bsp_addon::manifest::Manifest;
 use bsp_cloud::KeyStore;
+use bsp_cloud::wait::Timing;
+use bsp_i18n::Language;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -30,6 +32,7 @@ use super::front::{Facts, Front};
 use super::mailbox::{Mailbox, Post};
 use super::recorder::RecorderLink;
 use super::{Desk, Pages, Place};
+use crate::export::InFront;
 use crate::pacing::Pacing;
 use crate::program::{self, Program};
 use crate::threads;
@@ -57,9 +60,14 @@ pub struct Setup {
     /// The single-instance marker's name.
     pub instance: String,
     pub keys: KeyStore,
-    /// How the control thread's sleeps follow `clock` (`crate::pacing`): real time with the QPC
+    /// How the program's waits follow `clock` (`crate::pacing`): real time with the QPC
     /// clock, or a test's clock it steps.
     pub pacing: Pacing,
+    /// Whether a game is in front, by Windows' word on the window there or a test's
+    /// (`crate::export`).
+    pub in_front: Arc<InFront>,
+    /// Windows' language, for a user who chose none in the app (`crate::language`).
+    pub system_language: &'static Language,
     /// The program runs in its own process: it opens its log and lowers its thread.
     pub own_process: bool,
 }
@@ -76,6 +84,8 @@ impl Setup {
             instance: addon_instance(id)?,
             keys: KeyStore::owner(),
             pacing: Pacing::real(),
+            in_front: Arc::default(),
+            system_language: bsp_i18n::system_language(),
             own_process: true,
         })
     }
@@ -94,6 +104,8 @@ pub enum Ended {
 pub struct Ground<M> {
     pub paths: AppPaths,
     pub clock: Arc<dyn Clock>,
+    /// How the waits of the add-on's own work follow `clock`.
+    pub timing: Timing,
     pub keys: KeyStore,
     pub post: Post<M>,
     pub facts: Arc<Facts>,
@@ -115,7 +127,7 @@ pub fn serve<D: Desk>(
     let Some(mut program) = Program::claim(&setup.instance)? else {
         return Ok(Ended::OtherInstance);
     };
-    let Setup { paths, clock, keys, pacing, .. } = setup;
+    let Setup { paths, clock, keys, pacing, in_front, .. } = setup;
     if setup.own_process {
         program.open_log(&paths, package.log, Arc::clone(&clock));
     }
@@ -129,28 +141,34 @@ pub fn serve<D: Desk>(
     if let Some(note) = &base.note {
         warn!("settings.json: {note:?}");
     }
+    crate::language::start(&base.settings, setup.system_language);
+    let timing = pacing.timing();
     let (post, mailbox) = Mailbox::new(pacing);
-    let facts = Arc::new(Facts::default());
+    let facts = Arc::new(Facts::new(Arc::clone(&in_front)));
     let Parts { desk, place, pages } = build(Ground {
         paths: paths.clone(),
         clock: Arc::clone(&clock),
+        timing: timing.clone(),
         keys,
         post: post.clone(),
         facts: Arc::clone(&facts),
     });
     let words = place.words();
-    let site = Site::new(paths.clone(), Arc::clone(&clock), place, Arc::clone(&facts));
+    let time = (Arc::clone(&clock), timing.clone());
+    let site = Site::new(paths.clone(), time, place, Arc::clone(&facts));
     let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), pages));
     let serving = Arc::clone(&front);
-    let on = move |client, command| serving.on(client, command);
+    let on = move |client, heard| serving.hear(client, heard);
     let server = program::serve(&setup.addon_pipe, on);
     if let Some(server) = &server {
         front.connect(server.notices().clone());
     }
-    let recorder = RecorderLink::new(setup.recorder_pipe, post.clone());
+    let shown = Arc::clone(&front);
+    let recorder = RecorderLink::new(setup.recorder_pipe, post.clone(), in_front);
     Control::new(ControlSetup {
         paths,
         clock,
+        timing,
         enabled: base.settings.addons.enabled(package.id.as_str()),
         manifest: package.manifest,
         addon: package.id,
@@ -161,6 +179,7 @@ pub fn serve<D: Desk>(
         recorder,
         notices: server.as_ref().map(|server| server.notices().clone()),
         facts,
+        draw_again: Box::new(move || shown.draw_again()),
     })
     .run();
     front.close_all();

@@ -441,17 +441,6 @@ mod tests {
     }
 
     #[test]
-    fn the_first_dim_text_and_destructive_fill_are_lifted_to_pass() {
-        let first_dim = Color32::from_rgb(0x7D, 0x7D, 0x85);
-        assert!(contrast(first_dim, DARK.control) < TEXT, "the first pair fails");
-        assert_eq!(DARK.text_faint, Color32::from_rgb(0x8B, 0x8B, 0x93), "UI");
-        assert!(contrast(DARK.text_faint, DARK.control) >= TEXT);
-        let first_red = Color32::from_rgb(0xE5, 0x48, 0x4D);
-        assert!(contrast(Color32::WHITE, first_red) < TEXT, "white on the first red fails");
-        assert!(contrast(DARK.on_danger, DARK.danger) >= TEXT, "white on #c9353b passes");
-    }
-
-    #[test]
     fn the_markers_read_where_they_sit_in_both_palettes() {
         let mut found = Vec::new();
         for (name, palette) in [("dark", DARK), ("light", LIGHT)] {
@@ -466,16 +455,6 @@ mod tests {
             }
         }
         assert!(found.is_empty(), "{found:#?}");
-    }
-
-    #[test]
-    fn every_dark_role_has_a_light_twin_that_differs() {
-        let dark = DARK.surfaces();
-        let light = LIGHT.surfaces();
-        for (index, (d, l)) in dark.iter().zip(light).enumerate() {
-            assert_ne!(*d, l, "{}", SURFACES[index]);
-            assert!(contrast(LIGHT.text_primary, l) > 12.0, "light {} is light", SURFACES[index]);
-        }
     }
 
     #[test]

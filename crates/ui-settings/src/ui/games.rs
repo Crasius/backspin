@@ -27,6 +27,7 @@
 pub(crate) mod add;
 pub(crate) mod detection;
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::{GameId, enable_auto_clips};
 use egui::accesskit::Role;
 use egui::{
@@ -53,11 +54,10 @@ const FOOTER: f32 = 64.0;
 const CORNER: u8 = tokens::RADIUS_MEDIUM;
 /// The narrowest tile before a line holds one fewer (our own number: the name and Set up).
 const TILE_MIN: f32 = 300.0;
-pub(crate) const ADD_HINT: &str = "For its own recording and audio settings";
+pub(crate) const ADD_HINT: Text = text!("games.add_hint");
 /// The note under the gallery and its link's words (module doc).
-pub(crate) const TIP_NOTE: &str = "Missing a game, a language or your screen setup? If you like \
-    Backspin, leave a tip with a note and I'll see if it fits into one of the next updates.";
-pub(crate) const TIP_LINK: &str = "Leave a tip";
+pub(crate) const TIP_NOTE: Text = text!("games.tip_note");
+pub(crate) const TIP_LINK: Text = text!("games.tip");
 /// The note's widest line (module doc).
 const TIP_MEASURE: f32 = 640.0;
 
@@ -105,13 +105,14 @@ fn add_tile(ui: &mut Ui, rect: Rect) -> bool {
     let palette = theme::palette(ui.ctx());
     let id = ui.make_persistent_id("ui-settings add a game");
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, add::TITLE));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, add::TITLE.get()));
     let fill = ui_widgets::layout::row::state_fill(ui, &response, Color32::TRANSPARENT);
     ui.painter_at(rect).rect_filled(rect, CORNER, fill);
     ui.painter().rect_stroke(rect, CORNER, Stroke::new(1.0, palette.line), StrokeKind::Inside);
     let room = (rect.width() - 2.0 * tokens::SPACE_L).max(0.0);
-    let title = text::line(ui, add::TITLE, TypeRole::Heading.font(), palette.text_primary, room);
-    let hint = text::line(ui, ADD_HINT, TypeRole::Small.font(), palette.text_secondary, room);
+    let title =
+        text::line(ui, add::TITLE.get(), TypeRole::Heading.font(), palette.text_primary, room);
+    let hint = text::line(ui, ADD_HINT.get(), TypeRole::Small.font(), palette.text_secondary, room);
     let height = tokens::ICON + tokens::SPACE_S + title.size().y + tokens::SPACE_XS + hint.size().y;
     let top = rect.center().y - height / 2.0;
     let middle = rect.center().x;
@@ -125,7 +126,7 @@ fn add_tile(ui: &mut Ui, rect: Rect) -> bool {
     painter.galley(pos2(middle - hint.size().x / 2.0, hint_top), hint, palette.text_secondary);
     focus::ring_control(ui, &response, rect);
     let response = if is_cut {
-        response.on_hover_text(format!("{}\n{ADD_HINT}", add::TITLE))
+        response.on_hover_text(format!("{}\n{}", add::TITLE.get(), ADD_HINT.get()))
     } else {
         response
     };
@@ -138,8 +139,8 @@ fn tip_note(ui: &mut Ui, page: &mut SettingsPage, at: Pos2, width: f32) -> f32 {
     let font = TypeRole::Body.font();
     let ink = palette.text_secondary;
     let room = width.min(TIP_MEASURE);
-    let note = wrap::wrapped(ui, TIP_NOTE, font.clone(), ink, room);
-    let link_size = text::line(ui, TIP_LINK, font.clone(), ink, room).size();
+    let note = wrap::wrapped(ui, TIP_NOTE.get(), font.clone(), ink, room);
+    let link_size = text::line(ui, TIP_LINK.get(), font.clone(), ink, room).size();
     let last = note.rows.last().map_or(Rect::ZERO, egui::epaint::text::PlacedRow::rect);
     let tip_min = if last.right() + tokens::SPACE_XS + link_size.x <= room {
         at + vec2(last.right() + tokens::SPACE_XS, last.top())
@@ -150,15 +151,15 @@ fn tip_note(ui: &mut Ui, page: &mut SettingsPage, at: Pos2, width: f32) -> f32 {
     let sentence = Rect::from_min_size(at, note.size());
     let words =
         ui.interact(sentence, ui.make_persistent_id("ui-settings tip note"), Sense::hover());
-    words.widget_info(|| WidgetInfo::labeled(Role::Label, true, TIP_NOTE));
+    words.widget_info(|| WidgetInfo::labeled(Role::Label, true, TIP_NOTE.get()));
     ui.painter().galley(at, note, ink);
     let response = ui.interact(tip, ui.make_persistent_id("ui-settings tip"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, TIP_LINK));
+    response.widget_info(|| WidgetInfo::labeled(Role::Link, true, TIP_LINK.get()));
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let link_ink = if response.hovered() { palette.text_tint } else { ink };
     let under = tip.bottom() - 1.0;
     ui.painter().hline(tip.x_range(), under, Stroke::new(1.0, palette.edge_strong));
-    let words = text::line(ui, TIP_LINK, font, link_ink, room);
+    let words = text::line(ui, TIP_LINK.get(), font, link_ink, room);
     ui.painter().galley(tip.min, words, link_ink);
     focus::ring_control(ui, &response, tip.expand(2.0));
     if response.clicked() {
@@ -242,7 +243,11 @@ fn footer_ui(ui: &mut Ui, text: &Tile, footer: Rect) -> (bool, bool) {
     );
     child.spacing_mut().item_spacing.x = tokens::SPACE_M;
     let set_up = if text.needs_setup {
-        controls::button(&mut child, "Set up", &format!("Set up {}", text.game.name))
+        controls::button(
+            &mut child,
+            t!("game.set_up"),
+            &t!("games.set_up_name", game = &text.game.name),
+        )
     } else {
         let (slot, _) = child.allocate_exact_size(vec2(tokens::ICON, tokens::ICON), Sense::hover());
         let ink = palette.text_secondary;

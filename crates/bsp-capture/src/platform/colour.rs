@@ -219,35 +219,4 @@ mod tests {
             assert_eq!(got, HdrLevels { sdr_white_nits: white, peak_nits: want_peak }, "{case}");
         }
     }
-
-    /// Prints what Windows reports for each monitor: whether a capture there is HDR, and its
-    /// levels.
-    #[test]
-    #[ignore = "display: reads the monitors' colour mode; prints it"]
-    fn prints_the_capture_format_of_every_monitor() {
-        use windows::Win32::Foundation::{LPARAM, RECT};
-        use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
-        use windows::core::BOOL;
-
-        unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
-            // SAFETY: `out` is the address of the vector below, alive for the enumeration.
-            let found = unsafe { &mut *(out.0 as *mut Vec<isize>) };
-            found.push(m.0 as isize);
-            BOOL(1)
-        }
-        let mut found: Vec<isize> = Vec::new();
-        // SAFETY: the callback only pushes into the vector whose address it gets.
-        let listed =
-            unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut found as isize)) };
-        assert!(listed.as_bool());
-        for monitor in found {
-            let format = capture_format(CaptureTarget::Monitor(monitor));
-            let output = output_of(HMONITOR(monitor as *mut c_void));
-            let space = output.map(|desc| (desc.ColorSpace, desc.MaxLuminance));
-            let white = output.and_then(|desc| sdr_white_level(&desc.DeviceName));
-            println!(
-                "monitor {monitor:#x}: {format:?}, output {space:?}, raw white level {white:?}"
-            );
-        }
-    }
 }

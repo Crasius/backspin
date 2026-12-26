@@ -12,6 +12,7 @@
 //!   how the clocks were aligned and how far the anchors spread.
 
 use bsp_events::report::replay::{Alignment, Method};
+use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
@@ -82,12 +83,7 @@ fn done(control: &Control, at: usize, tally: Tally) {
     );
     let held = run.live.as_ref().is_some_and(|live| live.held().is_some());
     if missed > 0 && !held {
-        let reason = if missed == 1 {
-            "1 round of the last match was no longer in the replay buffer.".to_owned()
-        } else {
-            format!("{missed} rounds of the last match were no longer in the replay buffer.")
-        };
-        control.fail(&label, reason);
+        control.fail(&label, t!("report.missed", missed));
     }
 }
 

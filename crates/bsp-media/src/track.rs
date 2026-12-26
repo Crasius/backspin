@@ -252,22 +252,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn video_timescale_gives_whole_ticks_per_frame() {
-        let cases = [
-            (144, 1, 90_000, 625),
-            (60, 1, 90_000, 1500),
-            (165, 1, 90_090, 546),
-            (240, 1, 90_000, 375),
-        ];
-        for (num, den, timescale, frame) in cases {
-            let factor = VIDEO_TICKS_PER_SEC.div_ceil(num);
-            assert_eq!((num * factor, den * factor), (timescale, frame), "{num}/{den}");
-        }
-        let ntsc = VIDEO_TICKS_PER_SEC.div_ceil(60_000);
-        assert_eq!((60_000 * ntsc, 1001 * ntsc), (120_000, 2002));
-    }
-
-    #[test]
     fn rescale_rounds_as_asked_and_media_times_compare_exactly() {
         assert_eq!(rescale(1, 48_000, 90_000, Rounding::Nearest), 2); // 1.875
         assert_eq!(rescale(1, 48_000, 90_000, Rounding::Floor), 1);

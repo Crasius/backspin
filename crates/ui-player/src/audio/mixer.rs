@@ -28,6 +28,10 @@
 //! - **Segments.** A new epoch (a seek or a play) drops the ring frames before the decode thread's
 //!   marks, restarts the count of frames handed out (`shared` module doc) and fades in. Until the
 //!   callback adopts the segment the UI wants, the old one fades out and then nothing plays.
+//! - **The decode thread's wake.** [`MixFeed::fill`] says when the decode thread has work: a new
+//!   segment was taken on, [`REFILL`] of sound went out since it last said so, or a ring ran short.
+//!   The output then unparks it (`device`), so that thread needs no timer: a ring gets emptier only
+//!   here.
 
 use std::sync::Arc;
 
@@ -41,6 +45,9 @@ use crate::rate::Speed;
 
 /// Pause and play fade over this long. Our budget.
 pub(crate) const FADE: TimeSpan = TimeSpan::from_millis(5);
+/// The sound handed out between two wakes of the decode thread, which then tops up the rings. Our
+/// budget: a twenty-fifth of the smallest headroom.
+const REFILL: TimeSpan = TimeSpan::from_millis(20);
 
 /// The gain for `volume` (0 to 1) on the cubic loudness curve; 0 when muted.
 pub fn gain(volume: f32, muted: bool) -> f32 {
@@ -60,6 +67,10 @@ pub(crate) struct MixFeed {
     base: TimeSpan,
     /// Output frames handed to the device in this segment.
     handed: u64,
+    /// Output frames handed out since the decode thread was last wanted, and how many it takes
+    /// ([`REFILL`]).
+    unfilled: u64,
+    refill: u64,
     /// The segment's speed in percent; normal speed bypasses the stretch.
     percent: u16,
     stretch: Stretch,
@@ -91,6 +102,8 @@ impl MixFeed {
             .enumerate()
             .map(|(index, ring)| TrackFeed { ring, read: 0, gain: shared.gain(index) })
             .collect();
+        let refill_ms = u64::try_from(REFILL.as_millis()).unwrap_or(0);
+        let refill = u64::from(shared.rate()) * refill_ms / 1000;
         let master = shared.master();
         let stretch = Stretch::new(shared.rate());
         Self {
@@ -100,6 +113,8 @@ impl MixFeed {
             epoch: 0,
             base: TimeSpan::ZERO,
             handed: 0,
+            unfilled: 0,
+            refill,
             percent: Speed::NORMAL.percent(),
             stretch,
             level: 0,
@@ -129,9 +144,10 @@ impl MixFeed {
     }
 
     /// Fills interleaved stereo `out`; `latency` is the device's, from this call to the speaker.
-    pub(crate) fn fill(&mut self, out: &mut [f32], latency: TimeSpan) {
+    /// Whether the decode thread has work now (module doc, The decode thread's wake).
+    pub(crate) fn fill(&mut self, out: &mut [f32], latency: TimeSpan) -> bool {
         let stamp = self.clock.now();
-        self.adopt_segment();
+        let adopted = self.adopt_segment();
         out.fill(0.0);
         let frames = out.len() / 2;
         let playing = self.shared.plays(self.epoch);
@@ -157,8 +173,14 @@ impl MixFeed {
         let before = self.handed;
         self.handed = before.saturating_add(u64::try_from(made).unwrap_or(u64::MAX));
         let short = u64::try_from(frames - made).unwrap_or(0);
-        if playing && short > 0 && !drained && self.handed > 0 {
+        let ran_short = playing && short > 0 && !drained;
+        if ran_short && self.handed > 0 {
             self.shared.add_starved(short);
+        }
+        self.unfilled += self.handed - before;
+        let wants_decode = adopted || ran_short || self.unfilled >= self.refill;
+        if wants_decode {
+            self.unfilled = 0;
         }
         let (handed, heard) = (self.clip_frames(before), self.clip_frames(self.handed));
         self.shared.publish(&AudioReading {
@@ -172,6 +194,7 @@ impl MixFeed {
             latency,
             drained,
         });
+        wants_decode
     }
 
     /// Mixes into `out` as much as the rings give, through the stretch away from normal speed
@@ -220,11 +243,12 @@ impl MixFeed {
         output.saturating_mul(u64::from(self.percent)) / 100
     }
 
-    /// Takes on a new segment once every stale frame is out of the rings (module doc).
-    fn adopt_segment(&mut self) {
+    /// Takes on a new segment once every stale frame is out of the rings (module doc); whether it
+    /// did now.
+    fn adopt_segment(&mut self) -> bool {
         let epoch = self.shared.epoch();
         if epoch == self.epoch {
-            return;
+            return false;
         }
         let mut clean = true;
         for (index, track) in self.tracks.iter_mut().enumerate() {
@@ -247,6 +271,7 @@ impl MixFeed {
             self.level = 0;
             self.shared.ack(epoch);
         }
+        clean
     }
 
     /// Applies the listening gain, ramping to its target over the frames, and the fade.

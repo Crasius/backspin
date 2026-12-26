@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use bsp_i18n::language;
 use serde::{Deserialize, Serialize};
 
 use crate::time::{HNS_PER_SEC, TimeSpan};
@@ -182,13 +183,18 @@ impl ByteSize {
 }
 
 /// `1.4 GB`, `820 MB`, `12 KB`: decimal units with one decimal above 1 GB, as Explorer shows,
-/// the unit held to its number by a non-breaking space.
+/// the unit held to its number by a non-breaking space and the decimal sign the language's.
 impl fmt::Display for ByteSize {
     #[expect(clippy::cast_precision_loss, reason = "display value with one decimal")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let b = self.0 as f64;
         if self.0 >= 1_000_000_000 {
-            write!(f, "{:.1}\u{a0}GB", b / 1e9)
+            let tenths = format!("{:.1}", b / 1e9);
+            write!(
+                f,
+                "{}\u{a0}GB",
+                tenths.replace('.', language().decimal.encode_utf8(&mut [0; 4]))
+            )
         } else if self.0 >= 1_000_000 {
             write!(f, "{:.0}\u{a0}MB", b / 1e6)
         } else if self.0 >= 1000 {
@@ -275,6 +281,9 @@ mod tests {
         assert_eq!(ByteSize::from_bytes(820_400_000).to_string(), "820\u{a0}MB");
         assert_eq!(ByteSize::from_bytes(12_300).to_string(), "12\u{a0}KB");
         assert_eq!(ByteSize::from_bytes(999).to_string(), "999\u{a0}B");
+        bsp_i18n::set_language(bsp_i18n::Language::of_tag("de").unwrap());
+        assert_eq!(ByteSize::from_bytes(1_440_000_000).to_string(), "1,4\u{a0}GB");
+        bsp_i18n::set_language(&bsp_i18n::LANGUAGES[0]);
     }
 
     #[test]

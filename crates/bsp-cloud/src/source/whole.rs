@@ -25,6 +25,7 @@ use crate::CloudCopy;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Crc64Nvme, PartHasher, bare_etag, expected_etag, is_of_parts};
 use crate::wait::Wait;
+use bsp_i18n::{Kept, kept};
 use bsp_media::ByteSource as _;
 
 /// Bytes one read asks for (our own): a block of the stream's default cut.
@@ -36,20 +37,21 @@ pub enum FetchError {
     /// The user stopped it.
     Stopped,
     /// The stream ended or a read failed; the sentence is the stream's.
-    Read(String),
+    Read(Kept),
     /// The file on this PC could not be written.
     File(io::Error),
     /// The bytes are not the copy's.
     WrongCopy,
 }
 
-impl std::fmt::Display for FetchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl FetchError {
+    /// Why, for the user.
+    pub fn words(&self) -> Kept {
         match self {
-            Self::Stopped => f.write_str("it was stopped"),
-            Self::Read(sentence) => f.write_str(sentence),
-            Self::File(error) => write!(f, "the file could not be written ({error})"),
-            Self::WrongCopy => f.write_str("the bytes in the cloud storage are not the clip's"),
+            Self::Stopped => kept!("fetch.stopped"),
+            Self::Read(sentence) => sentence.clone(),
+            Self::File(error) => kept!("fetch.not_written", error = error.to_string()),
+            Self::WrongCopy => kept!("fetch.other_bytes"),
         }
     }
 }
@@ -73,7 +75,7 @@ pub fn fetch_whole(
             FetchError::Read(read) => {
                 let state = stream.state();
                 let ended = state.sentence().filter(|_| state.is_ended());
-                FetchError::Read(ended.map_or(read, str::to_owned))
+                FetchError::Read(ended.map_or(read, Kept::from))
             }
             other => other,
         })
@@ -112,7 +114,7 @@ fn read_into(
             let into = buffer.get_mut(..want).unwrap_or_default();
             let read = source
                 .read_ahead_at(at, into)
-                .map_err(|error| FetchError::Read(error.to_string()))?;
+                .map_err(|error| FetchError::Read(error.to_string().into()))?;
             let bytes = into.get(..read).filter(|bytes| !bytes.is_empty());
             let bytes = bytes.ok_or(FetchError::WrongCopy)?;
             hasher.update(bytes);
@@ -139,11 +141,8 @@ fn read_into(
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
 
-    use bsp_model::time::QpcClock;
     use bsp_model::units::{Bitrate, ByteSize};
-    use bsp_testkit::Watchdog;
 
     use super::super::Cache;
     use super::super::test_target::{
@@ -152,7 +151,7 @@ mod tests {
     use super::*;
     use crate::target::Target;
     use crate::target::fake::{FakeTarget, ROOT};
-    use crate::wait::StopSignal;
+    use crate::wait::{StepClock, StopSignal};
 
     const FAST: Bitrate = Bitrate::from_mbps(4000);
 
@@ -176,7 +175,8 @@ mod tests {
         let copy = copy_of(&object, &bytes);
         let slow = Arc::new(Slow::new(fake));
         let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
-        let cache = Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(QpcClock));
+        let cache =
+            Cache::open(dir.join("cache"), ByteSize::from_gib(1), Arc::new(StepClock::new()));
         Rig { dir, bytes, copy, slow, target, cache }
     }
 
@@ -184,7 +184,6 @@ mod tests {
     /// the blocks a stream already holds are not fetched again.
     #[test]
     fn a_whole_clip_lands_checked_and_held_blocks_are_not_fetched_again() {
-        let _watchdog = Watchdog::new("fetch-whole", Duration::from_secs(120));
         let rig = rig("fetch-whole");
         let dest = rig.dir.join("clips").join("clip.mp4");
         let mut whole = env_with_lanes(4);
@@ -215,7 +214,6 @@ mod tests {
     /// file in the video's place and no temp file beside it.
     #[test]
     fn a_fetch_that_fails_leaves_nothing_on_this_pc() {
-        let _watchdog = Watchdog::new("fetch-fails", Duration::from_secs(120));
         let rig = rig("fetch-fails");
         let folder = rig.dir.join("clips");
         let dest = folder.join("clip.mp4");
@@ -225,7 +223,7 @@ mod tests {
         let fetch = |copy: &CloudCopy, stop: &StopSignal| {
             caches.set(caches.get() + 1);
             let dir = rig.dir.join(&format!("other-{}", caches.get()));
-            let cache = Cache::open(dir, ByteSize::from_gib(1), Arc::new(QpcClock));
+            let cache = Cache::open(dir, ByteSize::from_gib(1), Arc::new(StepClock::new()));
             let (source, stream) = open(&rig.target, &cache, (2, copy), FAST, env_with_lanes(2));
             fetch_whole((&source, &stream), copy, &dest, stop, &|_, _| {})
         };
@@ -244,7 +242,7 @@ mod tests {
         rig.slow.fail_reads(Some(crate::target::Problem::KeysRefused));
         let refused = fetch(&rig.copy, &StopSignal::new());
         let Err(FetchError::Read(sentence)) = refused else { panic!("{refused:?}") };
-        assert!(sentence.contains("refused the access"), "{sentence}");
+        assert!(sentence.said().contains("refused the access"), "{sentence:?}");
         assert_eq!(left(), 0, "refused");
     }
 }

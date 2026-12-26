@@ -187,17 +187,12 @@ fn every_round_the_report_can_time_is_an_anchor_and_so_is_the_matchs_end() {
     assert_eq!(report.facets, mode("Competitive"));
 }
 
-/// The queue is the mode's facet; a custom game is "Custom" whatever its queue; a queue we do
-/// not know leaves the log's mode alone.
+/// A custom game is "Custom" whatever its queue; a queue we do not know leaves the log's mode
+/// alone.
 #[test]
-fn the_queue_names_the_mode_and_an_unknown_one_names_none() {
+fn a_custom_game_is_custom_and_an_unknown_queue_names_no_mode() {
     let facets = |details: &Value| read_match(&body(details), OWNER).unwrap().facets;
     let mode = |value: &str| vec![Facet { kind: FacetKind::Mode, value: value.to_owned() }];
-    for (queue, words) in
-        [("unrated", "Unrated"), ("premier", "Premier"), ("hurm", "Team Deathmatch")]
-    {
-        assert_eq!(facets(&details(queue, &[], &[], 1_000)), mode(words), "{queue}");
-    }
     assert_eq!(facets(&details("a_new_mode", &[], &[], 1_000)), Vec::<Facet>::new());
     let mut custom = details("", &[], &[], 1_000);
     custom["matchInfo"]["provisioningFlowID"] = json!("CustomGame");

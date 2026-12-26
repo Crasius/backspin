@@ -8,7 +8,9 @@
 //!   signed address is ever in it (the contract's No credential).
 //! - **The control pipe** ([`serve`]) is `bsp-ipc`'s add-on server: JSON frames, the user-only
 //!   descriptor, a thread per client. Each message goes to the add-on's handler with the
-//!   client that sent it; a pipe that does not start leaves the add-on working without the app.
+//!   client that sent it, and behind a client's last one that it left; a pipe that does not start
+//!   leaves the add-on working without the app. Once it listens, an app that started this program
+//!   and waits hears of it (`crate::platform::announce_served`).
 //! - **`Hello`** is answered by [`welcome`] with the contract number and the manifest the
 //!   program was built with, or refused.
 //! - **The end** is the add-on's own: on `Shutdown`, when it is switched off, or when its
@@ -20,7 +22,8 @@ use std::sync::Arc;
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon::{CONTRACT, speaks};
-use bsp_ipc::{AddonServer, ClientId, SingleInstance};
+use bsp_i18n::{language, t};
+use bsp_ipc::{AddonServer, ClientId, FromClient, SingleInstance};
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, LogGuard};
@@ -46,14 +49,17 @@ impl Program {
     }
 }
 
-/// Serves the control pipe `name` (`bsp_ipc::addon_pipe_name`), handing every message to `on`
-/// with the client that sent it; `None` when the pipe did not start (module doc).
+/// Serves the control pipe `name` (`bsp_ipc::addon_pipe_name`), handing every message and every
+/// leaving to `on` with the client it is from; `None` when the pipe did not start (module doc).
 pub fn serve(
     name: &str,
-    on: impl Fn(ClientId, ToAddon) + Send + Sync + 'static,
+    on: impl Fn(ClientId, FromClient<ToAddon>) + Send + Sync + 'static,
 ) -> Option<AddonServer> {
-    match AddonServer::start(name, on) {
-        Ok(server) => Some(server),
+    match AddonServer::serve(name, on) {
+        Ok(server) => {
+            crate::platform::announce_served(name);
+            Some(server)
+        }
         Err(error) => {
             tracing::error!("the app cannot reach this add-on: its pipe did not start: {error}");
             None
@@ -68,9 +74,11 @@ pub fn welcome(manifest: &Manifest, contracts: &[u32]) -> FromAddon {
         FromAddon::Welcome { contract: CONTRACT, manifest: Box::new(manifest.clone()) }
     } else {
         FromAddon::Refused {
-            reason: format!(
-                "{} speaks contract {CONTRACT}; the app offered {contracts:?}.",
-                manifest.name
+            reason: t!(
+                "program.other_contract",
+                addon = manifest.name_in(language().tag),
+                contract = CONTRACT,
+                offered = format!("{contracts:?}"),
             ),
         }
     }
@@ -86,15 +94,18 @@ mod tests {
         Manifest {
             id: "kit-test".to_owned(),
             name: "Kit test".to_owned(),
+            description: String::new(),
             version: "1".to_owned(),
             author: String::new(),
             contract: CONTRACT,
             exe: None,
             background: false,
             hosts: Hosts::Nowhere,
+            permissions: Vec::new(),
             own_window: false,
             views: Vec::new(),
             capabilities: Vec::new(),
+            translations: std::collections::BTreeMap::new(),
         }
     }
 
@@ -107,15 +118,5 @@ mod tests {
         };
         assert_eq!((contract, answered.id.as_str()), (CONTRACT, "kit-test"));
         assert!(matches!(welcome(&manifest(), &[CONTRACT + 1]), FromAddon::Refused { .. }));
-    }
-
-    #[test]
-    fn a_second_program_of_the_add_on_steps_aside() {
-        let instance = format!("AddonKit.test.{}", std::process::id());
-        let first = Program::claim(&instance).unwrap();
-        assert!(first.is_some());
-        assert!(Program::claim(&instance).unwrap().is_none(), "the first holds the marker");
-        drop(first);
-        assert!(Program::claim(&instance).unwrap().is_some(), "free again");
     }
 }

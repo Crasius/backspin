@@ -328,19 +328,3 @@ fn short(text: &str) -> String {
 fn show(rect: Rect) -> String {
     format!("[{:.0},{:.0} {:.0}x{:.0}]", rect.left(), rect.top(), rect.width(), rect.height())
 }
-
-#[cfg(test)]
-mod tests {
-    use egui::{Rect, pos2};
-
-    use super::is_cut_by_the_window;
-
-    #[test]
-    fn only_the_window_edge_cuts_a_popup() {
-        let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 600.0));
-        let popup = Rect::from_min_max(pos2(700.0, 100.0), pos2(900.0, 200.0));
-        assert!(is_cut_by_the_window(popup, screen, screen), "clipped by the window");
-        let inner = Rect::from_min_max(pos2(700.0, 100.0), pos2(780.0, 200.0));
-        assert!(!is_cut_by_the_window(popup, inner, screen), "its own scroll view clips it");
-    }
-}

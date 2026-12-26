@@ -95,6 +95,21 @@ impl History {
         Some(self.current())
     }
 
+    /// The add-on at `at` of the host's list is gone: its page leaves the history, and the pages of
+    /// the add-ons behind it move up with the list. The page shown is not one of them.
+    pub fn forget_addon(&mut self, at: usize) {
+        let is_its = |page: &Page| *page == Page::Addon(at);
+        self.at -= self.entries[..self.at].iter().filter(|page| is_its(page)).count();
+        self.entries.retain(|page| !is_its(page));
+        for page in &mut self.entries {
+            if let Page::Addon(place) = page
+                && *place > at
+            {
+                *place -= 1;
+            }
+        }
+    }
+
     /// Carries out the user's `choice`.
     pub fn go(&mut self, choice: Move) {
         match choice {
@@ -177,10 +192,18 @@ mod tests {
     }
 
     #[test]
-    fn export_stands_between_storage_and_general_in_the_sidebar() {
-        let at = |section| Section::ALL.iter().position(|each| *each == section);
-        assert_eq!(at(Section::Export), at(Section::Storage).map(|storage| storage + 1));
-        assert_eq!(at(Section::General), at(Section::Export).map(|export| export + 1));
+    fn an_uninstalled_add_on_leaves_the_history_and_the_others_move_up() {
+        let mut history = History::new(Page::Library);
+        for page in [Page::Addon(0), Page::Addon(2), Page::Addon(1), Page::Addons, Page::Addon(2)] {
+            history.open(page);
+        }
+        history.back();
+        history.forget_addon(1);
+        assert_eq!(history.current(), Page::Addons);
+        assert_eq!(history.forward(), Some(Page::Addon(1)), "the third is the second now");
+        history.back();
+        assert_eq!(history.back(), Some(Page::Addon(1)));
+        assert_eq!(history.back(), Some(Page::Addon(0)));
     }
 
     #[test]

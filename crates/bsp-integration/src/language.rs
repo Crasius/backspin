@@ -8,6 +8,8 @@
 //!   language of a Steam app manifest ([`steam_manifest_language`]) and the libraries of
 //!   Steam's `libraryfolders.vdf` ([`steam_library_paths`]). None of them opens a file.
 
+use bsp_i18n::{Text, text};
+
 /// Steam's API language names and their codes (Valve, "Languages Supported on Steam", the API
 /// and Web API language codes; `docs/games.md`, Game languages).
 const STEAM_LANGUAGES: &[(&str, &str)] = &[
@@ -46,40 +48,40 @@ const STEAM_LANGUAGES: &[(&str, &str)] = &[
 
 /// Language names by code, for a sentence about a language no HUD profile has: Steam's
 /// languages and the Unreal cultures of Chinese.
-const NAMES: &[(&str, &str)] = &[
-    ("ar", "Arabic"),
-    ("bg", "Bulgarian"),
-    ("cs", "Czech"),
-    ("da", "Danish"),
-    ("de", "German"),
-    ("el", "Greek"),
-    ("en", "English"),
-    ("es", "Spanish"),
-    ("es-419", "Latin American Spanish"),
-    ("fi", "Finnish"),
-    ("fr", "French"),
-    ("hu", "Hungarian"),
-    ("id", "Indonesian"),
-    ("it", "Italian"),
-    ("ja", "Japanese"),
-    ("ko", "Korean"),
-    ("ms", "Malay"),
-    ("nl", "Dutch"),
-    ("no", "Norwegian"),
-    ("pl", "Polish"),
-    ("pt", "Portuguese"),
-    ("pt-BR", "Brazilian Portuguese"),
-    ("ro", "Romanian"),
-    ("ru", "Russian"),
-    ("sv", "Swedish"),
-    ("th", "Thai"),
-    ("tr", "Turkish"),
-    ("uk", "Ukrainian"),
-    ("vi", "Vietnamese"),
-    ("zh-CN", "Simplified Chinese"),
-    ("zh-Hans", "Simplified Chinese"),
-    ("zh-TW", "Traditional Chinese"),
-    ("zh-Hant", "Traditional Chinese"),
+const NAMES: &[(&str, Text)] = &[
+    ("ar", text!("languages.arabic")),
+    ("bg", text!("languages.bulgarian")),
+    ("cs", text!("languages.czech")),
+    ("da", text!("languages.danish")),
+    ("de", text!("languages.german")),
+    ("el", text!("languages.greek")),
+    ("en", text!("languages.english")),
+    ("es", text!("languages.spanish")),
+    ("es-419", text!("languages.latin_american_spanish")),
+    ("fi", text!("languages.finnish")),
+    ("fr", text!("languages.french")),
+    ("hu", text!("languages.hungarian")),
+    ("id", text!("languages.indonesian")),
+    ("it", text!("languages.italian")),
+    ("ja", text!("languages.japanese")),
+    ("ko", text!("languages.korean")),
+    ("ms", text!("languages.malay")),
+    ("nl", text!("languages.dutch")),
+    ("no", text!("languages.norwegian")),
+    ("pl", text!("languages.polish")),
+    ("pt", text!("languages.portuguese")),
+    ("pt-BR", text!("languages.brazilian_portuguese")),
+    ("ro", text!("languages.romanian")),
+    ("ru", text!("languages.russian")),
+    ("sv", text!("languages.swedish")),
+    ("th", text!("languages.thai")),
+    ("tr", text!("languages.turkish")),
+    ("uk", text!("languages.ukrainian")),
+    ("vi", text!("languages.vietnamese")),
+    ("zh-CN", text!("languages.simplified_chinese")),
+    ("zh-Hans", text!("languages.simplified_chinese")),
+    ("zh-TW", text!("languages.traditional_chinese")),
+    ("zh-Hant", text!("languages.traditional_chinese")),
 ];
 
 /// The code of Steam's API language name `name` (`english`, `koreana`); `None` for a name
@@ -92,11 +94,11 @@ pub fn steam_language(name: &str) -> Option<&'static str> {
         .map(|(_, code)| *code)
 }
 
-/// The English name of the language `code`: of the code itself, else of its first part
+/// The name of the language `code`: of the code itself, else of its first part
 /// (`de-DE` is German); `None` for a language the table does not know.
 pub fn language_name(code: &str) -> Option<&'static str> {
     let find = |code: &str| {
-        NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(code)).map(|(_, name)| *name)
+        NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(code)).map(|(_, name)| name.get())
     };
     find(code).or_else(|| find(primary(code)))
 }

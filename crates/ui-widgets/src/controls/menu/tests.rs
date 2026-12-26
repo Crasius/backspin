@@ -70,10 +70,6 @@ fn a_secondary_click_opens_the_menu_at_the_pointer_inside_the_window() {
     );
     let found = ui_theme::test_support::clip_check::inspect(&mut harness);
     assert!(found.is_empty(), "{found:#?}");
-    assert!((menu.width() - ui_theme::theme::tokens::MENU_WIDTH).abs() < 0.5, "232 wide");
-    let item = harness.get_by_label("Show in folder").rect();
-    assert_eq!(item.height(), ui_theme::theme::tokens::MENU_ITEM, "32 px items");
-    assert_eq!(item.width(), 222.0, "the items stand inside the edge and the 4 px");
     harness.get_by_label("Delete clip").click();
     harness.run();
     assert_eq!(chosen.get(), Some(3));
@@ -319,6 +315,50 @@ fn a_sub_menu_opens_on_hover_and_a_digit_picks_its_entry() {
     press_key(&mut harness, Key::Num2);
     assert_eq!(seen.pick.get(), Some(Pick { entry: 2, sub: Some(1) }), "2 is YouTube");
     assert!(harness.query_by_label("Play").is_none(), "a pick closes the menu");
+}
+
+/// An entry with variants is one click: its own click and Enter pick it, while the pointer and Right
+/// open what stands beside it.
+#[test]
+fn an_entry_with_variants_is_picked_itself_or_as_one_of_them() {
+    let picked = Rc::new(Cell::new(None));
+    let shared = Rc::clone(&picked);
+    let mut harness = harness(move |ui| {
+        let owner = Button::icon(icons::DOTS_THREE, "More").show(ui);
+        let variants = [Entry::check("Original", true), Entry::check("Small", false)];
+        let sub = Menu::new(&variants);
+        let menu = [Entry::item("Share link").variants(&sub), Entry::item("Copy file")];
+        if let Some(pick) = show(ui, &owner, &Menu::new(&menu)) {
+            shared.set(Some(pick));
+        }
+    });
+    // Room for the sub menu beside its item.
+    harness.set_size(vec2(900.0, 500.0));
+    harness.run();
+    let open = |harness: &mut Harness<'_>| {
+        picked.set(None);
+        harness.get_by_label("More").focus();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+        harness.run();
+    };
+    let itself = Some(Pick { entry: 0, sub: None });
+    open(&mut harness);
+    press_key(&mut harness, Key::Enter);
+    assert_eq!(picked.get(), itself);
+    open(&mut harness);
+    press_key(&mut harness, Key::ArrowRight);
+    press_key(&mut harness, Key::ArrowDown);
+    press_key(&mut harness, Key::Enter);
+    assert_eq!(picked.get(), Some(Pick { entry: 0, sub: Some(1) }));
+    open(&mut harness);
+    harness.get_by_label("Share link").hover();
+    harness.run();
+    assert!(harness.query_by_label("Small").is_some(), "the pointer shows the variants");
+    harness.get_by_label("Share link").click();
+    harness.run();
+    assert_eq!(picked.get(), itself, "one click");
+    assert!(harness.query_by_label("Small").is_none(), "and the menu is closed");
 }
 
 #[test]

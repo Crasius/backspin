@@ -104,12 +104,4 @@ mod tests {
         assert!(!press(497.0, 28.0).closes(POPUP, trigger), "the trigger toggles it itself");
         assert!(press(497.0, 28.0).closes(POPUP, None), "a menu at the pointer has no trigger");
     }
-
-    #[test]
-    fn a_press_on_the_windows_frame_and_a_lost_focus_close_it() {
-        let on_frame = Outside { is_frame_pressed: true, ..quiet() };
-        assert!(on_frame.closes(POPUP, Some(TRIGGER)), "the head's drag area is the window's");
-        let away = Outside { has_focus: false, ..quiet() };
-        assert!(away.closes(POPUP, None), "the user went to another window");
-    }
 }

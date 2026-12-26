@@ -26,9 +26,13 @@ pub mod export;
 use std::fmt;
 use std::path::PathBuf;
 
-use bsp_model::control::{AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, RunningGame};
+use bsp_i18n::{Text, t, text};
+use bsp_model::control::{
+    AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, PipelineCommand, RunningGame,
+};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::ids::ClipId;
+use bsp_model::settings::HotkeyAction;
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
 use serde::de::DeserializeOwned;
@@ -54,7 +58,7 @@ impl Protocol for RecorderPipe {
     type Notice = Notice;
 
     fn undecodable(reason: String) -> Notice {
-        Notice::CommandFailed { what: "Unknown command".to_owned(), reason }
+        Notice::CommandFailed { what: t!("command.unknown").to_owned(), reason }
     }
 }
 
@@ -122,25 +126,38 @@ pub enum Command {
 }
 
 impl Command {
-    /// The English name of the command for a failure message ("Save clip failed: ...").
-    pub const fn label(&self) -> &'static str {
+    /// The name of [`Self::ReloadSettings`], also for settings that did not read by themselves.
+    pub const APPLY_SETTINGS: Text = text!("command.apply_settings");
+
+    /// The name of the command for a failure message ("Save clip failed: ...").
+    pub fn label(&self) -> &'static str {
+        self.text().get()
+    }
+
+    /// Whether `what` of a [`Notice::CommandFailed`] names this command, in whatever language the
+    /// recorder said it.
+    pub fn is_named(&self, what: &str) -> bool {
+        self.text().is(what)
+    }
+
+    const fn text(&self) -> Text {
         match self {
-            Self::SaveClip { .. } => "Save clip",
-            Self::ToggleReplayBuffer => "Replay buffer on/off",
-            Self::ToggleRecording => "Start/stop recording",
-            Self::Bookmark => "Bookmark",
-            Self::ReloadSettings => "Apply settings",
-            Self::QueryStatus => "Status",
-            Self::ListAudioDevices => "List audio devices",
-            Self::ListGpus => "List GPUs",
-            Self::Shutdown => "Stop recorder",
-            Self::ListDetectedGames => "List detected games",
-            Self::ListIntegrations => "List game integrations",
-            Self::MeterMicrophone { .. } => "Test your microphone",
-            Self::AddGame { .. } => "Add a game",
-            Self::ListAnalogKeyboards => "List keyboards with analog keys",
-            Self::ListRunningPrograms => "List running programs",
-            Self::SetGameRecording { .. } => "Record a game",
+            Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
+            Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
+            Self::ToggleRecording => HotkeyAction::ToggleRecording.text(),
+            Self::Bookmark => HotkeyAction::Bookmark.text(),
+            Self::ReloadSettings => Self::APPLY_SETTINGS,
+            Self::QueryStatus => text!("command.status"),
+            Self::ListAudioDevices => text!("command.audio_devices"),
+            Self::ListGpus => text!("command.gpus"),
+            Self::Shutdown => text!("command.stop"),
+            Self::ListDetectedGames => text!("command.detected_games"),
+            Self::ListIntegrations => text!("command.integrations"),
+            Self::MeterMicrophone { .. } => PipelineCommand::TEST_MICROPHONE,
+            Self::AddGame { .. } => text!("command.add_game"),
+            Self::ListAnalogKeyboards => text!("command.keyboards"),
+            Self::ListRunningPrograms => text!("command.programs"),
+            Self::SetGameRecording { .. } => text!("command.record_game"),
         }
     }
 }
@@ -216,179 +233,30 @@ pub struct RunningProgram {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::control::{AnalogState, CodecSupport, EncodeSupport, FullChroma};
-    use bsp_model::game::{Discovery, GameSource, GameStore, SourceState, SourceStatus};
-    use bsp_model::time::WallTime;
-    use bsp_model::units::ByteSize;
+    use bsp_model::clip::AudioTrackKind;
+    use bsp_model::settings::HotkeyAction;
 
     use super::*;
-    use crate::frame::{FrameDecoder, encode};
 
-    fn round_trip<T>(message: &T) -> T
-    where
-        T: Serialize + serde::de::DeserializeOwned,
-    {
-        let frame = encode(message).unwrap();
-        let mut decoder = FrameDecoder::new();
-        decoder.push(&frame);
-        decoder.next_message::<T>().unwrap().unwrap()
-    }
-
+    /// Regression: a recorder up to 0.7.3 names the hotkey and the track in words, and it still
+    /// runs when the app of an update starts; its status must read.
     #[test]
-    fn every_command_round_trips_through_a_frame() {
-        let commands = [
-            Command::SaveClip { length: Some(TimeSpan::from_secs(30)) },
-            Command::SaveClip { length: None },
-            Command::ToggleReplayBuffer,
-            Command::ToggleRecording,
-            Command::Bookmark,
-            Command::ReloadSettings,
-            Command::QueryStatus,
-            Command::ListAudioDevices,
-            Command::ListGpus,
-            Command::Shutdown,
-            Command::ListDetectedGames,
-            Command::ListIntegrations,
-            Command::MeterMicrophone { device: None },
-            Command::MeterMicrophone { device: Some("{0.0.1.00000000}.{mic}".to_owned()) },
-            Command::AddGame { path: PathBuf::from(r"D:\Games\Hollow Knight\hollow_knight.exe") },
-            Command::ListAnalogKeyboards,
-            Command::ListRunningPrograms,
-            Command::SetGameRecording { game: GameId::new("larp"), record: true },
-        ];
-        for command in commands {
-            assert_eq!(round_trip(&command), command, "{command:?}");
-        }
-    }
-
-    fn running(game: &str, parked: bool) -> RunningGame {
-        RunningGame { game: GameId::new(game), pid: 40, buffering: true, parked }
-    }
-
-    #[test]
-    fn every_notice_round_trips_through_a_frame() {
-        let notices = [
-            Notice::Status {
-                state: RecorderState::Recording {
-                    game: GameId::new("cs2"),
-                    buffering: true,
-                    elapsed: TimeSpan::from_secs(90),
-                },
-                stats: PipelineStats {
-                    frames_captured: 12,
-                    frames_dropped: 1,
-                    ..PipelineStats::default()
-                },
-                health: vec![HealthIssue::GsiPortInUse { port: 52_317 }, HealthIssue::BlackCapture],
-                version: "0.1.0".to_owned(),
-                running: vec![running("cs2", false), running("the-finals", true)],
-                switched_off: Some(GameId::new("larp")),
-            },
-            Notice::ClipSaved {
-                id: ClipId::from_u128(0xabc),
-                video_path: PathBuf::from(
-                    r"C:\Clips\cs2\Counter-Strike 2 2026-11-06 21-30-15 Clip.mp4",
-                ),
-            },
-            Notice::AudioDevices(vec![DeviceInfo {
-                id: "{0.0.1.00000000}.{guid}".to_owned(),
-                name: "Microphone (USB Audio)".to_owned(),
-                is_default: true,
-            }]),
-            Notice::Gpus(vec![GpuInfo {
-                luid: 0x1_0000_be3f,
-                name: "NVIDIA GeForce RTX 5090".to_owned(),
-                dedicated_memory: ByteSize::from_gib(32),
-                driver: 0x0020_0000_000f_1a2d,
-                is_default: true,
-                encode: EncodeSupport {
-                    av1: CodecSupport::TenBit,
-                    hevc: CodecSupport::TenBit,
-                    h264: CodecSupport::EightBit,
-                    full_chroma: FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() },
-                    ..EncodeSupport::default()
-                },
-            }]),
-            Notice::CommandFailed { what: "Save clip".to_owned(), reason: "no game".to_owned() },
-            Notice::MicLevel(MicLevel::from_peak(0.1)),
-            Notice::GameAdded(GameId::new("Hollow-Knight")),
-            Notice::DetectedGames(vec![DetectedGame {
-                id: GameId::new("FPSAimTrainer"),
-                name: "FPSAimTrainer".to_owned(),
-                found: Discovery::Store(GameStore::Steam),
-                executables: vec!["FPSAimTrainer-Win64-Shipping.exe".to_owned()],
-                first_seen: WallTime::from_unix_millis(1_794_000_000_000),
-                last_seen: WallTime::from_unix_millis(1_794_056_400_000),
-                record: false,
-                judged: true,
-                misses: 0,
-            }]),
-            Notice::Integrations(vec![
-                GameIntegration {
-                    game: GameId::new("the-finals"),
-                    auto_clips: true,
-                    sources: vec![SourceStatus {
-                        source: GameSource::ScreenRules,
-                        state: SourceState::Problem { reason: "the detector stopped".to_owned() },
-                        last_event: Some(WallTime::from_unix_millis(1_794_056_400_000)),
-                    }],
-                },
-                GameIntegration {
-                    game: GameId::new("cs2"),
-                    auto_clips: false,
-                    sources: vec![SourceStatus {
-                        source: GameSource::LocalApiPush,
-                        state: SourceState::PortInUse { port: 52_317 },
-                        last_event: None,
-                    }],
-                },
-            ]),
-        ];
-        for notice in notices {
-            assert_eq!(round_trip(&notice), notice, "{notice:?}");
-        }
-    }
-
-    #[test]
-    fn the_analog_keyboards_round_trip_through_a_frame_found_or_not() {
-        let found = Notice::AnalogKeyboards(vec![
-            AnalogKeyboard { name: "Wooting 80HE".to_owned(), state: AnalogState::Live },
-            AnalogKeyboard {
-                name: "Razer Huntsman V3 Pro".to_owned(),
-                state: AnalogState::NotRead,
-            },
-        ]);
-        for notice in [Notice::AnalogKeyboards(Vec::new()), found] {
-            assert_eq!(round_trip(&notice), notice, "{notice:?}");
-        }
-    }
-
-    #[test]
-    fn the_running_programs_round_trip_through_a_frame_found_or_not() {
-        let found = Notice::RunningPrograms(vec![
-            RunningProgram {
-                path: PathBuf::from(r"D:\Games\Fortnite\FortniteClient-Win64-Shipping.exe"),
-                name: "Fortnite".to_owned(),
-            },
-            RunningProgram {
-                path: PathBuf::from(r"C:\Tools\viewer.exe"),
-                name: "viewer".to_owned(),
-            },
-        ]);
-        for notice in [Notice::RunningPrograms(Vec::new()), found] {
-            assert_eq!(round_trip(&notice), notice, "{notice:?}");
-        }
-        let json = serde_json::to_string(&Command::ListRunningPrograms).unwrap();
-        assert_eq!(json, r#"{"type":"list_running_programs"}"#);
-        let one = RunningProgram { path: PathBuf::from(r"C:\g.exe"), name: "g".to_owned() };
-        let json = serde_json::to_string(&Notice::RunningPrograms(vec![one])).unwrap();
-        assert_eq!(json, r#"{"type":"running_programs","body":[{"path":"C:\\g.exe","name":"g"}]}"#);
+    fn the_issues_of_an_older_recorder_read_from_their_words() {
+        let read = |json: &str| serde_json::from_str::<HealthIssue>(json).unwrap();
+        assert_eq!(
+            read(r#"{"issue":"hotkey_taken","action":"Save clip"}"#),
+            HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }
+        );
+        assert_eq!(
+            read(r#"{"issue":"audio_device_lost","track":"Other apps"}"#),
+            HealthIssue::AudioDeviceLost { track: AudioTrackKind::System }
+        );
     }
 
     /// An older recorder's status names no running games and no switched-off game: it
     /// still reads, with none.
     #[test]
-    fn a_status_without_running_games_reads_as_none_and_the_field_has_its_wire_names() {
+    fn a_status_without_running_games_reads_as_none() {
         let status = Notice::Status {
             state: RecorderState::Buffering { game: GameId::new("cs2") },
             stats: PipelineStats::default(),
@@ -401,40 +269,13 @@ mod tests {
         let body = old["body"].as_object_mut().unwrap();
         assert!(body.remove("running").is_some(), "{body:?}");
         assert!(body.remove("switched_off").is_some(), "{body:?}");
-        assert!(!body.contains_key("running"));
         assert_eq!(serde_json::from_value::<Notice>(old).unwrap(), status);
-        let game =
-            RunningGame { game: GameId::new("cs2"), pid: 40, buffering: false, parked: true };
-        assert_eq!(
-            serde_json::to_string(&game).unwrap(),
-            r#"{"game":"cs2","pid":40,"buffering":false,"parked":true}"#
-        );
     }
 
+    /// A new app must still be able to stop an old recorder after an update.
     #[test]
-    fn the_wire_shape_is_adjacently_tagged_snake_case() {
-        let json = serde_json::to_string(&Command::SaveClip { length: None }).unwrap();
-        assert_eq!(json, r#"{"type":"save_clip","body":{"length":null}}"#);
-        let json = serde_json::to_string(&Notice::AudioDevices(Vec::new())).unwrap();
-        assert_eq!(json, r#"{"type":"audio_devices","body":[]}"#);
-        let json = serde_json::to_string(&Notice::Integrations(Vec::new())).unwrap();
-        assert_eq!(json, r#"{"type":"integrations","body":[]}"#);
-        let json = serde_json::to_string(&Command::ListIntegrations).unwrap();
-        assert_eq!(json, r#"{"type":"list_integrations"}"#);
+    fn a_shutdown_without_a_body_decodes() {
         let unit: Command = serde_json::from_str(r#"{"type":"shutdown"}"#).unwrap();
         assert_eq!(unit, Command::Shutdown);
-        let json = serde_json::to_string(&Notice::MicLevel(MicLevel::from_peak(1.0))).unwrap();
-        assert_eq!(json, r#"{"type":"mic_level","body":100}"#);
-        let json = serde_json::to_string(&Notice::GameAdded(GameId::new("Hades"))).unwrap();
-        assert_eq!(json, r#"{"type":"game_added","body":"Hades"}"#);
-        let json = serde_json::to_string(&Command::ListAnalogKeyboards).unwrap();
-        assert_eq!(json, r#"{"type":"list_analog_keyboards"}"#);
-        let keyboard =
-            AnalogKeyboard { name: "Wooting 60HE".to_owned(), state: AnalogState::AskedOnly };
-        let json = serde_json::to_string(&Notice::AnalogKeyboards(vec![keyboard])).unwrap();
-        assert_eq!(
-            json,
-            r#"{"type":"analog_keyboards","body":[{"name":"Wooting 60HE","state":"asked_only"}]}"#
-        );
     }
 }

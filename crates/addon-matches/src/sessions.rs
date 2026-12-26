@@ -61,8 +61,7 @@ pub fn of(clips: &[&Sidecar]) -> Vec<Option<Arc<Session>>> {
             let more = near.iter().skip(1).take_while(|is_near| **is_near).count();
             let (one, after) = rest.split_at(1 + more);
             let of_session = || one.iter().filter_map(|(place, _)| clips.get(*place));
-            let title =
-                mode.as_ref().map_or_else(|| map.clone(), |mode| format!("{mode} on {map}"));
+            let title = mode.as_ref().map_or_else(|| map.clone(), |mode| format!("{mode}, {map}"));
             let kills = of_session().map(|clip| kills(clip)).sum();
             let session = Arc::new(Session { started: *started, title, kills });
             for (place, _) in one {
@@ -140,11 +139,11 @@ pub mod tests {
             Some(Arc::new(Session { started, title: title.to_owned(), kills }))
         };
         // 1000 s and 2000 s lie too far apart.
-        assert_eq!(found[1], session(970_000, "Deathmatch on cs_office", 1));
-        assert_eq!(found[0], session(1_970_000, "Deathmatch on cs_office", 2));
+        assert_eq!(found[1], session(970_000, "Deathmatch, cs_office", 1));
+        assert_eq!(found[0], session(1_970_000, "Deathmatch, cs_office", 2));
         assert_eq!(found[2], found[0]);
-        assert_eq!(found[3], session(3_231_000, "Deathmatch on cs_office", 0));
-        assert_eq!(found[4], session(1_070_000, "Deathmatch on de_dust2", 0));
+        assert_eq!(found[3], session(3_231_000, "Deathmatch, cs_office", 0));
+        assert_eq!(found[4], session(1_070_000, "Deathmatch, de_dust2", 0));
         assert_eq!(found[5], None);
     }
 

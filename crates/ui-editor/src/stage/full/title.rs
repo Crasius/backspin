@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Area, Color32, Galley, Id, Order, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -35,13 +36,15 @@ const PEEK_KEY: f32 = 8.0;
 const PEEK_KEY_ROW: f32 = 24.0;
 
 /// The More menu's items: its words, its key, and whether it is the danger.
-const MENU: [(&str, Option<&str>); 5] = [
-    ("Rename", Some("F2")),
-    ("Copy file", Some("Ctrl + C")),
-    ("Show in folder", None),
-    ("Keys", Some("?")),
-    ("Delete", Some("Del")),
-];
+fn menu_rows() -> [(&'static str, Option<&'static str>); 5] {
+    [
+        (t!("menu.rename"), Some("F2")),
+        (t!("menu.copy_file"), Some(t!("keys.copy"))),
+        (t!("show_in_folder"), None),
+        (t!("full.keys"), Some("?")),
+        (t!("menu.delete"), Some(t!("keys.delete"))),
+    ]
+}
 
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let place = place_galley(ui, stage);
@@ -84,9 +87,9 @@ fn lead(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         vec2(sizes::BUTTON_LARGE, sizes::BUTTON_LARGE),
     );
     let pressed = ui_widgets::within(ui, back, |ui| {
-        IconButton::new(icons::CARET_LEFT, "Leave full screen")
+        IconButton::new(icons::CARET_LEFT, t!("full.leave"))
             .size(Size::Large)
-            .tooltip("Leave full screen (Esc)")
+            .tooltip(t!("full.leave_key"))
             .show(ui)
             .clicked()
     });
@@ -155,11 +158,11 @@ fn neighbour(ui: &mut Ui, stage: &mut Stage<'_>, step: Step) {
 fn buttons(ui: &mut Ui, stage: &mut Stage<'_>) {
     let is_favourite = stage.session.is_favourite();
     let (name, ink) = if is_favourite {
-        ("Remove from favourites (F)", PALETTE.markers.kill)
+        (t!("full.unfavourite"), PALETTE.markers.kill)
     } else {
-        ("Add to favourites (F)", PALETTE.text_control)
+        (t!("full.add_favourite"), PALETTE.text_control)
     };
-    let favourite = IconButton::new(icons::STAR.lit(is_favourite), "Favourite")
+    let favourite = IconButton::new(icons::STAR.lit(is_favourite), t!("full.favourite"))
         .lit(is_favourite)
         .ink(ink)
         .tooltip(name);
@@ -167,17 +170,20 @@ fn buttons(ui: &mut Ui, stage: &mut Stage<'_>) {
         stage.intents.push(Intent::Favourite(!is_favourite));
     }
     let is_trim = stage.mode == Mode::Trim;
-    let trim = IconButton::new(icons::SCISSORS, "Trim").on(is_trim).tooltip("Trim (E)");
+    let trim =
+        IconButton::new(icons::SCISSORS, t!("trim.title")).on(is_trim).tooltip(t!("full.trim_key"));
     if trim.show(ui).clicked() {
         stage.intents.push(if is_trim { Intent::Back } else { Intent::Command(Command::Trim) });
     }
-    let tip = stage.list_blocker.unwrap_or(presets::TIP);
-    let export = IconButton::new(icons::EXPORT, "Export").on(stage.list.is_open).tooltip(tip);
+    let tip = stage.list_blocker.unwrap_or(presets::TIP.get());
+    let export =
+        IconButton::new(icons::EXPORT, t!("export.name")).on(stage.list.is_open).tooltip(tip);
     let export = export.enabled(stage.list_blocker.is_none());
     let response = export.show(ui);
     presets::list(ui, stage, &response, response.clicked());
     let is_open = stage.full.popup == Some(Popup::More);
-    let more = IconButton::new(icons::DOTS_THREE, "More").on(is_open).tooltip("More");
+    let more =
+        IconButton::new(icons::DOTS_THREE, t!("full.more")).on(is_open).tooltip(t!("full.more"));
     let response = more.show(ui);
     stage.full.anchors[2] = Anchor(response.rect);
     if response.clicked() {
@@ -201,8 +207,9 @@ fn menu(ui: &Ui, stage: &mut Stage<'_>) {
             card::paint(ui.painter(), rect, card::MENU);
             let mut chosen = None;
             let mut top = rect.top() + MENU_PAD;
-            for (index, (words, key)) in MENU.into_iter().enumerate() {
-                let is_danger = index == MENU.len() - 1;
+            let rows = menu_rows();
+            for (index, (words, key)) in rows.into_iter().enumerate() {
+                let is_danger = index == rows.len() - 1;
                 if is_danger {
                     let line = Rect::from_min_size(
                         pos2(rect.left() + MENU_PAD + MENU_LINE.1, top + MENU_LINE.0),

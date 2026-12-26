@@ -1,6 +1,6 @@
 //! The Windows side of the app's processes (rule `desktop`, Processes and rights): starting the
-//! recorder and an export worker here, and the running window a second start brings to the
-//! front ([`window`]).
+//! recorder and an export worker here, the running window a second start brings to the front
+//! ([`window`]), and the named events shared with another process ([`event`]).
 //!
 //! The recorder is [`bsp_model::exe::RECORDER`] from the app's own folder, started as a GUI process
 //! of its own. It gets no console (`CREATE_NO_WINDOW`), no handles of ours (null standard
@@ -16,6 +16,7 @@
 //! The window's `HWND` ([`window_handle`]) is read from eframe's frame each pass: the library's
 //! Copy file puts files on the clipboard, which needs the window that owns it.
 
+pub mod event;
 mod window;
 
 pub use window::{AppWindow, Shown};

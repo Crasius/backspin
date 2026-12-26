@@ -35,7 +35,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 - Before PR/MR creation, edits or follow-up pushes, read `.agents/skills/git-mr-description/SKILL.md`.
 - `main` is public: GitLab mirrors it to GitHub, where contributors open pull requests. Commit messages, authors, tags and pull requests from GitHub follow rule `git-flow`.
 - Stage and commit explicit paths. Why: agents that share a worktree share one index.
-- Never rewrite history (amend, rebase, reset to another commit, force push); the history guard denies it. A sole writer whose HEAD is its own commit may add the shell comment `# history-rewrite-ok: <reason>`.
+- Protect shared history and uncommitted work across worktrees; the guard denies rewrites (sole writer, own HEAD: `# history-rewrite-ok: <reason>`) and bulk discards (`# discard-ok: <reason>`).
 - Imperative subject; the body says why and what you checked.
 - End each commit message with the attribution line your harness supplies.
 
@@ -84,7 +84,7 @@ Delegation pays only for independent parallel parts, reading that would flood th
 ## Invariants
 - No injection, no hooks, no game memory: the app sees a game only through Windows.Graphics.Capture, WASAPI, the files and local interfaces the game offers and, for an integration the player switches on, its publisher's services (rule `anticheat`). Check: repo-lint RL016 (banned process, hook and input APIs).
 - No software video decoder: every video frame is decoded by the graphics card through its vendor's SDK; a clip it cannot decode is refused with the reason. Check: repo-lint RL020, `bsp-decode`'s refusal tests.
-- Network: no telemetry, no update check, no crash upload; the app works without an account, and only the optional Backspin Cloud add-on needs one (`docs/product.md`). Internet access is not banned; an add-on connects only while the user has it switched on and only to the hosts its manifest names, and what it starts by itself waits while a game runs. Add-ons stay programs of their own: the base links no add-on code, web view or script engine and loads no add-on library. Check: repo-lint RL018 and RL019, the game-gate test per add-on (`crates/addon-cloud-s3/tests/shipped.rs`), rule `desktop`, Network.
+- Network: no telemetry, no update check, no crash upload; the app works without an account, and only the optional Backspin Cloud add-on needs one (`docs/product.md`). Internet access is not banned; an add-on connects only while the user has it switched on and only to the hosts its manifest names, and only the uploads it starts by itself wait while a game runs. Add-ons stay programs of their own: the base links no add-on code, web view or script engine and loads no add-on library. Check: repo-lint RL018 and RL019, the game-gate test per add-on (`crates/addon-cloud-s3/tests/shipped.rs`), rule `desktop`, Network.
 - The recorder never waits on the UI: they are separate processes joined by `bsp-ipc`, and no `ui-*` crate links capture, encode, detect or the engine. Check: repo-lint RL005/RL006.
 - No pipeline thread blocks or allocates in steady state (rule `pipeline`, PL-01, PL-03). Check: `clippy.toml` `disallowed-methods`, the allocation-free tests (RS-ENG-02).
 - The maintainer's recordings and datasets never enter the repository. Check: `.gitignore`, `.agents/hooks/check-media.sh` (tracked video files), `repo-check.sh` (files over 20 MB).

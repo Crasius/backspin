@@ -18,6 +18,7 @@
 //!
 //! The words wrap to the dialog's width; nothing in a dialog is cut.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Align, Color32, Context, Id, Layout, Margin, Modal, ModalResponse, Sense, Ui};
 use egui::{WidgetInfo, vec2};
@@ -152,7 +153,7 @@ pub fn ask(ctx: &Context, question: &Question<'_>) -> Answer {
                 Button::primary(question.yes)
             };
             let yes = yes.show(ui);
-            let no = Button::secondary("Cancel").show(ui);
+            let no = Button::secondary(t!("dialog.cancel")).show(ui);
             if question.is_new {
                 match question.focus {
                     Focus::Yes => yes.request_focus(),

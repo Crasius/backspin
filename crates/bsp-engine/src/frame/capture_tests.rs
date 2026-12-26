@@ -4,10 +4,8 @@
 //! `cargo test -p bsp-engine -- --ignored capture_pool --nocapture`.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use bsp_model::units::HdrLevels;
-use bsp_testkit::Watchdog;
 
 use super::*;
 use crate::platform::surface::{bgra_surface, scrgb_surface};
@@ -15,7 +13,6 @@ use crate::platform::surface::{bgra_surface, scrgb_surface};
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn the_capture_pool_follows_the_format_of_the_frames() {
-    let _watchdog = Watchdog::new("capture pool format", Duration::from_secs(60));
     let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).expect("a D3D11 device"));
     let out = Arc::new(CaptureHandOff::new());
     let counters = Arc::new(StageCounters::default());

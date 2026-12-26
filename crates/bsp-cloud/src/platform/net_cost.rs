@@ -47,25 +47,3 @@ fn metered(profile: &ConnectionProfile) -> windows::core::Result<bool> {
     let by_volume = kind == NetworkCostType::Fixed || kind == NetworkCostType::Variable;
     Ok(by_volume || cost.Roaming()? || cost.OverDataLimit()?)
 }
-
-#[cfg(test)]
-mod tests {
-    use bsp_model::time::{Clock, QpcClock};
-
-    use super::*;
-
-    /// The class answers without package identity.
-    #[test]
-    fn windows_answers_the_connection_and_its_cost_in_a_plain_desktop_process() {
-        let clock = QpcClock;
-        let start = clock.now();
-        let found = connection().expect("NetworkInformation answers without a package");
-        let first = clock.now().since(start);
-        for _ in 0..100 {
-            connection().expect("it answers every time");
-        }
-        let later = clock.now().since(start + first).as_secs_f64() * 1e6 / 100.0;
-        let first = first.as_secs_f64() * 1e3;
-        println!("observed: {found:?}; first call {first:.1} ms, then {later:.0} us per call");
-    }
-}

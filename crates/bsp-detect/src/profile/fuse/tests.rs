@@ -1,20 +1,11 @@
 //! The loader's choice between the two state machines: a profile names one, and its
 //! thresholds are held to what the machine can run.
 
-use super::Fuse;
 use crate::ProfileError;
 use crate::profile::shipped::{self, edited, load};
 
 fn deadlock(edit: impl FnOnce(&mut serde_json::Value)) -> Result<crate::Profile, ProfileError> {
     load(&edited(shipped::deadlock_files(), edit), shipped::game("deadlock").events)
-}
-
-#[test]
-fn a_profile_names_the_machine_behind_its_banner_rule() {
-    assert!(matches!(shipped::the_finals().fuse(), Fuse::Banner(_)));
-    assert!(matches!(shipped::battlefield_6().fuse(), Fuse::Banner(_)));
-    let Fuse::Tally(tally) = *shipped::deadlock().fuse() else { panic!("Deadlock counts") };
-    assert_eq!(shipped::deadlock().fuse().fire_ticks(), tally.fire_ticks);
 }
 
 #[test]

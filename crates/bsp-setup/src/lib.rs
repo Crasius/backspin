@@ -16,16 +16,25 @@
 //!   the headless mode ([`cli`]) the buttons also end in; a start of the copy in the install
 //!   folder hands over to a copy in the temp folder first ([`handover`]).
 //!
+//! # Its language
+//!
+//! The window speaks the user's language ([`language`]), decided once before it opens: it has no
+//! switch, so what is read for it (the add-ons' names, a failure) may be kept as finished words.
+//! The headless mode speaks English, for the scripts that read it.
+//!
 //! # Where it installs
 //!
 //! Per user, without elevation: `%LOCALAPPDATA%\Programs\Backspin` by default, the Uninstall
 //! entry and the Start menu shortcut under the user's own keys and folders ([`layout`]). The
 //! user's settings, library data and clips are never touched.
 
+bsp_i18n::catalog!("en", "de");
+
 pub mod cli;
 pub mod handover;
 pub mod host;
 pub mod install;
+pub mod language;
 pub mod layout;
 pub mod payload;
 pub mod plan;

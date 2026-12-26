@@ -132,7 +132,7 @@ fn a_place_switched_off_during_its_job_does_not_hang_the_move() {
     start_and_delete(&mut stage);
     until_hangs(&mut stage, &yard);
     switch(&mut stage, S3, false);
-    until_says(&mut stage, "Cloud storage (S3) is switched off. Switch it on to go on.");
+    until_says(&mut stage, "Private Cloud is switched off. Switch it on to go on.");
     yard.asked();
     yard.mood().hangs = None;
     switch(&mut stage, S3, true);
@@ -156,12 +156,12 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
     let writes = Arc::clone(&stage.harness.state().sources.writes);
     let (free, held) = (yard.entry(1), yard.entry(2));
     let refused = writes.rename(&held, "Another name", None).unwrap_err();
-    assert_eq!(refused.to_string(), MOVING);
+    assert_eq!(refused.to_string(), MOVING.get());
     writes.rename(&free, "Another name", None).unwrap();
     // The library's own way: its delete says why the clip stays.
     stage.harness.state_mut().library.delete_here(held.id);
     stage.open(Page::Library);
-    until_says(&mut stage, MOVING);
+    until_says(&mut stage, MOVING.get());
     assert!(held.video_path.exists() && held.sidecar_path.exists());
 }
 
@@ -221,7 +221,7 @@ fn a_video_that_stays_on_this_pc_is_named() {
     dials.of(S3).kill();
     press(&mut stage, STOP);
     until_says(&mut stage, "Fetched for the move and still on this PC: \u{201c}Round 1\u{201d}.");
-    assert!(has(&stage, "Its video stays on this PC. Cloud storage (S3) stopped."));
+    assert!(has(&stage, "Its video stays on this PC. Private Cloud stopped."));
     stage.audit("a move that left a video");
     assert!(yard.state(1).0);
 }
@@ -250,7 +250,7 @@ fn a_place_that_may_not_delete_takes_no_move_that_deletes() {
     stage.settle();
     assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_some(), "it may copy");
     delete_copies(&mut stage);
-    until_says(&mut stage, "Backspin may not delete in Cloud storage (S3)");
+    until_says(&mut stage, "Backspin may not delete in Private Cloud");
     stage.audit("a move without the right to delete");
     assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_none());
 }

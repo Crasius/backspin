@@ -29,6 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use bsp_i18n::t;
 use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::{CollectionId, Collections};
 use bsp_model::ids::ClipId;
@@ -295,10 +296,10 @@ impl Library {
         let target =
             crate::logic::collections::quick::create_target(self.shelf.collections(), path);
         let Some((parent, name)) = target else {
-            return Err("Choose an existing collection or enter a new name.".to_owned());
+            return Err(t!("collect.no_target").to_owned());
         };
         if parent.is_none() && path.contains('/') {
-            return Err("Choose an existing parent collection before the slash.".to_owned());
+            return Err(t!("collect.no_parent").to_owned());
         }
         let clock = self.sources.clock.as_ref();
         let id = self
@@ -487,7 +488,7 @@ impl Library {
                 self.scan = None;
                 let folder = open_folder_action(self.sources.paths.clips_dir());
                 let ways = WaysOut::new(ToastAction::retry(Id::unique(SCAN_RETRY))).and(folder);
-                toasts.error(now, format!("Could not read the clips folder. {LOST}"), ways);
+                toasts.error(now, t!("scan.lost", why = LOST.get()), ways);
             }
         }
         if std::mem::take(&mut self.scan_again) {
@@ -564,9 +565,8 @@ impl Library {
         if is_batched {
             self.settled_in_batch(clip, matches!(done, Some(Action::Delete(_))), view, now);
         } else if let Some(Action::Delete(_)) = done {
-            let clip = title
-                .map_or_else(|| "the clip".to_owned(), |title| format!("\u{201c}{title}\u{201d}"));
-            view.toasts.success(now, format!("Deleted {clip} permanently."), None);
+            let (named, title) = (title.is_some(), title.unwrap_or_default());
+            view.toasts.success(now, t!("deleted.one", named, title), None);
         }
         view.actions.extend(done);
     }
@@ -622,12 +622,9 @@ impl Library {
         }
         let moved = batch.moved;
         self.batch = None;
-        let text = match moved {
-            0 => return,
-            1 => "Deleted 1 clip permanently.".to_owned(),
-            _ => format!("Deleted {moved} clips permanently."),
-        };
-        view.toasts.success(now, text, None);
+        if moved > 0 {
+            view.toasts.success(now, t!("deleted.many", count = moved), None);
+        }
     }
 
     /// Toasts a write that was taken back, with the clip's folder and Retry when it can work.
@@ -682,7 +679,7 @@ fn run(seams: &Seams, job: &WriteJob, trigger: Trigger<'_>) -> Result<Written, F
         Change::Tags(tags) => writes.set_tags(entry, tags, known).map(written).map_err(failure),
         Change::Membership(edit) => {
             let Some(known) = known else {
-                return Err(Failure::Other("the collections are not read yet".to_owned()));
+                return Err(Failure::Other(t!("why.not_read").to_owned()));
             };
             let collections = seams.sources.collections.as_ref();
             collections.edit_membership(entry, *edit, known).map(written).map_err(failure)

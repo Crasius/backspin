@@ -2,6 +2,7 @@
 //! into the library snapshots), one pending edit to undo and the open clip's membership
 //! rows. Dropping the session releases all three. No library scan on a playback frame.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::tags::{self, TagIndex};
 use bsp_model::collection::{Collections, Edit};
 use bsp_model::time::WallTime;
@@ -19,8 +20,8 @@ use super::super::parts;
 use super::collections::{self, Folders};
 use ui_widgets::controls::chips;
 
-const TAGS: &str = "Find or create a tag";
-const FOLDERS: &str = "Find or create a collection";
+const TAGS: Text = text!("organize.find_tag");
+const FOLDERS: Text = text!("organize.find_collection");
 const LIMIT: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum List {
@@ -173,7 +174,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
     });
 }
 
-fn heading(ui: &mut Ui, label: &str, count: usize, action: &str) -> bool {
+fn heading(ui: &mut Ui, label: &str, count: usize, (action, name): (&str, &str)) -> bool {
     let palette = theme::palette(ui.ctx());
     let (row, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), super::HEADING), Sense::hover());
@@ -187,8 +188,7 @@ fn heading(ui: &mut Ui, label: &str, count: usize, action: &str) -> bool {
                 (TypeRole::Body.font(), palette.text_secondary),
                 f32::INFINITY,
             );
-            let name = format!("{action} {label}");
-            let button = Button::subtle(action).small().named(&name);
+            let button = Button::subtle(action).small().named(name);
             ui.add_space((ui.available_width() - button.width(ui)).max(0.0));
             button.show(ui).clicked()
         })
@@ -251,9 +251,10 @@ fn search(ui: &mut Ui, label: &str, key: &str) -> bool {
 }
 
 fn quick(ui: &mut Ui, org: &mut Organizer, tags: &[String], intents: &mut Vec<Intent>) {
-    let all = heading(ui, "Tags", tags.len(), "All");
+    let all =
+        heading(ui, t!("organize.tags"), tags.len(), (t!("organize.all"), t!("organize.all_tags")));
     assigned(ui, tags, intents);
-    if search(ui, TAGS, "#") || all {
+    if search(ui, TAGS.get(), "#") || all {
         org.open(true);
     }
     {
@@ -274,8 +275,13 @@ fn quick(ui: &mut Ui, org: &mut Organizer, tags: &[String], intents: &mut Vec<In
     }
     parts::divider(ui, tokens::SPACE_L + tokens::SPACE_XS, 0.0);
     ui.add_space(tokens::SPACE_M);
-    let all = heading(ui, "Collections", org.folders.count, "All");
-    if search(ui, FOLDERS, "C") || all {
+    let all = heading(
+        ui,
+        t!("organize.collections"),
+        org.folders.count,
+        (t!("organize.all"), t!("organize.all_collections")),
+    );
+    if search(ui, FOLDERS.get(), "C") || all {
         org.open(false);
     }
     ui.add_space(tokens::SPACE_S);

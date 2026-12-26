@@ -54,11 +54,13 @@ use bsp_addon::message::Phase;
 use bsp_addon::message::action::{
     CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use egui::Context;
 use ui_base::runtime::{Task, TaskPoll};
+use ui_library::Library;
 use ui_library::logic::words::title;
 use ui_settings::FreeSpace;
 
@@ -124,7 +126,7 @@ enum Doing {
 
 enum Worked {
     Looked(Box<Result<Looked, Unable>>),
-    Saved(Result<(), String>),
+    Saved(Result<(), Kept>),
 }
 
 #[derive(Default)]
@@ -140,7 +142,7 @@ struct Way {
     is_absent: bool,
     is_uploaded: bool,
     /// Why the second place gave no answer about its copy.
-    unanswered: Option<String>,
+    unanswered: Option<Kept>,
     /// The place the next step waits for while the clip is put away.
     needs: Option<Place>,
     is_second_try: bool,
@@ -152,7 +154,7 @@ struct Way {
 /// Why the clip on its way is put away.
 enum GivesUp {
     /// It failed, for this reason.
-    Failed(String),
+    Failed(Kept),
     /// The user stopped the move: the clip waits as before.
     Stopped,
 }
@@ -181,6 +183,15 @@ impl Moves {
             quiet: Vec::new(),
             waits: None,
             choice: view::Choice::default(),
+        }
+    }
+
+    /// Names the clips that were not moved again, in the language in use now.
+    pub fn retitle(&mut self, library: &Library) {
+        for failed in self.run.iter_mut().flat_map(|run| &mut run.failed) {
+            if let Some(entry) = library.entry(failed.clip) {
+                failed.title = title(&entry.sidecar);
+            }
         }
     }
 
@@ -217,7 +228,7 @@ pub fn holds(app: &App, clip: ClipId) -> bool {
 pub fn follow(app: &mut App, ctx: &Context) {
     if app.moves.is_unread && !std::mem::replace(&mut app.moves.is_told, true) {
         let now = ctx.input(|input| input.time);
-        app.toasts.warning(now, run::UNREAD, None);
+        app.toasts.warning(now, run::UNREAD.get(), None);
     }
     take_worked(app, ctx);
     go(app, ctx);
@@ -257,8 +268,8 @@ fn advance(app: &mut App, ctx: &Context) {
         app.moves.way.is_proven = false;
         // A place that does not run may never come back: a stop does not wait for it.
         if wait.is_place && app.moves.is_stopping() {
-            let words = format!("Its video stays on this PC. {}", wait.words);
-            record(app, ctx, &words);
+            let words = kept!("moves.stays", why = &wait.words);
+            record(app, ctx, words);
             end(app, ctx);
         }
         return;
@@ -312,8 +323,7 @@ fn next(app: &mut App, ctx: &Context) {
             return end(app, ctx);
         }
         let Some(at) = run.waiting.iter().position(|clip| !is_busy(app, *clip)) else {
-            app.moves.waits =
-                Some(gate::wait("Backspin works on the clips that are left. Goes on after that."));
+            app.moves.waits = Some(gate::wait(t!("moves.clips_busy")));
             return;
         };
         app.moves.way = Way::default();
@@ -339,7 +349,7 @@ fn look(app: &mut App, ctx: &Context) {
         if let Some(run) = &mut app.moves.run {
             run.fetched.retain(|held| *held != clip);
         }
-        return record(app, ctx, "It is no longer in the library.");
+        return record(app, ctx, text!("moves.gone").into());
     };
     let Some(run) = app.moves.run.clone() else { return };
     let (way, paths) = (&app.moves.way, &app.moves.paths);
@@ -365,7 +375,7 @@ fn take_worked(app: &mut App, ctx: &Context) {
         TaskPoll::Pending => return,
         TaskPoll::Done(worked) => worked,
         TaskPoll::Lost => {
-            let why = "Backspin could not read the clip.".to_owned();
+            let why = text!("moves.unlooked").into();
             Worked::Looked(Box::new(Err(Unable::Move(why))))
         }
     };
@@ -383,7 +393,9 @@ fn take_worked(app: &mut App, ctx: &Context) {
         },
         Worked::Saved(Ok(())) => {}
         // A move that ended has nothing left to lose.
-        Worked::Saved(Err(why)) if app.moves.going().is_none() => tracing::warn!("{why}"),
+        Worked::Saved(Err(why)) if app.moves.going().is_none() => {
+            tracing::warn!("{}", why.source());
+        }
         Worked::Saved(Err(why)) => hold(app, ctx, why),
     }
 }
@@ -412,9 +424,9 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
     if app.moves.way.ended == Some(step) {
         let name = place_name(app, place_of(step));
         let why = match step {
-            Step::Upload => format!("{name} has no checked copy of it after the upload."),
-            Step::Fetch(_) => format!("{name} did not bring its video to this PC."),
-            _ => format!("{name} says that it is done, but the clip did not change."),
+            Step::Upload => kept!("moves.unproven", name = name),
+            Step::Fetch(_) => kept!("moves.unfetched", name = name),
+            _ => kept!("moves.unchanged", name = name),
         };
         return fail(app, ctx, why);
     }
@@ -434,7 +446,7 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
         Step::Done => done(app, ctx, entry),
         Step::Nowhere => {
             let name = place_name(app, Place::X);
-            fail(app, ctx, format!("{name} has no checked copy, and its video is not on this PC."));
+            fail(app, ctx, kept!("moves.nowhere", name = name));
         }
     }
 }
@@ -477,7 +489,9 @@ fn interrupt(app: &mut App) {
             let clip = run.current.map(|clip| clip.to_string());
             match app.addons.start(run.to.as_str(), STOP_UPLOAD, clip, None) {
                 Ok(job) => app.moves.quiet.push(job),
-                Err(why) => tracing::info!("The upload of a moved clip was not stopped: {why}"),
+                Err(why) => {
+                    tracing::info!("The upload of a moved clip was not stopped: {}", why.source());
+                }
             }
             app.moves.doing = Doing::Idle;
         }
@@ -521,7 +535,7 @@ fn follow_upload(app: &mut App) {
         Some(Phase::Queued | Phase::Going | Phase::Waiting) => {}
         Some(Phase::Failed) => {
             let said = slot.and_then(|slot| slot.line);
-            let why = said.map_or_else(|| "The upload failed.".to_owned(), |line| line.text);
+            let why = said.map_or_else(|| text!("upload_failed").into(), |line| line.text.into());
             app.moves.doing = Doing::Idle;
             app.moves.way.gives_up = Some(GivesUp::Failed(why));
         }
@@ -581,7 +595,7 @@ fn reopen(app: &mut App, step: Step, is_ok: bool) {
 
 /// The job of `step` failed: an add-on that went is the gate's to say, a delete or a removal gets
 /// a second try, and anything else fails the clip.
-fn job_failed(app: &mut App, ctx: &Context, step: Step, why: String) {
+fn job_failed(app: &mut App, ctx: &Context, step: Step, why: Kept) {
     if !is_ready(app, place_of(step)) {
         return;
     }
@@ -596,40 +610,45 @@ fn job_failed(app: &mut App, ctx: &Context, step: Step, why: String) {
 
 /// The clip on its way cannot go, for the reason `why`: it is put away first. One that cannot be
 /// put away either keeps both reasons.
-fn fail(app: &mut App, ctx: &Context, why: String) {
-    let stays = if app.moves.is_fetched() { "Its video stays on this PC. " } else { "" };
+fn fail(app: &mut App, ctx: &Context, why: Kept) {
+    let stays = app.moves.is_fetched();
     let words = match app.moves.way.gives_up.take() {
-        Some(GivesUp::Failed(first)) => format!("{first} {stays}{why}"),
-        Some(GivesUp::Stopped) => format!("{stays}{why}"),
+        Some(GivesUp::Failed(first)) if stays => {
+            kept!("moves.failed_stays", first = &first, why = &why)
+        }
+        Some(GivesUp::Failed(first)) => kept!("moves.failed_then", first = &first, why = &why),
+        Some(GivesUp::Stopped) if stays => kept!("moves.stays", why = &why),
+        Some(GivesUp::Stopped) => why,
         None => {
             app.moves.way = Way { gives_up: Some(GivesUp::Failed(why)), ..Way::default() };
             return;
         }
     };
-    record(app, ctx, &words);
+    record(app, ctx, words);
 }
 
 /// Notes the clip on its way as failed, and holds the move after [`IN_A_ROW`].
-fn record(app: &mut App, ctx: &Context, reason: &str) {
+fn record(app: &mut App, ctx: &Context, reason: Kept) {
     let Some(clip) = app.moves.clip() else { return };
     let entry = app.library.entry(clip);
-    let title = entry.map_or_else(|| "A clip".to_owned(), |entry| title(&entry.sidecar));
-    tracing::info!("Clip {clip} was not moved: {reason}");
+    let title = entry.map_or_else(|| t!("a_clip").to_owned(), |entry| title(&entry.sidecar));
+    tracing::info!("Clip {clip} was not moved: {}", reason.source());
     let Some(run) = &mut app.moves.run else { return };
-    run.failed.push(Failed { clip, title, reason: reason.to_owned() });
+    let in_a_row = kept!("moves.in_a_row", count = IN_A_ROW, reason = &reason);
+    run.failed.push(Failed { clip, title, reason });
     run.current = None;
     app.moves.way = Way::default();
     app.moves.unsaved = true;
     app.moves.in_a_row += 1;
     if app.moves.in_a_row >= IN_A_ROW && !app.moves.is_stopping() {
-        hold(app, ctx, format!("{IN_A_ROW} clips in a row were not moved. {reason}"));
+        hold(app, ctx, in_a_row);
     }
 }
 
 /// Nothing goes on before the user says so, for the reason `why`.
-fn hold(app: &mut App, ctx: &Context, why: String) {
+fn hold(app: &mut App, ctx: &Context, why: Kept) {
     let now = ctx.input(|input| input.time);
-    app.toasts.warning(now, format!("Moving your clips stopped. {why}"), None);
+    app.toasts.warning(now, t!("moves.held", why = &why), None);
     if let Some(run) = &mut app.moves.run {
         run.held = Some(why);
     }
@@ -641,7 +660,7 @@ fn hold(app: &mut App, ctx: &Context, why: String) {
 fn done(app: &mut App, ctx: &Context, entry: Option<&ClipEntry>) {
     let gives_up = std::mem::take(&mut app.moves.way).gives_up;
     if let Some(GivesUp::Failed(why)) = gives_up {
-        return record(app, ctx, &why);
+        return record(app, ctx, why);
     }
     let Some(run) = &mut app.moves.run else { return };
     let Some(clip) = run.current.take() else { return };
@@ -666,13 +685,10 @@ fn end(app: &mut App, ctx: &Context) {
     if was_stopped {
         return;
     }
-    let moved = format!("Moved {} to {to}.", view::clips(run.done));
-    match run.failed.len() {
-        0 => app.toasts.success(now, moved, None),
-        1 => app.toasts.warning(now, format!("{moved} 1 clip was not moved."), None),
-        left => {
-            let left = view::number(left);
-            app.toasts.warning(now, format!("{moved} {left} clips were not moved."), None);
-        }
+    let (moved, left) = (run.done, run.failed.len());
+    if left == 0 {
+        app.toasts.success(now, t!("moves.done", moved, to = to), None);
+    } else {
+        app.toasts.warning(now, t!("moves.done_in_part", moved, to = to, left), None);
     }
 }

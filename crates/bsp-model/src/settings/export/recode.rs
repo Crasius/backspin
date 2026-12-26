@@ -15,6 +15,8 @@
 //! - **Nothing to gain** ([`Recode::gains_nothing`]): a clip already in the template's codec
 //!   at or below its picture, frame rate and bitrate is left alone.
 
+use bsp_i18n::t;
+
 use super::plan::{finish, picture_of, pixel_rate, rate_of, shape_at, to_bitrate};
 use super::{ClipFacts, Plan};
 use crate::clip::VideoCodec;
@@ -132,12 +134,12 @@ impl Recode {
             (Some(lines), Some(fps)) => format!("{lines}p{fps}"),
             (Some(lines), None) => format!("{lines}p"),
             (None, Some(fps)) => format!("{fps} fps"),
-            (None, None) => "Source".to_owned(),
+            (None, None) => t!("export.source").to_owned(),
         };
         let rate = match self.rate {
             RateControl::Preset(preset) => preset.label().to_owned(),
             RateControl::Bitrate(rate) => rate.to_string(),
-            RateControl::Quality(level) => format!("Quality {}", RateControl::score(level)),
+            RateControl::Quality(level) => t!("recode.quality", score = RateControl::score(level)),
         };
         format!("{picture} · {rate}")
     }
@@ -146,12 +148,12 @@ impl Recode {
 impl Template {
     pub const ALL: [Self; 4] = [Self::Recording, Self::High, Self::Balanced, Self::Small];
 
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Recording => "Recording settings",
-            Self::High => "High",
-            Self::Balanced => "Balanced",
-            Self::Small => "Small",
+            Self::Recording => t!("recode.recording"),
+            Self::High => t!("recode.high"),
+            Self::Balanced => t!("recode.balanced"),
+            Self::Small => t!("recode.small"),
         }
     }
 
@@ -219,8 +221,6 @@ mod tests {
             RateControl::Bitrate(Bitrate::from_mbps(30)),
         );
         let recode = Template::Recording.recode(&games);
-        assert_eq!(recode.lines, Some(1080));
-        assert_eq!(recode.fps, Some(60));
         // A 1440p144 clip at 100 Mbit/s: 1080p60 at the settings' 30 Mbit/s.
         let made = recode.plan(&facts(2560, 1440, 144, 100));
         assert_eq!((made.size, made.frame_rate), (FrameSize::new(1920, 1080), FrameRate::fps(60)));
@@ -271,15 +271,5 @@ mod tests {
         assert!(small.gains_nothing(VideoCodec::Av1, &facts(1280, 720, 30, 1)), "smaller yet");
         assert!(!small.gains_nothing(VideoCodec::H264, &facts(1280, 720, 30, 2)), "another codec");
         assert!(!small.gains_nothing(VideoCodec::Av1, &facts(1920, 1080, 60, 20)));
-    }
-
-    #[test]
-    fn labels_name_codec_picture_and_rate() {
-        let small = Template::Small.recode(&RecordingSettings::default());
-        assert_eq!(small.label(), "AV1 · 1080p60 · 8\u{a0}Mbps");
-        assert_eq!(small.values(), "1080p60 · 8\u{a0}Mbps");
-        let games =
-            recording(VideoCodec::Hevc, 144, OutputResolution::Native, RateControl::Quality(24));
-        assert_eq!(Template::Recording.recode(&games).label(), "HEVC · 144 fps · Quality 28");
     }
 }

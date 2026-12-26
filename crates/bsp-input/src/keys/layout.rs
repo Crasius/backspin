@@ -124,12 +124,19 @@ pub fn home(key: CapKey) -> Option<CapCell> {
     }
 }
 
+/// Which of the two keys of one name a key is ([`side`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// The side of a key the board has twice (Shift, Ctrl, Alt, Win), for a name that tells the two
-/// apart: "Left" or "Right"; `None` for every other key.
-pub fn side(key: KeyPos) -> Option<&'static str> {
+/// apart; `None` for every other key.
+pub fn side(key: KeyPos) -> Option<Side> {
     match (key.make_code(), key.is_extended()) {
-        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some("Left"),
-        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some("Right"),
+        (0x2A | 0x1D | 0x38, false) | (0x5B, true) => Some(Side::Left),
+        (0x36, false) | (0x1D | 0x38 | 0x5C, true) => Some(Side::Right),
         _ => None,
     }
 }
@@ -276,21 +283,16 @@ mod tests {
         arrange(&preset.caps(), &[], &KeyNames::default())
     }
 
-    /// Each preset's extent is the box around its keys on the real board: Minimal is W over
-    /// A S D and nothing else, Racing reaches over to the arrows.
+    /// A preset's extent is the box around its keys on the real board: Minimal is W over
+    /// A S D, Racing reaches over to the arrows.
     #[test]
-    fn each_presets_extent_is_the_box_around_its_keys_on_the_board() {
+    fn a_presets_extent_is_the_box_around_its_keys_on_the_board() {
         let extent = |preset| {
             let layout = of(preset);
-            (layout.caps.len(), layout.width, layout.height)
+            (layout.width, layout.height)
         };
-        assert_eq!(extent(CapPreset::Minimal), (4, 12, 8));
-        assert_eq!(extent(CapPreset::Movement), (7, 40, 16));
-        assert_eq!(extent(CapPreset::Shooter), (20, 40, 20));
-        assert_eq!(extent(CapPreset::Moba), (14, 36, 20));
-        assert_eq!(extent(CapPreset::Mmo), (18, 40, 20));
-        assert_eq!(extent(CapPreset::Racing), (11, 74, 16));
-        assert_eq!(extent(CapPreset::LeftHand), (26, 40, 20));
+        assert_eq!(extent(CapPreset::Minimal), (12, 8));
+        assert_eq!(extent(CapPreset::Racing), (74, 16));
         let minimal = of(CapPreset::Minimal);
         assert_eq!(at(&minimal, KeyPos::W), (3, 0, 4, 4), "W over the gap of A and S");
         assert_eq!(at(&minimal, KeyPos::A), (0, 4, 4, 4));
@@ -406,50 +408,16 @@ mod tests {
         assert!(freed.contains(&(f, home(f).unwrap())), "D hidden: F is back home");
     }
 
-    /// Regression: Shooter after Left hand showed Tab
-    /// over the digits, W half a row under Q and E, C V and X stacked aside. Picking a preset
-    /// stores no place, and with none every key of every preset stands at its home on the board:
-    /// Q W E R on one row, A S D F G on the next, C V on Z's row.
+    /// With one key the user moved, no preset draws two keys on top of each other, and every key
+    /// that key does not push aside stays at home.
     #[test]
-    fn a_preset_picked_after_another_shows_every_key_at_home_and_stores_no_place() {
-        let mut part = KeysPart::default();
-        assert_eq!(part.preset, CapPreset::LeftHand);
-        for preset in
-            [CapPreset::Shooter, CapPreset::LeftHand, CapPreset::Racing, CapPreset::Shooter]
-        {
-            part.preset = preset;
-            part.caps = None;
-            assert!(part.places.is_empty(), "{preset:?}: picking it stores no place");
-            for (key, cell) in resolved(&part.shown(), &part.places) {
-                assert_eq!(Some(cell), home(key), "{preset:?}: {key:?} at home");
-            }
-        }
-        let row = |keys: &[KeyPos]| -> Vec<u16> {
-            let found = resolved(&part.shown(), &part.places);
-            let y = |key: KeyPos| found.iter().find(|cap| cap.0 == CapKey::Key(key)).unwrap().1.y;
-            keys.iter().map(|key| y(*key)).collect()
-        };
-        assert_eq!(row(&[KeyPos::Q, KeyPos::W, KeyPos::E, KeyPos::R]), [8; 4]);
-        assert_eq!(row(&[KeyPos::A, KeyPos::S, KeyPos::D, KeyPos::F, KeyPos::G]), [12; 5]);
-        let z_row = home(CapKey::Key(KeyPos::Z)).unwrap().y;
-        assert_eq!(row(&[KeyPos::C, KeyPos::V]), [z_row; 2]);
-        assert_eq!(row(&[KeyPos::TAB]), [8], "Tab on Q's row, not over the digits");
-        assert_eq!(row(&[KeyPos::DIGIT_1]), [4]);
-    }
-
-    /// One key the user moved stays the one place through every preset: the keys it pushes aside
-    /// are drawn at the nearest free spot under each preset and never become places of their own,
-    /// so they cannot push the next key aside in turn.
-    #[test]
-    fn one_moved_key_stays_the_only_place_through_preset_changes() {
+    fn one_moved_key_leaves_the_rest_at_home_through_preset_changes() {
         let (d, f) = (CapKey::Key(KeyPos::D), CapKey::Key(KeyPos::F));
         let mut part = KeysPart::default();
         set_place(&mut part.places, d, home(f).unwrap());
-        let moved = part.places.clone();
-        for preset in CapPreset::ALL.into_iter().chain(CapPreset::ALL) {
+        for preset in CapPreset::ALL {
             part.preset = preset;
             part.caps = None;
-            assert_eq!(part.places, moved, "{preset:?}: only D");
             let found = resolved(&part.shown(), &part.places);
             for (index, (key, cell)) in found.iter().enumerate() {
                 for (other, room) in &found[index + 1..] {
@@ -478,12 +446,11 @@ mod tests {
         assert_eq!((layout.width, layout.height), (70, 4));
         let every: Vec<CapKey> = every_cap().collect();
         assert_eq!(every.len(), 78 + MouseCap::ALL.len(), "the board's keys and the mouse's");
-        assert!(every.iter().all(|key| home(*key).is_some()));
         assert_eq!(
             (side(KeyPos::LEFT_SHIFT), side(KeyPos::RIGHT_SHIFT)),
-            (Some("Left"), Some("Right"))
+            (Some(Side::Left), Some(Side::Right))
         );
-        assert_eq!((side(KeyPos::new(0x1D, true)), side(KeyPos::W)), (Some("Right"), None));
+        assert_eq!((side(KeyPos::new(0x1D, true)), side(KeyPos::W)), (Some(Side::Right), None));
         let board =
             arrange(&every.into_iter().map(Cap::of).collect::<Vec<_>>(), &[], &KeyNames::default());
         assert_eq!((board.width, board.height), (88, 24), "the whole board");

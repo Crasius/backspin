@@ -1,5 +1,6 @@
-//! The emblems of the two sides, copied once from the user's own Counter-Strike 2: none ships with
-//! the add-on. The game keeps them as SVG inside its package `pak01`.
+//! The emblems of the two sides and the pictures of the maps, copied once from the user's own
+//! Counter-Strike 2: none ships with the add-on. The game keeps them inside its package `pak01`:
+//! the emblems as SVG, the maps' loading pictures as PNG behind a header.
 //!
 //! The package's index (Valve's VPK format): a header, then names as zero-ended texts in three
 //! levels (extension, folder, file), each file followed by where its bytes are.
@@ -15,9 +16,14 @@ use super::Side;
 
 /// The picture's side in pixels: sharp at the library's size on a scaled display.
 const SIZE: u32 = 128;
-/// The most bytes read of the index and of an emblem (our own; they are about 20 MB and 9 KB).
+/// The most bytes read of the index, of an emblem and of a map (our own; they are about 20 MB, 9 KB
+/// and 4 MB).
 const MOST_INDEX: u32 = 256 << 20;
 const MOST_EMBLEM: u32 = 1 << 20;
+const MOST_MAP: u32 = 32 << 20;
+/// Where the package holds the maps' pictures, 1920 by 1080.
+const MAPS: &str = "panorama/images/map_icons/screenshots/1080p";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// The emblem of `side` in the add-on's `folder`, if it is there.
 pub fn of(folder: &Path, side: Side) -> Option<PathBuf> {
@@ -37,14 +43,50 @@ pub fn fetch(folder: &Path, config: &Path) -> io::Result<()> {
         };
         let gone = || io::Error::new(io::ErrorKind::NotFound, format!("no {name}"));
         let entry = find(&index, "vsvg_c", "panorama/images/icons", name).ok_or_else(gone)?;
-        let mut archive = File::open(game.join(format!("pak01_{:03}.vpk", entry.archive)))?;
-        archive.seek(SeekFrom::Start(entry.offset.into()))?;
-        let bytes = read(&mut archive, entry.length, MOST_EMBLEM)?;
+        let bytes = entry.read(game, MOST_EMBLEM)?;
         let png = picture(&bytes).ok_or_else(gone)?;
         std::fs::create_dir_all(folder)?;
         atomic::write(&file(folder, side), &png)?;
     }
     Ok(())
+}
+
+/// The picture of `map`, copied into `folder` when it is not there yet from the game whose `cfg`
+/// folder is `config`; `None` for a map the game has no picture of, such as a workshop map.
+pub fn map(folder: &Path, config: Option<&Path>, map: &str) -> Option<PathBuf> {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // The name goes into a path.
+    if map.is_empty() || !map.chars().all(is_name) {
+        return None;
+    }
+    let file = folder.join("maps").join(format!("{map}.png"));
+    if file.is_file() {
+        return Some(file);
+    }
+    let game = config?.parent()?;
+    let copied = copy_map(game, map, &file);
+    let copied = copied.inspect_err(|error| tracing::warn!("The map's picture: {error}"));
+    copied.ok()?.then_some(file)
+}
+
+/// Copies the picture of `map` out of the `game` folder to `file`; whether there is one.
+fn copy_map(game: &Path, map: &str, file: &Path) -> io::Result<bool> {
+    let index = index(&mut File::open(game.join("pak01_dir.vpk"))?)?;
+    // Some are packed in a way this does not read; most maps have several.
+    for number in ["", "_1", "_2", "_3", "_4"] {
+        let Some(entry) = find(&index, "vtex_c", MAPS, &format!("{map}{number}_png")) else {
+            continue;
+        };
+        let bytes = entry.read(game, MOST_MAP)?;
+        // The picture follows the header, whose length comes first.
+        let header = bytes.first_chunk().map(|length| u32::from_le_bytes(*length));
+        let png = header.and_then(|length| bytes.get(usize::try_from(length).ok()?..));
+        let Some(png) = png.filter(|png| png.starts_with(PNG)) else { continue };
+        std::fs::create_dir_all(file.parent().unwrap_or(game))?;
+        atomic::write(file, png)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn file(folder: &Path, side: Side) -> PathBuf {
@@ -60,6 +102,15 @@ struct Entry {
     archive: u16,
     offset: u32,
     length: u32,
+}
+
+impl Entry {
+    /// Its bytes from the archives in the `game` folder, `most` at the most.
+    fn read(&self, game: &Path, most: u32) -> io::Result<Vec<u8>> {
+        let mut archive = File::open(game.join(format!("pak01_{:03}.vpk", self.archive)))?;
+        archive.seek(SeekFrom::Start(self.offset.into()))?;
+        read(&mut archive, self.length, most)
+    }
 }
 
 /// The names part of a package's index file.
@@ -167,17 +218,23 @@ mod tests {
     }
 
     #[test]
-    fn the_emblems_are_copied_out_of_the_games_package_once() {
+    fn the_emblems_and_maps_are_copied_out_of_the_games_package_once() {
         let root = std::env::temp_dir().join(format!("bsp-emblems-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&root));
         std::fs::create_dir_all(root.join("cfg")).unwrap();
         let length = u32::try_from(LOGO.len()).unwrap();
+        let picture = [&12u32.to_le_bytes(), &b"a header"[..], PNG, b"pixels"].concat();
+        let place = (7, 3 + length, u32::try_from(picture.len()).unwrap());
         let names = [
             b"txt\0other\0".to_vec(),
             entry("ct_logo", b"kept", (9, 9, 9)),
             b"\0\0vsvg_c\0panorama/images/icons\0".to_vec(),
             entry("ct_logo", b"", (7, 3, length)),
             entry("t_logo", b"", (7, 3, length)),
+            [b"\0\0vtex_c\0", MAPS.as_bytes(), b"\0"].concat(),
+            // Packed otherwise.
+            entry("de_nuke_png", b"", (7, 3, length)),
+            entry("de_nuke_1_png", b"", place),
             b"\0\0\0".to_vec(),
         ]
         .concat();
@@ -188,10 +245,15 @@ mod tests {
         }
         package.extend(&names);
         std::fs::write(root.join("pak01_dir.vpk"), &package).unwrap();
-        std::fs::write(root.join("pak01_007.vpk"), [b"...", LOGO].concat()).unwrap();
+        std::fs::write(root.join("pak01_007.vpk"), [b"...", LOGO, &picture].concat()).unwrap();
         let kept = root.join("kept");
         assert_eq!(of(&kept, Side::Ct), None);
         fetch(&kept, &root.join("cfg")).unwrap();
+        let config = root.join("cfg");
+        let nuke = map(&kept, Some(&config), "de_nuke").unwrap();
+        assert_eq!(std::fs::read(nuke).unwrap(), [PNG, b"pixels"].concat());
+        assert_eq!(map(&kept, Some(&config), "de_mine"), None, "the game has none");
+        assert_eq!(map(&kept, Some(&config), "../de_nuke"), None);
         for side in [Side::Ct, Side::T] {
             let png = std::fs::read(of(&kept, side).unwrap()).unwrap();
             let picture = tiny_skia::Pixmap::decode_png(&png).unwrap();
@@ -201,6 +263,7 @@ mod tests {
         }
         std::fs::remove_file(root.join("pak01_dir.vpk")).unwrap();
         fetch(&kept, &root.join("cfg")).expect("both are here already");
+        assert!(map(&kept, None, "de_nuke").is_some(), "this one too");
         std::fs::remove_dir_all(root).unwrap();
     }
 

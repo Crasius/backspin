@@ -21,6 +21,7 @@
 //! pending (a new name dimmed, the favourite and the tags as asked) until the write lands or
 //! fails.
 
+use bsp_i18n::t;
 use bsp_model::clip::Label;
 use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
@@ -38,32 +39,30 @@ use crate::logic::export::{CutPlan, ExportPlan, Made, verdict};
 pub(super) fn export_blocker(editor: &Editor) -> Option<&'static str> {
     let session = editor.session.as_ref()?;
     if on_copy::is_busy(editor) {
-        return Some(on_copy::BUSY);
+        return Some(t!("copy.busy"));
     }
     if session.delete == Delete::Writing {
-        return Some("The clip is being deleted.");
+        return Some(t!("blocked.deleting"));
     }
     if session.cut == Cut::Writing {
-        return Some("The clip is being trimmed.");
+        return Some(t!("blocked.trimming"));
     }
     if editor.exports.is_exporting(session.entry.id) {
         // The export reads the clip's file until it ends; a cut would pull it away.
-        return Some("The clip is being saved with the overlay. Wait for it or cancel it.");
+        return Some(t!("blocked.saving"));
     }
     match editor.player.state() {
         PlayerState::Failed(_) => {
-            return Some("This clip cannot be read, so nothing can be saved from it.");
+            return Some(t!("blocked.unreadable"));
         }
-        PlayerState::Empty | PlayerState::Loading => return Some("The clip is still opening."),
+        PlayerState::Empty | PlayerState::Loading => return Some(t!("blocked.opening")),
         PlayerState::Ready | PlayerState::Playing | PlayerState::Ended => {}
     }
     if editor.player.clip().is_some_and(|clip| clip.truncated) {
-        return Some(
-            "This recording is still being written or ended early. Trim it once it is complete.",
-        );
+        return Some(t!("blocked.unfinished"));
     }
     if session.range.is_full(&session.grid) {
-        return Some("Move the start or the end first: a save keeps the part between them.");
+        return Some(t!("blocked.whole"));
     }
     None
 }

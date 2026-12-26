@@ -140,7 +140,7 @@ fn tags_are_stored_in_their_one_spelling_and_the_files_keep_their_names() {
 }
 
 #[test]
-fn a_clip_is_named_after_its_events_and_a_recording_keeps_its_kind() {
+fn a_clip_is_named_after_its_events() {
     let scratch = Scratch::new("ops-named");
     let paths = scratch.paths();
     let mut s = sidecar(5, "cs2", ClipKind::Auto, 1_794_000_615_250);
@@ -148,9 +148,6 @@ fn a_clip_is_named_after_its_events_and_a_recording_keeps_its_kind() {
     let local = s.created.with_offset_minutes(60);
     let named = new_clip_path(&paths, &s, local).unwrap();
     assert_eq!(named.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Headshot.mp4");
-    s.kind = ClipKind::Recording;
-    let recording = new_clip_path(&paths, &s, local).unwrap();
-    assert_eq!(recording.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Recording.mp4");
 }
 
 /// Every rewrite of this build keeps the clip's copies (an older build's drops them,

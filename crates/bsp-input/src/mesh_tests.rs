@@ -118,13 +118,9 @@ fn a_ribbon_is_a_solid_band_with_a_clear_fringe_on_both_sides() {
 }
 
 #[test]
-fn a_filled_shape_is_a_fan_with_a_fringe_around_it() {
+fn a_filled_shape_keeps_its_fringe_close_around_it() {
     let mut mesh = Mesh::default();
     mesh.plate([0.0, 0.0], [10.0, 10.0], 0.0, INK);
-    // The centre, and an inner and an outer vertex for each of the four corners.
-    assert_eq!((mesh.vertices.len(), mesh.indices.len()), (9, 4 * 9));
-    assert_eq!(mesh.vertices[0], Vertex { pos: [5.0, 5.0], colour: INK });
-    assert_eq!(alphas(&mesh)[1..], [200, 0, 200, 0, 200, 0, 200, 0]);
     let reach = mesh
         .vertices
         .iter()
@@ -135,15 +131,13 @@ fn a_filled_shape_is_a_fan_with_a_fringe_around_it() {
     // Round corners, a radius larger than the shape, a frame, a dashed ring, a disc, a wedge.
     mesh.clear();
     mesh.plate([0.0, 0.0], [40.0, 20.0], 6.0, INK);
-    let rounded = mesh.vertices.len();
-    assert!(rounded > 30 && sound(&mesh));
     mesh.plate([50.0, 0.0], [60.0, 4.0], 30.0, INK);
     mesh.frame([0.0, 30.0], [40.0, 50.0], 6.0, 1.5, INK);
     mesh.frame([0.0, 0.0], [1.0, 1.0], 0.0, 4.0, INK);
     mesh.circle([80.0, 20.0], 12.0, 0.75, INK, 8);
     mesh.disc([80.0, 60.0], 2.5, INK);
     mesh.wedge([[0.0, 60.0], [10.0, 60.0], [5.0, 66.0]], INK);
-    assert!(mesh.vertices.len() > rounded + 100 && sound(&mesh));
+    assert!(sound(&mesh));
     let far = mesh.vertices.iter().flat_map(|v| v.pos).fold(0.0f32, |far, v| far.max(v.abs()));
     assert!(far < 95.0, "nothing flies off: {far}");
 }

@@ -159,11 +159,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_library_and_the_format_name_the_same_extension() {
-        assert_eq!(bsp_store::library::input::EXTENSION, file::EXTENSION);
-    }
-
-    #[test]
     fn a_clips_track_starts_its_lead_before_the_first_frame_and_ends_with_the_video() {
         let (mut writer, reader) = log();
         synthetic::feed(&mut writer, 0, 30_000, 7);

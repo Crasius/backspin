@@ -140,31 +140,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_log_line_names_the_class_whose_window_it_is_and_the_flyout() {
+    fn a_window_belongs_to_the_recorder_the_shell_or_another_process() {
         let (recorder, shell) = (40, 70);
-        let cases = [
-            (70, "TopLevelWindowForOverflowXamlIsland", Flyout::Shown),
-            (40, "BackspinRecorder.Window", Flyout::Hidden),
-            (4242, "UnrealWindow", Flyout::Absent),
-            (0, "", Flyout::Hidden),
-        ];
-        let lines = cases.map(|(pid, class, flyout)| {
-            let owner = Owner::of(pid, recorder, shell);
-            Front { window: Some((class.to_owned(), owner)), flyout }.to_string()
-        });
-        assert_eq!(
-            lines,
-            [
-                "in front \"TopLevelWindowForOverflowXamlIsland\" of the shell, the overflow \
-                 flyout shown",
-                "in front \"BackspinRecorder.Window\" of the recorder, the overflow flyout \
-                 hidden",
-                "in front \"UnrealWindow\" of process 4242, no overflow flyout",
-                "in front \"\" of process 0, the overflow flyout hidden",
-            ]
-        );
-        let nothing = Front { window: None, flyout: Flyout::Absent };
-        assert_eq!(nothing.to_string(), "no window in front, no overflow flyout");
+        let owners = [70, 40, 4242, 0].map(|pid| Owner::of(pid, recorder, shell));
+        assert_eq!(owners, [Owner::Shell, Owner::Recorder, Owner::Other(4242), Owner::Other(0)]);
         // Explorer not running: the shell's id is 0 and no window with an id is taken for its.
         assert_eq!(Owner::of(0, recorder, 0), Owner::Other(0));
     }

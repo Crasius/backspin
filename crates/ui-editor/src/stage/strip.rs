@@ -27,6 +27,7 @@
 //!   of the playhead in black at 52 %, the cut parts at 66 %, and the preview as the 384 wide card
 //!   with the moment within [`NEAR_CARD`] of the pointer.
 
+use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use egui::{Id, Painter, Rect, Sense, TextureId, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::{self, tokens};
@@ -76,8 +77,8 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let dragging = stage.session.drag.map(|drag| drag.grab);
     let hover = stage.session.hover.at.filter(|_| dragging.is_none());
     let popup = match dragging {
-        Some(Grab::Start) => Some((kept_at.0, Some("Start"), kept.start())),
-        Some(Grab::End) => Some((kept_at.1, Some("End"), kept.kept_end(&grid))),
+        Some(Grab::Start) => Some((kept_at.0, Some(Grab::Start), kept.start())),
+        Some(Grab::End) => Some((kept_at.1, Some(Grab::End), kept.kept_end(&grid))),
         Some(Grab::Scrub) => None,
         None => rested(ui, stage),
     };
@@ -114,7 +115,7 @@ fn preview(
     ui: &Ui,
     stage: &mut Stage<'_>,
     (rect, look): (Rect, Look),
-    (at, word, time): (f32, Option<&str>, TimeSpan),
+    (at, edge, time): (f32, Option<Grab>, TimeSpan),
     frame: Option<TextureId>,
 ) {
     let within = if look == Look::Picture { NEAR_CARD } else { points(stage, rect, NEAR) };
@@ -122,12 +123,13 @@ fn preview(
     let near = moments::near(&session.moments, time, within)
         .map(|index| moments::speaker(&session.moments, &session.groups, index));
     // Over a handle the preview is about the cut.
-    let told = near.filter(|_| word.is_none());
+    let told = near.filter(|_| edge.is_none());
     let kills = told.map(|index| moments::kills(&session.moments, index, &session.feed.1));
     let feed = told.and_then(|index| session.moments.get(index)).zip(kills.as_deref());
     let feed = feed.map_or(Feed::NONE, |(moment, kills)| Feed { mark: moment.mark, kills });
-    let time_text = match word {
-        Some(word) => session.texts.popup.labelled(word, time, i64::from(word == "End")),
+    let time_text = match edge {
+        Some(Grab::End) => session.texts.popup.labelled(t!("trim.end"), time, 1),
+        Some(_) => session.texts.popup.labelled(t!("trim.start"), time, 0),
         None => session.texts.hover.of(time),
     };
     let x = filmstrip::x_at(rect, at);
@@ -198,7 +200,7 @@ fn input(
     let area = rect.expand2(vec2(tokens::HANDLE_WIDTH, look.handle_overhang()));
     let response = ui.interact(area, Id::unique(SURFACE), Sense::click_and_drag());
     response.widget_info(|| {
-        WidgetInfo::slider(response.enabled(), f64::from(playhead * 100.0), "Position in the clip")
+        WidgetInfo::slider(response.enabled(), f64::from(playhead * 100.0), t!("strip.name"))
     });
     press(stage, &response, rect, (kept_at, look));
     rest(stage, &response, (rect, ticks));
@@ -279,7 +281,7 @@ fn rest(stage: &mut Stage<'_>, response: &egui::Response, (rect, ticks): (Rect, 
 }
 
 /// Where the pointer rested for the dwell and the time there, a plate's own on a plate; asks for the frame that ends the dwell meanwhile.
-fn rested(ui: &Ui, stage: &Stage<'_>) -> Option<(f32, Option<&'static str>, TimeSpan)> {
+fn rested(ui: &Ui, stage: &Stage<'_>) -> Option<(f32, Option<Grab>, TimeSpan)> {
     let hover = stage.session.hover;
     let at = hover.at?;
     let waited = stage.tick.now - hover.since;

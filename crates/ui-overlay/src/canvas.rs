@@ -22,6 +22,7 @@
 //! - **Cost.** Nothing here asks for a frame but the zoom's move, and only while it runs
 //!   (`crate::view::Camera`); under reduced motion the view changes without a move.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
     Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
@@ -52,7 +53,7 @@ pub(crate) const STEP_MARGIN_KEYS: f32 = 1.0;
 const ROOM_INSET: f32 = tokens::SPACE_XL;
 const ROOM_TOP: f32 = 52.0;
 /// The words of the zoom chip at Fit.
-const FIT: &str = "Fit";
+const FIT: Text = text!("zoom.fit");
 
 /// What the editor works on (module doc): one tab each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,11 +66,11 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Layout => "Layout",
-            Self::Keys => "Keys",
-            Self::Background => "Background",
+            Self::Layout => t!("stage.layout"),
+            Self::Keys => t!("stage.keys"),
+            Self::Background => t!("stage.background"),
         }
     }
 }
@@ -332,8 +333,8 @@ pub fn viewer_tools<B>(ui: &mut Ui, edit: &mut Editing<B>) {
     let view = edit.canvas.camera.at(now, fit, seconds);
     let button = Button::secondary(zoom_words(&mut edit.canvas))
         .small()
-        .named("Zoom")
-        .tooltip("Fit the picture");
+        .named(t!("zoom.name"))
+        .tooltip(t!("zoom.tooltip"));
     let gap = (ui.available_width() - button.width(ui)).max(0.0);
     ui.add_space(gap);
     let response = button.show(ui);
@@ -352,7 +353,7 @@ pub fn viewer_tools<B>(ui: &mut Ui, edit: &mut Editing<B>) {
 fn zoom_words(canvas: &mut Canvas) -> &str {
     let percent = whole_percent(canvas.zoom());
     if percent == 100 {
-        FIT
+        FIT.get()
     } else {
         canvas.zoom_text.of(percent, |percent| format!("{percent}\u{a0}%"))
     }
@@ -370,7 +371,7 @@ fn zoom_chip<B>(ui: &mut Ui, edit: &mut Editing<B>, visible: Rect) {
     let response = ui.interact(rect, Id::unique("overlay canvas zoom"), Sense::click());
     let value = words.to_owned();
     response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::Button, true, "Zoom");
+        let mut info = WidgetInfo::labeled(Role::Button, true, t!("zoom.name"));
         info.current_text_value = Some(value.clone());
         info
     });
@@ -383,7 +384,7 @@ fn zoom_chip<B>(ui: &mut Ui, edit: &mut Editing<B>, visible: Rect) {
     if response.clicked() {
         edit.canvas.fit_view();
     }
-    response.on_hover_text("Fit the picture");
+    response.on_hover_text(t!("zoom.tooltip"));
 }
 
 /// `zoom` in whole percent.

@@ -22,6 +22,8 @@
 //! did not make, and in a clip's file only the tags.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+bsp_i18n::catalog!("en", "de");
+
 mod accounts;
 mod auto;
 mod build;
@@ -64,11 +66,12 @@ use bsp_addon::manifest::Manifest;
 use bsp_addon::message::{FromAddon, Status, ToAddon};
 use bsp_addon_kit::program::{self, Program};
 use bsp_addon_kit::view::OpenView;
-use bsp_addon_kit::{menu, threads};
+use bsp_addon_kit::{language, menu, threads};
 use bsp_events::gsi::GsiListener;
 use bsp_events::poll::{PollThread, PollUpdate};
+use bsp_i18n::{Kept, system_language, t};
 use bsp_integration::{PollDef, PollTracker, PollTrackerDef};
-use bsp_ipc::{AddonServer, ClientId, addon_instance, addon_pipe_name};
+use bsp_ipc::{AddonServer, ClientId, FromClient, addon_instance, addon_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::event::Event;
 use bsp_model::game::GameId;
@@ -91,6 +94,8 @@ const TRIES: u32 = 20;
 
 enum Mail {
     App(ClientId, ToAddon),
+    /// The app `ClientId` closed its end.
+    Gone(ClientId),
     /// The running job ended.
     Ended(Asker, Ended),
     Game(PollUpdate),
@@ -119,7 +124,9 @@ fn run() -> io::Result<()> {
     let paths = paths()?;
     let id: AddonId = AddonId::new(ID).ok_or_else(|| io::Error::other("no add-on id"))?;
     program.open_log(&paths, "addon-matches.log", Arc::new(QpcClock));
-    if !settings_file::load(&paths).settings.addons.enabled(ID) {
+    let settings = settings_file::load(&paths).settings;
+    language::start(&settings, system_language());
+    if !settings.addons.enabled(ID) {
         tracing::info!("The add-on is switched off.");
         // It may have been switched off while it did not run: the game's folder is left clean.
         cs2::feed::remove(Known::open(&paths.addon_dir(&id)).cs2.folder())?;
@@ -134,8 +141,14 @@ fn run() -> io::Result<()> {
     let (post, mail) = mpsc::channel();
     let (app, made) = (post.clone(), post.clone());
     // A send fails only once the loop below ended.
-    let server = program::serve(&addon_pipe_name(ID)?, move |client, command| {
-        drop(app.send(Mail::App(client, command)));
+    let server = program::serve(&addon_pipe_name(ID)?, move |client, heard| {
+        drop(app.send(match heard {
+            FromClient::Command(command) => {
+                language::heard(&command);
+                Mail::App(client, command)
+            }
+            FromClient::Gone => Mail::Gone(client),
+        }));
     });
     let league = game_league::GAME.poll.as_ref().ok_or_else(|| io::Error::other("no API"))?;
     let def = PollDef {
@@ -166,17 +179,11 @@ fn run() -> io::Result<()> {
         }
         let left = (next_look - QpcClock.now()).as_millis();
         match mail.recv_timeout(Duration::from_millis(u64::try_from(left).unwrap_or(0))) {
-            Ok(Mail::App(client, command)) => {
-                if desk.on_app(client, &command) {
+            Ok(mail) => {
+                if desk.on_mail(mail) {
                     break;
                 }
             }
-            Ok(Mail::Ended(asker, ended)) => desk.on_ended(asker, ended),
-            Ok(Mail::Game(update)) => desk.on_game(&update),
-            Ok(Mail::Cs2(report)) => desk.on_cs2(&report),
-            Ok(Mail::Recorder(heard)) => desk.whole.hear(&heard),
-            Ok(Mail::Feeds(missing)) => desk.on_feeds(missing),
-            Ok(Mail::Page(ask)) => desk.on_ask(ask),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -239,7 +246,7 @@ struct Desk {
     views: HashMap<(ClientId, u32), OpenView>,
     /// Counter-Strike 2's posts, while they are wanted.
     feed: Option<GsiListener>,
-    cs2_problem: Option<String>,
+    cs2_problem: Option<Kept>,
     whole: Whole,
     /// The game and the time of every match's end, until its video is seen to.
     over: Vec<(&'static str, i64)>,
@@ -283,6 +290,21 @@ impl Desk {
         }
     }
 
+    /// Handles `mail`; whether the add-on ends.
+    fn on_mail(&mut self, mail: Mail) -> bool {
+        match mail {
+            Mail::App(client, command) => return self.on_app(client, &command),
+            Mail::Gone(client) => self.on_gone(client),
+            Mail::Ended(asker, ended) => self.on_ended(asker, ended),
+            Mail::Game(update) => self.on_game(&update),
+            Mail::Cs2(report) => self.on_cs2(&report),
+            Mail::Recorder(heard) => self.whole.hear(&heard),
+            Mail::Feeds(missing) => self.on_feeds(missing),
+            Mail::Page(ask) => self.on_ask(ask),
+        }
+        false
+    }
+
     /// One message of the app; whether the program ends.
     fn on_app(&mut self, client: ClientId, command: &ToAddon) -> bool {
         match command {
@@ -300,7 +322,7 @@ impl Desk {
             ToAddon::Watch { on: false } => {
                 self.watching.remove(&client);
             }
-            ToAddon::ClipActions { ask, clips } => {
+            ToAddon::ClipActions { ask, clips, .. } => {
                 if clips.iter().any(|id| self.clips.iter().all(|clip| clip.id != *id)) {
                     self.clips = clips::scan(&self.paths);
                 }
@@ -324,14 +346,27 @@ impl Desk {
                     view.close();
                 }
             }
+            // `language::heard` took it over on the pipe's thread.
+            ToAddon::SetLanguage { .. } => {
+                self.push();
+                self.views.values().for_each(OpenView::draw_again);
+                self.name_looks();
+            }
             ToAddon::Pause | ToAddon::Resume => {}
             other => {
                 let what = other.label().to_owned();
-                let reason = "This add-on does not offer that.".to_owned();
+                let reason = t!("clips.not_offered").to_owned();
                 self.send(client, &FromAddon::CommandFailed { what, reason });
             }
         }
         false
+    }
+
+    fn on_gone(&mut self, client: ClientId) {
+        self.watching.remove(&client);
+        for (_, view) in self.views.extract_if(|(of, _), _| *of == client) {
+            view.close();
+        }
     }
 
     /// Opens the add-on's page, or its sheet for `clip`, in the app `client` as its view `open`.
@@ -342,8 +377,6 @@ impl Desk {
         (view, section): (&str, &str),
         clip: Option<&str>,
     ) {
-        // The pages of apps that closed without a word ended by themselves.
-        self.views.retain(|_, view| view.runs());
         let notices = self.server.as_ref().map(|server| server.notices().clone());
         let draw = match view {
             page::VIEW => {
@@ -355,23 +388,21 @@ impl Desk {
             }
             sheet::VIEW => {
                 let clip = clip.and_then(|id| clips::for_phone(id, &self.clips, &self.known));
-                let app = notices.clone();
+                let app = notices;
                 let close = move || {
                     let ended = FromAddon::ViewResult { open, done: true };
                     // An app that closed has no sheet any more.
                     let _app_gone = app.as_ref().map(|app| app.send(client, &ended));
                 };
-                clip.ok_or_else(|| "This clip is gone.".to_owned()).map(|(video, title)| {
+                clip.ok_or_else(|| t!("clips.gone").to_owned()).map(|(video, title)| {
                     sheet::draw(phone::Offer::start(video, title, self.folder.clone()), close)
                 })
             }
-            _ => Err(format!("Matches has no view {view:?}.")),
+            _ => Err(t!("page.no_view", view)),
         };
-        let alive =
-            Box::new(move || notices.as_ref().is_some_and(|n| n.clients().contains(&client)));
         let answer = draw.and_then(|draw| {
-            OpenView::open(section, format!("matches-view-{open}"), draw, alive)
-                .map_err(|error| format!("The page did not open: {error}."))
+            OpenView::open(section, format!("matches-view-{open}"), draw)
+                .map_err(|error| t!("page.not_opened", error = error.to_string()))
         });
         match answer {
             Ok(view) => {
@@ -509,6 +540,15 @@ impl Desk {
         };
         if let Err(error) = std::thread::Builder::new().name("skins".to_owned()).spawn(copy) {
             tracing::warn!("The skins were not read: {error}");
+        }
+    }
+
+    /// Reads the names of the champions and skins in the language the app speaks now.
+    fn name_looks(&self) {
+        let folder = self.folder.clone();
+        let name = move || looks::translate(&folder, &looks::list);
+        if let Err(error) = std::thread::Builder::new().name("names".to_owned()).spawn(name) {
+            tracing::warn!("The names were not read: {error}");
         }
     }
 

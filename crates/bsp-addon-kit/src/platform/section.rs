@@ -13,7 +13,8 @@ use windows::Win32::System::Memory::{
     UnmapViewOfFile,
 };
 use windows::Win32::System::Threading::{
-    EVENT_MODIFY_STATE, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+    EVENT_MODIFY_STATE, INFINITE, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent,
+    WaitForSingleObject,
 };
 use windows::core::PCWSTR;
 
@@ -60,17 +61,34 @@ impl Section {
         Ok(Self { base, _mapping: mapping, frame: event(&frame)?, paint: event(&paint)? })
     }
 
-    /// Blocks until the app signalled a frame-in, at most `millis`; whether it did.
-    pub fn wait_frame(&self, millis: u32) -> bool {
+    /// Blocks until the app signalled a frame-in or a [`Waker`] woke this section's thread; whether
+    /// the wait worked.
+    pub fn wait_frame(&self) -> bool {
         // SAFETY: `frame` is a live event handle this section owns.
-        let woke = unsafe { WaitForSingleObject(HANDLE(self.frame.as_raw_handle()), millis) };
+        let woke = unsafe { WaitForSingleObject(HANDLE(self.frame.as_raw_handle()), INFINITE) };
         woke == WAIT_OBJECT_0
+    }
+
+    /// Another thread's end of [`Section::wait_frame`].
+    pub fn waker(&self) -> io::Result<Waker> {
+        self.frame.try_clone().map(Waker)
     }
 
     /// Tells the app a paint list is out.
     pub fn signal_paint(&self) {
         // SAFETY: `paint` is a live event handle this section owns.
         let _app_gone = unsafe { SetEvent(HANDLE(self.paint.as_raw_handle())) };
+    }
+}
+
+/// Wakes the thread in [`Section::wait_frame`] through the frame event itself, which keeps the
+/// signal until that thread waits.
+pub struct Waker(OwnedHandle);
+
+impl Waker {
+    pub fn wake(&self) {
+        // SAFETY: the handle is a live event handle this waker owns.
+        let _signalled = unsafe { SetEvent(HANDLE(self.0.as_raw_handle())) };
     }
 }
 

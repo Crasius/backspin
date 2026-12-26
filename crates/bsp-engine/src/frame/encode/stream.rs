@@ -3,6 +3,7 @@
 
 use bsp_encode::{EncodeError, Encoder, EncoderConfig, StreamLevel};
 use bsp_gpu::GpuDevice;
+use bsp_i18n::t;
 use bsp_media::{TrackSpec, VideoSpec};
 use bsp_model::units::FrameRate;
 
@@ -23,7 +24,7 @@ pub(super) fn open(
     let encoder = match Encoder::open(device, config) {
         Err(refused @ EncodeError::LevelRefused { .. }) => {
             tracing::warn!(
-                "the encoder did not open at the replay buffer's level {:?} ({refused}); it opens \
+                "the encoder did not open at the replay buffer's level {:?} ({refused:?}); it opens \
                  at its own, and the replay buffer starts over at the next keyframe",
                 config.level
             );
@@ -73,7 +74,7 @@ fn kept(
 pub(super) fn spec_of(encoder: &Encoder, rate: FrameRate) -> Result<TrackSpec, String> {
     let header = encoder.sequence_header().map_err(|e| e.to_string())?;
     let spec = VideoSpec::from_encoder(encoder.config().codec, &header, rate)
-        .map_err(|e| format!("the encoder's stream header: {e}"))?;
+        .map_err(|e| t!("video.header", error = e.to_string()))?;
     Ok(TrackSpec::Video(spec))
 }
 

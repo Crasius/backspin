@@ -168,14 +168,25 @@ impl MatchFacts {
 
 #[cfg(test)]
 mod tests {
+    use bsp_i18n::Text;
     use bsp_model::time::TimeSpan;
 
     use super::*;
 
-    static ON: ModeDef =
-        ModeDef { key: "on", label: "On", in_a_match: "On", on_by_default: true, switch: true };
-    static OFF: ModeDef =
-        ModeDef { key: "off", label: "Off", in_a_match: "Off", on_by_default: false, switch: true };
+    static ON: ModeDef = ModeDef {
+        key: "on",
+        label: Text::plain("On"),
+        in_a_match: Text::plain("On"),
+        on_by_default: true,
+        switch: true,
+    };
+    static OFF: ModeDef = ModeDef {
+        key: "off",
+        label: Text::plain("Off"),
+        in_a_match: Text::plain("Off"),
+        on_by_default: false,
+        switch: true,
+    };
 
     fn at(secs: i64) -> Timestamp {
         Timestamp::default() + TimeSpan::from_secs(secs)

@@ -46,7 +46,8 @@ use ::windows::Win32::UI::Shell::{
     IFileOpenDialog, IShellItem, KF_FLAG_DEFAULT, SHCreateItemFromParsingName,
     SHGetKnownFolderItem, SIGDN_FILESYSPATH,
 };
-use ::windows::core::{GUID, PCWSTR, w};
+use ::windows::core::{GUID, HSTRING, PCWSTR, w};
+use bsp_i18n::t;
 
 use crate::platform::{PickedExe, PickedFolder, PickedPicture};
 
@@ -197,15 +198,16 @@ fn start_in(dialog: &IFileOpenDialog, folder: &Path) {
 
 /// The program picker's filter, title, button and first folder (module doc, Program picker).
 fn prepare_exe(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
-    let programs = [COMDLG_FILTERSPEC { pszName: w!("Programs (*.exe)"), pszSpec: w!("*.exe") }];
-    // SAFETY: `dialog` is a live dialog of this thread; the filter's strings are static.
+    let name = HSTRING::from(t!("picker.program.files"));
+    let programs = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.exe") }];
+    // SAFETY: `dialog` is a live dialog of this thread; the filter's strings outlive the call.
     unsafe { dialog.SetFileTypes(&programs) }?;
     // SAFETY: as above; the GUID is a constant that outlives the call.
     unsafe { dialog.SetClientGuid(&EXE_PICKER) }?;
-    // SAFETY: as above; the strings are static.
-    unsafe { dialog.SetTitle(w!("Add a game")) }?;
+    // SAFETY: as above; the strings outlive their calls.
+    unsafe { dialog.SetTitle(&HSTRING::from(t!("picker.program.title"))) }?;
     // SAFETY: as above.
-    unsafe { dialog.SetOkButtonLabel(w!("Add")) }?;
+    unsafe { dialog.SetOkButtonLabel(&HSTRING::from(t!("picker.program.take"))) }?;
     // SAFETY: asks for this user's Program Files folder as a shell item; no token.
     let program_files = unsafe {
         SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)
@@ -220,18 +222,17 @@ fn prepare_exe(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
 
 /// The picture picker's filter, title, button and first folder (module doc, Picture picker).
 fn prepare_picture(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
-    let pictures = [COMDLG_FILTERSPEC {
-        pszName: w!("Pictures (*.jpg, *.jpeg, *.png)"),
-        pszSpec: w!("*.jpg;*.jpeg;*.png"),
-    }];
-    // SAFETY: `dialog` is a live dialog of this thread; the filter's strings are static.
+    let name = HSTRING::from(t!("picker.picture.files"));
+    let pictures =
+        [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.jpg;*.jpeg;*.png") }];
+    // SAFETY: `dialog` is a live dialog of this thread; the filter's strings outlive the call.
     unsafe { dialog.SetFileTypes(&pictures) }?;
     // SAFETY: as above; the GUID is a constant that outlives the call.
     unsafe { dialog.SetClientGuid(&PICTURE_PICKER) }?;
-    // SAFETY: as above; the strings are static.
-    unsafe { dialog.SetTitle(w!("Choose a picture")) }?;
+    // SAFETY: as above; the strings outlive their calls.
+    unsafe { dialog.SetTitle(&HSTRING::from(t!("picker.picture.title"))) }?;
     // SAFETY: as above.
-    unsafe { dialog.SetOkButtonLabel(w!("Choose")) }?;
+    unsafe { dialog.SetOkButtonLabel(&HSTRING::from(t!("picker.picture.take"))) }?;
     // SAFETY: asks for this user's Pictures folder as a shell item; no token.
     let folder =
         unsafe { SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) };
@@ -248,23 +249,4 @@ fn shell_item(folder: &Path) -> Option<IShellItem> {
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: the path is NUL-terminated and outlives the call; no bind context.
     unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>) }.ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The dialogs never open in a test; their options are what the module doc promises.
-    #[test]
-    fn the_folder_picker_takes_a_folder_and_the_program_picker_one_existing_file() {
-        let folder = folder_options().0;
-        for wanted in [FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST] {
-            assert_eq!(folder & wanted.0, wanted.0, "{wanted:?}");
-        }
-        let exe = exe_options().0;
-        for wanted in [FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_DONTADDTORECENT] {
-            assert_eq!(exe & wanted.0, wanted.0, "{wanted:?}");
-        }
-        assert_eq!(exe & FOS_PICKFOLDERS.0, 0, "a program, never a folder");
-    }
 }

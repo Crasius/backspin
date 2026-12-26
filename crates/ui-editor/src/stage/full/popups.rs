@@ -12,6 +12,7 @@
 
 use std::fmt::Write as _;
 
+use bsp_i18n::t;
 use bsp_model::clip::AudioTrackKind;
 use egui::accesskit::Role;
 use egui::{Area, Context, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
@@ -65,10 +66,10 @@ pub(super) fn show(ui: &Ui, stage: &mut Stage<'_>) {
             let body = Rect::from_min_max(pos2(inner.left(), head.bottom()), inner.max);
             if index == 0 {
                 let count = count_words(&mut stage.full.count, rows);
-                card::head(ui, head, "Moments", count);
+                card::head(ui, head, t!("moments.title"), count);
                 moment_rows(ui, stage, body);
             } else {
-                card::head(ui, head, "Sound", "What you hear, not the file");
+                card::head(ui, head, t!("full.sound"), t!("full.sound_note"));
                 sound_rows(ui, stage, body);
             }
         });
@@ -183,9 +184,9 @@ fn track_row(
     (volume, muted): (f32, bool),
 ) {
     let (icon, tip) = if muted {
-        (icons::SPEAKER_SIMPLE_X, "Unmute this track")
+        (icons::SPEAKER_SIMPLE_X, t!("full.unmute_track"))
     } else {
-        (icons::SPEAKER_SIMPLE_HIGH, "Mute this track")
+        (icons::SPEAKER_SIMPLE_HIGH, t!("full.mute_track"))
     };
     let name = kind.label();
     if IconButton::new(icon, name).size(Size::Track).on(muted).tooltip(tip).show(ui).clicked() {
@@ -231,7 +232,7 @@ fn missing_row(ui: &mut Ui, kind: AudioTrackKind) {
     words(ui, kind.label(), (TypeRole::Label.font_at(14.0), PALETTE.text_faint), TRACK_NAME);
     words(
         ui,
-        "Not recorded in this clip",
+        t!("full.no_track"),
         (TypeRole::Body.font_at(13.0), PALETTE.text_faint),
         f32::INFINITY,
     );

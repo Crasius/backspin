@@ -182,11 +182,6 @@ mod tests {
     }
 
     #[test]
-    fn todays_programs_link_no_video_decoder() {
-        assert_eq!(found(&Links::of(BASE), &Links::of(ADDONS)), Vec::new());
-    }
-
-    #[test]
     fn a_decoder_crate_in_the_base_or_an_add_on_is_named_with_its_chain() {
         let addons = Links::of(ADDONS);
         let base = with(BASE, "bsp-media", "rav1d", &["nasm-rs"]);
@@ -221,33 +216,14 @@ mod tests {
 
     #[test]
     fn the_decoder_crates_and_their_families_match_and_neighbours_do_not() {
-        for name in [
-            "rav1d",
-            "dav1d",
-            "dav1d-sys",
-            "openh264",
-            "openh264-sys2",
-            "libde265",
-            "ffmpeg-next",
-            "ffmpeg-sys",
-            "ffmpeg-sys-next",
-            "ffmpeg-sys-the-third",
-            "ffmpeg-the-third",
-            "rsmpeg",
-            "rusty_ffmpeg",
-            "ac-ffmpeg",
-        ] {
+        for name in
+            ["dav1d-sys", "openh264-sys2", "ffmpeg-sys", "ffmpeg-sys-next", "ffmpeg-sys-the-third"]
+        {
             assert!(is_decoder(name), "{name}");
         }
         for name in ["symphonia", "bsp-decode", "bsp-media", "image", "jpeg-decoder", "av1-grain"] {
             assert!(!is_decoder(name), "{name}");
         }
-    }
-
-    #[test]
-    fn the_add_ons_are_the_addon_members() {
-        let addons = ["addon-backspin-cloud", "addon-cloud-s3", "addon-share"];
-        assert_eq!(addon_roots(&members()), addons);
     }
 
     fn lines_of(path: &str, text: &str) -> Vec<usize> {

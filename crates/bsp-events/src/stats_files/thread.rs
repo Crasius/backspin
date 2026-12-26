@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bsp_i18n::t;
 use bsp_integration::{HistoryDef, HistoryValue, StatsDef};
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
@@ -211,7 +212,7 @@ impl<S: FnMut(StatsUpdate)> Watch<S> {
                 Err(_) if changes.take().is_some() => {}
                 Err(error) => {
                     self.counts.failures += 1;
-                    let why = format!("the stats thread cannot wait: {error}");
+                    let why = t!("stats.wait", error = error.to_string());
                     (self.sink)(StatsUpdate::Failed(self.game.clone(), why));
                     break;
                 }

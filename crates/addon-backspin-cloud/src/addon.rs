@@ -2,17 +2,12 @@
 //!
 //! The base reads the file `addons\backspin-cloud\addon.json` beside it ([`MANIFEST_JSON`],
 //! shipped from this crate's folder) before it starts the program, and `Hello`'s answer repeats
-//! it. A test holds the file and [`manifest`] to the same value, so the two never differ.
+//! it: the program reads the same file ([`manifest`]).
 
-use bsp_addon::CONTRACT;
-use bsp_addon::manifest::{
-    Capability, Hosts, Manifest, PagePlace, Playback, TargetAbilities, TargetDecl, ViewDecl,
-    ViewKind,
-};
+use bsp_addon::manifest::Manifest;
 use bsp_addon_kit::copies::Words;
+use bsp_i18n::{t, text};
 use bsp_model::addon::AddonId;
-
-use crate::hosts::{SERVICE, STORE};
 
 /// The add-on's id.
 pub const BACKSPIN_CLOUD: &str = "backspin-cloud";
@@ -28,16 +23,16 @@ pub(crate) const LABEL: &str = "Backspin Cloud";
 
 /// What the add-on says about the place.
 pub(crate) const WORDS: Words = Words {
-    addon: "The Backspin Cloud add-on",
-    place: LABEL,
-    place_first: LABEL,
-    at: "in Backspin Cloud",
-    send: "Upload to",
+    addon: text!("words.addon"),
+    place: text!("words.place"),
+    place_first: text!("words.place"),
+    at: text!("words.at"),
+    send: |place| t!("menu.send", place),
     icon: "cloud",
-    stop: "Stop upload",
-    going: "Uploading to",
-    went: "Uploaded to",
-    no_delete: "Clips in Backspin Cloud cannot be deleted now.",
+    stop: text!("menu.stop"),
+    going: |place| t!("card.going", place),
+    went: |place| t!("card.went", place),
+    no_delete: text!("words.no_delete"),
 };
 
 /// [`BACKSPIN_CLOUD`] as an id.
@@ -47,36 +42,21 @@ pub(crate) fn addon_id() -> AddonId {
 
 /// The manifest the program was built with (module doc).
 pub fn manifest() -> Manifest {
-    let cloud = TargetDecl {
-        id: BACKSPIN_CLOUD.to_owned(),
-        label: LABEL.to_owned(),
-        abilities: TargetAbilities {
-            reads_ranges: true,
-            proves_copy: true,
-            keeps_bytes: true,
-            resumes: true,
-            needs_sign_in: true,
-            daily_count: false,
-        },
-        playback: Playback::OneTrack,
-    };
-    let page = ViewKind::Page {
-        title: LABEL.to_owned(),
-        icon: WORDS.icon.to_owned(),
-        place: PagePlace::Settings,
-    };
-    let hosts = vec![SERVICE.to_owned(), STORE.to_owned(), format!("*.{STORE}")];
-    Manifest {
-        id: BACKSPIN_CLOUD.to_owned(),
-        name: LABEL.to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        author: "Backspin".to_owned(),
-        contract: CONTRACT,
-        exe: Some(EXE.to_owned()),
-        background: true,
-        hosts: Hosts::List { hosts },
-        own_window: false,
-        views: vec![ViewDecl { id: SETTINGS_VIEW.to_owned(), kind: page }],
-        capabilities: vec![Capability::Target { targets: vec![cloud] }],
+    serde_json::from_str(MANIFEST_JSON).expect("the shipped addon.json is a manifest")
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_addon::manifest::Hosts;
+
+    use super::*;
+    use crate::hosts::{SERVICE, STORES};
+
+    /// The manifest names the hosts the program dials and no other.
+    #[test]
+    fn the_shipped_manifest_names_the_hosts_the_program_dials() {
+        let stores = STORES.iter().flat_map(|store| [(*store).to_owned(), format!("*.{store}")]);
+        let hosts = std::iter::once(SERVICE.to_owned()).chain(stores).collect();
+        assert_eq!(manifest().hosts, Hosts::List { hosts });
     }
 }

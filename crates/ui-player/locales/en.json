@@ -1,0 +1,18 @@
+{
+  "fail": {
+    "missing": "The clip file is missing. Move it back into its folder to play it.",
+    "locked": "Another program has the clip file open. Close it and try again.",
+    "unreadable": "Windows could not read the clip file. Check the drive and try again.",
+    "damaged": "The clip file is damaged and cannot be played.",
+    "unsupported": "This clip uses a video format Backspin cannot play.",
+    "no_video": "The clip file has no video.",
+    "decoder": "The sound in this clip could not be decoded."
+  },
+  "speed": {
+    "quarter": "0.25×",
+    "half": "0.5×",
+    "three_quarters": "0.75×",
+    "five_quarters": "1.25×",
+    "one_and_a_half": "1.5×"
+  }
+}

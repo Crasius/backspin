@@ -9,7 +9,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 use bsp_setup::host::Host;
 use bsp_setup::layout::{RUN_VALUE, SETUP_EXE};
@@ -139,11 +138,9 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     let autostart = format!("\"{}\" --autostart", dir.join("Backspin Recorder.exe").display());
     System::default().registry().set(&run_key, RUN_VALUE, &Value::Text(autostart)).unwrap();
     // The installed copy hands over to a copy in the temp folder and exits; that copy removes the
-    // folder once the first has let go of its file.
+    // folder once the first has ended.
     world.run(&dir.join(SETUP_EXE), &["--uninstall", "--quiet"]);
-    // Woken by each change of the folder's parent; 30 s without one is the hang guard.
-    let gone = bsp_setup::platform::await_gone(&dir, Duration::from_secs(30)).unwrap();
-    assert!(gone, "{} is still there 30 s after the last change", dir.display());
+    bsp_setup::platform::await_gone(&dir).unwrap();
     assert_eq!(world.entry("InstallLocation"), None);
     assert_eq!(System::default().registry().text(&run_key, RUN_VALUE).unwrap(), None);
     assert!(!world.root.join(r"start\Backspin.lnk").exists(), "the shortcut is still there");

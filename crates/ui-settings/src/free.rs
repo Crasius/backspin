@@ -1,5 +1,5 @@
 //! The free space of the clips folder's drive, for the head of Storage's "Clips folder" card ("612
-//! GB free on this drive.").
+//! GB free on this drive."), and what the clips on it use.
 //!
 //! The shell passes the reading as a [`FreeSpace`] (`bsp_store::free_space` in the app, a fixed one
 //! in the shots). A read can wait on a slow or sleeping drive, so it runs on a background worker:
@@ -11,7 +11,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use bsp_i18n::t;
 use bsp_model::units::ByteSize;
+use bsp_store::library::view::{GameUsage, KindUsage};
 use egui::Context;
 use ui_base::runtime::Spawner;
 
@@ -83,12 +85,53 @@ impl FreeSpaceReader {
     pub(crate) fn words(&self, folder: &Path) -> String {
         match &self.last {
             Some((read, Some(free))) if read == folder => {
-                format!("{} free on this drive.", lists::size_words(*free))
+                t!("free.left", size = lists::size_words(*free))
             }
-            Some((read, None)) if read == folder => {
-                "The free space of this drive could not be read.".to_owned()
-            }
-            _ => "Reading the free space of this drive.".to_owned(),
+            Some((read, None)) if read == folder => t!("free.failed").to_owned(),
+            _ => t!("free.reading").to_owned(),
         }
+    }
+}
+
+/// What all games' auto clips and recordings use on disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StorageUse {
+    pub auto: KindUsage,
+    pub recording: KindUsage,
+}
+
+impl StorageUse {
+    pub(crate) fn from_games(games: &[GameUsage]) -> Self {
+        let add = |sum: KindUsage, part: KindUsage| KindUsage {
+            count: sum.count.saturating_add(part.count),
+            bytes: sum.bytes.saturating_add(part.bytes),
+        };
+        games.iter().fold(Self::default(), |sum, game| Self {
+            auto: add(sum.auto, game.auto),
+            recording: add(sum.recording, game.recording),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::game::GameId;
+
+    use super::*;
+
+    #[test]
+    fn storage_use_adds_up_every_game() {
+        let usage =
+            |bytes: u64, count: u32| KindUsage { count, bytes: ByteSize::from_bytes(bytes) };
+        let game = |id: &str| GameUsage {
+            game: GameId::new(id),
+            manual: usage(1_000_000_000, 2),
+            auto: usage(3_000_000_000, 5),
+            recording: KindUsage::default(),
+            export: usage(500_000_000, 1),
+        };
+        let total = StorageUse::from_games(&[game("cs2"), game("the-finals")]);
+        assert_eq!(total.auto, usage(6_000_000_000, 10));
+        assert_eq!(total.recording, KindUsage::default());
     }
 }

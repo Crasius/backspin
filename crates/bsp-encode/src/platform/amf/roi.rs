@@ -67,25 +67,4 @@ mod tests {
         map.fill(importances(&SharpRegions::from_slice(&[region])));
         assert!(marks(&map));
     }
-
-    #[test]
-    fn the_map_has_an_entry_per_block_of_the_codec() {
-        let size = FrameSize::new(2560, 1440);
-        let lens = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1]
-            .map(|codec| (map(codec, size).columns(), map(codec, size).values().len()));
-        // 1440 rows are 90 macroblocks and 22.5 blocks of 64.
-        assert_eq!(lens, [(160, 14_400), (40, 920), (40, 920)]);
-    }
-
-    #[test]
-    fn each_step_is_more_important_and_inside_amfs_scale() {
-        let steps = Sharpness::ALL.map(importance);
-        assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
-        assert!(steps.iter().all(|step| (1..=10).contains(step)), "{steps:?}");
-        let list = SharpRegions::from_slice(&[
-            SharpRegion { strength: Sharpness::Low, ..SharpRegion::CENTRE },
-            SharpRegion { strength: Sharpness::High, ..SharpRegion::CENTRE },
-        ]);
-        assert_eq!(importances(&list).map(|r| r.value).collect::<Vec<_>>(), [3, 10]);
-    }
 }

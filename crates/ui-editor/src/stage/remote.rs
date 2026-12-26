@@ -3,10 +3,12 @@
 //! it a player source and a handle that says how the stream fares.
 //!
 //! - **Opening** runs on a thread of its own, as it waits on the add-on; the picture says
-//!   "Connecting to Backblaze B2…" meanwhile.
+//!   "Connecting to Backblaze B2…" meanwhile. The thread wakes the UI once its answer is there
+//!   ([`open_on_thread`]); the stage asks for no frame to look for it.
 //! - **Playing.** While the stream waits for its bytes the picture says "Buffering…"; a stream
 //!   that is lost, or an open that failed, shows its sentence and "Try again", which opens the
-//!   copy anew and goes back to the position the clip stood at.
+//!   copy anew and goes back to the position the clip stood at. The stream wakes the UI when how it
+//!   fares changes ([`RemoteStream::fare`]).
 //! - **One message** (`Remote::words`). A clip on a copy has one layer that says what is wrong,
 //!   this one. The player, whose read failed with the stream, draws no state of its own for such a
 //!   clip (`super::video`): its words are a file's ("Windows could not read the clip file. Check
@@ -33,9 +35,10 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::time::TimeSpan;
 use egui::{Align, Color32, Layout, Rect, RichText, Ui, vec2};
-use ui_player::{ClipSource, FailReason, Player, PlayerState};
+use ui_player::{ClipSource, FailReason, Player, PlayerState, Wake};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self};
 use ui_widgets::controls::buttons::Button;
@@ -52,7 +55,7 @@ pub enum Fare {
     /// The player waits for bytes.
     Buffering,
     /// The stream ended; why, in the user's words.
-    Lost(String),
+    Lost(Kept),
 }
 
 /// The parts of a copy that play without a fetch (module doc, What is buffered).
@@ -92,8 +95,11 @@ impl Ahead {
 
 /// An open stream of a copy (module doc).
 pub trait RemoteStream: Send {
+    /// How it fares now. The stream wakes the UI after each change; the stage never asks for a
+    /// frame to look.
     fn fare(&self) -> Fare;
-    /// What of the copy plays without a fetch; `None` for a stream that does not know.
+    /// What of the copy plays without a fetch; `None` for a stream that does not know. The stream
+    /// wakes the UI after each change, as for [`Self::fare`].
     fn buffered(&self) -> Option<Buffered> {
         None
     }
@@ -102,7 +108,7 @@ pub trait RemoteStream: Send {
 }
 
 /// What an opener hands over: the player's source and the stream's handle.
-pub type Opened = Result<(ClipSource, Box<dyn RemoteStream>), String>;
+pub type Opened = Result<(ClipSource, Box<dyn RemoteStream>), Kept>;
 
 /// Opens a clip's copy; it blocks, so the stage calls it on a thread of its own.
 pub type Opener = Arc<dyn Fn() -> Opened + Send + Sync>;
@@ -110,7 +116,7 @@ pub type Opener = Arc<dyn Fn() -> Opened + Send + Sync>;
 /// A clip only on a copy, as the app hands it to [`super::Editor::open_remote`].
 pub struct RemoteClip {
     /// Where the copy is ("Backblaze B2").
-    pub label: String,
+    pub label: Kept,
     pub open: Opener,
     /// Makes the clip's timeline strip from the copy when none was kept (`crate::strips`).
     pub strip: Option<StripMaker>,
@@ -119,13 +125,15 @@ pub struct RemoteClip {
 enum Phase {
     Connecting(Receiver<Opened>),
     Playing(Box<dyn RemoteStream>),
-    Failed(String),
+    Failed(Kept),
 }
 
 /// The open clip's copy (module doc).
 pub(super) struct Remote {
-    label: String,
+    label: Kept,
     open: Opener,
+    /// Wakes the UI once an open has its answer.
+    wake: Wake,
     strip: Option<StripMaker>,
     phase: Phase,
     ahead: Ahead,
@@ -140,21 +148,21 @@ pub(super) struct Remote {
 fn unplayable(reason: FailReason) -> &'static str {
     match reason {
         FailReason::Missing | FailReason::Locked | FailReason::Unreadable => {
-            "The copy could not be read."
+            t!("remote.unread")
         }
-        FailReason::Damaged => "The copy is damaged and cannot be played.",
-        FailReason::NoVideo => "The copy has no video.",
+        FailReason::Damaged => t!("remote.damaged"),
+        FailReason::NoVideo => t!("remote.no_video"),
         FailReason::Unsupported | FailReason::Decoder | FailReason::Video(_) => reason.sentence(),
     }
 }
 
 impl Remote {
-    /// Starts opening `remote`, a clip's copy.
-    pub(super) fn start(remote: RemoteClip) -> Self {
+    /// Starts opening `remote`, a clip's copy; `wake` wakes the UI for its answer.
+    pub(super) fn start(remote: RemoteClip, wake: Wake) -> Self {
         let RemoteClip { label, open, strip } = remote;
-        let phase = connect(&open);
+        let phase = connect(&open, &wake);
         let ahead = Ahead::default();
-        Self { label, open, strip, phase, ahead, timed: None, resume: None }
+        Self { label, open, wake, strip, phase, ahead, timed: None, resume: None }
     }
 
     /// What makes the clip's strip from the copy.
@@ -193,7 +201,7 @@ impl Remote {
             }
             Ok(Err(sentence)) => Phase::Failed(sentence),
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Phase::Failed("The copy did not open.".to_owned()),
+            Err(TryRecvError::Disconnected) => Phase::Failed(text!("remote.unopened").into()),
         };
     }
 
@@ -215,12 +223,12 @@ impl Remote {
     /// What the picture says now, and whether it is a failure; `None` while the copy plays
     /// well (module doc, One message). `player` is the player's state.
     fn words(&self, player: PlayerState) -> Option<(String, bool)> {
-        let buffering = || Some(("Buffering\u{2026}".to_owned(), false));
+        let buffering = || Some((t!("remote.buffering").to_owned(), false));
         match &self.phase {
-            Phase::Connecting(_) => Some((format!("Connecting to {}\u{2026}", self.label), false)),
-            Phase::Failed(sentence) => Some((sentence.clone(), true)),
+            Phase::Connecting(_) => Some((t!("remote.connecting", place = &self.label), false)),
+            Phase::Failed(sentence) => Some((sentence.said(), true)),
             Phase::Playing(stream) => match (stream.fare(), player) {
-                (Fare::Lost(sentence), _) => Some((sentence, true)),
+                (Fare::Lost(sentence), _) => Some((sentence.said(), true)),
                 (_, PlayerState::Failed(reason)) => Some((unplayable(reason).to_owned(), true)),
                 (Fare::Buffering, _) => buffering(),
                 (Fare::Ready, _) if self.ahead.starved => buffering(),
@@ -235,31 +243,46 @@ impl Remote {
         self.resume = self.resume.or(Some(at)).filter(|at| *at > TimeSpan::ZERO);
         player.close();
         self.timed = None;
-        let old = std::mem::replace(&mut self.phase, connect(&self.open));
+        let old = std::mem::replace(&mut self.phase, connect(&self.open, &self.wake));
         if let Phase::Playing(stream) = old {
             stream.close();
         }
     }
 }
 
-/// Runs `open` on a thread of its own; its answer comes through the receiver. An answer nobody
+/// Wakes the UI when dropped, also while the opener's thread unwinds.
+struct WokenLast(Wake);
+
+impl Drop for WokenLast {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// Runs `open` on a thread of its own; its answer comes through the receiver, and then `wake` wakes
+/// the UI, also when `open` panicked and the receiver finds its sender gone. An answer nobody
 /// takes any more (the clip closed while its copy opened) is a stream nobody would ever close: it
 /// is closed here, so its add-on stops fetching the clip (such a stream once went on fetching the
 /// whole clip until the app ended).
-pub fn open_on_thread(open: &Opener) -> Result<Receiver<Opened>, String> {
+pub fn open_on_thread(open: &Opener, wake: Wake) -> Result<Receiver<Opened>, Kept> {
     let (answer, waiting) = mpsc::channel();
     let open = Arc::clone(open);
     let started = std::thread::Builder::new().name("remote-open".to_owned()).spawn(move || {
+        // Declared before the sender's own binding, so it drops after it.
+        let _woken_last = WokenLast(wake);
+        let answer = answer;
         if let Err(mpsc::SendError(Ok((source, stream)))) = answer.send(open()) {
             drop(source);
             stream.close();
         }
     });
-    started.map(|_| waiting).map_err(|error| format!("The copy did not open: {error}."))
+    started
+        .map(|_| waiting)
+        .map_err(|error| kept!("remote.unopened_why", error = error.to_string()))
 }
 
-fn connect(open: &Opener) -> Phase {
-    match open_on_thread(open) {
+fn connect(open: &Opener, wake: &Wake) -> Phase {
+    match open_on_thread(open, Arc::clone(wake)) {
         Ok(waiting) => Phase::Connecting(waiting),
         Err(sentence) => Phase::Failed(sentence),
     }
@@ -267,13 +290,10 @@ fn connect(open: &Opener) -> Phase {
 
 /// Draws the copy's state over `picture` (module doc); "Try again" acts at once.
 pub(super) fn show(ui: &mut Ui, remote: &mut Remote, picture: Rect, player: &mut Player) {
-    if let Some((words, failed)) = remote.words(player.state()) {
-        if !failed {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        if plate(ui, picture, (&words, failed)) {
-            remote.try_again(player);
-        }
+    if let Some((words, failed)) = remote.words(player.state())
+        && plate(ui, picture, (&words, failed))
+    {
+        remote.try_again(player);
     }
 }
 
@@ -298,7 +318,7 @@ fn plate(ui: &mut Ui, picture: Rect, (words, failed): (&str, bool)) -> bool {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.label(RichText::new(words).font(TypeRole::Body.font()).color(ink));
                 ui.add_space(tokens::SPACE_S);
-                failed && Button::secondary("Try again").show(ui).clicked()
+                failed && Button::secondary(t!("try_again")).show(ui).clicked()
             })
             .inner
         })
@@ -309,6 +329,29 @@ fn plate(ui: &mut Ui, picture: Rect, (words, failed): (&str, bool)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stage asks for no frame while a copy connects, so an answer without a wake after it
+    /// would leave "Connecting…" standing.
+    #[test]
+    fn an_open_wakes_the_ui_once_its_answer_is_there_also_when_the_opener_panicked() {
+        let why = "Private Cloud is switched off.";
+        let fails: Opener = Arc::new(move || Err(why.into()));
+        let panics: Opener = Arc::new(|| panic!("the opener fails"));
+        for (open, expected) in [(fails, Some(why)), (panics, None)] {
+            let (woken, wakes) = mpsc::channel();
+            let wake: Wake = Arc::new(move || {
+                // The test reads the wake below.
+                let _test_ended = woken.send(());
+            });
+            let waiting = open_on_thread(&open, wake).unwrap();
+            wakes.recv().unwrap();
+            let answer = waiting.try_recv();
+            match expected {
+                Some(why) => assert!(matches!(answer, Ok(Err(said)) if said.said() == why)),
+                None => assert!(matches!(answer, Err(TryRecvError::Disconnected))),
+            }
+        }
+    }
 
     #[test]
     fn a_play_holds_below_the_low_mark_and_goes_on_at_the_high_mark_or_the_clips_end() {

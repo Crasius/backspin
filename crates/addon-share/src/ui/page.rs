@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
+use bsp_i18n::{t, text};
 use egui::{Ui, vec2};
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::toggles::switch;
@@ -28,13 +29,13 @@ const COLUMN_MIN: f32 = 520.0;
 
 /// The rules' cards in this add-on's words.
 const WORDS: RulesWords = RulesWords {
-    what: "What moves",
-    age: "Move clips older than",
-    after: "After the copy",
-    kept: "The video stays on this PC; the share holds a copy.",
-    remove_explained: words::REMOVE_EXPLAINED,
-    question: "Remove videos after a checked copy?",
-    confirm: "Remove after the copy",
+    what: text!("rules.what"),
+    age: text!("rules.age"),
+    after: text!("rules.after"),
+    kept: text!("rules.kept"),
+    remove_explained: text!("rules.remove_explained"),
+    question: text!("rules.question"),
+    confirm: text!("rules.confirm"),
 };
 
 /// The page's own state between passes.
@@ -84,12 +85,12 @@ pub(crate) fn page(shown: Arc<Mutex<Model>>, post: Post<Mail>) -> Draw {
 
 /// Status: what the moves do, the switch that pauses them, the last problem.
 fn status_group(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, "Status");
+    group_title(ui, t!("status.title"));
     let (line, tone) = words::status(model);
     card(ui, None, |ui, rows| {
         let mut on = !model.paused;
-        rows.setting(ui, ("Move clips", None), |ui| {
-            if switch(ui, &mut on, "Move clips").changed() {
+        rows.setting(ui, (t!("status.move"), None), |ui| {
+            if switch(ui, &mut on, t!("status.move")).changed() {
                 asks.push(Ask::Pause(!on));
             }
         });
@@ -97,7 +98,8 @@ fn status_group(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
         if let Some(problem) = &model.status.last_problem
             && tone != Tone::Error
         {
-            message(ui, &format!("Last problem: {}", problem.message), Tone::Neutral, None);
+            let last = t!("status.last_problem", problem = &problem.message);
+            message(ui, &last, Tone::Neutral, None);
         }
     });
 }

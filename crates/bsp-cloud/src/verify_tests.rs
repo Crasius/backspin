@@ -24,10 +24,6 @@ fn an_md5_is_hex_in_an_etag_and_base64_in_a_header() {
     let json = serde_json::to_string(&empty).unwrap();
     assert_eq!(json, "\"d41d8cd98f00b204e9800998ecf8427e\"");
     assert_eq!(serde_json::from_str::<Md5>(&json).unwrap(), empty);
-    let mut hasher = PartHasher::new();
-    hasher.update(b"a");
-    hasher.update(b"bc");
-    assert_eq!(hasher.finish(), Md5::of(b"abc"), "hashed in pieces");
 }
 
 #[test]

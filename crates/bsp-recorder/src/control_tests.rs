@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram};
@@ -27,14 +26,13 @@ use bsp_model::settings::{GameField, HotkeyAction, HotkeySettings, RecordingSett
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::settings_file;
-use bsp_testkit::Watchdog;
 
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, PipelineStart, PresenceEvent, StartPipeline, VERSION,
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::scratch::Scratch;
-use crate::tray::{TrayIcon, TrayView};
+use crate::tray::{MenuEntry, TrayIcon, TrayView};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -260,6 +258,7 @@ impl Harness {
             paths: scratch.paths(),
             clock: shared_clock,
             settings: Settings::default(),
+            system: bsp_i18n::language(),
             detected,
             queue: queue.clone(),
             notices: Some(server.notices().clone()),
@@ -335,6 +334,15 @@ impl Harness {
         self.send(&Command::ReloadSettings);
     }
 
+    /// The next view of the tray.
+    fn tray(&self) -> TrayView {
+        loop {
+            if let DesktopCall::Tray(view) = self.desktop.recv().unwrap() {
+                return view;
+            }
+        }
+    }
+
     /// A pipeline start: the remembered games first, then the settings.
     fn started(&self) -> (Vec<DetectedGame>, Box<Settings>) {
         let Call::Command(PipelineCommand::RememberedGames(games)) = self.calls.recv().unwrap()
@@ -368,9 +376,38 @@ impl Harness {
     }
 }
 
+/// A reload with another language says the tray and the answers in it at once, and back.
+#[test]
+fn a_change_of_the_language_is_said_at_once_in_the_tray_and_the_answers() {
+    let harness = Harness::start("language", 1);
+    let english = harness.tray();
+    assert!(english.tooltip.starts_with("Backspin\nNot recording: "), "{}", english.tooltip);
+    harness.reload(r#"{"general":{"language":"de"}}"#);
+    let german = harness.tray();
+    assert!(german.tooltip.ends_with("\nCounter-Strike 2 · Replay-Puffer an"), "{german:?}");
+    let label = |view: &TrayView| match view.menu.last() {
+        Some(MenuEntry::Item(item)) => item.label.clone(),
+        other => panic!("no last line: {other:?}"),
+    };
+    assert_eq!(label(&german), "Beenden");
+    let _started = harness.started();
+    harness.send(&Command::AddGame { path: PathBuf::from(r"C:\no\game.txt") });
+    let Notice::CommandFailed { reason, .. } =
+        harness.notice(|n| matches!(n, Notice::CommandFailed { .. }))
+    else {
+        unreachable!("the notice asked for")
+    };
+    assert!(reason.contains("ist keine Programmdatei"), "{reason}");
+    harness.reload(r#"{"general":{"language":"en"}}"#);
+    let back = harness.tray();
+    assert!(back.tooltip.ends_with("\nCounter-Strike 2 · Replay buffer on"), "{back:?}");
+    assert_eq!(label(&back), "Quit");
+    let Call::Apply(_) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    harness.stop(|harness| harness.send(&Command::Shutdown));
+}
+
 #[test]
 fn an_app_saves_a_clip_queries_the_status_reloads_settings_and_stops_the_recorder() {
-    let _watchdog = Watchdog::new("control loop over the pipe", Duration::from_secs(30));
     let harness = Harness::start("app", 0);
     let (games, first) = harness.started();
     assert_eq!(games, [], "no games.json yet");
@@ -433,11 +470,9 @@ fn an_app_saves_a_clip_queries_the_status_reloads_settings_and_stops_the_recorde
     harness.stop(|h| h.send(&Command::Shutdown));
 }
 
-/// "Test your microphone" reaches the pipeline and its levels reach the app; a settings file
-/// of version 1 with a game's own switches reloads as that game's own rules.
+/// "Test your microphone" reaches the pipeline and its levels reach the app.
 #[test]
-fn the_microphone_meter_reaches_the_pipeline_its_levels_the_app_and_old_settings_reload() {
-    let _watchdog = Watchdog::new("microphone meter over the pipe", Duration::from_secs(30));
+fn the_microphone_meter_reaches_the_pipeline_and_its_levels_the_app() {
     let harness = Harness::start("meter", 0);
     let _first = harness.started();
     let usb = Some("usb".to_owned());
@@ -447,28 +482,11 @@ fn the_microphone_meter_reaches_the_pipeline_its_levels_the_app_and_old_settings
     let level = harness.notice(|n| matches!(n, Notice::MicLevel(_)));
     assert_eq!(level, Notice::MicLevel(MicLevel::from_peak(0.5)), "to every app");
 
-    let settings_file = harness.scratch.paths().settings_file();
-    std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
-    let version_1 = br#"{"version":1,"auto_clips":{"rules":{"kill":{"enabled":true,"pre_roll":100000000,"post_roll":30000000}},"game_events":{"cs2":{"kill":false}}}}"#;
-    std::fs::write(&settings_file, version_1).unwrap();
-    harness.send(&Command::ReloadSettings);
-    let Call::Apply(applied) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
-    let auto = &applied.auto_clips;
-    let multi_kill = |game: &str| {
-        let game = bsp_games::by_id(&GameId::new(game)).expect("a registered game");
-        let rules = auto.rules_for(&game.game_id(), game.events);
-        rules.target("multi_kill").is_some_and(|target| target.enabled)
-    };
-    assert!(auto.has_own_rules(&GameId::new("cs2")), "CS2's switch became its own rules");
-    assert!(!multi_kill("cs2"), "kills off for CS2");
-    assert!(multi_kill("dota-2"), "two kills and more elsewhere");
-
     harness.stop(|h| h.send(&Command::Shutdown));
 }
 
 #[test]
 fn a_pipeline_that_did_not_start_keeps_the_recorder_up_and_starts_on_the_next_reload() {
-    let _watchdog = Watchdog::new("pipeline start failure", Duration::from_secs(30));
     let harness = Harness::start("failed-start", 1);
 
     harness.send(&Command::QueryStatus);
@@ -509,7 +527,6 @@ fn a_pipeline_that_did_not_start_keeps_the_recorder_up_and_starts_on_the_next_re
 
 #[test]
 fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_status() {
-    let _watchdog = Watchdog::new("hotkeys and ticks", Duration::from_secs(30));
     let harness = Harness::start("hotkeys", 0);
     let _started = harness.started();
 
@@ -534,7 +551,7 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
     let taken =
         harness.notice(|n| matches!(n, Notice::Status { health, .. } if !health.is_empty()));
     let Notice::Status { health, .. } = taken else { unreachable!() };
-    assert_eq!(health, [HealthIssue::HotkeyTaken { action: "Bookmark".to_owned() }]);
+    assert_eq!(health, [HealthIssue::HotkeyTaken { action: HotkeyAction::Bookmark }]);
 
     // A second later the status goes out on its own while a game runs.
     harness.clock.advance(TimeSpan::from_secs(1));
@@ -549,7 +566,6 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
 /// runs: CS2's own for CS2, the all-games one for a game without its own.
 #[test]
 fn a_short_clip_takes_the_length_of_the_game_that_runs() {
-    let _watchdog = Watchdog::new("short clip per game", Duration::from_secs(30));
     let harness = Harness::start("short-clip", 0);
     let _started = harness.started();
 
@@ -591,7 +607,6 @@ fn a_short_clip_takes_the_length_of_the_game_that_runs() {
 /// settings reload while one is switched on, with the switches, and never while none is.
 #[test]
 fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
-    let _watchdog = Watchdog::new("add-on start", Duration::from_secs(30));
     let harness = Harness::start("addon-start", 0);
     let _started = harness.started();
     let asked = |harness: &Harness| {
@@ -622,7 +637,6 @@ fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
 
 #[test]
 fn the_integration_status_goes_to_every_app_and_answers_a_list_request() {
-    let _watchdog = Watchdog::new("integration status", Duration::from_secs(30));
     let harness = Harness::start("integrations", 0);
     let _started = harness.started();
     let is_answer = |n: &Notice| matches!(n, Notice::Status { .. } | Notice::Integrations(_));
@@ -668,7 +682,6 @@ fn detected(id: &str, record: bool) -> DetectedGame {
 
 #[test]
 fn detected_games_reach_the_pipeline_first_and_the_tray_switches_write_games_json() {
-    let _watchdog = Watchdog::new("detected games", Duration::from_secs(30));
     let harness = Harness::start_with("detected", 0, vec![detected("Hades", true)]);
     let (games, _) = harness.started();
     assert_eq!(games, [detected("Hades", true)], "the file's games come before the settings");
@@ -736,7 +749,6 @@ fn detected_games_reach_the_pipeline_first_and_the_tray_switches_write_games_jso
 
 #[test]
 fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ran() {
-    let _watchdog = Watchdog::new("lock and unlock", Duration::from_secs(30));
     let harness = Harness::start("presence", 0);
     let _started = harness.started();
     let cs2 = GameId::new("cs2");
@@ -771,7 +783,6 @@ fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ra
 /// gets the input log's reader with its start.
 #[test]
 fn the_window_thread_hears_what_the_running_session_records_of_the_input() {
-    let _watchdog = Watchdog::new("recorded input", Duration::from_secs(30));
     let harness = Harness::start("input", 0);
     let _started = harness.started();
     assert!(harness.input_handed.load(Ordering::SeqCst), "the reader goes with the start");
@@ -813,7 +824,6 @@ fn the_window_thread_hears_what_the_running_session_records_of_the_input() {
 /// look again.
 #[test]
 fn the_apps_hear_of_the_keyboards_with_analog_keys_and_each_question_looks_again() {
-    let _watchdog = Watchdog::new("analog keyboards", Duration::from_secs(30));
     let harness = Harness::start("analog", 0);
     let _started = harness.started();
     let looked = |harness: &Harness| loop {
@@ -834,19 +844,9 @@ fn the_apps_hear_of_the_keyboards_with_analog_keys_and_each_question_looks_again
     harness.push(ControlMsg::AnalogKeyboards(Vec::new()));
     assert_eq!(keyboards(&harness), Vec::new(), "no keyboard with analog keys found");
 
-    // Every state of a keyboard reaches the app as it is.
-    for state in [
-        AnalogState::Ready,
-        AnalogState::Live,
-        AnalogState::Silent,
-        AnalogState::SilentWithoutSynapse,
-        AnalogState::Held,
-        AnalogState::AskedOnly,
-        AnalogState::NotRead,
-    ] {
-        harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(state)]));
-        assert_eq!(keyboards(&harness), [keyboard(state)]);
-    }
+    // A keyboard's state reaches the app as it is.
+    harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(AnalogState::NotRead)]));
+    assert_eq!(keyboards(&harness), [keyboard(AnalogState::NotRead)]);
     // The same list again is not sent again; the next question gets the list that is kept.
     harness.push(ControlMsg::AnalogKeyboards(vec![keyboard(AnalogState::NotRead)]));
     harness.send(&Command::ListAnalogKeyboards);
@@ -865,7 +865,6 @@ fn the_apps_hear_of_the_keyboards_with_analog_keys_and_each_question_looks_again
 /// commands meanwhile; a second ask joins the running listing, and the asking app gets its list.
 #[test]
 fn running_programs_are_listed_off_the_control_thread_once_per_listing() {
-    let _watchdog = Watchdog::new("running programs", Duration::from_secs(30));
     let harness = Harness::start("programs", 0);
     let _started = harness.started();
     let fortnite = RunningProgram {

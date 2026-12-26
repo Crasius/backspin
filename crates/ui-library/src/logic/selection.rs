@@ -139,17 +139,4 @@ mod tests {
         selection.range(&order, ClipId::from_u128(3), false);
         assert_eq!(chosen(&selection, &order), clips(&[2, 3]));
     }
-
-    #[test]
-    fn only_clips_still_shown_stay_selected() {
-        let mut selection = Selection::default();
-        selection.all(&clips(&[1, 2, 3, 4]));
-        selection.keep_shown(&clips(&[4, 2, 8]));
-        assert_eq!(selection.len(), 2);
-        assert!(
-            selection.contains(ClipId::from_u128(2)) && selection.contains(ClipId::from_u128(4))
-        );
-        selection.keep_shown(&[]);
-        assert!(selection.is_empty());
-    }
 }

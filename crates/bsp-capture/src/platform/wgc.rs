@@ -321,9 +321,12 @@ fn on_frame(
     let Some(sink) = delivery.sink.as_mut() else {
         // Parked (`session` module doc, Park): the frame goes back to the pool unseen, so the
         // pool never fills.
-        if let Ok(frame) = pool.TryGetNextFrame()
-            && frame.Close().is_err()
-        {
+        let Ok(frame) = pool.TryGetNextFrame() else { return };
+        #[cfg(feature = "test-support")]
+        if let Ok(time) = frame.SystemRelativeTime() {
+            counters.handed_back(Timestamp::from_hns(time.Duration));
+        }
+        if frame.Close().is_err() {
             counters.failure();
         }
         return;

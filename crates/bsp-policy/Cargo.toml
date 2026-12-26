@@ -12,3 +12,6 @@ workspace = true
 
 [dependencies]
 bsp-model.workspace = true
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }

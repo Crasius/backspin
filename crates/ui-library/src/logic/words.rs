@@ -1,27 +1,11 @@
 //! The words tiles and headings show: a clip's title when the user gave none (from its events), a
 //! day's name (the wall's heading, the sticky day line and the rail's bubble), its rail mark, a
-//! clip count and a tile's meta line. Pure, so the rules are tested here; the derived view
-//! ([`super::derived::ClipTexts`]) builds them once per library change, never per frame (UR-02).
+//! clip count and a tile's meta line, in the language in use. Pure, so the rules are tested here; the derived view
+//! ([`super::derived::ClipTexts`]) builds them once per change, never per frame (UR-02).
 
+use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{TimeSpan, WallTime};
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const WEEKDAYS: [&str; 7] =
-    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /// The user's title, else one from the clip's events ([`Sidecar::event_title`]), else the kind
 /// ("Clip", "Recording").
@@ -58,15 +42,42 @@ impl Day {
         let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
         era * 146_097 + day_of_era - 719_468
     }
+
+    /// Days since the week's Monday.
+    fn weekday(self) -> i64 {
+        (self.number() + 3).rem_euclid(7)
+    }
 }
 
-/// The rail's mark of a day: "Today", the weekday's first three letters ("Sat") within the last
-/// week, else the month's ("Nov").
-pub fn rail_label(day: Day, today: Day) -> String {
+/// The rail's mark of a day: "Today", the weekday's short name ("Sat") within the last week, else
+/// the month's ("Nov"). The short names are words of their own: not every language cuts the long
+/// ones after three letters.
+pub fn rail_label(day: Day, today: Day) -> &'static str {
     match today.number() - day.number() {
-        0 => "Today".to_owned(),
-        1..WEEK => weekday(day).chars().take(3).collect(),
-        _ => month(day).chars().take(3).collect(),
+        0 => t!("day.today"),
+        1..WEEK => match day.weekday() {
+            0 => t!("weekday_short.monday"),
+            1 => t!("weekday_short.tuesday"),
+            2 => t!("weekday_short.wednesday"),
+            3 => t!("weekday_short.thursday"),
+            4 => t!("weekday_short.friday"),
+            5 => t!("weekday_short.saturday"),
+            _ => t!("weekday_short.sunday"),
+        },
+        _ => match day.month {
+            1 => t!("month_short.january"),
+            2 => t!("month_short.february"),
+            3 => t!("month_short.march"),
+            4 => t!("month_short.april"),
+            5 => t!("month_short.may"),
+            6 => t!("month_short.june"),
+            7 => t!("month_short.july"),
+            8 => t!("month_short.august"),
+            9 => t!("month_short.september"),
+            10 => t!("month_short.october"),
+            11 => t!("month_short.november"),
+            _ => t!("month_short.december"),
+        },
     }
 }
 
@@ -77,19 +88,39 @@ pub fn is_recent(day: Day, today: Day) -> bool {
 
 /// "1 clip", "23 clips".
 pub fn clips(count: usize) -> String {
-    if count == 1 { "1 clip".to_owned() } else { format!("{count} clips") }
+    t!("clips", count)
 }
 
 /// The days back the rail marks one by one.
 const WEEK: i64 = 7;
 
 fn weekday(day: Day) -> &'static str {
-    let index = usize::try_from((day.number() + 3).rem_euclid(7)).unwrap_or_default();
-    WEEKDAYS.get(index).copied().unwrap_or_default()
+    match day.weekday() {
+        0 => t!("weekday.monday"),
+        1 => t!("weekday.tuesday"),
+        2 => t!("weekday.wednesday"),
+        3 => t!("weekday.thursday"),
+        4 => t!("weekday.friday"),
+        5 => t!("weekday.saturday"),
+        _ => t!("weekday.sunday"),
+    }
 }
 
 fn month(day: Day) -> &'static str {
-    MONTHS.get(usize::from(day.month).saturating_sub(1)).copied().unwrap_or_default()
+    match day.month {
+        1 => t!("month.january"),
+        2 => t!("month.february"),
+        3 => t!("month.march"),
+        4 => t!("month.april"),
+        5 => t!("month.may"),
+        6 => t!("month.june"),
+        7 => t!("month.july"),
+        8 => t!("month.august"),
+        9 => t!("month.september"),
+        10 => t!("month.october"),
+        11 => t!("month.november"),
+        _ => t!("month.december"),
+    }
 }
 
 /// A day's one name, on the wall, the sticky day line and the rail's bubble alike: "Today",
@@ -97,10 +128,12 @@ fn month(day: Day) -> &'static str {
 pub fn day_label(day: Day, today: Day) -> String {
     let month = month(day);
     match today.number() - day.number() {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        _ if day.year == today.year => format!("{}, {} {month}", weekday(day), day.day),
-        _ => format!("{} {month} {}", day.day, day.year),
+        0 => t!("day.today").to_owned(),
+        1 => t!("day.yesterday").to_owned(),
+        _ if day.year == today.year => {
+            t!("day.this_year", weekday = weekday(day), day = day.day, month)
+        }
+        _ => t!("day.earlier", day = day.day, month, year = day.year),
     }
 }
 
@@ -113,7 +146,7 @@ pub fn time_of_day(moment: WallTime, offset_minutes: i32) -> String {
 /// When a clip was recorded, for the details panel: "Yesterday 23:06", "Friday, 6 November 23:06".
 pub fn recorded(moment: WallTime, offset_minutes: i32, today: Day) -> String {
     let day = Day::of(moment, offset_minutes);
-    format!("{} {}", day_label(day, today), time_of_day(moment, offset_minutes))
+    t!("day.at", day = day_label(day, today), time = time_of_day(moment, offset_minutes))
 }
 
 /// A card's one meta line, "THE FINALS, 0:31, 22:38": the game, the clip's length and the local
@@ -127,7 +160,7 @@ mod tests {
     use bsp_model::clip::ClipKind;
     use bsp_model::time::{TimeSpan, WallTime};
 
-    use super::{Day, clips, day_label, meta, rail_label, time_of_day, title};
+    use super::{Day, day_label, meta, title};
     use crate::logic::tests::{clip, kill, marker};
 
     #[test]
@@ -157,16 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn days_and_times_follow_the_local_offset() {
-        // 2026-11-06 23:30 UTC.
-        let moment = WallTime::from_unix_millis(1_794_007_800_000);
-        assert_eq!(Day::of(moment, 0), Day { year: 2026, month: 11, day: 6 });
-        assert_eq!(Day::of(moment, 60), Day { year: 2026, month: 11, day: 7 });
-        assert_eq!(time_of_day(moment, 60), "00:30");
-        assert_eq!(time_of_day(moment, -90), "22:00");
-    }
-
-    #[test]
     fn the_meta_line_names_game_length_and_time_with_commas() {
         // 2026-11-07 21:38 UTC.
         let saved = WallTime::from_unix_millis(1_794_087_480_000);
@@ -176,19 +199,5 @@ mod tests {
         );
         let long = TimeSpan::from_secs(3 * 3600 + 5 * 60 + 9);
         assert_eq!(meta("Counter-Strike 2", long, saved, 0), "Counter-Strike 2, 3:05:09, 21:38");
-        assert!(!meta("X", long, saved, 0).contains('\u{b7}'), "never a middle dot");
-    }
-
-    #[test]
-    fn days_have_one_name_and_the_rail_shortens_it() {
-        // Sunday 8 November 2026.
-        let today = Day { year: 2026, month: 11, day: 8 };
-        let back = |days: u8| Day { year: 2026, month: 11, day: 8 - days };
-        assert_eq!(day_label(back(3), today), "Thursday, 5 November", "three days back");
-        assert_eq!(rail_label(today, today), "Today");
-        assert_eq!(rail_label(back(1), today), "Sat");
-        assert_eq!(rail_label(back(6), today), "Mon");
-        assert_eq!(rail_label(Day { year: 2026, month: 10, day: 20 }, today), "Oct");
-        assert_eq!((clips(1), clips(23)), ("1 clip".to_owned(), "23 clips".to_owned()));
     }
 }

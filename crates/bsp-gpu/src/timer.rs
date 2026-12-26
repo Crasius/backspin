@@ -4,9 +4,8 @@
 //! A ring of [`TIMER_SLOTS`] query sets, each a disjoint query around two timestamps. A pass is
 //! bracketed by [`GpuTimer::begin`] and [`GpuTimer::end`]; [`GpuTimer::poll`] harvests finished
 //! sets oldest first without flushing or waiting, so a measurement arrives a few frames late and
-//! costs the CPU nothing. When every set is still in flight the oldest is restarted (its sample is
-//! lost and counted in [`GpuTimer::overwritten`]); a set whose GPU clock changed in between is
-//! discarded and counted in [`GpuTimer::disjoint`].
+//! costs the CPU nothing. When every set is still in flight the oldest is restarted and its sample
+//! is lost; a set whose GPU clock changed in between is discarded.
 
 use crate::error::GpuError;
 use crate::pending::PendingRing;
@@ -23,7 +22,6 @@ pub struct GpuTimer {
     open: Option<usize>,
     total_nanos: u64,
     samples: u32,
-    disjoint: u64,
 }
 
 impl GpuTimer {
@@ -34,14 +32,7 @@ impl GpuTimer {
             TimerQueries::new(device)?,
             TimerQueries::new(device)?,
         ];
-        Ok(Self {
-            queries,
-            pending: PendingRing::new(),
-            open: None,
-            total_nanos: 0,
-            samples: 0,
-            disjoint: 0,
-        })
+        Ok(Self { queries, pending: PendingRing::new(), open: None, total_nanos: 0, samples: 0 })
     }
 
     /// Starts timing the commands that follow; a second `begin` before `end` is ignored.
@@ -77,7 +68,7 @@ impl GpuTimer {
                     self.total_nanos = self.total_nanos.saturating_add(nanos);
                     self.samples = self.samples.saturating_add(1);
                 }
-                Some(Measured::Disjoint) => self.disjoint += 1,
+                Some(Measured::Disjoint) => {}
             }
             self.pending.complete(slot);
         }
@@ -94,15 +85,5 @@ impl GpuTimer {
         self.total_nanos = 0;
         self.samples = 0;
         Some(u32::try_from(mean_nanos.div_ceil(1000)).unwrap_or(u32::MAX))
-    }
-
-    /// Samples lost because every query set was still in flight.
-    pub fn overwritten(&self) -> u64 {
-        self.pending.dropped()
-    }
-
-    /// Samples discarded because the GPU clock changed during them.
-    pub fn disjoint(&self) -> u64 {
-        self.disjoint
     }
 }

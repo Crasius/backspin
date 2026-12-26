@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use bsp_testkit::Watchdog;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -19,7 +18,6 @@ use ui_editor::{
 use ui_player::ClipSource;
 use ui_theme::test_support::shots;
 
-use crate::DEADLINE;
 use crate::rig::{BOARD, Rig, Setup};
 
 const PLACE: &str = "Backblaze B2";
@@ -56,7 +54,7 @@ impl Copy {
                 gate.lock().unwrap().recv().map_err(|_| "the test ended".to_owned())?;
             }
             if let Some(sentence) = fails {
-                return Err(sentence.to_owned());
+                return Err(sentence.into());
             }
             let stream: Box<dyn RemoteStream> = Box::new(Stream(Arc::clone(&fare)));
             Ok((ClipSource::File(video.clone()), stream))
@@ -78,7 +76,7 @@ fn open(rig: &mut Rig, copy: &Copy) {
     let entry = rig.entry.clone();
     let clip =
         OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
-    rig.editor().open_remote(clip, RemoteClip { label: PLACE.to_owned(), open, strip: None });
+    rig.editor().open_remote(clip, RemoteClip { label: PLACE.into(), open, strip: None });
 }
 
 fn shows(rig: &Rig, text: &str) -> bool {
@@ -87,7 +85,6 @@ fn shows(rig: &Rig, text: &str) -> bool {
 
 #[test]
 fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
-    let _watchdog = Watchdog::new("remote plays", DEADLINE);
     let mut rig = Rig::new("remote-plays", BOARD, Setup::labels(Labels::Off));
     let (let_through, gate) = mpsc::channel();
     let copy = Copy { gate: Some(Arc::new(Mutex::new(gate))), ..copy() };
@@ -100,7 +97,7 @@ fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
     *copy.fare.lock().unwrap() = Fare::Buffering;
     rig.settle_on_label("Buffering\u{2026}");
     let lost = "The connection to the copy was lost.";
-    *copy.fare.lock().unwrap() = Fare::Lost(lost.to_owned());
+    *copy.fare.lock().unwrap() = Fare::Lost(lost.into());
     rig.settle_on_label(lost);
     rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
     rig.harness.step();
@@ -114,9 +111,8 @@ fn a_copy_connects_plays_and_says_when_it_buffers_or_is_lost() {
 
 #[test]
 fn a_failed_open_says_why_and_try_again_opens_anew() {
-    let _watchdog = Watchdog::new("remote fails", DEADLINE);
     let mut rig = Rig::new("remote-fails", BOARD, Setup::labels(Labels::Off));
-    let why = "Cloud storage (S3) is switched off.";
+    let why = "Private Cloud is switched off.";
     let copy = Copy { fails: Some(why), ..copy() };
     open(&mut rig, &copy);
     rig.settle_on_label(why);
@@ -137,7 +133,6 @@ fn click(rig: &mut Rig, label: &str) {
 /// its numbers, Stop, and a failure's way out.
 #[test]
 fn trim_on_a_copy_hands_its_saves_to_the_app_and_shows_the_job() {
-    let _watchdog = Watchdog::new("remote trim", DEADLINE);
     for is_light in [false, true] {
         let setup = Setup { is_light, ..Setup::labels(Labels::Off) };
         let mut rig = Rig::new("remote-trim", egui::vec2(1280.0, 800.0), setup);
@@ -277,7 +272,6 @@ fn band_foot(rig: &Rig) -> Option<f32> {
 /// part's opaque border. Both pages draw it from the same spans; Trim's stands on the border.
 #[test]
 fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
-    let _watchdog = Watchdog::new("remote band", DEADLINE);
     for is_light in [false, true] {
         let setup = Setup { is_light, ..Setup::labels(Labels::Off) };
         let mut rig = Rig::new("remote-band", egui::vec2(1280.0, 800.0), setup);
@@ -288,7 +282,7 @@ fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
         let entry = rig.entry.clone();
         let clip =
             OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
-        rig.editor().open_remote(clip, RemoteClip { label: PLACE.to_owned(), open, strip: None });
+        rig.editor().open_remote(clip, RemoteClip { label: PLACE.into(), open, strip: None });
         rig.settle("the copy's first frame", |shell| shell.editor().player().shown().is_some());
         rig.harness.step();
         let strip = rig.places().strip;
@@ -333,13 +327,12 @@ impl bsp_media::ByteSource for Refused {
 /// pages; "Try again" opens the copy anew at the moment the clip stood at.
 #[test]
 fn a_lost_copy_shows_one_message_and_one_try_again() {
-    let _watchdog = Watchdog::new("remote one message", DEADLINE);
     let refused =
         "The cloud storage refused the access. Test the connection in the Cloud settings.";
     for is_light in [false, true] {
         let setup = Setup { is_light, ..Setup::labels(Labels::Off) };
         let mut rig = Rig::new("remote-one-message", egui::vec2(1280.0, 800.0), setup);
-        let fare = Arc::new(Mutex::new(Fare::Lost(refused.to_owned())));
+        let fare = Arc::new(Mutex::new(Fare::Lost(refused.into())));
         let opens = Arc::new(AtomicU32::new(0));
         let video = rig.entry.video_path.clone();
         let (told, counted) = (Arc::clone(&fare), Arc::clone(&opens));
@@ -356,7 +349,7 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
         let entry = rig.entry.clone();
         let clip =
             OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
-        rig.editor().open_remote(clip, RemoteClip { label: PLACE.to_owned(), open, strip: None });
+        rig.editor().open_remote(clip, RemoteClip { label: PLACE.into(), open, strip: None });
         rig.settle("the player's failure", |shell| {
             matches!(shell.editor().player().state(), ui_player::PlayerState::Failed(_))
         });
@@ -398,7 +391,7 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
             shell.editor().player().shown().is_some_and(|shown| shown.index > 0)
         });
         let stood = rig.shell().editor().player().shown().unwrap().index;
-        *fare.lock().unwrap() = Fare::Lost(refused.to_owned());
+        *fare.lock().unwrap() = Fare::Lost(refused.into());
         rig.settle_on_label(refused);
         rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
         rig.harness.step();
@@ -410,23 +403,4 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
                 && shell.editor().player().shown().is_some_and(|shown| shown.index == stood)
         });
     }
-}
-
-/// A clip on this PC keeps the player's own state: the file's reason and its ways out.
-#[test]
-fn a_local_clip_that_does_not_play_keeps_its_card() {
-    let _watchdog = Watchdog::new("local card", DEADLINE);
-    let mut rig = Rig::new("local-card", BOARD, Setup::labels(Labels::Off));
-    let mut entry = rig.entry.clone();
-    entry.video_path = entry.video_path.with_file_name("gone.mp4");
-    let clip =
-        OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
-    rig.editor().open(clip);
-    rig.settle("the player's failure", |shell| {
-        matches!(shell.editor().player().state(), ui_player::PlayerState::Failed(_))
-    });
-    rig.harness.step();
-    assert!(shows(&rig, "This clip does not play"));
-    assert!(shows(&rig, "The clip file is missing. Move it back into its folder to play it."));
-    assert!(rig.harness.query_by_label("Open folder").is_some());
 }

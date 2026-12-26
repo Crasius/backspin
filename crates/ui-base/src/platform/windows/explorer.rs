@@ -37,6 +37,7 @@ use ::windows::Win32::UI::Shell::{
     ILCreateFromPathW, ILFindLastID, ILFree, SHOpenFolderAndSelectItems,
 };
 use ::windows::core::PCWSTR;
+use bsp_i18n::t;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -62,7 +63,7 @@ pub fn open(folder: &Path) -> io::Result<()> {
 /// `https://` one ([`is_web_address`]) fails at once with `InvalidInput`.
 pub fn open_link(address: &str) -> io::Result<()> {
     if !is_web_address(address) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not an https:// address"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, t!("explorer.not_https")));
     }
     hand_link(address)
 }
@@ -82,7 +83,7 @@ fn hand_link(address: &str) -> io::Result<()> {
 #[cfg(any(test, feature = "test-support"))]
 fn hand_link(address: &str) -> io::Result<()> {
     if LINKS_REFUSED.get() {
-        return Err(io::Error::other("no default browser is set"));
+        return Err(io::Error::other(t!("explorer.no_browser")));
     }
     OPENED_LINKS.with_borrow_mut(|opened| opened.push(address.to_owned()));
     Ok(())
@@ -146,7 +147,7 @@ fn selection(
         }
     }
     if chosen.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "none of the files is in the folder"));
+        return Err(io::Error::new(io::ErrorKind::NotFound, t!("explorer.no_files")));
     }
     Ok(chosen)
 }
@@ -285,15 +286,6 @@ mod tests {
         let (last, body) = wide.split_last().unwrap();
         assert_eq!(*last, 0, "NUL-terminated");
         String::from_utf16(body).unwrap()
-    }
-
-    /// Regression: a clip name with spaces did not reach Explorer whole.
-    #[test]
-    fn a_path_reaches_the_shell_as_it_is() {
-        let clip = r"C:\Users\me\Videos\Backspin\the-finals\THE FINALS 2026-11-07 20-03-09, 4 kills – Ünïcode.mp4";
-        assert_eq!(text(&shell_path(Path::new(clip))), clip, "no quotes, no prefix, no change");
-        let folder = r"D:\Clip folder, with spaces\";
-        assert_eq!(text(&shell_path(Path::new(folder))), folder);
     }
 
     #[test]

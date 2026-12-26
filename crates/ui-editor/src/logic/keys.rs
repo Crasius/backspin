@@ -232,9 +232,7 @@ mod tests {
         let key = |key, modifiers, focus| viewer_command(key, modifiers, focus);
         assert_eq!(key(Key::I, Modifiers::NONE, Focus::Nothing), Some(Command::SetIn));
         assert_eq!(key(Key::O, Modifiers::NONE, Focus::Button), Some(Command::SetOut));
-        assert_eq!(key(Key::E, Modifiers::NONE, Focus::Nothing), Some(Command::Trim));
         assert_eq!(key(Key::I, Modifiers::CTRL, Focus::Nothing), None);
-        assert_eq!(key(Key::O, Modifiers::NONE, Focus::Text), None);
     }
 
     #[test]

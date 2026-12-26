@@ -6,6 +6,7 @@
 //! save sends a login only when the user typed a password, and keeps the stored one otherwise.
 
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
+use bsp_i18n::t;
 use egui::Ui;
 use ui_theme::theme::icons;
 use ui_widgets::controls::buttons::Button;
@@ -21,10 +22,10 @@ use crate::settings::{Access, SharePlace};
 const ACCESS: [Access; 2] = [Access::Windows, Access::Saved];
 
 /// An access mode in the user's words.
-const fn access_label(access: Access) -> &'static str {
+fn access_label(access: Access) -> &'static str {
     match access {
-        Access::Windows => "Windows sign-in",
-        Access::Saved => "User name and password",
+        Access::Windows => t!("place.windows"),
+        Access::Saved => t!("place.login"),
     }
 }
 
@@ -78,13 +79,13 @@ impl Form {
     fn missing(&self, model: &Model) -> Option<&'static str> {
         let user_kept = model.stored_user.as_deref() == Some(self.user.trim());
         if self.folder.trim().is_empty() {
-            Some("Fill in the folder.")
+            Some(t!("missing.folder"))
         } else if ShareTarget::new(&self.folder, None).is_err() {
-            Some(r"Type a folder as \\server\share\folder or D:\folder.")
+            Some(t!("missing.no_path"))
         } else if self.access == Access::Saved && self.user.trim().is_empty() {
-            Some("Fill in the user name.")
+            Some(t!("missing.user"))
         } else if self.access == Access::Saved && self.password.is_empty() && !user_kept {
-            Some("Fill in the password.")
+            Some(t!("missing.password"))
         } else {
             None
         }
@@ -92,42 +93,42 @@ impl Form {
 
     /// Draws the group (module doc).
     pub(super) fn show(&mut self, ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-        group_title(ui, "Where clips go");
+        group_title(ui, t!("place.title"));
         card(ui, None, |ui, rows| {
-            let note = Some("On a NAS or another PC.");
-            rows.setting(ui, ("Folder", note), |ui| {
-                row_text_field(ui, &mut self.folder, (r"\\nas\clips", "Folder"))
+            let note = Some(t!("place.folder_note"));
+            rows.setting(ui, (t!("place.folder"), note), |ui| {
+                row_text_field(ui, &mut self.folder, (r"\\nas\clips", t!("place.folder")))
             });
-            rows.setting(ui, ("Sign in with", None), |ui| {
+            rows.setting(ui, (t!("place.sign_in"), None), |ui| {
                 let labels = ACCESS.map(access_label);
                 let mut picked =
                     ACCESS.iter().position(|access| *access == self.access).unwrap_or(0);
-                if dropdown::choose(ui, Look::PANEL, &labels, &mut picked, "Sign in with")
+                if dropdown::choose(ui, Look::PANEL, &labels, &mut picked, t!("place.sign_in"))
                     && let Some(access) = ACCESS.get(picked)
                 {
                     self.access = *access;
                 }
             });
             if self.access == Access::Saved {
-                rows.setting(ui, ("User name", None), |ui| {
-                    row_text_field(ui, &mut self.user, (r"nas\clips", "User name"))
+                rows.setting(ui, (t!("place.user"), None), |ui| {
+                    row_text_field(ui, &mut self.user, (r"nas\clips", t!("place.user")))
                 });
-                let stored = model.stored_user.as_ref().map_or(
-                    "Kept in Windows' Credential Manager.",
-                    |_| "Stored. Type it to replace it.",
-                );
-                rows.setting(ui, ("Password", Some(stored)), |ui| {
-                    row_secret_field(ui, &mut self.password, ("", "Password"))
+                let stored = match &model.stored_user {
+                    Some(_) => t!("place.password_stored"),
+                    None => t!("place.password_kept"),
+                };
+                rows.setting(ui, (t!("place.password"), Some(stored)), |ui| {
+                    row_secret_field(ui, &mut self.password, ("", t!("place.password")))
                 });
             }
             let missing = self.missing(model);
             let testing = model.test == Some(Test::Testing);
-            rows.setting(ui, ("Connection", missing), |ui| {
+            rows.setting(ui, (t!("place.connection"), missing), |ui| {
                 let saved = self.is_saved(model);
                 let (label, icon) = if saved {
-                    ("Test again", icons::ARROW_CLOCKWISE)
+                    (t!("test.again"), icons::ARROW_CLOCKWISE)
                 } else {
-                    ("Save and test", icons::LINK_SIMPLE)
+                    (t!("test.save"), icons::LINK_SIMPLE)
                 };
                 let button = Button::primary(label).with_icon(icon).busy(testing);
                 let enabled = missing.is_none() && !testing;
@@ -138,7 +139,7 @@ impl Form {
             if let Some((line, tone)) = words::test(model) {
                 message(ui, &line, tone, None);
             } else if model.place().is_none() {
-                message(ui, "Nothing moves until the test passed.", Tone::Neutral, None);
+                message(ui, t!("test.first"), Tone::Neutral, None);
             }
         });
     }

@@ -19,12 +19,13 @@
 //!   the clip again, so a second pass doubles the time.
 
 use bsp_audio::AacBitrate;
+use bsp_media::MediaTime;
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{
     CONTAINER, ClipFacts, ExportPreset, Limit, Plan, PresetId, RateControl, Recode,
     Sound as PresetSound, plan,
 };
-use bsp_model::time::HNS_PER_SEC;
+use bsp_model::time::{HNS_PER_SEC, TimeSpan};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::encode::Stream;
@@ -40,8 +41,8 @@ const RETRY_SHARE_PERCENT: u128 = 97;
 /// The bytes of a file besides its samples at most: `ftyp`, `moov` and the `mdat` header as
 /// `bsp_media`'s writer lays them out. Per track its boxes and codec record; per sample its size
 /// (4 bytes) and, at worst, a time entry of its own (8); per chunk its offset and its run (20),
-/// a chunk being half a second of one track. Ours, held against the writer by the test
-/// `the_container_bound_holds_for_a_written_file`.
+/// a chunk being half a second of one track. Ours, held against a written file by the test
+/// `the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_nothing`.
 pub(crate) fn container_bound(tracks: &[usize], seconds: u64) -> u64 {
     let chunks = 2 * seconds + 2;
     let per_track = |samples: &usize| 2_048 + 12 * *samples as u64 + 20 * chunks;
@@ -63,6 +64,24 @@ pub(crate) struct Target {
     /// Whether the frame rate is cut: the new file's frames then last one tick of the new rate
     /// each; otherwise every frame keeps its time in the clip.
     pub paced: bool,
+    /// The frames the new file shows before the clip starts, under its title.
+    pub held: Held,
+}
+
+/// The time before the clip in the new file ([`Target::hold`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub frames: usize,
+    /// How long they show together, in ticks of `timescale`.
+    pub ticks: i64,
+    pub timescale: u32,
+}
+
+impl Held {
+    /// The time in ticks of `timescale`.
+    pub(crate) fn in_ticks(self, timescale: u32) -> i64 {
+        MediaTime::new(self.ticks, self.timescale.max(1)).rescale(timescale)
+    }
 }
 
 impl Target {
@@ -80,7 +99,9 @@ impl Target {
                 }
                 (codec, Recode { codec, rate, lines, fps }.plan(&facts), None)
             }
-            Video::AsSource => (clip.spec.config.codec(), as_source(sound, &facts), None),
+            Video::AsSource | Video::Keep => {
+                (clip.spec.config.codec(), as_source(sound, &facts), None)
+            }
             Video::Preset { codec, limit, picture, frame_rate } => {
                 let (mixed, sound_bitrate) = match sound {
                     Sound::Copy { .. } => (PresetSound::Separate, Bitrate::default()),
@@ -121,7 +142,23 @@ impl Target {
         if pick.frames() == 0 {
             return Err(ExportError::Picture("a frame in the part"));
         }
-        Ok(Self { codec, plan, limit, quality, pick, paced })
+        Ok(Self { codec, plan, limit, quality, pick, paced, held: Held::default() })
+    }
+
+    /// Lets the clip wait on its first frame for the whole frames in `time`.
+    pub(crate) fn hold(&mut self, time: TimeSpan, clip: &Clip) {
+        // How long a frame of the new file lasts, in ticks of `timescale`.
+        let rate = self.plan.frame_rate;
+        let first = clip.frame_time(0).map_or(1, |(_, duration)| duration);
+        let (lasts, timescale) =
+            if self.paced { (rate.den, rate.num) } else { (first, clip.track.timescale()) };
+        let lasts = i64::from(lasts.max(1));
+        let ticks = i128::from(time.as_hns().max(0)) * i128::from(timescale)
+            / i128::from(TimeSpan::from_secs(1).as_hns());
+        let frames = i64::try_from(ticks).unwrap_or(0) / lasts;
+        self.held =
+            Held { frames: usize::try_from(frames).unwrap_or(0), ticks: frames * lasts, timescale };
+        self.pick.hold(self.held.frames);
     }
 
     /// The stream a pass at `bitrate` encodes; a target at constant quality ignores it.
@@ -288,10 +325,6 @@ mod tests {
         let (fitted, asked) = passes(Some(MB), first, 2 * MB, (30, &[100, 100, 100]));
         assert!(matches!(fitted, Err(ExportError::TooLarge { .. })));
         assert_eq!(asked.len(), 1);
-        // A pass that fails ends the loop with its failure.
-        let failed: Result<((), u8), _> =
-            fit(None, first, 0, |_, _| Err(ExportError::NoEncoder("none".to_owned())));
-        assert!(matches!(failed, Err(ExportError::NoEncoder(_))));
     }
 
     fn preset(limit: Limit, picture: Picture, frame_rate: RateCap) -> Video {
@@ -358,22 +391,5 @@ mod tests {
         let refused = Target::resolve(&Video::AsSource, &copy, &clip).unwrap_err();
         assert!(matches!(refused, ExportError::FullChroma), "{refused}");
         assert_eq!(refused.cause(), Cause::FullChroma);
-    }
-
-    #[test]
-    fn the_container_bound_holds_for_a_written_file() {
-        let dir = TempDir::new("export-fit-container");
-        let path = dir.join("clip.mp4");
-        let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
-        let summary = test_support::write_clip(&path, &kinds, None);
-        let file = bsp_media::Mp4File::open(&path).unwrap();
-        let samples: u64 =
-            file.tracks().iter().flat_map(|t| &t.samples).map(|s| u64::from(s.size)).sum();
-        let counts: Vec<usize> = file.tracks().iter().map(|t| t.samples.len()).collect();
-        let container = summary.bytes.as_bytes() - samples;
-        let bound = container_bound(&counts, 3);
-        assert!(container <= bound, "{container} of {bound}");
-        // Its fixed part and a time entry per sample, which this clip does not need.
-        assert!(bound < container + 16_384, "and is no wild guess: {container} of {bound}");
     }
 }

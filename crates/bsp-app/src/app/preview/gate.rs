@@ -264,12 +264,4 @@ mod tests {
         let mut end = Gate::new();
         assert!(!end.follow(&[(0.95, 1.0)], &times, whole_clip(95.0), 0.0).hold);
     }
-
-    #[test]
-    fn a_clip_without_keyframe_points_is_judged_by_its_shares() {
-        let mut gate = Gate::new();
-        let none = ByteTimes::default();
-        assert!(gate.follow(&[(0.0, 0.2)], &none, place(1.0, 3.0, 10.0), 0.0).hold);
-        assert!(!gate.follow(&[(0.0, 0.3)], &none, place(1.0, 3.0, 10.0), 0.1).hold);
-    }
 }

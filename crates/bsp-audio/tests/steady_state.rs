@@ -2,7 +2,6 @@
 //! warms a step up, then runs 10 000 steps under the counting allocator. The allocator sees
 //! Rust allocations only; what Media Foundation allocates inside its own DLLs is outside it.
 
-use bsp_audio::timeline::Timeline;
 use bsp_audio::{
     AacEncoder, AudioBlock, AudioSink, CHUNK_FRAMES, LevelMeter, METER_FRAMES, Packet, PacketData,
     QUEUE_CHUNKS, SampleKind, SourceFormat, TrackAssembler, audio_queue,
@@ -44,21 +43,6 @@ fn metering_the_microphone_allocates_nothing() {
     });
     assert_eq!(allocations, 0);
     assert_eq!(levels, (STEPS + 1) * 480 / METER_FRAMES as u64);
-}
-
-#[test]
-fn placing_packets_on_the_timeline_allocates_nothing() {
-    let mut timeline = Timeline::new(48_000, start());
-    let base = TimeBase::new(1, 48_000);
-    let at = |k: u64| start() + base.span_of(i64::try_from(k * 480).unwrap()).unwrap();
-    timeline.place(at(0), 480, false);
-    let ((), allocations) = count_allocations(|| {
-        for k in 1..=STEPS {
-            timeline.place(at(k), 480, false);
-            timeline.idle(at(k));
-        }
-    });
-    assert_eq!(allocations, 0);
 }
 
 #[test]

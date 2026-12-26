@@ -30,6 +30,7 @@
 //!   player too ("Riot's match data does not name you").
 #![warn(clippy::indexing_slicing)]
 
+use bsp_i18n::t;
 use bsp_integration::{MatchMoment, MatchReport, ReportAnchor, ReportError, ReportEvent};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventDef;
@@ -68,18 +69,16 @@ pub const QUEUES: &[(&str, &str)] = &[
     ("snowball", "Snowball Fight"),
 ];
 
-const UNREAD: &str = "Riot's match data did not read";
-
 /// The player's report of the match details `body`; `owner` is the player's id (module
 /// doc).
 pub fn read_match(body: &[u8], owner: &str) -> Result<MatchReport, ReportError> {
-    let details: Details =
-        serde_json::from_slice(body).map_err(|_| ReportError::Failed(UNREAD.to_owned()))?;
+    let details: Details = serde_json::from_slice(body)
+        .map_err(|_| ReportError::Failed(t!("riot.unread").to_owned()))?;
     let me = details
         .players
         .iter()
         .find(|player| player.subject == owner)
-        .ok_or_else(|| ReportError::Failed("Riot's match data does not name you".to_owned()))?;
+        .ok_or_else(|| ReportError::Failed(t!("riot.not_you").to_owned()))?;
     let read = Reader { details: &details, owner, team: &me.team_id };
     Ok(read.report())
 }

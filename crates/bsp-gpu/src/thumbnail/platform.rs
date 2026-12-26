@@ -91,6 +91,12 @@ impl Target {
         unsafe { device.context().CopyResource(staging, &self.texture) };
     }
 
+    /// Blocks until the copy into staging slot `slot` can be read (`crate::platform`'s `finish.rs`).
+    #[cfg(test)]
+    pub(super) fn finish(&self, device: &GpuDevice, slot: usize) {
+        device.finish_copy(&self.staging[slot].cast().expect("a texture is a resource"));
+    }
+
     /// Runs `read` on the thumbnail in staging slot `slot` if the GPU has finished its copy;
     /// `None` when it has not (never waits).
     pub(super) fn read<R>(

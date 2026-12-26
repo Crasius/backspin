@@ -5,6 +5,7 @@
 //! so Enter closes it from the keyboard. There is no Clear: the log keeps only its last
 //! `ACTIVITY_BOUND` entries, and clearing could not be taken back.
 
+use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{Id, Rect, ScrollArea, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -22,12 +23,11 @@ use crate::ui::wrap;
 /// smallest window); the dialog is the wide one (`dialog::WIDE`, a log line of about 70
 /// characters).
 const LIST_HEIGHT: f32 = 360.0;
-pub(crate) const TITLE: &str = "Activity";
+pub(crate) const TITLE: Text = text!("row.activity");
 /// The Close button's name for screen readers.
-pub(crate) const CLOSE: &str = "Close the activity log";
-const SAYS: &str = "What happened in the background, newest first: failed saves and the \
-                    recorder's problems.";
-const EMPTY: &str = "Nothing happened in the background yet.";
+pub(crate) const CLOSE: Text = text!("activity.close");
+const SAYS: Text = text!("activity.says");
+const EMPTY: Text = text!("activity.none");
 /// The entries' inset in the card (a row's `padding: 0 16px`).
 const INSET: f32 = tokens::SPACE_L;
 
@@ -47,12 +47,12 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
     }
     let is_new = page.view.activity == Dialog::Opening;
     let modal = dialog::show(ui.ctx(), Id::unique("ui-settings activity"), dialog::WIDE, |ui| {
-        dialog::title(ui, TITLE);
-        dialog::text(ui, SAYS);
+        dialog::title(ui, TITLE.get());
+        dialog::text(ui, SAYS.get());
         dialog::gap(ui);
         card::card(ui, None, |ui, card| {
             if page.activity.is_empty() {
-                card.row(ui, Words::new(EMPTY, None), tokens::SETTINGS_ROW, |_, _| ());
+                card.row(ui, Words::new(EMPTY.get(), None), tokens::SETTINGS_ROW, |_, _| ());
                 return;
             }
             ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(
@@ -74,13 +74,13 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
 fn buttons(ui: &mut Ui, page: &SettingsPage, is_new: bool) -> bool {
     let has_entries = !page.activity.is_empty();
     // Named apart from the window's own Close in the title bar.
-    let close = Button::primary("Close").named(CLOSE).show(ui);
+    let close = Button::primary(t!("button.close")).named(CLOSE.get()).show(ui);
     if is_new {
         close.request_focus();
     }
     let copy = ui
         .add_enabled_ui(has_entries, |ui| {
-            Button::secondary("Copy all").with_icon(icons::COPY).show(ui).clicked()
+            Button::secondary(t!("button.copy_all")).with_icon(icons::COPY).show(ui).clicked()
         })
         .inner;
     if copy {

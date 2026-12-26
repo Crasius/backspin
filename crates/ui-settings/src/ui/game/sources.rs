@@ -15,6 +15,7 @@
 //!   HUD its elements (name, place in faint, what it gives at the right). A push game's step in
 //!   Steam stands under its source, and a message of the game's integration at the foot.
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -66,7 +67,7 @@ fn dot_color(ui: &Ui, state: State) -> Color32 {
 
 /// A chip's accessible name: "HUD, paused".
 pub(crate) fn chip_name(source: &Source) -> String {
-    format!("{}, {}", source.name, source.state.word().to_lowercase())
+    format!("{}, {}", source.name, source.state.word_inside())
 }
 
 /// How wide the chip of `source` is; a `compact` chip leaves its name to its tooltip.
@@ -81,9 +82,9 @@ fn chip_width(ui: &Ui, source: &Source, compact: bool) -> f32 {
     let state = if source.state == State::On {
         0.0
     } else {
-        let word = source.state.word().to_lowercase();
+        let word = source.state.word_inside();
         let small = TypeRole::Small.font();
-        CHIP_GAP + text::line(ui, &word, small, palette.text_secondary, f32::INFINITY).size().x
+        CHIP_GAP + text::line(ui, word, small, palette.text_secondary, f32::INFINITY).size().x
     };
     CHIP_PAD + tokens::STATUS_DOT + CHIP_GAP + tokens::ICON_SMALL + name + state + CHIP_PAD
 }
@@ -140,8 +141,7 @@ pub(crate) fn line(ui: &Ui, text: &GameText, (left, middle, end): (f32, f32, f32
 fn chip(ui: &Ui, text: &GameText, source: &Source, rect: Rect, compact: bool) {
     let palette = theme::palette(ui.ctx());
     let name = chip_name(source);
-    let id =
-        ui.make_persistent_id(("ui-settings source chip", text.game.id.as_str(), &source.name));
+    let id = ui.make_persistent_id(("ui-settings source chip", text.game.id.as_str(), source.kind));
     let response = ui.interact(rect, id, Sense::focusable_noninteractive());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
     let fill = palette.control.gamma_multiply(0.8);
@@ -172,9 +172,9 @@ fn chip(ui: &Ui, text: &GameText, source: &Source, rect: Rect, compact: bool) {
         x += width;
     }
     if source.state != State::On {
-        let word = source.state.word().to_lowercase();
+        let word = source.state.word_inside();
         let faint = palette.text_secondary;
-        let state = text::line(ui, &word, TypeRole::Small.font(), faint, f32::INFINITY);
+        let state = text::line(ui, word, TypeRole::Small.font(), faint, f32::INFINITY);
         let at = pos2(x + CHIP_GAP, middle - state.size().y / 2.0);
         ui.painter().galley(at, state, faint);
     }
@@ -208,7 +208,7 @@ pub(crate) fn list(ui: &mut Ui, text: &GameText) {
             .filter(|_| source.kind == bsp_model::game::GameSource::LocalApiPush);
         if let Some(step) = setup {
             ui.add_space(LINE_GAP);
-            let words = format!("One step in Steam: {step}");
+            let words = t!("source.setup", step);
             paragraph(ui, &words, palette.text_strong, INSET + tokens::ICON + CHIP_GAP);
         }
         for element in &source.elements {

@@ -9,12 +9,11 @@ use std::time::Duration;
 use bsp_model::ids::ClipId;
 use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 
 use crate::frame::MAX_FRAME;
 use crate::{
-    ClientEvent, ClientId, Command, DisconnectReason, IpcClient, IpcError, IpcServer, MAX_CLIENTS,
-    Notice,
+    ClientEvent, ClientId, Command, DisconnectReason, FromClient, IpcClient, IpcError, IpcServer,
+    MAX_CLIENTS, Notice,
 };
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -34,9 +33,10 @@ fn server(name: &str) -> (IpcServer, Receiver<(ClientId, Command)>) {
     (server, arrived)
 }
 
+/// A connected client; it waits for as long as every instance is taken.
 fn client(name: &str) -> (IpcClient, Receiver<ClientEvent>) {
     let (events, arrived) = mpsc::channel();
-    let client = IpcClient::connect(name, move |event| {
+    let client = IpcClient::connect_within(name, Duration::MAX, move |event| {
         let _receiver_gone = events.send(event);
     })
     .unwrap();
@@ -72,7 +72,6 @@ fn registered(client: &IpcClient, arrived: &Receiver<(ClientId, Command)>) -> Cl
 
 #[test]
 fn commands_and_notices_cross_the_pipe_in_both_directions() {
-    let _watchdog = Watchdog::new("pipe round trip", Duration::from_secs(20));
     let name = unique_name("loop");
     let (server, arrived) = server(&name);
     let (first, first_events) = client(&name);
@@ -116,14 +115,14 @@ fn commands_and_notices_cross_the_pipe_in_both_directions() {
 
 #[test]
 fn at_most_four_clients_connect_and_freed_instances_serve_new_ones() {
-    let _watchdog = Watchdog::new("pipe client limit", Duration::from_secs(20));
     let name = unique_name("limit");
     let (_server, arrived) = server(&name);
     let mut clients: Vec<_> = (0..MAX_CLIENTS).map(|_| client(&name)).collect();
     for (connected, _) in &clients {
         registered(connected, &arrived);
     }
-    assert!(matches!(IpcClient::connect(&name, |_| {}), Err(IpcError::Busy)));
+    let refused = IpcClient::connect_within(&name, Duration::ZERO, |_| {});
+    assert!(matches!(refused, Err(IpcError::Busy)));
     // One at a time, more clients over time than there are instances: each connects right after
     // the disconnect that frees its instance.
     for _ in 0..MAX_CLIENTS + 2 {
@@ -137,12 +136,9 @@ fn at_most_four_clients_connect_and_freed_instances_serve_new_ones() {
 
 /// Regression: an app that reconnects right after its disconnect met the instance it left still
 /// taken (the slot thread had not listened again) and failed with `Busy`. The server holds the
-/// freed slot until the client met it taken; the open then waits for it instead of failing. It
-/// waits up to the watchdog's bound here, not [`crate::client::BUSY_WAIT`], so a stalled host
-/// cannot fail the test; `connect` opens through the same function.
+/// freed slot until the client met it taken; the connect then waits for it instead of failing.
 #[test]
 fn a_reconnect_right_after_a_disconnect_waits_for_the_freed_instance() {
-    let _watchdog = Watchdog::new("pipe reconnect", Duration::from_secs(20));
     let name = unique_name("reconnect");
     let (server, arrived) = server(&name);
     let mut clients: Vec<_> = (0..MAX_CLIENTS).map(|_| client(&name)).collect();
@@ -154,18 +150,39 @@ fn a_reconnect_right_after_a_disconnect_waits_for_the_freed_instance() {
     gone.disconnect();
     let reconnect = {
         let name = name.clone();
-        std::thread::spawn(move || {
-            crate::client::open_within(&name, Duration::from_secs(20)).map(|_opened| ())
-        })
+        std::thread::spawn(move || drop(client(&name)))
     };
     crate::client::seam::await_busy(&name);
     server.hold_relisten(false);
-    assert!(matches!(reconnect.join().unwrap(), Ok(())));
+    reconnect.join().unwrap();
+}
+
+/// A client's leaving reaches the callback once, behind its last command; it is out of the
+/// server's list by then, and the others stay.
+#[test]
+fn a_client_that_leaves_is_told_behind_its_last_command() {
+    let name = unique_name("gone");
+    let (told, heard) = mpsc::channel();
+    let server = IpcServer::serve(&name, move |client, what| {
+        let _receiver_gone = told.send((client, what));
+    })
+    .unwrap();
+    let ((leaves, _), (stays, _)) = (client(&name), client(&name));
+    stays.send(&Command::QueryStatus).unwrap();
+    let (staying, _) = heard.recv().unwrap();
+    leaves.send(&Command::Bookmark).unwrap();
+    let (leaving, command) = heard.recv().unwrap();
+    assert_eq!(command, FromClient::Command(Command::Bookmark));
+    leaves.disconnect();
+    assert_eq!(heard.recv().unwrap(), (leaving, FromClient::Gone));
+    assert_eq!(server.notices().clients(), [staying]);
+    assert!(matches!(server.send(leaving, &status()), Err(IpcError::NotConnected(_))));
+    stays.send(&Command::Bookmark).unwrap();
+    assert_eq!(heard.recv().unwrap(), (staying, FromClient::Command(Command::Bookmark)));
 }
 
 #[test]
 fn garbage_is_answered_and_an_oversize_frame_ends_the_connection() {
-    let _watchdog = Watchdog::new("pipe garbage", Duration::from_secs(20));
     let name = unique_name("garbage");
     let (_server, arrived) = server(&name);
     let (client, events) = client(&name);

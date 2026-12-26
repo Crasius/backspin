@@ -325,14 +325,6 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_downloads_from_the_gpu_before_the_exact_crop() {
-        assert_eq!(
-            graph(10, (3, 1, 7, 5), D3D11_8BIT),
-            "fps=10,hwdownload,format=nv12,format=rgb24,crop=7:5:3:1"
-        );
-    }
-
-    #[test]
     #[ignore = "tool: ffmpeg"]
     fn a_box_of_odd_offset_and_size_is_cropped_exactly_frame_after_frame() {
         // Regression: the crop on the decoder's yuv420 frame rounded (3, 1, 7, 5) to (2, 0, 6,

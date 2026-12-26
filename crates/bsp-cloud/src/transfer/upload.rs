@@ -80,6 +80,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::TargetId;
+use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
 use super::book::{Book, Kept, Part, read_part};
@@ -162,11 +163,11 @@ impl<'a> std::ops::Deref for Uploading<'_, 'a> {
 impl Uploading<'_, '_> {
     /// Uploads one file (module doc, One file).
     pub(super) fn upload_file(&self, upload: &FileUpload<'_>) -> Result<Uploaded, TransferError> {
-        let file = File::open(upload.path).map_err(TransferError::file("open the file"))?;
+        let file = File::open(upload.path).map_err(TransferError::file(text!("file.open")))?;
         let stamp = file
             .metadata()
             .and_then(|meta| stamp_of(&meta))
-            .map_err(TransferError::file("read the file's length and time"))?;
+            .map_err(TransferError::file(text!("file.stamp")))?;
         let mut backoff = self.backoff();
         let mut run = match self.start(upload, stamp, &mut backoff)? {
             Start::Run(run) => *run,
@@ -201,16 +202,16 @@ impl Uploading<'_, '_> {
             if let Some(start) = self.resume(upload, stamp, journal, backoff)? {
                 return Ok(start);
             }
-            journal::remove(upload.journal).map_err(TransferError::file("remove the journal"))?;
+            journal::remove(upload.journal)
+                .map_err(TransferError::file(text!("file.remove_journal")))?;
         }
         let plan = PartPlan::cut(stamp.size, self.part_size.as_bytes());
         let object = object_plan(upload, &plan);
         if !plan.is_single() {
             self.abort_strays(upload, backoff)?;
         }
-        let session = self.attempt_on_lane(backoff, "Beginning the upload", || {
-            self.target.begin(&object, None)
-        })?;
+        let session = self
+            .attempt_on_lane(backoff, text!("call.begin"), || self.target.begin(&object, None))?;
         let journal = session.upload_id.is_some().then(|| {
             Journal::open(Opening {
                 clip: upload.clip,
@@ -225,7 +226,9 @@ impl Uploading<'_, '_> {
             })
         });
         if let Some(journal) = &journal {
-            journal.save(upload.journal).map_err(TransferError::file("write the journal"))?;
+            journal
+                .save(upload.journal)
+                .map_err(TransferError::file(text!("file.write_journal")))?;
         }
         Ok(Start::Run(Box::new(Run { plan, session, journal, parts: Vec::new(), kept: 0 })))
     }
@@ -239,7 +242,7 @@ impl Uploading<'_, '_> {
         backoff: &mut Backoff,
     ) -> Result<(), TransferError> {
         let sweep = || abort_leftovers(self.target, Some(upload.name), &BTreeSet::new());
-        match self.attempt_on_lane(backoff, "Aborting unfinished uploads", sweep) {
+        match self.attempt_on_lane(backoff, text!("call.sweep"), sweep) {
             Err(TransferError::Target(error)) if error.is(Problem::Unsupported) => Ok(()),
             other => other.map(|_aborted| ()),
         }
@@ -293,7 +296,7 @@ impl Uploading<'_, '_> {
         }
         let object = object_plan(upload, &plan);
         let resume = Resume { upload_id };
-        let begun = self.attempt_on_lane(backoff, "Resuming the upload", || {
+        let begun = self.attempt_on_lane(backoff, text!("call.resume"), || {
             self.target.begin(&object, Some(&resume))
         });
         let session = match begun {
@@ -346,8 +349,7 @@ impl Uploading<'_, '_> {
             return Ok(None);
         }
         let remote = RemoteRef::named(journal.object.clone());
-        let asked =
-            self.attempt_on_lane(backoff, "Asking for the object", || self.target.stat(&remote));
+        let asked = self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(&remote));
         let stat = match asked {
             Ok(stat) => stat,
             Err(TransferError::Target(error)) if error.is(Problem::Missing) => return Ok(None),
@@ -419,7 +421,7 @@ impl Uploading<'_, '_> {
                 };
                 let thread = std::thread::Builder::new().name("bsp-upload-part".to_owned());
                 if let Err(error) = thread.spawn_scoped(scope, send) {
-                    book.fail(TransferError::File { what: "start a part's thread", source: error });
+                    book.fail(TransferError::file(text!("file.start_thread"))(error));
                     break;
                 }
             }
@@ -428,7 +430,7 @@ impl Uploading<'_, '_> {
         let now = file
             .metadata()
             .and_then(|meta| stamp_of(&meta))
-            .map_err(TransferError::file("read the file's length and time"))?;
+            .map_err(TransferError::file(text!("file.stamp")))?;
         if now == stamp { Ok(()) } else { Err(TransferError::FileChanged) }
     }
 
@@ -437,7 +439,7 @@ impl Uploading<'_, '_> {
         let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(part.number);
         let mut backoff = Backoff::new(seed);
         let len = u64::try_from(part.bytes.len()).unwrap_or(u64::MAX);
-        let sent = self.attempt(&mut backoff, "Sending a part", || {
+        let sent = self.attempt(&mut backoff, text!("call.part"), || {
             let mut body = Paced::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
             let piece = Piece {
                 number: part.number,
@@ -468,7 +470,7 @@ impl Uploading<'_, '_> {
     ) -> Result<Uploaded, TransferError> {
         // A session the target began without checksums is proven by size and ETag alone.
         let crc64nvme = run.crc64nvme();
-        let finished = self.attempt_on_lane(backoff, "Finishing the upload", || {
+        let finished = self.attempt_on_lane(backoff, text!("call.finish"), || {
             self.target.finish(&run.session, &run.parts, crc64nvme)
         });
         let remote = match finished {
@@ -480,7 +482,7 @@ impl Uploading<'_, '_> {
             Err(error) => return Err(error),
         };
         let stat =
-            self.attempt_on_lane(backoff, "Asking for the object", || self.target.stat(&remote))?;
+            self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(&remote))?;
         let md5s: Vec<Md5> = run.parts.iter().map(|part| part.md5).collect();
         let sent = Sent {
             size: stamp.size,
@@ -531,7 +533,7 @@ impl Uploading<'_, '_> {
         if session.upload_id.is_none() {
             return Ok(());
         }
-        match self.attempt_on_lane(backoff, "Aborting the upload", || self.target.abort(session)) {
+        match self.attempt_on_lane(backoff, text!("call.abort"), || self.target.abort(session)) {
             Err(TransferError::Target(error)) if error.is(Problem::Missing) => Ok(()),
             other => other,
         }

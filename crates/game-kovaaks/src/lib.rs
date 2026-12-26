@@ -21,6 +21,9 @@
 pub mod events;
 mod stats;
 
+bsp_i18n::catalog!("en", "de");
+
+use bsp_i18n::text;
 use bsp_integration::{Game, SourceAbout, StatsDef, StatsRoot};
 use bsp_model::game::GameSource;
 
@@ -38,7 +41,7 @@ pub const GAME: Game = Game {
     auto_clip_facts: &[],
     about: &[SourceAbout {
         source: GameSource::StatsFiles,
-        delivers: "Your new best scores",
+        delivers: text!("sources.runs"),
         fires: &["highscore"],
     }],
     hud_elements: &[],

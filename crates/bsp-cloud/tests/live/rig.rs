@@ -1,22 +1,21 @@
 //! One test's folder on this PC and in the bucket ([`Rig`]), and what the tests share to make
-//! files, uploads and rates.
+//! files and uploads.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use bsp_cloud::TargetId;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::{ObjectPlan, Piece, Probe, RemoteStat, Session, Target};
+use bsp_cloud::target::{Probe, Session, Target};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError, Uploaded};
-use bsp_cloud::verify::{Crc64Nvme, Md5, expected_etag};
+use bsp_cloud::verify::{Md5, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock as _, QpcClock, Timestamp};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::units::ByteSize;
 
 use super::{Live, Metered, ROOT, live};
 
@@ -28,7 +27,8 @@ pub struct Rig {
     pub live: &'static Live,
     pub dir: PathBuf,
     pub prefix: String,
-    pub clock: QpcClock,
+    /// Stands still: the transfers stamp their journals with it.
+    pub clock: ManualClock,
     pub stop: StopSignal,
     pub progress: Progress,
     pub owns_dir: bool,
@@ -44,16 +44,13 @@ impl Rig {
 
     pub fn at(dir: PathBuf, prefix: String, owns_dir: bool) -> Self {
         let (stop, progress) = (StopSignal::new(), Progress::new());
-        Self { live: live(), dir, prefix, clock: QpcClock, stop, progress, owns_dir }
+        let wall = WallTime::from_unix_millis(1_794_500_000_000);
+        let clock = ManualClock::new(Timestamp::from_hns(1), wall);
+        Self { live: live(), dir, prefix, clock, stop, progress, owns_dir }
     }
 
     pub fn say(&self, line: impl AsRef<str>) {
         self.live.say(line);
-    }
-
-    /// Seconds since `began`.
-    pub fn since(&self, began: Timestamp) -> f64 {
-        self.clock.now().since(began).as_secs_f64()
     }
 
     /// What the connection test found (path addressing, the endpoint's region).
@@ -95,11 +92,10 @@ impl Rig {
     pub fn transfer<T>(
         &self,
         target: &dyn Target,
-        rate: Option<Bitrate>,
         part_size: u64,
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
-        let pace = Pace::new(&self.clock, &self.stop, rate);
+        let pace = Pace::free(&self.clock, &self.stop);
         let mut transfer = Transfer::new(target, &pace, &self.progress);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
@@ -109,7 +105,6 @@ impl Rig {
         &self,
         target: &dyn Target,
         video: &Path,
-        rate: Option<Bitrate>,
         part_size: u64,
     ) -> Result<Uploaded, TransferError> {
         let text = |name: Option<&std::ffi::OsStr>| {
@@ -119,7 +114,7 @@ impl Rig {
         };
         let (id, journal) = (target_id(), self.journal(&text(video.file_stem())));
         let name = format!("cs2/{}", text(video.file_name()));
-        self.transfer(target, rate, part_size, |transfer| {
+        self.transfer(target, part_size, |transfer| {
             transfer.upload_file(&FileUpload {
                 clip: ClipId::from_u128(7),
                 target: &id,
@@ -129,59 +124,6 @@ impl Rig {
                 checksum: self.probe().stores_crc64nvme,
             })
         })
-    }
-
-    /// The bytes of a multipart upload of two parts of `part_size` and a short third.
-    pub fn hand_bytes(&self, name: &str, part_size: u64) -> Vec<u8> {
-        let part = usize::try_from(part_size).expect("the test's own files and names are sound");
-        fs::read(self.file(&format!("hand/{name}"), 2 * part + 1000))
-            .expect("the test's own files and names are sound")
-    }
-
-    /// A multipart upload of `bytes` in parts of `part_size`, made call by call: what the
-    /// target holds at its end, or the call that failed. A failed one is aborted.
-    pub fn by_hand(
-        &self,
-        target: &dyn Target,
-        name: &str,
-        bytes: &[u8],
-        part_size: u64,
-        checksum: bool,
-    ) -> Result<RemoteStat, String> {
-        let part = usize::try_from(part_size).unwrap_or(usize::MAX);
-        let plan = ObjectPlan {
-            name: format!("hand/{name}"),
-            size: ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
-            part_size: ByteSize::from_bytes(part_size),
-            checksum,
-        };
-        let session =
-            target.begin(&plan, None).map_err(|error| format!("CreateMultipartUpload: {error}"))?;
-        let rest = || {
-            let mut done = Vec::new();
-            for (number, chunk) in (1_u32..).zip(bytes.chunks(part)) {
-                let mut body = Cursor::new(chunk);
-                let piece = Piece {
-                    number,
-                    len: u64::try_from(chunk.len()).unwrap_or(u64::MAX),
-                    md5: Md5::of(chunk),
-                    crc64nvme: checksum.then(|| Crc64Nvme::of(chunk)),
-                    body: &mut body,
-                };
-                let sent = target.send(&session, piece);
-                done.push(sent.map_err(|error| format!("UploadPart {number}: {error}"))?);
-            }
-            let whole = checksum.then(|| Crc64Nvme::of(bytes));
-            let remote = target
-                .finish(&session, &done, whole)
-                .map_err(|error| format!("CompleteMultipartUpload: {error}"))?;
-            target.stat(&remote).map_err(|error| format!("HeadObject: {error}"))
-        };
-        let stat = rest();
-        if stat.is_err() {
-            self.live.seen("  aborting it", target.abort(&session));
-        }
-        stat
     }
 
     /// Removes what the test stored in the bucket and ends it (`live`, Cleanup and Lines).
@@ -222,14 +164,4 @@ pub fn etag_of(bytes: &[u8], part_size: u64) -> String {
 
 pub fn ids(uploads: &[Session]) -> BTreeSet<String> {
     uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
-}
-
-/// `megabytes` in `seconds` as a rate.
-pub fn rate_of(bytes: usize, seconds: f64) -> String {
-    let megabytes = f64::from(u32::try_from(bytes).unwrap_or(u32::MAX)) / 1e6;
-    format!(
-        "{megabytes:.1} MB in {seconds:.2} s = {:.1} MB/s = {:.0} Mbit/s",
-        megabytes / seconds,
-        megabytes * 8.0 / seconds
-    )
 }

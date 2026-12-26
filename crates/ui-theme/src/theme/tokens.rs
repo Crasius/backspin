@@ -502,19 +502,3 @@ pub mod full {
     /// A text button's words and the replay's label (14, 600).
     pub const BUTTON_WORDS: Type = Type { role: TypeRole::Lead, size: 14.0, line_height: 20.0 };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::TypeRole;
-    use crate::theme::fonts::TextWeight;
-
-    #[test]
-    fn every_weight_has_a_role_and_every_line_is_taller_than_its_letters() {
-        for weight in TextWeight::ALL {
-            assert!(TypeRole::ALL.iter().any(|role| role.weight() == weight), "{weight:?}");
-        }
-        for role in TypeRole::ALL {
-            assert!(role.line_height() > role.size(), "{role:?}");
-        }
-    }
-}

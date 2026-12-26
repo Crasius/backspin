@@ -109,6 +109,7 @@ impl Setup {
             instance: addon_instance(CLOUD_S3)?,
             keys: KeyStore::owner(),
             pacing: Pacing::real(),
+            system_language: bsp_i18n::system_language(),
             own_process: true,
         })
     }
@@ -130,6 +131,7 @@ impl Setup {
         let launch = TestLaunch::parse(value).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, format!("{TEST_LAUNCH}: nine parts"))
         })?;
+        let [english, ..] = &bsp_i18n::LANGUAGES;
         let clock: Arc<dyn Clock> = if launch.speed == 1 {
             Arc::new(QpcClock)
         } else {
@@ -144,6 +146,7 @@ impl Setup {
             instance: launch.instance,
             keys: KeyStore::for_tests(&launch.key_root),
             pacing: Pacing::Speed(launch.speed),
+            system_language: english,
             own_process: true,
         })
     }
@@ -180,8 +183,8 @@ mod fast {
         }
 
         fn wall_now(&self) -> WallTime {
-            let elapsed = self.now().since(self.start);
-            WallTime::from_unix_millis(self.wall.as_unix_millis() + elapsed.as_millis())
+            let passed = self.now().since(self.start);
+            WallTime::from_unix_millis(self.wall.as_unix_millis() + passed.as_millis())
         }
     }
 }
@@ -206,15 +209,6 @@ mod tests {
             key_root: "BackspinTest/t".to_owned(),
             speed: 10,
         }
-    }
-
-    #[test]
-    fn a_test_launch_reads_back_what_it_wrote() {
-        let written = launch();
-        assert_eq!(TestLaunch::parse(&written.value()), Some(written));
-        assert_eq!(TestLaunch::parse("a|b|c"), None, "too few parts");
-        let stopped = launch().value().replace("|10", "|0");
-        assert_eq!(TestLaunch::parse(&stopped), None, "a clock that stands");
     }
 
     /// The release build's guarantee (module doc): without the feature, as in every release

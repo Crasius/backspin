@@ -8,12 +8,13 @@ use bsp_model::time::Timestamp;
 
 use super::{RETRY_EVERY, label};
 
-/// What [`LogWatch`] needs of a tail thread: [`LogTailThread`] in the recorder.
+/// What [`LogWatch`] needs of a tail thread: [`LogTailThread`] in the recorder, in a test one
+/// that starts none.
 pub(in crate::control) trait LogWorker {
     /// The game whose log it reads.
     fn game(&self) -> &GameId;
     /// Stops it and waits until it ended; its counters.
-    fn join(self) -> LogCounts;
+    fn join(self: Box<Self>) -> LogCounts;
 }
 
 impl LogWorker for LogTailThread {
@@ -21,8 +22,8 @@ impl LogWorker for LogTailThread {
         LogTailThread::game(self)
     }
 
-    fn join(self) -> LogCounts {
-        LogTailThread::join(self)
+    fn join(self: Box<Self>) -> LogCounts {
+        LogTailThread::join(*self)
     }
 }
 
@@ -37,25 +38,20 @@ pub(in crate::control) struct LogSeen {
 
 /// One wanted game's tail: its thread while it runs, what was heard of it, and when a tail that
 /// did not start is tried again.
-struct Tail<W> {
+struct Tail {
     game: GameId,
-    running: Option<W>,
+    running: Option<Box<dyn LogWorker>>,
     seen: LogSeen,
     retry: Option<Timestamp>,
 }
 
 /// The tail threads of the runs' games on the control thread.
-pub(in crate::control) struct LogWatch<W = LogTailThread> {
-    tails: Vec<Tail<W>>,
+#[derive(Default)]
+pub(in crate::control) struct LogWatch {
+    tails: Vec<Tail>,
 }
 
-impl<W> Default for LogWatch<W> {
-    fn default() -> Self {
-        Self { tails: Vec::new() }
-    }
-}
-
-impl<W: LogWorker> LogWatch<W> {
+impl LogWatch {
     /// Runs exactly the threads of the games `wanted` at `now`: joins the threads of games no
     /// longer wanted and starts each wanted one with `start`; `fail` takes what failed and why,
     /// for `CommandFailed`. Returns the games whose tail it stopped.
@@ -63,7 +59,7 @@ impl<W: LogWorker> LogWatch<W> {
         &mut self,
         wanted: &[&'static Game],
         now: Timestamp,
-        mut start: impl FnMut(&'static Game, &'static LogDef) -> Result<W, String>,
+        mut start: impl FnMut(&'static Game, &'static LogDef) -> Result<Box<dyn LogWorker>, String>,
         mut fail: impl FnMut(&str, String),
     ) -> Vec<GameId> {
         let wanted: Vec<(&'static Game, &'static LogDef)> =
@@ -149,7 +145,7 @@ impl<W: LogWorker> LogWatch<W> {
 }
 
 /// Stops `thread` and waits for it, logged.
-fn stop_logged<W: LogWorker>(thread: W) {
+fn stop_logged(thread: Box<dyn LogWorker>) {
     let name = label(thread.game());
     let LogCounts { looks, bytes, lines, facts, files, failures } = thread.join();
     tracing::info!(
@@ -159,18 +155,18 @@ fn stop_logged<W: LogWorker>(thread: W) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    /// A thread that ran and stopped at once.
-    struct Ran(GameId);
+    /// A tail that starts no thread and reads no file.
+    pub(in crate::control) struct Ran(pub(in crate::control) GameId);
 
     impl LogWorker for Ran {
         fn game(&self) -> &GameId {
             &self.0
         }
 
-        fn join(self) -> LogCounts {
+        fn join(self: Box<Self>) -> LogCounts {
             LogCounts::default()
         }
     }
@@ -182,14 +178,17 @@ mod tests {
     #[test]
     fn a_tail_starts_for_a_wanted_game_retries_after_a_failure_and_stops_when_not_wanted() {
         let valorant = bsp_games::by_id(&GameId::new("valorant")).expect("a registered log game");
-        let mut watch = LogWatch::<Ran>::default();
+        let mut watch = LogWatch::default();
         let mut failures = Vec::new();
         let refuse = |_: &'static Game, _: &'static LogDef| Err("no folder".to_owned());
         watch.follow(&[valorant], at(0), refuse, |what, why| failures.push((what.to_owned(), why)));
         assert_eq!(failures, [("VALORANT integration".to_owned(), "no folder".to_owned())]);
         assert!(!watch.watches(&valorant.game_id()) && !watch.retry_due(at(29)));
         assert!(watch.retry_due(at(30)));
-        let start = |game: &'static Game, _: &'static LogDef| Ok(Ran(game.game_id()));
+        let start = |game: &'static Game, _: &'static LogDef| {
+            let thread: Box<dyn LogWorker> = Box::new(Ran(game.game_id()));
+            Ok(thread)
+        };
         watch.follow(&[valorant], at(30), start, |_, _| panic!("no failure"));
         assert!(watch.watches(&valorant.game_id()));
         assert_eq!(watch.seen(&valorant.game_id()), Some(&LogSeen::default()), "not read yet");

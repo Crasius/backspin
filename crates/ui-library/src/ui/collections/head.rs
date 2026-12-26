@@ -13,6 +13,7 @@
 //! The wall keeps its day groups under the head (a long collection still reads by date, and the
 //! wall stays one component).
 
+use bsp_i18n::t;
 use bsp_model::collection::{Collection, CollectionId};
 use bsp_model::game::GameId;
 use egui::accesskit::Role;
@@ -20,7 +21,7 @@ use egui::{Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons};
-use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::{menu, toggles};
 use ui_widgets::feedback::states::{self, Ways};
 use ui_widgets::{focus, glyph};
@@ -97,15 +98,15 @@ fn title_row(
     let size = vec2(tokens::HEAD_CONTROL, tokens::HEAD_CONTROL);
     let more = Rect::from_center_size(pos2(rect.right() - size.x / 2.0, middle), size);
     let more = ui_widgets::within(ui, more, |ui| {
-        Button::icon(icons::DOTS_THREE, "Collection actions").head().show(ui)
+        Button::icon(icons::DOTS_THREE, t!("collections.actions")).head().show(ui)
     });
     if more.clicked() {
         menu::toggle_below(ui, &more);
     }
     let entries = [
-        menu::Entry::item("Rename").shortcut("F2"),
-        menu::Entry::item("New sub-collection").shortcut("Ctrl+Shift+N"),
-        menu::Entry::item("Delete").shortcut("Del").danger(),
+        menu::Entry::item(t!("collections.rename")).shortcut("F2"),
+        menu::Entry::item(t!("collections.new_sub")).shortcut("Ctrl+Shift+N"),
+        menu::Entry::item(t!("collections.delete")).shortcut("Del").danger(),
     ];
     let now = ui.input(|input| input.time);
     match menu::context_menu(ui, &more, &entries) {
@@ -130,12 +131,12 @@ fn switch(
     id: CollectionId,
     palette: &Palette,
 ) {
-    const LABEL: &str = "Include sub-collections";
+    let label = t!("collections.with_subs");
     let size = tokens::SWITCH;
     let place = Rect::from_center_size(pos2(right - tokens::SPACE_M - size.x / 2.0, middle), size);
     let mut is_on = page.state.collections.with_subs(id);
-    let response = ui_widgets::within(ui, place, |ui| toggles::switch(ui, &mut is_on, LABEL));
-    let words = text::line(ui, LABEL, TypeRole::Body.font(), palette.text_primary, rect.width());
+    let response = ui_widgets::within(ui, place, |ui| toggles::switch(ui, &mut is_on, label));
+    let words = text::line(ui, label, TypeRole::Body.font(), palette.text_primary, rect.width());
     let at = pos2(place.left() - tokens::SPACE_S - words.size().x, middle - words.size().y / 2.0);
     ui.painter().galley(at, words, palette.text_primary);
     if response.changed() {
@@ -167,7 +168,7 @@ fn rule_line(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, id: CollectionId, pal
     let Some(filter) = filter else {
         let galley = text::line(
             ui,
-            "Only clips you add",
+            t!("collections.only_by_hand"),
             TypeRole::Body.font(),
             palette.text_secondary,
             right - x,
@@ -187,7 +188,7 @@ fn rule_line(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, id: CollectionId, pal
         .map(|rule| (rule, words::value(&filter, rule, &words_of)))
         .collect();
     let sentence = sentence(&parts);
-    x = word(ui, (x, middle), "Clips", palette.text_secondary) + WORD_GAP;
+    x = word(ui, (x, middle), t!("rule.clips"), palette.text_secondary) + WORD_GAP;
     let mut opened = None;
     for (rule, value) in &parts {
         let lead = text::line(
@@ -227,13 +228,16 @@ fn right_end(
     (id, has_rules): (CollectionId, bool),
     palette: &Palette,
 ) -> f32 {
+    let label = t!("collections.add_rule");
+    // The button's room, wider where the language's word asks for more.
+    let room = buttons::width_of(ui, label, true).max(68.0);
     let add = Rect::from_min_max(
-        pos2(rect.right() - 72.0, rect.top() + 4.0),
+        pos2(rect.right() - 4.0 - room, rect.top() + 4.0),
         pos2(rect.right() - 4.0, rect.bottom() - 4.0),
     );
     let can_change = page.shelf.can_change();
     let add_response = ui_widgets::within(ui, add, |ui| {
-        ui.add_enabled_ui(can_change, |ui| Button::subtle("Rule").with_icon(icons::PLUS).show(ui))
+        ui.add_enabled_ui(can_change, |ui| Button::subtle(label).with_icon(icons::PLUS).show(ui))
             .inner
     });
     if add_response.clicked() {
@@ -242,7 +246,7 @@ fn right_end(
     let mut right = add_response.rect.left() - PART_GAP;
     let by_hand = page.shelf.index.by_hand(id);
     if has_rules && by_hand > 0 {
-        let hand = format!("and {by_hand} added by hand");
+        let hand = t!("collections.by_hand", count = by_hand);
         let galley = text::line(ui, &hand, TypeRole::Body.font(), palette.text_secondary, 220.0);
         right -= galley.size().x;
         let at = pos2(right, rect.center().y - galley.size().y / 2.0);
@@ -255,7 +259,7 @@ fn right_end(
 /// "Clips from Counter-Strike 2 with an ace": the whole sentence, for the tooltip of a cut line.
 fn sentence(parts: &[(Rule, String)]) -> String {
     let words = parts.iter().map(|(rule, value)| format!("{} {value}", rule.lead()));
-    std::iter::once("Clips".to_owned()).chain(words).collect::<Vec<_>>().join(" ")
+    std::iter::once(t!("rule.clips").to_owned()).chain(words).collect::<Vec<_>>().join(" ")
 }
 
 /// Paints `words` at `x` on `middle`; where they end.
@@ -300,7 +304,7 @@ fn value_button(
     );
     ui.painter().extend(dashes);
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
-    let tip = format!("Change the rule \u{201c}{}\u{201d}", rule.name());
+    let tip = t!("collections.change_rule", rule = rule.name());
     response.on_hover_text(tip)
 }
 
@@ -316,12 +320,10 @@ pub(in crate::ui) fn empty_state(ui: &mut Ui, page: &mut Page<'_>) -> bool {
         return false;
     };
     let name = held.name().to_owned();
-    let title = format!("{name} has no clips yet");
-    let detail = format!(
-        "Select clips in All clips and press C, or drag them onto {name} in the list. A rule \
-         fills it by itself."
-    );
-    if states::empty(ui, icons::STACK, (&title, &detail), Ways::one("Go to all clips")).is_some() {
+    let title = t!("collections.empty.title", name = &name);
+    let detail = t!("collections.empty.detail", name);
+    let way = Ways::one(t!("collections.empty.way"));
+    if states::empty(ui, icons::STACK, (&title, &detail), way).is_some() {
         page.filter.drop_field(Field::Collection);
     }
     true

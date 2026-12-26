@@ -43,6 +43,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::settings::LineMeasurement;
+use bsp_i18n::kept;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -139,7 +140,7 @@ pub fn measure_line(
     probe.enter(Step::Starting, probe.clock.now());
     clear_leftovers(probe.target).map_err(|error| probe.failed(error))?;
     let first = counters.sample(probe.clock.now()).map_err(|error| {
-        MeasureError::Line(format!("The network adapter's counters cannot be read: {error}."))
+        MeasureError::Line(kept!("measure.no_counters", error = error.to_string()))
     })?;
     let upload = upload_rate(probe, counters)?;
     let at = probe.clock.wall_now();
@@ -280,7 +281,7 @@ fn send_parts(
     if let Some(failure) = tally.failure {
         return Err(failure);
     }
-    let nothing = || MeasureError::Line("The upload to the target moved no bytes.".to_owned());
+    let nothing = || MeasureError::Line(kept!("measure.nothing_sent"));
     if let Some((bytes, at)) = tally.confirmed {
         return rate_of(bytes, at.since(start)).ok_or_else(nothing);
     }
@@ -314,7 +315,7 @@ pub fn measure_download(probe: &Probe<'_>, copy: &KnownCopy) -> Result<Bitrate, 
     }
     rate_of(got, probe.clock.now().since(start))
         .filter(|rate| rate.as_bps() > 0)
-        .ok_or_else(|| MeasureError::Line("The read from the target moved no bytes.".to_owned()))
+        .ok_or_else(|| MeasureError::Line(kept!("measure.nothing_read")))
 }
 
 /// `len` bytes no stage on the way can shrink: a xorshift sequence.

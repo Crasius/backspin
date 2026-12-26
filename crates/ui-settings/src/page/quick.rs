@@ -1,7 +1,7 @@
 //! What the app's quick settings (the popover under the library head's recorder state) ask of the
 //! settings: a game's page or the Add a game dialog opened from outside, a game's picture, the few
 //! settings they edit in place ([`Knob`]), what an hour of play takes with them ([`per_hour`]), the
-//! microphone chosen in one dropdown, and the restart that waits for Apply.
+//! microphone chosen in one dropdown, the app's language, and the restart that waits for Apply.
 //!
 //! **One write path.** A knob is the Settings page's own row control (`crate::ui::bind`), drawn
 //! with the page's widgets, values and ranges, and committed through the page's commit: saved at
@@ -18,7 +18,10 @@
 //! **The microphone.** One list: "Off", then the Audio page's list (the Windows default first,
 //! then every other device). It reads and writes the scope's values as a knob does.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::game::GameId;
+#[cfg(any(test, feature = "test-support"))]
+use bsp_model::settings::LanguageChoice;
 use bsp_model::settings::{GameField, Settings};
 use egui::{Context, Id, TextureHandle, Ui};
 
@@ -31,7 +34,7 @@ use crate::ui::game::Tab;
 use crate::ui::table::RowId;
 
 /// The word of the list's first entry.
-pub const MICROPHONE_OFF: &str = "Off";
+pub const MICROPHONE_OFF: Text = text!("quick.microphone_off");
 
 /// A setting the quick settings edit in place, with the Settings page's control for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,21 +115,21 @@ fn shown(settings: &SettingsPage, scope: Scope<'_>) -> Settings {
 /// The row's label: the Settings page's words for it.
 pub fn label(settings: &SettingsPage, knob: Knob, scope: Scope<'_>) -> &'static str {
     match knob {
-        Knob::Capture => "Record",
-        Knob::Resolution => "Resolution",
-        Knob::FrameRate => "Frame rate",
-        Knob::QualityBy => "Quality",
+        Knob::Capture => t!("row.record"),
+        Knob::Resolution => t!("row.resolution"),
+        Knob::FrameRate => t!("row.frame_rate"),
+        Knob::QualityBy => t!("row.quality"),
         Knob::Rate => {
             let shown = shown(settings, scope);
             crate::texts::rate_words(&shown, settings.gpus(), settings.screen()).0
         }
-        Knob::KeepLast => "Keep the last",
-        Knob::OtherApps => "Other apps' sound",
+        Knob::KeepLast => t!("row.keep_last"),
+        Knob::OtherApps => t!("quick.other_apps"),
     }
 }
 
 /// The label of the row under the rate that says what an hour of play takes.
-pub const PER_HOUR: &str = "Per hour of play";
+pub const PER_HOUR: Text = text!("quick.per_hour");
 
 /// What an hour of play takes with the values of `scope`: "About 27 GB" (`logic::lists::quality`).
 pub fn per_hour(settings: &SettingsPage, scope: Scope<'_>) -> String {
@@ -231,7 +234,7 @@ pub fn game_art(
 pub fn microphones_for(settings: &SettingsPage, scope: Scope<'_>) -> Microphones {
     let values = shown(settings, scope);
     let choices = crate::texts::microphones(&values, settings.devices());
-    let mut labels = vec![MICROPHONE_OFF.to_owned()];
+    let mut labels = vec![MICROPHONE_OFF.get().to_owned()];
     labels.extend(choices.entries.into_iter().map(|(words, _)| words));
     let selected = match (values.audio.microphone, choices.selected) {
         (false, _) => 0,
@@ -289,6 +292,15 @@ pub fn set_microphone(
     settings.commit(field, When::Now, now);
     settings.last_game = game;
     MicrophoneSet::Changed
+}
+
+/// Chooses the app's language as General's row does, on whatever page the app stands.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_language(settings: &mut SettingsPage, choice: LanguageChoice, now: f64) {
+    if settings.draft.general.language != choice {
+        settings.draft.general.language = choice;
+        settings.commit(Field::Language, When::Now, now);
+    }
 }
 
 /// Whether a change waits for Apply or Undo (`logic::live`), on any page or in the popover.

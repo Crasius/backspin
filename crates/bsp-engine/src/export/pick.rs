@@ -52,6 +52,12 @@ impl Pick {
         Self { shown }
     }
 
+    /// Shows the first frame `count` times more, before all others.
+    pub(crate) fn hold(&mut self, count: usize) {
+        let first = self.shown.first().copied().unwrap_or(0);
+        self.shown.splice(0..0, std::iter::repeat_n(first, count));
+    }
+
     /// The frames of the new file.
     pub(crate) fn frames(&self) -> usize {
         self.shown.len()
@@ -84,6 +90,13 @@ mod tests {
 
     fn steps(pick: &Pick) -> Vec<u32> {
         pick.shown.windows(2).map(|pair| pair[1] - pair[0]).collect()
+    }
+
+    #[test]
+    fn a_held_first_frame_shows_before_all_others() {
+        let mut pick = Pick::every(3);
+        pick.hold(4);
+        assert_eq!((pick.frames(), pick.shows(0), pick.shows(1), pick.shows(2)), (7, 5, 1, 1));
     }
 
     #[test]

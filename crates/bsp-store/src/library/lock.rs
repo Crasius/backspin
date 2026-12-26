@@ -53,12 +53,12 @@ pub(crate) struct ClipLock {
 impl ClipLock {
     /// Takes the lock of `clip`, waiting up to [`WAIT`] for another writer.
     pub(crate) fn take(clip: ClipId) -> io::Result<Self> {
-        Self::take_within(clip, WAIT)
+        Self::take_within(clip, Some(WAIT))
     }
 
-    /// Takes the lock of `clip`, waiting up to `wait` for another writer: [`Self::take`] with
-    /// its bound, a test with a short one.
-    fn take_within(clip: ClipId, wait: Duration) -> io::Result<Self> {
+    /// [`Self::take`] with its bound; without one it waits until the lock is free, as the race
+    /// of two processes does.
+    pub(super) fn take_within(clip: ClipId, wait: Option<Duration>) -> io::Result<Self> {
         HeldMutex::take(&name(clip), wait).map(|held| Self { _held: held })
     }
 }

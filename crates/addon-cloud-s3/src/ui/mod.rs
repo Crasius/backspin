@@ -46,11 +46,12 @@ use bsp_addon::message::Status;
 use bsp_addon::message::status::InFlight;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
+use bsp_i18n::Kept;
 
 /// What the last save or connection test came to, for the line under "Save and test".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Test {
-    /// Saved; the test runs once no game runs.
+    /// Saved; the test starts in the next round.
     Waiting,
     /// The test runs now.
     Testing,
@@ -58,7 +59,7 @@ pub(crate) enum Test {
         can_delete: bool,
     },
     /// The test, the save or the key store failed; why, in the user's words.
-    Failed(String),
+    Failed(Kept),
 }
 
 /// What the settings page shows (module doc).

@@ -7,14 +7,12 @@
 
 use bsp_media::test_support::frames;
 use bsp_model::time::{Clock, TimeSpan};
-use bsp_testkit::Watchdog;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, ViewportCommand};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, Mode, Neighbour, OpenClip, Shows};
 use ui_player::PlayerState;
 
-use crate::DEADLINE;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
@@ -95,7 +93,6 @@ fn field_value(rig: &Rig, name: &str) -> Option<String> {
 
 #[test]
 fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
-    let _watchdog = Watchdog::new("viewer parts", DEADLINE);
     let (mut rig, _) = viewer("viewer-parts");
     rig.settle("the three strips", |shell| shell.editor().held_strips() == 3);
     for words in ["Counter-Strike 2, today 22:20", "2 of 3", "0:00 / 0:03", HINT] {
@@ -153,7 +150,6 @@ fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
 /// chevrons beside it, and the key hint line under it.
 #[test]
 fn the_viewer_stands_over_the_scrim_with_two_cards_and_the_chevrons_beside_the_card() {
-    let _watchdog = Watchdog::new("viewer overlay", DEADLINE);
     let (rig, _) = viewer("viewer-overlay");
     let places = rig.places();
     let around = places.around;
@@ -182,7 +178,6 @@ fn the_viewer_stands_over_the_scrim_with_two_cards_and_the_chevrons_beside_the_c
 /// panel's ground closes nothing.
 #[test]
 fn close_escape_and_a_click_on_the_scrim_go_back_to_the_library() {
-    let _watchdog = Watchdog::new("viewer close", DEADLINE);
     let (mut rig, _) = viewer("viewer-close");
     let closes =
         |rig: &Rig| rig.shell().actions.iter().filter(|a| **a == EditorAction::Close).count();
@@ -207,7 +202,6 @@ fn close_escape_and_a_click_on_the_scrim_go_back_to_the_library() {
 
 #[test]
 fn the_pager_and_left_and_right_open_the_neighbours_and_say_why_at_the_end() {
-    let _watchdog = Watchdog::new("viewer pager", DEADLINE);
     let (mut rig, next) = viewer("viewer-pager");
     rig.harness.get_by_role_and_label(Role::Button, "Previous clip: Round 2 (Left)").click();
     rig.harness.step();
@@ -232,7 +226,6 @@ fn the_pager_and_left_and_right_open_the_neighbours_and_say_why_at_the_end() {
 /// fake clock, and the frame decoded ahead stands until the player's own lands.
 #[test]
 fn next_shows_the_next_clips_first_frame_at_once_and_plays_on_when_it_played() {
-    let _watchdog = Watchdog::new("viewer next", DEADLINE);
     let (mut rig, next) = viewer("viewer-next");
     rig.press(Key::Space);
     assert!(rig.shell().editor().has_first_frame(&next.entry), "decoded ahead");
@@ -252,7 +245,6 @@ fn next_shows_the_next_clips_first_frame_at_once_and_plays_on_when_it_played() {
 
 #[test]
 fn a_paused_clip_opens_the_next_paused() {
-    let _watchdog = Watchdog::new("viewer paused next", DEADLINE);
     let (mut rig, next) = viewer("viewer-paused-next");
     open_next(&mut rig, &next);
     rig.settle("the next clip ready", |shell| shell.editor().player().shown().is_some());
@@ -271,7 +263,6 @@ fn is_lit(rig: &Rig, name: &str) -> bool {
 /// 26.4 s, headshot 32.5 s at 30 fps), and the row gone to is lit while paused.
 #[test]
 fn j_and_l_and_the_moments_land_two_seconds_before_and_shift_with_an_arrow_seeks_five_seconds() {
-    let _watchdog = Watchdog::new("viewer moments", DEADLINE);
     let mut rig = Rig::new("viewer-moments", BOARD, Setup::labels(Labels::Off));
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     rig.open_entry(entry);
@@ -301,7 +292,6 @@ fn j_and_l_and_the_moments_land_two_seconds_before_and_shift_with_an_arrow_seeks
 /// Regression: a frame that found the player at the file's end left it there, past the last frame.
 #[test]
 fn the_viewer_plays_the_whole_clip_and_stops_on_its_last_frame() {
-    let _watchdog = Watchdog::new("viewer whole clip", DEADLINE);
     let mut rig = Rig::open("viewer-whole", Labels::Off);
     assert_eq!(rig.shell().editor().player().position(), frames(0), "it opens on the start");
 
@@ -326,7 +316,6 @@ fn the_viewer_plays_the_whole_clip_and_stops_on_its_last_frame() {
 
 #[test]
 fn f_e_f2_delete_ctrl_c_and_escape_do_what_the_keys_board_says() {
-    let _watchdog = Watchdog::new("viewer keys", DEADLINE);
     let mut rig = Rig::open("viewer-keys", Labels::Off);
     rig.press(Key::F);
     rig.settle("the favourite", |shell| {
@@ -371,7 +360,6 @@ fn f_e_f2_delete_ctrl_c_and_escape_do_what_the_keys_board_says() {
 
 #[test]
 fn the_name_field_renames_the_clip_and_escape_puts_the_name_back() {
-    let _watchdog = Watchdog::new("viewer name", DEADLINE);
     let mut rig = Rig::open("viewer-name", Labels::Off);
     rig.harness.get_by_role_and_label(Role::TextInput, NAME).click();
     rig.harness.run_steps(2);
@@ -404,7 +392,6 @@ fn the_name_field_renames_the_clip_and_escape_puts_the_name_back() {
 
 #[test]
 fn a_tag_is_added_with_its_field_and_taken_off_with_its_cross() {
-    let _watchdog = Watchdog::new("viewer tags", DEADLINE);
     let mut rig = Rig::open("viewer-tags", Labels::Off);
     rig.harness.get_by_role_and_label(Role::Button, "Find or create a tag").click();
     rig.harness.run_steps(2);
@@ -428,7 +415,6 @@ fn a_tag_is_added_with_its_field_and_taken_off_with_its_cross() {
 
 #[test]
 fn the_viewer_adds_multiple_tags_in_one_edit_and_undo_restores_the_original_list() {
-    let _watchdog = Watchdog::new("batch tags", DEADLINE);
     let mut rig = Rig::open("batch-tags", Labels::Off);
     rig.harness.get_by_role_and_label(Role::Button, "All Tags").click();
     rig.harness.run_steps(3);
@@ -453,7 +439,6 @@ fn the_viewer_adds_multiple_tags_in_one_edit_and_undo_restores_the_original_list
 
 #[test]
 fn the_panels_buttons_mark_the_favourite_copy_show_and_delete_the_clip() {
-    let _watchdog = Watchdog::new("viewer header", DEADLINE);
     let mut rig = Rig::open("viewer-header", Labels::Off);
     rig.harness.get_by_role_and_label(Role::Button, "Favourite").click();
     rig.settle("the favourite", |shell| {
@@ -488,7 +473,6 @@ fn the_panels_buttons_mark_the_favourite_copy_show_and_delete_the_clip() {
 
 #[test]
 fn full_screen_comes_from_its_button_and_a_double_click_and_escape_leaves_it_first() {
-    let _watchdog = Watchdog::new("viewer full screen", DEADLINE);
     let mut rig = Rig::open("viewer-fullscreen", Labels::Off);
     let sent = |rig: &Rig, on: bool| {
         let commands = &rig.harness.output().viewport_output[&egui::ViewportId::ROOT].commands;
@@ -538,7 +522,6 @@ fn double_click_picture(rig: &mut Rig) {
 /// A click on the picture plays and pauses as Space does.
 #[test]
 fn a_click_on_the_picture_plays_and_pauses() {
-    let _watchdog = Watchdog::new("viewer picture click", DEADLINE);
     let (mut rig, _) = viewer("viewer-picture-click");
     let centre = rig.places().picture.center();
     rig.click_at(centre);
@@ -557,7 +540,6 @@ fn a_click_on_the_picture_plays_and_pauses() {
 /// press, and plays nothing; a click after it still plays.
 #[test]
 fn a_drag_of_the_picture_drags_the_clips_file_and_a_click_still_plays() {
-    let _watchdog = Watchdog::new("viewer picture drag", DEADLINE);
     let (mut rig, _) = viewer("viewer-picture-drag");
     let path = rig.entry.video_path.clone();
     let centre = rig.places().picture.center();
@@ -590,7 +572,6 @@ fn a_drag_of_the_picture_drags_the_clips_file_and_a_click_still_plays() {
 /// "," and "." and the control row's frame buttons step one frame, inside the kept part.
 #[test]
 fn the_frame_keys_and_buttons_step_one_frame() {
-    let _watchdog = Watchdog::new("viewer frame step", DEADLINE);
     let (mut rig, _) = viewer("viewer-frame-step");
     rig.press(Key::Period);
     rig.settle_on(1);
@@ -612,7 +593,6 @@ fn the_frame_keys_and_buttons_step_one_frame() {
 /// Trim's Left and Right open the neighbours as the Viewer's do; the new clip opens in Trim.
 #[test]
 fn trims_arrows_open_the_previous_and_next_clip() {
-    let _watchdog = Watchdog::new("trim arrows", DEADLINE);
     let (mut rig, next) = viewer("trim-arrows");
     rig.press(Key::E);
     assert_eq!(rig.shell().editor().mode(), Mode::Trim);
@@ -624,7 +604,6 @@ fn trims_arrows_open_the_previous_and_next_clip() {
 
 #[test]
 fn the_viewers_keys_wait_while_the_name_field_has_the_keyboard() {
-    let _watchdog = Watchdog::new("viewer typing", DEADLINE);
     let (mut rig, _) = viewer("viewer-typing");
     rig.press(Key::F2);
     rig.harness.step();

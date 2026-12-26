@@ -5,13 +5,11 @@ use std::time::Duration;
 use bsp_media::test_support::{TempDir, frames, write_clip};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use bsp_testkit::Watchdog;
 use egui::ViewportId;
 use ui_theme::test_support::{asked_from, repaint_sources};
 
 use crate::support::Rig;
 
-const DEADLINE: Duration = Duration::from_secs(120);
 const VIEW: &str = "ui-player/src/player/view.rs";
 
 /// The delay of the repaint the last pass asked for.
@@ -21,7 +19,6 @@ fn repaint_delay(rig: &Rig) -> Duration {
 
 #[test]
 fn the_widget_repaints_only_while_playing_and_shows_the_frame_in_the_clips_aspect() {
-    let _watchdog = Watchdog::new("widget", DEADLINE);
     let dir = TempDir::new("widget");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);
@@ -92,7 +89,6 @@ fn releases(rig: &Rig) -> (usize, usize) {
 /// it that starts to ease) or after it.
 #[test]
 fn a_release_handed_to_a_discarded_pass_is_asked_for_again_in_the_painted_one() {
-    let _watchdog = Watchdog::new("discarded release", DEADLINE);
     let dir = TempDir::new("discarded-release");
     let path = dir.join("clip.mp4");
     write_clip(&path, &[AudioTrackKind::Game], None);

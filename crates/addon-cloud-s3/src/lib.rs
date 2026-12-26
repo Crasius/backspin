@@ -50,7 +50,7 @@
 //! # Waking
 //! The control thread sleeps in its mailbox for as long as nothing can change:
 //! - **While a game runs**, without a timer: it wakes on the recorder's status, once a second,
-//!   and does nothing but note it. No file is read, no socket is open, no name is resolved.
+//!   and does nothing but note it. By itself it reads no file, opens no socket and resolves no name.
 //! - **With nothing due**, until the plan's next change, at most 15 minutes.
 //! - **Paused, or the module's gate closed**, until the app says otherwise.
 //! - **Waiting for the minute without a game or for the quiet line, and while a clip goes
@@ -61,8 +61,7 @@
 //! the round right after it closes the game gate and stops every job the add-on started by
 //! itself: each one's stop signal ends its waits, and hanging up closes all their
 //! connections at once, so no byte of theirs leaves after that. An upload the user started by
-//! hand has connections of its own and goes on (`upload::jobs`). The end-to-end check
-//! measures the time from the report to the stopped job (`tests/e2e.rs`).
+//! hand has connections of its own and goes on (`upload::jobs`).
 //!
 //! # Yielding
 //! Below-normal priority for every thread but a view's, background processing mode for the
@@ -73,7 +72,10 @@
 //! Nothing here touches another process (rule `anticheat`): the game's state is the
 //! recorder's word on its pipe. Every connection is `bsp-cloud`'s, to the configured target
 //! only (rule `desktop`, Network); this crate opens no socket and resolves no name itself.
-//! While a game runs it connects only to serve a stream the app opened.
+//! While a game runs only what it uploads by itself waits, and what that needs: the speed test and
+//! the sweep.
+
+bsp_i18n::catalog!("en", "de");
 
 mod addon;
 mod clip;

@@ -62,6 +62,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::units::ByteSize;
 
 use super::{
@@ -103,13 +104,8 @@ impl ShareTarget {
     /// [`Problem::BadSetup`] for a folder that is neither a UNC path with a share nor a drive's
     /// path. Building it touches nothing.
     pub fn new(folder: &str, login: Option<ShareLogin>) -> Result<Self, TargetError> {
-        let (root, share) = folder_of(folder).ok_or_else(|| {
-            TargetError::new(
-                Problem::BadSetup,
-                "the folder must be a network path like \\\\server\\share\\folder or a drive's \
-                 folder like Z:\\clips",
-            )
-        })?;
+        let (root, share) = folder_of(folder)
+            .ok_or_else(|| TargetError::new(Problem::BadSetup, text!("share.no_path")))?;
         Ok(Self {
             root,
             share,
@@ -139,7 +135,7 @@ impl ShareTarget {
         self.connect()?;
         crate::platform::free_space(&self.root)
             .map(ByteSize::from_bytes)
-            .map_err(|error| self.failed(&error, "Reading the free space"))
+            .map_err(|error| self.failed(&error, text!("share.free_space")))
     }
 
     /// Connects the share with the login, once (module doc, Access).
@@ -149,7 +145,7 @@ impl ShareTarget {
             return Ok(());
         }
         crate::platform::connect_share(share, login.user(), login.password())
-            .map_err(|error| of_io(&error, &format!("Connecting {share}")))?;
+            .map_err(|error| of_io(&error, kept!("share.connecting", share)))?;
         self.connected.store(true, Ordering::Release);
         Ok(())
     }
@@ -157,13 +153,12 @@ impl ShareTarget {
     /// `error` of a call that did `what`, in the contract's words (module doc, Errors). A
     /// missing file in a folder that is gone is the share's trouble; a share that cannot be
     /// reached or refuses is connected again before the next call.
-    fn failed(&self, error: &io::Error, what: &str) -> TargetError {
-        let mut failure = of_io(error, what);
+    fn failed(&self, error: &io::Error, what: impl Into<Kept>) -> TargetError {
+        let what = what.into();
+        let mut failure = of_io(error, what.clone());
         if failure.problem == Problem::Missing && !self.root.is_dir() {
-            failure = TargetError::new(
-                Problem::Unreachable,
-                format!("{what}: the folder {} cannot be reached", self.root.display()),
-            );
+            let why = kept!("share.unreachable", folder = self.root.display().to_string());
+            failure = TargetError::of_call(Problem::Unreachable, what, why);
         }
         if matches!(failure.problem, Problem::Unreachable | Problem::KeysRefused) {
             self.connected.store(false, Ordering::Release);
@@ -176,7 +171,8 @@ impl ShareTarget {
         let parts: Vec<&str> = name.split(['/', '\\']).collect();
         let safe = parts.iter().all(|part| !part.is_empty() && *part != "." && *part != "..");
         if !safe {
-            return Err(TargetError::new(Problem::Rejected, format!("{name:?} is no file name")));
+            let why = kept!("share.no_file_name", name = format!("{name:?}"));
+            return Err(TargetError::new(Problem::Rejected, why));
         }
         Ok(parts.iter().fold(self.root.clone(), |path, part| path.join(part)))
     }
@@ -193,9 +189,9 @@ impl ShareTarget {
     }
 
     /// `error` of a step; a hang-up is [`Problem::Stopped`].
-    fn stepped(&self, error: &io::Error, what: &str) -> TargetError {
+    fn stepped(&self, error: &io::Error, what: impl Into<Kept>) -> TargetError {
         if error.kind() == io::ErrorKind::Interrupted {
-            return TargetError::new(Problem::Stopped, format!("{what}: stopped"));
+            return TargetError::stopped(what);
         }
         self.failed(error, what)
     }
@@ -210,9 +206,11 @@ impl ShareTarget {
         let Some(id) = &session.upload_id else {
             return Ok((files::temp_of(&place, None), 0));
         };
-        let cut = self.cuts().get(id).copied().ok_or_else(|| {
-            TargetError::new(Problem::Missing, "the upload was not begun on this target")
-        })?;
+        let cut = self
+            .cuts()
+            .get(id)
+            .copied()
+            .ok_or_else(|| TargetError::new(Problem::Missing, text!("share.not_begun")))?;
         let offset = u64::from(number.saturating_sub(1)).saturating_mul(cut);
         Ok((files::temp_of(&place, Some(id)), offset))
     }
@@ -220,7 +218,7 @@ impl ShareTarget {
     /// The parts the temp file of upload `id` holds, read back (module doc).
     fn held(&self, temp: &Path, object: &ObjectPlan) -> Result<Vec<HeldPiece>, TargetError> {
         let plan = PartPlan::with_part_size(object.size, object.part_size.as_bytes())
-            .ok_or_else(|| TargetError::new(Problem::Rejected, "the upload's cut is no cut"))?;
+            .ok_or_else(|| TargetError::new(Problem::Rejected, text!("share.no_cut")))?;
         let mut held = Vec::new();
         for number in 1..=plan.count() {
             let Some(range) = plan.part(number) else { break };
@@ -229,7 +227,7 @@ impl ShareTarget {
                     held.push(HeldPiece { number, len: range.len, etag: md5.to_string() });
                 }
                 Ok(None) => break,
-                Err(error) => return Err(self.failed(&error, "Reading the unfinished copy")),
+                Err(error) => return Err(self.failed(&error, text!("share.read_unfinished"))),
             }
         }
         Ok(held)
@@ -275,17 +273,19 @@ impl Target for ShareTarget {
     /// (module doc). A file that cannot be removed passes with `can_delete: false`.
     fn check(&self) -> Result<Probe, TargetError> {
         self.connect()?;
-        let root = self.root.display();
+        let folder = &self.root.display().to_string();
         match std::fs::metadata(&self.root) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
-                return Err(TargetError::new(Problem::BadSetup, format!("{root} is no folder")));
+                return Err(TargetError::new(Problem::BadSetup, kept!("share.no_folder", folder)));
             }
             Err(error) if errors::problem_of(&error) == Problem::Missing => {
-                let why = format!("The folder {root} was not found");
-                return Err(TargetError::new(Problem::Unreachable, why));
+                return Err(TargetError::new(
+                    Problem::Unreachable,
+                    kept!("share.not_found", folder),
+                ));
             }
-            Err(error) => return Err(self.failed(&error, &format!("Opening {root}"))),
+            Err(error) => return Err(self.failed(&error, kept!("share.opening", folder))),
         }
         let probe = self.root.join(format!(".backspin-test-{}.tmp", files::new_id()));
         let bytes: Vec<u8> = (0..=255_u8).cycle().take(64 << 10).collect();
@@ -296,9 +296,9 @@ impl Target for ShareTarget {
         });
         if let Err(error) = written {
             let _left = std::fs::remove_file(&probe);
-            let mut failure = self.stepped(&error, &format!("Writing a test file to {root}"));
+            let mut failure = self.stepped(&error, kept!("share.writing_test", folder));
             if failure.problem == Problem::KeysRefused {
-                failure.what = format!("Windows may not write to {root}: {error}");
+                failure.what = kept!("share.may_not_write", folder, error = error.to_string());
             }
             return Err(failure);
         }
@@ -308,11 +308,8 @@ impl Target for ShareTarget {
             Ok(back) if back.parts == [Md5::of(&bytes)] => {
                 Ok(Probe { can_delete, stores_crc64nvme: true })
             }
-            Ok(_) => Err(TargetError::new(
-                Problem::Damaged,
-                format!("The test file read back from {root} differs from what was written"),
-            )),
-            Err(error) => Err(self.stepped(&error, &format!("Reading the test file in {root}"))),
+            Ok(_) => Err(TargetError::new(Problem::Damaged, kept!("share.test_differs", folder))),
+            Err(error) => Err(self.stepped(&error, kept!("share.reading_test", folder))),
         }
     }
 
@@ -320,9 +317,8 @@ impl Target for ShareTarget {
         self.connect()?;
         let place = self.path_of(&object.name)?;
         if !self.root.is_dir() {
-            let root = self.root.display();
-            let why = format!("the folder {root} cannot be reached or is gone");
-            return Err(TargetError::new(Problem::Unreachable, why));
+            let folder = self.root.display().to_string();
+            return Err(TargetError::new(Problem::Unreachable, kept!("share.gone", folder)));
         }
         let session = |upload_id: Option<String>, held| Session {
             object: object.name.clone(),
@@ -333,7 +329,7 @@ impl Target for ShareTarget {
         if let Some(resume) = resume {
             let temp = files::temp_of(&place, Some(&resume.upload_id));
             if !temp.is_file() {
-                return Err(TargetError::new(Problem::Missing, "the unfinished copy is gone"));
+                return Err(TargetError::new(Problem::Missing, text!("share.unfinished_gone")));
             }
             self.cuts().insert(resume.upload_id.clone(), object.part_size.as_bytes());
             let held = self.held(&temp, object)?;
@@ -341,12 +337,12 @@ impl Target for ShareTarget {
         }
         if let Some(folder) = place.parent() {
             std::fs::create_dir_all(folder)
-                .map_err(|error| self.failed(&error, "Making the clip's folder"))?;
+                .map_err(|error| self.failed(&error, text!("share.make_folder")))?;
         }
         let id = (!object.is_single()).then(files::new_id);
         let temp = files::temp_of(&place, id.as_deref());
         files::open_for_piece(&temp, true)
-            .map_err(|error| self.failed(&error, "Starting the copy"))?;
+            .map_err(|error| self.failed(&error, text!("share.start")))?;
         if let Some(id) = &id {
             self.cuts().insert(id.clone(), object.part_size.as_bytes());
         }
@@ -357,16 +353,17 @@ impl Target for ShareTarget {
         let go_on = self.go_on(self.hang_ups.load(Ordering::Acquire));
         let (temp, offset) = self.piece_place(session, piece.number)?;
         if !temp.is_file() {
-            return Err(TargetError::new(Problem::Missing, "the unfinished copy is gone"));
+            return Err(TargetError::new(Problem::Missing, text!("share.unfinished_gone")));
         }
-        let what = format!("Writing part {}", piece.number);
+        let what = || kept!("share.writing_part", part = piece.number);
         let mut file =
-            files::open_for_piece(&temp, false).map_err(|error| self.failed(&error, &what))?;
+            files::open_for_piece(&temp, false).map_err(|error| self.failed(&error, what()))?;
         let (md5, crc) = files::write_piece(&mut file, offset, piece.len, piece.body, &go_on)
-            .map_err(|error| self.stepped(&error, &what))?;
+            .map_err(|error| self.stepped(&error, what()))?;
         let crc_differs = piece.crc64nvme.is_some_and(|sent| sent != crc);
         if md5 != piece.md5 || crc_differs {
-            return Err(TargetError::new(Problem::Damaged, format!("{what}: it arrived damaged")));
+            let why = text!("share.damaged");
+            return Err(TargetError::of_call(Problem::Damaged, what(), why));
         }
         Ok(PieceDone {
             number: piece.number,
@@ -387,16 +384,15 @@ impl Target for ShareTarget {
         let temp = files::temp_of(&place, session.upload_id.as_deref());
         let held = match std::fs::metadata(&temp) {
             Ok(meta) => meta.len(),
-            Err(error) => return Err(self.failed(&error, "Finishing the copy")),
+            Err(error) => return Err(self.failed(&error, text!("share.finish"))),
         };
         let in_order = pieces.iter().zip(1..).all(|(piece, number)| piece.number == number);
         let sent: u64 = pieces.iter().map(|piece| piece.len).sum();
         if !in_order || sent != held {
-            let why = format!("Finishing the copy: the share holds {held} bytes, the parts {sent}");
-            return Err(TargetError::new(Problem::Damaged, why));
+            let why = kept!("share.other_size", held, sent);
+            return Err(TargetError::of_call(Problem::Damaged, text!("share.finish"), why));
         }
-        std::fs::rename(&temp, &place)
-            .map_err(|error| self.failed(&error, "Giving the copy its name"))?;
+        std::fs::rename(&temp, &place).map_err(|error| self.failed(&error, text!("share.name")))?;
         if let Some(id) = &session.upload_id {
             self.cuts().remove(id);
         }
@@ -408,7 +404,7 @@ impl Target for ShareTarget {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         let place = self.path_of(&session.object)?;
         let temp = files::temp_of(&place, session.upload_id.as_deref());
-        std::fs::remove_file(&temp).map_err(|error| self.failed(&error, "Removing the copy"))?;
+        std::fs::remove_file(&temp).map_err(|error| self.failed(&error, text!("share.remove")))?;
         if let Some(id) = &session.upload_id {
             self.cuts().remove(id);
         }
@@ -421,7 +417,7 @@ impl Target for ShareTarget {
             self.path_of(name)?.parent().map(Path::to_path_buf).into_iter().collect()
         } else {
             let listed = std::fs::read_dir(&self.root)
-                .map_err(|error| self.failed(&error, "Listing the folder"))?;
+                .map_err(|error| self.failed(&error, text!("share.list_folder")))?;
             let mut folders = vec![self.root.clone()];
             for entry in listed.flatten() {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -436,7 +432,7 @@ impl Target for ShareTarget {
             let found = match files::unfinished_in(&folder) {
                 Ok(found) => found,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(self.failed(&error, "Listing the unfinished copies")),
+                Err(error) => return Err(self.failed(&error, text!("share.list_unfinished"))),
             };
             for (place, id) in found {
                 if wanted.as_ref().is_some_and(|wanted| *wanted != place) {
@@ -461,11 +457,11 @@ impl Target for ShareTarget {
         let path = self.path_of(&remote.object)?;
         let go_on = self.go_on(self.hang_ups.load(Ordering::Acquire));
         let size = std::fs::metadata(&path)
-            .map_err(|error| self.failed(&error, "Reading the copy"))?
+            .map_err(|error| self.failed(&error, text!("share.read")))?
             .len();
         let plan = PartPlan::cut(ByteSize::from_bytes(size), self.part_size);
         let back = files::read_back(&path, plan.part_size().as_bytes(), &go_on)
-            .map_err(|error| self.stepped(&error, "Reading the copy back"))?;
+            .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
         Ok(RemoteStat {
             size: ByteSize::from_bytes(back.size),
             etag: expected_etag(&back.parts, plan.is_single()),
@@ -481,21 +477,21 @@ impl Target for ShareTarget {
     ) -> Result<usize, TargetError> {
         self.connect()?;
         let path = self.path_of(&remote.object)?;
-        let file = File::open(&path).map_err(|error| self.failed(&error, "Opening the copy"))?;
-        let len = file.metadata().map_err(|error| self.failed(&error, "Reading the copy"))?.len();
+        let file = File::open(&path).map_err(|error| self.failed(&error, text!("share.open")))?;
+        let failed = |error| self.failed(&error, text!("share.read"));
+        let len = file.metadata().map_err(failed)?.len();
         if range.start >= len {
-            return Err(TargetError::new(Problem::PastEnd, "the read starts past the copy's end"));
+            return Err(TargetError::new(Problem::PastEnd, text!("share.past_end")));
         }
         let want = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
         let into = into.get_mut(..want).unwrap_or_default();
-        files::read_at(&file, range.start, into)
-            .map_err(|error| self.failed(&error, "Reading the copy"))
+        files::read_at(&file, range.start, into).map_err(failed)
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.connect()?;
         let path = self.path_of(&remote.object)?;
-        std::fs::remove_file(&path).map_err(|error| self.failed(&error, "Deleting the copy"))
+        std::fs::remove_file(&path).map_err(|error| self.failed(&error, text!("share.delete")))
     }
 
     fn hang_up(&self) {

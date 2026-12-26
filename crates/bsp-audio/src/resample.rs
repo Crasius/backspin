@@ -16,8 +16,8 @@
 //!   channel; for 96 kHz 96 taps.
 //! - **Cost.** Each output frame's sum is split into four parts per channel (`convolve`), so the
 //!   additions overlap instead of each waiting for the one before. Per second of audio, optimised,
-//!   measured on a Ryzen 9 9950X3D (`bench_resample_cost`): 44.1 kHz 0.64 ms before, 0.36 ms
-//!   after; 96 kHz 1.22 ms before, 0.60 ms after. Against the recorder's 33 ms of CPU per second
+//!   measured on a Ryzen 9 9950X3D (`resample_cost`, module `measure_tests`): 44.1 kHz 0.64 ms
+//!   before, 0.36 ms after; 96 kHz 1.22 ms before, 0.60 ms after. Against the recorder's 33 ms of CPU per second
 //!   both are now below 2 %, so explicit SIMD behind a run-time CPU check is not taken.
 //! - **Bounded.** Rates whose ratio needs more than [`MAX_PHASES`] phases are refused (no
 //!   standard rate does: 11 025 Hz needs 640). Buffers are sized at construction for inputs of
@@ -208,6 +208,9 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
+#[cfg(test)]
+#[path = "resample_measure_tests.rs"]
+mod measure_tests;
 #[cfg(test)]
 #[path = "resample_tests.rs"]
 mod tests;

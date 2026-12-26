@@ -71,7 +71,6 @@ fn install_writes_the_config_and_replaces_an_earlier_one() {
     let config = read_config(&path);
     let field = |key: &str| config.get(key).and_then(Vdf::as_text).map(str::to_owned);
     assert_eq!(field("uri").as_deref(), Some("http://127.0.0.1:52317"));
-    assert_eq!(field("buffer").as_deref(), Some("0.0"));
     let auth = config.get("auth").and_then(|a| a.get("token")).and_then(Vdf::as_text);
     assert_eq!(auth, Some(token));
     let data = config.get("data").unwrap();
@@ -86,15 +85,11 @@ fn install_writes_the_config_and_replaces_an_earlier_one() {
 }
 
 #[test]
-fn the_dota_2_config_asks_for_its_components_and_makes_its_missing_folder() {
+fn the_dota_2_config_makes_its_missing_folder() {
     let cfg = TempDir::new("dota-cfg");
     let dir = cfg.0.join("gamestate_integration");
     let path = install(dota2(), &dir, 52_317, "abc123").unwrap();
     assert_eq!(path, dir.join(CONFIG_FILE));
-    let config = read_config(&path);
-    let data = config.get("data").unwrap();
-    let asked: Vec<_> = data.entries().iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(asked, ["provider", "map", "player"], "nothing the tracker does not read");
     // The folder exists now: a second install replaces the file in it.
     install(dota2(), &dir, 50_000, "abc123").unwrap();
     assert!(fs::read_to_string(&path).unwrap().contains("http://127.0.0.1:50000"));

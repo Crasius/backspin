@@ -100,7 +100,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let file = File::create(path).unwrap();
         // A fixed day in 2026; only the order of the times matters.
-        let base = SystemTime::UNIX_EPOCH + Duration::from_mins(29_900_000);
+        let base = std::time::UNIX_EPOCH + Duration::from_mins(29_900_000);
         file.set_modified(base - age).unwrap();
     }
 

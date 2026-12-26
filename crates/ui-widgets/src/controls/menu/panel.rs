@@ -6,6 +6,7 @@ use egui::accesskit::Role;
 use egui::{
     Align, Area, EventFilter, Id, Order, Rect, Response, Sense, Stroke, Ui, WidgetInfo, pos2,
 };
+use ui_theme::keys::said;
 use ui_theme::text;
 use ui_theme::theme::fonts::TextWeight;
 use ui_theme::theme::icons;
@@ -131,7 +132,7 @@ pub(super) fn measure(ui: &Ui, menu: &Menu<'_>) -> Shape {
             Entry::Item(item) => Row::Item(Needs {
                 label: elide::width(ui, item.label, TypeRole::Body.font()),
                 columns: item.columns.map(|[first, second]| [small(first), small(second)]),
-                shortcut: item.shortcut.map(small),
+                shortcut: item.shortcut.map(|keys| small(&said(keys))),
                 digit: item
                     .digit
                     .and_then(digit_cap)
@@ -218,7 +219,7 @@ fn trailing_parts(ui: &Ui, row: Rect, item: &Item<'_>, slots: &Slots, lit: bool)
     let palette = theme::palette(ui.ctx());
     let needs = Needs {
         columns: item.columns.map(|_| [0.0; 2]),
-        shortcut: item.shortcut.map(|key| elide::width(ui, key, TypeRole::Small.font())),
+        shortcut: item.shortcut.map(|keys| elide::width(ui, &said(keys), TypeRole::Small.font())),
         digit: item.digit.map(|_| 0.0),
         has_sub: item.sub.is_some(),
         ..Needs::default()
@@ -237,7 +238,7 @@ fn trailing_parts(ui: &Ui, row: Rect, item: &Item<'_>, slots: &Slots, lit: bool)
     if let (Some(key), Some(right)) = (item.shortcut, at.shortcut) {
         // The faint shortcut reads on the menu's fill, not on the lit item's (palette doc).
         let ink = if lit { palette.text_secondary } else { palette.text_faint };
-        small(key, end - right, ink);
+        small(&said(key), end - right, ink);
     }
     if let (Some(key), Some(right), Some(slot)) =
         (item.digit.and_then(digit_cap), at.digit, slots.digit)

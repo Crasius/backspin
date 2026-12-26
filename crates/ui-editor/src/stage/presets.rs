@@ -17,6 +17,7 @@
 //! - **When it cannot run** ([`blocker`]) the button rests with its reason: the clip is only on a
 //!   copy, being deleted or cut, not readable or still opening.
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::settings::{Columns, Taken, columns};
 use egui::{Response, Ui};
 use ui_player::PlayerState;
@@ -27,11 +28,8 @@ use super::session::{Cut, Delete};
 use super::{Editor, EditorAction, Mode, Stage};
 use crate::logic::export::presets::{self, NOTE, Part};
 
-/// The last entry of the list: Settings, Export.
-const EDIT_PRESETS: &str = "Edit presets\u{2026}";
-
 /// The button's tooltip with its key.
-pub(super) const TIP: &str = "Export (X)";
+pub(super) const TIP: Text = text!("export.tip");
 
 /// The list's state across frames.
 #[derive(Clone, Copy, Debug, Default)]
@@ -46,17 +44,17 @@ pub(super) struct List {
 pub(super) fn blocker(editor: &Editor) -> Option<&'static str> {
     let session = editor.session.as_ref()?;
     if editor.remote.is_some() {
-        return Some("The video is not on this PC.");
+        return Some(t!("blocked.not_here"));
     }
     if session.delete == Delete::Writing {
-        return Some("The clip is being deleted.");
+        return Some(t!("blocked.deleting"));
     }
     if session.cut == Cut::Writing {
-        return Some("The clip is being trimmed.");
+        return Some(t!("blocked.trimming"));
     }
     match editor.player.state() {
-        PlayerState::Failed(_) => Some("This clip cannot be read, so it cannot be exported."),
-        PlayerState::Empty | PlayerState::Loading => Some("The clip is still opening."),
+        PlayerState::Failed(_) => Some(t!("blocked.no_export")),
+        PlayerState::Empty | PlayerState::Loading => Some(t!("blocked.opening")),
         PlayerState::Ready | PlayerState::Playing | PlayerState::Ended => None,
     }
 }
@@ -102,15 +100,15 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
         .zip(&choices)
         .zip(1_u8..)
         .map(|((preset, choice), digit)| {
-            let entry = Entry::item(&preset.name).columns(&choice.picture, &choice.size);
+            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
             match &choice.why {
                 Some(why) => entry.digit(digit).disabled_because(why),
                 None => entry.digit(digit),
             }
         })
-        .chain([Entry::Separator, Entry::item(EDIT_PRESETS)])
+        .chain([Entry::Separator, Entry::item(t!("export.edit_presets"))])
         .collect();
-    let shown = Menu::new(&entries).head(&left, &right).note(NOTE);
+    let shown = Menu::new(&entries).head(&left, &right).note(NOTE.get());
     if clicked {
         menu::toggle_below(ui, owner);
     } else if asked {

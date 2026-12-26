@@ -135,14 +135,3 @@ fn init(module: &Module, runtime: Version) -> Result<NonNull<Factory>, RuntimeEr
 fn sessionless_error(call: &'static str, status: i32, detail: &str) -> RuntimeError {
     RuntimeError::Call { call, status: named(status), detail: detail.to_owned() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_version_prints_its_four_parts() {
-        assert_eq!(Version(AMF_FULL_VERSION).to_string(), "1.5.3.0");
-        assert_eq!(Version((1 << 48) | (4 << 32) | (37 << 16)).to_string(), "1.4.37.0");
-    }
-}

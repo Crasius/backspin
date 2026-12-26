@@ -5,6 +5,7 @@
 //! threshold moves it, the gap it lands in drawn as an accent line; Alt+Up and Alt+Down move
 //! the focused row. The grip is six dots painted on the row (the icon set has no grip yet).
 
+use bsp_i18n::{Text, t, text};
 use bsp_model::settings::{ExportPreset, MAX_PRESETS};
 use egui::accesskit::Role;
 use egui::{Color32, CursorIcon, Key, Modifiers, Pos2, Sense, Stroke, Ui, WidgetInfo, pos2};
@@ -23,9 +24,9 @@ use crate::logic::fields::Field;
 use crate::page::SettingsPage;
 use crate::save::When;
 
-const HEAD_WORDS: &str = "The Export menu shows them in this order.";
-const RESTORE: &str = "Restore the shipped ones";
-const NEW: &str = "New preset";
+const HEAD_WORDS: Text = text!("export.list_head");
+const RESTORE: Text = text!("export.restore");
+const NEW: Text = text!("export.new");
 const PAD_X: f32 = tokens::SPACE_L;
 /// The grip's dots: their radius and the distance between their centres (ours, in the icon
 /// set's 16 px slot).
@@ -36,12 +37,11 @@ const DROP_LINE: f32 = 2.0;
 
 /// The card (module doc).
 pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
-    title(ui, "Presets");
+    title(ui, t!("group.presets"));
     let at = chosen(page);
     let offers = logic::offers(&page.draft.export, at);
     super::super::card::card(ui, None, |ui, _| {
-        let name = format!("{RESTORE} presets");
-        if head(ui, HEAD_WORDS, (RESTORE, &name), offers.restore) {
+        if head(ui, HEAD_WORDS.get(), (RESTORE.get(), t!("export.restore_name")), offers.restore) {
             page.draft.export.restore_shipped();
             page.view.export.deleted = None;
             commit(page, When::Now, now);
@@ -59,7 +59,7 @@ fn rows(ui: &mut Ui, page: &mut SettingsPage, at: Option<usize>, now: f64) {
     if presets.is_empty() {
         let (rect, _) = plain_row(ui, tokens::SETTINGS_ROW, Sense::hover());
         let palette = theme::palette(ui.ctx());
-        let words = "No presets: the Export menu is empty.";
+        let words = t!("export.no_presets");
         let galley =
             text::line(ui, words, TypeRole::Body.font(), palette.text_secondary, rect.width());
         ui.painter().galley(
@@ -128,7 +128,7 @@ fn preset_row(ui: &mut Ui, preset: &ExportPreset, is_chosen: bool) -> egui::Resp
     let id = ui.make_persistent_id(("export preset", preset.id.as_str()));
     let (rect, _) = plain_row(ui, tokens::SETTINGS_ROW, Sense::hover());
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    let name = preset.name.as_str();
+    let name = preset.label();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(is_chosen));
     let fill = if is_chosen {
@@ -169,7 +169,7 @@ fn preset_row(ui: &mut Ui, preset: &ExportPreset, is_chosen: bool) -> egui::Resp
     if cut {
         return response.on_hover_text(format!("{name}\n{summary}"));
     }
-    response.on_hover_text("Drag to move it, or Alt+Up and Alt+Down.")
+    response.on_hover_text(t!("export.drag"))
 }
 
 /// The grip's two columns of three dots around `center`.
@@ -206,8 +206,8 @@ fn foot(ui: &mut Ui, page: &mut SettingsPage, offers: Offers, now: f64) {
     if !offers.add {
         child.disable();
     }
-    let pressed = Button::secondary(NEW).show(&mut child);
-    let full = format!("{MAX_PRESETS} presets at most. Delete one first.");
+    let pressed = Button::secondary(NEW.get()).show(&mut child);
+    let full = t!("export.most", count = MAX_PRESETS);
     let pressed = if offers.add { pressed } else { pressed.on_disabled_hover_text(full) };
     if pressed.clicked() {
         let added = page.draft.export.add_new();
@@ -221,7 +221,12 @@ fn foot(ui: &mut Ui, page: &mut SettingsPage, offers: Offers, now: f64) {
 /// The line after a Delete, with Undo (module doc).
 fn undo(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     let Some((at, preset)) = page.view.export.deleted.clone() else { return };
-    if panel::message(ui, &logic::deleted_words(&preset.name), Tone::Neutral, Some("Undo")) {
+    if panel::message(
+        ui,
+        &logic::deleted_words(preset.label()),
+        Tone::Neutral,
+        Some(t!("button.undo")),
+    ) {
         page.view.export.deleted = None;
         let back = page.draft.export.undo_delete(at, preset);
         choose(page, back);

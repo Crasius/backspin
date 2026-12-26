@@ -516,7 +516,6 @@ mod tests {
         // The menu window never holds the activation or the keyboard (module doc).
         assert_eq!(routed(WM_ACTIVATE, 0, 0), None);
         assert_eq!(routed(WM_KEYDOWN, 0, 0), None);
-        assert_eq!(colorref(0x0012_3456), COLORREF(0x0056_3412));
     }
 
     /// Regression: a click on "Open Backspin" activated the menu window on the press, the

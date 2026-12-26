@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
+use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
@@ -110,7 +111,7 @@ impl UploadingClip<'_, '_> {
         name: &str,
         checksum: bool,
     ) -> Result<String, TransferError> {
-        let bytes = std::fs::read(path).map_err(TransferError::file("read the file"))?;
+        let bytes = std::fs::read(path).map_err(TransferError::file(text!("file.read")))?;
         self.upload_bytes(&bytes, name, checksum)
     }
 
@@ -125,7 +126,7 @@ impl UploadingClip<'_, '_> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let object = ObjectPlan { name: name.to_owned(), size, part_size: size, checksum };
         let mut backoff = self.backoff();
-        let session = self.attempt_on_lane(&mut backoff, "Beginning the upload", || {
+        let session = self.attempt_on_lane(&mut backoff, text!("call.begin"), || {
             self.target.begin(&object, None)
         })?;
         let sent = self.send_whole(&session, (bytes, checksum), &mut backoff);
@@ -147,12 +148,12 @@ impl UploadingClip<'_, '_> {
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let md5 = Md5::of(bytes);
         let crc64nvme = checksum.then(|| Crc64Nvme::of(bytes));
-        let done = self.attempt_on_lane(backoff, "Sending the file", || {
+        let done = self.attempt_on_lane(backoff, text!("call.file"), || {
             let mut body = Cursor::new(bytes);
             let piece = Piece { number: 1, len, md5, crc64nvme, body: &mut body };
             self.target.send(session, piece)
         })?;
-        self.attempt_on_lane(backoff, "Finishing the upload", || {
+        self.attempt_on_lane(backoff, text!("call.finish"), || {
             self.target.finish(session, std::slice::from_ref(&done), crc64nvme)
         })
     }
@@ -196,7 +197,7 @@ fn object_name(path: &Path) -> Result<String, TransferError> {
         (Some(folder), Some(file)) => Ok(format!("{folder}/{file}")),
         _ => Err(TransferError::Target(TargetError::new(
             Problem::Rejected,
-            "the clip's file has no folder and name that can name an object",
+            text!("transfer.no_object_name"),
         ))),
     }
 }

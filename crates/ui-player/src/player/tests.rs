@@ -2,6 +2,7 @@
 //! device. The callback's readings are published by hand, as `audio::mixer` does after a buffer.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bsp_media::SampleInfo;
 use bsp_model::clip::AudioTrackKind;
@@ -9,7 +10,7 @@ use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::FrameRate;
 use egui::{Painter, Rect};
 
-use super::{Env, Player, inbox};
+use super::{Env, Player, inbox, view};
 use crate::audio::gain;
 use crate::audio::shared::{Device, Shared};
 use crate::clock::AudioReading;
@@ -71,6 +72,21 @@ fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Player {
     audio.set_device(Device::Live);
     inbox::opened(&mut player, Opened { clip, audio: Some(Arc::clone(audio)) });
     player
+}
+
+/// The repaint the player asks for in a frame.
+fn asked(player: &Player) -> Duration {
+    let ctx = egui::Context::default();
+    let frame = || {
+        let mut output =
+            ctx.run_ui(egui::RawInput::default(), |ui| view::ask_repaint(player, ui.ctx()));
+        // Nothing is painted here.
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    // A context's first frames ask for a repaint of their own.
+    let _first = (frame(), frame());
+    frame()
 }
 
 #[test]
@@ -290,8 +306,10 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     player.update();
     assert!(!audio.playing(), "no sound before the picture");
     assert_eq!(player.position(), ms(1_000), "the clock waits for the picture");
+    assert_eq!(asked(&player), Duration::MAX, "the picture's own wake brings the next UI frame");
     // Its frame arrives: the sound's segment may play, and the position follows it.
     deliver_play(&mut player, None, 30);
+    assert!(asked(&player) <= Duration::from_millis(34), "it plays: paced by the clip again");
     assert!(audio.playing() && audio.plays(player.epoch));
     let heard = |player: &Player, base: i64| AudioReading {
         epoch: player.epoch,

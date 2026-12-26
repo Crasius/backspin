@@ -1,13 +1,15 @@
 //! The export: a clip written again as a new file. It is the one path that
 //! re-encodes; the clip itself and its companion file stay as they are.
 //!
-//! Two kinds of job run through it ([`Job`]):
+//! Three kinds of job run through it ([`Job`]):
 //! - **"Save with overlay"** ([`Video::AsSource`]): the clip at its own codec, size, frame rate
 //!   and bitrate with its input overlay burnt in, every sound track copied as bytes. The result
 //!   is a library clip.
 //! - **An export preset** ([`Video::Preset`]): a copy for sharing. A part of the clip, another
 //!   codec, a smaller picture, fewer frames a second, a bitrate or a file size to stay under,
 //!   one mixed sound track, the overlay burnt in when the clip shows it.
+//! - **A kept picture** ([`Video::Keep`]): the clip's video as bytes, its tracks mixed into one
+//!   (`keep`). Nothing below on decoding and encoding applies to it.
 //!
 //! [`run`] is the whole export, on the thread that calls it:
 //!
@@ -21,7 +23,7 @@
 //! 3. **Encode** (`frames`), one pass: decode on the GPU's own decoder (`bsp_decode`)
 //!    on a thread of its own, from the keyframe before the part, and read each frame back; pick
 //!    the frames of the new rate (`pick`); burn the overlay in (`paint`, `blend`) and the title
-//!    over the first ones (`frames::cover`); scale
+//!    before the clip, which waits for it (`frames::cover`); scale
 //!    (`scale`);
 //!    encode with the hardware encoder (`encode`) into a temp file beside the destination
 //!    (`spool`). A job with a size runs this again at a lower bitrate while the result is too
@@ -56,8 +58,6 @@ mod encode;
 mod fit;
 mod frames;
 mod job;
-#[cfg(test)]
-mod media_tests;
 mod mix;
 mod paint;
 mod pick;
@@ -101,9 +101,12 @@ pub fn run(
     control: &Control,
     told: &mut dyn FnMut(Event),
 ) -> Result<Report, ExportError> {
+    if job.video == Video::Keep {
+        return write::keep::run(job, clock, control, told);
+    }
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
-    let target = Target::resolve(&job.video, &job.sound, &clip)?;
+    let target = target(job, &clip)?;
     let mut overlay = overlay(job, &clip)?;
     let title = job.cover.as_ref().map(|cover| Title::open(cover, clip.size())).transpose()?;
     let mut scaled = scaled(&clip, &target);
@@ -112,13 +115,21 @@ pub fn run(
     }
     // Before anything is read: a graphics card without the codec, without a free session, or
     // whose decoder does not take the clip, says so at once.
-    let mut first = Some(Stage::open(target.stream(target.plan.video_bitrate), job.adapter)?);
-    let mut decoder = frames::open_decoder(job.adapter, &clip)?;
+    let mut first =
+        Some(Stage::open(target.stream(target.plan.video_bitrate), job.adapter.as_ref())?);
+    let mut decoder = frames::open_decoder(job.adapter.as_ref(), &clip)?;
     let frames = target.pick.frames() as u64;
     told(Event::Started { plan: target.plan, frames });
     let mut timings = Timings::default();
     let before = clock.now();
-    let tracks = Tracks::read(&job.sound, &clip, (clock, control), frames, told)?;
+    let tracks = Tracks::read(
+        &job.sound,
+        &clip,
+        (target.held, job.cover.as_ref()),
+        (clock, control),
+        frames,
+        told,
+    )?;
     timings.mix = clock.now().since(before);
     let seconds = u64::try_from(clip.length().as_millis() / 1_000 + 1).unwrap_or(0);
     let mut counts = vec![target.pick.frames()];
@@ -128,7 +139,7 @@ pub fn run(
     let fitted = fit::fit(target.limit, target.plan.video_bitrate, beside, |number, bitrate| {
         let stage = match first.take() {
             Some(stage) => stage,
-            None => Stage::open(target.stream(bitrate), job.adapter)?,
+            None => Stage::open(target.stream(bitrate), job.adapter.as_ref())?,
         };
         let spec = video_spec(&stage, &target, &clip)?;
         let spool = Spool::create(&job.destination, target.codec, target.pick.frames())
@@ -172,6 +183,15 @@ pub fn run(
         rasters: overlay.as_ref().map_or(0, |overlay| overlay.painter.rasters()),
         timings,
     })
+}
+
+/// What `job` makes of `clip`, held back while its title stands alone.
+fn target(job: &Job, clip: &Clip) -> Result<Target, ExportError> {
+    let mut target = Target::resolve(&job.video, &job.sound, clip)?;
+    if let Some(cover) = &job.cover {
+        target.hold(cover.shown, clip);
+    }
+    Ok(target)
 }
 
 /// The overlay `job` burns into `clip`, if any (see [`Job::overlay`]).

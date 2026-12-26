@@ -2,6 +2,7 @@
 //! match read from its game ([`crate::told`]), else, when it states its map, to one told by the
 //! clips themselves ([`crate::sessions`]).
 
+use bsp_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use bsp_addon::message::action::{Action, Choice, Does};
 use bsp_addon::message::slot::{Group, MAX_SLOTS, Portrait, SlotLine, Tone};
 use bsp_addon::message::{ClipOffer, ClipSlot};
-use bsp_model::clip::{AudioTrackKind, ClipKind, PartMark, Sidecar, VideoInfo, streaks};
+use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, PartMark, Sidecar, VideoInfo, streaks};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime, utc_offset_minutes};
 use bsp_store::library::{self, ClipEntry};
@@ -22,7 +23,7 @@ use crate::jobs::Work;
 use crate::montage::Source;
 use crate::sessions::Session;
 use crate::told::{Known, Told};
-use crate::{feeds, montage, play, sessions, sheet};
+use crate::{cs2, feeds, montage, play, sessions, sheet};
 
 /// The menu entry that makes a match's video.
 pub const MONTAGE: &str = "montage";
@@ -180,14 +181,13 @@ fn group(clip: &Clip, known: &Known) -> Option<Group> {
         return Some(told.group);
     }
     let session = clip.session.as_ref()?;
-    let s = if session.kills == 1 { "" } else { "s" };
     Some(Group {
         id: format!("{} {} {}", clip.sidecar.game.as_str(), session.title, session.started),
         at: session.started,
         title: session.title.clone(),
         result: None,
         // The game told no score here, so this counts what the clips show.
-        details: format!("{} kill{s} recorded", session.kills),
+        details: t!("clips.recorded", kills = session.kills),
         pictures: Vec::new(),
     })
 }
@@ -237,10 +237,20 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
             runs.iter().filter(ends).max_by_key(|run| run.kills).map_or("", |run| run.name)
         }
     };
+    // A team has five players: more kills in a row happen only where they come back.
+    let run = if play.run > 5 { t!("play.streak", kills = play.run) } else { run.to_owned() };
     let of_match = known.card(clip.sidecar.game.as_str(), clip.played?);
-    // A match told by its clips alone has only its heading.
-    let of_match =
-        of_match.unwrap_or_else(|| Card { name: group.title.clone(), ..Card::default() });
+    // A match told by its clips alone has only what they state.
+    let of_match = of_match.unwrap_or_else(|| {
+        let facet = |kind| clip.sidecar.facets.iter().find(|facet| facet.kind == kind);
+        match facet(FacetKind::Map).filter(|_| clip.sidecar.game.as_str() == cs2::GAME.id) {
+            Some(map) => {
+                let mode = facet(FacetKind::Mode).map(|mode| mode.value.as_str());
+                Card { title: group.details.clone(), ..known.on_map(&map.value, mode) }
+            }
+            None => Card { name: group.title.clone(), ..Card::default() },
+        }
+    });
     let mut card = Card { run: run.trim_end_matches('!').to_owned(), ..of_match };
     if play.run < 2 {
         card.run = parts(play.shown(&clip.sidecar));
@@ -259,13 +269,7 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
 
 /// "1 kill and 3 assists".
 fn parts((kills, assists): (usize, usize)) -> String {
-    let word = |many: usize, one: &str| match many {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        many => Some(format!("{many} {one}s")),
-    };
-    let both = [word(kills, "kill"), word(assists, "assist")];
-    both.into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    t!("play.parts", kills, assists, both = kills > 0 && assists > 0)
 }
 
 /// The day of play the match `group` began on.
@@ -302,17 +306,17 @@ fn best_of_day(clip: &Clip, clips: &[Clip], known: &Known) -> Option<Work> {
 
 /// What the menu entry `action` on the clip `id` does; why it cannot, in the user's words.
 pub fn work(action: &str, id: &str, clips: &[Clip], known: &Known) -> Result<Work, String> {
-    let clip = clips.iter().find(|clip| clip.id == id).ok_or("This clip is gone.")?;
+    let clip = clips.iter().find(|clip| clip.id == id).ok_or(t!("clips.gone"))?;
     match action {
         MONTAGE => {
             let video = group(clip, known).and_then(|of| highlights(&of.id, clips, known));
-            Ok(video.ok_or("The clips of this match do not hold enough kills for a video.")?)
+            Ok(video.ok_or(t!("clips.few_kills"))?)
         }
         PLAY => {
             let video = group(clip, known).and_then(|of| play(&of.id, clips, known));
-            Ok(video.ok_or("The clips of this match hold no kill and no assist.")?)
+            Ok(video.ok_or(t!("clips.no_kill"))?)
         }
-        DAY => Ok(best_of_day(clip, clips, known).ok_or("This day has only one match to show.")?),
+        DAY => Ok(best_of_day(clip, clips, known).ok_or(t!("clips.one_match"))?),
         CLEAN_VOICE => {
             let name = clip.sidecar.title.clone().unwrap_or_else(|| clip.name(known));
             Ok(Work::CleanVoice {
@@ -321,7 +325,7 @@ pub fn work(action: &str, id: &str, clips: &[Clip], known: &Known) -> Result<Wor
             })
         }
         DISCORD => Ok(Work::Discord { video: clip.video.clone(), words: clip.name(known) }),
-        _ => Err("This add-on does not offer that.".to_owned()),
+        _ => Err(t!("clips.not_offered").to_owned()),
     }
 }
 
@@ -348,41 +352,45 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
     let copies = clip.told(known).map(|told| {
         let of = |other: &&Clip| other.told(known).is_some_and(|of| of.group.id == told.group.id);
         let count = clips.iter().filter(of).filter(|clip| clip.video.exists()).count();
-        let s = if count == 1 { "" } else { "s" };
         let details = &told.group.details;
-        let text = format!("{}. {details}. {count} clip{s} from this match.", told.label);
-        let sentence = Some(format!("Copied: {text}"));
+        let text = t!("clips.about", match = &told.label, details, count);
+        let sentence = Some(t!("clips.copied", text = &text));
         action("copy_match", told.label, None, Does::CopiesText { sentence, text })
     });
-    let busy = || desktop.is_working.then(|| "Matches is working on another clip.".to_owned());
+    let busy = || desktop.is_working.then(|| t!("clips.busy").to_owned());
     let of = group(clip, known);
     let runs = |id: &str, label: &str| action(id, label.to_owned(), busy(), Does::Runs);
     let video = of.as_ref().and_then(|of| highlights(&of.id, clips, known));
-    let video = video.map(|_| runs(MONTAGE, "Make a highlights video"));
+    let video = video.map(|_| runs(MONTAGE, t!("menu.highlights")));
     let is_shown = |of: &Group| {
         let here = of_matches(clips, known, |_, group| group.id == of.id);
         here.iter().any(|(clip, _)| {
             clip.sidecar.markers.iter().any(|mark| sessions::is_part(&clip.sidecar, &mark.kind))
         })
     };
-    let play = of.filter(is_shown).map(|_| runs(PLAY, "Make the play of the game"));
-    let day = best_of_day(clip, clips, known).map(|_| runs(DAY, "Make the best of the day"));
+    let play = of.filter(is_shown).map(|_| runs(PLAY, t!("menu.play")));
+    let day = best_of_day(clip, clips, known).map(|_| runs(DAY, t!("menu.day")));
     let is_here = clip.video.exists();
-    let clean = (is_here && clip.has_microphone()).then(|| {
-        action(CLEAN_VOICE, "Clean the microphone in a copy".to_owned(), busy(), Does::Runs)
-    });
+    let clean = (is_here && clip.has_microphone())
+        .then(|| action(CLEAN_VOICE, t!("menu.clean").to_owned(), busy(), Does::Runs));
     let discord = (is_here && desktop.has_channel).then(|| {
-        let send = Choice { id: "send".to_owned(), label: "Send".to_owned(), destructive: false };
+        let send = Choice {
+            id: "send".to_owned(),
+            label: t!("discord.send").to_owned(),
+            destructive: false,
+            suggested: false,
+            detail: None,
+        };
         let asks = Does::Confirms {
-            title: "Send this clip to Discord?".to_owned(),
-            text: "Everyone in the channel you set up can watch it.".to_owned(),
+            title: t!("discord.ask").to_owned(),
+            text: t!("discord.who").to_owned(),
             choices: vec![send],
         };
-        action(DISCORD, "Send to Discord".to_owned(), busy(), asks)
+        action(DISCORD, t!("menu.discord").to_owned(), busy(), asks)
     });
     let phone = is_here.then(|| {
         let opens = Does::OpensSheet { view: sheet::VIEW.to_owned() };
-        action(PHONE, "Send to phone".to_owned(), None, opens)
+        action(PHONE, t!("menu.phone").to_owned(), None, opens)
     });
     let actions = [copies, video, play, day, clean, phone, discord].into_iter().flatten().collect();
     ClipOffer { clip: id.to_owned(), actions }
@@ -852,7 +860,7 @@ mod tests {
         assert_eq!(slots.len(), 3);
         for slot in &slots {
             let group = slot.group.as_ref().unwrap();
-            assert_eq!((group.title.as_str(), group.at), ("Deathmatch on de_nuke", 970_000));
+            assert_eq!((group.title.as_str(), group.at), ("Deathmatch, de_nuke", 970_000));
             assert_eq!(group.details, "2 kills recorded", "an edit's kills are its clip's");
             assert_eq!((&group.result, &slot.line, &slot.portrait), (&None, &None, &None));
         }
@@ -861,7 +869,7 @@ mod tests {
         let Some(Work::Highlights { title, sources, .. }) = highlights(id, &clips, &known) else {
             panic!("no video");
         };
-        assert_eq!((title.as_str(), sources.len()), ("Deathmatch on de_nuke highlights", 2));
+        assert_eq!((title.as_str(), sources.len()), ("Deathmatch, de_nuke highlights", 2));
         std::fs::remove_dir_all(root).unwrap();
     }
 

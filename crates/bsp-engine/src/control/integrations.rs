@@ -43,6 +43,7 @@
 use std::collections::BTreeMap;
 
 use bsp_detect::profile::{Profile, ProfileError};
+use bsp_i18n::t;
 use bsp_integration::Game;
 use bsp_model::control::PipelineEvent;
 use bsp_model::game::{
@@ -305,7 +306,7 @@ fn profile_loads(
     hud.ok_or_else(|| ProfileError::NoHud(game.name.clone()))
         .and_then(|hud| Profile::for_game(hud, language))
         .map(|_| ())
-        .map_err(|error| format!("the HUD profile did not load: {error}"))
+        .map_err(|error| t!("detector.profile", error = error.to_string()))
 }
 
 #[cfg(test)]

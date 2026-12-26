@@ -1,7 +1,8 @@
-//! The title over the first part of an export ([`Cover`]): a whole picture the caller drew,
-//! blended over the clip's frames, which play on under it.
+//! The title before an export's clip ([`Cover`]): a whole picture the caller drew.
 //!
-//! In its last [`WIPE`] a slanted edge runs over it from the left and leaves the clip behind.
+//! The new file shows it alone while the clip waits (`super::super::pick::Pick::hold`): nothing of
+//! the clip plays unseen. Then it fades off the clip's first frames, and the new file ends in
+//! black.
 
 use bsp_input::raster::Canvas;
 use bsp_model::time::TimeSpan;
@@ -11,17 +12,20 @@ use crate::export::ExportError;
 use crate::export::blend::Nv12;
 use crate::export::job::Cover;
 
-/// How long the wipe takes (our own, as are the two below).
-const WIPE: TimeSpan = TimeSpan::from_millis(500);
-/// How far the edge leans over the picture's height, as a share of its width.
-const LEAN: f32 = 0.25;
-/// The edge's soft part as a share of the picture's width.
-const SOFT: f32 = 0.12;
-
 /// The title of one export.
 pub(crate) struct Title {
     canvas: Canvas,
-    shown: TimeSpan,
+    fade: TimeSpan,
+    ending: TimeSpan,
+}
+
+/// How much of `whole` is over after `at`, from 0 to 1; all of it when it takes no time.
+#[expect(clippy::cast_possible_truncation, reason = "a share of 1")]
+pub(crate) fn share(at: TimeSpan, whole: TimeSpan) -> f32 {
+    if whole <= TimeSpan::ZERO {
+        return 1.0;
+    }
+    (at.as_secs_f64() / whole.as_secs_f64()).clamp(0.0, 1.0) as f32
 }
 
 impl Title {
@@ -33,45 +37,35 @@ impl Title {
         })?;
         let canvas = Canvas::of_pixels(size.width, size.height, pixels);
         let canvas = canvas.ok_or(ExportError::Picture("a title of its size"))?;
-        Ok(Self { canvas, shown: cover.shown })
+        Ok(Self { canvas, fade: cover.fade, ending: cover.ending })
     }
 
-    /// Blends the title over the frame shown `at` after the first one.
-    pub(crate) fn paint(&self, at: TimeSpan, picture: &mut Nv12) {
-        let left = self.shown - at;
-        if left <= TimeSpan::ZERO {
-            return;
-        }
-        if left >= WIPE {
+    /// Fades the frame shown `at` after the clip's first one, `left` before its last one ends.
+    pub(crate) fn paint(&self, at: TimeSpan, left: TimeSpan, picture: &mut Nv12) {
+        let gone = share(at, self.fade);
+        if at <= TimeSpan::ZERO {
             picture.blend(&self.canvas, [0, 0]);
-            return;
-        }
-        #[expect(clippy::cast_possible_truncation, reason = "a share of 1")]
-        let gone = (1.0 - left.as_secs_f64() / WIPE.as_secs_f64()) as f32;
-        if let Some(rest) = self.wiped(gone) {
+        } else if let Some(rest) = (gone < 1.0).then(|| self.faded(1.0 - gone)).flatten() {
             picture.blend(&rest, [0, 0]);
         }
+        let kept = share(left, self.ending);
+        if kept < 1.0 {
+            picture.fade(kept);
+        }
     }
 
-    /// What is left of the title once the share `gone` of the wipe is over.
+    /// The title with the share `kept` of it left.
     #[expect(
-        clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a picture's sides, and bytes scaled down"
+        reason = "bytes scaled down"
     )]
-    fn wiped(&self, gone: f32) -> Option<Canvas> {
-        let (width, height) = (self.canvas.width(), self.canvas.height());
-        let edge = gone.mul_add(1.0 + LEAN + SOFT, -SOFT);
+    fn faded(&self, kept: f32) -> Option<Canvas> {
         let mut pixels = self.canvas.pixels().to_vec();
-        for (y, row) in pixels.chunks_exact_mut(width as usize * 4).enumerate() {
-            let lean = LEAN * (1.0 - y as f32 / height as f32);
-            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let kept = ((x as f32 / width as f32 + lean - edge) / SOFT).clamp(0.0, 1.0);
-                *pixel = pixel.map(|byte| (f32::from(byte) * kept) as u8);
-            }
+        for byte in &mut pixels {
+            *byte = (f32::from(*byte) * kept) as u8;
         }
-        Canvas::of_pixels(width, height, pixels)
+        Canvas::of_pixels(self.canvas.width(), self.canvas.height(), pixels)
     }
 }
 
@@ -82,24 +76,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_title_hides_the_clip_then_is_wiped_off_it_from_the_left() {
+    fn the_title_fades_off_the_clip_and_the_end_fades_to_black() {
         let dir = TempDir::new("export-title");
         let file = dir.join("title.rgba");
         let size = FrameSize::new(64, 32);
         std::fs::write(&file, [255u8; 64 * 32 * 4]).unwrap();
-        let cover = Cover { pixels: file.clone(), shown: TimeSpan::from_secs(3) };
-        let title = Title::open(&cover, size).unwrap();
-        // The luma of the middle row, over a black clip.
-        let row = |ms| {
-            let mut picture = Nv12::new(64, 32, false);
-            title.paint(TimeSpan::from_millis(ms), &mut picture);
-            picture.luma()[64 * 16..64 * 17].to_vec()
+        let cover = Cover {
+            pixels: file.clone(),
+            shown: TimeSpan::from_secs(3),
+            fade: TimeSpan::from_millis(600),
+            ending: TimeSpan::from_secs(1),
         };
-        assert!(row(0).iter().chain(&row(2_500)).all(|luma| *luma == 235));
-        let half = row(2_750);
-        assert_eq!((half[0], half[63]), (16, 235));
-        assert!(half.is_sorted(), "{half:?}");
-        assert!(row(3_000).iter().chain(&row(9_000)).all(|luma| *luma == 16));
+        let title = Title::open(&cover, size).unwrap();
+        // The luma over a black clip, ten seconds before its end.
+        let over = |ms| {
+            let mut picture = Nv12::new(64, 32, false);
+            title.paint(TimeSpan::from_millis(ms), TimeSpan::from_secs(10), &mut picture);
+            let luma = picture.luma()[0];
+            assert!(picture.luma().iter().all(|other| *other == luma), "the whole picture");
+            luma
+        };
+        assert_eq!((over(0), over(600), over(9_000)), (235, 16, 16));
+        assert!((120..=130).contains(&over(300)), "{}", over(300));
+        // A white frame on its way to black.
+        let ends = |ms| {
+            let mut picture = Nv12::new(64, 32, false);
+            title.paint(TimeSpan::ZERO, TimeSpan::from_secs(10), &mut picture);
+            title.paint(TimeSpan::from_secs(5), TimeSpan::from_millis(ms), &mut picture);
+            picture.luma()[0]
+        };
+        assert_eq!((ends(1_000), ends(0)), (235, 16));
+        assert!((120..=130).contains(&ends(500)), "{}", ends(500));
         // A picture of another size, or none, fails before anything is encoded.
         assert!(Title::open(&cover, FrameSize::new(64, 34)).is_err());
         std::fs::remove_file(file).unwrap();

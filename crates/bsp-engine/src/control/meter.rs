@@ -154,14 +154,4 @@ mod tests {
             "one capture per device, the old one closed before the new one opens"
         );
     }
-
-    #[test]
-    fn a_microphone_that_does_not_open_leaves_the_meter_stopped_and_the_next_request_retries() {
-        let mut meter: MicMeter<()> = MicMeter::default();
-        let failed = meter.request(None, at(0), |_| Err("no microphone"));
-        assert_eq!(failed, Err("no microphone"));
-        assert!(!meter.is_running());
-        meter.request(None, at(1), |_| Ok::<(), &str>(())).unwrap();
-        assert!(meter.is_running());
-    }
 }

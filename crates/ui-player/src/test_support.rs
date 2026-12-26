@@ -5,14 +5,11 @@
 
 pub use bsp_decode::test_support::{Hardware, delayed, hardware, pattern, refusing};
 
-use std::time::Duration;
-
 use crate::render::Samples;
 
-/// Waits up to `limit` until every player decode thread of this process has ended and dropped
-/// what it held; whether they have. A caller's hang guard repeats it.
-pub fn decoders_ended(limit: Duration) -> bool {
-    crate::decode::alive::none_within(limit)
+/// Blocks until every player decode thread of this process has ended and dropped what it held.
+pub fn decoders_ended() {
+    crate::decode::alive::wait_none();
 }
 
 /// The samples the pattern backend's frame of sample `index` holds in a `width` x `height`

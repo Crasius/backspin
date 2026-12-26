@@ -17,6 +17,7 @@ use bsp_addon::message::{FromAddon, Outcome};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::still_holds;
+use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_store::library::{ClipEntry, CopyPatch};
 
@@ -28,11 +29,11 @@ pub fn check(
     line: &dyn Target,
     addon: &AddonId,
     (entry, copy): (&ClipEntry, &CloudCopy),
-) -> Result<(Outcome, Option<FromAddon>), String> {
+) -> Result<(Outcome, Option<FromAddon>), Kept> {
     if !copy.verified || !is_of_the_clip(addon, entry, copy) {
         return Ok((Outcome::NotThere, None));
     }
-    if still_holds(line, copy).map_err(|error| format!("{error}."))? {
+    if still_holds(line, copy).map_err(|error| kept!("check.no_answer", error = error.what))? {
         return Ok((Outcome::Nothing, None));
     }
     tracing::warn!("The recorded copy of clip {} is not at its place any more.", entry.id);
@@ -43,7 +44,7 @@ pub fn check(
     let unchecked = CloudCopy { verified: false, ..copy.clone() };
     let patch = CopyPatch::Record(unchecked.into_copy_of(addon.clone(), &label));
     let changed = patch_own_copy(&entry.sidecar_path, entry.id, &patch)
-        .map_err(|error| format!("The clip's file could not be written: {error}."))?;
+        .map_err(|error| kept!("check.not_written", error = error.to_string()))?;
     Ok((Outcome::NotThere, changed))
 }
 

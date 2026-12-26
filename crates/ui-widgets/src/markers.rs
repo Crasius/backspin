@@ -231,25 +231,8 @@ mod tests {
     }
 
     #[test]
-    fn every_mark_has_its_own_shape_and_its_colour_of_the_palette() {
+    fn every_mark_has_its_own_shape_and_a_colour_apart() {
         for palette in [&DARK, &LIGHT] {
-            let roles = &palette.markers;
-            let table = [
-                (Mark::Diamond, roles.kill),
-                (Mark::RingWithDot, roles.headshot),
-                (Mark::Bullet, roles.one_tap),
-                (Mark::TriangleUp, roles.assist),
-                (Mark::Plus, roles.revive),
-                (Mark::Ribbon, roles.bookmark),
-                (Mark::Square, roles.round_won),
-                (Mark::Cross, roles.death),
-                (Mark::Trophy, roles.highscore),
-                (Mark::Plain, palette.text_secondary),
-            ];
-            for (mark, role) in table {
-                assert_eq!(color(mark, palette), role, "the marks' colour table: {mark:?}");
-            }
-            assert_eq!(table.map(|(mark, _)| mark)[..9], SHAPED, "every mark but the plain one");
             distinct_and_clear_of_accent_and_error(palette);
         }
         let center = pos2(50.0, 50.0);

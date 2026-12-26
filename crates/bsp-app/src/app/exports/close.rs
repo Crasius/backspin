@@ -13,6 +13,7 @@
 //! passes through to it. Exports that end while the question stands answer it: there is nothing
 //! left to lose, and the window stays.
 
+use bsp_i18n::{Text, t, text};
 use egui::{Context, Id, ViewportCommand};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog;
@@ -20,8 +21,8 @@ use ui_widgets::layout::dialog;
 use super::queue::Event;
 use crate::app::App;
 
-pub const KEEP: &str = "Keep exporting";
-pub const CLOSE_AND_CANCEL: &str = "Close and cancel";
+pub const KEEP: Text = text!("exports.close.keep");
+pub const CLOSE_AND_CANCEL: Text = text!("exports.close.cancel");
 
 /// Where a close of the window stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,11 +75,7 @@ enum Answer {
 
 /// The question's title for `pending` exports.
 pub fn title(pending: usize) -> String {
-    if pending == 1 {
-        "1 export is still running".to_owned()
-    } else {
-        format!("{pending} exports are still running")
-    }
+    t!("exports.close.title", count = pending)
 }
 
 /// Draws the question while it stands and carries its answer out.
@@ -99,18 +96,14 @@ pub fn show(app: &mut App, ctx: &Context) {
 }
 
 fn question(ctx: &Context, pending: usize, is_new: bool) -> Option<Answer> {
-    let lines = if pending == 1 {
-        "Closing now cancels it. Finished files stay in the Exports folder."
-    } else {
-        "Closing now cancels them. Finished files stay in the Exports folder."
-    };
+    let lines = t!("exports.close.body", count = pending);
     let modal =
         dialog::show(ctx, Id::unique("bsp-app export close question"), dialog::WIDTH, |ui| {
             dialog::title(ui, &title(pending));
-            dialog::text(ui, lines);
+            dialog::text(ui, &lines);
             dialog::foot(ui, |ui| {
-                let keep = Button::primary(KEEP).show(ui);
-                let close = Button::secondary(CLOSE_AND_CANCEL).show(ui);
+                let keep = Button::primary(KEEP.get()).show(ui);
+                let close = Button::secondary(CLOSE_AND_CANCEL.get()).show(ui);
                 if is_new {
                     keep.request_focus();
                 }
@@ -129,7 +122,7 @@ fn question(ctx: &Context, pending: usize, is_new: bool) -> Option<Answer> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Close, next, title};
+    use super::{Close, next};
 
     #[test]
     fn a_close_is_taken_back_only_while_exports_run_or_wait_and_asks_once() {
@@ -144,11 +137,5 @@ mod tests {
         // The user chose "Close and cancel": the close passes, also while a worker still ends.
         assert_eq!(next(Close::Leaving, true, 1), (Close::Leaving, false));
         assert_eq!(next(Close::Leaving, true, 0), (Close::Leaving, false));
-    }
-
-    #[test]
-    fn the_question_counts_the_exports() {
-        assert_eq!(title(1), "1 export is still running");
-        assert_eq!(title(3), "3 exports are still running");
     }
 }

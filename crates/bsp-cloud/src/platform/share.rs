@@ -67,18 +67,3 @@ pub(crate) fn free_space(path: &Path) -> io::Result<u64> {
         })?;
     Ok(free)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The connection itself needs a server, which no test has (untested here); the free space is
-    /// read for any folder.
-    #[test]
-    fn a_folder_has_free_space_and_a_missing_one_is_an_error() {
-        let free = free_space(&std::env::temp_dir()).unwrap();
-        assert!(free > 0, "the temp folder's disk has room");
-        let missing = std::env::temp_dir().join(format!("bsp-no-such-{}", std::process::id()));
-        assert!(free_space(&missing).is_err());
-    }
-}

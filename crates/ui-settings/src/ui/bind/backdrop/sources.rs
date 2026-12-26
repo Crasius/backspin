@@ -9,6 +9,7 @@
 //! - **The frame** is written when the pointer comes up from the strip, or at once by an arrow
 //!   key: a scrub shows its frame on the picture while it lasts and is one undo step.
 
+use bsp_i18n::{Text, text};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
@@ -30,7 +31,7 @@ const ROW_GAP: f32 = 4.0;
 const RING: f32 = 7.0;
 const DOT: f32 = 3.5;
 /// The default's tag.
-const DEFAULT: &str = "default";
+const DEFAULT: Text = text!("backdrop.default");
 
 /// What the body borrows of the page for a frame.
 pub(crate) struct Room<'a> {
@@ -97,9 +98,12 @@ fn source_row(
     is_on: bool,
 ) -> egui::Response {
     let palette = theme::palette(ui.ctx());
-    let name = source.name(game);
-    let response =
-        ui.interact(rect, Id::unique(("ui-settings backdrop source", name)), Sense::click());
+    let name = source.name(game).get();
+    let response = ui.interact(
+        rect,
+        Id::unique(("ui-settings backdrop source", source as u8)),
+        Sense::click(),
+    );
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, is_on, name));
     let fill = state_fill(ui, &response, palette.field);
     let edge = Stroke::new(1.0, if is_on { palette.inverse } else { palette.line_strong });
@@ -112,7 +116,7 @@ fn source_row(
     }
     let left = centre.x + RING + tokens::SPACE_S;
     let tag = (source == Source::Default).then(|| {
-        text::line(ui, DEFAULT, TypeRole::Small.font(), palette.text_secondary, f32::INFINITY)
+        text::line(ui, DEFAULT.get(), TypeRole::Small.font(), palette.text_secondary, f32::INFINITY)
     });
     let tag_width = tag.as_ref().map_or(0.0, |tag| tag.size().x + tokens::SPACE_M);
     let room = (rect.right() - tokens::SPACE_M - tag_width - left).max(0.0);

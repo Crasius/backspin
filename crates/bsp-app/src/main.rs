@@ -85,6 +85,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+bsp_i18n::catalog!("en", "de");
+
 mod app;
 mod platform;
 mod second_start;
@@ -110,9 +112,14 @@ fn main() -> ExitCode {
         second_start::hand_over(std::env::args_os().skip(1));
         return ExitCode::SUCCESS;
     }
+    // Right after the marker (`second_start`, While the first instance starts). Without the event
+    // a second start finds only a window that is up already.
+    let window_up = second_start::WindowUp::of_first().ok();
     // Without the data folders there is nothing to show; the app has no console to say so.
     let Ok(paths) = AppPaths::for_user() else { return ExitCode::FAILURE };
-    let code = run(app::Parts::for_user(paths), app::WINDOW_TITLE);
+    let mut parts = app::Parts::for_user(paths);
+    parts.window_up = window_up;
+    let code = run(parts, app::WINDOW_TITLE);
     drop(instance);
     code
 }
@@ -128,6 +135,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
     if let Some(note) = &parts.ui_state.note {
         warn!("ui-state.json: {note:?}");
     }
+    bsp_games::name_words();
     let options = eframe::NativeOptions { viewport: app::viewport(title), ..Default::default() };
     let run =
         eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::App::start(cc, parts)))));

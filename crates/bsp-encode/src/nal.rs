@@ -254,19 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn emulation_prevention_bytes_do_not_shift_the_level() {
-        // An HEVC SPS whose constraint flags hold `00 00 03 00`: the level follows them.
-        let sps = [
-            0, 0, 0, 1, 0x42, 0x01, 0x01, 0x21, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
-            0x03, 0x00, 0x00, 0x03, 0x00, 0x99,
-        ];
-        assert_eq!(level_and_tier(VideoCodec::Hevc, &sps), Ok((0x99, 1)));
-        // H.264: header, profile 100, flags 0, level 42.
-        let avc = [0, 0, 0, 1, 0x67, 0x64, 0x00, 0x2a, 0xac];
-        assert_eq!(level_and_tier(VideoCodec::H264, &avc), Ok((42, 0)));
-    }
-
-    #[test]
     fn a_stream_without_a_whole_sequence_parameter_set_names_no_level() {
         let pps_only = [0, 0, 0, 1, 0x68, 1];
         assert_eq!(

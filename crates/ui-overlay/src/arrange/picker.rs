@@ -8,6 +8,7 @@
 //! 900 in two columns (the letters and digits, the rest) without a search field, and the editor's
 //! inspector in one; chips are 26 high.
 
+use bsp_i18n::{Text, text};
 use bsp_model::clip::overlay::{CapCell, CapKey};
 use egui::accesskit::Role;
 use egui::{Color32, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
@@ -32,8 +33,14 @@ const DOT: f32 = 1.5;
 const DOT_INSET: f32 = 4.0;
 
 /// The groups' names, in the order the picker shows them.
-const GROUPS: [&str; 6] =
-    ["Letters", "Numbers and symbols", "Function keys", "Control keys", "Arrows", "Mouse"];
+const GROUPS: [Text; 6] = [
+    text!("picker.letters"),
+    text!("picker.numbers"),
+    text!("picker.function"),
+    text!("picker.control"),
+    text!("picker.arrows"),
+    text!("picker.mouse"),
+];
 
 /// The group of `key` in [`GROUPS`], by its position on the board.
 fn group(key: CapKey) -> usize {
@@ -51,7 +58,7 @@ fn group(key: CapKey) -> usize {
 }
 
 /// One group of the picker: its name and its lines of caps (indices into the board's).
-pub(super) type Group = (&'static str, Vec<Vec<usize>>);
+pub(super) type Group = (Text, Vec<Vec<usize>>);
 
 /// Whether `key` is one of the digits 1 to 0.
 fn is_digit(key: CapKey) -> bool {
@@ -114,7 +121,7 @@ pub fn picker<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, columns: Columns) {
     let split = if columns == Columns::Two { 2.min(groups) } else { groups };
     let mut column = |ui: &mut Ui, range: std::ops::Range<usize>| {
         for (name, lines) in &board.groups[range] {
-            chips_of(ui, ctx.recorded, (board as &Board, name, lines), &shown, &mut clicked);
+            chips_of(ui, ctx.recorded, (board as &Board, name.get(), lines), &shown, &mut clicked);
         }
     };
     if split < groups {
@@ -211,7 +218,7 @@ mod tests {
         let keys: Vec<CapKey> = layout::every_cap().collect();
         let homes: Vec<CapCell> = keys.iter().filter_map(|key| layout::home(*key)).collect();
         let found = groups(&keys, &homes);
-        let names: Vec<&str> = found.iter().map(|group| group.0).collect();
+        let names: Vec<Text> = found.iter().map(|group| group.0).collect();
         assert_eq!(names, GROUPS);
         let all = |group: usize| found[group].1.concat();
         let total: usize = (0..GROUPS.len()).map(|group| all(group).len()).sum();

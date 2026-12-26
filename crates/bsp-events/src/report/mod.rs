@@ -44,7 +44,7 @@ use bsp_model::game::GameId;
 
 use self::io::Machinery;
 pub use self::io::{MAX_FILE, MAX_HEADER_VALUE, MAX_HEADERS, MAX_PATH_PARTS, MAX_URL_PATH};
-pub use self::net::loopback_get;
+pub use self::net::loopback_body;
 pub use self::schedule::NoReport;
 use self::schedule::{Next, Schedule};
 
@@ -164,8 +164,6 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use bsp_testkit::Watchdog;
-
     use super::*;
 
     fn game() -> GameId {
@@ -206,7 +204,6 @@ mod tests {
 
     #[test]
     fn a_stop_between_two_attempts_ends_the_thread_without_a_result() {
-        let _watchdog = Watchdog::new("report thread stop", Duration::from_secs(30));
         let (entered, attempted) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let attempt = move || {
@@ -224,13 +221,12 @@ mod tests {
         release.send(()).unwrap();
         // The attempt asks for a retry after 2 s; the stop ends that wait at once.
         thread.join();
-        assert!(handed.try_recv().is_err(), "a stopped fetch hands over nothing");
-        assert!(attempted.try_recv().is_err(), "and no second attempt ran");
+        assert!(handed.recv().is_err(), "a stopped fetch hands over nothing");
+        assert!(attempted.recv().is_err(), "and no second attempt ran");
     }
 
     #[test]
     fn a_thread_hands_its_result_over_once_and_ends() {
-        let _watchdog = Watchdog::new("report thread result", Duration::from_secs(30));
         let (results, handed) = mpsc::channel();
         let sink = move |update: ReportUpdate| results.send(update).unwrap();
         let attempt = || (Ok(MatchReport::default()), vec!["noted".to_owned()]);

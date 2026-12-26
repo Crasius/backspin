@@ -30,6 +30,7 @@
 //! - **The bookmark is a marker only**: it has no target, so no game's rule table
 //!   holds it and its clip values are [`ClipDefault::NONE`]; the trigger policy never sees it.
 
+use bsp_i18n::{Text, text};
 use serde::{Deserialize, Serialize};
 
 use crate::time::TimeSpan;
@@ -86,36 +87,38 @@ impl Iterator for Ancestors<'_> {
     }
 }
 
-/// A kind's words.
+/// A kind's words, in every language its game brings. A clip's file keeps the English ones
+/// (`Text::source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Words {
     /// One event: the settings row, the marker's label and the log ("Kill", "Round won").
-    pub one: &'static str,
+    pub one: Text,
     /// Several: a filter and a sentence ("Kills", "Round wins").
-    pub many: &'static str,
-    /// The word in a clip's title, in lower case ("kill", "round won").
-    pub title: &'static str,
+    pub many: Text,
+    /// The word inside a clip's title, in lower case where the language writes it so ("kill",
+    /// "round won").
+    pub title: Text,
     /// The settings row's second line ("You won a round as your team's last player alive"):
     /// only what the label does not say already. `None` for a kind whose label says it all
     /// ("Kill") and for one whose hint the settings build (a streak's from its condition).
-    pub hint: Option<&'static str>,
+    pub hint: Option<Text>,
 }
 
 /// How a value reads: a streak's count as "3K", five as "Ace".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ValueWords {
     /// The words of a value without a name of its own; `{n}` stands for the value.
-    pub pattern: &'static str,
+    pub pattern: Text,
     /// The values with a name of their own.
-    pub named: &'static [(u32, &'static str)],
+    pub named: &'static [(u32, Text)],
 }
 
 impl ValueWords {
     /// The words of `value`: its own name, else the pattern with the value in it.
     pub fn label(&self, value: u32) -> String {
         match self.named.iter().find(|(named, _)| *named == value) {
-            Some((_, name)) => (*name).to_owned(),
-            None => self.pattern.replace("{n}", &value.to_string()),
+            Some((_, name)) => name.get().to_owned(),
+            None => self.pattern.get().replace("{n}", &value.to_string()),
         }
     }
 }
@@ -186,7 +189,12 @@ pub enum Role {
 /// exception).
 pub static BOOKMARK: EventDef = EventDef {
     id: "bookmark",
-    words: Words { one: "Bookmark", many: "Bookmarks", title: "bookmark", hint: None },
+    words: Words {
+        one: text!("kinds.bookmark.one"),
+        many: text!("kinds.bookmark.many"),
+        title: text!("kinds.bookmark.title"),
+        hint: None,
+    },
     value: None,
     mark: Mark::Ribbon,
     clip: ClipDefault::NONE,
@@ -205,7 +213,12 @@ mod tests {
 
     const BLANK: EventDef = EventDef {
         id: "",
-        words: Words { one: "", many: "", title: "", hint: None },
+        words: Words {
+            one: Text::plain(""),
+            many: Text::plain(""),
+            title: Text::plain(""),
+            hint: None,
+        },
         value: None,
         mark: Mark::Plain,
         clip: ClipDefault::new(false, 0, 0),
@@ -284,7 +297,8 @@ mod tests {
     /// A value reads by its own name where it has one, else through the pattern.
     #[test]
     fn a_value_reads_by_its_name_or_through_the_pattern() {
-        let words = ValueWords { pattern: "{n}K", named: &[(5, "Ace")] };
+        const NAMED: &[(u32, Text)] = &[(5, Text::plain("Ace"))];
+        let words = ValueWords { pattern: Text::plain("{n}K"), named: NAMED };
         assert_eq!(words.label(3), "3K");
         assert_eq!(words.label(5), "Ace");
         assert_eq!(words.label(12), "12K");

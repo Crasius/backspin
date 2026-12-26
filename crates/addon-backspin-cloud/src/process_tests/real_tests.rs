@@ -10,15 +10,13 @@
 use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use bsp_addon::block::BLOCK_LEN;
 use bsp_addon::message::ToAddon;
 use bsp_addon::message::action::DELETE_REMOTE;
 use bsp_model::stats::RecorderState;
-use bsp_testkit::Watchdog;
 
-use super::rig::{OWN, Rig, SOON};
+use super::rig::{OWN, Rig};
 use super::upload_tests::blocks;
 use crate::ui::{Ask, Stand};
 
@@ -39,15 +37,14 @@ fn browse(address: &str) {
 #[test]
 #[ignore = "needs the service on this PC (module doc)"]
 fn net_a_whole_trip_on_the_real_service() {
-    let _watchdog = Watchdog::new("the real service", Duration::from_mins(3));
     let port = std::env::var("BSP_CLOUD_E2E_PORT").expect("the service's port");
     let mut rig = Rig::new(0);
-    rig.port = port.parse().expect("a port");
+    rig.real = Some(port.parse().expect("a port"));
     let video = rig.clip(1, 20_000_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     running.open_the_gate();
     running.ask(Ask::Start);
-    browse(&running.browser.recv_timeout(SOON).expect("the browser opens"));
+    browse(&running.browser.recv().expect("the browser opens"));
     running.until(|page| matches!(page.stand, Stand::NoPlan | Stand::Running { .. }));
     running.ask(Ask::Back);
     let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));

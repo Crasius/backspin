@@ -19,6 +19,7 @@
 //! - **Cost.** The summaries are rewritten only when what they say changes (`crate::panel::Memo`);
 //!   the cross-fade asks for frames only while it runs, and not at all under reduced motion.
 
+use bsp_i18n::{Text, decimal, t, text};
 use egui::accesskit::Role;
 use egui::{
     Align, Area, Color32, Id, Order, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -49,36 +50,67 @@ const TILE_PAD: f32 = 10.0;
 const PREVIEW_ASPECT: f32 = 1.3;
 /// The `?` button and the sheet's width and row height (ours).
 const HELP: Vec2 = vec2(36.0, 32.0);
-const SHEET_WIDTH: f32 = 360.0;
+const SHEET_WIDTH: f32 = 400.0;
 const SHEET_ROW: f32 = 28.0;
 const SHEET_KEYS: f32 = 128.0;
 /// The keys' line over the picker (ours: its 16 and a gap).
 const KEYS_LINE: f32 = 24.0;
 
-/// Key hints: the keys, then what they do.
-type Hint = (&'static [&'static str], &'static str);
+/// What a key hint's cap reads.
+#[derive(Clone, Copy)]
+enum Cap {
+    /// The same in every language: the key's print, or the arrows the hint draws.
+    Key(&'static str),
+    Word(Text),
+}
 
-const PART_HINTS: &[Hint] =
-    &[(&["Alt"], "no snap"), (&["Shift", "Left Right"], "size"), (&["Tab"], "next part")];
-const KEY_HINTS: &[Hint] =
-    &[(&["Alt"], "no snap"), (&["Shift", "Left Right"], "size"), (&["Del"], "hide key")];
-const BACKGROUND_HINTS: &[Hint] = &[(&["Left Right"], "one second"), (&["Esc"], "Layout")];
+impl Cap {
+    fn get(self) -> &'static str {
+        match self {
+            Self::Key(key) => key,
+            Self::Word(word) => word.get(),
+        }
+    }
+}
+
+const ALT: Cap = Cap::Key("Alt");
+const SHIFT: Cap = Cap::Key("Shift");
+const ARROWS: Cap = Cap::Key("Left Right");
+const TAB: Cap = Cap::Key("Tab");
+const ESC: Cap = Cap::Key("Esc");
+const DELETE: Cap = Cap::Word(text!("tray.cap.delete"));
+
+/// Key hints: the keys, then what they do.
+type Hint = (&'static [Cap], Text);
+
+const PART_HINTS: &[Hint] = &[
+    (&[ALT], text!("tray.hint.no_snap")),
+    (&[SHIFT, ARROWS], text!("tray.hint.size")),
+    (&[TAB], text!("tray.hint.next_part")),
+];
+const KEY_HINTS: &[Hint] = &[
+    (&[ALT], text!("tray.hint.no_snap")),
+    (&[SHIFT, ARROWS], text!("tray.hint.size")),
+    (&[DELETE], text!("tray.hint.hide_key")),
+];
+const BACKGROUND_HINTS: &[Hint] =
+    &[(&[ARROWS], text!("tray.hint.one_second")), (&[ESC], text!("stage.layout"))];
 /// Every shortcut, for the sheet.
 const SHEET: [Hint; 12] = [
-    (&["Click"], "Select a part, pick a key"),
-    (&["Drag"], "Move it; a corner or an edge sizes it"),
-    (&["Alt"], "Drag without the snap lines"),
-    (&["Left Right"], "Move the focused part or key"),
-    (&["Shift", "Left Right"], "Size the focused part or key"),
-    (&["Tab"], "The next part or key"),
-    (&["1", "2", "3"], "Layout, Keys, Background"),
-    (&["Enter"], "The keys; a double-click does too"),
-    (&["Del"], "Hide the picked key"),
-    (&["Wheel"], "Zoom at the pointer"),
-    (&["Ctrl", "Z"], "Undo; Ctrl+Y redoes"),
-    (&["Esc"], "A list or a drag, then Layout, then back"),
+    (&[Cap::Word(text!("tray.cap.click"))], text!("tray.sheet.select")),
+    (&[Cap::Word(text!("tray.cap.drag"))], text!("tray.sheet.move")),
+    (&[ALT], text!("tray.sheet.free")),
+    (&[ARROWS], text!("tray.sheet.step")),
+    (&[SHIFT, ARROWS], text!("tray.sheet.size")),
+    (&[TAB], text!("tray.sheet.next")),
+    (&[Cap::Key("1"), Cap::Key("2"), Cap::Key("3")], text!("tray.sheet.stages")),
+    (&[Cap::Key("Enter")], text!("tray.sheet.keys")),
+    (&[DELETE], text!("tray.sheet.hide")),
+    (&[Cap::Word(text!("tray.cap.wheel"))], text!("tray.sheet.zoom")),
+    (&[Cap::Word(text!("tray.cap.control")), Cap::Key("Z")], text!("tray.sheet.undo")),
+    (&[ESC], text!("tray.sheet.back")),
 ];
-const SHEET_NAME: &str = "Shortcuts";
+const SHEET_NAME: Text = text!("tray.sheet.name");
 
 /// The tray in `rect` (module doc) with the Background tab when `has_background`; the body's
 /// rect while the stage is Background, which the caller fills.
@@ -175,24 +207,21 @@ fn stage_tabs<T: Target>(
 fn keys_line<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, at: egui::Pos2) {
     let palette = theme::palette(ui.ctx());
     let ink = palette.text_secondary;
-    let galley = text::line(ui, "Keys shown", TypeRole::Section.font(), ink, f32::INFINITY);
+    let galley =
+        text::line(ui, t!("tray.keys_shown"), TypeRole::Section.font(), ink, f32::INFINITY);
     let width = galley.size().x;
     ui.painter().galley(at, galley, ink);
     let count = ctx.target.overlay().keys.shown().len();
     let Some(source) = ctx.source else { return };
     let board = arrange::Board::made(&mut ctx.edit.texts.board, &source.overview.names);
-    let of = board.shown_text(count);
+    let line = board.shown_line(count);
     let font = TypeRole::Small.font();
     let left = at.x + width + tokens::GAP_6;
-    let first = text::line(ui, of, font.clone(), ink, f32::INFINITY);
-    let words = ", click a key to show or hide it";
-    let second = text::line(ui, words, font, ink, f32::INFINITY);
-    let (first_width, second_width) = (first.size().x, second.size().x);
-    ui.painter().galley(pos2(left, at.y), first, ink);
-    ui.painter().galley(pos2(left + first_width, at.y), second, ink);
-    let label = Rect::from_min_size(at, vec2(left + first_width + second_width - at.x, 16.0));
+    let galley = text::line(ui, line, font, ink, f32::INFINITY);
+    let label = Rect::from_min_size(at, vec2(left + galley.size().x - at.x, 16.0));
+    ui.painter().galley(pos2(left, at.y), galley, ink);
     let response = ui.interact(label, Id::unique("overlay tray keys line"), Sense::hover());
-    let spoken = format!("Keys shown, {of}{words}");
+    let spoken = t!("tray.keys_spoken", line);
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, spoken.clone()));
 }
 
@@ -204,10 +233,13 @@ fn hints(ui: &Ui, (right, middle): (f32, f32), list: &[Hint], room: f32) {
     let measured: Vec<(f32, std::sync::Arc<egui::Galley>)> = list
         .iter()
         .map(|(keys, words)| {
-            let galley = text::line(ui, words, font.clone(), palette.text_secondary, f32::INFINITY);
+            let galley =
+                text::line(ui, words.get(), font.clone(), palette.text_secondary, f32::INFINITY);
             let caps: f32 = keys
                 .iter()
-                .map(|key| chips::key_hint_width(ui, key, TextWeight::Regular) + tokens::SPACE_XS)
+                .map(|key| {
+                    chips::key_hint_width(ui, key.get(), TextWeight::Regular) + tokens::SPACE_XS
+                })
                 .sum();
             (caps + gap + galley.size().x, galley)
         })
@@ -225,7 +257,8 @@ fn hints(ui: &Ui, (right, middle): (f32, f32), list: &[Hint], room: f32) {
     for ((keys, _), (width, galley)) in list.iter().zip(measured).take(shown) {
         let mut x = left;
         for key in *keys {
-            let cap = chips::paint_key_hint(ui, key, pos2(x, middle), (false, TextWeight::Regular));
+            let cap =
+                chips::paint_key_hint(ui, key.get(), pos2(x, middle), (false, TextWeight::Regular));
             x = cap.right() + tokens::SPACE_XS;
         }
         let at = pos2(x + gap - tokens::SPACE_XS, middle - galley.size().y / 2.0);
@@ -239,7 +272,7 @@ fn help_button<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, rect: Rect) {
     let palette = theme::palette(ui.ctx());
     let response = ui.interact(rect, Id::unique("overlay tray help"), Sense::click());
     let is_open = ctx.edit.canvas.is_sheet_open;
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_open, SHEET_NAME));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_open, SHEET_NAME.get()));
     let fill = state_fill(ui, &response, Color32::TRANSPARENT);
     ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, fill);
     let ink =
@@ -248,7 +281,7 @@ fn help_button<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, rect: Rect) {
     let mark = text::line(ui, "?", TypeRole::Small.font(), ink, f32::INFINITY);
     ui.painter().galley(rect.center() - mark.size() / 2.0, mark, ink);
     ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
-    let response = response.on_hover_text(SHEET_NAME);
+    let response = response.on_hover_text(SHEET_NAME.get());
     if response.clicked() {
         ctx.edit.canvas.is_sheet_open = !is_open;
     }
@@ -271,12 +304,12 @@ fn sheet<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, button: Rect) {
     let egui_ctx = ui.ctx().clone();
     Area::new(area).order(Order::Foreground).fixed_pos(rect.min).show(&egui_ctx, |ui| {
         let (frame, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Dialog, true, SHEET_NAME));
+        response.widget_info(|| WidgetInfo::labeled(Role::Dialog, true, SHEET_NAME.get()));
         ui.painter().add(style::popup_shape(&palette, frame));
         let inner = frame.shrink(PAD);
         let title = text::line(
             ui,
-            SHEET_NAME,
+            SHEET_NAME.get(),
             TypeRole::Heading.font(),
             palette.text_primary,
             inner.width(),
@@ -287,13 +320,17 @@ fn sheet<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, button: Rect) {
             let middle = top + SHEET_ROW / 2.0;
             let mut x = inner.left();
             for key in keys {
-                let cap =
-                    chips::paint_key_hint(ui, key, pos2(x, middle), (false, TextWeight::Regular));
+                let cap = chips::paint_key_hint(
+                    ui,
+                    key.get(),
+                    pos2(x, middle),
+                    (false, TextWeight::Regular),
+                );
                 x = cap.right() + tokens::SPACE_XS;
             }
             let font = TypeRole::Body.font();
             let room = inner.width() - SHEET_KEYS;
-            let galley = text::line(ui, words, font, palette.text_control, room);
+            let galley = text::line(ui, words.get(), font, palette.text_control, room);
             let at = pos2(inner.left() + SHEET_KEYS, middle - galley.size().y / 2.0);
             ui.painter().galley(at, galley, palette.text_control);
             top += SHEET_ROW;
@@ -338,7 +375,7 @@ fn tile_frame(ui: &Ui, response: &egui::Response, rect: Rect, is_selected: bool)
 /// One part's tile at `rect`.
 fn tile<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, part: Part, rect: Rect) {
     let palette = theme::palette(ui.ctx());
-    let name = if part == Part::Mouse { "Mouse" } else { "Keys" };
+    let name = part.name();
     let response =
         ui.interact(rect, Id::unique(("overlay tray tile", part.index())), Sense::click());
     let is_selected = ctx.edit.selected == Some(part);
@@ -347,17 +384,22 @@ fn tile<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, part: Part, rect: Rect) {
     panel::thumbnail(ui, ctx, part, preview);
     let room = (rect.right() - TILE_PAD - left).max(0.0);
     let title = text::line(ui, name, TypeRole::Label.font(), palette.text_primary, room);
+    let mut is_cut = title.elided;
     ui.painter().galley(pos2(left, rect.top() + 12.0), title, palette.text_primary);
     let (sums_up, sized) = summary(ctx, part);
     let font = TypeRole::Small.font();
     let ink = palette.text_secondary;
-    for (words, top) in [(sums_up, 36.0), (sized, 54.0)] {
-        let galley = text::line(ui, &words, font.clone(), ink, room);
+    for (words, top) in [(&sums_up, 36.0), (&sized, 54.0)] {
+        let galley = text::line(ui, words, font.clone(), ink, room);
+        is_cut |= galley.elided;
         ui.painter().galley(pos2(left, rect.top() + top), galley, ink);
     }
     ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
     if response.clicked() {
         ctx.edit.select(part);
+    }
+    if is_cut {
+        response.on_hover_text(format!("{name}\n{sums_up}\n{sized}"));
     }
 }
 
@@ -376,12 +418,14 @@ fn summary<T: Target>(ctx: &mut Ctx<'_, T>, part: Part) -> (String, String) {
                 let label = bsp_input::look::TrailMode::ALL
                     .get(usize::try_from(mode).unwrap_or(0))
                     .map_or("", |mode| mode.label());
-                format!("{label}, trail {}.{}\u{a0}s", trail / 10, trail % 10)
+                t!("tray.trail", mode = label, seconds = decimal(f64::from(trail) / 10.0, 1))
             });
             let size = u32::from(overlay.mouse.size_percent());
             (
                 line.to_owned(),
-                texts.sizes[slot].of(size, |size| format!("Size {}", percent(size))).to_owned(),
+                texts.sizes[slot]
+                    .of(size, |size| t!("tray.size", percent = percent(size)))
+                    .to_owned(),
             )
         }
         Part::Keys => {
@@ -393,18 +437,19 @@ fn summary<T: Target>(ctx: &mut Ctx<'_, T>, part: Part) -> (String, String) {
                 if keys.caps.is_some() { custom } else { u32::try_from(preset).unwrap_or(0) };
             let count = u32::try_from(keys.shown().len()).unwrap_or(0);
             let line = texts.summaries[slot].of((which, count), |(which, count)| {
-                let name = presets
+                let preset = presets
                     .get(usize::try_from(which).unwrap_or(usize::MAX))
-                    .map_or(crate::rules::CUSTOM, |preset| preset.label());
-                let noun = if count == 1 { "key" } else { "keys" };
-                format!("{name}, {count} {noun}")
+                    .map_or(crate::rules::CUSTOM.get(), |preset| preset.label());
+                t!("tray.keys", preset, count)
             });
             let sized =
                 bsp_model::clip::overlay::KeysPart { place: keys.place, ..Default::default() };
             let size = u32::from(sized.size_percent());
             (
                 line.to_owned(),
-                texts.sizes[slot].of(size, |size| format!("Size {}", percent(size))).to_owned(),
+                texts.sizes[slot]
+                    .of(size, |size| t!("tray.size", percent = percent(size)))
+                    .to_owned(),
             )
         }
     }
@@ -414,7 +459,7 @@ fn summary<T: Target>(ctx: &mut Ctx<'_, T>, part: Part) -> (String, String) {
 /// foot.
 fn keys_body<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, body: Rect) {
     keys_line(ui, ctx, body.min);
-    let reset = Button::secondary("Reset all keys");
+    let reset = Button::secondary(t!("tray.reset_all"));
     let reset_width = reset.width(ui);
     let picker = Rect::from_min_max(
         pos2(body.left(), body.top() + KEYS_LINE),
@@ -437,4 +482,44 @@ fn keys_body<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, body: Rect) {
             arrange::reset_all(ui, ctx);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_i18n::{LANGUAGES, set_language};
+    use egui::{Context, RawInput};
+    use ui_theme::theme::fonts;
+
+    use super::*;
+
+    /// Every row of the sheet reads whole, its caps in their column, in every language.
+    #[test]
+    fn every_shortcut_fits_the_sheet() {
+        let ctx = Context::default();
+        fonts::install(&ctx);
+        let mut cut = Vec::new();
+        for turn in std::iter::once(None).chain(LANGUAGES.iter().map(Some)) {
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                let Some(language) = turn else { return };
+                set_language(language);
+                for (keys, words) in SHEET {
+                    let caps: f32 = keys
+                        .iter()
+                        .map(|key| chips::key_hint_width(ui, key.get(), TextWeight::Regular))
+                        .map(|width| width + tokens::SPACE_XS)
+                        .sum();
+                    let font = TypeRole::Body.font();
+                    let width =
+                        text::line(ui, words.get(), font, Color32::WHITE, f32::INFINITY).size().x;
+                    if caps > SHEET_KEYS || width > SHEET_WIDTH - 2.0 * PAD - SHEET_KEYS {
+                        cut.push((words.get(), caps, width));
+                    }
+                }
+            });
+            // No renderer takes the font atlas here.
+            output.textures_delta.clear();
+        }
+        set_language(&LANGUAGES[0]);
+        assert!(cut.is_empty(), "{cut:?}");
+    }
 }

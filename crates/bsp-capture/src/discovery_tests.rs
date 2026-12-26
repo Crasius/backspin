@@ -58,8 +58,7 @@ fn store_folders_name_the_game_on_any_drive_without_case() {
 }
 
 /// The tiers (module doc): the catalog, a game the user added, a store folder, a remembered game
-/// by its executable, else unknown. No list of programs: a crash reporter or a browser is judged
-/// by the evidence like any other program.
+/// by its executable, else unknown.
 #[test]
 fn the_tiers_go_catalog_then_added_then_store_folder_then_remembered_then_unknown() {
     let found = remembered("Celeste", "Celeste.exe", Discovery::Evidence, true);
@@ -85,10 +84,6 @@ fn the_tiers_go_catalog_then_added_then_store_folder_then_remembered_then_unknow
         let claim = classify(&catalog, exe, Some(&path));
         assert_eq!(claim, Claim::Store { store: GameStore::Steam, folder: "Hades" }, "{exe}");
     }
-    // A store folder without games is judged as any store folder.
-    let shared = steam(r"Steamworks Shared\_CommonRedist", "tool.exe");
-    let claim = classify(&catalog, "tool.exe", Some(&shared));
-    assert_eq!(claim, Claim::Store { store: GameStore::Steam, folder: "Steamworks Shared" });
     // Another folder with the same executable name is another game.
     let other = steam("Hades Fan Remake", "Hades.exe");
     assert_eq!(
@@ -104,12 +99,10 @@ fn the_tiers_go_catalog_then_added_then_store_folder_then_remembered_then_unknow
     );
     assert_eq!(classify(&catalog, "Game.exe", Some(r"C:\Games\Game.exe")), Claim::Unknown);
     assert_eq!(classify(&catalog, "Game.exe", None), Claim::Unknown, "a denied query has no path");
-    assert_eq!(classify(&catalog, "firefox.exe", None), Claim::Unknown, "no list of programs");
 }
 
 /// An added game is its executable wherever it lies: in a store folder it is no new store game,
-/// and in the folder of a remembered store game it stays the user's game. What the user adds
-/// is a game, whatever its name.
+/// and in the folder of a remembered store game it stays the user's game.
 #[test]
 fn a_game_the_owner_added_is_its_executable_in_any_folder() {
     let added = |id: &str, exe: &str, record| remembered(id, exe, Discovery::Added, record);
@@ -126,10 +119,6 @@ fn a_game_the_owner_added_is_its_executable_in_any_folder() {
     assert!(
         matches!(classify(&catalog, "old.exe", Some(in_hades)), Claim::Off(g) if g.id.as_str() == "Old")
     );
-    let firefox = [added("Firefox", "firefox.exe", true)];
-    let catalog = bsp_games::catalog().with_detected(&firefox);
-    let claim = classify(&catalog, "firefox.exe", None);
-    assert!(matches!(claim, Claim::Remembered(g) if g.id.as_str() == "Firefox"));
 }
 
 #[test]

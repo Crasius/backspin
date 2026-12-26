@@ -14,6 +14,7 @@
 
 use std::f32::consts::TAU;
 
+use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -51,9 +52,9 @@ impl Sign<'_> {
     /// The plate's words.
     pub fn words(&self) -> String {
         match self {
-            Self::Connecting => "Connecting\u{2026}".to_owned(),
-            Self::Buffering(None) => "Buffering\u{2026}".to_owned(),
-            Self::Buffering(Some(held)) => format!("Buffering {}%", percent(*held)),
+            Self::Connecting => t!("preview.connecting").to_owned(),
+            Self::Buffering(None) => t!("preview.buffering").to_owned(),
+            Self::Buffering(Some(held)) => t!("preview.buffering_part", percent = percent(*held)),
             Self::Failed(why) => (*why).to_owned(),
         }
     }
@@ -131,8 +132,6 @@ mod tests {
 
     #[test]
     fn the_plate_says_how_far_the_wait_came_and_100_only_when_all_is_held() {
-        assert_eq!(Sign::Connecting.words(), "Connecting\u{2026}");
-        assert_eq!(Sign::Buffering(None).words(), "Buffering\u{2026}");
         assert_eq!(Sign::Buffering(Some(0.0)).words(), "Buffering 0%");
         assert_eq!(Sign::Buffering(Some(0.426)).words(), "Buffering 42%");
         assert_eq!(Sign::Buffering(Some(0.999)).words(), "Buffering 99%");

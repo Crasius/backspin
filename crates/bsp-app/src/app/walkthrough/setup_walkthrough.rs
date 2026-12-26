@@ -5,6 +5,8 @@
 
 use bsp_ipc::CodecVerdict;
 use bsp_model::clip::VideoCodec;
+use bsp_model::settings::RateControl;
+use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
@@ -48,6 +50,12 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     press(&mut stage, SET_UP);
     assert!(shows(&stage, "Set for this PC"));
     assert!(!shows(&stage, "Use recommended"), "it is as recommended already");
+    let recording = &stage.harness.state().settings.settings().recording;
+    let rate = RateControl::Bitrate(Bitrate::from_mbps(25));
+    assert_eq!(
+        (recording.codec, recording.frame_rate, recording.rate_control),
+        (VideoCodec::Hevc, 60, rate)
+    );
     assert!(shots::save(&mut stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
     assert!(shows(&stage, "Your games"));
@@ -108,7 +116,7 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
     press(&mut stage, SET_UP);
     let rate = |stage: &Stage| stage.harness.state().settings.settings().recording.frame_rate;
     assert_eq!(rate(&stage), 144, "his value stays");
-    assert!(shows(&stage, "Recommended: 60."));
+    assert!(shows(&stage, "Recommended: 60.") && shows(&stage, "Recommended: 25\u{a0}Mbps."));
     press(&mut stage, "Use recommended");
     assert_eq!(rate(&stage), 60);
     assert!(!shows(&stage, "Use recommended"));

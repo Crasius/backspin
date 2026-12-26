@@ -66,7 +66,7 @@ pub mod transfer;
 pub mod verify;
 pub mod wait;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub use copy::CloudCopy;
 pub use platform::KeyStore;

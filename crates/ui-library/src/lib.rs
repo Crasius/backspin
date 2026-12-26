@@ -76,7 +76,7 @@ mod sources;
 pub mod thumbs;
 pub mod ui;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub use page::Library;
 pub use sources::{DiskWrites, PictureSource, Sources, Unplayable, Writes};

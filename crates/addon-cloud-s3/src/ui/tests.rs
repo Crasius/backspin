@@ -371,7 +371,7 @@ fn the_page_holds_its_german_words() {
         });
         audited.collect::<Vec<_>>()
     };
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     let translated = found_in(german);
     let source = found_in(english);
     assert!(translated.len() <= source.len(), "{}", translated.join("\n"));

@@ -1,0 +1,82 @@
+{
+  "asked": {
+    "needs_clip": "Esta acción necesita un clip.",
+    "no_action": "{addon} no tiene la acción {action} para esto.",
+    "no_id": "{clip} no es el id de un clip.",
+    "not_offered": "{addon} no ofrece esto."
+  },
+  "card": {
+    "queued": "En cola para {name}"
+  },
+  "check": {
+    "no_answer": "{error}.",
+    "not_written": "No se pudo escribir el archivo del clip: {error}."
+  },
+  "clip": {
+    "no_copy": "Este clip no tiene copia {at}.",
+    "is_here": "El video del clip está en esta PC.",
+    "not_checked": "La copia {at} aún no está verificada.",
+    "remove_from_pc": "Quitar de esta PC",
+    "move_back": "Mover de vuelta a esta PC",
+    "bring_back": "Traer de vuelta a esta PC",
+    "delete": "Eliminar {at}",
+    "stopped": "Se detuvo la descarga; nada cambió en esta PC.",
+    "not_brought_back": "El clip no se trajo de vuelta: {error}.",
+    "back_copy_stays": "El clip está de nuevo en esta PC. Su copia sigue {at}: {why}.",
+    "moved_back": "El clip está de nuevo en esta PC y ya no está en {place}.",
+    "moved_back_still_named": "El clip está de nuevo en esta PC y ya no está en {place}, pero su archivo de datos aún menciona la copia: {error}.",
+    "video_stays": "El video se queda en esta PC: {why}.",
+    "video_left": "El video ya no está en esta PC; el clip se reproduce desde {place}.",
+    "no_fetch": "No se pudo obtener el clip: {error}.",
+    "not_fetched": "El clip no se obtuvo: {error}.",
+    "not_downloaded": "El clip no se descargó: {error}.",
+    "not_read": "No se pudo leer el clip: {error}.",
+    "nothing_deleted": "{why} No se eliminó nada.",
+    "not_deleted": "{place} no lo hizo: {error}.",
+    "deleted": "El clip se eliminó {at}.",
+    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}."
+  },
+  "library": {
+    "gone": "El clip ya no está en la biblioteca.",
+    "no_clip": "{clip} no es un clip."
+  },
+  "program": {
+    "other_contract": "{addon} usa el contrato {contract}; la app ofreció {offered}."
+  },
+  "rules": {
+    "age": "Antigüedad",
+    "younger": "Más reciente",
+    "older": "Más antiguo",
+    "unit": "Unidad de antigüedad",
+    "auto_clips": "Clips automáticos",
+    "own_clips": "Tus clips y ediciones",
+    "recordings": "Grabaciones largas",
+    "video": "El video en esta PC",
+    "keep": "Conservar en esta PC",
+    "remove": "Quitar de esta PC",
+    "keep_after_all": "Conservar"
+  },
+  "sends": {
+    "stopped": "Se detuvo la subida."
+  },
+  "stays": {
+    "not_proven": "no se pudo comprobar la descarga con ella",
+    "no_delete": "ahí no se puede eliminar nada",
+    "not_marked": "no se pudo marcar el clip como traído de vuelta ({error})",
+    "refused": "{place} no la eliminó ({error})"
+  },
+  "stream": {
+    "no_copy": "Este clip no tiene una copia verificada {at}.",
+    "no_answer": "{place} no respondió: {error}.",
+    "not_opened": "No se pudo abrir el clip: {error}.",
+    "no_pipes": "Los pipes del clip no se abrieron: {error}."
+  },
+  "view": {
+    "not_opened": "La página de ajustes no se abrió: {error}.",
+    "unknown": "{addon} no tiene la vista {view}."
+  },
+  "work": {
+    "no_journal": "No se pudo crear la carpeta del diario de la copia: {error}.",
+    "no_sidecar": "No se pudo escribir la copia en el archivo de datos: {error}."
+  }
+}

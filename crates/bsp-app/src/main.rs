@@ -85,7 +85,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod app;
 mod platform;

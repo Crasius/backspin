@@ -262,7 +262,7 @@ mod tests {
     /// its log line stays English.
     #[test]
     fn a_kept_cause_follows_a_switch_of_the_language() {
-        let [english, german] = &LANGUAGES;
+        let [english, german, ..] = &LANGUAGES;
         let (what, why) = (text!("call.part"), text!("why.no_connection"));
         let cause = TransferError::from(TargetError::of_call(Problem::Unreachable, what, why));
         let kept = cause.words();

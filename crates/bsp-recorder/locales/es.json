@@ -1,0 +1,74 @@
+{
+  "tray": {
+    "open": "Abrir Backspin",
+    "save": "Guardar clip",
+    "buffer": "Replay buffer",
+    "recording": "Grabación",
+    "quit": "Salir",
+    "record_game": "Grabar {game}",
+    "leave_game": "No grabar {game}",
+    "not_recording": "No se graba: {reason}",
+    "also_running": "También abiertos: {games}"
+  },
+  "state": {
+    "waiting": "Esperando un juego",
+    "buffer_off": "{game} · Replay buffer desactivado",
+    "buffer_on": "{game} · Replay buffer activado",
+    "recording": "{game} · Grabando"
+  },
+  "issue": {
+    "stuck": "Sin frames nuevos desde hace {span}",
+    "black": "La captura está en negro",
+    "elevated": "El juego corre como administrador",
+    "exclusive": "El fullscreen exclusivo no se puede capturar",
+    "encoder": "Falló el encoder: {detail}",
+    "audio_device": "Dispositivo de audio perdido: {track}",
+    "whole_system": "La pista Juego tiene todo el sonido de tu PC",
+    "disk": "Disco casi lleno ({free} libres)",
+    "port": "El puerto {port} de integración de juegos está en uso",
+    "silent": "{game} no envía eventos; reinícialo",
+    "hotkey": "Otro programa usa el atajo de {action}",
+    "codec": "Esta GPU no tiene encoder {wanted}; se graba en {used}",
+    "regions": "Esta GPU no da más nitidez a regiones en {codec}; se graba de forma uniforme",
+    "chroma": {
+      "codec": "Se graba en 4:2:0, no en 4:4:4: {codec} no tiene un 4:4:4 que esta GPU también reproduzca",
+      "playback": "Se graba en 4:2:0, no en 4:4:4: abre Backspin una vez para verificar su reproducción",
+      "conversion": "Se graba en 4:2:0, no en 4:4:4: esta GPU no puede convertir a ese formato"
+    },
+    "clips_folder": "Carpeta de clips no disponible; los clips van a {folder}"
+  },
+  "app": {
+    "title": "Backspin no se abrió",
+    "missing": "No se encontró {app} junto al grabador. Vuelve a instalar Backspin para recuperar la app.",
+    "denied": "Windows no dejó que el grabador iniciara {app}. Iníciala desde su carpeta.",
+    "failed": "{app} no se inició: {error}"
+  },
+  "settings": {
+    "unreadable": "No se pudo leer settings.json ({error}); no cambió nada",
+    "damaged": "settings.json estaba dañado ({error}); se aplican los valores predeterminados.",
+    "damaged_moved": "settings.json estaba dañado ({error}); se aplican los valores predeterminados. Se movió a {path}."
+  },
+  "game": {
+    "unknown": "{game} no es un juego detectado",
+    "no_program": "{path} no es un archivo de programa. Elige el archivo .exe del propio juego en su carpeta de instalación.",
+    "missing": "No se encontró {path}. Elige el archivo .exe del propio juego en su carpeta de instalación.",
+    "own": "{name} es el propio Backspin. Elige el archivo .exe del propio juego en su carpeta de instalación.",
+    "unnamed": "Juego",
+    "not_written": "No se escribió games.json ({error}); el cambio dura hasta que se cierre el grabador"
+  },
+  "programs": {
+    "not_started": "no se pudo iniciar el listado ({error})"
+  },
+  "paused": {
+    "asleep": "La grabación está en pausa mientras el equipo está suspendido",
+    "locked": "La grabación está en pausa mientras Windows está bloqueado",
+    "off_screen": "La grabación está en pausa mientras la sesión no está en una pantalla"
+  },
+  "pipeline": {
+    "unknown": "motivo desconocido",
+    "not_started": "El proceso de grabación no se inició: {reason}"
+  },
+  "keyboard": {
+    "unnamed": "Teclado {id}"
+  }
+}

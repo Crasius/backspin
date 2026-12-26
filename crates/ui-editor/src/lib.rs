@@ -56,7 +56,7 @@
 //! [`Editor::poll`] (UM-02). Opening another clip does the same for the clip it replaces.
 #![forbid(unsafe_code)]
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod firsts;
 mod input;

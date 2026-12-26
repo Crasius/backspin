@@ -1,0 +1,41 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "multikill",
+      "count": "{n}K"
+    },
+    "headshot": {
+      "one": "Headshot",
+      "many": "Headshots",
+      "title": "headshot"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "assist": {
+      "one": "Asistencia",
+      "many": "Asistencias",
+      "title": "asistencia"
+    }
+  },
+  "sources": {
+    "hud": "Tus kills, headshots y asistencias"
+  },
+  "facts": {
+    "no_redsec": {
+      "label": "Sin REDSEC",
+      "hint": "Battle Royale aún no es compatible."
+    }
+  },
+  "hud": {
+    "score_tags": {
+      "name": "Etiquetas de puntuación",
+      "place": "junto al crosshair"
+    }
+  },
+  "credit": "Imágenes de Battlefield 6 © Electronic Arts. EA no respalda ni patrocina este proyecto."
+}

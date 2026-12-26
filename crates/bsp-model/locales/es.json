@@ -1,0 +1,281 @@
+{
+  "kinds": {
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "headshot": {
+      "one": "Headshot",
+      "many": "Headshots",
+      "title": "headshot"
+    },
+    "one_tap": {
+      "one": "One-tap",
+      "many": "One-taps",
+      "title": "one-tap"
+    },
+    "assist": {
+      "one": "Asistencia",
+      "many": "Asistencias",
+      "title": "asistencia"
+    },
+    "revive": {
+      "one": "Revive",
+      "many": "Revives",
+      "title": "revive"
+    },
+    "death": {
+      "one": "Muerte",
+      "many": "Muertes",
+      "title": "muerte"
+    },
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "multikill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "clutch",
+      "against": "Clutch 1v{n}"
+    },
+    "round_win": {
+      "one": "Ronda ganada",
+      "many": "Rondas ganadas",
+      "title": "ronda ganada"
+    },
+    "match_win": {
+      "one": "Partida ganada",
+      "many": "Partidas ganadas",
+      "title": "partida ganada"
+    },
+    "highscore": {
+      "one": "Récord",
+      "many": "Récords",
+      "title": "récord"
+    },
+    "bookmark": {
+      "one": "Marcador",
+      "many": "Marcadores",
+      "title": "marcador"
+    }
+  },
+  "clip": {
+    "manual": "Clip",
+    "auto": "Clip automático",
+    "recording": "Grabación",
+    "export": "Edición"
+  },
+  "track": {
+    "game": "Juego",
+    "system": "Otras apps",
+    "microphone": "Micrófono"
+  },
+  "place": {
+    "here": "En esta PC",
+    "also": "En esta PC y en {label}",
+    "only": "Solo en {label}",
+    "unnamed": "Almacenamiento en la nube"
+  },
+  "facet": {
+    "mode": {
+      "one": "Modo",
+      "many": "Modos"
+    },
+    "map": {
+      "one": "Mapa",
+      "many": "Mapas"
+    },
+    "scenario": {
+      "one": "Escenario",
+      "many": "Escenarios"
+    }
+  },
+  "overlay": {
+    "mouse": {
+      "left": "Botón izquierdo del mouse",
+      "right": "Botón derecho del mouse",
+      "middle": "Botón central del mouse",
+      "x1": "Botón 4 del mouse",
+      "x2": "Botón 5 del mouse",
+      "up": "Rueda arriba",
+      "down": "Rueda abajo"
+    },
+    "keys": {
+      "minimal": "Mínimo",
+      "movement": "Movimiento",
+      "shooter": "Shooter",
+      "racing": "Carreras",
+      "left_hand": "Mano izquierda"
+    },
+    "trail": {
+      "wrap": "Continuo",
+      "pan": "Centrado",
+      "spring": "Resorte"
+    },
+    "speed": {
+      "off": "No",
+      "width": "Grosor",
+      "colour": "Color"
+    },
+    "behind": {
+      "none": "Ninguno",
+      "plate": "Placa",
+      "grid": "Cuadrícula",
+      "solid": "Sólido",
+      "blurred": "Desenfocado"
+    },
+    "pad": {
+      "plate": "Placa",
+      "ink": "Tinta",
+      "heat": "Calor"
+    },
+    "depth": {
+      "fill": "Relleno",
+      "edge": "Borde",
+      "bar": "Barra",
+      "rail": "Riel"
+    }
+  },
+  "collection": {
+    "unknown": "Esta colección ya no existe.",
+    "empty": "Una colección necesita un nombre.",
+    "long": "El nombre de una colección tiene como máximo {most} caracteres.",
+    "taken": "“{name}” ya está aquí.",
+    "cycle": "Una colección no puede ir dentro de sí misma ni de una de sus subcolecciones.",
+    "nameless": "Colección"
+  },
+  "level": {
+    "silent": "Habla para ver el nivel.",
+    "quiet": "Muy bajo",
+    "good": "Buen nivel",
+    "loud": "Muy alto"
+  },
+  "command": {
+    "save_clip": "Guardar clip",
+    "replay_buffer": "Activar/desactivar replay buffer",
+    "recording": "Iniciar/detener grabación",
+    "bookmark": "Marcador",
+    "save_short_clip": "Guardar clip corto",
+    "detected_game": "Grabar un juego detectado",
+    "microphone": "Probar tu micrófono"
+  },
+  "keyboard": {
+    "none": "No se encontró ningún teclado con teclas analógicas",
+    "ready": "{name} encontrado",
+    "live": "{name}: grabando la profundidad de las teclas",
+    "silent_without_synapse": "{name} encontrado. Solo envía la profundidad mientras Razer Synapse está abierto",
+    "silent": "{name} encontrado, pero no envió la profundidad en la última sesión",
+    "held": "{name} encontrado, pero otro programa lo tiene ocupado",
+    "asked_only": "{name} encontrado. Solo informa la profundidad cuando un programa se la pide sin parar, y Backspin nunca envía nada a un teclado",
+    "not_read": "{name} encontrado. Backspin lee un solo teclado con teclas analógicas"
+  },
+  "found": {
+    "steam": "Biblioteca de Steam",
+    "epic": "Biblioteca de Epic",
+    "gog": "Biblioteca de GOG",
+    "xbox": "Biblioteca de Xbox",
+    "riot": "Biblioteca de Riot Games",
+    "ubisoft": "Biblioteca de Ubisoft",
+    "ea": "Biblioteca de EA",
+    "detected": "Detectado",
+    "added": "Agregado por ti"
+  },
+  "source": {
+    "integration": "Integración de {game}",
+    "report": "Datos de la partida de {game}",
+    "detection": "Detección de {game}"
+  },
+  "key": {
+    "ctrl": "Ctrl",
+    "alt": "Alt",
+    "shift": "Mayús",
+    "win": "Win",
+    "mouse": {
+      "middle": "Botón\u00a0central",
+      "x1": "Mouse\u00a04",
+      "x2": "Mouse\u00a05"
+    },
+    "backspace": "Retroceso",
+    "tab": "Tab",
+    "enter": "Enter",
+    "pause": "Pausa",
+    "caps_lock": "Bloq\u00a0Mayús",
+    "esc": "Esc",
+    "space": "Espacio",
+    "page_up": "Re\u00a0Pág",
+    "page_down": "Av\u00a0Pág",
+    "end": "Fin",
+    "home": "Inicio",
+    "left": "Izquierda",
+    "up": "Arriba",
+    "right": "Derecha",
+    "down": "Abajo",
+    "print_screen": "Impr\u00a0Pant",
+    "insert": "Insert",
+    "delete": "Supr",
+    "num_lock": "Bloq\u00a0Num",
+    "scroll_lock": "Bloq\u00a0Despl",
+    "other": "Tecla\u00a0{code}"
+  },
+  "change": {
+    "next_use": "Se aplica desde el próximo uso",
+    "live": "Se aplica ahora",
+    "restart": "Reinicia el replay buffer"
+  },
+  "export": {
+    "fits": "Lo que quepa",
+    "source": "Original",
+    "sound": {
+      "mixed": "Una pista mezclada",
+      "separate": "Pistas separadas"
+    },
+    "preset": {
+      "new": "Nuevo preset",
+      "copy": "{name} copia",
+      "compact": "Compacto"
+    },
+    "too_long": "Demasiado largo para {limit}. Acórtalo en Recortar o usa un preset más grande.",
+    "fallback": "Exportación"
+  },
+  "recode": {
+    "quality": "Calidad {score}",
+    "recording": "Ajustes de grabación",
+    "high": "Alta",
+    "balanced": "Equilibrada",
+    "small": "Pequeña"
+  },
+  "library": {
+    "preview": {
+      "off": "Desactivada",
+      "moments": "Momentos",
+      "whole": "Clip completo"
+    },
+    "sort": {
+      "newest": "Más recientes primero",
+      "oldest": "Más antiguos primero"
+    },
+    "tiles": {
+      "smallest": "Muy pequeño",
+      "small": "Pequeño",
+      "medium": "Mediano",
+      "large": "Grande",
+      "largest": "Muy grande"
+    }
+  },
+  "rate": {
+    "balanced": "Equilibrada",
+    "near_lossless": "Casi sin pérdida"
+  },
+  "region": {
+    "low": "Baja",
+    "medium": "Media",
+    "high": "Alta",
+    "off": "No",
+    "count": "{count, plural, one {# región} many {# regiones} other {# regiones}}"
+  }
+}

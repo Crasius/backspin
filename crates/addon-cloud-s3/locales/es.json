@@ -1,0 +1,223 @@
+{
+  "asked": {
+    "not_offered": "El add-on de S3 no ofrece esto.",
+    "no_id": "{clip} no es el id de un clip.",
+    "needs_clip": "Esta acción necesita un clip.",
+    "no_action": "El add-on de S3 no tiene la acción {action} para esto."
+  },
+  "view": {
+    "unknown": "El add-on de S3 no tiene la vista {view}.",
+    "not_opened": "La página de ajustes no se abrió: {error}."
+  },
+  "menu": {
+    "stop": "Detener subida",
+    "upload": "Subir a {place}",
+    "remove_from_pc": "Quitar de esta PC",
+    "delete": "Eliminar del almacenamiento en la nube",
+    "move_back": "Mover de vuelta a esta PC",
+    "bring_back": "Traer de vuelta a esta PC"
+  },
+  "clip": {
+    "moved_back": "El clip está de nuevo en esta PC y ya no está en el almacenamiento en la nube.",
+    "moved_back_still_named": "El clip está de nuevo en esta PC y ya no está en el almacenamiento en la nube, pero su archivo de datos aún menciona la copia: {error}.",
+    "stopped": "Se detuvo la descarga; nada cambió en esta PC.",
+    "not_verified": "La copia en el almacenamiento en la nube aún no está verificada.",
+    "no_right": "La clave de este almacenamiento en la nube no tiene permiso para eliminar.",
+    "not_brought_back": "El clip no se trajo de vuelta: {error}.",
+    "back_copy_stays": "El clip está de nuevo en esta PC. Su copia sigue en el almacenamiento en la nube: {why}.",
+    "video_stays": "El video se queda en esta PC: {why}.",
+    "video_left": "El video ya no está en esta PC; el clip se reproduce desde el almacenamiento en la nube.",
+    "no_fetch": "No se pudo obtener el clip: {error}.",
+    "not_fetched": "El clip no se obtuvo: {error}.",
+    "no_storage": "No hay ningún almacenamiento en la nube configurado.",
+    "no_copy": "Este clip no tiene copia en el almacenamiento en la nube de los ajustes.",
+    "is_here": "El video del clip está en esta PC.",
+    "nothing_deleted": "La clave de este almacenamiento en la nube no tiene permiso para eliminar. No se eliminó nada.",
+    "not_deleted": "El almacenamiento en la nube no lo hizo: {error}.",
+    "deleted": "El clip se eliminó del almacenamiento en la nube.",
+    "deleted_still_named": "El clip se eliminó del almacenamiento en la nube, pero su archivo de datos aún menciona la copia: {error}."
+  },
+  "stays": {
+    "not_proven": "no se pudo comprobar la descarga con ella",
+    "no_right": "la clave de este almacenamiento en la nube no tiene permiso para eliminar",
+    "not_marked": "no se pudo marcar el clip como traído de vuelta ({error})",
+    "refused": "el almacenamiento en la nube no la eliminó ({error})"
+  },
+  "stream": {
+    "no_answer": "El almacenamiento en la nube no respondió: {error}.",
+    "not_opened": "No se pudo abrir el clip: {error}.",
+    "no_pipes": "Los pipes del clip no se abrieron: {error}."
+  },
+  "target": {
+    "gone": "El almacenamiento en la nube del clip ya no está en los ajustes.",
+    "not_returned": "Windows no devolvió las claves de {name}: {error}.",
+    "no_keys_of": "Faltan las claves de {name}. Escríbelas en los ajustes.",
+    "no_keys": "Faltan las claves del destino.",
+    "unusable": "{name} no se puede usar con su configuración actual: {error}.",
+    "not_stored": "Windows no guardó las claves: {error}.",
+    "not_saved": "Los ajustes no se guardaron: {error}."
+  },
+  "reload": {
+    "base": "settings.json",
+    "own": "Los ajustes del add-on",
+    "unreadable": "No se pudo leer: {name} ({error}); nada cambió"
+  },
+  "card": {
+    "no_name": "la nube",
+    "going": "Subiendo a {name}",
+    "queued": "En cola para {name}",
+    "went": "Subido a {name}"
+  },
+  "work": {
+    "no_journal": "No se pudo crear la carpeta del diario de la subida: {error}.",
+    "no_sidecar": "No se pudo escribir la copia en el archivo de datos: {error}."
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "wait": {
+    "gate": "{why} {until}",
+    "busy": "Esta PC está usando la conexión: {other} aparte de las subidas, más que los {quiet} de una conexión libre. {until}",
+    "hours": "Fuera del horario de subida; el próximo empieza a las {start} (hasta las {end}). {until}",
+    "measuring_badge": "En espera: midiendo conexión",
+    "measuring": "Midiendo la conexión para el límite de velocidad de subida; la subida empieza justo después, en menos de un minuto.",
+    "sweep_badge": "En espera: limpiando",
+    "sweep": "Borrando subidas sin terminar del bucket; la subida empieza justo después.",
+    "behind_badge": "En espera: otra subida",
+    "behind": "Se está subiendo otro clip; este empieza cuando termine.",
+    "settling_badge": "En espera: el clip aún cambia",
+    "settling": "El clip cambió en los últimos minutos; la subida empieza cuando deje de cambiar.",
+    "halted_badge": "En espera: destino rechazó",
+    "halted": "{why} Las subidas se detienen hasta que cambien los ajustes del destino y pase su prueba de conexión.",
+    "refused": "El destino rechazó las claves."
+  },
+  "status": {
+    "title": "Estado",
+    "upload": "Subir clips",
+    "last_problem": "Último problema: {problem}",
+    "measuring": "Midiendo la conexión.",
+    "held_back": "Esperando a que el clip deje de cambiar.",
+    "working": "Subiendo {clips, plural, one {un clip} many {{clips} clips} other {{clips} clips}}, {percent} % listo.{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
+    "paused": "Las subidas están en pausa.{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
+    "stopped": "Un problema detiene las subidas.",
+    "waiting": "En espera: {why}{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
+    "up_to_date": "Al día. Nada en espera.",
+    "off": "Configura a dónde van los clips para empezar."
+  },
+  "test": {
+    "saved": "Guardado. La prueba empieza ahora.",
+    "testing": "Probando la conexión…",
+    "failed": "La prueba falló: {why}",
+    "passed": "Conectado. La clave tiene permiso para eliminar, así que un clip también se puede eliminar ahí.",
+    "passed_no_delete": "Conectado. La clave no tiene permiso para eliminar; los clips se eliminan solo en esta PC.",
+    "again": "Probar de nuevo",
+    "save": "Guardar y probar",
+    "first": "No se sube nada hasta que pase la prueba de conexión."
+  },
+  "place": {
+    "title": "A dónde van los clips",
+    "provider": "Proveedor",
+    "choose_provider": "Elige un proveedor",
+    "other_provider": "Otro compatible con S3",
+    "endpoint": "Endpoint",
+    "r2_endpoint": "<id de cuenta>.r2.cloudflarestorage.com",
+    "region_read": "La región se lee de ahí.",
+    "region": "Región",
+    "region_note": "Opcional. Vacío es us-east-1.",
+    "bucket": "Bucket",
+    "folder": "Carpeta en el bucket",
+    "folder_note": "Vacío es la raíz del bucket.",
+    "optional": "Opcional",
+    "access_key": "Id de clave de acceso",
+    "secret_key": "Clave secreta",
+    "key_kept": "Se guarda en el Administrador de credenciales de Windows.",
+    "keys_stored": "Guardadas. Escribe ambas para reemplazarlas.",
+    "connection": "Conexión"
+  },
+  "missing": {
+    "provider": "Elige un proveedor.",
+    "endpoint": "Completa el endpoint.",
+    "no_region": "Este endpoint no indica ninguna región.",
+    "bucket": "Completa el bucket.",
+    "keys": "Completa ambas claves."
+  },
+  "rules": {
+    "what": "Qué se sube",
+    "age": "Subir clips con más de",
+    "after": "Después de subir",
+    "kept": "El video se queda en esta PC; el bucket guarda una copia.",
+    "remove_explained": "Tras una subida verificada, el video se elimina de esta PC para liberar el disco; la copia del bucket es el respaldo. El clip sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde el bucket.",
+    "question": "¿Quitar los videos tras una subida verificada?",
+    "confirm": "Quitar después de subir"
+  },
+  "network": {
+    "title": "Red",
+    "limit": "Limitar velocidad de subida",
+    "at_most": "Subir como máximo a",
+    "limit_name": "Límite de velocidad de subida",
+    "slower": "Más lento",
+    "faster": "Más rápido",
+    "speed": "Tu velocidad de subida",
+    "line": "Velocidad de la conexión",
+    "lower": "Menor",
+    "higher": "Mayor",
+    "typed": "Las subidas solo avanzan mientras el {free} % esté libre.",
+    "tested": "De la prueba de velocidad, quizá baja: escribe la tuya. Las subidas necesitan el {free} % libre.",
+    "metered": "Subir en conexiones de uso medido",
+    "paused": "Las subidas están en pausa; actívalas en Estado."
+  },
+  "hours": {
+    "title": "Horario de subida",
+    "any": "Subir a cualquier hora",
+    "any_note": "O solo en el horario que definas.",
+    "set": "Definir horario",
+    "name": "Horario de subida {number}",
+    "between": "Subir entre",
+    "remove": "Quitar este horario",
+    "earlier_end": "Terminar antes",
+    "later_end": "Terminar después",
+    "earlier_start": "Empezar antes",
+    "later_start": "Empezar después",
+    "add": "Agregar horario",
+    "every_day": "Todos los días",
+    "weekdays": "Lunes a viernes",
+    "weekends": "Fines de semana"
+  },
+  "speed": {
+    "title": "Prueba de velocidad",
+    "test": "Probar velocidad",
+    "testing": "Probando…",
+    "again": "Reintentar",
+    "tested": "Probada",
+    "never": "Aún sin probar. Se ejecuta antes de la primera subida.",
+    "measured_today": "{rate} a tu bucket; probada hoy {time}.",
+    "measured": "{rate} a tu bucket; probada el {day} {month} {time}.",
+    "starting": "Iniciando la prueba de velocidad…",
+    "uploading_at": "Probando velocidad de subida… {rate}, quedan {left} s",
+    "uploading": "Probando velocidad de subida… quedan {left} s",
+    "reading": "Leyendo un clip desde tu bucket… quedan {left} s",
+    "failed": "La prueba de velocidad falló: {why}",
+    "problem": "Medir la conexión: {error}",
+    "no_copy": "No hay ninguna copia en la nube para leer.",
+    "after_sweep": "En espera: primero termina la limpieza del bucket en curso.",
+    "after_clip": "En espera: primero termina la subida del clip en curso.",
+    "after_clips": "En espera: primero terminan las subidas de clips en curso.",
+    "paused": "Las subidas están en pausa.",
+    "waits": "En espera: {why}"
+  },
+  "month": {
+    "jan": "ene",
+    "feb": "feb",
+    "mar": "mar",
+    "apr": "abr",
+    "may": "may",
+    "jun": "jun",
+    "jul": "jul",
+    "aug": "ago",
+    "sep": "sep",
+    "oct": "oct",
+    "nov": "nov",
+    "dec": "dic"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "multikill",
+      "count": "{n}K",
+      "ace": "Ace"
+    },
+    "headshot": {
+      "one": "Headshot",
+      "many": "Headshots",
+      "title": "headshot"
+    },
+    "one_tap": {
+      "one": "One-tap",
+      "many": "One-taps",
+      "title": "one-tap"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "round_win": {
+      "one": "Ronda ganada",
+      "many": "Rondas ganadas",
+      "title": "ronda ganada"
+    },
+    "match_win": {
+      "one": "Partida ganada",
+      "many": "Partidas ganadas",
+      "title": "partida ganada"
+    },
+    "death": {
+      "one": "Muerte",
+      "many": "Muertes",
+      "title": "muerte"
+    }
+  },
+  "sources": {
+    "game": "Tus kills, muertes, rondas y victorias"
+  },
+  "modes": {
+    "competitive": "Competitivo y Premier",
+    "wingman": "Wingman",
+    "casual": "Casual",
+    "deathmatch": "Deathmatch",
+    "arms_race": "Arms Race",
+    "retakes": "Retakes",
+    "workshop": {
+      "label": "Mapas de Workshop",
+      "in_a_match": "un mapa de Workshop o personalizado"
+    },
+    "other": {
+      "label": "Otros modos",
+      "in_a_match": "este modo"
+    }
+  }
+}

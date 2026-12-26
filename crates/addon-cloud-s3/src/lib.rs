@@ -75,7 +75,7 @@
 //! While a game runs only what it uploads by itself waits, and what that needs: the speed test and
 //! the sweep.
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod addon;
 mod clip;

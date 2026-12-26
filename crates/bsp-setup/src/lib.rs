@@ -28,7 +28,7 @@
 //! entry and the Start menu shortcut under the user's own keys and folders ([`layout`]). The
 //! user's settings, library data and clips are never touched.
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub mod cli;
 pub mod handover;

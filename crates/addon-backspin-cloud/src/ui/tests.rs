@@ -263,7 +263,7 @@ fn every_state_is_shot_in_both_palettes() {
 /// The German words are longer: every state holds them in each window of the audit.
 #[test]
 fn the_page_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let mut findings = Vec::new();
     for (name, model) in states() {

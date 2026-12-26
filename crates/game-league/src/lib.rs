@@ -19,7 +19,7 @@ mod payload;
 mod round;
 mod tracker;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::{Text, text};
 use bsp_integration::{Game, PollDef, PollTrackerDef, SourceAbout};

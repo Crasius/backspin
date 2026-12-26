@@ -1,0 +1,71 @@
+{
+  "clip": {
+    "buffer_off": "El replay buffer está desactivado",
+    "buffer_empty": "El replay buffer aún está vacío",
+    "not_held": "El replay buffer no tiene nada de ese momento",
+    "waiting": "Aún se están escribiendo clips anteriores; vuelve a intentarlo",
+    "failed_check": "El clip guardado no pasó la verificación: {flaw}. Su archivo se queda en {path}.",
+    "flaw": {
+      "unreadable": "no se puede volver a leer ({error})",
+      "no_video": "no contiene video",
+      "torn": "termina antes de tiempo, faltan sus últimos frames",
+      "duration": "dura {found} en vez de {written}"
+    }
+  },
+  "session": {
+    "no_game": "No hay ningún juego abierto",
+    "not_running": "El proceso de grabación no está corriendo",
+    "busy": "El grabador está ocupado; vuelve a intentarlo",
+    "stopped": "El proceso de grabación se detuvo",
+    "threads": "los hilos del motor no se iniciaron: {error}",
+    "audio": "La pista de audio {track} no se inició: {reason}"
+  },
+  "video": {
+    "capture": "captura: {error}",
+    "gpu": "GPU: {error}",
+    "given_up": "{removal}; la captura y el encoder no volvieron tras {tries} intentos. Reinicia el juego o el grabador.",
+    "rebuilding": "{removal}; recreando la captura y el encoder (intento {tries} de {most})",
+    "resume_given_up": "la captura de {game} no volvió tras {tries} intentos. Cambia a otro juego y vuelve, o desactiva y activa el replay buffer.",
+    "resuming": "la captura de {game} no se reanudó: {error} (intento {tries} de {most})",
+    "encoder": "el encoder ({backend}) falló {tries} veces en un minuto; último error: {last}",
+    "no_detail": "sin detalles",
+    "header": "el encabezado de flujo del encoder: {error}"
+  },
+  "detector": {
+    "profile": "el perfil del HUD no se cargó: {error}",
+    "region_pass": "el análisis de regiones del detector: {error}",
+    "stopped": "el detector se detuvo hasta que el juego vuelva a iniciarse: {error}"
+  },
+  "source": {
+    "games": "Integraciones de juegos",
+    "again": "{why}; se vuelve a buscar cada {every} s",
+    "log_thread": "no se puede iniciar el hilo del registro: {error}",
+    "stats_thread": "no se puede iniciar el hilo de estadísticas: {error}",
+    "token": "el archivo de token de GSI: {error}",
+    "no_folder": "{game} no se encontró en ninguna biblioteca de Steam",
+    "config": "el archivo de configuración: {error}"
+  },
+  "report": {
+    "not_started": "La consulta no se inició: {error}",
+    "not_in_time": "Los datos de la partida de {provider} no llegaron a tiempo. Esa partida no generó clips automáticos.",
+    "refused": "{provider} rechazó la solicitud. Esa partida no generó clips automáticos.",
+    "busy": "Los servidores de {provider} están ocupados. Esa partida no generó clips automáticos.",
+    "failed": "{why}. Esa partida no generó clips automáticos.",
+    "not_aligned": "Los datos de la partida de {provider} no coincidieron con la grabación. Esa partida no generó clips automáticos.",
+    "missed": "{missed, plural, one {# ronda de la última partida ya no estaba} many {# rondas de la última partida ya no estaban} other {# rondas de la última partida ya no estaban}} en el replay buffer."
+  },
+  "recording": {
+    "stopped_early": "La grabación se detuvo antes de tiempo: {reason}",
+    "stopped": "La grabación se detuvo: {reason}",
+    "not_started": "La grabación no se inició: {error}",
+    "no_frame": "la grabación terminó antes de su primer frame",
+    "no_header": "el encoder aún no tiene encabezado de secuencia",
+    "folder": "no se puede escribir en la carpeta de clips {folder} ({error}). Conecta su unidad o elige otra carpeta.",
+    "disk_behind": "el disco no pudo seguir el ritmo",
+    "writer_failed": "falló la escritura de la grabación",
+    "writer_thread": "el hilo de escritura de la grabación: {error}",
+    "device_lost": "la GPU se perdió y no volvió",
+    "format_changed": "el formato de video cambió",
+    "capture_lost": "la captura del juego no volvió"
+  }
+}

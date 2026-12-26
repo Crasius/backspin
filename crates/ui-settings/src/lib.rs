@@ -136,7 +136,7 @@
 //!   user picks another.
 #![forbid(unsafe_code)]
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod about;
 mod activity;

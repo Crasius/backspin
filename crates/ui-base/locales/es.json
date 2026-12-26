@@ -1,0 +1,29 @@
+{
+  "caption": {
+    "minimize": "Minimizar",
+    "restore": "Restaurar",
+    "maximize": "Maximizar",
+    "close": "Cerrar"
+  },
+  "explorer": {
+    "not_https": "no es una dirección https://",
+    "no_browser": "no hay un navegador predeterminado",
+    "no_files": "ninguno de los archivos está en la carpeta"
+  },
+  "load": {
+    "lost": "El trabajo en segundo plano se detuvo de forma inesperada."
+  },
+  "open_folder": "Abrir carpeta",
+  "picker": {
+    "program": {
+      "files": "Programas (*.exe)",
+      "title": "Agregar un juego",
+      "take": "Agregar"
+    },
+    "picture": {
+      "files": "Imágenes (*.jpg, *.jpeg, *.png)",
+      "title": "Elegir una imagen",
+      "take": "Elegir"
+    }
+  }
+}

@@ -191,7 +191,7 @@ fn the_moves_pause_and_the_rules_set_age_and_remove() {
 /// The German words are longer: every state holds them in each window of the audit.
 #[test]
 fn the_page_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let mut failed = set_up();
     failed.test = Some(Test::Failed(text!("missing.folder").into()));

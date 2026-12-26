@@ -1,0 +1,84 @@
+{
+  "refusal": {
+    "unknown_addon": "este instalador no contiene el add-on \"{id}\"",
+    "foreign_folder": "{folder} ya contiene otros archivos; elige una carpeta vacía o la carpeta de Backspin"
+  },
+  "setup": {
+    "no_payload": "este instalador no contiene programas (sin contenido)"
+  },
+  "failed": {
+    "not_moved": "{file} está en uso o no se puede mover: {error}",
+    "still_running": "{program} sigue abierto y no se pudo detener",
+    "not_removed": "No se pudo quitar Backspin",
+    "not_finished": "La instalación no pudo terminar",
+    "not_started": "Backspin no se inició: {error}",
+    "back": "Atrás"
+  },
+  "payload": {
+    "path": "ruta del contenido {path}: {why}",
+    "plain_names": "cada parte debe ser un nombre simple de archivo o carpeta",
+    "other_files": "solo puede contener archivos base y archivos de addons/<id>/",
+    "trailer_length": "la longitud del bloque final",
+    "trailer_too_long": "el bloque final indica más bytes que los del archivo",
+    "no_manifest": "addons/{id}/ no tiene {file}",
+    "manifest": "addons/{id}/{file}: {why}",
+    "and": "{first} y {second}",
+    "adds": "Agrega {name} a Backspin.",
+    "keeps": "Guarda copias de tus clips en {places}."
+  },
+  "archive": {
+    "ends": "el archivo comprimido termina a mitad de un archivo",
+    "entry_type": "{path} tiene el tipo de entrada {kind}, que el instalador no escribe",
+    "too_long": "un archivo de {bytes} bytes, más de {limit}",
+    "checksum_unread": "la suma de comprobación de un encabezado no es octal",
+    "damaged": "la suma de comprobación de un encabezado no coincide; el contenido está dañado",
+    "not_ustar": "una entrada no está en formato ustar",
+    "size_unread": "{path}: su tamaño no es octal",
+    "not_utf8": "una ruta del archivo comprimido no es UTF-8"
+  },
+  "window": {
+    "reading": "Leyendo el instalador…",
+    "close": "Cerrar"
+  },
+  "broken": {
+    "title": "Este instalador no puede instalar",
+    "again": "Vuelve a descargar el instalador."
+  },
+  "choose": {
+    "install_title": "Instalar Backspin",
+    "version": "Versión {version}, solo para tu cuenta de Windows.",
+    "installed_title": "Backspin está instalado",
+    "unknown": "desconocida",
+    "same": "Versión {version}. Activa o desactiva add-ons y aplica.",
+    "update": "Versión {installed}. Aplicar la actualiza a {version}.",
+    "folder": "Carpeta",
+    "install_folder": "Carpeta de instalación",
+    "apply": "Aplicar",
+    "install": "Instalar",
+    "uninstall": "Desinstalar",
+    "what": "Qué instalar",
+    "base": "El grabador y la app. Siempre se instalan."
+  },
+  "uninstall": {
+    "title": "¿Desinstalar Backspin?",
+    "removes": "Quita los programas y add-ons de {folder}.",
+    "stays": "Tus clips, tu biblioteca y tus ajustes se quedan.",
+    "cancel": "Cancelar"
+  },
+  "done": {
+    "removed": "Backspin se quitó",
+    "still_there": "Tus clips, tu biblioteca y tus ajustes siguen ahí.",
+    "installed": "Backspin está instalado",
+    "changed": "Cambios aplicados",
+    "find": "Encuentra Backspin en el menú Inicio.",
+    "start": "Iniciar Backspin"
+  },
+  "working": {
+    "install": "Instalando Backspin",
+    "change": "Aplicando cambios",
+    "uninstall": "Quitando Backspin",
+    "closing": "Cerrando Backspin…",
+    "copying": "Copiando archivos…",
+    "finishing": "Terminando…"
+  }
+}

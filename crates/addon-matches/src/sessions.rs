@@ -76,6 +76,11 @@ pub fn of(clips: &[&Sidecar]) -> Vec<Option<Arc<Session>>> {
     found
 }
 
+/// Whether a marker of the kind `id` in `sidecar` is a kill of the user's or one they helped with.
+pub fn is_part(sidecar: &Sidecar, id: &str) -> bool {
+    id == "assist" || is_kill(sidecar, id)
+}
+
 /// How many kills the clip `sidecar` shows.
 pub fn kills(sidecar: &Sidecar) -> usize {
     sidecar.markers.iter().filter(|marker| is_kill(sidecar, &marker.kind)).count()

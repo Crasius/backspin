@@ -11,10 +11,12 @@ use std::time::Duration;
 use bsp_addon_kit::view::Draw;
 use bsp_cloud::secret::Secret;
 use egui::{Ui, vec2};
+use ui_theme::theme::{self, icons, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::field::row_secret_field;
 use ui_widgets::controls::toggles::switch;
+use ui_widgets::glyph;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{card, group_title, message};
 
@@ -27,6 +29,14 @@ pub const VIEW: &str = "settings";
 const COLUMN_MIN: f32 = 520.0;
 /// How often the page looks at its model (our own).
 const REFRESH: Duration = Duration::from_millis(500);
+
+const PLAY: &str = "Play of the game after every match";
+/// How the play is chosen (`crate::play`).
+const HOW: &str = "How the play is chosen:\n\
+    1. The best multi-kill the game counted: a penta kill before a quadra kill.\n\
+    2. Of equal ones, the one with more kills, then the shorter one.\n\
+    3. Without a multi-kill, the moment with the most kills and assists. \
+    The title then also shows the damage of the match.";
 
 /// What the page shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -114,11 +124,19 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
             ("Counter-Strike 2 score", "Restart the game once after switching it on.", cs2),
             ("Tag clips", "Champion or map, mode, result and best kills.", tags),
             ("Highlights after every match", "The best kills in one video.", highlights),
-            ("Play of the game after every match", "The best play behind a title.", play),
+            (PLAY, "The best run of kills behind a title.", play),
             ("Record whole matches", "Needs several GB a match.", whole),
         ];
         for (label, hint, on) in all {
-            rows.setting(ui, (label, Some(hint)), |ui| switch(ui, on, label));
+            let explains = label == PLAY;
+            rows.setting(ui, (label, Some(hint)), |ui| {
+                switch(ui, on, label);
+                if explains {
+                    let color = theme::palette(ui.ctx()).text_secondary;
+                    let icon = glyph::named(ui, icons::INFO, tokens::ICON_SMALL, color, HOW);
+                    icon.on_hover_text(HOW);
+                }
+            });
         }
         if let Some(problem) = model.cs2_problem.as_ref().filter(|_| model.prefs.cs2) {
             message(ui, problem, Tone::Warning, None);
@@ -192,6 +210,16 @@ mod tests {
         // The model stands still here, so every pass after the click asks nothing more.
         let [Ask::Switch(prefs)] = asks.as_slice() else { panic!("{} asks", asks.len()) };
         assert_eq!(*prefs, Prefs { tags: true, ..Prefs::default() });
+    }
+
+    #[test]
+    fn the_info_tip_tells_how_a_play_is_chosen() {
+        let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
+        harness.run();
+        harness.get_by_label(HOW).hover();
+        harness.run_steps(60);
+        assert_eq!(harness.query_all_by_label(HOW).count(), 2, "the icon and its tip");
+        shot(&mut harness, "how");
     }
 
     #[test]

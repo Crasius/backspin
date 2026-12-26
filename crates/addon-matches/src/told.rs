@@ -68,7 +68,7 @@ impl Known {
         // Without a log nobody is named: the champion stands there.
         let is_named = !look.player.is_empty();
         let (name, title) = if is_named { (look.player, title) } else { (title, String::new()) };
-        Some(Card { art, name, place, title, run: "" })
+        Some(Card { art, name, place, title, run: String::new() })
     }
 }
 

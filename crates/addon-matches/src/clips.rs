@@ -241,13 +241,31 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
     // A match told by its clips alone has only its heading.
     let of_match =
         of_match.unwrap_or_else(|| Card { name: group.title.clone(), ..Card::default() });
-    let card = Card { run: run.trim_end_matches('!'), ..of_match };
+    let mut card = Card { run: run.trim_end_matches('!').to_owned(), ..of_match };
+    if play.run < 2 {
+        card.run = parts(play.shown(&clip.sidecar));
+        let damage = feeds::build_of(clip, known).and_then(|build| build.damage());
+        let of_match = [std::mem::take(&mut card.title), damage.unwrap_or_default()];
+        card.title =
+            of_match.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
+    }
     Some(Work::Play {
         title: format!("{}, play of the game", group.title),
         source: Box::new(clip.source()),
         play,
         card,
     })
+}
+
+/// "1 kill and 3 assists".
+fn parts((kills, assists): (usize, usize)) -> String {
+    let word = |many: usize, one: &str| match many {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        many => Some(format!("{many} {one}s")),
+    };
+    let both = [word(kills, "kill"), word(assists, "assist")];
+    both.into_iter().flatten().collect::<Vec<_>>().join(" and ")
 }
 
 /// The day of play the match `group` began on.
@@ -292,7 +310,7 @@ pub fn work(action: &str, id: &str, clips: &[Clip], known: &Known) -> Result<Wor
         }
         PLAY => {
             let video = group(clip, known).and_then(|of| play(&of.id, clips, known));
-            Ok(video.ok_or("The clips of this match hold no kill.")?)
+            Ok(video.ok_or("The clips of this match hold no kill and no assist.")?)
         }
         DAY => Ok(best_of_day(clip, clips, known).ok_or("This day has only one match to show.")?),
         CLEAN_VOICE => {
@@ -343,7 +361,9 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
     let video = video.map(|_| runs(MONTAGE, "Make a highlights video"));
     let is_shown = |of: &Group| {
         let here = of_matches(clips, known, |_, group| group.id == of.id);
-        here.iter().any(|(clip, _)| sessions::kills(&clip.sidecar) > 0)
+        here.iter().any(|(clip, _)| {
+            clip.sidecar.markers.iter().any(|mark| sessions::is_part(&clip.sidecar, &mark.kind))
+        })
     };
     let play = of.filter(is_shown).map(|_| runs(PLAY, "Make the play of the game"));
     let day = best_of_day(clip, clips, known).map(|_| runs(DAY, "Make the best of the day"));
@@ -701,7 +721,7 @@ mod tests {
             ("Ahri 5/1/7, play of the game", folder.join("b"), 3)
         );
         assert_eq!(
-            (card.name.as_str(), card.place.as_str(), card.run),
+            (card.name.as_str(), card.place.as_str(), card.run.as_str()),
             ("Ahri 5/1/7", "Arena", ""),
             "the client told no kills yet"
         );

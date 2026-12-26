@@ -27,8 +27,8 @@ pub struct Card {
     pub place: String,
     /// "Victorious Kog'Maw 22/14/15".
     pub title: String,
-    /// "Quadra kill".
-    pub run: &'static str,
+    /// Why it was chosen: "Quadra kill", "1 kill and 3 assists".
+    pub run: String,
 }
 
 impl Card {
@@ -93,7 +93,7 @@ impl Card {
             <text x="68" y="654" font-size="26" font-weight="500" fill="#C9C9CF">{title}</text>
             </svg>"##,
             art = art.unwrap_or_default(),
-            run = plain(self.run),
+            run = plain(&self.run),
             title = plain(&self.title),
             name = plain(&self.name),
             place = plain(&self.place),
@@ -112,8 +112,11 @@ mod tests {
 
     #[test]
     fn a_title_covers_the_whole_picture_and_says_its_words() {
-        let card =
-            |title: &str| Card { title: title.to_owned(), run: "Quadra kill", ..Card::default() };
+        let card = |title: &str| Card {
+            title: title.to_owned(),
+            run: "Quadra kill".to_owned(),
+            ..Card::default()
+        };
         let drawn = card("Kog'Maw <22> & 14/15").pixels(640, 360).unwrap();
         assert_eq!(drawn.len(), 640 * 360 * 4);
         assert!(
@@ -137,7 +140,7 @@ mod tests {
                 name: "Backspin Player".to_owned(),
                 place: "LAN, ARAM: Mayhem".to_owned(),
                 title: "Victorious Kog'Maw 22/14/15".to_owned(),
-                run: "Quadra kill",
+                run: "Quadra kill".to_owned(),
             };
             let size = tiny_skia::IntSize::from_wh(width, height).unwrap();
             let pixels = card.pixels(width, height).unwrap();

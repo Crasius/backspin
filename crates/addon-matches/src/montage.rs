@@ -20,7 +20,8 @@ use bsp_store::{AppPaths, library};
 
 use crate::sessions;
 
-const BEFORE: TimeSpan = TimeSpan::from_secs(3);
+/// What a part shows before its first kill.
+pub const BEFORE: TimeSpan = TimeSpan::from_secs(3);
 const AFTER: TimeSpan = TimeSpan::from_secs(2);
 /// A part starts up to a second early, at a whole picture (`bsp_media::join`), so parts closer
 /// than this would show the same second twice.
@@ -46,6 +47,11 @@ pub struct Moment {
 
 /// Every part of `sources` that shows kills, in the order they happened (module doc).
 pub fn moments(sources: &[Source]) -> Vec<Moment> {
+    moments_of(sources, is_kill)
+}
+
+/// [`moments`] of the markers `counts` picks, which stand in the place of the kills.
+pub fn moments_of(sources: &[Source], counts: fn(&Sidecar, &str) -> bool) -> Vec<Moment> {
     let mut order: Vec<usize> = (0..sources.len()).collect();
     order.sort_by_key(|at| sources.get(*at).map(|source| sessions::span(&source.sidecar)));
     // The time up to which the clips before show the match.
@@ -54,7 +60,7 @@ pub fn moments(sources: &[Source]) -> Vec<Moment> {
     for at in order {
         let Some(Source { sidecar, .. }) = sources.get(at) else { continue };
         let (start, end) = sessions::span(sidecar);
-        let kills = sidecar.markers.iter().filter(|m| is_kill(sidecar, &m.kind));
+        let kills = sidecar.markers.iter().filter(|m| counts(sidecar, &m.kind));
         let is_new = |at: &TimeSpan| start + at.as_millis() > shown;
         let mut kills: Vec<TimeSpan> = kills.map(|m| m.at).filter(is_new).collect();
         kills.sort();

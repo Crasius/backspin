@@ -226,7 +226,26 @@ mod tests {
         drop(std::fs::remove_dir_all(root));
     }
 
-    /// Makes the play of the game and the best of the day of a real clip in a library of its own.
+    /// Says which play every match on this PC gets, with the clip to give `BSP_CLIP_ID`.
+    #[test]
+    #[ignore = "reads the library of this PC"]
+    fn every_real_matchs_play_is_told() {
+        let paths = AppPaths::for_user().unwrap();
+        let known = crate::told::Known::open(&paths.local_dir().join("addons").join("matches"));
+        let clips = clips::scan(&paths);
+        let mut told = std::collections::BTreeSet::new();
+        for clip in &clips {
+            if let Ok(Work::Play { title, play, card, .. }) =
+                clips::work(clips::PLAY, &clip.id, &clips, &known)
+                && told.insert(title)
+            {
+                println!("{} | {} | {:?} | {card:?}", clip.id, play.run, play.title);
+            }
+        }
+    }
+
+    /// Makes the play of the game of real clips (ids parted by commas) and the best of the first
+    /// one's day, in a library of its own.
     #[test]
     #[ignore = "needs BSP_RECORDER, BSP_CLIP_ID, BSP_OUT and a hardware encoder"]
     fn a_real_clips_videos_are_made() {
@@ -237,8 +256,10 @@ mod tests {
         let clips = clips::scan(&paths);
         let out = PathBuf::from(value("BSP_OUT"));
         let made = AppPaths::new(out.join("config"), out.join("local"), out.join("clips"));
-        for action in [clips::PLAY, clips::DAY] {
-            match clips::work(action, &value("BSP_CLIP_ID"), &clips, &known) {
+        let ids = value("BSP_CLIP_ID");
+        let plays = ids.split(',').map(|id| (clips::PLAY, id));
+        for (action, id) in plays.chain(ids.split(',').take(1).map(|id| (clips::DAY, id))) {
+            match clips::work(action, id, &clips, &known) {
                 Ok(work) => println!("{:?}", work.run(&made, &out, &mut |_, _| {}).unwrap().1),
                 Err(error) => println!("{action}: {error}"),
             }

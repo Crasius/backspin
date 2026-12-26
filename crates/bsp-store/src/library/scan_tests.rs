@@ -1,7 +1,7 @@
 use std::fs;
 
 use bsp_model::clip::ClipPlace;
-use bsp_model::clip::{ClipKind, ClipMarker, Label, PartMark, Trim};
+use bsp_model::clip::{ClipKind, ClipMarker, Label, Trim};
 use bsp_model::event::Mark;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;

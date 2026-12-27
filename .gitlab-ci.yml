@@ -105,7 +105,6 @@ release-image:
   variables:
     CARGO_TARGET_DIR: /opt/release-target
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       changes:
         - Cargo.lock
@@ -118,7 +117,7 @@ release-image:
         - ci/split-builds.py
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   script:
-    - sh ci/release-image.sh mr-test
+    - sh ci/release-image.sh latest
 
 # The merge request images no longer needed: those of requests that are no longer open (merged
 # or closed), and the older ones of an open request (ci/prune-images.py). In every merge request
@@ -186,12 +185,13 @@ main-checks:
 .release-build:
   stage: build
   extends: .rust-env
-  image: $CI_REGISTRY_IMAGE/ci/release:mr-test
+  image: $CI_REGISTRY_IMAGE/ci/release:latest
   needs: []
   variables:
     GIT_DEPTH: "0"
     CARGO_TARGET_DIR: /opt/release-target
   script:
+    - sh ci/check-image-origin.sh
     - sh ci/build-release.sh $PARTS
 
 release-part:
@@ -200,11 +200,14 @@ release-part:
   tags: [docker]
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - crates/addon-*/addon.json
     - if: $CI_COMMIT_TAG && $PROVE == "all"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   parallel:
     matrix:
       # Every crates/addon-* is a part; the layout stops when one is missing here.
+      # Three jobs of about the same length. A fourth made a release no faster.
       - PARTS: ["app setup", "recorder addon-backspin-cloud", "addon-cloud-s3 addon-share"]
   artifacts:
     # The tag's publish reads them.

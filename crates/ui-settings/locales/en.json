@@ -794,7 +794,7 @@
     "broken": "broken",
     "running": "being tested",
     "start": "Test codecs",
-    "broken_now": "{wanted} is broken here, recording {used}.",
+    "broken_now": "{wanted} is broken here, recording in {used}.",
     "none_works": "No codec works. Update the driver."
   }
 }

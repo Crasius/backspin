@@ -22,7 +22,7 @@ use crate::Page;
 
 const AREA: Vec2 = vec2(1228.0, 916.0);
 const SMALL: Vec2 = vec2(508.0, 560.0);
-const BROKEN: &str = "AV1 is broken here, recording HEVC.";
+const BROKEN: &str = "AV1 is broken here, recording in HEVC.";
 const HINT: &str = "AV1 makes the smallest files. H.264 plays everywhere.";
 const START: &str = "Test codecs";
 

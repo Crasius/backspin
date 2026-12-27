@@ -52,6 +52,19 @@
         "credentials": "Bewahrt das Passwort des Ordners in der Windows-Anmeldeinformationsverwaltung auf.",
         "background": "Kopiert auch bei geschlossenem Backspin-Fenster. Automatische Kopien warten, solange ein Spiel läuft."
       }
+    },
+    "es": {
+      "name": "Carpeta de red (NAS)",
+      "description": "Guarda copias de tus clips en una carpeta de red o un NAS.",
+      "titles": { "settings": "Carpeta de red" },
+      "labels": { "share": "Carpeta de red" },
+      "rules": {
+        "network": "Se conecta solo a la carpeta que indicas.",
+        "clips": "Copia los clips que eligen tus reglas y los que eliges tú.",
+        "remove_videos": "Solo tras una copia verificada, y solo si lo configuras o lo pides.",
+        "credentials": "Guarda la contraseña de la carpeta en el Administrador de credenciales de Windows.",
+        "background": "Sigue copiando con la ventana de Backspin cerrada. Las copias automáticas esperan mientras hay un juego abierto."
+      }
     }
   }
 }

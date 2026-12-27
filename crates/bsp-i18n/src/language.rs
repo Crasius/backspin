@@ -21,9 +21,11 @@ pub struct Language {
 }
 
 /// Every language of the app; the first is the source the others are translated from.
-pub static LANGUAGES: [Language; 2] = [
+pub static LANGUAGES: [Language; 3] = [
     Language { tag: "en", name: "English", decimal: '.', group: ',', capital_nouns: false },
     Language { tag: "de", name: "Deutsch", decimal: ',', group: '.', capital_nouns: true },
+    // The signs of the Spanish of Mexico, Central America and the Caribbean.
+    Language { tag: "es", name: "Español", decimal: '.', group: ',', capital_nouns: false },
 ];
 
 /// The place of the language in use in [`LANGUAGES`]. It guards no other memory, so relaxed

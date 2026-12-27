@@ -1,0 +1,13 @@
+{
+  "cap": {
+    "backspace": "Retr",
+    "shift": "Mayús",
+    "ctrl": "Ctrl",
+    "caps_lock": "Bloq",
+    "page_up": "RePág",
+    "page_down": "AvPág",
+    "insert": "Ins",
+    "delete": "Supr",
+    "menu": "Menú"
+  }
+}

@@ -26,7 +26,7 @@ mod run;
 mod settings;
 mod ui;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub use addon::{EXE, MANIFEST_JSON, SETTINGS_VIEW, manifest};
 pub use bsp_addon_kit::copies::run::{Ended, Setup};

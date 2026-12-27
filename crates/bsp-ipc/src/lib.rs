@@ -21,7 +21,7 @@
 //! does not fit, counted. Each connection runs on its own thread; the types are plain data, so
 //! the protocol tests run without a pipe.
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub mod addon;
 mod client;

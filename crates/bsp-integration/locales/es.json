@@ -1,0 +1,47 @@
+{
+  "languages": {
+    "arabic": "árabe",
+    "bulgarian": "búlgaro",
+    "czech": "checo",
+    "danish": "danés",
+    "german": "alemán",
+    "greek": "griego",
+    "english": "inglés",
+    "spanish": "español",
+    "latin_american_spanish": "español latinoamericano",
+    "finnish": "finés",
+    "french": "francés",
+    "hungarian": "húngaro",
+    "indonesian": "indonesio",
+    "italian": "italiano",
+    "japanese": "japonés",
+    "korean": "coreano",
+    "malay": "malayo",
+    "dutch": "neerlandés",
+    "norwegian": "noruego",
+    "polish": "polaco",
+    "portuguese": "portugués",
+    "brazilian_portuguese": "portugués brasileño",
+    "romanian": "rumano",
+    "russian": "ruso",
+    "swedish": "sueco",
+    "thai": "tailandés",
+    "turkish": "turco",
+    "ukrainian": "ucraniano",
+    "vietnamese": "vietnamita",
+    "simplified_chinese": "chino simplificado",
+    "traditional_chinese": "chino tradicional"
+  },
+  "poll": {
+    "silent": "la API no responde",
+    "unread": "no se pudo leer el JSON de la API: {error}"
+  },
+  "report": {
+    "not_described": "La partida terminada no estaba descrita"
+  },
+  "stats": {
+    "incomplete": "el archivo de estadísticas no está completo",
+    "unfinished": "el archivo de estadísticas contiene una run sin terminar",
+    "malformed": "no se pudo leer el archivo de estadísticas: {reason}"
+  }
+}

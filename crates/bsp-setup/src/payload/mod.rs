@@ -277,7 +277,7 @@ mod tests {
             "translations":{"de":{"name":"Netzwerkfreigabe (NAS)",
             "description":"Verschiebt alte Clips auf dein NAS."}}}"#;
         let told = || describe("share", with).map(|package| (package.name, package.line)).unwrap();
-        let [english, german] = &LANGUAGES;
+        let [english, german, ..] = &LANGUAGES;
         set_language(german);
         let translated = told();
         set_language(english);

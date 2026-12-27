@@ -6,12 +6,12 @@
 //!
 //! | Stage | Facts | Costs |
 //! |---|---|---|
-//! | [`Stage::Module`] | the place's own word: is it set up, may clips go | nothing |
-//! | [`Stage::Local`] | the pause, the hours, Windows' word on the connection | one `WinRT` call, at most once per [`CONNECTION_FOR`] |
-//! | [`Stage::Game`] | the recorder's reports | a question on its pipe, which wakes the recorder |
-//! | [`Stage::Line`] | the interface's counters | the place's name at the resolver, once; then a table read |
+//! | `Stage::Module` | the place's own word: is it set up, may clips go | nothing |
+//! | `Stage::Local` | the pause, the hours, Windows' word on the connection | one `WinRT` call, at most once per `CONNECTION_FOR` |
+//! | `Stage::Game` | the recorder's reports | a question on its pipe, which wakes the recorder |
+//! | `Stage::Line` | the interface's counters | the place's name at the resolver, once; then a table read |
 //!
-//! [`staged`] hands `check` the facts of the stages reached and open ones for the stages
+//! `staged` hands `check` the facts of the stages reached and open ones for the stages
 //! after. So the reason the user reads is the first closed gate in this order: a pause, the
 //! hours and the connection come before the game, other than in `check`'s own order. A paused
 //! uploader then asks the recorder nothing, and outside its hours it wakes twice a minute.
@@ -27,7 +27,7 @@
 //! finds the quiet line's threshold, so it cannot wait for a line that is quiet by the
 //! threshold of before. It still waits for every other gate, the game's first.
 //!
-//! **An upload the user started by hand stops after [`Stage::Local`]** ([`Asked::by_hand`];
+//! **An upload the user started by hand stops after `Stage::Local`** ([`Asked::by_hand`];
 //! `bsp_cloud::gate`, The user's hand): the game gate, the hours and the quiet line keep the
 //! automatic uploads away from a match, out of the user's evening and off a busy line, and "Upload
 //! now" says the user wants this clip now. So the recorder is not asked for it and the line not

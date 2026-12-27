@@ -22,7 +22,7 @@
 //! open gates.
 //!
 //! # The page
-//! The settings page shows the measurement's life (`crate::view::speed`): [`Measuring::shown`]
+//! The settings page shows the measurement's life (`crate::view::speed`): `Measuring::shown`
 //! turns the running job's step (`bsp_cloud::measure::Steps`), its time left and the upload's
 //! rate so far, or what holds an asked measurement back, into the page's
 //! [`Speed`]. It counts the user's asks and the measurements that ended well, so
@@ -91,7 +91,7 @@ pub struct PlaceWords {
 }
 
 /// What the page shows of the speed test (`crate::view::speed`); the control thread fills it
-/// ([`Measuring::shown`]).
+/// (`Measuring::shown`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Speed {
     /// A test runs or waits.

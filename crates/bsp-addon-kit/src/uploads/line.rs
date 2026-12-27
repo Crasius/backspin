@@ -6,7 +6,7 @@
 //! once every gate that needs no network is open (`super::gates`), and on a thread of its own,
 //! because the resolver may take seconds and the control thread must answer a pause within
 //! one. The answer comes back as mail ([`Told`]); until then the line is being measured. A name
-//! that does not resolve is asked again after [`RESOLVE_AGAIN`]. An address that is known needs
+//! that does not resolve is asked again after `RESOLVE_AGAIN`. An address that is known needs
 //! no resolver.
 //!
 //! Reading the counters afterwards sends nothing (`bsp_cloud::LineCounters`).

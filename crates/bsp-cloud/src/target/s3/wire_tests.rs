@@ -403,6 +403,37 @@ fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object(
     assert!(request(2).contains("prefix=clips%2Fcs2%2Fa.mp4&"), "{}", request(2));
 }
 
+/// Every page under the target's folder; names come with their entities resolved, and an answer
+/// that is no listing is told.
+#[test]
+fn the_objects_are_listed_page_by_page_under_the_prefix() {
+    let page = |name: &str, rest: &str| {
+        let body = format!(
+            "<ListBucketResult><Contents><Key>clips/cs2/{name}</Key>\
+             <LastModified>2026-11-06T21:30:15.000Z</LastModified>\
+             <ETag>&quot;abc-4&quot;</ETag><Size>3500</Size></Contents>{rest}</ListBucketResult>"
+        );
+        answer("200 OK", &[], &body)
+    };
+    let more = "<IsTruncated>true</IsTruncated>\
+        <NextContinuationToken>a+b/c=</NextContinuationToken>";
+    let canned = serve(vec![
+        page("a &amp; b.mp4", more),
+        page("c.mp4", "<IsTruncated>false</IsTruncated>"),
+        answer("200 OK", &[], "<html></html>"),
+    ]);
+    let target = target(&canned, false);
+    let listed = target.objects().unwrap();
+    let names: Vec<_> = listed.iter().map(|listed| &*listed.object).collect();
+    assert_eq!(names, ["clips/cs2/a & b.mp4", "clips/cs2/c.mp4"]);
+    assert_eq!((listed[0].size.as_bytes(), &*listed[0].etag), (3500, "\"abc-4\""));
+    assert_eq!(target.objects().unwrap_err().problem, Problem::Unsupported);
+
+    let requests = canned.requests();
+    assert!(requests[0].contains("list-type=2") && requests[0].contains("prefix=clips%2F"));
+    assert!(requests[1].contains("continuation-token=a%2Bb%2Fc%3D"), "{}", requests[1]);
+}
+
 #[test]
 fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     let done = "<CompleteMultipartUploadResult><ETag>&quot;abc-2&quot;</ETag>\

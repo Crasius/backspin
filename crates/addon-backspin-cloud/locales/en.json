@@ -204,6 +204,17 @@
     "open": "Open account",
     "leaving": "{only, plural, one {{only} clip is only in Backspin Cloud. It plays again after you sign in.} other {{only} clips are only in Backspin Cloud. They play again after you sign in.}}"
   },
+  "restore": {
+    "title": "Adding your clips to this library",
+    "searching": "Looking for clips in Backspin Cloud…",
+    "progress": "{done} of {total}",
+    "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
+    "missing": "{count, plural, one {{count} clip is not in this library} other {{count} clips are not in this library}}",
+    "missing_hint": "Stored in Backspin Cloud.",
+    "add": "Add to library",
+    "not_added": "Not every clip was added: {why}. Backspin tries again by itself.",
+    "not_written": "the clips folder could not be written ({error})"
+  },
   "status": {
     "title": "Status",
     "upload": "Upload clips",

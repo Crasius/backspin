@@ -70,7 +70,7 @@ use bsp_addon_kit::language::Said;
 use bsp_cloud::KeyStore;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
-use bsp_cloud::wait::Timing;
+use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Text;
 use bsp_model::addon::CLOUD_S3;
 use bsp_model::ids::ClipId;
@@ -157,6 +157,9 @@ pub(crate) struct Control {
     tested: Option<CloudTarget>,
     /// The last test's outcome in words, for the settings page.
     test: Option<crate::ui::Test>,
+    /// The clips from the bucket (`asks`): how far they are, and what stops them while they come.
+    restore: Option<crate::ui::Restore>,
+    restoring: Option<Arc<StopSignal>>,
     /// Rises with every change of the settings (`crate::ui::Model::revision`).
     revision: u64,
     /// When the control thread began (module doc, Staying for the app).
@@ -217,6 +220,8 @@ impl Control {
             facts,
             tested: None,
             test: None,
+            restore: None,
+            restoring: None,
             revision: 0,
             started,
             rates: Rates::default(),
@@ -292,11 +297,12 @@ impl Control {
     }
 
     /// Step 5 of a round: the status, the slots and the page's model, and in another language
-    /// than the last round's the open views once more (`bsp_addon_kit::language`).
+    /// than the last round's (`bsp_addon_kit::language`), or with another model, the open views
+    /// once more.
     fn publish(&mut self, reason: Option<WaitReason>) {
         let another_language = self.said.changes();
-        status::publish(self, reason);
-        if another_language {
+        let is_new = status::publish(self, reason);
+        if is_new || another_language {
             (self.draw_again)();
         }
     }
@@ -501,6 +507,7 @@ impl Control {
             Mail::Done { job, outcome } => jobs::finished(self, job, outcome),
             Mail::View(ask) => asks::on_view(self, ask),
             Mail::Checked { target, result } => asks::checked(self, &target, result),
+            Mail::Restore(step) => asks::on_restore(self, step),
         }
     }
 
@@ -520,6 +527,7 @@ impl Control {
         }
         if target_changed {
             self.gates.line.forget_route();
+            asks::end_restore(self);
         }
         if self.halted.as_ref() != new {
             self.halted = None;

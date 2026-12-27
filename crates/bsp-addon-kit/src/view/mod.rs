@@ -7,8 +7,10 @@
 //! - [`OpenView`] (`thread`): the runner on a thread of its own against a section.
 //! - [`dressed`]: a context with the app's fonts, styles and focus rings, so a view looks like
 //!   the app's own page; the theme and reduced motion then follow every frame-in.
+//! - [`progress`](mod@progress): the bar of work that goes on, on a settings card.
 //! - [`rules`]: the rules' cards every storage add-on's settings page draws.
 
+pub mod progress;
 pub mod rules;
 
 mod runner;

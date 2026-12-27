@@ -135,6 +135,16 @@
     "keys_stored": "Stored. Type both to replace them.",
     "connection": "Connection"
   },
+  "restore": {
+    "title": "Clips in this bucket",
+    "hint": "Adds the ones this library is missing.",
+    "add": "Add to library",
+    "reading": "Reading the bucket…",
+    "progress": "{done} of {total}",
+    "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
+    "failed": "Not every clip was added: {why}",
+    "not_written": "The clips folder could not be written ({error})"
+  },
   "missing": {
     "provider": "Pick a provider.",
     "endpoint": "Fill in the endpoint.",

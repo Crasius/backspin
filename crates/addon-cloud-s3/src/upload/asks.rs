@@ -23,6 +23,11 @@
 //! uploads back, the control thread tests the target once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
+//!
+//! # Clips from the bucket
+//! The page's "Add to library" reads the bucket on a thread of its own (`crate::restore`), one at a
+//! time, at once also while a game runs or the uploads are paused. Another target ends it, and what
+//! the page showed of it goes.
 
 use std::sync::Arc;
 
@@ -30,6 +35,7 @@ use bsp_addon::message::status::{Activity, InFlight};
 use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_cloud::files;
 use bsp_cloud::target::{Probe, Target};
+use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, kept, language, t, text};
 use bsp_ipc::ClientId;
@@ -43,7 +49,8 @@ use super::Control;
 use super::measure::MEASURING;
 use crate::addon::{self, Asked};
 use crate::mailbox::Mail;
-use crate::ui::{Ask, Model, Speed, Test};
+use crate::restore::{self, Step};
+use crate::ui::{Ask, Model, Restore, Speed, Test};
 
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
@@ -198,7 +205,76 @@ pub(super) fn on_view(control: &mut Control, ask: Ask) {
             control.measuring.ask();
         }
         Ask::Pause(paused) => pause(control, paused),
+        Ask::AddClips => add_clips(control),
     }
+}
+
+/// Starts to bring the clips of the bucket into the library (module doc, Clips from the bucket).
+fn add_clips(control: &mut Control) {
+    let Some(live) = control.live.as_ref().filter(|_| control.restoring.is_none()) else { return };
+    let target = match super::target::another(live, &control.keys) {
+        Ok(target) => Arc::new(target),
+        Err(why) => {
+            control.restore = Some(Restore::Ended { added: 0, why: Some(why) });
+            return;
+        }
+    };
+    let stop = Arc::new(StopSignal::new());
+    let connections = Arc::clone(&target);
+    stop.on_stop(move || connections.hang_up());
+    let (paths, config, now) =
+        (control.paths.clone(), live.config.clone(), control.clock.wall_now());
+    let (stopped, post) = (Arc::clone(&stop), control.post.clone());
+    let spawned =
+        std::thread::Builder::new().name("cloud-s3-restore".to_owned()).spawn(move || {
+            let restore = restore::Restore {
+                paths: &paths,
+                config: &config,
+                target: &target,
+                stop: &stopped,
+                now,
+            };
+            restore.run(&|step| post.send(Mail::Restore(step)));
+        });
+    match spawned {
+        Ok(_detached) => {
+            tracing::info!("The settings page asks for the clips in the bucket.");
+            control.restoring = Some(stop);
+            control.restore = Some(Restore::Reading);
+        }
+        Err(error) => tracing::error!("The bucket is not read: {error}"),
+    }
+}
+
+/// One step of the clips from the bucket; the app hears of each batch that came.
+pub(super) fn on_restore(control: &mut Control, step: Step) {
+    let shown = match step {
+        Step::Clips { done, total, added } => {
+            if let Some(clip) = added {
+                control.board.broadcast(&FromAddon::ClipChanged { clip: clip.to_string() });
+            }
+            Restore::Clips { done, total }
+        }
+        Step::Ended { added, why } => {
+            let end = why.as_ref().map_or("the end".to_owned(), Kept::source);
+            tracing::info!("{added} clips of the bucket joined the library, up to: {end}.");
+            if control.restoring.take().is_some_and(|stop| stop.stopped()) {
+                return;
+            }
+            Restore::Ended { added, why }
+        }
+    };
+    if control.restoring.as_ref().is_none_or(|stop| !stop.stopped()) {
+        control.restore = Some(shown);
+    }
+}
+
+/// Another target: what still comes from the old one ends (module doc, Clips from the bucket).
+pub(super) fn end_restore(control: &mut Control) {
+    if let Some(stop) = &control.restoring {
+        stop.stop();
+    }
+    control.restore = None;
 }
 
 /// The page's rules (`crate::ui::Ask::Rules`): the age, the kinds, the network limits and what
@@ -284,8 +360,8 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
 }
 
 /// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
-/// flight.
-pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
+/// flight. Whether it shows another thing than before.
+pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) -> bool {
     let (now, offset) = (control.clock.now(), utc_offset_minutes());
     let job = control.running.iter().find(|running| running.measures && !running.stopping);
     let job = job.map(|running| (running.steps.now(), running.progress.sent()));
@@ -301,13 +377,14 @@ pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
         flights,
         paused: control.paused,
         test: control.test.clone(),
+        restore: control.restore.clone(),
         speed,
         revision: control.revision,
     };
     let mut page = control.facts.page();
-    if *page != model {
-        *page = model;
-    }
+    let is_new = *page != model;
+    *page = model;
+    is_new
 }
 
 /// What holds an asked measurement back while none runs, in the user's words

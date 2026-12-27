@@ -8,7 +8,8 @@
 //!   pauses them, the last problem.
 //! - **Where clips go** (`target`): the provider (`preset`), the endpoint (which names the
 //!   region, so only `MinIO` and other stores ask for one), bucket and folder, the keys, and
-//!   "Save and test" with the test's outcome under it, the key's delete rights included.
+//!   "Save and test" with the test's outcome under it, the key's delete rights included. Once it
+//!   passed, "Add to library" brings the clips of the bucket back that the library is missing.
 //! - **What uploads** and **After upload** (`rules`): the age and the kinds; keep or remove
 //!   the local video, with what Remove does said before it is set.
 //! - **Network** and **Upload hours** (`network`): open like every group; the speed limit
@@ -62,6 +63,17 @@ pub(crate) enum Test {
     Failed(Kept),
 }
 
+/// How the clips from the bucket come into the library (`crate::restore`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Restore {
+    /// The bucket is listed.
+    Reading,
+    /// So many of the missing clips were read.
+    Clips { done: usize, total: usize },
+    /// So many were added, and why not all.
+    Ended { added: usize, why: Option<Kept> },
+}
+
 /// What the settings page shows (module doc).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Model {
@@ -75,6 +87,8 @@ pub(crate) struct Model {
     pub(crate) paused: bool,
     /// The last save's or test's outcome, while the program runs.
     pub(crate) test: Option<Test>,
+    /// The last "Add to library", while the program runs.
+    pub(crate) restore: Option<Restore>,
     /// The speed test's life (`speed`).
     pub(crate) speed: Speed,
     /// Rises whenever the settings changed under the page, so its form reads them again.
@@ -102,6 +116,8 @@ pub(crate) enum Ask {
     Measure,
     /// Uploads stop (`true`) or go on.
     Pause(bool),
+    /// Bring the clips of the bucket that the library is missing into it.
+    AddClips,
 }
 
 impl std::fmt::Debug for Ask {
@@ -113,6 +129,7 @@ impl std::fmt::Debug for Ask {
             Self::Rules(_) => "Rules",
             Self::Measure => "Measure",
             Self::Pause(_) => "Pause",
+            Self::AddClips => "AddClips",
         })
     }
 }

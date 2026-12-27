@@ -33,6 +33,7 @@
 
 pub(crate) mod addresses;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -52,9 +53,11 @@ use serde_json::json;
 use ureq::SendBody;
 use ureq::http::{Request, Response, StatusCode};
 
-use self::addresses::{Parts, Reads};
+use self::addresses::{Parts, Reads, checked};
+use crate::restore::Known;
 use crate::service::answers::{
-    Begun, HeldParts, Stored, StoredPage, Unfinished, UnfinishedList, counted,
+    Begun, HeldParts, ObjectAddress, ObjectAddresses, Stored, StoredPage, Unfinished,
+    UnfinishedList, counted,
 };
 use crate::service::tokens::Tokens;
 use crate::service::{Api, Ask, News, NoRoom, Refused, Tell, Why, id_of};
@@ -62,6 +65,8 @@ use crate::settings::account_id;
 
 /// The smallest part the service takes, but for an upload's last.
 const LEAST_PART: u64 = 5 * 1024 * 1024;
+/// The largest object the service gives out as one of many.
+const LARGEST_SMALL: u64 = 1024 * 1024;
 /// The longest a clearing waits for a store that is busy (our own; the service asks for 30 s).
 const LONGEST_PAUSE: TimeSpan = TimeSpan::from_secs(60);
 
@@ -79,6 +84,8 @@ pub(crate) struct Ways {
     pub(crate) timing: Timing,
     /// The journals of the uploads on their way (`bsp_addon_kit::copies::Files`).
     pub(crate) journals: PathBuf,
+    /// The clips this PC has known (`crate::restore`); an upload that ends here is one.
+    pub(crate) known: Arc<Known>,
     pub(crate) tell: Tell,
 }
 
@@ -128,6 +135,33 @@ impl CloudTarget {
         }
     }
 
+    /// Where each of the small objects `ids` is read from, by its id; one that is not there, or is
+    /// larger than the service gives out this way, is left out.
+    pub(crate) fn addresses(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, ObjectAddress>, TargetError> {
+        let ask = Ask::new(text!("call.ask"), "POST", "/api/v1/storage/read-urls");
+        let answer: ObjectAddresses = self.api.ask(&ask.with(json!({ "ids": ids })))?;
+        for object in &answer.objects {
+            checked(&self.api, &object.url)?;
+        }
+        Ok(answer.objects.into_iter().map(|object| (object.id.clone(), object)).collect())
+    }
+
+    /// The bytes of the small object at `address`.
+    pub(crate) fn fetch(&self, address: &ObjectAddress) -> Result<Vec<u8>, TargetError> {
+        const WHAT: Text = text!("call.read");
+        let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
+        let answer = answer.map_err(|(_status, error)| error)?;
+        let size = usize::try_from(address.size.min(LARGEST_SMALL)).unwrap_or(0);
+        // One more than it holds: the read meets the end, and the connection serves the next.
+        let mut bytes = vec![0; size + 1];
+        let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
+        bytes.truncate(read);
+        Ok(bytes)
+    }
+
     fn start(&self, object: &ObjectPlan) -> Result<Begun, Refused> {
         self.api.ask(&Ask::new(text!("call.start"), "POST", "/api/v1/storage/uploads").with(
             json!({
@@ -141,6 +175,7 @@ impl CloudTarget {
     fn complete(&self, upload: &str) -> Result<Stored, Refused> {
         let path = format!("/api/v1/storage/uploads/{upload}/complete");
         let stored: Stored = self.api.ask(&Ask::new(text!("call.finish"), "POST", path))?;
+        self.ways.known.uploaded(&stored.id);
         *lock(&self.finished) = Some(stored.clone());
         Ok(stored)
     }

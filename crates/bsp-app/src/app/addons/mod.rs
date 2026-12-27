@@ -40,6 +40,7 @@
 //! `ui` draws them in the app: the Add-ons page in the settings, an add-on's page in the settings'
 //! sidebar, and the library's [`ui_library::Copies`].
 
+pub mod deletes;
 pub mod dial;
 pub mod link;
 pub mod moving;

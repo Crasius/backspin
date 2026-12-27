@@ -27,6 +27,13 @@ pub(crate) struct Live {
     pub(crate) by_hand: Option<Arc<S3Target>>,
 }
 
+/// The target of `live` once more, with connections of its own (`crate::restore`).
+pub(crate) fn another(live: &Live, keys: &KeyStore) -> Result<S3Target, Kept> {
+    let stored = keys.load(&live.config.id).ok().flatten();
+    let keys = stored.ok_or_else(|| kept!("target.no_keys"))?;
+    S3Target::of(&live.config, &keys).map_err(|error| error.what)
+}
+
 /// The first target of `cloud`, with its keys from `keys`.
 pub(crate) fn load(cloud: &CloudSettings, keys: &KeyStore) -> Option<Live> {
     let config = cloud.targets.first()?.clone();

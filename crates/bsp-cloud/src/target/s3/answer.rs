@@ -25,7 +25,9 @@
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
 use bsp_i18n::{Kept, Text, kept, text};
+use bsp_model::units::ByteSize;
 
+use super::list::Listed;
 use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
@@ -213,6 +215,33 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
         None
     };
     Some(UnfinishedPage { uploads, next })
+}
+
+/// One page of a `ListObjectsV2` answer.
+pub(super) struct ObjectsPage {
+    pub objects: Vec<Listed>,
+    /// What the next page is asked with; `None` on the last page.
+    pub next: Option<String>,
+}
+
+/// Reads a `ListObjectsV2` answer; `None` when it is not one.
+pub(super) fn objects_page(xml: &str) -> Option<ObjectsPage> {
+    if !xml.contains("<ListBucketResult") {
+        return None;
+    }
+    let objects = elements(xml, "Contents")
+        .map(|entry| {
+            Some(Listed {
+                object: field(entry, "Key")?,
+                size: ByteSize::from_bytes(field(entry, "Size")?.trim().parse().ok()?),
+                etag: field(entry, "ETag")?,
+                modified: field(entry, "LastModified")?.trim().to_owned(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
+    let next = if truncated { Some(field(xml, "NextContinuationToken")?) } else { None };
+    Some(ObjectsPage { objects, next })
 }
 
 /// One page of a `ListObjectVersions` answer.

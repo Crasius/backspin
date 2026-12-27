@@ -15,12 +15,12 @@ use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
-use super::{Ask, Model, Test, preset, words};
+use super::{Ask, Model, Restore, Test, preset, words};
 
 pub(super) type State = (Page, Model, Vec<Ask>);
 
@@ -203,6 +203,50 @@ fn the_test_says_the_keys_rights_and_runs_again_on_ask() {
     harness.run();
     harness.get_by_label_contains("The test failed: The bucket refused the keys.");
     shot(&mut harness, "test-failed");
+}
+
+/// The clips of the bucket come into the library with one click once the connection test passed; the
+/// card says how far they are, how many came and why not all.
+#[test]
+fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
+    let mut untested = set_up();
+    untested.cloud.targets[0].last_check = None;
+    let mut page = harness(untested);
+    page.run();
+    assert!(page.query_by_label("Add to library").is_none(), "nothing before the test passed");
+
+    let mut page = harness(set_up());
+    page.run();
+    click(&mut page, "Add to library", None);
+    assert!(matches!(page.state().2.as_slice(), [Ask::AddClips]));
+    for (restore, line, name) in [
+        (Restore::Reading, "Reading the bucket…", "reading"),
+        (Restore::Clips { done: 64, total: 812 }, "64 of 812", "adding"),
+        (Restore::Ended { added: 0, why: None }, "No clip was missing in this library.", "none"),
+        (
+            Restore::Ended { added: 812, why: None },
+            "812 clips were added to this library.",
+            "added",
+        ),
+        (
+            Restore::Ended { added: 3, why: Some("The bucket refused the keys.".into()) },
+            "Not every clip was added: The bucket refused the keys.",
+            "failed",
+        ),
+    ] {
+        let running = matches!(restore, Restore::Reading | Restore::Clips { .. });
+        page.state_mut().1.restore = Some(restore);
+        page.state_mut().2.clear();
+        page.run();
+        if running {
+            page.get_by_role_and_label(Role::ProgressIndicator, line);
+        } else {
+            page.get_by_label_contains(line);
+        }
+        let disabled = page.get_by_label("Add to library").accesskit_node().is_disabled();
+        assert_eq!(disabled, running, "{name}");
+        shot(&mut page, &format!("restore-{name}"));
+    }
 }
 
 /// The rules: an older age asks at once; Remove first explains, and only "Remove after upload"

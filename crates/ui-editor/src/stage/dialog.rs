@@ -2,7 +2,9 @@
 //! names the clip, one line that says what happens to it, Cancel and the red button that does it.
 //!
 //! - **Delete**: that the clip is deleted permanently and cannot be restored: no Recycle Bin holds
-//!   it. "Delete clip" has the focus, so Delete then Enter deletes from the keyboard.
+//!   it, and which copies elsewhere stay, since the Viewer deletes only the clip here (the library's
+//!   dialog takes them along). "Delete clip" has the focus, so Delete then Enter deletes from the
+//!   keyboard.
 //! - **Trim this clip**: that the rest of the file is removed and that this cannot be undone; a
 //!   sound track switched off is named, since it goes too. "Trim clip" has the focus, as "Delete
 //!   clip" has.
@@ -13,6 +15,7 @@
 //! Escape, a click on the scrim and Cancel leave the clip as it is.
 
 use bsp_i18n::t;
+use bsp_model::clip::ClipCopy;
 use egui::{Id, Ui};
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
@@ -21,7 +24,6 @@ use super::act::Intent;
 use super::overlay::Removal;
 use super::session::{Cut, Delete};
 
-/// Delete's line (module doc).
 /// A question's words.
 struct Words<'a> {
     id: &'static str,
@@ -43,7 +45,7 @@ fn delete(ui: &Ui, stage: &mut Stage<'_>) {
     let words = Words {
         id: "editor delete",
         heading: &heading,
-        body: t!("delete.body"),
+        body: &delete_body(&stage.session.entry.sidecar.copies),
         yes: t!("delete.yes"),
     };
     match ask(ui, &words, is_new) {
@@ -51,6 +53,16 @@ fn delete(ui: &Ui, stage: &mut Stage<'_>) {
         Answer::No => stage.intents.push(Intent::CancelDelete),
         Answer::Open => stage.session.delete = Delete::Asking { is_new: false },
     }
+}
+
+/// Delete's line (module doc); `copies` are the clip's.
+fn delete_body(copies: &[ClipCopy]) -> String {
+    let mut body = t!("delete.body").to_owned();
+    for copy in copies {
+        body.push(' ');
+        body.push_str(&t!("delete.copy_stays", place = &copy.label));
+    }
+    body
 }
 
 fn cut(ui: &Ui, stage: &mut Stage<'_>) {

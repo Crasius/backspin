@@ -9,6 +9,8 @@
 //!   kit's rules' cards (`bsp_addon_kit::view::rules`) and, while the plan includes links, what a
 //!   link plays.
 //! - **The plan ended**: until when the clips play.
+//! - **Clips this library does not have** (`crate::restore`), under the space: how far they are
+//!   while they come, else how many there are and "Add to library". Nothing when none is missing.
 //!
 //! **Data, not calls.** The page reads [`Model`], which the control thread keeps current
 //! (`crate::desk`), and says what the user asked for as an [`Ask`] in the control thread's
@@ -71,6 +73,16 @@ pub(crate) struct Model {
     pub(crate) note: Option<String>,
     /// Why the account could not be read just now.
     pub(crate) trouble: Option<String>,
+    /// The clips that come into the library from the cloud now, so many of so many.
+    pub(crate) adding: Option<(usize, usize)>,
+    /// The user asked for the missing clips and they are not all here yet.
+    pub(crate) is_searching: bool,
+    /// So many came the last time the user asked for them.
+    pub(crate) added: Option<usize>,
+    /// The clips in the cloud that the library does not have.
+    pub(crate) missing: usize,
+    /// Why not every clip was added.
+    pub(crate) not_added: Option<String>,
     /// The clips only in the cloud, while the page asks whether to sign out.
     pub(crate) leaving: Option<usize>,
     /// The plan includes links to clips.
@@ -94,6 +106,8 @@ pub(crate) enum Ask {
     AccountPage,
     /// Take the rules of these settings.
     Rules(Box<CloudStorageSettings>),
+    /// Add every clip that is missing here to the library.
+    AddClips,
     /// Uploads stop (`true`) or go on.
     Pause(bool),
     /// Sign out, after a question when clips are only in the cloud.

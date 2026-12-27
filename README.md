@@ -2,7 +2,7 @@
 
 Backspin records your games on Windows and clips your best moments automatically. It keeps the last minutes of your game ready, saves a clip when you press a key, and in eleven games it clips your kills, multi-kills, aces, round wins and highscores by itself. Every fight becomes one clip in your library, named after what happened.
 
-**[Download Backspin](https://backspin.northbyte.sh)** · Windows 10 and 11 · Free
+**[Download Backspin](https://backspin-clips.com)** · Windows 10 and 11 · Free
 
 ![The Backspin library: a day of clips as tiles, the best fight of the day shown large](docs/media/library.webp)
 

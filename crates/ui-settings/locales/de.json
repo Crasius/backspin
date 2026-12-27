@@ -790,11 +790,11 @@
     "system": "Sprache von Windows"
   },
   "codec_test": {
-    "works": "läuft",
+    "works": "funktioniert",
     "broken": "defekt",
     "running": "wird getestet",
     "start": "Codecs testen",
     "broken_now": "{wanted} ist hier defekt, Aufnahme in {used}.",
-    "none_works": "Kein Codec läuft. Treiber aktualisieren."
+    "none_works": "Kein Codec funktioniert. Treiber aktualisieren."
   }
 }

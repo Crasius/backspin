@@ -203,6 +203,9 @@ fn the_results_read_in_german() {
     assert!(shows(&harness, "AV1 ist hier defekt, Aufnahme in HEVC."));
     press(&mut harness, Role::ComboBox, "Codec");
     harness.run_settled();
-    assert_eq!(states(&harness), said([Some("defekt"), Some("läuft"), Some("wird getestet")]));
+    assert_eq!(
+        states(&harness),
+        said([Some("defekt"), Some("funktioniert"), Some("wird getestet")])
+    );
     shot(&mut harness, "codec-test-german");
 }

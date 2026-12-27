@@ -33,6 +33,8 @@
 //!   worker read and ends (`bsp_cloud::transfer::upload`, Side by side).
 //! - **Resolver** (`bsp-resolve`), for the length of one name lookup (`upload::line`).
 //! - **Connection test** (`cloud-s3-check`), for the length of one test (`upload`).
+//! - **Clips from the bucket** (`cloud-s3-restore`), while the clips the library is missing are added,
+//!   with eight reading threads below normal priority (`restore`).
 //! - **Pipe threads** (`bsp-ipc`): the add-on's pipe server for the app (one per client slot, one
 //!   dispatch thread, which runs the front) and the reader of the recorder's pipe (`recorder`).
 //! - **Clip threads** (`front`): one per stream's open, clip menu and action on a copy, each
@@ -84,6 +86,7 @@ mod launch;
 mod mailbox;
 mod places;
 mod recorder;
+mod restore;
 mod run;
 mod ui;
 mod upload;

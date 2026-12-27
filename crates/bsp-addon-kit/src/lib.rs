@@ -18,6 +18,8 @@
 //! - [`export`]: a file made from a clip by the recorder's program, and whether a game is in front.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
 //!   pipe.
+//! - [`restore`]: many small reads side by side, for the clips that come back into a library that
+//!   lost them.
 //! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
 //!   the parts above; the add-on brings the place and its page.
 //! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
@@ -42,6 +44,7 @@ pub mod menu;
 pub mod pacing;
 pub mod program;
 pub mod recorder;
+pub mod restore;
 pub mod stream;
 pub mod view;
 

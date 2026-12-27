@@ -8,7 +8,8 @@
 # (ci/build-release.sh says why).
 # CI variables: CDL_TOKEN (masked, protected; scopes creations:read and packages:publish),
 # CDL_CREATION and CDL_VARIANT (protected).
-# Usage: publish-creative-downloads.sh <notes file>
+# --dry-run checks and packs everything and stops before the upload.
+# Usage: publish-creative-downloads.sh <notes file> [--dry-run]
 set -eu
 notes="${1:?Name the release notes file.}"
 : "${CDL_TOKEN:?Set the masked, protected CI variable CDL_TOKEN.}"
@@ -45,13 +46,27 @@ for variant in "" WithCloud; do
     done
     # A setup's notices are those of everything it carries.
     mkdir -p "$setup"
-    sh ci/pack-setup.sh "$dist/SetupProgram/backspin-setup.exe" "$portable" "$setup/Backspin Setup.exe"
     cat "$portable/THIRD-PARTY-NOTICES.txt" "$portable"/addons/*/THIRD-PARTY-NOTICES.txt \
         > "$setup/THIRD-PARTY-NOTICES.txt"
+done
+
+# Both setups at the same time: gzip -9 on one core each is most of this job's own work.
+pack() {
+    sh ci/pack-setup.sh "$dist/SetupProgram/backspin-setup.exe" "$dist/BackspinPortable$1" \
+        "$dist/BackspinSetup$1/Backspin Setup.exe"
+}
+pack "" &
+plain=$!
+pack WithCloud
+wait "$plain"
+for variant in "" WithCloud; do
+    setup="$dist/BackspinSetup$variant"
     # The setup carries a payload: its trailer is the last 24 bytes (ci/pack-setup.sh).
     [ "$(tail -c 24 "$setup/Backspin Setup.exe" | head -c 8)" = BSPSETUP ] ||
         missing "the payload of $setup/Backspin Setup.exe"
 done
+
+[ "${2:-}" != --dry-run ] || { ls -lR "$dist"; exit 0; }
 
 cdl -o json publish "$CDL_CREATION" --variant "$CDL_VARIANT" \
     --depot "BackspinSetup:windows:x64=$dist/BackspinSetup" \

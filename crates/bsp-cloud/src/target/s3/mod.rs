@@ -18,12 +18,14 @@
 //! | `unfinished` | `ListMultipartUploads` under the prefix, or with an object's whole name as the prefix |
 //! | `stat` | `HeadObject` |
 //! | `read` | `GetObject` with `Range` and `If-Match` |
+//! | `S3Target::objects` | `ListObjectsV2` under the prefix (`list`) |
 //! | `delete` | `DeleteObject` of every version (`versions`) |
 //! | `check` | the probe of `check` |
 //!
-//! `rusty-s3` has no `ListMultipartUploads`. Its `GetObject` on the empty key is a signed GET
-//! on the bucket \[docs: `rusty_s3::Bucket`, Object keys\], which with the query `uploads` is
-//! that call; `answer` reads its XML.
+//! `rusty-s3` has no `ListMultipartUploads`, and its `ListObjectsV2` asks for an encoding of the
+//! names that not every service knows \[untested\]. Its `GetObject` on the empty key is a signed GET
+//! on the bucket \[docs: `rusty_s3::Bucket`, Object keys\], which with the query `uploads`
+//! or `list-type` is that call; `answer` reads its XML.
 //!
 //! # Checksums
 //! A target whose connection test showed a stored full-object CRC64NVME gets
@@ -56,6 +58,7 @@
 mod answer;
 mod check;
 pub mod endpoint;
+pub mod list;
 mod place;
 mod versions;
 mod wire;
@@ -128,6 +131,11 @@ impl S3Target {
         let TargetKind::S3(place) = &target.kind;
         let stores = target.last_check.is_some_and(|check| check.stores_crc64nvme);
         Self::new(place, keys, stores)
+    }
+
+    /// Every object under the target's folder, by name (`list`).
+    pub fn objects(&self) -> Result<Vec<list::Listed>, TargetError> {
+        list::all(self)
     }
 
     fn sends_checksums(&self) -> bool {

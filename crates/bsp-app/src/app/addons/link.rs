@@ -511,12 +511,14 @@ impl LinkThread {
                     base_version: env!("CARGO_PKG_VERSION").to_owned(),
                     language: Some(language.to_owned()),
                 };
+                // Noted before `Hello` goes: once the answer is here, a frame tells the language
+                // again when none stands on the board.
+                self.shared.board().language = Some(language);
                 // Held before `Hello` goes, so the answer finds the wire in place.
                 let mut held = self.wire.lock().unwrap_or_else(PoisonError::into_inner);
                 let sent = wire.send(&hello);
                 *held = Some(wire);
                 drop(held);
-                self.shared.board().language = Some(language);
                 if let Err(error) = sent {
                     self.shared.end(kept!("link.no_hello", error = error));
                 }

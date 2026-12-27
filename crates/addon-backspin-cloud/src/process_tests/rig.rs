@@ -44,6 +44,7 @@ use super::service::StandIn;
 use crate::addon::{BACKSPIN_CLOUD, addon_id};
 use crate::desk::Mail;
 use crate::hosts::Hosts;
+use crate::restore::Known;
 use crate::run::{World, serve_with};
 use crate::service::Tell;
 use crate::service::tokens::{NAME, Tokens};
@@ -280,6 +281,7 @@ impl Rig {
             clock,
             timing: Pacing::Stepped(self.clock()).timing(),
             journals: self.paths.local_dir().to_path_buf(),
+            known: Arc::new(Known::load(&self.paths)),
             tell,
         }
     }

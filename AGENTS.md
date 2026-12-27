@@ -28,6 +28,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 - New code matches the surrounding comment density, naming and idiom.
 - An external limit (API caps, encoder session limits, codec levels) is stated or enforced only when its docs name it or it was measured at the exact boundary.
 - Public text (the app, the website, release notes, the README) states what the product does. Internal test status, evidence notes and doubts never appear there.
+- `CHANGELOG.md` lists only changes a player notices directly when using Backspin, worded as that effect. Technical changes (refactors, internals, build, pipeline, dependencies, file names) never go in, not even reworded; a release without a noticeable change says so in one plain sentence.
 
 ## Git
 - Choose your tools. Keep the maintainer's checkout clean. See `.agents/rules/change-loop.md` for checks, merge authority and cleanup after merge. Ship from the main checkout after a green GitLab merge request (`docs/release.md`).
@@ -59,7 +60,7 @@ Delegation pays only for independent parallel parts, reading that would flood th
 ## Commands
 - Ship: `pwsh -NoProfile -File scripts/ship.ps1 -Stop -Start [-StartApp]` from the main checkout after each land, as a background job outside the resource guard (rule `crates`, Ship)
 - Run: `dist/Backspin Recorder.exe` (the recorder, tray) and `dist/Backspin.exe` (the library and editor) after a ship, started without taking focus: `pwsh -NoProfile -File scripts/start-background.ps1 -Exe 'dist/Backspin.exe'`
-- Release: `docs/release.md`, Cut a release (`scripts/set-version.ps1`, land, tag `vX.Y.Z` on the green merge commit)
+- Release: `docs/release.md`, Cut a release (`scripts/set-version.ps1`, land, tag `vX.Y.Z` on the merge commit at once)
 - Game impact: `scripts/game-impact.ps1` (PresentMon A/B runs for PL-07); window shots of a shot start: `scripts/capture-window.ps1`
 
 ## Rules
@@ -95,7 +96,7 @@ One line per part where a wrong change is expensive: what breaks and how it is u
 - Settings that drive recording (`crates/ui-settings/src/page/quick.rs`): a wrong default scope passes every test: a quick setting meant for one game changes the global one, or a game's defaults make one clip per kill. A fix-forward stops it; clips recorded meanwhile stay wrong.
 - The recorder's Win32 shell (`crates/bsp-recorder/src/platform/menu.rs`, `crates/bsp-recorder/src/shell.rs`, `crates/bsp-recorder/src/tray.rs`): tray flyout, activation and focus break easily. Agents may not open focus-taking windows (rule `execution`), so only the maintainer's live use shows the fault; undone by a fix and a ship.
 - Ship tooling (`scripts/ship.ps1`, `scripts/start-background.ps1`): a gap leaves the maintainer without a running or current recorder after a ship. A job object of the calling harness can forbid breakaway, so the start goes through WMI and the ship ends with the running paths. No test covers the scripts; undone by a fixed script and a re-ship.
-- Release and cross-crate consistency (`ci/build-release.sh`, `ci/pack-setup.sh`, `scripts/set-version.ps1`, `crates/addon-*/addon.json`): moved licence paths break a release build, and drifted add-on versions or a game's defaults turn `main` red, because the scoped check tests only what the changed files reach and the GitLab pipeline runs no cargo tests. A published build cannot be pulled back (no update check): users keep it until they install a newer release by hand.
+- Release and cross-crate consistency (`ci/build-release.sh`, `ci/publish-release.sh`, `ci/release-proof.py`, `ci/pack-setup.sh`, `scripts/set-version.ps1`, `crates/addon-*/addon.json`): a proof that accepts too much publishes programs no check saw, moved licence paths break a release build, and drifted add-on versions or a game's defaults turn `main` red, because the scoped check tests only what the changed files reach and the GitLab pipeline runs no cargo tests. A published build cannot be pulled back (no update check): users keep it until they install a newer release by hand.
 - Concurrency in the library, settings, cloud streams, recorder link and add-on credential store (`crates/bsp-app`, `crates/ui-settings`, `crates/bsp-cloud`): races surface only under load, as gate flakes; each one is a product bug, fixed at its cause with a regression test.
 - An add-on can receive selection and Cut in one pass. A stale selection loses the cut text. The masked field test in `crates/ui-widgets/src/controls/field.rs` checks both batched and separate commands.
 

@@ -6,7 +6,7 @@
 //!
 //! **The input track** ([`super::input`]). A clip with a companion `<stem>.bspinput` is
 //! cut with it: the caller writes the cut companion beside the new video, at
-//! [`input_path`](super::input::input_path) of the new video's path, and it takes the place of
+//! [`input_path`] of the new video's path, and it takes the place of
 //! the clip's companion in the same call. A new video without one leaves the clip without a
 //! companion, because the old track's times are those of the old video. When the clip had one, or a
 //! copy may hold one, the sidecar says so (`input_removed`), or the old video's track would come

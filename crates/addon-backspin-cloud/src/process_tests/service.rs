@@ -457,6 +457,7 @@ fn api(state: &mut State, call: &Call) -> Reply {
                                 "size": object.bytes.len(), "etag": object.etag }),
             )
         }
+        ("POST", ["storage", "read-urls"]) => read_urls(state, &body),
         ("DELETE", ["storage", "objects", id]) => {
             state.objects.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
         }
@@ -469,6 +470,24 @@ fn api(state: &mut State, call: &Call) -> Reply {
         }
         _ => missing(),
     }
+}
+
+/// The addresses of many small objects; one that is not there or is large is left out.
+fn read_urls(state: &mut State, body: &Value) -> Reply {
+    let ids = body["ids"].as_array().cloned().unwrap_or_default();
+    if ids.is_empty() || ids.len() > 500 {
+        return reply(400, &json!({ "errors": {} }));
+    }
+    let mut objects = Vec::new();
+    for id in ids.iter().filter_map(Value::as_str) {
+        let object = state.objects.get(id).cloned();
+        if let Some(object) = object.filter(|object| object.bytes.len() <= 1 << 20) {
+            let url = state.sign(&format!("object/{id}"));
+            let size = object.bytes.len();
+            objects.push(json!({ "id": id, "url": url, "size": size, "etag": object.etag }));
+        }
+    }
+    reply(200, &json!({ "expiresAt": "2027-01-18T10:00:00+00:00", "objects": objects }))
 }
 
 fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {

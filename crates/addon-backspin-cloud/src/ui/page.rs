@@ -139,6 +139,7 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
                 space(ui, rows, ((*used, *limit), *room, *payment_failed), asks);
             }
         }
+        library(ui, rows, model, asks);
         if let Some(note) = &model.note {
             message(ui, note, Tone::Warning, None);
         }
@@ -150,6 +151,23 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
             account(ui, rows, model, asks);
         }
     });
+}
+
+/// The clips in the cloud that this library does not have (`super`, module doc).
+fn library(ui: &mut Ui, rows: &mut Rows, model: &Model, asks: &mut Vec<Ask>) {
+    if let Some((done, total)) = model.adding {
+        message(ui, &t!("restore.adding", done, total), Tone::Accent, None);
+    } else if model.missing > 0 {
+        let title = t!("restore.missing", count = model.missing);
+        rows.setting(ui, (&title, Some(t!("restore.missing_hint"))), |ui| {
+            if Button::secondary(t!("restore.add")).show(ui).clicked() {
+                asks.push(Ask::AddClips);
+            }
+        });
+        if let Some(why) = &model.not_added {
+            message(ui, &t!("restore.not_added", why), Tone::Warning, None);
+        }
+    }
 }
 
 /// The switch of the uploads and their state in words.

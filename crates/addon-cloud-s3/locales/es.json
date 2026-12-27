@@ -72,10 +72,6 @@
     "no_journal": "No se pudo crear la carpeta del diario de la subida: {error}.",
     "no_sidecar": "No se pudo escribir la copia en el archivo de datos: {error}."
   },
-  "rate": {
-    "mbit": "{rate} Mbit/s",
-    "kbit": "{rate} kbit/s"
-  },
   "wait": {
     "gate": "{why} {until}",
     "busy": "Esta PC está usando la conexión: {other} aparte de las subidas, más que los {quiet} de una conexión libre. {until}",
@@ -92,18 +88,10 @@
     "halted": "{why} Las subidas se detienen hasta que cambien los ajustes del destino y pase su prueba de conexión.",
     "refused": "El destino rechazó las claves."
   },
-  "status": {
-    "title": "Estado",
-    "upload": "Subir clips",
-    "last_problem": "Último problema: {problem}",
-    "measuring": "Midiendo la conexión.",
-    "held_back": "Esperando a que el clip deje de cambiar.",
-    "working": "Subiendo {clips, plural, one {un clip} many {{clips} clips} other {{clips} clips}}, {percent} % listo.{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "paused": "Las subidas están en pausa.{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "stopped": "Un problema detiene las subidas.",
-    "waiting": "En espera: {why}{waiting, plural, =0 {} one { Un clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "up_to_date": "Al día. Nada en espera.",
-    "off": "Configura a dónde van los clips para empezar."
+  "uploads": {
+    "title": "Subidas",
+    "switch": "Subir clips",
+    "stored": "En tu bucket"
   },
   "test": {
     "saved": "Guardado. La prueba empieza ahora.",
@@ -140,7 +128,7 @@
     "hint": "Agrega los que faltan en esta biblioteca.",
     "add": "Agregar a la biblioteca",
     "reading": "Leyendo el bucket…",
-    "adding": "Agregando clips a esta biblioteca: {done} de {total}.",
+    "progress": "{done} de {total}",
     "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
     "failed": "No se agregaron todos los clips: {why}",
     "not_written": "No se pudo escribir en la carpeta de los clips ({error})"
@@ -161,73 +149,11 @@
     "question": "¿Quitar los videos tras una subida verificada?",
     "confirm": "Quitar después de subir"
   },
-  "network": {
-    "title": "Red",
-    "limit": "Limitar velocidad de subida",
-    "at_most": "Subir como máximo a",
-    "limit_name": "Límite de velocidad de subida",
-    "slower": "Más lento",
-    "faster": "Más rápido",
-    "speed": "Tu velocidad de subida",
-    "line": "Velocidad de la conexión",
-    "lower": "Menor",
-    "higher": "Mayor",
-    "typed": "Las subidas solo avanzan mientras el {free} % esté libre.",
-    "tested": "De la prueba de velocidad, quizá baja: escribe la tuya. Las subidas necesitan el {free} % libre.",
-    "metered": "Subir en conexiones de uso medido",
-    "paused": "Las subidas están en pausa; actívalas en Estado."
-  },
-  "hours": {
-    "title": "Horario de subida",
-    "any": "Subir a cualquier hora",
-    "any_note": "O solo en el horario que definas.",
-    "set": "Definir horario",
-    "name": "Horario de subida {number}",
-    "between": "Subir entre",
-    "remove": "Quitar este horario",
-    "earlier_end": "Terminar antes",
-    "later_end": "Terminar después",
-    "earlier_start": "Empezar antes",
-    "later_start": "Empezar después",
-    "add": "Agregar horario",
-    "every_day": "Todos los días",
-    "weekdays": "Lunes a viernes",
-    "weekends": "Fines de semana"
-  },
   "speed": {
-    "title": "Prueba de velocidad",
-    "test": "Probar velocidad",
-    "testing": "Probando…",
-    "again": "Reintentar",
-    "tested": "Probada",
-    "never": "Aún sin probar. Se ejecuta antes de la primera subida.",
-    "measured_today": "{rate} a tu bucket; probada hoy {time}.",
-    "measured": "{rate} a tu bucket; probada el {day} {month} {time}.",
-    "starting": "Iniciando la prueba de velocidad…",
-    "uploading_at": "Probando velocidad de subida… {rate}, quedan {left} s",
-    "uploading": "Probando velocidad de subida… quedan {left} s",
-    "reading": "Leyendo un clip desde tu bucket… quedan {left} s",
-    "failed": "La prueba de velocidad falló: {why}",
-    "problem": "Medir la conexión: {error}",
-    "no_copy": "No hay ninguna copia en la nube para leer.",
-    "after_sweep": "En espera: primero termina la limpieza del bucket en curso.",
-    "after_clip": "En espera: primero termina la subida del clip en curso.",
-    "after_clips": "En espera: primero terminan las subidas de clips en curso.",
-    "paused": "Las subidas están en pausa.",
-    "waits": "En espera: {why}"
-  },
-  "month": {
-    "jan": "ene",
-    "feb": "feb",
-    "mar": "mar",
-    "apr": "abr",
-    "may": "may",
-    "jun": "jun",
-    "jul": "jul",
-    "aug": "ago",
-    "sep": "sep",
-    "oct": "oct",
-    "nov": "nov",
-    "dec": "dic"
+    "to": "a tu bucket",
+    "from": "desde tu bucket",
+    "at": "del bucket",
+    "line": "De la prueba de velocidad, quizá baja: escribe la tuya. Las subidas necesitan el {free} % libre.",
+    "typed": "Las subidas solo avanzan mientras el {free} % esté libre."
   }
 }

@@ -151,6 +151,7 @@
   },
   "delete": {
     "body": "El clip se elimina de forma permanente. Esto no se puede deshacer.",
+    "copy_stays": "Su copia en {place} se queda.",
     "title": "¿Eliminar “{title}”?",
     "yes": "Eliminar clip"
   },

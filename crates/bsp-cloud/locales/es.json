@@ -144,8 +144,7 @@
     "size": "su tamaño es distinto del tamaño del archivo",
     "etag": "su ETag es distinto del de los bytes enviados",
     "checksum": "su CRC64NVME es distinto del de los bytes enviados",
-    "ends_early": "el objeto termina antes de la longitud que registra su copia",
-    "layout_ends_early": "el objeto de estructura termina antes de tiempo"
+    "ends_early": "el objeto termina antes de tiempo"
   },
   "keep": {
     "no_proof": "el destino no puede demostrar que la copia está intacta",

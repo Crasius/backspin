@@ -110,8 +110,8 @@
 //!
 //! # What the shell provides
 //! - [`Setup`]: the data folders, the loaded settings, a clock, the background workers, the
-//!   folder picker, the program picker, the Steam folder, the build's time and the drive's free
-//!   space ([`FreeSpace`]).
+//!   folder picker, the program picker, the Steam folder, the build's time, the drive's free
+//!   space ([`FreeSpace`]) and whether the replay buffer's is an SSD ([`DriveCheck`]).
 //! - A [`RecorderLink`] in `show` and `poll` (`bsp_ipc::IpcClient`, `Option<IpcClient>`). The
 //!   page sends `ListAudioDevices`, `ListGpus`, `ListDetectedGames` and `ListIntegrations` once
 //!   (again after [`SettingsPage::request_lists`]), `ReloadSettings` after every write,
@@ -157,6 +157,7 @@ mod ui;
 
 pub use about::{About, Build, Channel, asks_for_tips};
 pub use activity::{ACTIVITY_BOUND, ActivityLog, Entry as ActivityEntry, Level};
+pub use drive::DriveCheck;
 pub use free::{FreeSpace, REREAD};
 pub use link::RecorderLink;
 pub use logic::backdrop::{Backdrops, LibraryClip};

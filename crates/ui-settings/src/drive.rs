@@ -1,7 +1,8 @@
 //! Whether the replay buffer may keep its blocks on the SSD, for the Replay buffer card's "Keep it
 //! in" row, which shows only then.
 //!
-//! The check is the recorder's own (`bsp_store::AppPaths::check_replay_buffer_drive`: the drive of
+//! The shell passes the check ([`DriveCheck`], a fixed answer in tests). The app's is the
+//! recorder's own (`bsp_store::AppPaths::check_replay_buffer_drive`: the drive of
 //! the local folder seeks without a penalty and sits on no USB, SD or MMC bus), so the row shows
 //! exactly when the recorder would use the SSD. It opens the drive, which can wait on a sleeping
 //! one, so it runs once on a background worker from the page's first poll, long before Settings
@@ -16,7 +17,7 @@ use bsp_store::AppPaths;
 use ui_base::runtime::Spawner;
 
 /// Asks whether the replay buffer's drive is an SSD (module doc); `Ok` when it is.
-pub(crate) type DriveCheck = fn(&AppPaths) -> io::Result<()>;
+pub type DriveCheck = fn(&AppPaths) -> io::Result<()>;
 
 /// The check and its answer (module doc).
 pub(crate) struct SsdCheck {
@@ -76,12 +77,6 @@ impl SsdCheck {
     #[cfg(test)]
     pub(crate) fn answered(&mut self, is_ssd: bool) {
         self.state = State::Answered(is_ssd);
-    }
-
-    /// Asks `check` instead, set before the first poll: a test's drive, on a worker as in the app.
-    #[cfg(test)]
-    pub(crate) const fn check_with(&mut self, check: DriveCheck) {
-        self.check = check;
     }
 }
 

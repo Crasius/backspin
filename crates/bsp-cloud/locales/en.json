@@ -144,7 +144,6 @@
     "size": "its size differs from the file's",
     "etag": "its ETag differs from the one of the bytes that were sent",
     "checksum": "its CRC64NVME differs from the one of the bytes that were sent",
-    "ends_early": "the object ends before the length its copy records",
     "ends_early": "the object ends early"
   },
   "keep": {

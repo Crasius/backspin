@@ -218,6 +218,7 @@ impl World {
             steam: None,
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
+            buffer_drive: |_| Ok(()),
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }

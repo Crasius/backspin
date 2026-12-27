@@ -23,6 +23,8 @@
 //!   each change; a hand add or remove is one more of the clip's writes (`Change::Membership`),
 //!   shown at once and taken back with its toast when it fails.
 
+mod batch;
+
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
@@ -33,7 +35,6 @@ use bsp_i18n::t;
 use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::{CollectionId, Collections};
 use bsp_model::ids::ClipId;
-use bsp_model::units::ByteSize;
 use bsp_store::library::view::tag_index;
 use bsp_store::library::{self, ClipEntry, KeptReason, LibraryScan, ScanNote, Trigger};
 use egui::{Context, Id, Ui};
@@ -41,6 +42,7 @@ use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
 use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
 
+use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
 use crate::logic::words::{self, Day};
@@ -74,7 +76,7 @@ pub struct Library {
     next_retry: u64,
     offset_minutes: i32,
     /// The delete of several clips under way (module doc).
-    batch: Option<Batch>,
+    batch: Batch,
     /// The last pass the page showed in.
     shown_in: Option<u64>,
     /// The library's tags by use, and the model version they were counted at.
@@ -83,12 +85,6 @@ pub struct Library {
     head_changes: Vec<(ClipId, Change)>,
     /// The user's collections (module doc).
     shelf: Shelf,
-}
-
-/// A delete of several clips: those whose write has not settled, and how many went.
-struct Batch {
-    waiting: Vec<ClipId>,
-    moved: usize,
 }
 
 struct Scan {
@@ -131,7 +127,7 @@ impl Library {
             retries: VecDeque::new(),
             next_retry: 0,
             offset_minutes,
-            batch: None,
+            batch: Batch::default(),
             shown_in: None,
             tags: (None, Arc::default()),
             head_changes: Vec::new(),
@@ -179,6 +175,17 @@ impl Library {
     /// there" once the add-on deleted the copy ([`crate::AddonAsk::then_delete`]).
     pub fn delete_here(&mut self, id: ClipId) {
         self.head_changes.push((id, Change::Delete));
+    }
+
+    /// The clip `id` stays although a delete asked for it: its copy could not be deleted, and the
+    /// app said why.
+    pub fn stays(&mut self, id: ClipId, toasts: (&mut Toasts, f64)) {
+        self.batch.settle(id, false, toasts);
+    }
+
+    /// Whether the delete of several clips still waits for `id`.
+    pub fn is_in_batch(&self, id: ClipId) -> bool {
+        self.batch.holds(id)
     }
 
     /// The clips whose video is on this PC, newest first: what retention plans with and the
@@ -437,8 +444,8 @@ impl Library {
         changes.append(&mut page.changes);
         let batch = std::mem::take(&mut page.batch);
         if !batch.is_empty() {
-            log_batch(&self.model, &batch);
-            self.batch = Some(Batch { waiting: batch, moved: 0 });
+            batch::log(&self.model, &batch);
+            self.batch.add(batch);
         }
         let spawner = view.background.spawner();
         self.thumbs.dispatch(&spawner, &ctx, pass, now);
@@ -461,7 +468,7 @@ impl Library {
             for (clip, change) in changes {
                 match self.model.issue(clip, change) {
                     Some(epoch) => self.queue.push_back(epoch),
-                    None => self.settled_in_batch(clip, false, view, now),
+                    None => self.batch.settle(clip, false, (&mut *view.toasts, now)),
                 }
             }
             // The next frame shows the edits, dimmed while they are written.
@@ -545,7 +552,7 @@ impl Library {
             return;
         };
         let title = self.model.entry(clip).map(|entry| words::title(&entry.sidecar));
-        let is_batched = change == Change::Delete && self.is_batched(clip);
+        let is_batched = change == Change::Delete && self.batch.holds(clip);
         let done = match (&result, change) {
             (Err(_), _)
             | (Ok(Written::Entry(_)), Change::Delete | Change::Tags(_) | Change::Membership(_)) => {
@@ -563,7 +570,8 @@ impl Library {
             self.fail(view, now, notice);
         }
         if is_batched {
-            self.settled_in_batch(clip, matches!(done, Some(Action::Delete(_))), view, now);
+            let went = matches!(done, Some(Action::Delete(_)));
+            self.batch.settle(clip, went, (&mut *view.toasts, now));
         } else if let Some(Action::Delete(_)) = done {
             let (named, title) = (title.is_some(), title.unwrap_or_default());
             view.toasts.success(now, t!("deleted.one", named, title), None);
@@ -584,7 +592,7 @@ impl Library {
                     self.fail(view, now, notice);
                 }
                 if let Some(clip) = clip {
-                    self.settled_in_batch(clip, false, view, now);
+                    self.batch.settle(clip, false, (&mut *view.toasts, now));
                 }
                 continue;
             };
@@ -592,38 +600,12 @@ impl Library {
             let writes = Seams { sources: self.sources.clone(), known: self.shelf.known() };
             let (clip, change) = (job.entry.id, job.change.clone());
             let trigger =
-                if self.is_batched(clip) { Trigger::OwnerSelection } else { Trigger::Owner };
+                if self.batch.holds(clip) { Trigger::OwnerSelection } else { Trigger::Owner };
             view.background.spawner().spawn_kept(move || {
                 // Fails only when the page closed; the write itself has landed then.
                 let _page_closed = sender.try_send(run(&writes, &job, trigger));
             });
             self.write = Some(Writing { epoch, clip, change, result });
-        }
-    }
-
-    fn is_batched(&self, clip: ClipId) -> bool {
-        self.batch.as_ref().is_some_and(|batch| batch.waiting.contains(&clip))
-    }
-
-    /// A clip of the batch delete settled (`moved` when it went, else it left its own notice);
-    /// once none waits, one toast says how many went.
-    fn settled_in_batch(&mut self, clip: ClipId, moved: bool, view: &mut View<'_>, now: f64) {
-        let Some(batch) = self.batch.as_mut() else {
-            return;
-        };
-        let before = batch.waiting.len();
-        batch.waiting.retain(|waiting| *waiting != clip);
-        if batch.waiting.len() == before {
-            return;
-        }
-        batch.moved += usize::from(moved);
-        if !batch.waiting.is_empty() {
-            return;
-        }
-        let moved = batch.moved;
-        self.batch = None;
-        if moved > 0 {
-            view.toasts.success(now, t!("deleted.many", count = moved), None);
         }
     }
 
@@ -646,16 +628,6 @@ impl Library {
         };
         view.toasts.error(now, notice.text, ways);
     }
-}
-
-/// The one summary line of a selection's delete (bsp-store's module doc, Log); the clips follow one
-/// by one with [`Trigger::OwnerSelection`].
-fn log_batch(model: &Model, clips: &[ClipId]) {
-    let size = clips
-        .iter()
-        .filter_map(|&id| model.entry(id))
-        .fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
-    library::log_delete_summary(clips.len(), size, Trigger::Owner);
 }
 
 /// What a write on a worker writes through: the page's seams and the collections as they were

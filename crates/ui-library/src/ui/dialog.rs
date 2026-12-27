@@ -5,42 +5,45 @@
 //! delete of several clears the selection, and every clip goes on its own: one that stays leaves
 //! its own notice, the others still go.
 //!
-//! **A clip with a copy elsewhere**: the dialog of one clip asks its add-on whether the copy may go
-//! too. While the add-on allows it, a check box "Also delete the copy on Backblaze B2" stands under
-//! the sentence, on by default for a clip only there; while it does not, its reason does. With the
+//! **Clips with a copy elsewhere** ([`copies`]): the dialog names every place that keeps a copy of
+//! the clips, one or several, and how many. While the place's add-on allows it, a check box "Also
+//! delete the 12 copies on Backblaze B2" stands there with what happens to them; while it does not,
+//! its reason does. The box is off, but on when every clip is only there. The dialog asks the
+//! add-ons as it opens, whichever way the user came; until one answers, its copies stay. With the
 //! box on the copy goes first, for good, and the clip here only once the add-on says it is gone
 //! ([`crate::AddonAsk::then_delete`]); a copy that stays never takes the clip here with it.
 //!
 //! **An add-on's question**: an entry of an add-on that asks first ([`Asking`]) shows its title,
 //! its sentence and its answers, a destructive one in the error colour, and Cancel.
 
+mod copies;
+
+use std::collections::HashSet;
+
 use bsp_i18n::t;
-use bsp_model::clip::ClipPlace;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Ui};
-use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::toggles::checkbox;
 use ui_widgets::layout::dialog;
 
-use super::card::{Confirm, DELETE_REMOTE, Offer};
+use self::copies::{Place, Ticks};
+use super::card::{Confirm, Offer};
 use super::{Action, AddonAsk, Page, View};
-use crate::logic::{Change, place, words};
+use crate::logic::{Change, words};
 
 /// The clips a delete waits on the user's answer for: one from a card, or the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Confirming {
     pub ids: Vec<ClipId>,
     is_new: bool,
-    /// The user's "also there", once the dialog showed the box.
-    also_there: Option<bool>,
+    ticks: Ticks,
 }
 
 impl Confirming {
     pub fn new(ids: Vec<ClipId>) -> Self {
-        Self { ids, is_new: true, also_there: None }
+        Self { ids, is_new: true, ticks: Ticks::new() }
     }
 }
 
@@ -65,22 +68,32 @@ struct Said {
     button: String,
 }
 
-/// One clip by its title; several by their count and their size together.
-fn said(entries: &[&ClipEntry]) -> Option<Said> {
+/// One clip by its title; several by their count and, of those here, their size together. What
+/// goes is said of this PC as soon as a copy is elsewhere.
+fn said(page: &Page<'_>, entries: &[&ClipEntry], places: &[Place]) -> Option<Said> {
     match entries {
         [] => None,
         [entry] => Some(Said {
             heading: t!("delete.one.title", title = words::title(&entry.sidecar)),
-            body: t!("delete.one.body").to_owned(),
+            body: match places.iter().find(|place| place.is_all()) {
+                Some(there) => t!("delete.copy.only_there", place = there.name()),
+                None => t!("delete.one.body").to_owned(),
+            },
             button: t!("delete.one.yes").to_owned(),
         }),
         several => {
             let count = several.len();
-            let size =
-                several.iter().fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
+            let here = || several.iter().filter(|entry| page.model.is_here(entry.id));
+            let size = here().fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
+            let size = size.to_string();
+            let body = match here().count() {
+                0 => t!("delete.many.only_there").to_owned(),
+                _ if places.is_empty() => t!("delete.many.body", count, size),
+                here => t!("delete.many.here", count = here, size),
+            };
             Some(Said {
                 heading: t!("delete.many.title", count),
-                body: t!("delete.many.body", count, size = size.to_string()),
+                body,
                 button: t!("delete.many.yes", count),
             })
         }
@@ -94,18 +107,18 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     };
     let entries: Vec<&ClipEntry> =
         confirming.ids.iter().filter_map(|&id| page.model.entry(id)).collect();
-    let Some(mut said) = said(&entries) else {
+    let places = copies::places(page, view, &entries);
+    let Some(said) = said(page, &entries, &places) else {
         return;
     };
-    let copy = there(page, view, &entries);
-    if let Some(copy) = &copy {
-        said.body.clone_from(&copy.body);
+    if confirming.is_new && view.copies.is_some() && !places.is_empty() {
+        view.actions.push(Action::AskOffers(confirming.ids.clone()));
     }
     let modal = dialog::show(ui.ctx(), Id::unique("library delete"), dialog::WIDTH, |ui| {
         dialog::title(ui, &said.heading);
         dialog::text(ui, &said.body);
-        if let Some(copy) = &copy {
-            also_there(ui, copy, &mut confirming);
+        for place in &places {
+            place.show(ui, &mut confirming.ticks);
         }
         dialog::foot(ui, |ui| {
             let delete = Button::danger(&said.button).show(ui);
@@ -117,73 +130,20 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         })
     });
     let (is_deleted, is_cancelled) = modal.inner;
-    let remote = copy.as_ref().and_then(|copy| copy.offer.clone());
-    if let (true, Some(offer), Some(true), [entry]) =
-        (is_deleted, remote, confirming.also_there, entries.as_slice())
-    {
-        let ask = AddonAsk { then_delete: true, ..AddonAsk::of(entry.id, &offer, None) };
-        view.actions.push(Action::Addon(ask));
-    } else if is_deleted {
+    if is_deleted {
         let ids: Vec<ClipId> = entries.iter().map(|entry| entry.id).collect();
-        page.changes.extend(ids.iter().map(|&id| (id, Change::Delete)));
+        let asks: Vec<AddonAsk> =
+            places.iter().flat_map(|place| place.asks(&confirming.ticks)).collect();
+        let first: HashSet<ClipId> = asks.iter().map(|ask| ask.clip).collect();
+        view.actions.extend(asks.into_iter().map(Action::Addon));
+        let now = ids.iter().filter(|id| !first.contains(*id));
+        page.changes.extend(now.map(|&id| (id, Change::Delete)));
         if ids.len() > 1 {
             page.state.selection.clear();
             page.batch = ids;
         }
     } else if !is_cancelled && !modal.should_close() {
         page.state.confirming = Some(Confirming { is_new: false, ..confirming });
-    }
-}
-
-/// The copy of the one clip a delete asks about (module doc, A clip with a copy elsewhere).
-struct Copy {
-    /// The add-on's delete of the copy, while it allows it.
-    offer: Option<Offer>,
-    /// Why the copy cannot go, while the add-on says so.
-    refused: Option<String>,
-    place: String,
-    is_only_there: bool,
-    body: String,
-}
-
-/// What the dialog of `entries` says about a copy: `None` for several clips or a clip without
-/// a copy.
-fn there(page: &Page<'_>, view: &View<'_>, entries: &[&ClipEntry]) -> Option<Copy> {
-    let [entry] = entries else { return None };
-    let (label, is_only_there) = match page.model.place(entry)? {
-        ClipPlace::ThisPc => return None,
-        ClipPlace::ThisPcAnd { label } => (place::short(&label).to_owned(), false),
-        ClipPlace::Only { label } => (place::short(&label).to_owned(), true),
-    };
-    let offers = view.copies.map(|copies| copies.offers(entry.id)).unwrap_or_default();
-    let delete = offers.into_iter().find(|offer| offer.action == DELETE_REMOTE);
-    let refused = delete.as_ref().and_then(|offer| offer.disabled.clone());
-    let offer = delete.filter(|offer| offer.disabled.is_none());
-    let body = if is_only_there {
-        t!("delete.copy.only_there", place = &label)
-    } else {
-        t!("delete.one.body").to_owned()
-    };
-    Some(Copy { offer, refused, place: label, is_only_there, body })
-}
-
-/// The "also there" box, or why the copy stays.
-fn also_there(ui: &mut Ui, copy: &Copy, confirming: &mut Confirming) {
-    let palette = theme::palette(ui.ctx());
-    if copy.offer.is_some() {
-        let mut on = *confirming.also_there.get_or_insert(copy.is_only_there);
-        let label = t!("delete.copy.also", place = &copy.place);
-        ui.add_space(tokens::SPACE_S);
-        if checkbox(ui, &mut on, &label).changed() {
-            confirming.also_there = Some(on);
-        }
-        if on {
-            let gone = t!("delete.copy.gone", place = &copy.place);
-            dialog::text_in(ui, &gone, palette.warning);
-        }
-    } else {
-        let why = copy.refused.as_deref().unwrap_or(t!("delete.copy.no_answer"));
-        dialog::text(ui, &t!("delete.copy.stays", place = &copy.place, why));
     }
 }
 

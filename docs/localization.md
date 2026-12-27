@@ -65,7 +65,7 @@ The app shows an add-on's name before its program runs, so `addon.json` holds th
 ```
 
 ## A new language
-1. Add its row to `LANGUAGES` in `crates/bsp-i18n/src/language.rs`.
+1. Add its row to `LANGUAGES` in `crates/bsp-i18n/src/language.rs`, with your name and page as its `translator`, and its `translation` row in `crates/ui-settings/src/ui/table.rs`: Settings, About then credits you.
 2. Copy each `en.json` to `<tag>.json` and translate it.
 3. Add the tag to each crate's `catalog!` line and to each `addon.json`.
 

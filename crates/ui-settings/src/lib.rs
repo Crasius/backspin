@@ -21,7 +21,7 @@
 //! - **About**, the last page: the app's mark, name and version, the build line and the publisher
 //!   with a link to its site ([`Action::OpenLink`]), then Licences (Backspin's own licence and the
 //!   third-party software, in a searchable dialog, module `about`) and For bug reports (log files,
-//!   the settings file, the activity log).
+//!   the settings file, the activity log) and Translations (who contributed a language).
 //!
 //! Every word lives in the crate's `locales`; a switch of the language shows at once (module
 //! `page::language`).

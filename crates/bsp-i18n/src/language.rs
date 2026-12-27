@@ -5,6 +5,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::platform;
 
+/// Who translated a language, as About names them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Translator {
+    /// The name they chose to be credited by.
+    pub name: &'static str,
+    /// Their page, which About opens in the browser.
+    pub url: &'static str,
+}
+
 /// One language of the app.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Language {
@@ -18,14 +27,37 @@ pub struct Language {
     pub group: char,
     /// Whether a noun keeps its capital inside a sentence ([`inside`]).
     pub capital_nouns: bool,
+    /// Who contributed the translation; `None` for the app's own.
+    pub translator: Option<Translator>,
 }
 
 /// Every language of the app; the first is the source the others are translated from.
 pub static LANGUAGES: [Language; 3] = [
-    Language { tag: "en", name: "English", decimal: '.', group: ',', capital_nouns: false },
-    Language { tag: "de", name: "Deutsch", decimal: ',', group: '.', capital_nouns: true },
+    Language {
+        tag: "en",
+        name: "English",
+        decimal: '.',
+        group: ',',
+        capital_nouns: false,
+        translator: None,
+    },
+    Language {
+        tag: "de",
+        name: "Deutsch",
+        decimal: ',',
+        group: '.',
+        capital_nouns: true,
+        translator: None,
+    },
     // The signs of the Spanish of Mexico, Central America and the Caribbean.
-    Language { tag: "es", name: "Español", decimal: '.', group: ',', capital_nouns: false },
+    Language {
+        tag: "es",
+        name: "Español",
+        decimal: '.',
+        group: ',',
+        capital_nouns: false,
+        translator: Some(Translator { name: "Nolardz", url: "https://github.com/Nolardz" }),
+    },
 ];
 
 /// The place of the language in use in [`LANGUAGES`]. It guards no other memory, so relaxed

@@ -135,6 +135,16 @@
     "keys_stored": "Gespeichert. Zum Ersetzen beide eingeben.",
     "connection": "Verbindung"
   },
+  "restore": {
+    "title": "Clips in diesem Bucket",
+    "hint": "Fügt hinzu, was in dieser Bibliothek fehlt.",
+    "add": "Zur Bibliothek hinzufügen",
+    "reading": "Bucket wird gelesen…",
+    "adding": "Clips kommen in diese Bibliothek: {done} von {total}.",
+    "added": "{count, plural, =0 {In dieser Bibliothek fehlte kein Clip.} one {{count} Clip wurde zu dieser Bibliothek hinzugefügt.} other {{count} Clips wurden zu dieser Bibliothek hinzugefügt.}}",
+    "failed": "Nicht jeder Clip wurde hinzugefügt: {why}",
+    "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error})"
+  },
   "missing": {
     "provider": "Wähle einen Anbieter.",
     "endpoint": "Gib den Endpunkt ein.",

@@ -135,7 +135,7 @@ pub fn patch_brought_back(
 }
 
 /// The sidecar field [`patch_brought_back`] writes.
-const BROUGHT_BACK: &str = "brought_back";
+pub(super) const BROUGHT_BACK: &str = "brought_back";
 
 /// The sidecar of `clip` at `sidecar_path` as the JSON object it is now; the caller holds the
 /// clip's lock.
@@ -157,7 +157,7 @@ fn read_object(sidecar_path: &Path, clip: ClipId) -> io::Result<Map<String, Valu
 const MOVED_FROM: &str = "moved_from";
 
 /// Takes `addon` out of the add-ons the clip was moved away from (module doc, A clip moved away).
-fn came_back(file: &mut Map<String, Value>, addon: &str) {
+pub(super) fn came_back(file: &mut Map<String, Value>, addon: &str) {
     if let Some(Value::Array(away)) = file.get_mut(MOVED_FROM) {
         away.retain(|held| held.as_str() != Some(addon));
         if away.is_empty() {
@@ -173,7 +173,7 @@ fn is_entry_of(entry: &Value, addon: &str, target: &str) -> bool {
 }
 
 /// A file older than the version with `copies` takes that version (module doc, The version).
-fn raise_version(file: &mut Map<String, Value>) {
+pub(super) fn raise_version(file: &mut Map<String, Value>) {
     let version = file.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version < u64::from(COPIES_VERSION) {
         file.insert("version".to_owned(), Value::from(COPIES_VERSION));

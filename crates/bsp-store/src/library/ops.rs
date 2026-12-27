@@ -218,11 +218,15 @@ pub fn new_clip_path_or_fallback(
 fn free_path(dir: &Path, sidecar: &Sidecar, local_created: WallTime) -> io::Result<PathBuf> {
     let title = sidecar.title.as_deref();
     let marked = (sidecar.markers.as_slice(), sidecar.kinds.as_slice());
-    let stem = clip_file_stem(&sidecar.game_name, local_created, sidecar.kind, title, marked);
+    free_name(dir, &clip_file_stem(&sidecar.game_name, local_created, sidecar.kind, title, marked))
+}
+
+/// The video path `<dir>\<stem>.mp4`, with ` (2)`, ` (3)`, ... when a clip has that name.
+pub(super) fn free_name(dir: &Path, stem: &str) -> io::Result<PathBuf> {
     let free = |stem: &str| {
         !dir.join(format!("{stem}.mp4")).exists() && !dir.join(format!("{stem}.json")).exists()
     };
-    if free(&stem) {
+    if free(stem) {
         return Ok(dir.join(format!("{stem}.mp4")));
     }
     (2..=MAX_SUFFIX)
@@ -235,7 +239,7 @@ fn free_path(dir: &Path, sidecar: &Sidecar, local_created: WallTime) -> io::Resu
 /// A file stem for a user's title: the characters Windows forbids become `_`, trailing dots
 /// and spaces go, device names get a leading `_`, and the length is capped. `None` when nothing
 /// is left.
-fn file_stem_for(title: &str) -> Option<String> {
+pub(super) fn file_stem_for(title: &str) -> Option<String> {
     let mapped: String = file_name_chars(title).take(MAX_STEM_CHARS).collect();
     let stem = mapped.trim().trim_end_matches(['.', ' ']);
     if stem.is_empty() {

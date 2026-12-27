@@ -114,6 +114,8 @@ fn states() -> Vec<(&'static str, Model)> {
         ("held", held),
         ("payment-failed", unpaid),
         ("plan-ended", signed_in(Stand::Ended { until, is_due: false })),
+        ("adding", Model { adding: Some((250, 812)), ..running(120 * GB, Room::Fits) }),
+        ("missing", Model { missing: 3, ..running(120 * GB, Room::Fits) }),
         ("sign-out", Model { leaving: Some(12), ..running(120 * GB, Room::Fits) }),
     ]
 }
@@ -231,6 +233,22 @@ fn an_ended_plan_names_the_day_and_signing_out_asks() {
     page.get_by_label("12 clips are only in Backspin Cloud. They play again after you sign in.");
     assert_eq!(asked(&mut page, "Stay signed in"), [Ask::Stay]);
     assert_eq!(asked(&mut page, "Sign out"), [Ask::SignOutNow]);
+}
+
+/// Clips this library does not have can be added with one click; while they come the page says how
+/// far they are, and why some did not come.
+#[test]
+fn clips_missing_in_the_library_are_offered_and_counted_while_they_come() {
+    let mut page = shown(&state("missing"));
+    page.get_by_label("3 clips are not in this library");
+    assert_eq!(asked(&mut page, "Add to library"), [Ask::AddClips]);
+    let page = shown(&Model { not_added: Some("no connection".to_owned()), ..state("missing") });
+    page.get_by_label("Not every clip was added: no connection. Backspin tries again by itself.");
+
+    let page = shown(&state("adding"));
+    page.get_by_label("Adding your clips from Backspin Cloud to this library: 250 of 812.");
+    assert!(page.query_by_label("Add to library").is_none());
+    assert!(shown(&state("running")).query_by_label("Add to library").is_none());
 }
 
 /// The page tells when the pointer comes back to it, once for each time.

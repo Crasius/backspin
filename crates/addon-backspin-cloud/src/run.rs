@@ -17,6 +17,7 @@ use crate::desk::{CloudDesk, Mail, Office};
 use crate::hosts::Hosts;
 use crate::place::{CloudPlaces, Standing};
 use crate::platform;
+use crate::restore::Known;
 use crate::service::tokens::Tokens;
 use crate::service::{News, Tell};
 use crate::share::Shares;
@@ -96,6 +97,7 @@ pub(crate) fn serve_with(
             clock,
             timing: ground.timing,
             journals: Files::new(&ground.paths, &addon_id()).journals_dir(),
+            known: Arc::new(Known::load(&ground.paths)),
             tell,
         };
         let standing = Arc::new(Mutex::new(Standing::default()));

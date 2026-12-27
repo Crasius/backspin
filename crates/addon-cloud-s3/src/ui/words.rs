@@ -8,7 +8,7 @@ use bsp_model::units::Bitrate;
 use ui_widgets::controls::chips::Tone;
 
 use super::speed::{Run, Speed};
-use super::{Model, Test};
+use super::{Model, Restore, Test};
 
 /// A rate in Mbit/s with one decimal under 10 and none above ("4.2 Mbit/s", "38 Mbit/s").
 pub(super) fn mbit(rate: Bitrate) -> String {
@@ -64,6 +64,18 @@ pub(super) fn test(model: &Model) -> Option<(String, Tone)> {
         (Some(Test::Failed(why)), _) => Some((t!("test.failed", why), Tone::Error)),
         (None, Some(check)) => Some(passed(check.can_delete)),
         (None, None) => None,
+    }
+}
+
+/// The line under "Add to library" and its tone.
+pub(super) fn restore(restore: &Restore) -> (String, Tone) {
+    match restore {
+        Restore::Reading => (t!("restore.reading").to_owned(), Tone::Accent),
+        Restore::Clips { done, total } => {
+            (t!("restore.adding", done = *done, total = *total), Tone::Accent)
+        }
+        Restore::Ended { why: Some(why), .. } => (t!("restore.failed", why), Tone::Error),
+        Restore::Ended { added, why: None } => (t!("restore.added", count = *added), Tone::Success),
     }
 }
 

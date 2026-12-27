@@ -4,6 +4,7 @@
 
 mod move_tests;
 mod real_tests;
+mod restore_tests;
 mod rig;
 mod service;
 mod share_tests;

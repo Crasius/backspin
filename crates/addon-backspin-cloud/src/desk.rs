@@ -20,8 +20,14 @@
 //!   deletes the tokens held.
 //! - **No room.** An upload that did not fit stops the uploads. They go on when a read of the space
 //!   shows room for that clip, and are tried once more every [`AGAIN`].
+//! - **Clips this PC does not know** (`crate::restore`) are looked for after the first read of the
+//!   account since the add-on started or the user signed in, when the page opens and when the user
+//!   asks for them there. A look that broke off goes on after the next read. None waits for a game
+//!   or for the uploads.
 //! - **Copies whose clip is gone** (`crate::purge`) are looked for when a clip was not there, and
 //!   when a plan ended and its clips were due to be deleted.
+
+mod looks;
 
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,7 +49,7 @@ use ui_widgets::time_text;
 
 use crate::addon::LABEL;
 use crate::place::Standing;
-use crate::purge;
+use crate::restore::{Looks, Step, Wanted};
 use crate::run::World;
 use crate::seen::{self, Seen};
 use crate::service::answers::{Account, PlanStatus, Storage};
@@ -78,6 +84,8 @@ pub(crate) enum Mail {
     Read(Result<(Account, Storage), Refused>),
     /// The look for copies whose clip is gone ended.
     Purged(Result<Vec<ClipId>, String>),
+    /// A look for clips this PC does not know goes on, or ended.
+    Look(Step),
     /// Both tokens are gone.
     SignedOut,
     /// The browser did not open.
@@ -146,6 +154,8 @@ pub(crate) struct CloudDesk {
     is_purging: bool,
     /// The last such look (module doc).
     purged: Option<Purged>,
+    /// The looks for clips this PC does not know (module doc).
+    looks: Looks,
     /// The clips only in the cloud, while the page asks whether to sign out.
     leaving: Option<usize>,
     signing_out: Option<SigningOut>,
@@ -183,6 +193,7 @@ impl CloudDesk {
             is_purge_due: false,
             is_purging: false,
             purged: None,
+            looks: Looks { due: Some(Wanted::Unknown), ..Looks::default() },
             leaving: None,
             signing_out: None,
             line: Cell::new(None),
@@ -204,7 +215,10 @@ impl CloudDesk {
     /// What the user asked for on the page.
     fn on_ask(&mut self, ask: Ask, moves: &mut Moves<Mail>) {
         match ask {
-            Ask::Opened => self.next_read = self.now(),
+            Ask::Opened => {
+                looks::want(self, Wanted::Unknown);
+                self.next_read = self.now();
+            }
             Ask::Back => {
                 if self.is_away {
                     self.next_read = self.now();
@@ -229,6 +243,10 @@ impl CloudDesk {
                 let account = self.settings.account.take();
                 self.settings = CloudStorageSettings { account, ..*rules };
                 self.save(moves);
+            }
+            Ask::AddClips => {
+                self.looks.due = Some(Wanted::Everything);
+                self.next_read = self.now();
             }
             Ask::Pause(paused) => moves.set_paused(paused),
             Ask::SignOut => match moves.count_only_copies() {
@@ -294,6 +312,7 @@ impl CloudDesk {
                     self.save(moves);
                 }
                 moves.go_on();
+                looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
             Outcome::Cancelled => self.note = Some(kept!("note.cancelled")),
@@ -312,6 +331,7 @@ impl CloudDesk {
         self.shortage = None;
         self.leaving = None;
         self.is_purge_due = false;
+        self.looks = Looks { is_running: self.looks.is_running, ..Looks::default() };
         self.note = note;
     }
 
@@ -397,34 +417,10 @@ impl CloudDesk {
         {
             self.is_purge_due = true;
         }
-    }
-
-    /// Looks for copies whose clip is gone, on a thread of its own.
-    fn purge(&mut self) {
-        self.is_purge_due = false;
-        let Some(account) = self.settings.account.clone() else { return };
-        let target = CloudTarget::new(self.office.ways.clone());
-        self.is_purging = true;
-        let (paths, post) = (self.office.paths.clone(), self.office.post.clone());
-        spawn("cloud-purge", move || {
-            let purged = purge::run(&paths, &account, &target);
-            drop(target);
-            post.own(Mail::Purged(purged));
-        });
-    }
-
-    fn was_purged(&mut self, purged: Result<Vec<ClipId>, String>, moves: &mut Moves<Mail>) {
-        self.is_purging = false;
-        match purged {
-            Ok(gone) => {
-                tracing::info!("{} clips are no longer in Backspin Cloud.", gone.len());
-                self.purged = Some(Purged { deletion_at: self.storage.deletion_at });
-                for clip in gone {
-                    moves.clip_changed(clip);
-                }
-                moves.look_again();
-            }
-            Err(why) => tracing::warn!("The stored clips could not be listed: {why}"),
+        if !self.looks.is_running
+            && let Some(wanted) = self.looks.due.take()
+        {
+            looks::look(self, wanted);
         }
     }
 
@@ -482,6 +478,9 @@ impl CloudDesk {
             email: self.account.as_ref().map(|account| account.email.clone()),
             note: self.note.as_ref().map(Kept::said),
             trouble: self.trouble.as_ref().map(Kept::said),
+            adding: self.looks.adding,
+            missing: self.looks.looked.missing,
+            not_added: self.looks.looked.why.as_ref().map(Kept::said),
             leaving: self.leaving,
             can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
@@ -578,7 +577,8 @@ impl Desk for CloudDesk {
             Mail::News(news) => self.on_news(news, moves),
             Mail::SignIn(outcome) => self.signed_in(outcome, moves),
             Mail::Read(read) => self.was_read(read, moves),
-            Mail::Purged(purged) => self.was_purged(purged, moves),
+            Mail::Purged(purged) => looks::was_purged(self, purged, moves),
+            Mail::Look(step) => looks::on_look(self, step, moves),
             Mail::SignedOut => {
                 if self.signing_out.take() == Some(SigningOut::SignIn) {
                     self.sign_in();
@@ -620,7 +620,7 @@ impl Desk for CloudDesk {
     }
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
-        self.purge();
+        looks::purge(self);
     }
 
     fn next_look(&self) -> Option<TimeSpan> {

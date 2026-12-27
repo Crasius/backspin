@@ -40,6 +40,7 @@ pub mod hosts;
 mod place;
 mod platform;
 mod purge;
+mod restore;
 mod run;
 mod seen;
 mod service;

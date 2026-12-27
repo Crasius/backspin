@@ -145,7 +145,7 @@
     "etag": "ihr ETag weicht von dem der gesendeten Daten ab",
     "checksum": "ihre CRC64NVME weicht von der der gesendeten Daten ab",
     "ends_early": "das Objekt ist kürzer, als die Kopie verzeichnet",
-    "layout_ends_early": "das Layout-Objekt endet zu früh"
+    "ends_early": "das Objekt endet zu früh"
   },
   "keep": {
     "no_proof": "das Ziel kann nicht belegen, dass die Kopie unverändert ist",

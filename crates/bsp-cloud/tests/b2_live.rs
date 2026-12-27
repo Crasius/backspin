@@ -161,6 +161,7 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
             target: &id,
             video: &video,
             picture: Some(&picture),
+            input: None,
             sidecar: &sidecar,
             journal: &journal,
             checksum,
@@ -350,6 +351,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     let target = Metered::new(&s3);
     let plan = |name: &str| ObjectPlan {
         name: format!("cs2/{name}.mp4"),
+        is_full_name: false,
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,

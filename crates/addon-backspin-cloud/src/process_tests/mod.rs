@@ -12,3 +12,4 @@ mod share_tests;
 mod sign_in_tests;
 mod space_tests;
 mod upload_tests;
+mod whole_clip_tests;

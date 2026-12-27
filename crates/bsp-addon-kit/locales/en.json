@@ -5,6 +5,9 @@
     "no_id": "{clip} is not a clip's id.",
     "not_offered": "{addon} does not offer this."
   },
+  "beside": {
+    "not_recorded": "Noting which files were sent"
+  },
   "card": {
     "queued": "Queued for {name}"
   },
@@ -51,6 +54,7 @@
     "auto_clips": "Auto clips",
     "own_clips": "Your clips and edits",
     "recordings": "Long recordings",
+    "input_too": "Recorded mouse movements and key presses go along with a clip.",
     "video": "The video on this PC",
     "keep": "Keep on this PC",
     "remove": "Remove from this PC",

@@ -1,7 +1,7 @@
 //! The clips that lie in the user's bucket and are missing from this PC's library: after Windows was
 //! set up again, on a second PC, after the clips folder was lost. Each joins the library as a clip
-//! that is only in the bucket, with its picture, title and tags; its video stays there and plays
-//! from there.
+//! that is only in the bucket, with its picture, its input track, title and tags; its video stays
+//! there and plays from there.
 //!
 //! - **Only on the user's click**, on the page's "Where clips go" card once the connection test
 //!   passed. It brings back every clip the library does not have, one the user deleted here while
@@ -9,15 +9,20 @@
 //! - **What is there** is the listing of the target's folder ([`clips_of`]). The sidecar goes up
 //!   last, so a video with one beside it is whole; anything else in the bucket is no clip.
 //! - **What is missing** is a clip whose video no sidecar here names and whose id no clip here has.
-//! - **How.** The sidecars and pictures of [`BATCH`] clips are read side by side
+//! - **A clip that is here** and lost its picture or its input track gets it back first
+//!   (`bsp_addon_kit::beside`); the counts are of the missing clips alone.
+//! - **How.** The files beside the videos of [`BATCH`] clips are read side by side
 //!   (`bsp_addon_kit::restore`), newest clips first, on connections of its own. The app hears of
 //!   each batch, so the library fills while it goes on. What was added stays when a call fails, and
 //!   the next click goes on from there. It never waits for a game.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bsp_addon_kit::beside::put;
 use bsp_addon_kit::restore::{in_lanes, stem_of};
+use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
 use bsp_cloud::settings::CloudTarget;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::s3::list::Listed;
@@ -29,13 +34,15 @@ use bsp_i18n::{Kept, kept};
 use bsp_model::clip::{ClipCopy, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
-use bsp_store::library::{self, add_remote};
+use bsp_store::library::{self, Beside, ClipEntry, add_remote};
 use bsp_store::{AppPaths, settings_file};
 
 /// Clips that are read before the app hears of them (our own).
 const BATCH: usize = 64;
 /// The longest sidecar or picture that is read (our own; both are far below it).
 const SMALL_MOST: u64 = 1 << 20;
+/// The longest input track that is read (our own; a long recording's reaches tens of MB).
+const INPUT_MOST: u64 = 256 << 20;
 
 /// How it goes on.
 #[derive(Debug)]
@@ -61,6 +68,7 @@ struct BucketClip {
     video: Listed,
     sidecar: Listed,
     picture: Option<Listed>,
+    input: Option<Listed>,
 }
 
 /// A clip whose sidecar was read.
@@ -90,6 +98,7 @@ impl Restore<'_> {
             here.insert(entry.id);
             named.extend(CloudCopy::on(&entry.sidecar, &self.config.id).map(|copy| copy.object));
         }
+        self.complete(&clips, (&scan.entries, &scan.remote_only))?;
         let missing: Vec<BucketClip> =
             clips.into_iter().filter(|clip| !named.contains(&clip.video.object)).collect();
         let total = missing.len();
@@ -117,6 +126,45 @@ impl Restore<'_> {
         Ok(())
     }
 
+    /// Brings back what the clips here lost beside their videos, as far as the listing has it (module
+    /// doc).
+    fn complete(
+        &self,
+        clips: &[BucketClip],
+        (here, away): (&[ClipEntry], &[ClipEntry]),
+    ) -> Result<(), Kept> {
+        let copy_of = |entry: &ClipEntry| CloudCopy::on(&entry.sidecar, &self.config.id);
+        let of_video = |entry: &&ClipEntry| {
+            copy_of(entry).is_some_and(|copy| copy.matches_video(entry.size, entry.modified))
+        };
+        let library = here.iter().filter(of_video).chain(away);
+        let videos: HashMap<String, &Path> = library
+            .filter_map(|entry| Some((copy_of(entry)?.object, entry.video_path.as_path())))
+            .collect();
+        let lost = clips.iter().filter_map(|clip| Some((clip, *videos.get(&clip.video.object)?)));
+        let lost: Vec<_> = lost
+            .flat_map(|(clip, video)| {
+                [
+                    (video.with_extension(PICTURE), clip.picture.as_ref(), SMALL_MOST),
+                    (video.with_extension(INPUT), clip.input.as_ref(), INPUT_MOST),
+                ]
+            })
+            .filter_map(|(path, listed, most)| Some((path, listed?, most)))
+            .filter(|(path, ..)| !path.exists())
+            .collect();
+        let brought = in_lanes(&lost, |(path, listed, most)| {
+            if self.stop.stopped() {
+                return Ok(());
+            }
+            let bytes = self.whole(listed, *most)?;
+            if let Some(bytes) = &bytes {
+                put(path, bytes);
+            }
+            Ok(())
+        });
+        brought.into_iter().collect()
+    }
+
     /// Reads the clips of `batch` and puts those into the library whose id is not `here`: the ids
     /// it added, and why it cannot go on. `tell` is called before each clip that is added.
     fn batch(
@@ -139,11 +187,16 @@ impl Restore<'_> {
         let put = in_lanes(&wanted, |read| {
             tell();
             let picture = match &read.clip.picture {
-                Some(picture) => self.small(picture)?,
+                Some(picture) => self.whole(picture, SMALL_MOST)?,
+                None => None,
+            };
+            let input = match &read.clip.input {
+                Some(input) => self.whole(input, INPUT_MOST)?,
                 None => None,
             };
             let name = stem_of(&read.clip.video.object);
-            add_remote(paths, &read.json, (name, picture.as_deref()), &read.copy)
+            let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
+            add_remote(paths, &read.json, (name, beside), &read.copy)
                 .map(|entry| entry.id)
                 .map_err(|error| kept!("restore.not_written", error = error.to_string()))
         });
@@ -161,7 +214,7 @@ impl Restore<'_> {
 
     /// The sidecar of `clip`; `None` when it is not one of Backspin's.
     fn sidecar<'a>(&self, clip: &'a BucketClip) -> Result<Option<Read<'a>>, Kept> {
-        let Some(json) = self.small(&clip.sidecar)? else { return Ok(None) };
+        let Some(json) = self.whole(&clip.sidecar, SMALL_MOST)? else { return Ok(None) };
         match serde_json::from_slice::<Sidecar>(&json) {
             Ok(sidecar) => {
                 let copy = clip.copy(&self.config.id, &sidecar, self.now);
@@ -175,11 +228,10 @@ impl Restore<'_> {
         }
     }
 
-    /// The bytes of a sidecar or a picture; `None` when it is gone or too long to be one.
-    fn small(&self, listed: &Listed) -> Result<Option<Vec<u8>>, Kept> {
+    /// The bytes of a file beside a video; `None` when it is gone or longer than `most`.
+    fn whole(&self, listed: &Listed, most: u64) -> Result<Option<Vec<u8>>, Kept> {
         let len = listed.size.as_bytes();
-        let Some(len) = usize::try_from(len).ok().filter(|_| (1..=SMALL_MOST).contains(&len))
-        else {
+        let Some(len) = usize::try_from(len).ok().filter(|_| (1..=most).contains(&len)) else {
             return Ok(None);
         };
         let remote = RemoteRef { object: listed.object.clone(), etag: Some(listed.etag.clone()) };
@@ -200,10 +252,15 @@ impl BucketClip {
     /// video, so the object stands for it. When the file was last written nobody noted; a video
     /// that is brought back gets the clip's time.
     fn copy(&self, target: &TargetId, sidecar: &Sidecar, now: WallTime) -> CloudCopy {
+        let files = [(PICTURE, &self.picture), (INPUT, &self.input)].into_iter();
+        let marks = files
+            .filter_map(|(extension, listed)| Some((extension, listed.as_ref()?.size.as_bytes())));
+        let sent = marks.chain([(SIDECAR, digest(sidecar))]);
         CloudCopy {
             target: target.clone(),
             object: self.video.object.clone(),
             beside: BTreeMap::new(),
+            sent: sent.map(|(extension, mark)| (extension.to_owned(), mark)).collect(),
             size: self.video.size,
             file_modified: sidecar.created,
             etag: bare_etag(&self.video.etag),
@@ -221,7 +278,7 @@ fn clips_of(objects: Vec<Listed>) -> Vec<BucketClip> {
     for listed in objects {
         match listed.object.rsplit_once('.') {
             Some((stem, "mp4")) => videos.push((stem.to_owned(), listed)),
-            Some((_, "json" | "jpg")) => {
+            Some((_, SIDECAR | PICTURE | INPUT)) => {
                 beside.insert(listed.object.clone(), listed);
             }
             _ => {}
@@ -231,9 +288,9 @@ fn clips_of(objects: Vec<Listed>) -> Vec<BucketClip> {
     videos
         .into_iter()
         .filter_map(|(stem, video)| {
-            let sidecar = beside.remove(&format!("{stem}.json"))?;
-            let picture = beside.remove(&format!("{stem}.jpg"));
-            Some(BucketClip { video, sidecar, picture })
+            let mut take = |extension| beside.remove(&format!("{stem}.{extension}"));
+            let (sidecar, picture, input) = (take(SIDECAR)?, take(PICTURE), take(INPUT));
+            Some(BucketClip { video, sidecar, picture, input })
         })
         .collect()
 }

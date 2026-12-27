@@ -3,7 +3,8 @@
 //!
 //! - **Bring back** ([`OnCopy::BringBack`]) moves the clip back: afterwards it is no longer in the
 //!   cloud. It downloads the video to a temp file beside its place, checks it against the copy and
-//!   renames it (`bsp_cloud::transfer::download`); the job says how far it is. On any failure this
+//!   renames it (`bsp_cloud::transfer::download`), with the picture and the input track that are
+//!   missing here (`bsp_addon_kit::beside`); the job says how far it is. On any failure this
 //!   PC and the bucket are as they were. Then, and only after a download proven against the copy,
 //!   the clip is marked as brought back (`Sidecar::brought_back`: retention and the automatic
 //!   upload leave it alone), the copy's objects are deleted as "Delete in the bucket" deletes them
@@ -21,16 +22,17 @@
 //!   the picture stay. The mark of a clip brought back is cleared: the user sent it away again.
 //! - **Delete in the bucket** ([`OnCopy::DeleteRemote`]): the choice "also there" of the app's
 //!   delete confirmation. Only with a key that may delete (the target's last
-//!   connection test). The objects go in this order: sidecar, picture, layout, then the video,
-//!   so a delete that fails halfway leaves a clip that still plays from the copy. Then the
+//!   connection test). The objects go in this order: sidecar, picture, input track, layout, then
+//!   the video, so a delete that fails halfway leaves a clip that still plays from the copy. Then the
 //!   sidecar here loses the copy's entry (`bsp_addon_kit::library`); the app deletes the files
 //!   here after the job's `Done`.
 //!
 //! - **Fetch for a trim** ([`OnCopy::Fetch`]): the app's own ask, never a menu's, when
-//!   the user trims a clip that is only on its copy. The video comes to its place through a
+//!   the user trims a clip that is only on its copy or moves it to another place. The video comes to its place through a
 //!   stream over the block cache (`bsp_cloud::source::whole`): what the editor's stream holds
 //!   is read from the disk, the rest is fetched, and the file is checked as Bring back checks
-//!   it. The job says how far it is.
+//!   it. What is missing beside it comes first, so the cut and the next place get all of it. The
+//!   job says how far it is.
 //! - **Check the copy** ([`OnCopy::Check`]): the app's own ask before it deletes another copy of the
 //!   clip: the bucket the uploads go to now is asked whether it holds the copy
 //!   (`bsp_addon_kit::check`).
@@ -69,15 +71,14 @@ use bsp_addon::message::action::{
 use std::sync::Arc;
 
 use bsp_addon::message::{ClipOffer, FromAddon, Outcome};
+use bsp_addon_kit::beside::{bring, delete_copy};
 use bsp_addon_kit::check::check;
 use bsp_addon_kit::library::{mark_brought_back, patch_own_copy};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::{AfterUpload, CloudSettings, TargetKind};
-use bsp_cloud::source::{
-    FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole, layout_object,
-};
-use bsp_cloud::target::{Problem, RemoteRef, Target, TargetError};
+use bsp_cloud::source::{FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole};
+use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{Transfer, TransferError, release_video};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
@@ -178,22 +179,6 @@ fn back_label(copy: &CloudCopy, can_delete: bool) -> &'static str {
     if copy.verified && can_delete { t!("menu.move_back") } else { t!("menu.bring_back") }
 }
 
-/// Deletes the objects of `copy` on `line`: sidecar, picture, layout, then the video, so a
-/// delete that fails halfway leaves a clip that still plays from the copy (module doc). One
-/// that was never uploaded (a clip without a picture, no layout) or is gone already counts as
-/// deleted.
-fn delete_copy(line: &dyn Target, copy: &CloudCopy) -> Result<(), TargetError> {
-    let beside = [copy.sibling("json"), copy.sibling("jpg"), layout_object(copy)];
-    for object in beside.into_iter().flatten().chain([copy.object.clone()]) {
-        match line.delete(&RemoteRef::named(object)) {
-            Ok(()) => {}
-            Err(error) if error.is(Problem::Missing) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
 /// After [`delete_copy`]: the clip's blocks leave the streaming cache and the sidecar of
 /// `entry` loses the entry of `copy`. The message for the app, when the file changed.
 fn forget_copy(
@@ -218,6 +203,8 @@ fn bring_back(
     let pace = Pace::free(site.clock.as_ref(), stop);
     let progress = Progress::new();
     let transfer = Transfer::new(line, &pace, &progress);
+    // First: once the video is here its copy goes, with all that lies beside it.
+    bring(line, copy, &entry.video_path).map_err(|error| kept!("clip.not_brought_back", error))?;
     let proven = match transfer.download_told(copy, &entry.video_path, told) {
         Ok(downloaded) => downloaded.proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
@@ -292,6 +279,8 @@ fn fetch(
         path: &entry.video_path,
         bitrate: stream::bitrate_of(copy.size, entry.sidecar.duration),
     };
+    bring(line.as_ref(), copy, &entry.video_path)
+        .map_err(|error| kept!("clip.not_fetched", error))?;
     let env = stream::env(site, StreamSetup::default());
     let (source, handle) = RemoteSource::open(line, site.cache(settings), &streamed, env)
         .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;
@@ -374,6 +363,7 @@ mod tests {
     use bsp_addon::message::status::InFlight;
     use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetCheck};
     use bsp_cloud::target::fake::{Call, FakeTarget};
+    use bsp_cloud::target::{Problem, RemoteRef, TargetError};
     use bsp_cloud::wait::Timing;
     use bsp_cloud::{TargetId, files};
     use bsp_model::ids::ClipId;
@@ -497,6 +487,7 @@ mod tests {
     fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
         let copy = CloudCopy {
             beside: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
             target: TargetId::new("main").unwrap(),
             object: OBJECT.to_owned(),
             size: entry.size,
@@ -510,8 +501,8 @@ mod tests {
     }
 
     /// A clip only on its copy in a bucket in memory: the bucket holds the video, the clip's
-    /// sidecar and its picture, the sidecar here names the copy (`verified` or not) and the
-    /// video is gone from this PC.
+    /// sidecar, its picture and its input track, the sidecar here names the copy (`verified` or
+    /// not) and the video is gone from this PC.
     struct Away {
         site: Site,
         entry: ClipEntry,
@@ -530,6 +521,7 @@ mod tests {
             bucket.put_object(OBJECT, &std::fs::read(&entry.video_path).unwrap());
             bucket.put_object("backspin/test/clip.json", b"{}");
             bucket.put_object("backspin/test/clip.jpg", b"picture");
+            bucket.put_object("backspin/test/clip.bspinput", b"track");
             let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
             let entry = with_copy_as(&entry, &etag, verified);
             std::fs::remove_file(&entry.video_path).unwrap();
@@ -581,12 +573,14 @@ mod tests {
         let clip = away.entry.id.to_string();
         let label = |away: &Away| menu(&away.site, &clip).swap_remove(0).label;
         assert_eq!(label(&away), "Move back to this PC", "the entry says that the copy goes");
-        assert_eq!(away.state(), (false, 1, 3, false));
+        assert_eq!(away.state(), (false, 1, 4, false));
         let (ran, heard) = away.bring_back();
         let changed = Some(FromAddon::ClipChanged { clip });
         assert_eq!(ran, Ok((Outcome::Changed, Some(MOVED_BACK.into()), changed)));
         assert_eq!((heard.first(), heard.last()), (Some(&(0, 5)), Some(&(5, 5))), "{heard:?}");
         assert_eq!(std::fs::read(&away.entry.video_path).unwrap(), b"video");
+        let input = library::input::input_path(&away.entry.video_path);
+        assert_eq!(std::fs::read(input).unwrap(), b"track", "all of it comes back");
         assert_eq!(away.state(), (true, 0, 0, true), "here, no copy named, none there, marked");
     }
 
@@ -639,7 +633,7 @@ mod tests {
         let (ran, _) = away.bring_back();
         let failed = ran.expect_err("the object is not the copy's").source();
         assert!(failed.starts_with("The clip was not brought back"), "{failed}");
-        assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 3, false), 0));
+        assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 4, false), 0));
 
         let away = Away::new("back-stopped", true);
         let stop = StopSignal::new();
@@ -647,7 +641,7 @@ mod tests {
         let of = (&away.site.settings(), &away.entry, &away.copy);
         let ran = bring_back(&away.site, of, &away.bucket, (&stop, &|_, _| {}));
         assert_eq!(ran, Err(STOPPED.into()));
-        assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 3, false), 0));
+        assert_eq!((away.state(), away.bucket.deleted()), ((false, 1, 4, false), 0));
     }
 
     /// Where the copy cannot go, the video still comes back, the copy and its entry stay and
@@ -669,25 +663,25 @@ mod tests {
         let label = menu(&no_right.site, &clip).swap_remove(0).label;
         assert_eq!(label, "Bring back to this PC", "nothing will go: no move");
         stays(no_right.bring_back().0, "the key of this cloud storage may not delete");
-        assert_eq!((no_right.state(), no_right.bucket.deleted()), ((true, 1, 3, true), 0));
+        assert_eq!((no_right.state(), no_right.bucket.deleted()), ((true, 1, 4, true), 0));
 
         // The user sends that clip away again: the mark goes with the video.
         let here = no_right.site.entry(&clip).unwrap();
         let removed = remove_from_pc(&no_right.site, (&here, &no_right.copy), &no_right.bucket);
         assert_eq!(removed.map(|ran| ran.0), Ok(Outcome::Changed));
-        assert_eq!(no_right.state(), (false, 1, 3, false), "Remove from this PC clears the mark");
+        assert_eq!(no_right.state(), (false, 1, 4, false), "Remove from this PC clears the mark");
 
         let refusing = Away::new("back-refused", true);
         let refused = TargetError::new(Problem::KeysRefused, "access denied");
         refusing.bucket.fail_next(Call::Delete, 1, &refused);
         stays(refusing.bring_back().0, "access denied");
-        assert_eq!(refusing.state(), (true, 1, 3, true), "the first delete failed: all stay");
+        assert_eq!(refusing.state(), (true, 1, 4, true), "the first delete failed: all stay");
 
         let unverified = Away::new("back-unverified", false);
         // No menu shows such a clip (without its video it is in no library): the words alone.
         assert_eq!(back_label(&unverified.copy, true), "Bring back to this PC");
         stays(unverified.bring_back().0, "the download could not be checked against it");
-        assert_eq!((unverified.state(), unverified.bucket.deleted()), ((true, 1, 3, true), 0));
+        assert_eq!((unverified.state(), unverified.bucket.deleted()), ((true, 1, 4, true), 0));
     }
 
     /// With a multi-selection Bring back is offered as soon as one selected clip is away, and acts

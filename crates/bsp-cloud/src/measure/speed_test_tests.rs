@@ -355,8 +355,13 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     assert_eq!(bench.line.target.objects(), [COPY]);
 
     // The sweep's way: the same clearing without a test.
-    let plan =
-        ObjectPlan { name: OBJECT.to_owned(), size: UPLOAD_MAX, part_size: PART, checksum: false };
+    let plan = ObjectPlan {
+        name: OBJECT.to_owned(),
+        is_full_name: false,
+        size: UPLOAD_MAX,
+        part_size: PART,
+        checksum: false,
+    };
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));
     assert_eq!(bench.unfinished(), 0);

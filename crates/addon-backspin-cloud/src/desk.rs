@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_addon::message::Links;
 use bsp_addon::message::status::Space;
+use bsp_addon_kit::beside::StaysInUse;
 use bsp_addon_kit::copies::control::Moves;
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::copies::{Desk, Network, Shown};
@@ -649,6 +650,11 @@ impl Desk for CloudDesk {
 
     fn links(&self) -> Links {
         self.office.shares.links()
+    }
+
+    fn stays_in_use(&self) -> Arc<StaysInUse> {
+        let shares = Arc::clone(&self.office.shares);
+        Arc::new(move |object| shares.adopts(object))
     }
 
     fn can_delete(&self) -> Option<bool> {

@@ -5,6 +5,9 @@
     "no_id": "{clip} ist keine Clip-ID.",
     "not_offered": "{addon} bietet das nicht an."
   },
+  "beside": {
+    "not_recorded": "Vermerken, welche Dateien gesendet sind"
+  },
   "card": {
     "queued": "Wartet auf Upload: {name}"
   },
@@ -51,6 +54,7 @@
     "auto_clips": "Auto-Clips",
     "own_clips": "Deine Clips und Schnitte",
     "recordings": "Lange Aufnahmen",
+    "input_too": "Aufgezeichnete Mausbewegungen und Tastendrücke gehen mit einem Clip mit.",
     "video": "Das Video auf diesem PC",
     "keep": "Auf diesem PC behalten",
     "remove": "Von diesem PC entfernen",

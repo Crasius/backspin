@@ -76,7 +76,7 @@ use crate::settings::account_id;
 /// The smallest part the service takes, but for an upload's last.
 const LEAST_PART: u64 = 5 * 1024 * 1024;
 /// The largest object the service gives out as one of many.
-const LARGEST_SMALL: u64 = 1024 * 1024;
+pub(crate) const LARGEST_SMALL: u64 = 1024 * 1024;
 /// The longest a clearing waits for a store that is busy (our own; the service asks for 30 s).
 const LONGEST_PAUSE: TimeSpan = TimeSpan::from_secs(60);
 

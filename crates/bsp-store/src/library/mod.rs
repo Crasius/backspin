@@ -74,7 +74,7 @@ pub use ops::{
     update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
-pub use remote::add_remote;
+pub use remote::{Beside, add_remote};
 pub use replace::{VideoChanged, replace_video};
 pub use scan::{read_entry, read_listed, scan, wall_time};
 

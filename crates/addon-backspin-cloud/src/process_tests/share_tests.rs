@@ -142,6 +142,43 @@ fn net_a_clip_with_one_sound_track_is_shared_as_it_lies() {
     running.stop();
 }
 
+/// A link plays a video and shows a picture: the recorded input beside the clip is in nothing the
+/// service is told of it. A new picture of the clip goes up while the link shows the one before,
+/// which then goes with the link.
+#[test]
+fn net_a_link_never_names_the_input_and_keeps_its_picture() {
+    let rig = sharing();
+    let video = rig.mp4(1, 1);
+    fs::write(input_path(&video), b"input").expect(OWN);
+    let running = started(&rig);
+    share(&running, "original");
+    let (_, told) = held(&rig);
+    let copy = Rig::copy(&video).expect("the clip went up");
+    let input = copy.beside["bspinput"].clone();
+    assert!(!told.to_string().contains(&input), "{told}");
+    let poster = copy.beside["jpg"].clone();
+
+    running.stop();
+
+    fs::write(video.with_extension("jpg"), b"another picture").expect(OWN);
+    let running = started(&rig);
+    running.pass(130);
+    rig.service.until("the picture is up", |state| {
+        state.objects.values().any(|object| object.bytes == b"another picture")
+    });
+    running.stop();
+    let copy = Rig::copy(&video).expect("it is still up");
+    assert_ne!(copy.beside["jpg"], poster);
+    assert_eq!(object(&rig, &held(&rig).1, "posterId"), b"a picture");
+
+    let running = started(&rig);
+    running.done(running.invoke(STOP_SHARING, 1)).expect("the link ends");
+    let state = rig.service.now();
+    assert!(!state.objects.contains_key(&poster) && state.objects.contains_key(&input));
+    drop(state);
+    running.stop();
+}
+
 /// A browser plays the first sound track alone, so Original of a clip with two gets a file of its own
 /// with the same picture; the clip itself stays off the cloud. All of it goes with the link.
 #[test]

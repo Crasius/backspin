@@ -340,6 +340,7 @@ impl Control {
         let sweep = !by_hand && self.sweep_at.is_none_or(|at| at <= wall);
         let own = self.row.jobs().iter().any(|running| !running.is_by_hand())
             || queue.iter().any(|(_, asked)| !*asked)
+            || !self.due.behind.clips().is_empty()
             || sweep
             || wanted.is_some();
         if !by_hand && !own {
@@ -356,11 +357,8 @@ impl Control {
         }
         let mut held = None;
         if own {
-            let clips = self
-                .row
-                .jobs()
-                .iter()
-                .any(|running| running.going().is_some_and(|_| !running.is_by_hand()));
+            let clips =
+                self.row.jobs().iter().any(|running| running.uploads() && !running.is_by_hand());
             let measures = self.row.jobs().iter().any(|running| running.what() == What::Measure);
             // A wanted measurement that still waits for clips to end sets no gate aside.
             let measuring = measures || (wanted.is_some() && !clips);
@@ -416,7 +414,8 @@ impl Control {
     }
 
     /// Starts what the add-on does by itself, its gates being open: a wanted measurement, then
-    /// the sweep, each alone and so only once no job runs, then the clips due by their age.
+    /// the sweep, each alone and so only once no job runs, then what changed beside the videos that
+    /// are up and the clips due by their age.
     fn start_own(&mut self, queue: &[(ClipId, bool)], sweep: bool, wanted: Option<Wanted>) {
         let job = match wanted {
             Some(wanted) => {
@@ -429,7 +428,10 @@ impl Control {
             Some(job) if self.row.is_empty() => jobs::start(self, job, false),
             // The clips in flight run out first; no further one starts.
             Some(_) => {}
-            None => self.start_clips(queue, false),
+            None => {
+                jobs::start_beside(self);
+                self.start_clips(queue, false);
+            }
         }
     }
 

@@ -82,6 +82,8 @@ fn taken(page: &mut Harness<'_, State>, asks: &[Ask]) -> NetworkLimits {
 }
 
 fn switched(page: &mut Harness<'_, State>, label: &str) -> NetworkLimits {
+    page.get_by_role_and_label(Role::Switch, label).scroll_to_me();
+    page.run();
     page.get_by_role_and_label(Role::Switch, label).click();
     page.run();
     let asks = asks(page);
@@ -99,6 +101,8 @@ fn the_network_cards_take_the_limits_in_both_languages() {
         assert!(limits.by_hand.rate_limit);
         assert!(switched(&mut page, words.metered).metered);
 
+        page.get_by_role_and_label(Role::TextInput, words.line).scroll_to_me();
+        page.run();
         page.get_by_role_and_label(Role::TextInput, words.line).click();
         page.run();
         page.get_by_role_and_label(Role::TextInput, words.line).type_text("500");

@@ -1,6 +1,6 @@
 //! A clip that lies whole on an add-on's target and that this PC does not know joins the library
-//! as a clip only on that copy ([`add_remote`]): its sidecar and its picture are written, its video
-//! stays where it is. So a library comes back on another PC, or after the clips folder was lost.
+//! as a clip only on that copy ([`add_remote`]): its sidecar, its picture and its input track are
+//! written, its video stays where it is. So a library comes back on another PC, or after the clips folder was lost.
 //!
 //! The sidecar is the one that went up with the clip, kept as JSON, so what a newer version wrote
 //! into it stays. Its copies are replaced by the one the caller found: the others name places as
@@ -14,21 +14,28 @@ use serde_json::{Map, Value};
 
 use super::ops::{self, file_stem_for};
 use super::patch::{BROUGHT_BACK, came_back, raise_version};
-use super::{ClipEntry, picture, read_listed};
+use super::{ClipEntry, input, picture, read_listed};
 use crate::{AppPaths, atomic};
 
 /// Held from the choice of a name until its sidecar stands: two clips of one name that join at once
 /// would take the same one.
 static NAMING: Mutex<()> = Mutex::new(());
 
+/// What lies beside the video of a clip on a target, as far as it is there.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Beside<'a> {
+    pub picture: Option<&'a [u8]>,
+    pub input: Option<&'a [u8]>,
+}
+
 /// Adds the clip whose sidecar's bytes are `json` as one only on `copy` (module doc). `name` is
 /// the stem of its files where they lie; here it takes ` (2)` and so on when another clip has it.
-/// The caller looked that no clip of the library has this id. The picture goes first, so whoever
-/// finds the sidecar finds both.
+/// The caller looked that no clip of the library has this id. The sidecar goes last, so whoever
+/// finds it finds the others.
 pub fn add_remote(
     paths: &AppPaths,
     json: &[u8],
-    (name, picture): (&str, Option<&[u8]>),
+    (name, beside): (&str, Beside<'_>),
     copy: &ClipCopy,
 ) -> io::Result<ClipEntry> {
     let sidecar: Sidecar = serde_json::from_slice(json).map_err(unreadable)?;
@@ -43,8 +50,11 @@ pub fn add_remote(
     let stem = file_stem_for(name).unwrap_or_else(|| sidecar.id.to_string());
     let _naming = NAMING.lock().unwrap_or_else(PoisonError::into_inner);
     let video_path = ops::free_name(&paths.game_dir(&sidecar.game)?, &stem)?;
-    if let Some(picture) = picture {
+    if let Some(picture) = beside.picture {
         atomic::write(&picture::picture_path(&video_path), picture)?;
+    }
+    if let Some(input) = beside.input {
+        atomic::write(&input::input_path(&video_path), input)?;
     }
     atomic::write_json(&video_path.with_extension("json"), &Value::Object(file))?;
     read_listed(&video_path)
@@ -66,7 +76,7 @@ mod tests {
     use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
 
     /// The clip is listed as one only on the copy that was found, under the name it had, with its
-    /// picture; what the sidecar says that this build does not know stays, and what was true on the
+    /// picture and its input track; what the sidecar says that this build does not know stays, and what was true on the
     /// other PC alone goes.
     #[test]
     fn a_clip_found_on_a_target_joins_the_library_without_its_video() {
@@ -85,9 +95,11 @@ mod tests {
 
         let game = paths.game_dir(&own.game).unwrap();
         fs::write(game.join("Clutch 1.json"), b"{}").unwrap();
-        let added = add_remote(&paths, &json, ("Clutch 1", Some(&b"jpeg"[..])), &copy).unwrap();
+        let beside = Beside { picture: Some(b"jpeg"), input: Some(b"track") };
+        let added = add_remote(&paths, &json, ("Clutch 1", beside), &copy).unwrap();
         assert_eq!(added.video_path, game.join("Clutch 1 (2).mp4"), "a taken name stays");
         assert_eq!(fs::read(picture::picture_path(&added.video_path)).unwrap(), b"jpeg");
+        assert_eq!(fs::read(input::input_path(&added.video_path)).unwrap(), b"track");
         assert_eq!(added.sidecar.title.as_deref(), Some("Clutch"));
         assert_eq!(added.sidecar.copies, std::slice::from_ref(&copy), "the NAS was the other PC's");
         assert!(!added.sidecar.brought_back);
@@ -95,8 +107,8 @@ mod tests {
         assert_eq!(file["from_a_newer_version"], 7);
         assert_eq!(scan(&paths).remote_only, [added]);
 
-        let out = add_remote(&paths, &json, ("../../up", None), &copy).unwrap();
+        let out = add_remote(&paths, &json, ("../../up", Beside::default()), &copy).unwrap();
         assert_eq!(out.video_path.parent(), Some(&*game), "a name leads out of no folder");
-        assert!(add_remote(&paths, b"[]", ("x", None), &copy).is_err());
+        assert!(add_remote(&paths, b"[]", ("x", Beside::default()), &copy).is_err());
     }
 }

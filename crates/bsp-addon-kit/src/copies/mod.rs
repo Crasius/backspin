@@ -24,7 +24,7 @@
 //! | [`run`] | the process around the control thread |
 //! | [`control`] | the control thread: the gates and what starts next |
 //! | `moves` | what it knows of the copies: the plan, the asks, the jobs |
-//! | `work` | a job on its worker: one clip's copy, the sweep, a speed test |
+//! | `work` | a job on its worker: one clip's copy, its changed files, the sweep, a speed test |
 //! | `status` | what the apps see of it: the status, the cards' slots |
 //! | [`mailbox`] | everything that wakes the control thread |
 //! | [`front`] | the app's messages, each to where it is served |
@@ -77,6 +77,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 
 use self::control::Moves;
+use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
 use crate::uploads::measure::{PlaceWords, Speed};
 use crate::view::Draw;
@@ -239,6 +240,12 @@ pub trait Desk {
 
     /// A clip's copy ended, well or not.
     fn copy_ended(&mut self, _moves: &mut Moves<Self::Mail>) {}
+
+    /// Whether an object that a newer one replaced stays, because work of the add-on's own uses it
+    /// (`crate::beside`); called on a worker's thread. None does, as most.
+    fn stays_in_use(&self) -> Arc<StaysInUse> {
+        Arc::new(|_object| false)
+    }
 
     /// The space the place gives, for one that sets a limit.
     fn space(&self) -> Option<Space> {

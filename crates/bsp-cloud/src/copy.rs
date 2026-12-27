@@ -40,13 +40,17 @@ use crate::settings::TargetId;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloudCopy {
     pub target: TargetId,
-    /// The video's object name on the target, `<prefix>/<game folder>/<file name>`. The
-    /// picture and the sidecar lie beside it with the same stem ([`CloudCopy::sibling`]). A
-    /// target that names objects by itself has its own name here.
+    /// The video's object name on the target, `<prefix>/<game folder>/<file name>`. The picture,
+    /// the input track and the sidecar lie beside it with the same stem
+    /// ([`CloudCopy::sibling`]), also after the clip was renamed here. A target that names objects by itself has its own name here.
     pub object: String,
-    /// The objects of the picture, the sidecar and the layout by their extension, on a target that
-    /// names objects by itself; empty where the names follow from [`Self::object`].
+    /// The objects of the picture, the input track, the sidecar and the layout by their extension,
+    /// on a target that names objects by itself; empty where the names follow from [`Self::object`].
     pub beside: BTreeMap<String, String>,
+    /// What of the files beside the video the target has, by their extension: the length of the
+    /// picture and of the input track, the digest of the sidecar (`crate::beside`). Empty for a
+    /// copy from before this was kept.
+    pub sent: BTreeMap<String, u64>,
     /// The length of the file that was read.
     pub size: ByteSize,
     /// The file's modified time when the upload began to read it, to the millisecond.
@@ -70,6 +74,8 @@ pub struct S3Detail {
     pub object: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent: BTreeMap<String, u64>,
     pub etag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
@@ -117,6 +123,7 @@ impl CloudCopy {
             target,
             object: detail.object,
             beside: detail.beside,
+            sent: detail.sent,
             size: copy.size,
             file_modified: copy.file_modified,
             etag: detail.etag,
@@ -157,6 +164,7 @@ impl CloudCopy {
         let detail = S3Detail {
             object: self.object,
             beside: self.beside,
+            sent: self.sent,
             etag: self.etag,
             crc64nvme: self.crc64nvme,
             verified: self.verified,
@@ -184,6 +192,7 @@ mod tests {
         CloudCopy {
             target: TargetId::new("r2").unwrap(),
             beside: BTreeMap::new(),
+            sent: BTreeMap::from([("json".to_owned(), u64::MAX)]),
             object: "clips/cs2/Counter-Strike 2 2026-11-06 21-30-15 Ace.mp4".to_owned(),
             size: ByteSize::from_mib(300),
             file_modified: WallTime::from_unix_millis(1_794_000_615_250),

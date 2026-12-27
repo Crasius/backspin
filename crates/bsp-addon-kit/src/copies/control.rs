@@ -22,9 +22,12 @@
 //!   gate stop every upload over the user's line; a copy to a place of the user's own ends first.
 //!   A stop ends a job's waits and hangs up its target (`crate::uploads::jobs`, Stopping). The
 //!   journal stays, and the next copy resumes.
+//! - **What changed beside a video that is at the place** (a title, tags, a picture, the input
+//!   track of a clip that went before the add-on took it) goes after it by itself, at the library's
+//!   next read (`crate::beside`).
 //! - **What goes first**: the clips the user asked for, then a wanted speed test, then the sweep of
-//!   what earlier runs left at the place, then the clips due by their age. The test and the sweep
-//!   run alone.
+//!   what earlier runs left at the place, then what changed and the clips due by their age. The
+//!   test and the sweep run alone.
 //! - **No file read while a game runs.** The library is read only when the recorder said no game
 //!   runs, or for a clip the user asked for.
 //! - **Failures** (`super::work`, Failures): a refusal lets no further copy start until the
@@ -60,6 +63,7 @@ use super::sends::Sends;
 use super::status::{self, Board};
 use super::work::{Job, Outcome};
 use super::{Desk, Files, Network, Words};
+use crate::beside::Behind;
 use crate::language::Said;
 use crate::recorder::RECONNECT;
 use crate::uploads::gates::{self, Gates, TICK, look_again};
@@ -130,6 +134,7 @@ impl<D: Desk> Control<D> {
             entries: Vec::new(),
             scanned: None,
             plan: Plan::default(),
+            behind: Behind::default(),
             asked: Vec::new(),
             complete: Vec::new(),
             held_back: Vec::new(),
@@ -319,10 +324,11 @@ impl<D: Desk> Control<D> {
         let test = !asked && !row.is_alone() && self.wants_test(now);
         let sweep = !asked && !self.moves.swept;
         let runs = row.jobs().iter().any(|job| !job.is_by_hand());
-        if !runs && !test && !sweep && !due.iter().any(|due| !due.asked) {
+        let changed = !self.moves.behind.clips().is_empty();
+        if !runs && !test && !sweep && !changed && !due.iter().any(|due| !due.asked) {
             return None;
         }
-        let clips = row.jobs().iter().any(|job| job.going().is_some() && !job.is_by_hand());
+        let clips = row.jobs().iter().any(|job| job.uploads() && !job.is_by_hand());
         // A wanted test that still waits for clips to end sets no gate aside.
         let measuring =
             row.jobs().iter().any(|job| job.what() == What::Measure) || (test && !clips);
@@ -343,7 +349,10 @@ impl<D: Desk> Control<D> {
             Some(job) if self.moves.row.is_empty() => self.moves.start(&self.desk, job, false),
             // The clips on their way end first; no further one starts.
             Some(_) => {}
-            None => self.moves.start_clips(&self.desk, false),
+            None => {
+                self.moves.start_beside(&self.desk);
+                self.moves.start_clips(&self.desk, false);
+            }
         }
         None
     }
@@ -361,7 +370,7 @@ impl<D: Desk> Control<D> {
     /// a speed test for `measuring`. A place without a [`Network`] has none.
     fn ask_line(&mut self, by_hand: bool, measuring: bool) -> Result<(), WaitReason> {
         let Some(network) = self.desk.network() else { return Ok(()) };
-        let going = |job: &Running| job.going().is_some() && job.is_by_hand() == by_hand;
+        let going = |job: &Running| job.uploads() && job.is_by_hand() == by_hand;
         self.gates.check(&gates::Asked {
             module: None,
             limits: network.limits,

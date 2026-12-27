@@ -1,14 +1,15 @@
-//! A job on its worker thread (`bsp-copy`): one clip's copy to the place, the sweep of what
-//! earlier runs left there (`super::Desk::SWEEP`), or a test of the line's speed
-//! (`crate::uploads::measure`).
+//! A job on its worker thread (`bsp-copy`): one clip's copy to the place, the files of a clip that
+//! changed since (`crate::beside`), the sweep of what earlier runs left there
+//! (`super::Desk::SWEEP`), or a test of the line's speed (`crate::uploads::measure`).
 //!
 //! **A clip** goes as the S3 add-on's does (`addon_cloud_s3`'s `upload::work`), through
 //! `bsp_cloud::transfer` and its journal: the video in parts, the proof of what the place holds,
-//! then the picture, the sidecar and a recording's layout. The copy goes into the sidecar under this add-on's id, the journal goes,
-//! and with "Remove" set the video leaves this PC only once the place holds a checked copy that
-//! still matches it (`bsp_cloud::transfer::release_copy`). A clip the app
-//! moves between two places (`bsp_store::library::clip_move`) keeps its video: the move takes the one it
-//! fetched away itself. A failure keeps the local file in every case.
+//! then a recording's layout, the picture, the input track and the sidecar. The copy goes into the
+//! sidecar under this add-on's id, the journal goes, and with "Remove" set the video leaves this PC
+//! only once the place holds a checked copy that still matches it
+//! (`bsp_cloud::transfer::release_copy`). A clip the app moves between two places
+//! (`bsp_store::library::clip_move`) keeps its video: the move takes the one it fetched away
+//! itself. A failure keeps the local file in every case.
 //!
 //! **Failures** sort by what the user can do ([`Failure`]): one that only the user
 //! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
@@ -20,7 +21,7 @@
 //! panics ([`LastWord`]), so the control thread never waits for a job that is gone.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -39,11 +40,11 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
-use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
+use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 
-use super::clip::actions::delete_copy;
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep};
+use crate::beside::{self, Sender, StaysInUse, delete_copy, drop_old_input};
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
 use crate::uploads::line::Address;
@@ -65,6 +66,8 @@ pub(super) struct Bench {
     pub(super) after_upload: AfterUpload,
     /// The place stores the whole object's CRC64NVME.
     pub(super) checksum: bool,
+    /// Whether a replaced file stays (`super::Desk::stays_in_use`).
+    pub(super) stays_in_use: Arc<StaysInUse>,
     /// The job's place in the row of jobs: what they share, its stop and its progress.
     pub(super) seat: Seat,
 }
@@ -73,6 +76,8 @@ pub(super) struct Bench {
 pub(super) enum Job {
     Sweep(Sweep),
     Clip(Box<ClipEntry>),
+    /// Send what changed beside the video of a clip, which is or was at this path.
+    Beside(ClipId, PathBuf),
     /// Test the line's speed to the place at this address.
     Measure(Address),
 }
@@ -84,6 +89,10 @@ pub(super) enum Outcome {
     Clip {
         clip: ClipId,
         result: Result<Stored, Failure>,
+    },
+    Beside {
+        clip: ClipId,
+        result: Result<(), Failure>,
     },
     Measured(Result<Found, MeasureError>),
     /// The worker ended without a word (module doc, The last word).
@@ -150,6 +159,9 @@ pub(super) fn start<M: Send + 'static>(
                 Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
             }
             Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(&bench, &entry) },
+            Job::Beside(clip, video) => {
+                Outcome::Beside { clip, result: send_beside(&bench, &video) }
+            }
             Job::Measure(address) => Outcome::Measured(measure(&bench, &address)),
         };
         last.say(outcome);
@@ -172,6 +184,20 @@ fn measure(bench: &Bench, address: &Address) -> Result<Found, MeasureError> {
     found
 }
 
+/// Sends what changed beside `video` (`crate::beside`).
+fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
+    let sender = Sender {
+        addon: &bench.addon,
+        target_id: &bench.target_id,
+        target: bench.target.as_ref(),
+        clock: bench.clock.as_ref(),
+        seat: &bench.seat,
+        checksum: bench.checksum,
+        stays_in_use: bench.stays_in_use.as_ref(),
+    };
+    beside::send(&sender, video).map_err(|error| failure_of(&error))
+}
+
 /// Copies `entry` to the place (module doc).
 fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     let pace = bench.seat.pace(bench.clock.as_ref());
@@ -183,12 +209,14 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         return Err(file_failure(kept!("work.no_journal", error = error.to_string())));
     }
     let picture = picture::picture_path(&entry.video_path);
+    let input = input::input_path(&entry.video_path);
     let copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.target_id,
             video: &entry.video_path,
             picture: picture.is_file().then_some(picture.as_path()),
+            input: input.is_file().then_some(input.as_path()),
             sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
@@ -202,6 +230,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
+    drop_old_input(bench.target.as_ref(), before.as_ref(), &copy);
     if let Some(before) = before.filter(|before| is_left_over(before, &copy))
         && let Err(error) = delete_copy(bench.target.as_ref(), &before)
     {

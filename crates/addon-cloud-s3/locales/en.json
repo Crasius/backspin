@@ -72,10 +72,6 @@
     "no_journal": "The upload's journal folder could not be made: {error}.",
     "no_sidecar": "The copy could not be written into the sidecar: {error}."
   },
-  "rate": {
-    "mbit": "{rate} Mbit/s",
-    "kbit": "{rate} kbit/s"
-  },
   "wait": {
     "gate": "{why} {until}",
     "busy": "This PC is using the connection: {other} besides the uploads, more than the quiet line's {quiet}. {until}",
@@ -96,7 +92,6 @@
     "title": "Status",
     "upload": "Upload clips",
     "last_problem": "Last problem: {problem}",
-    "measuring": "Measuring the connection.",
     "held_back": "Waiting until the clip is no longer being changed.",
     "working": "Uploading {clips, plural, one {a clip} other {{clips} clips}}, {percent} % done.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
     "paused": "Uploads are paused.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
@@ -161,73 +156,9 @@
     "question": "Remove videos after a checked upload?",
     "confirm": "Remove after upload"
   },
-  "network": {
-    "title": "Network",
-    "limit": "Limit upload speed",
-    "at_most": "Upload at most",
-    "limit_name": "Upload speed limit",
-    "slower": "Slower",
-    "faster": "Faster",
-    "speed": "Your upload speed",
-    "line": "Line speed",
-    "lower": "Lower",
-    "higher": "Higher",
-    "typed": "Uploads run only while {free} % of it is free.",
-    "tested": "From the speed test, likely low: type yours. Uploads need {free} % of it free.",
-    "metered": "Upload on metered connections",
-    "paused": "Uploads are paused; switch them on under Status."
-  },
-  "hours": {
-    "title": "Upload hours",
-    "any": "Upload at any time",
-    "any_note": "Or only in the hours you set.",
-    "set": "Set hours",
-    "name": "Upload hours {number}",
-    "between": "Upload between",
-    "remove": "Remove these hours",
-    "earlier_end": "Earlier end",
-    "later_end": "Later end",
-    "earlier_start": "Earlier start",
-    "later_start": "Later start",
-    "add": "Add hours",
-    "every_day": "Every day",
-    "weekdays": "Weekdays",
-    "weekends": "Weekends"
-  },
   "speed": {
-    "title": "Speed test",
-    "test": "Test speed",
-    "testing": "Testing…",
-    "again": "Try again",
-    "tested": "Tested",
-    "never": "Not tested yet. It runs before the first upload.",
-    "measured_today": "{rate} to your bucket; tested today {time}.",
-    "measured": "{rate} to your bucket; tested {day} {month} {time}.",
-    "starting": "Starting the speed test…",
-    "uploading_at": "Testing upload speed… {rate}, {left} s left",
-    "uploading": "Testing upload speed… {left} s left",
-    "reading": "Reading a clip back from your bucket… {left} s left",
-    "failed": "The speed test failed: {why}",
-    "problem": "Measuring the line: {error}",
-    "no_copy": "No copy in the cloud to read.",
-    "after_sweep": "Waiting: the cleanup at the bucket that runs now ends first.",
-    "after_clip": "Waiting: the clip upload that runs now ends first.",
-    "after_clips": "Waiting: the clip uploads that run now end first.",
-    "paused": "Uploads are paused.",
-    "waits": "Waiting: {why}"
-  },
-  "month": {
-    "jan": "Jan",
-    "feb": "Feb",
-    "mar": "Mar",
-    "apr": "Apr",
-    "may": "May",
-    "jun": "Jun",
-    "jul": "Jul",
-    "aug": "Aug",
-    "sep": "Sep",
-    "oct": "Oct",
-    "nov": "Nov",
-    "dec": "Dec"
+    "to": "to your bucket",
+    "from": "from your bucket",
+    "at": "at the bucket"
   }
 }

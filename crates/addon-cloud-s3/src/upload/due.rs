@@ -34,7 +34,7 @@
 //! A clip whose upload ended or that the user stopped leaves the plan of the last read at
 //! once ([`Due::ended`], [`Due::stop`]): during a game no new read follows, and the old plan
 //! would name the clip as the next one again. Clips go up several at a time
-//! (`crate::upload::jobs`), so the plan is walked past the clips in flight ([`Due::queue`]),
+//! (`bsp_addon_kit::uploads::jobs`), so the plan is walked past the clips in flight ([`Due::queue`]),
 //! and an upload that ends well asks for a new read only when it was the plan's last: a
 //! backlog of hundreds of clips is scanned once, not once a clip.
 
@@ -248,7 +248,7 @@ impl Due {
     }
 
     /// The largest verified copy on `target` the last read found, for the line's download
-    /// rate (`crate::upload::measure`).
+    /// rate (`bsp_addon_kit::uploads::measure`).
     pub(crate) fn known_copy(&self, target: &TargetId) -> Option<KnownCopy> {
         let entries = &self.read.as_ref()?.entries;
         let copies = entries.iter().filter_map(|entry| CloudCopy::on(&entry.sidecar, target));

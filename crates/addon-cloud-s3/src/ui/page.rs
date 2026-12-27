@@ -10,7 +10,10 @@
 use std::sync::Arc;
 
 use bsp_addon_kit::view::Draw;
+use bsp_addon_kit::view::network::{self, Shown};
 use bsp_addon_kit::view::rules::RulesForm;
+use bsp_addon_kit::view::speed::Row;
+use bsp_cloud::settings::CloudSettings;
 use bsp_i18n::t;
 use egui::{Ui, vec2};
 use ui_widgets::controls::chips::Tone;
@@ -18,9 +21,8 @@ use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{card, group_title, message};
 
-use super::speed::Row;
 use super::target::Form;
-use super::{Ask, Model, network, rules, words};
+use super::{Ask, Model, PLACE, rules, words};
 use crate::front::Facts;
 use crate::mailbox::{Mail, Post};
 
@@ -50,7 +52,7 @@ impl Page {
             let right = |ui: &mut Ui, (page, asks): &mut (&mut Self, &mut Vec<Ask>)| {
                 rules::show(ui, page, model, asks);
                 ui.add_space(GROUP_GAP);
-                network::show(ui, &mut page.speed, model, asks);
+                network_groups(ui, &mut page.speed, model, asks);
             };
             frame::columns(
                 ui,
@@ -77,6 +79,19 @@ pub(crate) fn page(facts: Arc<Facts>, post: Post) -> Draw {
             post.send(Mail::View(ask));
         }
     })
+}
+
+/// Network and Upload hours: the kit's cards on this add-on's settings.
+fn network_groups(ui: &mut Ui, row: &mut Row, model: &Model, asks: &mut Vec<Ask>) {
+    let mut cloud = model.cloud.clone();
+    let shown = Shown { speed: &model.speed, words: &PLACE, paused: model.paused };
+    let did = network::show(ui, row, &mut cloud.network, shown);
+    if did.test {
+        asks.push(Ask::Measure);
+    }
+    if did.changed {
+        asks.push(Ask::Rules(Box::new(CloudSettings::normalized(cloud))));
+    }
 }
 
 /// Status: what the uploads do, the switch that pauses them, the last problem.

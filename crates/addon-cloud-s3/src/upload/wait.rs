@@ -11,9 +11,10 @@
 //! round: a busy line and a line being checked count as one reason, since the quiet-line rule
 //! flips between them every few seconds on a chatty line.
 
+use bsp_addon_kit::uploads::rates::rate;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::TimeWindow;
-use bsp_i18n::{Kept, Value, kept, t};
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
@@ -119,17 +120,6 @@ fn gate(reason: WaitReason) -> (String, Kept) {
     (reason.badge().to_owned(), sentence)
 }
 
-/// "2.3 Mbit/s", "850 kbit/s": a line's rate as it is sold, one decimal so it changes seldom.
-pub(crate) fn rate(rate: Bitrate) -> Kept {
-    let bps = rate.as_bps();
-    if bps >= 1_000_000 {
-        let tenths = (bps + 50_000) / 100_000;
-        kept!("rate.mbit", rate = Value::decimal(f64::from(tenths) / 10.0, 1))
-    } else {
-        kept!("rate.kbit", rate = (bps + 500) / 1000)
-    }
-}
-
 /// The window of `hours` that opens next after `local`; `None` without hours.
 pub(crate) fn next_window(hours: &[TimeWindow], local: WallTime) -> Option<TimeWindow> {
     let ms = local.as_unix_millis();
@@ -214,7 +204,7 @@ mod tests {
     use bsp_model::time::WallTime;
     use bsp_model::units::Bitrate;
 
-    use super::{Detail, Wait, WaitLog, next_window, rate, words};
+    use super::{Detail, Wait, WaitLog, next_window, words};
 
     /// Thursday 1970-01-01, 12:00 local.
     const NOON: WallTime = WallTime::from_unix_millis(12 * 3_600_000);
@@ -271,10 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn rates_read_as_a_line_is_sold_and_the_next_window_is_the_one_that_opens_first() {
-        assert_eq!(rate(Bitrate::from_bps(2_340_000)).said(), "2.3 Mbit/s");
-        assert_eq!(rate(Bitrate::from_bps(999_400)).said(), "999 kbit/s");
-        assert_eq!(rate(Bitrate::from_mbps(12)).said(), "12.0 Mbit/s");
+    fn the_next_window_is_the_one_that_opens_first() {
         let weekend = TimeWindow { days: Weekdays::of(&[5, 6]), start: 9 * 60, end: 18 * 60 };
         let night = TimeWindow { days: Weekdays::WORKDAYS, start: 22 * 60, end: 6 * 60 };
         assert_eq!(next_window(&[weekend, night], NOON), Some(night), "Thursday 22:00 first");

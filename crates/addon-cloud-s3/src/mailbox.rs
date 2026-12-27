@@ -41,7 +41,7 @@ pub(crate) enum Mail {
     Recorder(RecorderState),
     /// The pipe to the recorder closed.
     RecorderLost,
-    /// The resolver's answer to the request `round` (`crate::line`).
+    /// The resolver's answer to the request `round` (`bsp_addon_kit::uploads::line`).
     Resolved { round: u64, address: Option<IpAddr> },
     /// The worker's job `job` ended (`crate::upload::jobs`).
     Done { job: u64, outcome: Outcome },

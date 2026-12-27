@@ -215,16 +215,11 @@
     "not_added": "Not every clip was added: {why}. Backspin tries again by itself.",
     "not_written": "the clips folder could not be written ({error})"
   },
-  "status": {
-    "title": "Status",
-    "upload": "Upload clips",
-    "last_problem": "Last problem: {problem}",
-    "working": "Uploading {clips, plural, one {a clip} other {{clips} clips}}, {percent} % done.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "paused": "Uploads are paused.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "no_space": "Uploads wait for space.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "stopped": "A problem stops the uploads.",
-    "waits": "{why}{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "up_to_date": "Up to date. Nothing waits."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Upload clips",
+    "stored": "In the cloud",
+    "no_space": "Uploads wait for space."
   },
   "payment": {
     "failed": "Your last payment failed. Check it on your account page.",

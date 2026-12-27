@@ -2,7 +2,7 @@
 //! a settings page (the S3 page's). With `BSP_SHOTS` set each state is also shot
 //! (`ui_theme::test_support::shots`) as `share-<state>`.
 
-use bsp_addon::message::status::{Activity, InFlight, Problem};
+use bsp_addon_kit::uploads::overview::{Overview, State as Moves};
 use bsp_cloud::settings::{AfterUpload, TargetCheck};
 use bsp_cloud::target::share::ShareLogin;
 use bsp_i18n::{LANGUAGES, set_language, text};
@@ -17,12 +17,21 @@ use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
-use super::{Ask, Found, Model, Test};
+use super::{Ask, Found, Model, Test, overviews};
 use crate::settings::{Access, SharePlace};
 
 type State = (Page, Model, Vec<Ask>);
 
+/// The page of `model`, its ask of coming to it taken.
 fn harness(model: Model, theme: Theme) -> Harness<'static, State> {
+    let mut harness = opened(model, theme);
+    harness.run();
+    let asks = std::mem::take(&mut harness.state_mut().2);
+    assert!(matches!(asks.as_slice(), [Ask::Opened]), "it wants its figures once: {asks:?}");
+    harness
+}
+
+fn opened(model: Model, theme: Theme) -> Harness<'static, State> {
     let egui_theme = if theme == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
     Harness::builder()
         .with_size(vec2(1212.0, 868.0))
@@ -82,7 +91,7 @@ fn set_up() -> Model {
     let mut model =
         Model { stored_user: Some(r"nas\clips".to_owned()), revision: 1, ..Model::default() };
     model.settings.place = Some(place);
-    model.status.activity = Activity::Waiting;
+    model.overview = overviews::idle();
     model.test = Some(Test::Passed(Found {
         can_delete: true,
         free: Some(ByteSize::from_bytes(1_830_000_000_000)),
@@ -149,17 +158,17 @@ fn the_test_says_reachable_writable_and_free_space_and_failures_say_why() {
     harness.get_by_label("Testing the folder…");
     let unreachable = r"The share \\nas\clips cannot be reached".to_owned();
     harness.state_mut().1.test = Some(Test::Failed(unreachable.into()));
-    harness.state_mut().1.status = bsp_addon::message::Status {
-        activity: Activity::Waiting,
-        waiting: 3,
-        waits_for: Some("A game is running.".to_owned()),
-        last_problem: Some(Problem { at: 1, message: "The share is full.".to_owned() }),
-        ..bsp_addon::message::Status::default()
+    harness.state_mut().1.overview = Overview {
+        state: Moves::Held("A game is running.".to_owned()),
+        queued: Some(3),
+        failed: Some(overviews::failed(1)),
+        ..overviews::idle()
     };
     harness.run();
     harness.get_by_label_contains("The test failed: The share");
-    harness.get_by_label("Waiting: A game is running. 3 clips wait.");
-    harness.get_by_label("Last problem: The share is full.");
+    harness.get_by_label("A game is running. Clips wait.");
+    harness.get_by_label("In queue: 3");
+    harness.get_by_label("1 clip could not be copied: The file is open in another program.");
     shot(&mut harness, "failed");
 }
 
@@ -168,11 +177,11 @@ fn the_test_says_reachable_writable_and_free_space_and_failures_say_why() {
 #[test]
 fn the_moves_pause_and_the_rules_set_age_and_remove() {
     let mut model = set_up();
-    model.status.activity = Activity::Working;
-    model.status.in_flight = Some(InFlight { clip: "1".to_owned(), done: 250, total: 1000 });
+    model.overview = overviews::going(1, 2);
     let mut harness = harness(model, Theme::Light);
     harness.run();
-    harness.get_by_label("Copying a clip, 25 % done.");
+    harness.get_by_label("Copying clips, about 2 min left.");
+    harness.get_by_label("On the share: 1,461");
     shot(&mut harness, "working-light");
     click(&mut harness, "Move clips", Some(Role::Switch));
     assert!(matches!(harness.state().2.as_slice(), [Ask::Pause(true)]));
@@ -186,6 +195,19 @@ fn the_moves_pause_and_the_rules_set_age_and_remove() {
     let place = rules.place.as_ref().unwrap();
     assert_eq!(place.after_upload, AfterUpload::Remove);
     assert_eq!(place.folder, r"\\nas\clips\backspin", "the rest of the settings stays");
+}
+
+#[test]
+#[ignore = "shots: only writes the page's boards; run with BSP_SHOTS set and --ignored"]
+fn every_state_is_shot_in_both_palettes() {
+    for (name, overview, paused) in overviews::all() {
+        for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+            let model = Model { overview: overview.clone(), paused, ..set_up() };
+            let mut page = harness(model, theme);
+            page.run();
+            shot(&mut page, &format!("uploads-{name}-{palette}"));
+        }
+    }
 }
 
 /// The German words are longer: every state holds them in each window of the audit.

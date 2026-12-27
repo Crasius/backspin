@@ -232,6 +232,14 @@ impl Rows {
         answer
     }
 
+    /// A row `height` high that the caller fills, or with 0 the soft line alone, above what the
+    /// caller draws under it. Its rect, and whether the soft line stands above it.
+    pub fn part(&mut self, ui: &mut Ui, height: f32) -> (Rect, bool) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let has_line = self.line_above(ui, rect);
+        (rect, has_line)
+    }
+
     /// A row that is a button as a whole, `height` high, at the card's top or bottom (`ends`), with
     /// the plate and the focus ring of one; the caller draws inside it ([`row_inner`]) and names it.
     /// Its rect, whether the soft line stands above it, and the click.

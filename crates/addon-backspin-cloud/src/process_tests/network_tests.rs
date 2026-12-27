@@ -2,6 +2,7 @@
 //! limit, the speed test, and a plan that fills up under several uploads.
 
 use bsp_addon::message::action::{STOP_UPLOAD, UPLOAD_NOW};
+use bsp_addon_kit::uploads::overview::State;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::measure;
 use bsp_cloud::settings::{NetworkLimits, TimeWindow, Weekdays};
@@ -18,7 +19,7 @@ const MIB: u64 = 1 << 20;
 
 fn flies(page: &Model, clip: u128) -> bool {
     let id = clip_id(clip).to_string();
-    page.flights.iter().any(|flight| flight.clip == id)
+    page.overview.going.iter().any(|flight| flight.clip == id)
 }
 
 /// The page's rules with the limits `change` makes of them.
@@ -29,7 +30,7 @@ fn set_limits(running: &Running<'_>, change: impl FnOnce(&mut NetworkLimits)) {
 }
 
 fn waits_for(page: &Model, reason: WaitReason) -> bool {
-    page.status.waits_for.as_deref() == Some(reason.text())
+    page.overview.state == State::Held(reason.text().to_owned())
 }
 
 /// Ten clips are due and eight go at once; the one the user asks for starts beside them. "Stop
@@ -46,9 +47,11 @@ fn net_eight_clips_go_at_once_and_a_game_stops_all_but_the_users() {
     ready(&running);
     rig.service.until("eight parts are on their way", |state| state.stalling == 8);
     running.pass(3);
-    let page = running.until(|page| page.flights.len() == 8);
+    let page = running.until(|page| page.overview.going.len() == 8);
     assert_eq!(rig.service.now().stalling, 8, "ten are due, eight go");
-    assert_eq!(page.status.waiting, 2);
+    assert_eq!(page.overview.queued, Some(2));
+    let run = page.overview.run.expect("clips go");
+    assert!(run.total >= 1_000_000, "the two that wait count too: {run:?}");
 
     let waiting = (1..=10).find(|clip| !flies(&page, *clip)).expect("two wait");
     running.invoke(UPLOAD_NOW, waiting);
@@ -63,8 +66,8 @@ fn net_eight_clips_go_at_once_and_a_game_stops_all_but_the_users() {
     running.recorder_says(in_game());
     rig.service.until("the user's upload is left", |state| state.stalling == 1);
     running.pass(5);
-    let page = running.until(|page| page.flights.len() == 1);
-    assert!(flies(&page, waiting), "the user's goes on: {:?}", page.flights);
+    let page = running.until(|page| page.overview.going.len() == 1);
+    assert!(flies(&page, waiting), "the user's goes on: {:?}", page.overview.going);
     assert_eq!(rig.service.now().stalling, 1, "and no other came back");
     running.stop();
 }
@@ -150,14 +153,14 @@ fn net_a_plan_that_fills_up_loses_no_upload() {
     ready(&running);
     let full = |page: &Model| matches!(page.stand, Stand::Running { room: Room::Full, .. });
     rig.service.until("two have their space", |state| state.held == 2);
-    let page = running.until(|page| full(page) && page.flights.len() == 2);
-    assert_eq!(page.status.waiting, 2, "the refused ones wait");
+    let page = running.until(|page| full(page) && page.overview.going.len() == 2);
+    assert_eq!(page.overview.queued, Some(2), "the refused ones wait");
 
     rig.service.set(|state| state.holds_parts = false);
     let up = |videos: &[std::path::PathBuf]| {
         videos.iter().filter(|video| Rig::copy(video).is_some_and(|copy| copy.verified)).count()
     };
-    running.until(|page| page.flights.is_empty());
+    running.until(|page| page.overview.going.is_empty());
     assert_eq!(up(&videos), 2, "the ones on their way went to their end");
     let asked = rig.service.calls("POST /api/v1/storage/uploads");
     running.pass(60);
@@ -211,7 +214,7 @@ fn net_the_speed_test_leaves_nothing_in_the_cloud() {
     rig.service.until("every connection sends again", |state| state.stalling == 16);
     running.recorder_says(in_game());
     rig.service.until("the test gave its space back", |state| state.uploads.is_empty());
-    let page = running.until(|page| page.flights.is_empty());
+    let page = running.until(|page| page.overview.going.is_empty());
     assert_eq!(page.settings.network.measured, Some(found), "the old result stands");
     running.stop();
 }

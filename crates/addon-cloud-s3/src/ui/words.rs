@@ -1,49 +1,10 @@
-//! The page's sentences: the status line and the test's outcome. Plain
+//! The page's sentences: the test's outcome and how far the clips from the bucket are. Plain
 //! functions of the model, so their words are tested without a context.
 
-use bsp_addon::message::status::Activity;
 use bsp_i18n::t;
 use ui_widgets::controls::chips::Tone;
 
 use super::{Model, Restore, Test};
-
-/// The status in one line and its tone (`super`, module doc).
-pub(super) fn status(model: &Model) -> (String, Tone) {
-    let status = &model.status;
-    let waiting = status.waiting;
-    match status.activity {
-        Activity::Working => {
-            // Every clip in flight; a status alone names one.
-            let flights = if model.flights.is_empty() {
-                status.in_flight.as_slice()
-            } else {
-                model.flights.as_slice()
-            };
-            let (done, total) = flights.iter().fold((0_u64, 0_u64), |(done, total), flight| {
-                (done.saturating_add(flight.done), total.saturating_add(flight.total))
-            });
-            let percent = done.saturating_mul(100) / total.max(1);
-            let clips = flights.len().max(1);
-            (t!("status.working", clips, percent, waiting), Tone::Accent)
-        }
-        Activity::Paused => (t!("status.paused", waiting), Tone::Neutral),
-        Activity::Stopped => {
-            let why = status
-                .last_problem
-                .as_ref()
-                .map_or(t!("status.stopped"), |problem| problem.message.as_str());
-            (why.to_owned(), Tone::Error)
-        }
-        Activity::Waiting => match &status.waits_for {
-            Some(why) => (t!("status.waiting", why, waiting), Tone::Warning),
-            None => (t!("status.up_to_date").to_owned(), Tone::Success),
-        },
-        Activity::Off => {
-            let why = status.waits_for.as_deref().unwrap_or(t!("status.off"));
-            (why.to_owned(), Tone::Neutral)
-        }
-    }
-}
 
 /// The line under "Save and test" and its tone; `None` before anything was saved or tested.
 pub(super) fn test(model: &Model) -> Option<(String, Tone)> {

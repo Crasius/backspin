@@ -16,7 +16,7 @@
 //!
 //! **The status has room for one clip in flight** (`bsp_addon::message::status::InFlight`): it
 //! names the one that started first. The settings page and the clips' menus read every clip
-//! in flight from the page's model (`crate::ui::Model::flights`).
+//! in flight from the page's model (`bsp_addon_kit::uploads::overview`).
 //!
 //! The control thread builds the status at the end of every round and hands it to the
 //! [`Board`], which sends it to every app only when it differs from the one sent before. A
@@ -32,13 +32,14 @@
 use std::collections::HashSet;
 
 use bsp_addon::message::slot::{ClipSlot, MAX_SLOTS, Phase, Tone};
-use bsp_addon::message::status::{Activity, FailedClip, InFlight, Problem};
+use bsp_addon::message::status::{Activity, FailedClip, InFlight, MAX_FAILED_LISTED, Problem};
 use bsp_addon::message::{FromAddon, Progress, Status};
 use bsp_addon_kit::uploads::jobs::What;
 use bsp_addon_kit::uploads::measure::MEASURING;
+use bsp_addon_kit::uploads::overview::SETTLING;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::plan::FailedUpload;
-use bsp_i18n::{Kept, Text, t, text};
+use bsp_i18n::{Kept, Text, t};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{WallTime, utc_offset_minutes};
@@ -47,9 +48,6 @@ use bsp_model::units::ByteSize;
 use super::due::Due;
 use super::wait::{Detail, Wait, WaitLog, Words, words};
 use super::{Control, asks};
-
-/// What the status says while only clips wait that the user asked for and that still change.
-const HELD_BACK: Text = text!("status.held_back");
 
 /// The clips that went up since the start whose slots say so (our own bound: the last ones the
 /// user may still look at).
@@ -184,10 +182,11 @@ impl Board {
     }
 }
 
-/// The plan's skipped clips as the status lists them.
+/// The plan's skipped clips as the status lists them, the newest first.
 pub(crate) fn failed_clips(failed: &[FailedUpload]) -> Vec<FailedClip> {
     failed
         .iter()
+        .take(MAX_FAILED_LISTED)
         .map(|failed| FailedClip {
             clip: failed.clip.to_string(),
             reason: failed.reason.said(),
@@ -243,7 +242,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) -> bool
         _ if in_flight.is_some() || control.halted.is_some() => None,
         Some(reason) => Some(reason.message()),
         None if measuring => Some(MEASURING),
-        None if control.due.next().is_none() && control.due.holds_back() => Some(HELD_BACK),
+        None if control.due.next().is_none() && control.due.holds_back() => Some(SETTLING),
         None => None,
     };
     control.waits_for = waits_for;
@@ -283,7 +282,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) -> bool
             .and_then(|live| live.config.last_check)
             .map(|check| check.can_delete),
     });
-    asks::show_page(control, flights.into_iter().map(|(_, flight, _)| flight).collect())
+    asks::show_page(control, reason)
 }
 
 /// Logs a wait once (`super::wait::WaitLog`): the asked clips that wait, or the next one that

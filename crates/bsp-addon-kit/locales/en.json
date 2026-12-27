@@ -95,7 +95,7 @@
     "lower": "Lower",
     "higher": "Higher",
     "metered": "Upload on metered connections",
-    "paused": "Uploads are paused; switch them on under Status."
+    "paused": "Uploads are paused; switch them on under Uploads."
   },
   "hours": {
     "title": "Upload hours",
@@ -153,5 +153,34 @@
     "after_clips": "Waiting: the clip uploads that run now end first.",
     "waits": "Waiting: {why}",
     "measuring": "Measuring the connection."
+  },
+  "uploads": {
+    "looking": "Looking at your library…",
+    "up_to_date": "Up to date.",
+    "partly": "Not everything went through.",
+    "going": "{kind, select, copy {Copying clips.} other {Uploading clips.}}",
+    "going_soon": "{kind, select, copy {Copying clips, less than a minute left.} other {Uploading clips, less than a minute left.}}",
+    "going_minutes": "{kind, select, copy {Copying clips, about {minutes} min left.} other {Uploading clips, about {minutes} min left.}}",
+    "going_hours": "{kind, select, copy {Copying clips, about {hours} h left.} other {Uploading clips, about {hours} h left.}}",
+    "rest": "{going} The rest waits: {why}",
+    "sends_details": "Sending changed input data, titles and pictures.",
+    "starting": "Getting ready…",
+    "settling": "Waiting until the clip is no longer being changed.",
+    "held": "{kind, select, copy {{why} Clips wait.} other {{why} Uploads wait.}}",
+    "paused": "{kind, select, copy {Moves are paused.} other {Uploads are paused.}}",
+    "figure_going": "{kind, select, copy {Copying} other {Uploading}}",
+    "figure_queued": "In queue",
+    "far": "{sent} of {total} {unit}",
+    "far_at": "{sent} of {total} {unit}, {rate}",
+    "percent": "{percent} %",
+    "untitled": "Clip",
+    "details": "Input data, titles and pictures",
+    "details_far": "{done, number} of {total, plural, one {# clip} other {# clips}}",
+    "trouble": "Trying again by itself: {why}",
+    "failed": "{count, plural, one {# clip} other {# clips}} could not be uploaded: {why}",
+    "failed_copy": "{count, plural, one {# clip} other {# clips}} could not be copied: {why}",
+    "failed_details": "Input data, titles or pictures of {count, plural, one {# clip} other {# clips}} did not go: {why}",
+    "try_again": "Try again",
+    "try_again_name": "Try the clips again"
   }
 }

@@ -10,7 +10,9 @@ use crate::platform;
 pub struct Translator {
     /// The name they chose to be credited by.
     pub name: &'static str,
-    /// Their page, which About opens in the browser.
+    /// The site their page is on, as About's button says it.
+    pub site: &'static str,
+    /// Their page, which the button opens in the browser.
     pub url: &'static str,
 }
 
@@ -56,7 +58,11 @@ pub static LANGUAGES: [Language; 3] = [
         decimal: '.',
         group: ',',
         capital_nouns: false,
-        translator: Some(Translator { name: "Nolardz", url: "https://github.com/Nolardz" }),
+        translator: Some(Translator {
+            name: "Nolardz",
+            site: "GitHub",
+            url: "https://github.com/Nolardz",
+        }),
     },
 ];
 

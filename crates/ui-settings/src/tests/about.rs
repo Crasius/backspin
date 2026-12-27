@@ -60,7 +60,7 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
 }
 
 /// Every contributed language is credited under Translations by the name its translator chose, and
-/// Open asks the shell for their page; the app's own languages have no row.
+/// the button names the site and asks the shell for their page; the app's own languages have no row.
 #[test]
 fn about_credits_every_translator_and_opens_their_page() {
     let scratch = Scratch::new("about-translations");
@@ -72,7 +72,7 @@ fn about_credits_every_translator_and_opens_their_page() {
         assert_eq!(is_named, language.translator.is_some(), "{}", language.name);
         let Some(by) = &language.translator else { continue };
         assert!(shows(&harness, &format!("Translated by {}", by.name)));
-        press(&mut harness, Role::Button, &format!("Open the page of {}", by.name));
+        press(&mut harness, Role::Button, &format!("Open {} on {}", by.name, by.site));
         harness.run_settled();
         assert_eq!(harness.state().actions.last(), Some(&Action::OpenLink(by.url)));
     }

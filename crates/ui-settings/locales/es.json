@@ -214,7 +214,7 @@
     "view_licence": "Ver la licencia de Backspin",
     "open_third_party": "Abrir las licencias de terceros",
     "translated_by": "Traducido por {name}",
-    "open_page": "Abrir la página de {name}",
+    "open_page": "Abrir {name} en {site}",
     "open_logs": "Abrir los archivos de registro",
     "show_settings_file": "Mostrar el archivo de ajustes",
     "open_activity": "Abrir el registro de actividad",

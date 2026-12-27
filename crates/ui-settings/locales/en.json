@@ -214,7 +214,7 @@
     "view_licence": "View the licence of Backspin",
     "open_third_party": "Open the third-party licences",
     "translated_by": "Translated by {name}",
-    "open_page": "Open the page of {name}",
+    "open_page": "Open {name} on {site}",
     "open_logs": "Open the log files",
     "show_settings_file": "Show the settings file",
     "open_activity": "Open the activity log",

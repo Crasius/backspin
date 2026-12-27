@@ -205,6 +205,12 @@ impl Shares {
         self.standing().account.filter(|_| self.ways.tokens.is_signed_in())
     }
 
+    /// Whether a link shows the picture `object`, which its clip's copy has replaced: it is the
+    /// link's own then and goes with it (`book`).
+    pub(crate) fn adopts(&self, object: &str) -> bool {
+        self.book.adopt(object)
+    }
+
     fn link_of(&self, account: &TargetId, entry: &ClipEntry) -> Option<Link> {
         let copy = CloudCopy::on_addon(&entry.sidecar, BACKSPIN_CLOUD, account);
         self.book.find(account, entry.id, copy.as_ref().map(|copy| copy.object.as_str()))

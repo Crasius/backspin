@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use bsp_addon::message::FromAddon;
-use bsp_addon_kit::uploads::jobs::{What, Which};
+use bsp_addon_kit::uploads::jobs::{BESIDE_AT_ONCE, What, Which};
 use bsp_addon_kit::uploads::measure;
 use bsp_cloud::files;
 use bsp_cloud::measure::MeasureError;
@@ -33,6 +33,17 @@ pub(super) fn start_clip(control: &mut Control, entry: &ClipEntry, by_hand: bool
     start(control, Job::Clip(Box::new(entry.clone())), by_hand);
 }
 
+/// Starts what changed beside videos that are up, as many as have room.
+pub(super) fn start_beside(control: &mut Control) {
+    let changed = control.due.behind.clips().iter();
+    let changed = changed.filter(|(clip, _)| !control.row.flies(*clip)).take(BESIDE_AT_ONCE);
+    for (clip, video) in changed.cloned().collect::<Vec<_>>() {
+        if control.row.has_place_beside() {
+            start(control, Job::Beside(clip, video), false);
+        }
+    }
+}
+
 /// Starts `job` on a worker thread; `by_hand` for a clip the user asked for.
 pub(super) fn start(control: &mut Control, job: Job, by_hand: bool) {
     let Some(live) = &control.live else { return };
@@ -45,6 +56,7 @@ pub(super) fn start(control: &mut Control, job: Job, by_hand: bool) {
             What::Measure
         }
         Job::Clip(entry) => What::Clip(entry.id, entry.size),
+        Job::Beside(clip, _) => What::Beside(*clip),
     };
     let seat = control.row.seat(control.timing.clone(), by_hand);
     let bench = Bench {
@@ -115,6 +127,19 @@ pub(super) fn finished(control: &mut Control, id: u64, outcome: Outcome) {
             _ => {
                 control.sweep_at = Some(after(wall, SWEEP_RETRY));
                 control.board.problem(wall, error.what);
+            }
+        },
+        Outcome::Beside { clip, result } => match result {
+            Ok(()) => {
+                tracing::info!("What changed beside clip {clip} is up.");
+                control.due.behind.sent(clip);
+            }
+            Err(Failure::Stopped) => {}
+            Err(Failure::Refused(why)) => halt(control, why),
+            Err(Failure::Skipped { reason, retry_in }) => {
+                let why = reason.source();
+                tracing::warn!("What changed beside clip {clip} did not go up: {why}");
+                control.due.behind.rests(clip, after(wall, retry_in));
             }
         },
         Outcome::Clip { clip, result } => match result {

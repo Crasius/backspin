@@ -13,6 +13,12 @@
 //! them share ([`Seat::lanes`]); the user's rate limit is one budget for all of them
 //! ([`Seat::budget`]). A network share takes one job at a time ([`Places::One`]).
 //!
+//! The files beside a video that is up already (`crate::beside`) go in jobs of their own, up to
+//! [`BESIDE_AT_ONCE`] next to the clips and never in one of their places: they are small, so a
+//! backlog of clips does not hold a new title back for hours, and they hold back no clip. Where
+//! the place takes one job at a time they go when nothing else does, and a clip the user asks for
+//! ends the one that runs.
+//!
 //! A measurement of the line and the sweep run alone: neither starts while a clip is in
 //! flight, and no clip starts while one of them runs. A measurement with clips beside it
 //! would rate what they left of the line; the sweep aborts every unfinished upload no journal
@@ -48,6 +54,9 @@ use bsp_model::units::{Bitrate, ByteSize};
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
 
+/// Clips whose changed files go up at once (module doc, Side by side; our own).
+pub const BESIDE_AT_ONCE: usize = 2;
+
 /// How many clips the place takes at once (module doc, Side by side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Places {
@@ -61,6 +70,8 @@ pub enum What {
     /// The upload of a clip. The size is its video's by the plan: the status names it before the
     /// worker has opened the file.
     Clip(ClipId, ByteSize),
+    /// The changed files of a clip that is up (`crate::beside`).
+    Beside(ClipId),
     /// The sweep of unfinished uploads.
     Sweep,
     /// A measurement of the line.
@@ -118,7 +129,7 @@ impl Running {
     pub const fn clip(&self) -> Option<(ClipId, ByteSize)> {
         match self.what {
             What::Clip(clip, size) => Some((clip, size)),
-            What::Sweep | What::Measure => None,
+            What::Beside(_) | What::Sweep | What::Measure => None,
         }
     }
 
@@ -127,9 +138,14 @@ impl Running {
         self.clip().filter(|_| !self.stopping)
     }
 
+    /// An upload that was not told to stop: a clip's or that of the files beside one.
+    pub fn uploads(&self) -> bool {
+        !self.stopping && !self.is_alone()
+    }
+
     /// The sweep or a measurement: a job that runs alone (module doc, Side by side).
     pub const fn is_alone(&self) -> bool {
-        self.clip().is_none()
+        matches!(self.what, What::Sweep | What::Measure)
     }
 
     pub const fn is_by_hand(&self) -> bool {
@@ -153,8 +169,11 @@ impl Running {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     All,
-    /// What the add-on started by itself: the clips due by their age, a measurement, the sweep.
+    /// What the add-on started by itself: the clips due by their age and the files beside a video, a
+    /// measurement, the sweep.
     Automatic,
+    /// The changed files beside a video.
+    Beside,
     /// The upload of one clip.
     Clip(ClipId),
 }
@@ -164,6 +183,7 @@ impl Which {
         match self {
             Self::All => true,
             Self::Automatic => !job.is_by_hand(),
+            Self::Beside => matches!(job.what, What::Beside(_)),
             Self::Clip(clip) => job.clip().is_some_and(|(id, _)| id == clip),
         }
     }
@@ -219,9 +239,12 @@ impl Row {
     }
 
     /// Whether `clip` has a job, one that was told to stop included: its thread still holds the
-    /// clip's journal.
+    /// clip's journal, or changes its copy.
     pub fn flies(&self, clip: ClipId) -> bool {
-        self.jobs.iter().any(|job| job.clip().is_some_and(|(id, _)| id == clip))
+        self.jobs.iter().any(|job| match job.what {
+            What::Clip(id, _) | What::Beside(id) => id == clip,
+            What::Sweep | What::Measure => false,
+        })
     }
 
     /// Whether a job that runs alone does.
@@ -238,6 +261,15 @@ impl Row {
         let clips = self.jobs.iter().filter(|job| job.clip().is_some());
         let taken = clips.filter(|job| !by_hand || job.is_by_hand()).count();
         taken < CLIPS_AT_ONCE && !self.is_alone()
+    }
+
+    /// Whether the changed files of one more clip may go (module doc, Side by side).
+    pub fn has_place_beside(&self) -> bool {
+        if self.places == Places::One {
+            return self.jobs.is_empty();
+        }
+        let taken = self.jobs.iter().filter(|job| matches!(job.what, What::Beside(_))).count();
+        taken < BESIDE_AT_ONCE && !self.is_alone()
     }
 
     /// The bytes every job handed to the target so far, for the quiet line's rule.
@@ -344,7 +376,12 @@ mod tests {
 
     fn start(row: &mut Row, clip: u128, by_hand: bool, target: &Arc<dyn Target>) -> u64 {
         let seat = row.seat(Timing::Speed(1), by_hand);
-        let (job, what) = (seat.job, What::Clip(ClipId::from_u128(clip), ByteSize::from_bytes(1)));
+        let what = What::Clip(ClipId::from_u128(clip), ByteSize::from_bytes(1));
+        put(row, seat, what, target)
+    }
+
+    fn put(row: &mut Row, seat: Seat, what: What, target: &Arc<dyn Target>) -> u64 {
+        let job = seat.job;
         let thread = std::thread::spawn(|| ());
         row.started((seat, what), Arc::clone(target), thread, NOW);
         job
@@ -368,6 +405,31 @@ mod tests {
         assert!(one.has_place(false));
         start(&mut one, 1, false, &target);
         assert!(!one.has_place(false) && !one.has_place(true));
+    }
+
+    /// The files beside two clips go next to a full row of clips and take no clip's place; the clip
+    /// itself waits for them, and a place for one job takes them only while nothing else goes.
+    #[test]
+    fn the_files_beside_a_video_take_no_place_of_a_clip() {
+        let target: Arc<dyn Target> = target();
+        let mut row = Row::new(Places::Several);
+        for clip in 0..7 {
+            start(&mut row, clip, false, &target);
+        }
+        for clip in [20, 21] {
+            assert!(row.has_place_beside());
+            let seat = row.seat(Timing::Speed(1), false);
+            put(&mut row, seat, What::Beside(ClipId::from_u128(clip)), &target);
+        }
+        assert!(!row.has_place_beside() && row.has_place(false) && !row.is_alone());
+        assert!(row.flies(ClipId::from_u128(20)));
+        row.stop(Which::Beside);
+        assert_eq!(row.jobs().iter().filter(|job| job.is_stopping()).count(), 2, "no clip");
+
+        let mut one = Row::new(Places::One);
+        assert!(one.has_place_beside());
+        start(&mut one, 1, false, &target);
+        assert!(!one.has_place_beside());
     }
 
     /// A stop hangs up a target once, and not at all while a job that goes on uses it.

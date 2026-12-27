@@ -6,9 +6,11 @@
 //!
 //! **The input track** ([`super::input`]). A clip with a companion `<stem>.bspinput` is
 //! cut with it: the caller writes the cut companion beside the new video, at
-//! [`input_path`](super::input::input_path) of the new video's path, and it takes the place of
+//! [`input_path`] of the new video's path, and it takes the place of
 //! the clip's companion in the same call. A new video without one leaves the clip without a
-//! companion, because the old track's times are those of the old video.
+//! companion, because the old track's times are those of the old video. When the clip had one, or a
+//! copy may hold one, the sidecar says so (`input_removed`), or the old video's track would come
+//! back from that copy.
 //!
 //! **Either all of it or nothing.** A video, its companion and its sidecar are three files, and
 //! no call replaces them at once, so the steps are ordered to be undone:
@@ -48,7 +50,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::ClipEntry;
-use super::input::InputSwap;
+use super::input::{InputSwap, input_path};
 use super::lock::{self, ClipLock};
 use super::ops::file_name;
 use super::scan::wall_time;
@@ -93,6 +95,14 @@ pub fn replace_video(
         }
         put_back(&old, video_path);
     };
+    // What a removal that died left here is no track of the clip, and neither is a part of it.
+    if sidecar.input_removed
+        && let Err(error) = fs::remove_file(input_path(replacement))
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        undo_video();
+        return Err(error);
+    }
     let input = match InputSwap::begin(video_path, replacement) {
         Ok(input) => input,
         Err(error) => {
@@ -101,6 +111,8 @@ pub fn replace_video(
             return Err(error);
         }
     };
+    let may_come_back = input.had_track() || !sidecar.copies.is_empty();
+    sidecar.input_removed |= !input.has_track() && may_come_back;
     if let Err(error) = atomic::write_json(&entry.sidecar_path, &sidecar) {
         input.undo();
         undo_video();

@@ -145,7 +145,7 @@
     "etag": "its ETag differs from the one of the bytes that were sent",
     "checksum": "its CRC64NVME differs from the one of the bytes that were sent",
     "ends_early": "the object ends before the length its copy records",
-    "layout_ends_early": "the layout object ends early"
+    "ends_early": "the object ends early"
   },
   "keep": {
     "no_proof": "the target cannot prove an unchanged copy",

@@ -234,6 +234,7 @@ impl Clip {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            input_removed: false,
             collections: Vec::new(),
             rounds: Vec::new(),
             matches: Vec::new(),

@@ -25,7 +25,8 @@ use super::sends::Sends;
 use super::status::Board;
 use super::work::{self, Bench, Failure, Job, Outcome};
 use super::{Desk, Files, Words};
-use crate::uploads::jobs::{Row, What, Which};
+use crate::beside::Behind;
+use crate::uploads::jobs::{BESIDE_AT_ONCE, Row, Running, What, Which};
 use crate::uploads::measure::Measuring;
 use crate::uploads::rates::Rates;
 
@@ -48,6 +49,8 @@ pub struct Moves<M> {
     pub(super) entries: Vec<ClipEntry>,
     pub(super) scanned: Option<Timestamp>,
     pub(super) plan: Plan,
+    /// The clips whose files changed since they were sent.
+    pub(super) behind: Behind,
     /// The clips the user asked for, in the order asked; of them the finished edits.
     pub(super) asked: Vec<ClipId>,
     pub(super) complete: Vec<ClipId>,
@@ -332,6 +335,25 @@ impl<M: Send + 'static> Moves<M> {
                 self.scanned = None;
             }
             Outcome::Lost => tracing::warn!("A copy thread ended without a word."),
+            Outcome::Beside { clip, result } => {
+                match result {
+                    Ok(()) => {
+                        tracing::info!("What changed beside clip {clip} is at {place}.");
+                        self.behind.sent(clip);
+                    }
+                    Err(Failure::Stopped) => {}
+                    Err(Failure::Refused(why)) => {
+                        self.board.problem(wall, why.clone());
+                        self.halted = Some(why);
+                    }
+                    Err(Failure::Skipped { reason, retry_in }) => {
+                        let why = reason.source();
+                        tracing::warn!("What changed beside clip {clip} did not go: {why}");
+                        self.behind.rests(clip, later(wall, retry_in));
+                    }
+                }
+                return false;
+            }
             // The control thread took it (`super::control`).
             Outcome::Measured(_) => return false,
         }
@@ -357,6 +379,10 @@ impl<M: Send + 'static> Moves<M> {
         self.entries = scan.entries;
         // After the scan: a video it found that is here only for the app's move is listed by now.
         self.moving = clip_move::on_the_way(&self.paths.clip_move_file());
+        let place = (&self.addon, &desk.target_id());
+        let left_alone = |clip| self.held_back.contains(&clip) || self.moving.contains(&clip);
+        let read = (&*self.entries, &*scan.remote_only);
+        self.behind.read(read, place, self.clock.wall_now(), left_alone);
         self.scanned = Some(now);
         self.plan_again(desk);
         self.use_up();
@@ -392,9 +418,23 @@ impl<M: Send + 'static> Moves<M> {
             .collect();
         for entry in due {
             if self.halted.is_some() || !self.row.has_place(by_hand) {
+                // Where one job goes at a time, the user's clip goes before changed files.
+                if by_hand && !self.row.jobs().iter().any(Running::is_by_hand) {
+                    self.row.stop(Which::Beside);
+                }
                 break;
             }
             self.start(desk, Job::Clip(Box::new(entry)), by_hand);
+        }
+    }
+
+    /// Starts what changed beside videos that are at the place, as many as have room.
+    pub(super) fn start_beside<D: Desk<Mail = M>>(&mut self, desk: &D) {
+        let changed = self.behind.clips().iter().filter(|(clip, _)| !self.row.flies(*clip));
+        for (clip, video) in changed.take(BESIDE_AT_ONCE).cloned().collect::<Vec<_>>() {
+            if self.halted.is_none() && self.row.has_place_beside() {
+                self.start(desk, Job::Beside(clip, video), false);
+            }
         }
     }
 
@@ -411,6 +451,7 @@ impl<M: Send + 'static> Moves<M> {
         };
         let what = match &job {
             Job::Sweep(_) => What::Sweep,
+            Job::Beside(clip, _) => What::Beside(*clip),
             Job::Measure(_) => {
                 tracing::info!("Measuring the line.");
                 What::Measure
@@ -432,6 +473,7 @@ impl<M: Send + 'static> Moves<M> {
             label,
             after_upload: desk.after_upload(),
             checksum: D::CHECKSUM,
+            stays_in_use: desk.stays_in_use(),
             seat: seat.clone(),
         };
         match work::start(job, bench, self.post.clone()) {

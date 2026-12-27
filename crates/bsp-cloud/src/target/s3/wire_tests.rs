@@ -327,6 +327,7 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
     let target = target(&canned, true);
     let plan = ObjectPlan {
         name: "cs2/a.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
@@ -734,6 +735,7 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
     let target = target(&canned, true);
     let plan = ObjectPlan {
         name: "cs2/a.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,

@@ -306,6 +306,12 @@ pub struct Sidecar {
     /// out (`bsp_store::library::patch_copy`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moved_from: Vec<AddonId>,
+    /// The clip has no input track any more, and none of before may come back: the user removed the
+    /// input data, or its video was replaced by one no track fits (`bsp_store::library::input`).
+    /// A storage add-on deletes the track beside its copy and brings none back; a track that is
+    /// merely missing here comes back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub input_removed: bool,
     /// The collections the user put the clip in by hand (`crate::collection::member`); only the
     /// app writes them. An id no collection has is ignored on read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

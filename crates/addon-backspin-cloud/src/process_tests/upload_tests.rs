@@ -374,6 +374,7 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
     for status in [401, 403] {
         let plan = ObjectPlan {
             name: "clip".to_owned(),
+            is_full_name: false,
             size: ByteSize::from_bytes(1000),
             part_size: ByteSize::from_bytes(5_242_880),
             checksum: false,

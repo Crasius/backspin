@@ -9,6 +9,11 @@ use ui_widgets::controls::slider::progress_bar;
 pub fn progress(ui: &mut Ui, steps: Option<(usize, usize)>, name: &str) {
     #[expect(clippy::cast_precision_loss, reason = "a share of a bar of some hundred pixels")]
     let share = steps.map(|(done, total)| done as f32 / total.max(1) as f32);
+    bar(ui, share, name);
+}
+
+/// The bar of [`progress`] at `share`.
+pub(super) fn bar(ui: &mut Ui, share: Option<f32>, name: &str) {
     // As high as the bar and the space under it, not as a row of controls.
     let slot = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
     let inner = slot.shrink2(vec2(tokens::SPACE_L, 0.0));

@@ -62,8 +62,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_addon::message::status::{InFlight, Space};
-use bsp_addon::message::{Links, Status};
+use bsp_addon::message::Links;
+use bsp_addon::message::status::Space;
 use bsp_cloud::gate::{Connection, WaitReason};
 use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits};
 use bsp_cloud::source::StreamState;
@@ -80,6 +80,7 @@ use self::control::Moves;
 use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
 use crate::uploads::measure::{PlaceWords, Speed};
+use crate::uploads::overview::Overview;
 use crate::view::Draw;
 
 /// What an add-on says about its place, in the sentences this module makes (module doc).
@@ -161,11 +162,9 @@ pub struct Network<'a> {
 }
 
 /// What a round ends with, for the page ([`Desk::show`]).
-pub struct Shown<'a> {
-    pub status: &'a Status,
+pub struct Shown {
+    pub overview: Overview,
     pub is_paused: bool,
-    /// Every clip in flight, in the order they started; the status names the first alone.
-    pub flights: &'a [InFlight],
     /// The speed test's life; at rest without a [`Network`].
     pub speed: Speed,
 }
@@ -262,7 +261,7 @@ pub trait Desk {
 
     /// Once a round: what the page shows from now on; whether that is another thing than before.
     /// An open page is drawn anew then, without waiting for input.
-    fn show(&mut self, shown: Shown<'_>) -> bool;
+    fn show(&mut self, shown: Shown) -> bool;
 }
 
 /// Makes the draw of the settings view, one per open.

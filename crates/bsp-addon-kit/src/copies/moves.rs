@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::{self, FromAddon, ToAddon};
+use bsp_cloud::TargetId;
 use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
 use bsp_cloud::target::Target;
 use bsp_cloud::wait::Timing;
@@ -28,6 +29,7 @@ use super::{Desk, Files, Words};
 use crate::beside::Behind;
 use crate::uploads::jobs::{BESIDE_AT_ONCE, Row, Running, What, Which};
 use crate::uploads::measure::Measuring;
+use crate::uploads::overview::Counting;
 use crate::uploads::rates::Rates;
 
 /// The library is read again at least this often while clips may be due (our own).
@@ -51,6 +53,8 @@ pub struct Moves<M> {
     pub(super) plan: Plan,
     /// The clips whose files changed since they were sent.
     pub(super) behind: Behind,
+    /// What the page's figures are kept from.
+    pub(super) counting: Counting,
     /// The clips the user asked for, in the order asked; of them the finished edits.
     pub(super) asked: Vec<ClipId>,
     pub(super) complete: Vec<ClipId>,
@@ -118,6 +122,34 @@ impl<M: Send + 'static> Moves<M> {
 
     /// The library is read again in the next round that may.
     pub fn look_again(&mut self) {
+        self.scanned = None;
+    }
+
+    /// The page opened or its rules changed: it wants its figures now, whatever holds the copies
+    /// (`crate::uploads::overview`).
+    pub const fn show_figures(&mut self) {
+        self.counting.want();
+    }
+
+    /// The user asks to try again what did not go: the clips as if they had asked for each, and the
+    /// files beside videos once the gates let them.
+    pub fn try_again(&mut self) {
+        tracing::info!("The settings page asks to try again.");
+        for skipped in std::mem::take(&mut self.skipped) {
+            self.ask(skipped.clip);
+        }
+        self.behind.go_again();
+        self.counting.tried();
+    }
+
+    /// The user asks for `clip`.
+    fn ask(&mut self, clip: ClipId) {
+        self.held_back.retain(|held| *held != clip);
+        self.skipped.retain(|skipped| skipped.clip != clip);
+        if !self.asked.contains(&clip) {
+            self.asked.push(clip);
+        }
+        self.board.owe_slots();
         self.scanned = None;
     }
 
@@ -215,16 +247,10 @@ impl<M: Send + 'static> Moves<M> {
             }
             Asked::UploadNow(clip) | Asked::UploadEdited(clip) => {
                 tracing::info!("Copy now: clip {clip}.");
-                self.held_back.retain(|held| *held != clip);
-                self.skipped.retain(|skipped| skipped.clip != clip);
-                if !self.asked.contains(&clip) {
-                    self.asked.push(clip);
-                }
+                self.ask(clip);
                 if matches!(asked, Asked::UploadEdited(_)) && !self.complete.contains(&clip) {
                     self.complete.push(clip);
                 }
-                self.board.owe_slots();
-                self.scanned = None;
             }
             Asked::StopUpload(clip) => {
                 tracing::info!("The user stops the copy of clip {clip}.");
@@ -284,8 +310,8 @@ impl<M: Send + 'static> Moves<M> {
         }
     }
 
-    /// The job `job` ended; whether it was a clip's.
-    pub(super) fn done(&mut self, job: u64, outcome: Outcome) -> bool {
+    /// The job `job` ended, against `target`; whether it was a clip's.
+    pub(super) fn done(&mut self, job: u64, outcome: Outcome, target: &TargetId) -> bool {
         let Some(ended) = self.row.ended(job, self.clock.now()) else {
             return false;
         };
@@ -313,6 +339,9 @@ impl<M: Send + 'static> Moves<M> {
                     stored.verified,
                     stored.removed
                 );
+                if let What::Clip(_, size) = ended.what {
+                    self.counting.went(target, (clip, size.as_bytes()), stored.verified);
+                }
                 self.settled(clip);
                 self.complete.retain(|held| *held != clip);
                 self.board.moved(clip);
@@ -349,7 +378,7 @@ impl<M: Send + 'static> Moves<M> {
                     Err(Failure::Skipped { reason, retry_in }) => {
                         let why = reason.source();
                         tracing::warn!("What changed beside clip {clip} did not go: {why}");
-                        self.behind.rests(clip, later(wall, retry_in));
+                        self.behind.rests(clip, later(wall, retry_in), reason);
                     }
                 }
                 return false;
@@ -383,6 +412,7 @@ impl<M: Send + 'static> Moves<M> {
         let left_alone = |clip| self.held_back.contains(&clip) || self.moving.contains(&clip);
         let read = (&*self.entries, &*scan.remote_only);
         self.behind.read(read, place, self.clock.wall_now(), left_alone);
+        self.counting.read(read, place);
         self.scanned = Some(now);
         self.plan_again(desk);
         self.use_up();

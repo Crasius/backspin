@@ -46,6 +46,8 @@ use bsp_model::units::Bitrate;
 use super::jobs::{Row, Seat, What};
 use super::line::Address;
 
+const DAY_MS: i64 = 86_400_000;
+
 /// A measurement that failed is tried again after this (our own).
 pub const RETRY: TimeSpan = TimeSpan::from_secs(10 * 60);
 /// What the status says while a measurement runs.
@@ -102,7 +104,8 @@ pub struct Speed {
     pub asks: u64,
     /// The tests that ended with a result.
     pub done: u64,
-    /// Now, in local time, for the result's day.
+    /// The start of today, in local time, for the result's day: a time that ran on would be another
+    /// page every round.
     pub local_now: WallTime,
     /// Minutes to add to UTC for local time.
     pub offset_minutes: i32,
@@ -246,8 +249,9 @@ impl Measuring {
         let job = row.jobs().iter().find(|job| job.what() == What::Measure && !job.is_stopping());
         let job = job.map(|job| (job.steps().now(), job.progress().sent()));
         let offset_minutes = utc_offset_minutes();
+        let local = clock.wall_now().with_offset_minutes(offset_minutes).as_unix_millis();
         Speed {
-            local_now: clock.wall_now().with_offset_minutes(offset_minutes),
+            local_now: WallTime::from_unix_millis(local.div_euclid(DAY_MS) * DAY_MS),
             offset_minutes,
             ..self.shown(job, held, clock.now())
         }

@@ -29,7 +29,8 @@
 //!   what earlier runs left at the place, then what changed and the clips due by their age. The
 //!   test and the sweep run alone.
 //! - **No file read while a game runs.** The library is read only when the recorder said no game
-//!   runs, or for a clip the user asked for.
+//!   runs, or for the user: a clip they asked for, or once for the figures of the page they opened
+//!   (`crate::uploads::overview`), which starts nothing.
 //! - **Failures** (`super::work`, Failures): a refusal lets no further copy start until the
 //!   place's own word ends it ([`Moves::go_on`]), and those on their way end by themselves, because
 //!   the place refuses a clip and not the ones it took before; the others skip the clip for a
@@ -69,6 +70,7 @@ use crate::recorder::RECONNECT;
 use crate::uploads::gates::{self, Gates, TICK, look_again};
 use crate::uploads::jobs::{Places, Row, Running, What, Which};
 use crate::uploads::measure::{self, Found, Measuring, Wanted};
+use crate::uploads::overview::{Counting, Drawn};
 use crate::uploads::rates::Rates;
 use crate::uploads::recorder::GameLink;
 
@@ -108,6 +110,7 @@ pub(super) struct Control<D: Desk> {
     held: Option<WaitReason>,
     said: Said,
     draw_again: Box<dyn Fn()>,
+    drawn: Drawn,
     quit: bool,
 }
 
@@ -135,6 +138,7 @@ impl<D: Desk> Control<D> {
             scanned: None,
             plan: Plan::default(),
             behind: Behind::default(),
+            counting: Counting::default(),
             asked: Vec::new(),
             complete: Vec::new(),
             held_back: Vec::new(),
@@ -156,6 +160,7 @@ impl<D: Desk> Control<D> {
             held: None,
             said: Said::now(),
             draw_again: setup.draw_again,
+            drawn: Drawn::default(),
             quit: !setup.enabled,
         }
     }
@@ -184,6 +189,9 @@ impl<D: Desk> Control<D> {
 
     /// One piece of mail.
     fn on(&mut self, mail: Mail<D::Mail>) {
+        if matches!(mail, Mail::Command { .. } | Mail::Own(_)) {
+            self.drawn.told();
+        }
         match mail {
             // The round after it looks at the stepped clock (`super::mailbox`).
             Mail::Tick => {}
@@ -201,7 +209,7 @@ impl<D: Desk> Control<D> {
             }
             Mail::Done { job, outcome: Outcome::Measured(result) } => self.measured(job, result),
             Mail::Done { job, outcome } => {
-                if self.moves.done(job, outcome) {
+                if self.moves.done(job, outcome, &self.desk.target_id()) {
                     self.desk.copy_ended(&mut self.moves);
                 }
             }
@@ -280,7 +288,8 @@ impl<D: Desk> Control<D> {
         }
         let open = module.is_none() && self.moves.halted.is_none();
         let readable = game.is_none() || !self.moves.asked.is_empty();
-        if open && readable && self.moves.needs_scan(now) {
+        let is_wanted = self.moves.counting.is_wanted() && self.desk.label().is_some();
+        if is_wanted || (open && readable && self.moves.needs_scan(now)) {
             self.moves.scan(&self.desk, now);
         }
         let by_hand = if open { self.advance_asked() } else { None };
@@ -290,8 +299,10 @@ impl<D: Desk> Control<D> {
         self.moves.answer_sends(held_by);
         let another_language = self.said.changes();
         let reason = module.or(self.held).or(game);
-        let is_new = status::publish(&mut self.desk, &mut self.moves, reason);
-        if is_new || another_language {
+        let is_new = status::publish(&mut self.desk, &mut self.moves, reason) || another_language;
+        // While a job runs the next round comes by itself.
+        let at_once = another_language || self.moves.row.is_empty();
+        if self.drawn.is_due(now, is_new, at_once) {
             (self.draw_again)();
         }
     }

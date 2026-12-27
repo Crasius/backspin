@@ -93,6 +93,7 @@ impl ShareDesk {
                 self.save(moves);
                 self.stored_user = place::stored_user(&self.keys);
                 self.revision += 1;
+                moves.show_figures();
                 moves.go_on();
                 self.test_run = TestRun::Due;
                 self.test = Some(Test::Waiting);
@@ -108,8 +109,11 @@ impl ShareDesk {
                     place.after_upload = asked.after_upload;
                 }
                 self.save(moves);
+                moves.show_figures();
             }
+            Ask::Opened => moves.show_figures(),
             Ask::Pause(paused) => moves.set_paused(paused),
+            Ask::TryAgain => moves.try_again(),
         }
     }
 
@@ -240,11 +244,11 @@ impl Desk for ShareDesk {
         self.settings.place.as_ref()?.last_check.map(|check| check.can_delete)
     }
 
-    fn show(&mut self, shown: Shown<'_>) -> bool {
+    fn show(&mut self, shown: Shown) -> bool {
         let model = Model {
             settings: self.settings.clone(),
             stored_user: self.stored_user.clone(),
-            status: shown.status.clone(),
+            overview: shown.overview,
             paused: shown.is_paused,
             test: self.test.clone(),
             revision: self.revision,

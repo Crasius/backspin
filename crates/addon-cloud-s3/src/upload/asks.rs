@@ -24,6 +24,11 @@
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
 //!
+//! # The page's figures
+//! The page that opens, and one whose rules or target the user changes, reads the library in the
+//! next round whatever holds the uploads (`bsp_addon_kit::uploads::overview`). "Try again" on what
+//! failed asks for those clips as "Upload now" does, so they go at once, also while a game runs.
+//!
 //! # Clips from the bucket
 //! The page's "Add to library" reads the bucket on a thread of its own (`crate::restore`), one at a
 //! time, at once also while a game runs or the uploads are paused. Another target ends it, and what
@@ -31,12 +36,14 @@
 
 use std::sync::Arc;
 
-use bsp_addon::message::status::{Activity, InFlight};
+use bsp_addon::message::status::Activity;
 use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_addon_kit::uploads::jobs::Which;
 use bsp_addon_kit::uploads::measure::MEASURING;
+use bsp_addon_kit::uploads::overview::{Look, Overview};
 use bsp_cloud::files;
 use bsp_cloud::gate::WaitReason;
+use bsp_cloud::plan::Plan;
 use bsp_cloud::target::{Probe, Target};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
@@ -171,7 +178,17 @@ fn reload(control: &mut Control) -> Result<(), Kept> {
 
 /// One ask of the settings page (module doc, Saving the target).
 pub(super) fn on_view(control: &mut Control, ask: Ask) {
+    if matches!(ask, Ask::Opened | Ask::Save { .. } | Ask::Rules(_)) {
+        control.counting.want();
+    }
     match ask {
+        Ask::Opened => {}
+        Ask::TryAgain => {
+            tracing::info!("The settings page asks to try again.");
+            control.board.owe_slots();
+            control.due.try_again();
+            control.counting.tried();
+        }
         Ask::Save { target, keys } => {
             tracing::info!("The settings page saves target {}.", target.id);
             if let Some(keys) = keys
@@ -262,6 +279,8 @@ pub(super) fn on_restore(control: &mut Control, step: Step) {
             if control.restoring.take().is_some_and(|stop| stop.stopped()) {
                 return;
             }
+            // They count in the page's figures.
+            control.counting.want();
             Restore::Ended { added, why }
         }
     };
@@ -360,16 +379,35 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
     }
 }
 
-/// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
-/// flight. Whether it shows another thing than before.
-pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) -> bool {
+/// The uploads as the page shows them; `reason` is the closed gate.
+fn overview(control: &mut Control, reason: Option<WaitReason>) -> Overview {
+    let nothing = Plan::default();
+    let (due, failed) = (&control.due, control.due.failed());
+    let halted = control.halted.as_ref().and(control.board.cause());
+    control.counting.overview(&Look {
+        now: control.clock.now(),
+        target: control.live.as_ref().map(|live| &live.config.id),
+        row: &control.row,
+        entries: due.clips().0,
+        plan: due.plan().unwrap_or(&nothing),
+        behind: &due.behind,
+        failed: (failed.len(), failed.first().map(|failed| failed.reason.said())),
+        halted: halted.map(Kept::said),
+        is_paused: control.paused,
+        reason: reason.map(|reason| (reason, reason.text().to_owned())),
+    })
+}
+
+/// Hands the settings page what it shows (`crate::ui::Model`); `reason` is the closed gate. Whether
+/// it shows another thing than before.
+pub(super) fn show_page(control: &mut Control, reason: Option<WaitReason>) -> bool {
+    let overview = overview(control, reason);
     let page = (&control.row, &PLACE);
     let speed = control.measuring.page(page, held(control).as_deref(), &*control.clock);
     let model = Model {
         cloud: control.cloud.clone(),
         keys_stored: control.live.as_ref().is_some_and(|live| live.keys_stored),
-        status: control.board.shown().clone(),
-        flights,
+        overview,
         paused: control.paused,
         test: control.test.clone(),
         restore: control.restore.clone(),

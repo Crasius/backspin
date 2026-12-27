@@ -4,7 +4,7 @@
 //! - **Signed out**: one row with "Get started". While the browser is open, one line and "Open
 //!   again".
 //! - **Signed in without a plan**: "Open account page" and the account.
-//! - **Running**: the switch of the uploads with their state in words; the used space as a line
+//! - **Running**: what the uploads do (`bsp_addon_kit::view::uploads`); the used space as a line
 //!   and a bar, with the one thing that is wrong under it, if one is; the account. At the right the
 //!   kit's rules' cards (`bsp_addon_kit::view::rules`), while the plan includes links what a
 //!   link plays, and the kit's Network and Upload hours cards (`bsp_addon_kit::view::network`).
@@ -23,13 +23,15 @@ mod words;
 #[cfg(test)]
 mod network_tests;
 #[cfg(test)]
+#[path = "../../../bsp-addon-kit/tests/overviews/mod.rs"]
+mod overviews;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use page::page;
 
-use bsp_addon::message::Status;
-use bsp_addon::message::status::InFlight;
 use bsp_addon_kit::uploads::measure::{PlaceWords, Speed};
+use bsp_addon_kit::uploads::overview::Overview;
 use bsp_i18n::{t, text};
 
 use crate::settings::CloudStorageSettings;
@@ -102,9 +104,7 @@ pub(crate) struct Model {
     /// The plan includes links to clips.
     pub(crate) can_share: bool,
     pub(crate) settings: CloudStorageSettings,
-    pub(crate) status: Status,
-    /// Every clip in flight, in the order they started; the status names the first alone.
-    pub(crate) flights: Vec<InFlight>,
+    pub(crate) overview: Overview,
     /// The speed test's life.
     pub(crate) speed: Speed,
     pub(crate) is_paused: bool,
@@ -130,6 +130,8 @@ pub(crate) enum Ask {
     AddClips,
     /// Uploads stop (`true`) or go on.
     Pause(bool),
+    /// Try again now what failed.
+    TryAgain,
     /// Sign out, after a question when clips are only in the cloud.
     SignOut,
     /// The answer to the question.

@@ -214,6 +214,7 @@ impl CloudDesk {
         match ask {
             Ask::Opened => {
                 self.looks.added = None;
+                moves.show_figures();
                 looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
@@ -245,12 +246,14 @@ impl CloudDesk {
                 self.settings.network.measured = measured;
                 self.settings = std::mem::take(&mut self.settings).normalized();
                 self.save(moves);
+                moves.show_figures();
             }
             Ask::Measure => moves.test_speed(),
             Ask::AddClips => {
                 looks::add_clips(self);
             }
             Ask::Pause(paused) => moves.set_paused(paused),
+            Ask::TryAgain => moves.try_again(),
             Ask::SignOut => match moves.count_only_copies() {
                 0 => self.sign_out(moves),
                 only => self.leaving = Some(only),
@@ -450,7 +453,7 @@ impl CloudDesk {
         }
     }
 
-    fn model(&self, shown: Shown<'_>) -> Model {
+    fn model(&self, shown: Shown) -> Model {
         let stand = match &self.account {
             _ if self.attempt.is_some() => Stand::Browser,
             _ if !self.is_signed_in() => Stand::Out,
@@ -492,8 +495,7 @@ impl CloudDesk {
             leaving: self.leaving,
             can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
-            status: shown.status.clone(),
-            flights: shown.flights.to_vec(),
+            overview: shown.overview,
             speed: shown.speed,
             is_paused: shown.is_paused,
         }
@@ -661,7 +663,7 @@ impl Desk for CloudDesk {
         Some(true)
     }
 
-    fn show(&mut self, shown: Shown<'_>) -> bool {
+    fn show(&mut self, shown: Shown) -> bool {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),

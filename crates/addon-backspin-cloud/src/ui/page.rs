@@ -12,6 +12,7 @@ use bsp_addon_kit::view::network::{self, Shown};
 use bsp_addon_kit::view::progress::progress;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
 use bsp_addon_kit::view::speed::Row;
+use bsp_addon_kit::view::uploads::{self, UploadsWords};
 use bsp_i18n::{t, text};
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
@@ -19,7 +20,6 @@ use ui_theme::theme::{self, icons, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::dropdown::{self, Look};
-use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
@@ -47,11 +47,20 @@ const WORDS: RulesWords = RulesWords {
     confirm: text!("rules.confirm"),
 };
 
+/// The Uploads card in this add-on's words.
+const UPLOADS: UploadsWords = UploadsWords {
+    title: text!("uploads.title"),
+    switch: text!("uploads.switch"),
+    stored: text!("uploads.stored"),
+    is_copy: false,
+};
+
 /// The page's own state between passes.
 #[derive(Default)]
 pub(crate) struct Page {
     pub(super) rules: RulesForm,
     speed: Row,
+    uploads: uploads::Form,
     /// The page was drawn before, and the pointer was on it in the last pass.
     is_known: bool,
     had_pointer: bool,
@@ -73,7 +82,7 @@ impl Page {
                 ui,
                 &mut (self, &mut asks),
                 COLUMN_MIN,
-                |ui, (_, asks)| state(ui, model, asks),
+                |ui, (page, asks)| state(ui, &mut page.uploads, model, asks),
                 is_running.then_some(right),
             );
         });
@@ -103,9 +112,9 @@ pub(crate) fn page(shown: Arc<Mutex<Model>>, post: Post<Mail>) -> Draw {
 }
 
 /// The groups of where the user stands.
-fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
+fn state(ui: &mut Ui, form: &mut uploads::Form, model: &Model, asks: &mut Vec<Ask>) {
     if let Stand::Running { room, .. } = model.stand {
-        uploads(ui, model, room, asks);
+        uploads_group(ui, form, (model, room), asks);
         ui.add_space(GROUP_GAP);
     }
     group_title(ui, t!("account.title"));
@@ -192,31 +201,18 @@ fn library(ui: &mut Ui, rows: &mut Rows, model: &Model, asks: &mut Vec<Ask>) {
     }
 }
 
-/// The switch of the uploads and their state in words.
-fn uploads(ui: &mut Ui, model: &Model, room: Room, asks: &mut Vec<Ask>) {
-    group_title(ui, t!("status.title"));
-    let (line, tone) = words::status(model, room);
-    card(ui, None, |ui, rows| {
-        let mut on = !model.is_paused;
-        rows.setting(ui, (t!("status.upload"), None), |ui| {
-            if switch(ui, &mut on, t!("status.upload")).changed() {
-                asks.push(Ask::Pause(!on));
-            }
-        });
-        message(ui, &line, tone, None);
-        // One the user has not read yet and that does not show already.
-        if let Some(problem) = &model.status.last_problem
-            && tone != Tone::Error
-            && room == Room::Fits
-        {
-            message(
-                ui,
-                &t!("status.last_problem", problem = &problem.message),
-                Tone::Neutral,
-                None,
-            );
-        }
-    });
+/// Uploads: the kit's card. Why there is no room stands with the space.
+fn uploads_group(
+    ui: &mut Ui,
+    form: &mut uploads::Form,
+    (model, room): (&Model, Room),
+    asks: &mut Vec<Ask>,
+) {
+    let stopped = (room != Room::Fits).then(|| t!("uploads.no_space"));
+    let shown = uploads::Shown { overview: &model.overview, is_paused: model.is_paused, stopped };
+    let did = uploads::show(ui, form, &UPLOADS, shown);
+    asks.extend(did.pause.map(Ask::Pause));
+    asks.extend(did.try_again.then_some(Ask::TryAgain));
 }
 
 /// The used space as a line and a bar, and what is wrong with it or the plan.

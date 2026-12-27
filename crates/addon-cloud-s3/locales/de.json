@@ -88,17 +88,10 @@
     "halted": "{why} Uploads ruhen, bis du die Einstellungen des Ziels änderst und der Verbindungstest gelingt.",
     "refused": "Das Ziel hat die Schlüssel abgelehnt."
   },
-  "status": {
-    "title": "Status",
-    "upload": "Clips hochladen",
-    "last_problem": "Letztes Problem: {problem}",
-    "held_back": "Wartet, bis der Clip nicht mehr geändert wird.",
-    "working": "Lädt {clips, plural, one {einen Clip} other {{clips} Clips}} hoch, {percent} % fertig.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "paused": "Uploads sind pausiert.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "stopped": "Ein Problem hält die Uploads an.",
-    "waiting": "Wartet: {why}{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "up_to_date": "Alles erledigt. Nichts wartet.",
-    "off": "Richte zuerst ein, wohin Clips sollen."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Clips hochladen",
+    "stored": "In deinem Bucket"
   },
   "test": {
     "saved": "Gespeichert. Der Test startet jetzt.",

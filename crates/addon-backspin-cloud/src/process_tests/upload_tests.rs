@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_addon::message::action::{SHARE_LINK, STOP_UPLOAD, UPLOAD_NOW};
-use bsp_addon::message::status::Activity;
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
 use bsp_cloud::journal::Journal;
@@ -267,7 +266,7 @@ fn net_in_a_game_a_clip_sent_by_hand_goes_up_once() {
     assert!(running.done(job).is_ok());
     running.changed(1);
     running.pass(5);
-    assert_eq!(running.page().status.activity, Activity::Waiting, "nothing starts again");
+    assert!(running.page().overview.going.is_empty(), "nothing starts again");
     assert_eq!(rig.service.calls("/store/part/"), 3, "video, picture and sidecar, once each");
     running.stop();
 }
@@ -288,9 +287,9 @@ fn net_in_a_game_a_stopped_upload_stays_stopped() {
     assert!(running.done(job).is_ok());
     rig.service.until("the connections close", |state| state.open == 0);
     // They close before the add-on has taken in that the upload ended.
-    running.until(|page| page.status.activity == Activity::Waiting);
+    running.until(|page| page.overview.going.is_empty());
     running.pass(5);
-    assert_eq!(running.page().status.activity, Activity::Waiting, "it stays stopped");
+    assert!(running.page().overview.going.is_empty(), "it stays stopped");
     assert!(Rig::copy(&video).is_none());
     running.stop();
 }
@@ -323,8 +322,10 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    let page = running.until(|page| page.status.last_problem.is_some());
-    let why = page.status.last_problem.expect("looked for").message;
+    let why = running.message("the problem", |message| match message {
+        FromAddon::Status(status) => status.last_problem.as_ref().map(|last| last.message.clone()),
+        _ => None,
+    });
     assert!(why.contains("not Backspin Cloud's"), "{why}");
     assert!(rig.service.now().signed > 0);
     assert_eq!(rig.service.calls("/store/"), 0);

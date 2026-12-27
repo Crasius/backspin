@@ -584,7 +584,11 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
     assert!(plain, "before the first progress: {said}");
     let bar = |stage: &Stage| {
         let app = stage.harness.state();
-        let copies = HostCopies { addons: &app.addons, trims: &app.trims };
+        let copies = HostCopies {
+            addons: &app.addons,
+            trims: &app.trims,
+            deletes: &app.addons_kept.deletes,
+        };
         let live = ui_library::Copies::live(&copies, id);
         live.map(|live| (live.badge.clone().unwrap_or_default(), live.fraction()))
     };

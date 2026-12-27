@@ -317,14 +317,18 @@
     "many": {
       "title": "{count} Clips löschen?",
       "body": "Die {count} Clips, zusammen {size}, werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
+      "here": "{count, plural, one {1 Clip wird} other {{count} Clips, zusammen {size}, werden}} auf diesem PC endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
+      "only_there": "Begleitdateien und Bilder werden endgültig gelöscht. Keines der Videos liegt auf diesem PC.",
       "yes": "{count} Clips löschen"
     },
     "cancel": "Abbrechen",
     "copy": {
       "only_there": "Begleitdatei und Bild werden endgültig gelöscht. Das Video liegt nur bei {place}.",
-      "also": "Auch die Kopie bei {place} löschen",
-      "gone": "Auch die Kopie bei {place} wird endgültig gelöscht.",
-      "stays": "Die Kopie bei {place} bleibt. {why}",
+      "also": "Auch die {count, plural, one {Kopie} other {{count} Kopien}} bei {place} löschen",
+      "gone": "Auch die {count, plural, one {Kopie bei {place} wird} other {{count} Kopien bei {place} werden}} endgültig gelöscht.",
+      "stays": "Die {count, plural, one {Kopie bei {place} bleibt} other {{count} Kopien bei {place} bleiben}}.",
+      "stays_why": "Die {count, plural, one {Kopie bei {place} bleibt} other {{count} Kopien bei {place} bleiben}}. {why}",
+      "stays_only": "Die {count, plural, one {Kopie bei {place} bleibt} other {{count} Kopien bei {place} bleiben}}. {only, plural, one {1 Clip liegt} other {{only} Clips liegen}} nur dort.",
       "no_answer": "Das Add-on hat noch nicht geantwortet."
     }
   },

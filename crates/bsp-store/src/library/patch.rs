@@ -26,6 +26,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::clip::copy::read_copies;
 use bsp_model::ids::ClipId;
+use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 use super::lock::{self, ClipLock};
@@ -39,6 +40,9 @@ const COPIES_VERSION: u32 = 5;
 pub enum CopyPatch {
     /// Records the copy, in place of the entry of the same add-on and target.
     Record(ClipCopy),
+    /// Records `now` in the place of `was`, and only while the file still names that one: work on
+    /// an existing copy never brings back one the user deleted meanwhile.
+    Renew { was: ClipCopy, now: ClipCopy },
     /// Removes the entry of `addon` on `target`.
     Remove { addon: AddonId, target: String },
 }
@@ -46,7 +50,9 @@ pub enum CopyPatch {
 impl CopyPatch {
     fn names(&self) -> (&str, &str) {
         match self {
-            Self::Record(copy) => (copy.addon.as_str(), &copy.target),
+            Self::Record(copy) | Self::Renew { was: copy, .. } => {
+                (copy.addon.as_str(), &copy.target)
+            }
             Self::Remove { addon, target } => (addon.as_str(), target),
         }
     }
@@ -92,6 +98,15 @@ pub(super) fn patch_file(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -
     };
     let before = list.len();
     let (addon, target) = patch.names();
+    if let CopyPatch::Renew { was, now } = patch {
+        let holds = |entry: &Value| ClipCopy::deserialize(entry).is_ok_and(|held| held == *was);
+        let Some(entry) = list.iter_mut().find(|entry| holds(entry)) else { return Ok(false) };
+        *entry = serde_json::to_value(now).map_err(|e| bad(e.to_string()))?;
+        file.insert("copies".to_owned(), Value::Array(list));
+        raise_version(&mut file);
+        atomic::write_json(sidecar_path, &Value::Object(file))?;
+        return Ok(true);
+    }
     list.retain(|entry| !is_entry_of(entry, addon, target));
     let mut changed = converted || list.len() != before;
     if let CopyPatch::Record(copy) = patch {

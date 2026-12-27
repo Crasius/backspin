@@ -314,7 +314,8 @@ impl Target for S3Target {
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
         const WHAT: Text = text!("call.begin");
-        let name = place::full_name(&self.prefix, &object.name)?;
+        let prefix = if object.is_full_name { "" } else { &self.prefix };
+        let name = place::full_name(prefix, &object.name)?;
         let checksum = object.checksum && self.sends_checksums();
         let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };
         if let Some(resume) = resume {

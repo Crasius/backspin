@@ -136,6 +136,7 @@ impl Bench {
                 target: &id,
                 video,
                 picture: None,
+                input: None,
                 sidecar: &sidecar,
                 recording: false,
                 journal: &journal,

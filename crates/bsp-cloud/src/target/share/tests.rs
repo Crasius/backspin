@@ -190,6 +190,7 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     let (folder, target) = share(&bench);
     let plan = ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(2000),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
@@ -228,6 +229,7 @@ fn a_folder_that_is_gone_is_unreachable_and_never_made_anew() {
     assert!(checked.what.source().contains("was not found"), "{checked}");
     let plan = ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(10),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
@@ -256,6 +258,7 @@ fn a_hang_up_stops_a_write_in_flight() {
     let len = (2 * files::STEP) as u64;
     let plan = ObjectPlan {
         name: "cs2/big.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(len),
         part_size: ByteSize::from_bytes(len),
         checksum: false,

@@ -28,6 +28,9 @@
 //! it would go up again in the next round. The user's "Upload now" on it clears the mark in
 //! the sidecar, at the read that finds the asked clip ([`Due::read`]).
 //!
+//! What changed beside a video that is up (a title, a picture, the input track of a clip that went
+//! before the add-on took it) goes after it: the same read lists those clips ([`Due::behind`]).
+//!
 //! A clip the app moves from one storage place to another (`bsp_store::library::clip_move`) is
 //! the move's: it goes up only when it is asked for.
 //!
@@ -42,12 +45,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_addon::message::status::MAX_FAILED_LISTED;
+use bsp_addon_kit::beside::Behind;
 use bsp_addon_kit::library::mark_brought_back;
 use bsp_cloud::measure::KnownCopy;
 use bsp_cloud::plan::FailedUpload;
 use bsp_cloud::plan::{self, Plan, PlanInput};
 use bsp_cloud::target::RemoteRef;
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
@@ -75,6 +80,9 @@ pub(crate) struct Due {
     stopped: Vec<ClipId>,
     /// The newest first.
     failed: Vec<FailedUpload>,
+    /// The clips whose files changed since they were sent, of the last read
+    /// (`bsp_addon_kit::beside`).
+    pub(crate) behind: Behind,
     read: Option<Read>,
     /// Something changed since the last read.
     stale: bool,
@@ -88,6 +96,7 @@ impl Due {
             complete: Vec::new(),
             stopped: Vec::new(),
             failed: Vec::new(),
+            behind: Behind::default(),
             read: None,
             stale: true,
         }
@@ -172,6 +181,9 @@ impl Due {
         let mut plan = self.plan_over(&entries, cloud, target, now);
         plan.due.retain(|due| due.asked || !moving.contains(&due.clip));
         self.use_up(&plan);
+        let left_alone = |clip| self.stopped.contains(&clip) || moving.contains(&clip);
+        let of_us = (&AddonId::cloud_s3(), target);
+        self.behind.read((&entries, &scan.remote_only), of_us, now, left_alone);
         self.read = Some(Read { entries, remote: scan.remote_only, plan, at: now });
         self.stale = false;
     }

@@ -88,8 +88,9 @@ pub trait ClipFiles: Send + Sync {
     /// picture (module doc, The cut); the user's sentence when it fails, the clip then as it was
     /// (UW-03).
     fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept>;
-    /// "Remove input data": deletes the companion file of `entry` and takes the clip's own
-    /// overlay out of its sidecar; the clip's video stays.
+    /// "Remove input data": deletes the companion file of `entry` for good, on the clip's copies
+    /// too, and takes the clip's own overlay out of its sidecar; the clip's video stays
+    /// (`bsp_store::library::input::remove_input`).
     fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
     /// "Save with overlay": writes the clip of `plan` from `source` beside it, the overlay burnt
     /// into its picture, with its sidecar and picture (module doc). It returns when the export has
@@ -148,11 +149,7 @@ impl ClipFiles for DiskFiles {
     }
 
     fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
-        match std::fs::remove_file(library::input::input_path(&entry.video_path)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            Ok(()) | Err(_) => {}
-        }
-        self.update_sidecar(entry, &mut |sidecar| sidecar.overlay = None)
+        library::input::remove_input(entry)
     }
 
     fn export_overlay(

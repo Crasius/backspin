@@ -14,6 +14,8 @@
 //!   in through the shared section, paint list out.
 //! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
 //!   clip's lock, and how it finds the clips the app names.
+//! - [`beside`]: the files that belong to a clip beside its video, on a copy: sent again when they
+//!   change, brought back, deleted with it.
 //! - [`check`]: whether the place holds its copy of a clip now, asked before another copy goes.
 //! - [`export`]: a file made from a clip by the recorder's program, and whether a game is in front.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
@@ -37,6 +39,7 @@
 
 mod platform;
 
+pub mod beside;
 pub mod check;
 pub mod copies;
 pub mod export;

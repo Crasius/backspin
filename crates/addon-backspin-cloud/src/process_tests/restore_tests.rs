@@ -16,7 +16,7 @@ use crate::ui::{Ask, Model};
 
 const GB: u64 = 1_000_000_000;
 
-fn library_of(rig: &Rig) -> LibraryScan {
+pub fn library_of(rig: &Rig) -> LibraryScan {
     library::scan(&rig.paths)
 }
 
@@ -30,7 +30,7 @@ fn upload(rig: &Rig, clips: u128) {
 }
 
 /// Nothing of the clips and of what the add-on knew is left, as on a PC that was set up again.
-fn set_up_again(rig: &Rig) {
+pub fn set_up_again(rig: &Rig) {
     fs::remove_dir_all(rig.paths.clips_dir()).expect(OWN);
     forget(rig);
 }
@@ -41,7 +41,7 @@ fn forget(rig: &Rig) {
 }
 
 /// Blocks until the page shows `missing` clips after a look of its own.
-fn shows_missing(running: &Running<'_>, missing: usize) -> Model {
+pub fn shows_missing(running: &Running<'_>, missing: usize) -> Model {
     running.until(|page| page.adding.is_none() && page.missing == missing)
 }
 

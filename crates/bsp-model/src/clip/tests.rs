@@ -82,7 +82,7 @@ fn file_name_chars_replace_every_reserved_and_control_character_one_for_one() {
 }
 
 #[test]
-fn sidecar_round_trips_and_old_files_without_new_fields_load() {
+fn sidecar_round_trips() {
     let mut sidecar = Sidecar {
         version: SIDECAR_VERSION,
         id: ClipId::from_u128(7),
@@ -117,6 +117,7 @@ fn sidecar_round_trips_and_old_files_without_new_fields_load() {
         overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
+        input_removed: true,
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
         rounds: vec![RoundMark { at: TimeSpan::from_secs(4), state: RoundState::Over }],
         matches: vec![MatchMark {
@@ -137,33 +138,27 @@ fn sidecar_round_trips_and_old_files_without_new_fields_load() {
     assert!(json.contains(&stored), "{json}");
     let label = r#"{"verdict":"missed","at":30000000,"kind":"assist"}"#;
     assert!(json.contains(label), "{json}");
-    let untagged = Sidecar {
-        tags: Vec::new(),
-        copies: Vec::new(),
-        overlay: None,
-        markers: Vec::new(),
-        kinds: Vec::new(),
-        brought_back: false,
-        moved_from: Vec::new(),
-        collections: Vec::new(),
-        ..sidecar
-    };
-    let json = serde_json::to_string(&untagged).unwrap();
-    // What a clip does not have it does not name, so its file keeps the older versions' shape.
-    for field in ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "collections"]
-    {
-        assert!(!json.contains(field), "{field}: {json}");
-    }
+}
+
+#[test]
+fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     let minimal = r#"{"version":1,"id":"00000000000000000000000000000007",
         "game":"cs2","game_name":"CS2",
         "kind":"manual","created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
         "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
     let old: Sidecar = serde_json::from_str(minimal).unwrap();
     assert!(old.markers.is_empty() && !old.favourite && !old.video.hdr && old.tags.is_empty());
-    assert_eq!(old.overlay, None);
+    assert_eq!((old.overlay.as_ref(), old.input_removed), (None, false));
     assert!(old.copies.is_empty() && old.standing_copy().is_none(), "never copied");
     assert!(!old.brought_back && old.moved_from.is_empty(), "never brought back or moved");
     assert!(old.collections.is_empty(), "an older file is in no collection");
+    let json = serde_json::to_string(&old).unwrap();
+    // What a clip does not have it does not name, so its file keeps the older versions' shape.
+    let newer =
+        ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
+    for field in newer.into_iter().chain(["collections"]) {
+        assert!(!json.contains(field), "{field}: {json}");
+    }
 }
 
 fn fixture(name: &str) -> Sidecar {

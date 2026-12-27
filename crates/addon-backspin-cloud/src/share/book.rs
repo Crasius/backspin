@@ -210,6 +210,27 @@ impl Book {
         });
     }
 
+    /// The clip's copy has another picture in the place of `object`: one a link shows exists only for
+    /// that link from here on. Whether it does.
+    pub(super) fn adopt(&self, object: &str) -> bool {
+        let shows = |link: &Link| {
+            link.made.as_ref().is_some_and(|made| made.played.poster_id.as_deref() == Some(object))
+        };
+        if !self.pages().links.iter().any(shows) {
+            return false;
+        }
+        self.change(|pages| {
+            // One link is enough: it goes with the last of them that is ended, or stays until then.
+            let made = pages.links.iter_mut().rfind(|link| shows(link));
+            if let Some(made) = made.and_then(|link| link.made.as_mut())
+                && !made.extras.iter().any(|held| held == object)
+            {
+                made.extras.push(object.to_owned());
+            }
+        });
+        true
+    }
+
     /// The link `id` is gone; what existed only for it is left over.
     pub(super) fn end(&self, id: &str) {
         self.change(|pages| end(pages, |link| link.id == id));

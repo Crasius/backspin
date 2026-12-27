@@ -79,6 +79,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
     let mut uploaded = clip(2, 2);
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
+        sent: std::collections::BTreeMap::new(),
         target: target.clone(),
         object: "backspin/cs2/2.mp4".to_owned(),
         size: uploaded.size,

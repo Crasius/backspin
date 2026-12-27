@@ -160,6 +160,7 @@ fn upload_rate(probe: &Probe<'_>, counters: &mut dyn Counters) -> Result<Bitrate
     let each = if probe.one_part_each { PART } else { UPLOAD_MAX };
     let plan = ObjectPlan {
         name: OBJECT.to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(each.as_bytes().saturating_mul(connections)),
         part_size: PART,
         checksum: false,

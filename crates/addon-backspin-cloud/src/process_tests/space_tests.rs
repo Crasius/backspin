@@ -74,7 +74,8 @@ fn net_ended_uploads_are_cleared_and_what_stays_holds_the_space() {
         state.once.push(refused);
     });
     let _video = rig.clip(1, 2_000_000);
-    running.pass(305);
+    // The library is read again within 300 s, and the line has to be quiet from then on.
+    running.pass(335);
     let page = running.until(|page| room(&page.stand) == Some(Room::Held));
     assert!(!page.status.space.expect("the limit is known").full);
     running.stop();

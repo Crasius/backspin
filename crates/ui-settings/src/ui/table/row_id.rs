@@ -9,8 +9,6 @@ use crate::logic::fields::Field;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowId {
     Codec,
-    /// The test of every codec on this graphics card (`crate::page::encoder::codec_check`).
-    CodecCheck,
     FrameRate,
     Resolution,
     QualityBy,
@@ -201,7 +199,6 @@ impl RowId {
             | Self::Move
             | Self::OwnLicence
             | Self::ThirdParty
-            | Self::CodecCheck
             | Self::LogFiles
             | Self::SettingsFile
             | Self::Activity

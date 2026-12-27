@@ -3,17 +3,17 @@
 //! choose (`crate::page::encoder`). The Quality row's entries are `logic::lists::quality`'s.
 
 use bsp_i18n::t;
+use bsp_model::clip::VideoCodec;
 use bsp_model::settings::RateControl;
 use egui::{Id, Ui};
 use ui_theme::theme::{icons, tokens};
-use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::toggles;
-use ui_widgets::layout::column;
+use ui_widgets::controls::menu::{self, Entry, State};
+use ui_widgets::controls::{dropdown, toggles};
 
 use super::{FRAME_RATES, rate, switch};
 use crate::logic::lists::quality::{QUALITIES, Quality};
 use crate::logic::lists::{self, Choices};
-use crate::page::{SettingsPage, codec_check, encoder};
+use crate::page::{SettingsPage, encoder};
 use crate::save::When;
 use crate::ui::controls;
 use crate::ui::table::RowId;
@@ -48,18 +48,17 @@ pub(super) fn video(
     // and its hint names the codecs that have it.
     let is_chroma_blocked = id == RowId::FullChroma && encoder::full_chroma_block(page).is_some();
     let (offer, support) = (encoder::full_chroma_offer(page), encoder::encoder(page));
+    if id == RowId::Codec {
+        let codec = codec_list(ui, page, &codecs, (name, label))?;
+        let recording = page.recording_mut();
+        recording.codec = codec;
+        // A codec without 4:4:4 here turns it off with the pick, where the user sees it.
+        let used = support.and_then(|support| support.resolve(codec)).unwrap_or(codec);
+        recording.full_chroma &= offer.has(used);
+        return now;
+    }
     let recording = page.recording_mut();
     match id {
-        RowId::Codec => {
-            let choices = Choices::of(&codecs, &recording.codec, |codec| codec.label().to_owned());
-            let picked =
-                controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
-            recording.codec = *codecs.get(picked)?;
-            // A codec without 4:4:4 here turns it off with the pick, where the user sees it.
-            let used = support.and_then(|s| s.resolve(recording.codec)).unwrap_or(recording.codec);
-            recording.full_chroma &= offer.has(used);
-            now
-        }
         RowId::FullChroma if is_chroma_blocked => {
             toggles::switch_disabled(ui, false, name).labelled_by(label);
             None
@@ -85,23 +84,51 @@ pub(super) fn video(
     }
 }
 
-/// The Codec test row's controls: Test as wide as the Codec dropdown above it, whose edges it
-/// keeps in every state (the spinner takes its icon's place), and left of it the way out of a
-/// broken codec, where a row's Reset stands too.
-pub(super) fn codec_check(ui: &mut Ui, page: &mut SettingsPage, name: &str) -> Option<When> {
-    let width = column::width(ui.ctx(), column::Kind::Dropdown, tokens::PANEL_DROPDOWN_WIDTH);
-    let test = Button::secondary(t!("codec_check.test"))
-        .with_icon(icons::ARROW_CLOCKWISE)
-        .busy(codec_check::is_running(page))
-        .min_width(width)
-        .named(name);
-    if test.show(ui).clicked() {
-        codec_check::start(page);
+/// The Codec row's list: each codec with what the codec test found on this card, and under them the
+/// test itself, for after a driver update. The list stays open while the test runs, and the spinner
+/// moves from codec to codec, so the results come in where the user looks and nothing on the page
+/// moves. Without a recorder there is nobody to test. The codec the user picked.
+fn codec_list(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    codecs: &[VideoCodec],
+    (name, label): (&str, Id),
+) -> Option<VideoCodec> {
+    let current = page.recording().codec;
+    let width = tokens::PANEL_DROPDOWN_WIDTH;
+    let owner = dropdown::panel_dropdown(ui, current.label(), name, width).labelled_by(label);
+    if owner.clicked() {
+        menu::toggle_below(ui, &owner);
     }
-    let better = codec_check::broken(page).and_then(|broken| broken.better)?;
-    if Button::secondary(&t!("codec_check.use", codec = better.label())).show(ui).clicked() {
-        let now = ui.input(|input| input.time);
-        codec_check::replace(page, better, now);
+    if !menu::is_open(ui, &owner) {
+        return None;
     }
-    None
+    let encoder = encoder::encoder(page);
+    let tests = encoder.map(|encoder| encoder.tests).unwrap_or_default();
+    let mut entries: Vec<Entry<'_>> = codecs
+        .iter()
+        .map(|codec| {
+            let entry = Entry::check(codec.label(), *codec == current);
+            let state = if tests.running == Some(*codec) {
+                Some(State::Busy(t!("codec_test.running")))
+            } else {
+                tests.of(*codec).map(|verdict| {
+                    if verdict.is_broken() {
+                        State::Warning(t!("codec_test.broken"))
+                    } else {
+                        State::Word(t!("codec_test.works"))
+                    }
+                })
+            };
+            state.map_or(entry, |state| entry.state(state))
+        })
+        .collect();
+    entries.push(Entry::Separator);
+    let test = Entry::item(t!("codec_test.start")).with_icon(icons::ARROW_CLOCKWISE).stays_open();
+    entries.push(test.enabled(encoder.is_some() && tests.running.is_none()));
+    let picked = menu::context_menu(ui, &owner, &entries)?;
+    if picked > codecs.len() {
+        encoder::test_codecs(ui.ctx(), page);
+    }
+    codecs.get(picked).copied().filter(|codec| *codec != current)
 }

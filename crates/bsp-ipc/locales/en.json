@@ -11,6 +11,7 @@
     "keyboards": "List keyboards with analog keys",
     "programs": "List running programs",
     "record_game": "Record a game",
+    "test_codecs": "Test codecs",
     "unknown": "Unknown command"
   }
 }

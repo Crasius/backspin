@@ -2,7 +2,6 @@
 //! app shell calls (crate doc).
 
 mod addons;
-pub(crate) use encoder::codec_check;
 pub(crate) mod encoder;
 mod fixes;
 mod held;
@@ -127,7 +126,6 @@ pub struct SettingsPage {
     /// What the player's hardware decoder plays in 4:4:4, for the 4:4:4 row
     /// (`crate::playback`).
     playback: PlaybackCheck,
-    codec_check: codec_check::CodecCheck,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
@@ -151,7 +149,6 @@ impl SettingsPage {
             about,
             free_space,
             playback,
-            check_codec,
             frames,
             backdrops,
         } = setup;
@@ -162,7 +159,17 @@ impl SettingsPage {
             activity.push(Level::Warning, crate::activity::load_note(note, &paths));
         }
         let detected_games = games_file::read(&paths);
-        let texts = Texts::of_start(&draft, &paths, &detected_games);
+        let inputs = Inputs {
+            settings: &draft,
+            devices: None,
+            gpus: None,
+            screen: SCREEN,
+            integrations: None,
+            paths: &paths,
+            running: None,
+            detected: &detected_games,
+        };
+        let texts = Texts::build(&inputs);
         let mut messages = Messages::default();
         messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
@@ -195,7 +202,6 @@ impl SettingsPage {
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(AppPaths::check_replay_buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
-            codec_check: codec_check::CodecCheck::new(check_codec, spawner.clone()),
             saver: Saver::new(spawner),
             revision: 0,
             last_field: None,
@@ -316,7 +322,6 @@ impl SettingsPage {
             self.live.changed(&self.draft);
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
         }
-        codec_check::poll(self);
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }
@@ -655,7 +660,6 @@ impl SettingsPage {
             || self.free.is_reading()
             || self.ssd.is_checking()
             || self.playback.is_asking()
-            || self.codec_check.is_running()
             || self.view.export.folder.is_busy()
     }
 

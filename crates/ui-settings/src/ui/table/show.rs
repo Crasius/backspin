@@ -21,7 +21,7 @@ pub(crate) fn has_rows(page: &SettingsPage, group: &GroupDef) -> bool {
 /// it. The places' row shows only while a place can be picked, the move's only while the shell hands
 /// one over. On the pages of all games: every other row but "Keep it in", which shows only on an
 /// SSD (`crate::drive`), and "Own look for this game". On a game's page: the rows of the fields a game
-/// can own, the codecs' test under the codec and the input overlay, so neither "Keep it in" (a choice per drive), the graphics
+/// can own and the input overlay, so neither "Keep it in" (a choice per drive), the graphics
 /// card (one for every game) nor the rows that set nothing (the game sound, the microphone test).
 pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::FullChroma && !encoder::full_chroma_offer(page).any() {
@@ -34,11 +34,7 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
         return false;
     }
     match page.scope() {
-        Some(_) => {
-            row.id == RowId::CodecCheck
-                || row.id.is_overlay()
-                || row.id.game_field().is_some_and(is_offered)
-        }
+        Some(_) => row.id.is_overlay() || row.id.game_field().is_some_and(is_offered),
         None => row.id != RowId::OverlayOwn && (row.id != RowId::KeepItIn || page.ssd.is_ssd()),
     }
 }

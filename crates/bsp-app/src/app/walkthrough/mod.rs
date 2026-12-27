@@ -218,7 +218,6 @@ impl World {
             steam: None,
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
-            check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }

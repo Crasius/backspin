@@ -141,10 +141,6 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 text!("row.codec_also"),
             ),
             found(
-                hinted(RowId::CodecCheck, text!("row.codec_check"), crate::page::codec_check::hint),
-                text!("row.codec_check_also"),
-            ),
-            found(
                 row(RowId::FrameRate, text!("row.frame_rate"), None),
                 text!("row.frame_rate_also"),
             ),

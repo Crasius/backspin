@@ -3,7 +3,7 @@
 //! (`logic::live`).
 
 use crate::logic::live::Note;
-use crate::page::{SettingsPage, codec_check, encoder};
+use crate::page::{SettingsPage, encoder};
 use crate::ui::bind::input;
 use crate::ui::card::Ink;
 use crate::ui::table::{self, RowDef, RowId};
@@ -32,20 +32,18 @@ fn note(page: &SettingsPage, id: RowId) -> Option<Note> {
 
 /// The second line of the row `def` (module doc).
 pub(crate) fn second_line(page: &SettingsPage, def: &RowDef) -> Second {
-    // The codecs' test speaks on a game's page too: the codec it warns of can be the game's own.
-    if def.id == RowId::CodecCheck {
-        let is_warning = codec_check::broken(page).is_some();
-        let ink = if is_warning { Ink::Pending } else { Ink::Hint };
-        return Second { words: Some(codec_check::hint(page)), ink, is_own: false };
-    }
     let note = note(page, def.id);
+    // A codec that is broken on this card says what is recorded instead, on a game's page too.
+    let broken = (def.id == RowId::Codec).then(|| encoder::broken_codec(page)).flatten();
     let ink = match note {
+        _ if broken.is_some() => Ink::Pending,
         Some(note) if note.is_pending() => Ink::Pending,
         Some(_) => Ink::Note,
         None => Ink::Hint,
     };
     // A 4:4:4 switch that is off says why in the hint's place, on a game's page too.
     let blocked = match def.id {
+        RowId::Codec => broken,
         RowId::FullChroma => encoder::full_chroma_block(page),
         // A GPU whose encoder takes no regions has no board, and the row says why.
         RowId::SharpRegions => encoder::regions_block(page),

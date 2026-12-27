@@ -106,8 +106,13 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
         HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
         HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
         HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),
-        HealthIssue::CodecFallback { wanted, used } => {
-            t!("issue.codec", wanted = wanted.label(), used = used.label())
+        HealthIssue::CodecFallback { wanted, used, broken } => {
+            let (wanted, used) = (wanted.label(), used.label());
+            if *broken {
+                t!("issue.codec_broken", wanted, used)
+            } else {
+                t!("issue.codec", wanted, used)
+            }
         }
         HealthIssue::SharpRegionsOff { codec } => t!("issue.regions", codec = codec.label()),
         HealthIssue::FullChromaOff { why } => match why {

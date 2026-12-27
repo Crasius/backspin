@@ -222,7 +222,7 @@ pub(super) fn support(session: &Session) -> Result<EncodeSupport, EncodeError> {
         full_chroma: FullChroma { av1: av1.1, hevc: hevc.1, h264: h264.1 },
         backend: EncoderBackend::Nvenc,
         native: NativeRuntime::Used,
-        regions: false,
+        ..EncodeSupport::default()
     };
     // Every codec NVENC offers opens with a QP delta map here (module doc, QP delta map); the
     // open without one is the session's own fallback, which the query cannot foresee.

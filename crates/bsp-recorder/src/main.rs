@@ -4,8 +4,8 @@
 //!
 //! Started with `--export <job file>` the binary is an export worker instead
 //! ([`bsp_recorder::export`]): one export, then the end, and nothing of the recorder starts.
-//! With the arguments of a [`bsp_ipc::CodecCheck`] it tries one codec instead
-//! ([`bsp_recorder::export::codec_check`]).
+//! Started with `--check-codec` it tries one codec instead ([`bsp_recorder::control::codecs::check`]): the
+//! recorder starts itself so.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -21,8 +21,8 @@ fn main() -> ExitCode {
     if let Some(job) = bsp_recorder::export::job_file(std::env::args_os().skip(1)) {
         return bsp_recorder::export::run(&job);
     }
-    if let Some(check) = bsp_ipc::CodecCheck::of_args(std::env::args_os().skip(1)) {
-        return bsp_recorder::export::codec_check::run(&check);
+    if let Some(tried) = bsp_recorder::control::codecs::check::run(std::env::args_os().skip(1)) {
+        return tried;
     }
     // Without the data folders there is no log to report to, so the exit code is all there is.
     let Ok(launch) = Launch::from_env() else { return ExitCode::FAILURE };

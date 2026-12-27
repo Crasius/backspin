@@ -4,7 +4,7 @@
 #![expect(unsafe_code, reason = "Win32 event calls; each unsafe block makes one call")]
 
 use std::io;
-use std::os::windows::io::{AsRawHandle, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -69,10 +69,9 @@ pub fn clear(event: &OwnedHandle) {
     let _cleared = unsafe { ResetEvent(event.as_raw_handle()) };
 }
 
-/// Blocks until `event` is set, or a process ended, at most `limit` (none: without end); whether
-/// it was.
-pub fn wait(event: &impl AsRawHandle, limit: Option<Duration>) -> bool {
+/// Blocks until `event` is set, at most `limit` (none: without end); whether it was.
+pub fn wait(event: &OwnedHandle, limit: Option<Duration>) -> bool {
     let ms = limit.map_or(INFINITE, |limit| u32::try_from(limit.as_millis()).unwrap_or(INFINITE));
-    // SAFETY: `event` owns its live handle and is borrowed for the call.
+    // SAFETY: `event` is a live event handle its owner holds for the call.
     unsafe { WaitForSingleObject(event.as_raw_handle(), ms) == 0 }
 }

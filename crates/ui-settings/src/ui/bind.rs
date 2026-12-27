@@ -179,7 +179,6 @@ pub(crate) fn control(
         | RowId::QualityBy
         | RowId::Bitrate
         | RowId::FullChroma => video::video(ui, page, id, labels),
-        RowId::CodecCheck => video::codec_check(ui, page, name),
         RowId::KeepLast
         | RowId::StartWithGame
         | RowId::ClipLength

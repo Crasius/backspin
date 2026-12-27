@@ -312,10 +312,12 @@ impl Messages {
             }
         }
         let wanted = settings.recording.codec;
-        let used = gpus.and_then(|gpus| encoder_of(settings, gpus)).and_then(|e| e.resolve(wanted));
-        if let Some(used) = used.filter(|used| *used != wanted) {
-            self.derived
-                .insert(Field::Codec, FieldMessage::warning(fallback_words(wanted, used).said()));
+        // A codec the GPU has but fails is said in the row itself (`page::encoder::broken_codec`).
+        let encoder = gpus.and_then(|gpus| encoder_of(settings, gpus));
+        let used = encoder.filter(|e| !e.encodes(wanted)).and_then(|e| e.resolve(wanted));
+        if let Some(used) = used {
+            let words = fallback_words(wanted, used, false).said();
+            self.derived.insert(Field::Codec, FieldMessage::warning(words));
         }
     }
 
@@ -394,9 +396,11 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
             };
             Some((Field::Gpu, message))
         }
-        // A note: the recording runs, in the next codec the GPU has.
-        HealthIssue::CodecFallback { wanted, used } => {
-            Some((Field::Codec, FieldMessage::warning(fallback_words(*wanted, *used).said())))
+        // A note: the recording runs, in the next codec the GPU has. The row itself says it of a
+        // broken one.
+        HealthIssue::CodecFallback { wanted, used, broken: false } => {
+            let words = fallback_words(*wanted, *used, false).said();
+            Some((Field::Codec, FieldMessage::warning(words)))
         }
         // A note: the recording runs, evenly.
         HealthIssue::SharpRegionsOff { codec } => {
@@ -525,9 +529,14 @@ pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
     if offered.is_empty() { EncodeSupport::PREFERENCE.to_vec() } else { offered }
 }
 
-/// The Codec row and the activity log on a codec the GPU lacks.
-fn fallback_words(wanted: VideoCodec, used: VideoCodec) -> Kept {
-    kept!("gpu.codec_fallback", wanted = wanted.label(), used = used.label())
+/// The Codec row and the activity log on a codec the GPU lacks, or has and fails.
+fn fallback_words(wanted: VideoCodec, used: VideoCodec, is_broken: bool) -> Kept {
+    let (wanted, used) = (wanted.label(), used.label());
+    if is_broken {
+        kept!("codec_test.broken_now", wanted, used)
+    } else {
+        kept!("gpu.codec_fallback", wanted, used)
+    }
 }
 
 /// The Sharper regions row and the activity log on an encoder that takes no regions.
@@ -566,7 +575,9 @@ fn issue_words(issue: &HealthIssue) -> Kept {
             kept!("issue.port_in_use", port = port.to_string())
         }
         HealthIssue::IntegrationSilent { game } => silent_words(game),
-        HealthIssue::CodecFallback { wanted, used } => fallback_words(*wanted, *used),
+        HealthIssue::CodecFallback { wanted, used, broken } => {
+            fallback_words(*wanted, *used, *broken)
+        }
         HealthIssue::SharpRegionsOff { codec } => regions_off_words(*codec),
         HealthIssue::FullChromaOff { why } => full_chroma_off_words(*why),
         HealthIssue::HotkeyTaken { action } => kept!("issue.key_held", action = action.text()),

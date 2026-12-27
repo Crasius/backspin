@@ -40,9 +40,7 @@
   "row": {
     "codec": "Codec",
     "codec_hint": "AV1 makes the smallest files. H.264 plays everywhere.",
-    "codec_also": "av1 hevc h.265 h.264 encoder",
-    "codec_check": "Test the codecs",
-    "codec_check_also": "test check driver failed broken encoder graphics card gpu",
+    "codec_also": "av1 hevc h.265 h.264 encoder test check driver failed broken graphics card gpu",
     "frame_rate": "Frame rate",
     "frame_rate_also": "fps",
     "resolution": "Resolution",
@@ -791,16 +789,12 @@
   "language": {
     "system": "Windows language"
   },
-  "codec_check": {
-    "hint": "Records and plays back a short test.",
-    "test": "Test",
-    "testing": "Testing {codec}.",
-    "not_run": "The test could not start.",
-    "failed": "Failed: {codecs}.",
-    "works": "Works: {codecs}.",
-    "missing": "Not on this card: {codecs}.",
-    "in_use": "{codec} failed. Update the driver.",
-    "in_use_by": "{codec} failed. {count, plural, one {{game} records} other {# games record}} in it.",
-    "use": "Use {codec}"
+  "codec_test": {
+    "works": "works",
+    "broken": "broken",
+    "running": "being tested",
+    "start": "Test codecs",
+    "broken_now": "{wanted} is broken here, recording {used}.",
+    "none_works": "No codec works. Update the driver."
   }
 }

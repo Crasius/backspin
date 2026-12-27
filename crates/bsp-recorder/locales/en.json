@@ -29,6 +29,7 @@
     "silent": "{game} sends no events; restart it",
     "hotkey": "The {action} hotkey is used by another program",
     "codec": "This GPU has no {wanted} encoder; recording {used}",
+    "codec_broken": "{wanted} is broken on this GPU; recording {used}",
     "regions": "This GPU sharpens no regions in {codec}; recording evenly",
     "chroma": {
       "codec": "Recording 4:2:0, not 4:4:4: {codec} has no 4:4:4 this GPU also plays",
@@ -55,6 +56,9 @@
     "own": "{name} is Backspin itself. Pick the game's own .exe file in its install folder.",
     "unnamed": "Game",
     "not_written": "games.json was not written ({error}); the change holds until the recorder exits"
+  },
+  "codecs": {
+    "not_run": "the test could not start"
   },
   "programs": {
     "not_started": "the listing could not start ({error})"

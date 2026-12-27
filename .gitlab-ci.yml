@@ -205,7 +205,7 @@ release-part:
   parallel:
     matrix:
       # Every crates/addon-* is a part; the layout stops when one is missing here.
-      - PARTS: ["app", "recorder setup", "addon-backspin-cloud", "addon-cloud-s3 addon-share"]
+      - PARTS: ["app setup", "recorder addon-backspin-cloud", "addon-cloud-s3 addon-share"]
   artifacts:
     # The tag's publish reads them.
     expire_in: 14 days
@@ -264,25 +264,3 @@ creative-downloads:
     - sh ci/publish-release.sh
   artifacts:
     paths: [publish.json, release-notes.md]
-
-# Temporary: what the publish does, up to the upload.
-proof-trial:
-  stage: release
-  image: $XWIN_IMAGE
-  tags: [docker]
-  needs: []
-  variables: {GIT_DEPTH: "0"}
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  script:
-    - code=0; python3 -I ci/release-proof.py || code=$?; echo "exit $code without a merge"; test "$code" = 3
-    - cp ci/release-proof.py /tmp/proof.py
-    - git checkout -q fc3d5745; code=0; python3 -I /tmp/proof.py || code=$?; echo "exit $code for a merge that built no parts"; test "$code" = 3; git checkout -q -
-    - sed '$d' /tmp/proof.py > /tmp/trial.py
-    - printf 'merged_request = lambda:(170, "%s")\nmain()\n' "f000fda163e6d9ad5de4ab5245ef1689ceb2be1f" >> /tmp/trial.py
-    - date +%T; python3 -I /tmp/trial.py; date +%T
-    - ls -lR dist-parts
-    - sh ci/release-notes.sh v0.7.3 > release-notes.md
-    - sh ci/build-release.sh assemble v0.7.3; date +%T
-    - CDL_TOKEN=none CDL_CREATION=none CDL_VARIANT=none sh ci/publish-creative-downloads.sh release-notes.md --dry-run; date +%T
-    - code=0; sh ci/build-release.sh assemble v9.9.9 || code=$?; echo "exit $code for a wrong tag"; test "$code" != 0

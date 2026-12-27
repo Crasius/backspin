@@ -13,6 +13,8 @@
 //!   deleted here while its copy stayed, so it is only counted; the page offers those, and the
 //!   user's word ([`Wanted::Everything`]) brings them back too. On a PC that used the account before
 //!   this file was kept nobody can tell the two apart: there the first look only counts.
+//! - **How far it is** is told from the first clip on, about a hundred times in a look
+//!   ([`Batch::told`]).
 //! - **How.** The service signs the addresses of [`BATCH`] clips' sidecars and pictures in one
 //!   call, the store gives them on several threads ([`in_lanes`]), newest clips first. The app hears of
 //!   each batch, so the library fills while it goes on. What was added stays when a call fails, and
@@ -22,6 +24,7 @@ mod known;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_addon_kit::restore::{in_lanes, stem_of};
 use bsp_cloud::{CloudCopy, TargetId};
@@ -52,7 +55,8 @@ struct CloudClip {
 /// How a look goes on.
 #[derive(Debug)]
 pub(crate) enum Step {
-    /// So many clips of those it reads were looked at; one of those added, for the app.
+    /// So many clips of those it reads were looked at; after a batch one of those added, for the
+    /// app.
     Adding {
         done: usize,
         total: usize,
@@ -66,9 +70,15 @@ pub(crate) enum Step {
 pub(crate) struct Looks {
     /// The next one waits for a read of the account.
     pub(crate) due: Option<Wanted>,
-    pub(crate) is_running: bool,
-    /// The clips the running one reads, so many of so many.
+    /// What the one that runs brings back.
+    pub(crate) running: Option<Wanted>,
+    /// The clips the running one adds, so many of so many.
     pub(crate) adding: Option<(usize, usize)>,
+    /// The user asked for the clips and has no answer yet; until then another click is the same
+    /// one.
+    pub(crate) is_asked: bool,
+    /// The clips the last look the user asked for added, until the page opens anew.
+    pub(crate) added: Option<usize>,
     /// What the last one came to.
     pub(crate) looked: Looked,
 }
@@ -102,13 +112,13 @@ pub(crate) struct Look<'a> {
 
 impl Look<'_> {
     /// Looks, adds what is missing and tells each step.
-    pub(crate) fn run(&self, told: &dyn Fn(Step)) {
+    pub(crate) fn run(&self, told: &(dyn Fn(Step) + Sync)) {
         let mut looked = Looked::default();
         looked.why = self.look(&mut looked, told).err();
         told(Step::Ended(looked));
     }
 
-    fn look(&self, looked: &mut Looked, told: &dyn Fn(Step)) -> Result<(), Kept> {
+    fn look(&self, looked: &mut Looked, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
         // The list first: a clip that goes up meanwhile is not in it, or its sidecar here names it.
         let objects = self.target.objects().map_err(|error| error.what)?;
         if self.target.account().map_err(|error| error.what)? != *self.account {
@@ -148,7 +158,15 @@ impl Look<'_> {
         let mut done = 0;
         for batch in unread.chunks(BATCH) {
             looked.missing += batch.len();
-            let mut batch = Batch { look: self, paths: &paths, here: &mut here, clips: batch };
+            let count = AtomicUsize::new(done);
+            let tell = || {
+                let done = count.fetch_add(1, Ordering::Relaxed);
+                if adds && done.is_multiple_of((total / 100).max(1)) {
+                    told(Step::Adding { done, total, added: None });
+                }
+            };
+            let mut batch =
+                Batch { look: self, paths: &paths, here: &mut here, clips: batch, told: &tell };
             let (settled, added, failed) = batch.run(adds)?;
             looked.missing -= settled;
             looked.added += added.len();
@@ -173,6 +191,8 @@ struct Batch<'a, 'l> {
     /// The ids of the library's clips.
     here: &'a mut HashSet<ClipId>,
     clips: &'a [&'a CloudClip],
+    /// Called before each clip is added.
+    told: &'a (dyn Fn() + Sync),
 }
 
 impl Batch<'_, '_> {
@@ -226,7 +246,9 @@ impl Batch<'_, '_> {
             }
         }
         let account = self.look.account;
+        let told = self.told;
         let put = in_lanes(&wanted, |(clip, sidecar, json)| {
+            told();
             let picture = match fetch(of(clip, "jpg")) {
                 Some(Err(why)) => return Err(why),
                 picture => picture.and_then(Result::ok),

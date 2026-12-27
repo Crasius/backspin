@@ -140,7 +140,7 @@
     "hint": "Adds the ones this library is missing.",
     "add": "Add to library",
     "reading": "Reading the bucket…",
-    "adding": "Adding clips to this library: {done} of {total}.",
+    "progress": "{done} of {total}",
     "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
     "failed": "Not every clip was added: {why}",
     "not_written": "The clips folder could not be written ({error})"

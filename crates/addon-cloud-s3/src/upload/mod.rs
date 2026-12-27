@@ -297,11 +297,12 @@ impl Control {
     }
 
     /// Step 5 of a round: the status, the slots and the page's model, and in another language
-    /// than the last round's the open views once more (`bsp_addon_kit::language`).
+    /// than the last round's (`bsp_addon_kit::language`), or with another model, the open views
+    /// once more.
     fn publish(&mut self, reason: Option<WaitReason>) {
         let another_language = self.said.changes();
-        status::publish(self, reason);
-        if another_language {
+        let is_new = status::publish(self, reason);
+        if is_new || another_language {
             (self.draw_again)();
         }
     }

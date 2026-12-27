@@ -633,8 +633,8 @@ impl<D: Desk> Control<D> {
         let held_by = module.or(line).map(|reason| self.desk.waits_text(reason));
         self.moves.answer_sends(held_by);
         let another_language = self.said.changes();
-        status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
-        if another_language {
+        let is_new = status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
+        if is_new || another_language {
             (self.draw_again)();
         }
     }

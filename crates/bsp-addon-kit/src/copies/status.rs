@@ -156,7 +156,7 @@ pub(super) fn publish<D: Desk>(
     desk: &mut D,
     moves: &mut Moves<D::Mail>,
     reason: Option<WaitReason>,
-) {
+) -> bool {
     let in_flight = moves.running.as_ref().and_then(|running| {
         let (clip, _) = running.clip?;
         let (done, total) = running.progress.bytes();
@@ -203,9 +203,10 @@ pub(super) fn publish<D: Desk>(
         space: desk.space(),
         can_delete: desk.can_delete(),
     };
-    desk.show(&status, moves.paused);
+    let is_new = desk.show(&status, moves.paused);
     moves.board.show_links(desk.links());
     moves.board.show(status);
+    is_new
 }
 
 /// The cards' slots (module doc).

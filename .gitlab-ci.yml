@@ -6,8 +6,10 @@
 # (ci/checks.yml).
 # main: the CI image again, and the checks only when the pushed tree is not one a merge request
 # pipeline passed (ci/main-scope.sh, a child pipeline). No release build: the tag builds its own.
-# A protected tag vX.Y.Z runs the checks and the release build and publishes the build to
-# Creative Downloads (cdl).
+# A merge request that sets a new version also builds the release programs, beside its checks.
+# A protected tag vX.Y.Z publishes those programs to Creative Downloads (cdl). It checks and builds
+# nothing again; when the merge request did not prove exactly the tagged files, it starts a second
+# pipeline for the tag that does all of it (ci/publish-release.sh).
 # Backspin runs on Windows x64 only and the pipeline on Linux amd64, so every
 # Windows step is a cross-build with cargo-xwin.
 
@@ -21,6 +23,9 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
+    # Started by the tag's publish, which found no proof, or by a person: everything runs.
+    - if: $CI_COMMIT_TAG && $CI_PIPELINE_SOURCE != "push"
+      variables: {PROVE: all}
     - if: $CI_COMMIT_TAG
     # A branch with an open merge request runs as the merge request pipeline, not twice.
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
@@ -28,7 +33,9 @@ workflow:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api"
 
-stages: [image, check, build, release]
+# A busy runner starts the lowest stage first, so the release programs, the longest jobs, come before
+# the checks. No job waits for a stage: each names what it needs.
+stages: [image, build, check, release]
 
 include:
   # The publish template of the Creative Downloads CLI; its project path is the CI variable
@@ -43,10 +50,6 @@ include:
   - local: ci/notices-inputs.yml
   # The defaults, .rust-inputs, .rust and the check jobs, shared with main's child pipeline.
   - local: ci/checks.yml
-
-.release-tag:
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $CI_COMMIT_REF_PROTECTED == "true"
 
 # ---------------- image ----------------
 # The CI image (ci/image.sh). From the base image when what it is made
@@ -91,6 +94,30 @@ ci-image-update:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
       changes:
         paths: !reference [.rust-inputs]
+
+# The image of the release builds: the CI image with every dependency compiled for the release
+# profile (ci/release-image.sh). After a push that changes a manifest, the lock, the toolchain or
+# the image's scripts; the job ends at once when the dependencies are the same, as after a new
+# version. Nothing waits for it. By hand on main too, which also makes a lost image again.
+release-image:
+  stage: image
+  extends: .rust
+  variables:
+    CARGO_TARGET_DIR: /opt/release-target
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - Cargo.lock
+        - "**/Cargo.toml"
+        - .cargo/**/*
+        - rust-toolchain.toml
+        - ci/image.yml
+        - ci/release-env.sh
+        - ci/release-image.sh
+        - ci/split-builds.py
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
+  script:
+    - sh ci/release-image.sh latest
 
 # The merge request images no longer needed: those of requests that are no longer open (merged
 # or closed), and the older ones of an open request (ci/prune-images.py). In every merge request
@@ -149,36 +176,63 @@ main-checks:
       yaml_variables: false
 
 # ---------------- build ----------------
-# The tags only, and by hand on main: a merge request does not need the release programs, and a
-# push to main does not either, since the release tag's pipeline builds and publishes its own.
-# Each program is a job of its own that starts beside the checks (ci/build-release.sh). A red check still stops it: build-windows-x64, whose files
-# the publish takes, waits for all of them. The parts run only in an image built from a commit on
-# main (ci/check-image-origin.sh).
+# The release programs (ci/build-release.sh): in the merge request that sets a new version, which
+# scripts/set-version.ps1 writes into every add-on's addon.json, beside its checks. The tag publishes
+# them. Also in a tag's pipeline that has to prove everything, and by hand on main.
+# Each job runs its parts one after the other; what two of them share compiles once. They run in the
+# release image, which holds the dependencies already compiled, and only in one that was built from
+# a commit on main (ci/check-image-origin.sh).
 .release-build:
   stage: build
-  rules:
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
-
-release-part:
-  extends: [.rust, .release-build]
+  extends: .rust-env
+  image: $CI_REGISTRY_IMAGE/ci/release:latest
+  needs: []
   variables:
     GIT_DEPTH: "0"
-  parallel:
-    matrix:
-      # Every crates/addon-* is a part; build-windows-x64 stops when one is missing here.
-      - PART: [base, addon-backspin-cloud, addon-cloud-s3, addon-share, setup, store]
+    CARGO_TARGET_DIR: /opt/release-target
   script:
     - sh ci/check-image-origin.sh
-    - sh ci/build-release.sh "$PART" "${CI_COMMIT_TAG:-}"
+    - sh ci/build-release.sh $PARTS
+
+release-part:
+  extends: .release-build
+  # Where the images of the last jobs lie already, so a part starts to compile at once.
+  tags: [docker]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - crates/addon-*/addon.json
+    - if: $CI_COMMIT_TAG && $PROVE == "all"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
+  parallel:
+    matrix:
+      # Every crates/addon-* is a part; the layout stops when one is missing here.
+      - PARTS: ["app", "recorder setup", "addon-backspin-cloud", "addon-cloud-s3 addon-share"]
   artifacts:
-    expire_in: 1 day
+    # The tag's publish reads them.
+    expire_in: 14 days
     paths: [dist-parts/]
 
-build-windows-x64:
+# The app for the store channel, which nobody publishes (docs/release.md). Nothing waits for it.
+store-build:
   extends: .release-build
+  stage: release
+  variables:
+    PARTS: store
+  rules:
+    - if: $CI_COMMIT_TAG && $PROVE != "all"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
+  artifacts:
+    expire_in: 14 days
+    paths: [dist-parts/]
+
+# The laid out folders of a build by hand on main, the store folder included.
+build-windows-x64:
+  stage: release
   image: $XWIN_IMAGE
-  needs: [release-part, lint, notices, clippy-tests, clippy, doc, secret-scan]
+  needs: [release-part, store-build, lint, notices, clippy-tests, clippy, doc, secret-scan]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   script:
     - sh ci/build-release.sh assemble
   artifacts:
@@ -190,15 +244,25 @@ build-windows-x64:
 # notes need.
 creative-downloads:
   stage: release
-  extends: [.cdl, .release-tag]
+  extends: .cdl
   image: $XWIN_IMAGE
-  needs: [lint, notices, clippy-tests, clippy, doc, secret-scan, build-windows-x64]
+  tags: [docker]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $CI_COMMIT_REF_PROTECTED == "true"
+  # In the pipeline of a pushed tag none of them runs.
+  needs:
+    - {job: release-part, optional: true}
+    - {job: lint, optional: true, artifacts: false}
+    - {job: notices, optional: true, artifacts: false}
+    - {job: clippy-tests, optional: true, artifacts: false}
+    - {job: clippy, optional: true, artifacts: false}
+    - {job: doc, optional: true, artifacts: false}
+    - {job: secret-scan, optional: true, artifacts: false}
+  # The merge request proved something else, and a pipeline that builds and publishes was started.
+  allow_failure: {exit_codes: [76]}
   interruptible: false
   resource_group: creative-downloads
-  variables:
-    GIT_DEPTH: "0"
   script:
-    - sh ci/release-notes.sh "$CI_COMMIT_TAG" > release-notes.md
-    - sh ci/publish-creative-downloads.sh release-notes.md
+    - sh ci/publish-release.sh
   artifacts:
     paths: [publish.json, release-notes.md]

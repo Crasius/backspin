@@ -204,6 +204,14 @@
     "open": "Abrir cuenta",
     "leaving": "{only, plural, one {{only} clip está solo en Backspin Cloud. Se podrá reproducir de nuevo cuando inicies sesión.} many {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.} other {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.}}"
   },
+  "restore": {
+    "adding": "Agregando tus clips de Backspin Cloud a esta biblioteca: {done} de {total}.",
+    "missing": "{count, plural, one {Falta {count} clip en esta biblioteca} many {Faltan {count} clips en esta biblioteca} other {Faltan {count} clips en esta biblioteca}}",
+    "missing_hint": "Guardados en Backspin Cloud.",
+    "add": "Agregar a la biblioteca",
+    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta otra vez por su cuenta.",
+    "not_written": "no se pudo escribir en la carpeta de los clips ({error})"
+  },
   "status": {
     "title": "Estado",
     "upload": "Subir clips",

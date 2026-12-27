@@ -135,6 +135,16 @@
     "keys_stored": "Guardadas. Escribe ambas para reemplazarlas.",
     "connection": "Conexión"
   },
+  "restore": {
+    "title": "Clips en este bucket",
+    "hint": "Agrega los que faltan en esta biblioteca.",
+    "add": "Agregar a la biblioteca",
+    "reading": "Leyendo el bucket…",
+    "adding": "Agregando clips a esta biblioteca: {done} de {total}.",
+    "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
+    "failed": "No se agregaron todos los clips: {why}",
+    "not_written": "No se pudo escribir en la carpeta de los clips ({error})"
+  },
   "missing": {
     "provider": "Elige un proveedor.",
     "endpoint": "Completa el endpoint.",

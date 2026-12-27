@@ -1,13 +1,12 @@
 //! What a clip of the library lost beside its video, its picture or its input track, comes back from
 //! the cloud (`super`, module doc): of a clip only in the cloud, and of one whose video here is still
-//! the one that is there.
+//! the one that is there. An input track that was removed does not, also while it still lies there.
 //!
 //! **Another PC** with the same clip may have replaced a file there since. The copy here then names
 //! the new object ([`follow`]), or a delete here would miss it and it would hold space for good.
 //! What this PC sent stays noted as it was, so the two never send their files in turns.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use bsp_addon_kit::beside::put;
 use bsp_addon_kit::restore::in_lanes;
@@ -68,27 +67,30 @@ pub(super) fn run(
         .chain(away)
         .map(|entry| (entry.id, entry))
         .collect();
-    let mut missing: Vec<(PathBuf, &Stored)> = Vec::new();
+    let mut missing: Vec<(&ClipEntry, &str, &Stored)> = Vec::new();
     for clip in clips {
         let entry = named.get(&clip.video.id).and_then(|id| library.get(id));
         let Some(entry) = entry else { continue };
         follow(entry, clip);
         for extension in [PICTURE, INPUT] {
-            let path = entry.video_path.with_extension(extension);
-            if let Some(stored) = clip.beside.get(extension).filter(|_| !path.exists()) {
-                missing.push((path, stored));
-            }
+            let is_missing = !entry.video_path.with_extension(extension).exists();
+            let was_removed = extension == INPUT && entry.sidecar.input_removed;
+            let stored = clip.beside.get(extension).filter(|_| is_missing && !was_removed);
+            missing.extend(stored.map(|stored| (*entry, extension, stored)));
         }
     }
     if !missing.is_empty() {
         tracing::info!("{} files beside clips of the library are missing here.", missing.len());
     }
     for batch in missing.chunks(BATCH) {
-        let files = Files::of(target, batch.iter().map(|(_, stored)| *stored))?;
-        let brought = in_lanes(batch, |(path, stored)| {
-            files.read(Some(stored)).map(|bytes| bytes.iter().for_each(|bytes| put(path, bytes)))
+        let files = Files::of(target, batch.iter().map(|(.., stored)| *stored))?;
+        let brought = in_lanes(batch, |(entry, extension, stored)| {
+            if let Some(bytes) = files.read(Some(stored))? {
+                put(entry, extension, &bytes);
+            }
+            Ok(())
         });
-        brought.into_iter().collect::<Result<(), _>>()?;
+        brought.into_iter().collect::<Result<(), Kept>>()?;
     }
     Ok(())
 }

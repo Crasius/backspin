@@ -204,7 +204,7 @@ fn bring_back(
     let progress = Progress::new();
     let transfer = Transfer::new(line, &pace, &progress);
     // First: once the video is here its copy goes, with all that lies beside it.
-    bring(line, copy, &entry.video_path).map_err(|error| kept!("clip.not_brought_back", error))?;
+    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
     let proven = match transfer.download_told(copy, &entry.video_path, told) {
         Ok(downloaded) => downloaded.proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
@@ -279,8 +279,7 @@ fn fetch(
         path: &entry.video_path,
         bitrate: stream::bitrate_of(copy.size, entry.sidecar.duration),
     };
-    bring(line.as_ref(), copy, &entry.video_path)
-        .map_err(|error| kept!("clip.not_fetched", error))?;
+    bring(line.as_ref(), copy, entry).map_err(|error| kept!("clip.not_fetched", error))?;
     let env = stream::env(site, StreamSetup::default());
     let (source, handle) = RemoteSource::open(line, site.cache(settings), &streamed, env)
         .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;

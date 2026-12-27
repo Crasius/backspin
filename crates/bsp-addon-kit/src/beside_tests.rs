@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::target::fake::{Call, FakeTarget};
+use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::wait::Timing;
 use bsp_model::time::{ManualClock, Timestamp};
 use bsp_store::library::{self, input};
@@ -85,11 +86,15 @@ impl Shelf {
     }
 
     fn send(&self, stays_in_use: &StaysInUse) -> Result<(), TransferError> {
+        self.send_to(&self.place, stays_in_use)
+    }
+
+    fn send_to(&self, place: &dyn Target, stays_in_use: &StaysInUse) -> Result<(), TransferError> {
         let seat = Row::new(Places::One).seat(Timing::Speed(1), false);
         let sender = Sender {
             addon: &self.addon,
             target_id: &self.target,
-            target: &self.place,
+            target: place,
             clock: &self.clock,
             seat: &seat,
             checksum: false,
@@ -195,7 +200,7 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
 fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
     let shelf = Shelf::new("bring", &[]);
     let (copy, video) = (shelf.copy(), &shelf.entry.video_path);
-    bring(&shelf.place, &copy, video).unwrap();
+    bring(&shelf.place, &copy, &shelf.entry).unwrap();
     assert!(!input::input_path(video).exists(), "the place has none");
     for extension in ["mp4", "jpg", "bspinput", "json", "bsplayout"] {
         let object = format!("old folder/Test/clip.{extension}");
@@ -204,8 +209,8 @@ fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
     shelf.write("jpg", b"own");
     let away = TargetError::new(Problem::Unreachable, "away");
     shelf.place.fail_next(Call::Stat, 1, &away);
-    assert!(bring(&shelf.place, &copy, video).is_err());
-    bring(&shelf.place, &copy, video).unwrap();
+    assert!(bring(&shelf.place, &copy, &shelf.entry).is_err());
+    bring(&shelf.place, &copy, &shelf.entry).unwrap();
     assert_eq!(fs::read(input::input_path(video)).unwrap(), b"bspinput");
     assert_eq!(fs::read(video.with_extension("jpg")).unwrap(), b"own");
 
@@ -214,7 +219,8 @@ fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
 }
 
 /// A trim that left the clip without an input track takes the old one from the place, where the new
-/// video took the old one's name; the same video sent again takes nothing.
+/// video took the old one's name; one that cannot go stays named, so it goes later. The same video
+/// sent again takes nothing.
 #[test]
 fn an_input_track_of_the_video_before_goes() {
     let place = Arc::new(FakeTarget::new());
@@ -223,11 +229,69 @@ fn an_input_track_of_the_video_before_goes() {
     place.put_object(object, b"track");
     let mut before = shelf.copy();
     before.sent.insert(INPUT.to_owned(), 5);
-    let same = CloudCopy { sent: BTreeMap::new(), ..before.clone() };
-    drop_old_input(&*place, Some(&before), &same);
-    drop_old_input(&*place, None, &same);
+    let mut same = CloudCopy { sent: BTreeMap::new(), ..before.clone() };
+    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut same);
+    drop_old_input(&*place, (&shelf.entry, None), &mut same);
     assert_eq!(place.objects(), [object]);
-    let trimmed = CloudCopy { file_modified: WallTime::from_unix_millis(9), ..same };
-    drop_old_input(&*place, Some(&before), &trimmed);
-    assert_eq!(place.deleted(), 1);
+    let mut trimmed = CloudCopy { file_modified: WallTime::from_unix_millis(9), ..same };
+    place.fail_next(Call::Delete, 1, &TargetError::new(Problem::Unreachable, "away"));
+    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut trimmed);
+    assert!(trimmed.sent.contains_key(INPUT) && place.deleted() == 0);
+    trimmed.sent.clear();
+    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut trimmed);
+    assert_eq!((place.deleted(), trimmed.sent.len()), (1, 0));
+}
+
+/// Regression: "Remove input data" left the track at the place, and it came back from there. It goes
+/// from there with the job that sends the marked sidecar; until it went the copy names it, and
+/// nothing brings it back. Where names are keys and where the place names its objects.
+#[test]
+fn a_removed_input_track_goes_from_the_place_and_never_comes_back() {
+    for beside in [&[][..], &[("jpg", "id-2"), ("json", "id-3")]] {
+        let shelf = Shelf::new("removed", beside);
+        shelf.write("bspinput", b"track");
+        shelf.send(&|_| false).unwrap();
+        let object = shelf.copy().sibling(INPUT).unwrap();
+        assert!(shelf.place.object(&object).is_some() && !shelf.is_behind());
+
+        let entry = input::remove_input(&shelf.entry).unwrap();
+        assert!(shelf.is_behind());
+        bring(&shelf.place, &shelf.copy(), &entry).unwrap();
+        put(&shelf.entry, INPUT, b"track");
+        let track = input::input_path(&entry.video_path);
+        assert!(!track.exists(), "though it still lies there");
+
+        // A key that may not delete: this clip waits, the uploads go on, and the mark is up.
+        shelf.place.fail_next(Call::Delete, 1, &TargetError::new(Problem::KeysRefused, "no"));
+        let refused = shelf.send(&|_| false).unwrap_err();
+        assert!(matches!(refused, TransferError::Target(error) if error.is(Problem::Rejected)));
+        let copy = shelf.copy();
+        let sidecar = shelf.place.object(&copy.sibling(SIDECAR).unwrap()).unwrap();
+        assert!(String::from_utf8(sidecar).unwrap().contains("input_removed"));
+        assert_eq!(copy.sibling(INPUT).as_ref(), Some(&object));
+        assert!(shelf.is_behind(), "it goes with the next job");
+
+        shelf.send(&|_| false).unwrap();
+        assert!(shelf.place.object(&object).is_none() && !shelf.copy().sent.contains_key(INPUT));
+        assert!(!shelf.copy().beside.contains_key(INPUT) && !shelf.is_behind());
+    }
+}
+
+/// The same on a network share, whose files the add-on keeps through this module alone.
+#[test]
+fn a_removed_input_track_goes_from_a_share() {
+    let shelf = Shelf::new("removed-share", &[]);
+    let folder = shelf.dir.join("share");
+    fs::create_dir_all(&folder).unwrap();
+    let share = ShareTarget::new(&folder.to_string_lossy(), None).unwrap();
+    shelf.write("bspinput", b"track");
+    shelf.send_to(&share, &|_| false).unwrap();
+    let there = input::input_path(&folder.join(VIDEO));
+    assert_eq!(fs::read(&there).unwrap(), b"track");
+
+    let entry = input::remove_input(&shelf.entry).unwrap();
+    bring(&share, &shelf.copy(), &entry).unwrap();
+    assert!(!input::input_path(&entry.video_path).exists() && there.exists());
+    shelf.send_to(&share, &|_| false).unwrap();
+    assert!(!there.exists() && there.with_extension("json").exists() && !shelf.is_behind());
 }

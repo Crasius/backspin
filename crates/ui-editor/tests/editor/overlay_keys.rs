@@ -635,7 +635,9 @@ fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
     rig.harness.run_steps(2);
     assert!(!track.exists(), "the companion file is gone");
     assert!(rig.clip_path().exists(), "the video stays");
-    assert_eq!(written(&mut rig).sidecar.overlay, None, "and the clip's own overlay with the data");
+    let sidecar = written(&mut rig).sidecar;
+    assert_eq!(sidecar.overlay, None, "and the clip's own overlay with the data");
+    assert!(sidecar.input_removed, "no copy brings it back");
     assert_eq!(rig.places().lane, Rect::NOTHING, "the lane leaves");
     assert!(rig.harness.query_by_role_and_label(Role::Heading, "Overlay").is_none());
     assert!(rig.harness.query_by_label("Look of").is_none());

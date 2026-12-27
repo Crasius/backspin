@@ -7,7 +7,7 @@ use std::path::Path;
 
 use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE};
 use bsp_model::stats::RecorderState;
-use bsp_store::library::input::input_path;
+use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{self, ClipEntry, CopyPatch, update_sidecar};
 
 use super::restore_tests::{library_of, set_up_again};
@@ -150,4 +150,44 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     running.done(running.invoke(DELETE_REMOTE, 2)).expect("the copy goes");
     assert_eq!(rig.service.now().objects.len(), 0);
     running.stop();
+}
+
+/// Regression: input data the user removed stayed in the cloud, and the next look there brought it
+/// back to this PC. It goes from the cloud, and neither the look before that nor a PC that was set
+/// up again gets it.
+#[test]
+fn net_removed_input_goes_from_the_cloud_and_never_comes_back() {
+    let rig = Rig::signed_in(GB);
+    let video = rig.clip(1, 300_000);
+    fs::write(input_path(&video), b"track").expect(OWN);
+    let running = sending(&rig);
+    running.changed(1);
+    running.stop();
+    let track = Rig::copy(&video).expect("it is up").beside["bspinput"].clone();
+
+    remove_input(&library::read_entry(&video).expect(OWN)).expect("it goes here");
+    // With the track still in the cloud, for the game holds the job that deletes it, a look there
+    // brings back the picture that was lost and not the track.
+    let picture = video.with_extension("jpg");
+    fs::remove_file(&picture).expect(OWN);
+    let running = rig.run(Some(in_game()));
+    running.until(|_page| picture.is_file());
+    running.stop();
+    assert!(!input_path(&video).exists() && rig.service.now().objects.contains_key(&track));
+
+    let label = format!("clip 1.{}.json", Rig::copy(&video).expect("it is up").object);
+    let running = sending(&rig);
+    rig.service.until("the track is gone and the mark is up", |state| {
+        let is_up = names(state).keys().any(|name| name.ends_with(&label));
+        is_up && state.objects.len() == 3 && !state.objects.contains_key(&track)
+    });
+    running.stop();
+    assert!(!Rig::copy(&video).expect("it is up").beside.contains_key("bspinput"));
+
+    set_up_again(&rig);
+    let running = rig.run(Some(in_game()));
+    running.until(|page| page.adding.is_none() && library_of(&rig).remote_only.len() == 1);
+    running.stop();
+    let back = clip(&rig, 1);
+    assert!(back.sidecar.input_removed && !input_path(&back.video_path).exists());
 }

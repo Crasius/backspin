@@ -66,6 +66,11 @@ fn only_what_is_here_and_changed_is_behind() {
     copy.sent = sent.map(|(extension, mark)| (extension.to_owned(), mark)).into();
     assert!(names(&entry, &copy, true).is_empty() && names(&entry, &copy, false).is_empty());
 
+    let mut removed = entry.clone();
+    removed.sidecar.input_removed = true;
+    assert_eq!(names(&removed, &copy, true), [SIDECAR], "never the file, if it is still here");
+    assert!(holds_removed_input(&removed, &copy) && !holds_removed_input(&entry, &copy));
+
     fs::write(&picture, b"another").unwrap();
     entry.sidecar.favourite = true;
     assert_eq!(names(&entry, &copy, false), [PICTURE, SIDECAR]);

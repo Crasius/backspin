@@ -233,13 +233,14 @@ fn upload(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     keep_picture(&*bench.clock, entry, "the upload");
     let picture = picture::picture_path(&entry.video_path);
     let input = input::input_path(&entry.video_path);
-    let copy = transfer
+    let has_input = !entry.sidecar.input_removed && input.is_file();
+    let mut copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.config.id,
             video: &entry.video_path,
             picture: picture.is_file().then_some(picture.as_path()),
-            input: input.is_file().then_some(input.as_path()),
+            input: has_input.then_some(input.as_path()),
             sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
@@ -248,12 +249,12 @@ fn upload(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
     let before = CloudCopy::on(&entry.sidecar, &bench.config.id);
-    let recorded = record(entry, copy.clone(), &bench.config.name)
+    drop_old_input(&*bench.target, (entry, before.as_ref()), &mut copy);
+    let recorded = record(entry, copy, &bench.config.name)
         .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
-    drop_old_input(&*bench.target, before.as_ref(), &copy);
     let removed = verified && release(bench, &recorded);
     Ok(Stored { verified, removed })
 }

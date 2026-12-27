@@ -19,8 +19,8 @@ use bsp_model::addon::AddonId;
 use bsp_model::scratch;
 use bsp_model::time::{ManualClock, Timestamp};
 use bsp_model::units::ByteSize;
-use bsp_store::library::input::input_path;
-use bsp_store::library::{read_listed, rename, update_sidecar};
+use bsp_store::library::input::{input_path, remove_input};
+use bsp_store::library::{read_listed, rename, replace_video, update_sidecar};
 
 use super::*;
 use crate::upload::work::{self, Bench, Job, Outcome};
@@ -321,8 +321,62 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert!(matches!(steps.last(), Some(Step::Ended { added: 0, why: None })), "{steps:?}");
     assert_eq!(fs::read(input_path(&back.video_path)).unwrap(), track, "in the same look");
 
+    // Removed for good: it still lies there, and neither a clip that is here nor a library that
+    // comes back takes it; then it goes, and the clip stays without one.
+    remove_input(&read_listed(&old.video_path).unwrap()).unwrap();
+    let steps = restored(&paths, &uploader.config, &target);
+    assert!(matches!(steps.last(), Some(Step::Ended { added: 0, why: None })), "{steps:?}");
+    assert!(
+        !input_path(&old.video_path).exists() && names().contains(&"my/test/Old.bspinput".into())
+    );
+    assert_eq!((uploader.follow(), uploader.follow()), (1, 0));
+    assert!(!names().contains(&"my/test/Old.bspinput".into()));
+    objects.lock().unwrap().insert("my/test/Old.bspinput".to_owned(), b"a track".to_vec());
+    fs::remove_dir_all(paths.clips_dir()).unwrap();
+    let steps = restored(&paths, &uploader.config, &target);
+    assert!(matches!(steps.last(), Some(Step::Ended { added: 2, why: None })), "{steps:?}");
+    assert!(!input_path(&old.video_path).exists());
+    assert_eq!((uploader.follow(), uploader.follow()), (1, 0), "the copy that came back names it");
+
     let copy = CloudCopy::on(&read_listed(&back.video_path).unwrap().sidecar, &uploader.config.id);
     delete_copy(&target, &copy.unwrap()).unwrap();
-    assert_eq!(names(), ["my/test/Old.bspinput", "my/test/Old.json", "my/test/Old.mp4"]);
+    assert_eq!(names(), ["my/test/Old.json", "my/test/Old.mp4"]);
+    drop(fs::remove_dir_all(&dir));
+}
+
+/// A video replaced by one without an input track gets none of the old one's from the bucket: not
+/// before it went up, not after, though a delete there broke off.
+#[test]
+fn a_new_video_never_gets_the_track_of_the_old_one() {
+    scratch::declare();
+    let dir = std::env::temp_dir().join(format!("bsp-s3-trim-{}", std::process::id()));
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let objects = Objects::default();
+    let video = paths.clips_dir().join("test").join("Ace.mp4");
+    fs::create_dir_all(video.parent().unwrap()).unwrap();
+    fs::write(&video, b"the whole video").unwrap();
+    let id = u128::from(std::process::id()) << 64 | 9;
+    fs::write(video.with_extension("json"), sidecar(id, "Ace")).unwrap();
+    fs::write(input_path(&video), b"track").unwrap();
+    let uploader = Uploader { paths: &paths, config: config_of(bucket(&objects), "my") };
+    let upload = || uploader.run(Job::Clip(Box::new(library::read_entry(&video).unwrap())));
+    let track_is_there = || objects.lock().unwrap().contains_key("my/test/Ace.bspinput");
+    upload();
+    assert!(track_is_there());
+
+    let new = video.with_file_name("new.tmp");
+    fs::write(&new, b"a part").unwrap();
+    replace_video(&library::read_entry(&video).unwrap(), &new, |_| {}).unwrap();
+    let target = target_of(&uploader.config);
+    let looks = || {
+        let steps = restored(&paths, &uploader.config, &target);
+        assert!(matches!(steps.last(), Some(Step::Ended { added: 0, why: None })), "{steps:?}");
+        assert!(!input_path(&video).exists());
+    };
+    looks();
+    upload();
+    assert!(!track_is_there());
+    objects.lock().unwrap().insert("my/test/Ace.bspinput".to_owned(), b"track".to_vec());
+    looks();
     drop(fs::remove_dir_all(&dir));
 }

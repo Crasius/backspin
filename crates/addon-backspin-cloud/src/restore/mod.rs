@@ -14,7 +14,8 @@
 //!   user's word ([`Wanted::Everything`]) brings them back too. On a PC that used the account before
 //!   this file was kept nobody can tell the two apart: there the first look only counts.
 //! - **A clip that is here** and lost its picture or its input track gets it back in the same look
-//!   (`complete`); the counts are of the missing clips alone.
+//!   (`complete`); the counts are of the missing clips alone. An input track that was removed stays
+//!   out in both cases, and the copy names it until it is deleted there (`bsp_addon_kit::beside`).
 //! - **How far it is** is told from the first clip on, about a hundred times in a look
 //!   ([`Batch::told`]).
 //! - **How.** The service signs the addresses of the small files of [`BATCH`] clips in one call, the
@@ -255,7 +256,8 @@ impl Batch<'_, '_> {
         let put = in_lanes(&wanted, |(clip, sidecar, json)| {
             told();
             let picture = files.read(clip.beside.get(PICTURE))?;
-            let input = files.read(clip.beside.get(INPUT))?;
+            let input = clip.beside.get(INPUT).filter(|_| !sidecar.input_removed);
+            let input = files.read(input)?;
             let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
             let copy = clip.copy(account, sidecar).into_copy_of(addon_id(), LABEL);
             add_remote(self.paths, json, (stem_of(&clip.video.name), beside), &copy)

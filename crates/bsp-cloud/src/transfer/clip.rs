@@ -11,6 +11,7 @@
 //! without one and opens slower.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 
 use bsp_i18n::text;
@@ -99,8 +100,16 @@ impl UploadingClip<'_, '_> {
         for (extension, file) in files {
             let Some(file) = file.filter(|_| !held(&copy, extension)) else { continue };
             let name = object_name(file)?;
-            let Sent { object, mark } =
-                Small(&self.0).file((extension, file), Name::New(&name), clip.checksum)?;
+            let sent = Small(&self.0).file((extension, file), Name::New(&name), clip.checksum);
+            let Sent { object, mark } = match sent {
+                // The user removed the input data while the video went.
+                Err(TransferError::File { source, .. })
+                    if extension == INPUT && source.kind() == io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                sent => sent?,
+            };
             if let Some(mark) = mark {
                 copy.sent.insert(extension.to_owned(), mark);
             }

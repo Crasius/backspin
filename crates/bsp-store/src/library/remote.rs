@@ -1,6 +1,8 @@
 //! A clip that lies whole on an add-on's target and that this PC does not know joins the library
 //! as a clip only on that copy ([`add_remote`]): its sidecar, its picture and its input track are
-//! written, its video stays where it is. So a library comes back on another PC, or after the clips folder was lost.
+//! written, its video stays where it is. So a library comes back on another PC, or after the clips
+//! folder was lost. An input track that still lies there though the sidecar says it was removed stays
+//! out.
 //!
 //! The sidecar is the one that went up with the clip, kept as JSON, so what a newer version wrote
 //! into it stays. Its copies are replaced by the one the caller found: the others name places as
@@ -53,7 +55,7 @@ pub fn add_remote(
     if let Some(picture) = beside.picture {
         atomic::write(&picture::picture_path(&video_path), picture)?;
     }
-    if let Some(input) = beside.input {
+    if let Some(input) = beside.input.filter(|_| !sidecar.input_removed) {
         atomic::write(&input::input_path(&video_path), input)?;
     }
     atomic::write_json(&video_path.with_extension("json"), &Value::Object(file))?;
@@ -69,6 +71,7 @@ mod tests {
     use std::fs;
 
     use bsp_model::clip::ClipKind;
+    use bsp_model::ids::ClipId;
     use bsp_model::units::ByteSize;
 
     use super::*;
@@ -106,6 +109,11 @@ mod tests {
         let file: Value = serde_json::from_slice(&fs::read(&added.sidecar_path).unwrap()).unwrap();
         assert_eq!(file["from_a_newer_version"], 7);
         assert_eq!(scan(&paths).remote_only, [added]);
+
+        let removed = Sidecar { id: ClipId::from_u128(3), input_removed: true, ..own };
+        let json_of_it = serde_json::to_vec(&removed).unwrap();
+        let without = add_remote(&paths, &json_of_it, ("Quiet", beside), &copy).unwrap();
+        assert!(!input::input_path(&without.video_path).exists(), "it lies there, but was removed");
 
         let out = add_remote(&paths, &json, ("../../up", Beside::default()), &copy).unwrap();
         assert_eq!(out.video_path.parent(), Some(&*game), "a name leads out of no folder");

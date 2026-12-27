@@ -10,14 +10,14 @@
 //!   last, so a video with one beside it is whole; anything else in the bucket is no clip.
 //! - **What is missing** is a clip whose video no sidecar here names and whose id no clip here has.
 //! - **A clip that is here** and lost its picture or its input track gets it back first
-//!   (`bsp_addon_kit::beside`); the counts are of the missing clips alone.
+//!   (`bsp_addon_kit::beside`); the counts are of the missing clips alone. An input track that was
+//!   removed stays out in both cases, and the copy names it until it is deleted there.
 //! - **How.** The files beside the videos of [`BATCH`] clips are read side by side
 //!   (`bsp_addon_kit::restore`), newest clips first, on connections of its own. The app hears of
 //!   each batch, so the library fills while it goes on. What was added stays when a call fails, and
 //!   the next click goes on from there. It never waits for a game.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_addon_kit::beside::put;
@@ -76,6 +76,8 @@ struct Read<'a> {
     clip: &'a BucketClip,
     id: ClipId,
     json: Vec<u8>,
+    /// Whether the input track was removed, though it may still lie there.
+    input_removed: bool,
     copy: ClipCopy,
 }
 
@@ -138,27 +140,27 @@ impl Restore<'_> {
             copy_of(entry).is_some_and(|copy| copy.matches_video(entry.size, entry.modified))
         };
         let library = here.iter().filter(of_video).chain(away);
-        let videos: HashMap<String, &Path> = library
-            .filter_map(|entry| Some((copy_of(entry)?.object, entry.video_path.as_path())))
-            .collect();
-        let lost = clips.iter().filter_map(|clip| Some((clip, *videos.get(&clip.video.object)?)));
+        let named: HashMap<String, &ClipEntry> =
+            library.filter_map(|entry| Some((copy_of(entry)?.object, entry))).collect();
+        let lost = clips.iter().filter_map(|clip| Some((clip, *named.get(&clip.video.object)?)));
         let lost: Vec<_> = lost
-            .flat_map(|(clip, video)| {
+            .flat_map(|(clip, entry)| {
+                let input = clip.input.as_ref().filter(|_| !entry.sidecar.input_removed);
                 [
-                    (video.with_extension(PICTURE), clip.picture.as_ref(), SMALL_MOST),
-                    (video.with_extension(INPUT), clip.input.as_ref(), INPUT_MOST),
+                    (entry, PICTURE, clip.picture.as_ref(), SMALL_MOST),
+                    (entry, INPUT, input, INPUT_MOST),
                 ]
             })
-            .filter_map(|(path, listed, most)| Some((path, listed?, most)))
-            .filter(|(path, ..)| !path.exists())
+            .filter_map(|(entry, extension, listed, most)| Some((entry, extension, listed?, most)))
+            .filter(|(entry, extension, ..)| !entry.video_path.with_extension(extension).exists())
             .collect();
-        let brought = in_lanes(&lost, |(path, listed, most)| {
+        let brought = in_lanes(&lost, |(entry, extension, listed, most)| {
             if self.stop.stopped() {
                 return Ok(());
             }
             let bytes = self.whole(listed, *most)?;
             if let Some(bytes) = &bytes {
-                put(path, bytes);
+                put(entry, extension, bytes);
             }
             Ok(())
         });
@@ -190,7 +192,7 @@ impl Restore<'_> {
                 Some(picture) => self.whole(picture, SMALL_MOST)?,
                 None => None,
             };
-            let input = match &read.clip.input {
+            let input = match read.clip.input.as_ref().filter(|_| !read.input_removed) {
                 Some(input) => self.whole(input, INPUT_MOST)?,
                 None => None,
             };
@@ -219,7 +221,8 @@ impl Restore<'_> {
             Ok(sidecar) => {
                 let copy = clip.copy(&self.config.id, &sidecar, self.now);
                 let copy = copy.into_copy(&self.config.name);
-                Ok(Some(Read { clip, id: sidecar.id, json, copy }))
+                let (id, input_removed) = (sidecar.id, sidecar.input_removed);
+                Ok(Some(Read { clip, id, json, input_removed, copy }))
             }
             Err(error) => {
                 tracing::warn!("The sidecar of {} does not read: {error}", clip.video.object);

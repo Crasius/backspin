@@ -12,7 +12,9 @@
 //! - The digest leaves out what the keeping of copies itself writes into a sidecar (its copies, the
 //!   marks of a clip brought back or moved away, the version), or each upload would ask for the
 //!   next one.
-//! - A file that is gone here stays on the target: the copy is there to bring it back.
+//! - A file that is gone here stays on the target: the copy is there to bring it back. An input track
+//!   the sidecar says was removed (`Sidecar::input_removed`) is the exception: it has to go there
+//!   too ([`holds_removed_input`]), whatever became of the video here.
 //! - A video here that is not the copy's any more takes its files along when it goes up itself.
 //!
 //! # Labels
@@ -64,14 +66,23 @@ pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'stat
         (PICTURE, picture::picture_path(&entry.video_path)),
         (INPUT, input::input_path(&entry.video_path)),
     ];
+    let removed = entry.sidecar.input_removed;
     let mut behind: Vec<_> = files
         .into_iter()
+        .filter(|(extension, _)| !(removed && *extension == INPUT))
         .filter(|(extension, path)| len_of(path).is_some_and(|len| sent(extension) != Some(len)))
         .collect();
     if sent(SIDECAR) != Some(digest(&entry.sidecar)) {
         behind.push((SIDECAR, entry.sidecar_path.clone()));
     }
     behind
+}
+
+/// Whether the place of `copy` still has the input track that was removed from the clip of `entry`
+/// (module doc).
+pub fn holds_removed_input(entry: &ClipEntry, copy: &CloudCopy) -> bool {
+    let is_there = copy.sent.contains_key(INPUT) || copy.beside.contains_key(INPUT);
+    entry.sidecar.input_removed && is_there
 }
 
 /// The length of the file at `path`; `None` when there is none or nothing in it.

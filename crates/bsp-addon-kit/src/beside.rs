@@ -10,14 +10,21 @@
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
 //!   the clip still has the copy the job began with ([`CopyPatch::Renew`]); a copy deleted meanwhile
 //!   takes what was sent with it.
+//! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same
+//!   job, before anything is sent, and the copy recorded then no longer names it. When the delete
+//!   fails, or the process dies before the copy is recorded, the copy still names it, so the next
+//!   job deletes it again; one that is gone already counts as deleted. A place that refuses the
+//!   delete holds up this clip alone, never the uploads, and everything else is still sent.
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
-//!   here. A file the storage does not have is no failure.
+//!   here. A file the storage does not have is no failure, and a removed input track stays out, also
+//!   while it still lies there.
 //! - **Deleting a copy** ([`delete_copy`]) takes all of it. A video that went up anew without an
-//!   input track, after a trim, leaves none of the old one's there ([`drop_old_input`]).
+//!   input track, after a trim, leaves none of the old one's there ([`drop_old_input`]): it goes
+//!   before the copy is recorded, which names it as long as it could not.
 
 use std::path::{Path, PathBuf};
 
-use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind};
+use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, holds_removed_input};
 use bsp_cloud::source::layout_object;
 use bsp_cloud::target::{ErrorClass, Problem, RemoteRef, Target, TargetError, read_whole};
 use bsp_cloud::transfer::{BesideUpload, TransferError};
@@ -26,7 +33,7 @@ use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, WallTime};
-use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_listed};
+use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, read_listed};
 
 use crate::uploads::jobs::Seat;
 
@@ -58,8 +65,9 @@ impl Behind {
     ) {
         self.resting.retain(|(_, until)| *until > now);
         let is_behind = |entry: &ClipEntry, is_here| {
-            CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target)
-                .is_some_and(|copy| !behind(entry, &copy, is_here).is_empty())
+            CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target).is_some_and(|copy| {
+                holds_removed_input(entry, &copy) || !behind(entry, &copy, is_here).is_empty()
+            })
         };
         let resting = |clip| self.resting.iter().any(|(held, _)| *held == clip);
         let all = here.iter().map(|entry| (entry, true));
@@ -100,7 +108,8 @@ pub struct Sender<'a> {
     pub stays_in_use: &'a StaysInUse,
 }
 
-/// Sends what changed beside the video at `video`, which is here or only on its copy (module doc).
+/// Sends what changed beside the video at `video`, which is here or only on its copy, and deletes a
+/// removed input track there (module doc).
 pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     // Read again: the clip may have changed, or gone, since the library was read.
     let Ok(entry) = read_listed(video) else { return Ok(()) };
@@ -109,17 +118,22 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let found = recorded.find_map(|was| {
         CloudCopy::of_addon(was, with.addon.as_str()).filter(of_us).map(|copy| (was, copy))
     });
-    let Some((was, copy)) = found else { return Ok(()) };
-    let files = behind(&entry, &copy, video.exists());
-    if files.is_empty() {
-        return Ok(());
+    let Some((was, on_file)) = found else { return Ok(()) };
+    let files = behind(&entry, &on_file, video.exists());
+    let mut copy = on_file.clone();
+    // Also beside a changed sidecar: an upload that broke off may have left a track no copy names.
+    let drops =
+        holds_removed_input(&entry, &copy) || (entry.sidecar.input_removed && !files.is_empty());
+    let dropped = if drops { drop_input(with.target, &mut copy) } else { Ok(()) };
+    if files.is_empty() && copy == on_file {
+        return dropped;
     }
     let pace = with.seat.pace(with.clock);
     let transfer = with.seat.transfer(with.target, &pace);
     let upload = BesideUpload { copy: &copy, video, files: &files, checksum: with.checksum };
     let (now, sent) = transfer.upload_beside(&upload);
-    if now == copy {
-        return sent;
+    if now == on_file {
+        return sent.and(dropped);
     }
     let renewed = now.clone().into_copy_of(with.addon.clone(), &was.label);
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
@@ -132,7 +146,28 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
             return Err(TransferError::File { what, source });
         }
     }
-    sent
+    sent.and(dropped)
+}
+
+/// Deletes the input track beside the video of `copy`, which then names it no more, and goes on
+/// naming it when that fails (module doc).
+fn drop_input(line: &dyn Target, copy: &mut CloudCopy) -> Result<(), TransferError> {
+    let Some(object) = copy.sibling(INPUT) else { return Ok(()) };
+    match delete(line, &object) {
+        Ok(()) => {
+            copy.sent.remove(INPUT);
+            copy.beside.remove(INPUT);
+            Ok(())
+        }
+        Err(mut error) => {
+            copy.sent.entry(INPUT.to_owned()).or_insert(0);
+            // A key that may not delete still uploads.
+            if error.class() == ErrorClass::Refused {
+                error.problem = Problem::Rejected;
+            }
+            Err(TransferError::Target(error))
+        }
+    }
 }
 
 /// Deletes the objects of `before` that `now` has others for.
@@ -189,25 +224,34 @@ pub fn delete_copy(line: &dyn Target, copy: &CloudCopy) -> Result<(), TargetErro
     all.flatten().try_for_each(|object| delete(line, &object))
 }
 
-/// The video of a clip went up anew as `now` in the place of `before`, under the same name: an input
-/// track of the video before, which the new one has not, goes (module doc).
-pub fn drop_old_input(line: &dyn Target, before: Option<&CloudCopy>, now: &CloudCopy) {
-    let Some(before) = before.filter(|before| before.object == now.object) else { return };
-    let is_same_video = before.matches_video(now.size, now.file_modified);
-    if is_same_video || !before.sent.contains_key(INPUT) || now.sent.contains_key(INPUT) {
+/// The video of the clip of `entry` went up as `now`, which is not recorded yet, maybe in the place
+/// of `before`: an input track under its name that is not the clip's goes, one of the video before or
+/// one that was removed (module doc).
+pub fn drop_old_input(
+    line: &dyn Target,
+    (entry, before): (&ClipEntry, Option<&CloudCopy>),
+    now: &mut CloudCopy,
+) {
+    let is_of_before = before.is_some_and(|before| {
+        before.object == now.object
+            && !before.matches_video(now.size, now.file_modified)
+            && before.sent.contains_key(INPUT)
+            && !now.sent.contains_key(INPUT)
+    });
+    if !is_of_before && !entry.sidecar.input_removed {
         return;
     }
-    if let Some(object) = now.sibling(INPUT) {
-        delete_or_say(line, &object);
+    if let Err(error) = drop_input(line, now) {
+        tracing::warn!("The old input track of clip {} stays at the place: {error}", entry.id);
     }
 }
 
-/// Brings the picture and the input track of the clip whose video is or goes at `video` back from
-/// `copy`, as far as they are missing here (module doc). `Err` is a line or a place that does not
+/// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are missing here (module doc). `Err` is a line or a place that does not
 /// answer, where the video would not come either; a file the place cannot give fails nothing.
-pub fn bring(line: &dyn Target, copy: &CloudCopy, video: &Path) -> Result<(), Kept> {
-    for extension in [PICTURE, INPUT] {
-        let path = video.with_extension(extension);
+pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(), Kept> {
+    let input = (!entry.sidecar.input_removed).then_some(INPUT);
+    for extension in [Some(PICTURE), input].into_iter().flatten() {
+        let path = entry.video_path.with_extension(extension);
         let Some(object) = copy.sibling(extension).filter(|_| !path.exists()) else { continue };
         let bytes = match read_whole(line, &object, LARGEST) {
             Ok(Some(bytes)) => bytes,
@@ -220,14 +264,20 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, video: &Path) -> Result<(), Ke
                 continue;
             }
         };
-        put(&path, &bytes);
+        put(entry, extension, &bytes);
     }
     Ok(())
 }
 
-/// Writes a file that was missing beside a video.
-pub fn put(path: &Path, bytes: &[u8]) {
-    if let Err(error) = bsp_store::atomic::write(path, bytes) {
+/// Writes the file with `extension` that was missing beside the video of `entry`; an input track only
+/// while it was not removed meanwhile.
+pub fn put(entry: &ClipEntry, extension: &str, bytes: &[u8]) {
+    let written = if extension == INPUT {
+        input::put_back(entry, bytes).map(|_is_written| ())
+    } else {
+        bsp_store::atomic::write(&entry.video_path.with_extension(extension), bytes)
+    };
+    if let Err(error) = written {
         tracing::warn!("A clip's file is not brought back: {error}");
     }
 }

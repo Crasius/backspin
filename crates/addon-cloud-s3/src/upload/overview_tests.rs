@@ -335,8 +335,6 @@ fn the_page_follows_the_queue_from_the_game_to_the_end() {
     rounds.open_the_gates();
     let page = rounds.until(|page| page.going.len() == 8);
     assert_eq!((&page.state, page.queued), (&State::Going(None), Some(2)));
-    let titles: Vec<&str> = page.going.iter().map(|going| going.title.as_str()).collect();
-    assert!(titles.iter().all(|title| title.starts_with("Clip ")), "{titles:?}");
     let run = page.run.expect("clips go");
     assert!(run.total >= 500_000 && run.sent < run.total, "all ten: {run:?}");
     let page = rounds.says(Mail::View(Ask::Pause(true)));

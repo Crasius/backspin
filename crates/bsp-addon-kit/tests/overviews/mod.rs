@@ -1,22 +1,11 @@
 //! The states of the Uploads card (`bsp_addon_kit::view::uploads`) for the page tests of the add-ons
 //! that show it: each add-on draws them on its own page, so they are written once here.
 
-use bsp_addon_kit::uploads::overview::{Details, Failed, Going, Left, Overview, Run, Share, State};
+use bsp_addon_kit::uploads::overview::{Details, Failed, Left, Overview, Run, Share, State};
 use bsp_cloud::gate::WaitReason;
 use bsp_model::units::Bitrate;
 
 const GB: u64 = 1_000_000_000;
-
-const TITLES: [&str; 8] = [
-    "Ace on Mirage",
-    "Triple kill",
-    "The clutch that nobody in the whole lobby saw coming, with the last bullet of the last round",
-    "Clip",
-    "Match point",
-    "Quad kill",
-    "Double kill",
-    "Defuse with 0.2 s left",
-];
 
 /// Everything is up.
 pub fn idle() -> Overview {
@@ -25,15 +14,9 @@ pub fn idle() -> Overview {
 
 /// `clips` on their way and `queued` behind them.
 pub fn going(clips: usize, queued: usize) -> Overview {
-    let of = |(at, title): (usize, &&str)| Going {
-        clip: at.to_string(),
-        title: (*title).to_owned(),
-        done: 125 * (at as u64 + 1),
-        total: 1_000,
-    };
     Overview {
         state: State::Going(None),
-        going: TITLES.iter().enumerate().map(of).take(clips).collect(),
+        going: (0..clips).map(|at| at.to_string()).collect(),
         queued: Some(queued),
         run: Some(Run {
             share: Share::of(32, 120),

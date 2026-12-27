@@ -172,8 +172,6 @@
     "figure_queued": "In queue",
     "far": "{sent} of {total} {unit}",
     "far_at": "{sent} of {total} {unit}, {rate}",
-    "percent": "{percent} %",
-    "untitled": "Clip",
     "details": "Input data, titles and pictures",
     "details_far": "{done, number} of {total, plural, one {# clip} other {# clips}}",
     "trouble": "Trying again by itself: {why}",

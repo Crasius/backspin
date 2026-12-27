@@ -27,8 +27,8 @@ fn figures(page: &Harness<'_, Shown>, said: [&str; 3]) {
     }
 }
 
-/// What goes on reads from top to bottom: the line, the figures, how far all of it is and each clip
-/// in the order they started, the files beside videos; a figure nobody knows is no zero.
+/// What goes on reads from top to bottom: the line, the figures, how far all of it is in one bar, the
+/// files beside videos; a figure nobody knows is no zero.
 #[test]
 fn the_card_says_what_goes_on() {
     let page_of = |name: &str| {
@@ -40,9 +40,6 @@ fn the_card_says_what_goes_on() {
     eight.get_by_label("Uploading clips, about 2 min left.");
     figures(&eight, ["Uploading: 8", "In queue: 1,240", "In your bucket: 1,461"]);
     eight.get_by_role_and_label(Role::ProgressIndicator, "3.2 of 12 GB, 740 Mbit/s");
-    let tops = ["Ace on Mirage", "Triple kill", "Clip", "Match point"]
-        .map(|title| eight.get_by_role_and_label(Role::ProgressIndicator, title).rect().top());
-    assert!(tops.is_sorted(), "{tops:?}");
 
     figures(
         &page_of("looking"),

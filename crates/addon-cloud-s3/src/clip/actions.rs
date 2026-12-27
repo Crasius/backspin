@@ -128,8 +128,7 @@ fn upload_place(settings: &CloudSettings, entry: &ClipEntry) -> Option<String> {
 /// clips with one scan at most (`Site::entries`).
 pub(crate) fn offered(site: &Site, clips: &[String]) -> Vec<ClipOffer> {
     let settings = site.settings();
-    let flights: Vec<String> =
-        site.facts.page().overview.going.iter().map(|going| going.clip.clone()).collect();
+    let flights: Vec<String> = site.facts.page().overview.going.clone();
     let found = site.entries(clips.iter().map(String::as_str));
     let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
@@ -359,7 +358,6 @@ pub(crate) fn run(
 mod tests {
     use std::sync::Arc;
 
-    use bsp_addon_kit::uploads::overview::Going;
     use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetCheck};
     use bsp_cloud::target::fake::{Call, FakeTarget};
     use bsp_cloud::target::{Problem, RemoteRef, TargetError};
@@ -463,9 +461,7 @@ mod tests {
         let upload = (UPLOAD_NOW.to_owned(), "Upload to Backblaze B2 (backspin)".to_owned());
         assert_eq!(entries(&site, &clip), [upload]);
         // One of several clips in flight: each of them offers its own stop.
-        let going =
-            |clip: &str| Going { clip: clip.to_owned(), title: String::new(), done: 1, total: 9 };
-        site.facts.page().overview.going = vec![going("another clip"), going(&clip)];
+        site.facts.page().overview.going = vec!["another clip".to_owned(), clip.clone()];
         assert_eq!(entries(&site, &clip), [(STOP_UPLOAD.to_owned(), "Stop upload".to_owned())]);
         site.facts.page().overview.going.clear();
 

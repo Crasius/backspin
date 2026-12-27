@@ -6,8 +6,8 @@
 //! - one line with their state, the time left included, which stands nowhere else;
 //! - the figures in even columns: on their way, in the queue, at the place. One that is not known
 //!   yet is a dash;
-//! - while clips go up, how far all of it is, and a line per clip: its title, a thin bar, its
-//!   percent, in the order they started;
+//! - while clips go up, how far all of it is, in one bar; a single clip's progress is on its card in
+//!   the library;
 //! - the files beside videos that are left to send;
 //! - what an upload waits out now, and what failed, with "Try again".
 //!
@@ -16,25 +16,18 @@
 
 use bsp_i18n::{Text, decimal, integer, t};
 use egui::accesskit::Role;
-use egui::{Align, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::controls::chips::Tone;
-use ui_widgets::controls::slider::progress_bar;
 use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::panel::{ROW_PAD_X, Rows, card, group_title, message_named};
 
 use super::progress::bar;
-use crate::uploads::jobs::CLIPS_AT_ONCE;
 use crate::uploads::measure::MEASURING;
-use crate::uploads::overview::{Details, Failed, Going, Left, Overview, Run, Share, State};
+use crate::uploads::overview::{Details, Failed, Left, Overview, Run, Share, State};
 use crate::uploads::rates::mbit;
-
-/// The height of a clip's line, its bar's width and the room of "100 %" (our own).
-const CLIP_LINE: f32 = 26.0;
-const CLIP_BAR: f32 = 112.0;
-const PERCENT: f32 = 52.0;
 
 /// The card in the add-on's words.
 #[derive(Clone, Copy, Debug)]
@@ -102,10 +95,6 @@ pub fn show(ui: &mut Ui, form: &mut Form, words: &UploadsWords, shown: Shown<'_>
         if let Some(run) = &overview.run {
             let far = far(run);
             captioned(ui, (&far, None), run.share);
-            for going in overview.going.iter().take(CLIPS_AT_ONCE) {
-                clip(ui, going);
-            }
-            ui.add_space(tokens::SPACE_S);
         }
         if let Some(details) = &overview.details {
             rows.part(ui, tokens::SPACE_M);
@@ -266,30 +255,4 @@ fn end_line(ui: &Ui, (right, top): (f32, f32), words: &str, palette: &Palette) -
     let width = line.size().x;
     ui.painter().galley(pos2(right - width, top), line, palette.text_secondary);
     width
-}
-
-/// A clip on its way: its title, cut where the bar begins, and how far it is.
-fn clip(ui: &mut Ui, going: &Going) {
-    let palette = theme::palette(ui.ctx());
-    let size = vec2(ui.available_width(), CLIP_LINE);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let inner = rect.shrink2(vec2(ROW_PAD_X, 0.0));
-    let title = if going.title.is_empty() { t!("uploads.untitled") } else { &going.title };
-    let share = Share::of(going.done, going.total);
-    let bar_left = inner.right() - PERCENT - CLIP_BAR;
-    let room = (bar_left - tokens::SPACE_M - inner.left()).max(0.0);
-    let line = text::line(ui, title, TypeRole::Body.font(), palette.text_secondary, room);
-    let top = inner.center().y - line.size().y / 2.0;
-    let is_cut = line.elided;
-    ui.painter().galley(pos2(inner.left(), top), line, palette.text_secondary);
-    let percent = t!("uploads.percent", percent = share.percent());
-    end_line(ui, (inner.right(), top), &percent, &palette);
-    let slot =
-        Rect::from_min_max(pos2(bar_left, rect.top()), pos2(bar_left + CLIP_BAR, rect.bottom()));
-    let layout = egui::Layout::left_to_right(Align::Center);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(slot).layout(layout));
-    progress_bar(&mut child, Some(share.fraction()), CLIP_BAR, title);
-    if is_cut {
-        response.on_hover_text(title);
-    }
 }

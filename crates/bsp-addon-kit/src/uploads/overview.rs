@@ -40,8 +40,8 @@ pub const SETTLING: Text = text!("uploads.settling");
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overview {
     pub state: State,
-    /// The clips on their way, in the order they started.
-    pub going: Vec<Going>,
+    /// The ids of the clips on their way, in the order they started.
+    pub going: Vec<String>,
     /// The clips that are due and not on their way; `None` before the library was read.
     pub queued: Option<usize>,
     /// The clips of this library with a checked copy at the place; `None` before it was read.
@@ -82,15 +82,6 @@ pub enum State {
     Waiting(String),
     Paused,
     Stopped(String),
-}
-
-/// A clip on its way.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Going {
-    pub clip: String,
-    pub title: String,
-    pub done: u64,
-    pub total: u64,
 }
 
 /// The clips whose files beside the video went in this stretch, of all that are to.
@@ -200,17 +191,10 @@ impl Counting {
         let (done, left) = (look.behind.done(), look.behind.left());
         let share = self.details.step(count(done), count(left));
         let details = (left > 0).then_some(Details { share, done, total: done + left });
-        let entry = |clip| look.entries.iter().find(|entry| entry.id == clip);
-        let going = flights.iter().map(|flight| Going {
-            clip: flight.clip.to_string(),
-            title: entry(flight.clip).map(|entry| entry.sidecar.shown_title()).unwrap_or_default(),
-            done: flight.done,
-            total: flight.total,
-        });
         let mut jobs = look.row.jobs().iter().filter(|job| !job.is_stopping());
         Overview {
             state: state(look, !flights.is_empty(), (queued, left)),
-            going: going.collect(),
+            going: flights.iter().map(|flight| flight.clip.to_string()).collect(),
             queued,
             stored,
             run,

@@ -172,8 +172,6 @@
     "figure_queued": "Warteschlange",
     "far": "{sent} von {total} {unit}",
     "far_at": "{sent} von {total} {unit}, {rate}",
-    "percent": "{percent} %",
-    "untitled": "Clip",
     "details": "Eingabedaten, Titel und Bilder",
     "details_far": "{done, number} von {total, plural, one {# Clip} other {# Clips}}",
     "trouble": "Versucht es von selbst erneut: {why}",

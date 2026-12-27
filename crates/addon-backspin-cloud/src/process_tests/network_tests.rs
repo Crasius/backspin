@@ -19,7 +19,7 @@ const MIB: u64 = 1 << 20;
 
 fn flies(page: &Model, clip: u128) -> bool {
     let id = clip_id(clip).to_string();
-    page.overview.going.iter().any(|flight| flight.clip == id)
+    page.overview.going.contains(&id)
 }
 
 /// The page's rules with the limits `change` makes of them.

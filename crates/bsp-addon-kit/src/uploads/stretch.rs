@@ -32,10 +32,6 @@ impl Share {
         Self(u16::try_from(share).unwrap_or(10_000))
     }
 
-    pub const fn percent(self) -> u16 {
-        self.0 / 100
-    }
-
     pub fn fraction(self) -> f32 {
         f32::from(self.0) / 10_000.0
     }

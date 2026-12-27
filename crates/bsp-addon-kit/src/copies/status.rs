@@ -5,9 +5,10 @@
 //! problem, why a clip was skipped) keeps its cause and is said here, so after a switch of the
 //! language the next round's differ and go out (`crate::language`).
 //!
-//! **The clip's state** says what the user can act on: the clip in flight with
-//! how far it is, the clips asked for and what holds them, the skipped ones with why (the place
-//! unreachable, the file changed) and the ones moved since the program started.
+//! **The clip's state** says what the user can act on: every clip in flight with
+//! how far it is and, over the user's line (`super::Network`), its rate, the clips asked for and what holds them, the skipped ones with why (the place
+//! unreachable, the file changed) and the ones moved since the program started. The status itself has room for one clip in flight
+//! and names the one that started first; the page gets them all (`super::Shown`).
 
 use std::collections::HashSet;
 
@@ -20,8 +21,10 @@ use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 
-use super::Desk;
-use super::control::Moves;
+use super::moves::Moves;
+use super::{Desk, Shown};
+use crate::uploads::jobs::{Running, What};
+use crate::uploads::measure::{MEASURING, Speed};
 
 /// How many moved clips the slots keep (the S3 add-on's number).
 const DONE_KEPT: usize = 32;
@@ -157,12 +160,15 @@ pub(super) fn publish<D: Desk>(
     moves: &mut Moves<D::Mail>,
     reason: Option<WaitReason>,
 ) {
-    let in_flight = moves.running.as_ref().and_then(|running| {
-        let (clip, _) = running.clip?;
-        let (done, total) = running.progress.bytes();
-        let total = if total == 0 { running.size } else { total };
-        Some(InFlight { clip: clip.to_string(), done, total })
-    });
+    let is_networked = desk.network().is_some();
+    let waited_out = moves.row.jobs().iter().find_map(|job| job.progress().problem());
+    if let Some(problem) = waited_out.filter(|_| is_networked) {
+        moves.board.problem(moves.clock.wall_now(), problem);
+    }
+    let flights = flights(is_networked, moves);
+    let in_flight = flights.first().map(|(flight, _)| flight.clone());
+    let runs = |job: &Running| job.what() == What::Measure && !job.is_stopping();
+    let is_measuring = moves.row.jobs().iter().any(runs);
     let place = desk.label().is_some();
     let activity = match () {
         () if !place => Activity::Off,
@@ -171,13 +177,14 @@ pub(super) fn publish<D: Desk>(
         () if in_flight.is_some() => Activity::Working,
         () => Activity::Waiting,
     };
-    let due = u32::try_from(moves.plan.due.len()).unwrap_or(u32::MAX);
-    let waiting = due.saturating_sub(u32::from(in_flight.is_some()));
+    let waiting = moves.plan.due.iter().filter(|due| !moves.row.flies(due.clip)).count();
+    let waiting = u32::try_from(waiting).unwrap_or(u32::MAX);
     let waits_for = match reason {
         _ if in_flight.is_some() || moves.halted.is_some() => None,
         Some(reason) if waiting > 0 || !place || reason != WaitReason::NoRecorder => {
             Some(desk.waits_text(reason).get().to_owned())
         }
+        None if is_measuring => Some(MEASURING.get().to_owned()),
         _ => None,
     };
     let mut failed: Vec<FailedClip> = moves
@@ -191,7 +198,7 @@ pub(super) fn publish<D: Desk>(
         })
         .collect();
     failed.truncate(MAX_FAILED_LISTED);
-    let slots = slots(desk, moves, (in_flight.as_ref(), reason));
+    let slots = slots(desk, moves, (&flights, reason));
     moves.board.show_slots(slots);
     let status = Status {
         activity,
@@ -203,24 +210,54 @@ pub(super) fn publish<D: Desk>(
         space: desk.space(),
         can_delete: desk.can_delete(),
     };
-    desk.show(&status, moves.paused);
+    let speed = speed(desk, moves, &status);
+    let flights: Vec<InFlight> = flights.into_iter().map(|(flight, _)| flight).collect();
+    desk.show(Shown { status: &status, is_paused: moves.paused, flights: &flights, speed });
     moves.board.show_links(desk.links());
     moves.board.show(status);
+}
+
+/// The clips in flight in the order they started, each with its own bytes and, when they are `rated`,
+/// its rate.
+fn flights<M>(rated: bool, moves: &mut Moves<M>) -> Vec<(InFlight, Option<u64>)> {
+    let now = moves.clock.now();
+    let mut flying = Vec::new();
+    let mut flights = Vec::new();
+    for job in moves.row.jobs() {
+        let Some((clip, size)) = job.going() else { continue };
+        flying.push(clip);
+        let (done, total) = job.progress().bytes();
+        let total = if total == 0 { size.as_bytes() } else { total };
+        let rate = if rated { moves.rates.sample(clip, now, done) } else { None };
+        flights.push((InFlight { clip: clip.to_string(), done, total }, rate));
+    }
+    moves.rates.keep(&flying);
+    moves.facts.set_copying(flying);
+    flights
+}
+
+/// The speed test as the page shows it; at rest for a place without a [`super::Network`].
+fn speed<D: Desk>(desk: &D, moves: &Moves<D::Mail>, status: &Status) -> Speed {
+    let Some(network) = desk.network() else { return Speed::default() };
+    let halted = moves.halted.as_ref().map(Kept::said);
+    let why = halted.or_else(|| status.waits_for.clone());
+    moves.measuring.page((&moves.row, network.words), why.as_deref(), &*moves.clock)
 }
 
 /// The cards' slots (module doc).
 fn slots<D: Desk>(
     desk: &D,
     moves: &Moves<D::Mail>,
-    (flight, reason): (Option<&InFlight>, Option<WaitReason>),
+    (flights, reason): (&[(InFlight, Option<u64>)], Option<WaitReason>),
 ) -> Vec<ClipSlot> {
     let (name, words) = (desk.label().unwrap_or_default(), moves.words);
     let mut slots: Vec<ClipSlot> = Vec::new();
     let listed = |slots: &[ClipSlot], clip: &str| slots.iter().any(|slot| slot.clip == clip);
-    if let Some(flight) = flight {
+    for (flight, rate) in flights {
         let text = (words.going)(&name);
         slots.push(ClipSlot {
             progress: Some(Progress { done: flight.done, total: flight.total }),
+            rate: *rate,
             ..ClipSlot::upload(flight.clip.clone(), Phase::Going, text, Tone::Neutral)
         });
     }

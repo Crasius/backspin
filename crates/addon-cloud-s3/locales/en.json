@@ -159,6 +159,8 @@
   "speed": {
     "to": "to your bucket",
     "from": "from your bucket",
-    "at": "at the bucket"
+    "at": "at the bucket",
+    "line": "From the speed test, likely low: type yours. Uploads need {free} % of it free.",
+    "typed": "Uploads run only while {free} % of it is free."
   }
 }

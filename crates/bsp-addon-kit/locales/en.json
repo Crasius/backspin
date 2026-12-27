@@ -90,8 +90,6 @@
     "line": "Line speed",
     "lower": "Lower",
     "higher": "Higher",
-    "typed": "Uploads run only while {free} % of it is free.",
-    "tested": "From the speed test, likely low: type yours. Uploads need {free} % of it free.",
     "metered": "Upload on metered connections",
     "paused": "Uploads are paused; switch them on under Status."
   },
@@ -149,7 +147,6 @@
     "after_sweep": "Waiting: the cleanup {at} that runs now ends first.",
     "after_clip": "Waiting: the clip upload that runs now ends first.",
     "after_clips": "Waiting: the clip uploads that run now end first.",
-    "paused": "Uploads are paused.",
     "waits": "Waiting: {why}",
     "measuring": "Measuring the connection."
   }

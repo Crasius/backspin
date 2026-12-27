@@ -19,9 +19,12 @@ pub(super) fn status(model: &Model, room: Room) -> (String, Tone) {
     match status.activity {
         Activity::Working => {
             let (done, total) =
-                status.in_flight.as_ref().map_or((0, 0), |flight| (flight.done, flight.total));
+                model.flights.iter().fold((0_u64, 0_u64), |(done, total), flight| {
+                    (done.saturating_add(flight.done), total.saturating_add(flight.total))
+                });
             let percent = done.saturating_mul(100) / total.max(1);
-            (t!("status.working", percent, waiting), Tone::Accent)
+            let clips = model.flights.len().max(1);
+            (t!("status.working", clips, percent, waiting), Tone::Accent)
         }
         Activity::Paused => (t!("status.paused", waiting), Tone::Neutral),
         // The space's own line says why.

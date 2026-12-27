@@ -212,7 +212,13 @@ mod tests {
         let now = WallTime::from_unix_millis(1_794_519_000_000);
         let speed = Speed { local_now: now, offset_minutes: 60, ..Speed::default() };
         let word = text!("speed.tested");
-        let words = PlaceWords { to: word, from: word, at: word };
+        let words = PlaceWords {
+            to: word,
+            from: word,
+            at: word,
+            tested: |_| String::new(),
+            typed: |_| String::new(),
+        };
         let earlier = LineMeasurement {
             at: WallTime::from_unix_millis(1_794_000_000_000),
             interface: 7,

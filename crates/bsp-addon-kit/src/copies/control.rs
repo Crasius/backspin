@@ -1,461 +1,75 @@
-//! The control thread: the loop that moves the user's old clips to the place ([`Desk`]), one at a
-//! time, under the game gate.
+//! The control thread: the loop that moves the user's old clips to the place ([`Desk`]) under the
+//! gates.
 //!
-//! It is the S3 add-on's loop (`addon_cloud_s3`'s `upload`) without what one place does not need:
-//! no line measurement, no quiet line, no hours, no speed limit and one clip at a time. What stays
-//! is every rule that keeps the game and the user's files safe:
+//! A place of the user's own takes one clip at a time, with no gate on the line. A place in the
+//! internet names its [`Network`]: then several clips go up side by side under the user's rate
+//! limit, the gates of the connection, the hours and the quiet line are asked, and the line's speed
+//! is tested, all with the S3 add-on's parts (`crate::uploads`). Every rule that keeps the game and
+//! the user's files safe holds for both:
 //!
 //! - **The plan** is `bsp_cloud::plan::plan_of` over this add-on's copies: a clip of a kind the
 //!   user picked, older than the age, whose video is here and has no checked copy at the place, or
 //!   one the user asked for, first. A clip the app moves between two places now
 //!   (`bsp_store::library::clip_move`) goes only when it is asked for, and an ask the plan has
 //!   nothing for is dropped at the read that shows it.
-//! - **The gates**, in order: the place's own ([`Desk::closed`]), no refusal since the last word
-//!   that ends one, the copies not paused, the connection ([`Desk::line_closed`]); then, for the
-//!   copies the add-on starts by itself, the game gate (`bsp_cloud::gate::game_gate`): the
-//!   recorder reports no game for a minute. A copy the user asked for passes the game gate.
-//! - **A game that starts** stops the running copy the add-on started by itself at once: its stop
-//!   signal ends its waits and hanging up the target ends its calls in flight
-//!   (`bsp_cloud::target::Target::hang_up`). Its journal stays, and the next copy resumes.
+//! - **The gates**, in order: the place's own ([`Desk::closed`]), the copies not paused, no refusal
+//!   since the last word that ends one; then, asked once for the clips the user asked for and once
+//!   for what the add-on starts by itself, the connection and, for the latter alone, the hours, the
+//!   game gate (the recorder reports no game for a minute) and the quiet line
+//!   (`crate::uploads::gates`).
+//! - **A gate that closes** stops the jobs it holds at once: a game, the hours and the line the
+//!   ones the add-on started by itself, the connection all of them. A pause and the place's own
+//!   gate stop every upload over the user's line; a copy to a place of the user's own ends first.
+//!   A stop ends a job's waits and hangs up its target (`crate::uploads::jobs`, Stopping). The
+//!   journal stays, and the next copy resumes.
+//! - **What goes first**: the clips the user asked for, then a wanted speed test, then the sweep of
+//!   what earlier runs left at the place, then the clips due by their age. The test and the sweep
+//!   run alone.
 //! - **No file read while a game runs.** The library is read only when the recorder said no game
 //!   runs, or for a clip the user asked for.
-//! - **Failures** (`super::work`, Failures): a refusal stops the copies until the place's own word
-//!   ends it ([`Moves::go_on`]); the others skip the clip for a while and show on the page and the
-//!   clip's card.
+//! - **Failures** (`super::work`, Failures): a refusal lets no further copy start until the
+//!   place's own word ends it ([`Moves::go_on`]), and those on their way end by themselves, because
+//!   the place refuses a clip and not the ones it took before; the others skip the clip for a
+//!   while and show on the page and the clip's card.
 //! - **The place's own work** ([`Desk::is_due`]) runs once no copy is on its way, whatever the
-//!   recorder says: a game holds the copies the add-on starts by itself and nothing else.
+//!   recorder says: a game holds the copies the add-on starts by itself and nothing else. While it
+//!   waits, no further clip starts by itself.
 //!
-//! [`Moves`] is the loop's state, which the desk reaches in its own messages; `Control` is the
-//! loop around both.
+//! [`Moves`] is what the loop knows of the copies, which the desk reaches in its own messages;
+//! `Control` is the loop around both.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use bsp_addon::manifest::Manifest;
-use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_cloud::gate::{WaitReason, game_gate};
-use bsp_cloud::pace::Progress;
-use bsp_cloud::plan::{FailedUpload, Plan, PlanInput, plan_of};
-use bsp_cloud::wait::{StopSignal, Timing};
-use bsp_i18n::{Kept, Text};
-use bsp_ipc::{AddonPipe, ClientId, PipeSender};
+use bsp_cloud::measure::MeasureError;
+use bsp_cloud::plan::Plan;
+use bsp_cloud::target::{ErrorClass, Problem};
+use bsp_cloud::wait::Timing;
+use bsp_ipc::{AddonPipe, PipeSender};
 use bsp_model::addon::AddonId;
-use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
-use bsp_store::library::{self, ClipEntry, clip_move};
-use bsp_store::{AppPaths, settings_file};
+use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_store::AppPaths;
 
-use super::asked::{Asked, asked, not_offered};
+use super::asked::Asked;
 use super::front::Facts;
 use super::mailbox::{Mail, Mailbox, Post};
-use super::recorder::RecorderLink;
+pub use super::moves::Moves;
+use super::moves::RESCAN;
 use super::sends::Sends;
 use super::status::{self, Board};
-use super::work::{self, Bench, Failure, Job, Outcome, Running};
-use super::{Desk, Files, Words};
+use super::work::{Job, Outcome};
+use super::{Desk, Files, Network, Words};
 use crate::language::Said;
 use crate::recorder::RECONNECT;
+use crate::uploads::gates::{self, Gates, TICK, look_again};
+use crate::uploads::jobs::{Places, Row, Running, What, Which};
+use crate::uploads::measure::{self, Found, Measuring, Wanted};
+use crate::uploads::rates::Rates;
+use crate::uploads::recorder::GameLink;
 
-/// The pace of the rounds while something changes by the second (the S3 add-on's).
-const TICK: TimeSpan = TimeSpan::from_secs(1);
-/// The library is read again at least this often while clips may be due (our own).
-const RESCAN: TimeSpan = TimeSpan::from_secs(300);
 /// The longest sleep with nothing to do (the S3 add-on's).
 const LONGEST: TimeSpan = TimeSpan::from_secs(900);
-
-/// The loop's state (module doc).
-pub struct Moves<M> {
-    paths: AppPaths,
-    files: Files,
-    clock: Arc<dyn Clock>,
-    timing: Timing,
-    addon: AddonId,
-    pub(super) words: &'static Words,
-    post: Post<M>,
-    facts: Arc<Facts>,
-    pub(super) board: Board,
-    pub(super) paused: bool,
-    /// The clips of the last library read whose video is here.
-    entries: Vec<ClipEntry>,
-    scanned: Option<Timestamp>,
-    pub(super) plan: Plan,
-    /// The clips the user asked for, in the order asked; of them the finished edits.
-    pub(super) asked: Vec<ClipId>,
-    complete: Vec<ClipId>,
-    /// The clips the user stopped, held back until asked again.
-    held_back: Vec<ClipId>,
-    /// The clips the app moves between two places now, left to it (`bsp_store::library::clip_move`).
-    moving: Vec<ClipId>,
-    pub(super) skipped: Vec<FailedUpload>,
-    /// The jobs that wait for a clip of these (`super::sends`).
-    sends: Sends,
-    pub(super) running: Option<Running>,
-    jobs: u64,
-    /// What an earlier run left at the place was swept.
-    swept: bool,
-    /// A refusal that stops the copies until [`Self::go_on`].
-    pub(super) halted: Option<Kept>,
-}
-
-impl<M: Send + 'static> Moves<M> {
-    /// The control thread's mailbox, for work of the add-on's own on another thread.
-    pub fn post(&self) -> Post<M> {
-        self.post.clone()
-    }
-
-    pub fn paths(&self) -> &AppPaths {
-        &self.paths
-    }
-
-    pub fn wall(&self) -> WallTime {
-        self.clock.wall_now()
-    }
-
-    /// Notes a problem for the page and the apps.
-    pub fn problem(&mut self, message: Kept) {
-        self.board.problem(self.clock.wall_now(), message);
-    }
-
-    /// The user pauses the copies, or lets them go on.
-    pub fn set_paused(&mut self, paused: bool) {
-        self.paused = paused;
-    }
-
-    /// Whether a refusal holds the copies.
-    pub fn is_halted(&self) -> bool {
-        self.halted.is_some()
-    }
-
-    /// Whether the user asked for a clip that has not gone yet.
-    pub fn has_asked(&self) -> bool {
-        !self.asked.is_empty()
-    }
-
-    /// What refused the copies does not hold any more: they go on.
-    pub fn go_on(&mut self) {
-        self.halted = None;
-    }
-
-    /// The place is another one: what earlier runs left there is swept before the next copy.
-    pub fn sweep_again(&mut self) {
-        self.swept = false;
-    }
-
-    /// The library is read again in the next round that may.
-    pub fn look_again(&mut self) {
-        self.scanned = None;
-    }
-
-    /// Stops the job on its way; its journal stays.
-    pub fn stop_running(&self) {
-        if let Some(running) = &self.running {
-            running.stop();
-        }
-    }
-
-    /// Tells the apps that the sidecar of `clip` changed.
-    pub fn clip_changed(&self, clip: ClipId) {
-        self.board.broadcast(&FromAddon::ClipChanged { clip: clip.to_string() });
-    }
-
-    /// Reads the library now, for something the user asked for: how many clips live only on a copy
-    /// of this add-on.
-    pub fn count_only_copies(&mut self) -> usize {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let scan = library::scan(&self.paths.clone().with_storage(&storage));
-        let ours = |entry: &&ClipEntry| {
-            entry
-                .sidecar
-                .copies
-                .iter()
-                .any(|copy| copy.stands_for_video && copy.addon == self.addon)
-        };
-        scan.remote_only.iter().filter(ours).count()
-    }
-
-    fn on_command<D: Desk<Mail = M>>(
-        &mut self,
-        desk: &mut D,
-        manifest: &Manifest,
-        (client, command): (ClientId, &ToAddon),
-    ) -> bool {
-        match command {
-            ToAddon::Hello { contracts, base_version, .. } => {
-                tracing::info!("The app {base_version} says hello.");
-                self.board.send(client, &crate::program::welcome(manifest, contracts));
-            }
-            // The front took it over (`crate::language`); the round after this message sends the
-            // status and the slots in it.
-            ToAddon::SetLanguage { .. } => {}
-            ToAddon::QueryStatus => self.board.answer(client),
-            ToAddon::Pause => self.paused = true,
-            ToAddon::Resume => self.paused = false,
-            ToAddon::Shutdown => {
-                tracing::info!("Shutdown requested by {client}.");
-                return true;
-            }
-            ToAddon::Invoke { job, action, clip, .. } => {
-                let asked = asked(self.words, action, clip.as_deref());
-                let mut quit = false;
-                let answer = match asked.and_then(|asked| self.invoked(desk, asked)) {
-                    Ok(ends) => {
-                        quit = ends;
-                        FromAddon::Done {
-                            job: *job,
-                            outcome: message::Outcome::default(),
-                            sentence: None,
-                            copies: None,
-                        }
-                    }
-                    Err(why) => FromAddon::Failed { job: *job, sentence: why.said() },
-                };
-                self.board.send(client, &answer);
-                return quit;
-            }
-            ToAddon::Watch { on } => self.board.watch(client, *on),
-            other => self.board.fail(client, other.label(), &not_offered(self.words)),
-        }
-        false
-    }
-
-    /// One of the add-on's actions; whether the program ends, or why not, in the user's words.
-    fn invoked<D: Desk<Mail = M>>(&mut self, desk: &mut D, asked: Asked) -> Result<bool, Kept> {
-        match asked {
-            Asked::ReloadSettings => {
-                desk.reload();
-                self.scanned = None;
-                let switches = settings_file::load(&self.paths).settings.addons;
-                if !switches.enabled(self.addon.as_str()) {
-                    tracing::info!("The add-on is switched off.");
-                    return Ok(true);
-                }
-            }
-            Asked::UploadNow(clip) | Asked::UploadEdited(clip) => {
-                tracing::info!("Copy now: clip {clip}.");
-                self.held_back.retain(|held| *held != clip);
-                self.skipped.retain(|skipped| skipped.clip != clip);
-                if !self.asked.contains(&clip) {
-                    self.asked.push(clip);
-                }
-                if matches!(asked, Asked::UploadEdited(_)) && !self.complete.contains(&clip) {
-                    self.complete.push(clip);
-                }
-                self.board.owe_slots();
-                self.scanned = None;
-            }
-            Asked::StopUpload(clip) => {
-                tracing::info!("The user stops the copy of clip {clip}.");
-                self.settled(clip);
-                if !self.held_back.contains(&clip) {
-                    self.held_back.push(clip);
-                }
-                if let Some(running) = &self.running
-                    && running.clip.is_some_and(|(going, _)| going == clip)
-                {
-                    running.stop();
-                }
-            }
-            Asked::OnCopy(..) => return Err(not_offered(self.words)),
-        }
-        Ok(false)
-    }
-
-    /// `clip` has its answer: it leaves the asks and the plan that stands. While the
-    /// game gate is closed (a game, the minute after one, no word from the recorder) the library is
-    /// not read without an ask, so the old plan would name the clip in every round and send it
-    /// again and again.
-    fn settled(&mut self, clip: ClipId) {
-        self.asked.retain(|held| *held != clip);
-        self.plan.due.retain(|due| due.clip != clip);
-    }
-
-    /// Drops the asks the plan has nothing for: the clip has its copy as its video is now, or its
-    /// video left this PC. Nothing would ever answer them, and their cards would stay queued.
-    fn use_up(&mut self) {
-        let plan = &self.plan;
-        let running = self.running.as_ref().and_then(|running| running.clip).map(|(clip, _)| clip);
-        let planned = |clip: &ClipId| {
-            running == Some(*clip)
-                || plan.due.iter().any(|due| due.clip == *clip)
-                || plan.held.iter().any(|held| held.clip == *clip)
-        };
-        self.asked.retain(planned);
-        self.complete.retain(planned);
-    }
-
-    /// Tells the jobs that wait for a clip what became of it (`super::sends`); `gate` says why no
-    /// clip may go now.
-    fn answer_sends(&mut self, gate: Option<Text>) {
-        let running = self.running.as_ref().and_then(|running| running.clip).map(|(clip, _)| clip);
-        for clip in self.sends.clips().into_iter().filter(|clip| running != Some(*clip)) {
-            let skipped = self.skipped.iter().find(|skipped| skipped.clip == clip);
-            let word = if let Some(skipped) = skipped {
-                Err(skipped.reason.clone())
-            } else if self.asked.contains(&clip) {
-                let halted = self.halted.clone();
-                let Some(why) = halted.or_else(|| gate.map(Kept::from)) else { continue };
-                self.settled(clip);
-                Err(why)
-            } else {
-                Ok(())
-            };
-            self.sends.answer(clip, &word);
-        }
-    }
-
-    /// A job ended; whether it was a clip's.
-    fn done(&mut self, job: u64, outcome: Outcome) -> bool {
-        let Some(running) = self.running.take_if(|running| running.job == job) else {
-            return false;
-        };
-        if running.handle.join().is_err() {
-            tracing::warn!("The copy thread ended with a panic.");
-        }
-        self.facts.set_copying(None);
-        let wall = self.clock.wall_now();
-        let place = self.words.place.source();
-        match outcome {
-            Outcome::Swept(swept) => {
-                self.swept = true;
-                match swept {
-                    Ok(removed) => {
-                        tracing::info!("Removed {removed} unfinished copies from {place}.");
-                    }
-                    Err(error) => {
-                        tracing::warn!("The unfinished copies stay at {place}: {error}");
-                    }
-                }
-                return false;
-            }
-            Outcome::Clip { clip, result: Ok(stored) } => {
-                tracing::info!(
-                    "Clip {clip} has its copy (checked: {}, removed here: {}).",
-                    stored.verified,
-                    stored.removed
-                );
-                self.settled(clip);
-                self.complete.retain(|held| *held != clip);
-                self.board.moved(clip);
-                self.clip_changed(clip);
-                self.scanned = None;
-            }
-            Outcome::Clip { result: Err(Failure::Stopped), .. } => {}
-            Outcome::Clip { clip, result: Err(Failure::Refused(why)) } => {
-                let place = self.words.place_first.source();
-                tracing::warn!("{place} refused clip {clip}: {}", why.source());
-                self.board.problem(wall, why.clone());
-                self.halted = Some(why);
-            }
-            Outcome::Clip { clip, result: Err(Failure::Skipped { reason, retry_in }) } => {
-                self.board.problem(wall, reason.clone());
-                self.settled(clip);
-                let retry_after = later(wall, retry_in);
-                self.skipped.retain(|skipped| skipped.clip != clip);
-                self.skipped.push(FailedUpload { clip, reason, retry_after });
-                self.scanned = None;
-            }
-            Outcome::Lost => tracing::warn!("A copy thread ended without a word."),
-        }
-        true
-    }
-
-    fn needs_scan(&self, now: Timestamp) -> bool {
-        let due_by_time =
-            self.plan.next_change.is_some_and(|change| change <= self.clock.wall_now());
-        self.scanned.is_none_or(|at| now.since(at) >= RESCAN) || due_by_time
-    }
-
-    /// Reads the library and plans (module doc, No file read while a game runs).
-    fn scan<D: Desk>(&mut self, desk: &D, now: Timestamp) {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let scan = library::scan(&self.paths.clone().with_storage(&storage));
-        // The clips only on a copy too, where their video was: the front reads them without a
-        // scan (`super::clip::Site::entry`).
-        let listed = scan.entries.iter().chain(&scan.remote_only);
-        let paths: HashMap<ClipId, std::path::PathBuf> =
-            listed.map(|entry| (entry.id, entry.video_path.clone())).collect();
-        self.facts.set_clips(paths);
-        self.entries = scan.entries;
-        // After the scan: a video it found that is here only for the app's move is listed by now.
-        self.moving = clip_move::on_the_way(&self.paths.clip_move_file());
-        self.scanned = Some(now);
-        self.plan_again(desk);
-        self.use_up();
-    }
-
-    fn plan_again<D: Desk>(&mut self, desk: &D) {
-        let wall = self.clock.wall_now();
-        self.skipped.retain(|skipped| skipped.retry_after > wall);
-        let (rules, target) = (desk.rules(), desk.target_id());
-        let input = PlanInput {
-            entries: &self.entries,
-            settings: &rules,
-            target: &target,
-            now: wall,
-            asked: &self.asked,
-            complete: &self.complete,
-            skipped: &self.skipped,
-        };
-        let mut plan = plan_of(&input, self.addon.as_str());
-        let left_alone =
-            |clip: &ClipId| self.held_back.contains(clip) || self.moving.contains(clip);
-        plan.due.retain(|due| due.asked || !left_alone(&due.clip));
-        self.plan = plan;
-    }
-
-    /// Starts the sweep or the next clip; `automatic` when the game gate is open.
-    fn start_next<D: Desk<Mail = M>>(&mut self, desk: &D, automatic: bool) {
-        let Some(label) = desk.label() else { return };
-        let job = if automatic && !self.swept {
-            Some((Job::Sweep(D::SWEEP), None, 0))
-        } else {
-            let due = self.plan.due.iter().find(|due| due.asked || automatic);
-            due.and_then(|due| self.entries.get(due.entry).map(|entry| (entry, due.asked))).map(
-                |(entry, asked)| {
-                    let size = entry.size.as_bytes();
-                    (Job::Clip(Box::new(entry.clone())), Some((entry.id, asked)), size)
-                },
-            )
-        };
-        let Some((job, clip, size)) = job else { return };
-        let target = match desk.target() {
-            Ok(target) => target,
-            Err(why) => {
-                self.problem(why.clone());
-                self.halted = Some(why);
-                return;
-            }
-        };
-        self.jobs += 1;
-        let (stop, progress) =
-            (Arc::new(StopSignal::on(self.timing.clone())), Arc::new(Progress::new()));
-        let bench = Bench {
-            job: self.jobs,
-            paths: self.paths.clone(),
-            files: self.files.clone(),
-            clock: Arc::clone(&self.clock),
-            target: Arc::clone(&target),
-            addon: self.addon.clone(),
-            target_id: desk.target_id(),
-            label,
-            after_upload: desk.after_upload(),
-            checksum: D::CHECKSUM,
-            stop: Arc::clone(&stop),
-            progress: Arc::clone(&progress),
-        };
-        match work::start(job, bench, self.post.clone()) {
-            Ok(handle) => {
-                if let Some((clip, _)) = clip {
-                    tracing::info!("Copying clip {clip} to {}.", self.words.place.source());
-                    self.facts.set_copying(Some(clip));
-                }
-                self.running =
-                    Some(Running { job: self.jobs, clip, size, stop, target, progress, handle });
-            }
-            Err(error) => tracing::error!("The copy thread did not start: {error}"),
-        }
-    }
-}
 
 /// What the control thread starts with.
 pub(super) struct ControlSetup<D: Desk> {
@@ -471,7 +85,7 @@ pub(super) struct ControlSetup<D: Desk> {
     pub(super) desk: D,
     pub(super) mailbox: Mailbox<D::Mail>,
     pub(super) post: Post<D::Mail>,
-    pub(super) recorder: RecorderLink,
+    pub(super) recorder: GameLink,
     pub(super) notices: Option<PipeSender<AddonPipe>>,
     pub(super) facts: Arc<Facts>,
     /// Has the open views drawn again (`crate::language`).
@@ -483,8 +97,11 @@ pub(super) struct Control<D: Desk> {
     desk: D,
     moves: Moves<D::Mail>,
     manifest: Manifest,
+    // Dropped before the gates' pipe client, whose reader thread may wait on a full mailbox.
     mailbox: Mailbox<D::Mail>,
-    recorder: RecorderLink,
+    gates: Gates,
+    /// The gate the last round found closed for what it wanted to start.
+    held: Option<WaitReason>,
     said: Said,
     draw_again: Box<dyn Fn()>,
     quit: bool,
@@ -493,6 +110,12 @@ pub(super) struct Control<D: Desk> {
 impl<D: Desk> Control<D> {
     pub(super) fn new(setup: ControlSetup<D>) -> Self {
         let files = Files::new(&setup.paths, &setup.addon);
+        let network = setup.desk.network();
+        let places = if network.is_some() { Places::Several } else { Places::One };
+        let connection = network.map_or(bsp_cloud::connection as _, |network| network.connection);
+        let resolved = setup.post.clone();
+        let told = Arc::new(move |round, address| resolved.send(Mail::Resolved { round, address }));
+        let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, told);
         let moves = Moves {
             paths: setup.paths,
             files,
@@ -513,8 +136,9 @@ impl<D: Desk> Control<D> {
             moving: Vec::new(),
             skipped: Vec::new(),
             sends: Sends::default(),
-            running: None,
-            jobs: 0,
+            row: Row::new(places),
+            rates: Rates::default(),
+            measuring: Measuring::default(),
             swept: false,
             halted: None,
         };
@@ -523,7 +147,8 @@ impl<D: Desk> Control<D> {
             moves,
             manifest: setup.manifest,
             mailbox: setup.mailbox,
-            recorder: setup.recorder,
+            gates,
+            held: None,
             said: Said::now(),
             draw_again: setup.draw_again,
             quit: !setup.enabled,
@@ -549,12 +174,7 @@ impl<D: Desk> Control<D> {
                 self.round();
             }
         }
-        if let Some(running) = self.moves.running.take() {
-            running.stop();
-            if running.handle.join().is_err() {
-                tracing::warn!("The copy thread ended with a panic.");
-            }
-        }
+        self.moves.row.end();
     }
 
     /// One piece of mail.
@@ -567,8 +187,14 @@ impl<D: Desk> Control<D> {
                 self.quit |= self.moves.on_command(&mut self.desk, &self.manifest, asked);
             }
             Mail::Gone { client } => self.moves.board.gone(client),
-            Mail::Recorder(state) => self.recorder.report(&state, self.moves.clock.now()),
-            Mail::RecorderLost => self.recorder.lost(),
+            Mail::Recorder(state) => {
+                self.gates.recorder.report(&state, self.moves.clock.now());
+            }
+            Mail::RecorderLost => self.gates.recorder.lost(),
+            Mail::Resolved { round, address } => {
+                self.gates.line.resolved(round, address, self.moves.clock.now());
+            }
+            Mail::Done { job, outcome: Outcome::Measured(result) } => self.measured(job, result),
             Mail::Done { job, outcome } => {
                 if self.moves.done(job, outcome) {
                     self.desk.copy_ended(&mut self.moves);
@@ -590,31 +216,61 @@ impl<D: Desk> Control<D> {
         }
     }
 
+    /// The speed test `job` ended (`crate::uploads::measure`, The result): the desk keeps what it
+    /// found. One that did not fit in the place's space says so and holds no upload.
+    fn measured(&mut self, job: u64, result: Result<Found, MeasureError>) {
+        let now = self.moves.clock.now();
+        self.moves.row.ended(job, now);
+        let Some(mut limits) = self.desk.network().map(|network| network.limits.clone()) else {
+            return;
+        };
+        let before = limits.measured;
+        match self.moves.measuring.ended(Wanted::Line, result, &mut limits, now) {
+            Ok(()) => {
+                if let Some(found) = limits.measured.filter(|found| before != Some(*found)) {
+                    let bps = found.upload.as_bps();
+                    tracing::info!("The line takes an upload at {bps} bit/s.");
+                    self.desk.measured(found, &mut self.moves);
+                }
+            }
+            Err(MeasureError::Target(error))
+                if error.class() == ErrorClass::Refused && !error.is(Problem::Full) =>
+            {
+                self.moves.problem(error.what.clone());
+                self.moves.halted = Some(error.what);
+            }
+            Err(error) => self.moves.problem(measure::problem(&error)),
+        }
+    }
+
     /// Why no copy may run whatever its kind, without the connection's gate (module doc).
     fn closed(&self) -> Option<WaitReason> {
         self.desk.closed().or(self.moves.paused.then_some(WaitReason::Paused))
     }
 
-    /// One round: the recorder, the place's own work, the library and the plan, the job, the
+    /// One round: the recorder, the place's own work, the library and the plan, the jobs, the
     /// status.
     fn round(&mut self) {
         let now = self.moves.clock.now();
-        self.recorder.connect(now);
+        self.gates.recorder.connect(now);
         let module = self.closed();
         if module.is_none() {
-            self.recorder.ask(now);
+            self.gates.recorder.ask(now);
         }
-        self.moves.facts.set_no_game(self.recorder.no_game());
-        let game = game_gate(self.recorder.recorder(now), now).err();
-        if game.is_some()
-            && let Some(running) = &self.moves.running
-            && running.automatic()
-        {
-            tracing::info!("A game: the copy the add-on started stops.");
-            running.stop();
+        self.moves.facts.set_no_game(self.gates.recorder.no_game());
+        let game = game_gate(self.gates.recorder.recorder(now), now).err();
+        if game.is_some() {
+            self.moves.row.stop(Which::Automatic);
         }
         self.desk.round(&mut self.moves);
-        if self.desk.is_due() && self.moves.running.is_none() {
+        if let Some(Network { limits, .. }) = self.desk.network() {
+            self.moves.row.set_rate(limits.rate_limit, now);
+            self.gates.line.set_threshold(limits.quiet_line);
+            if module.is_some() {
+                self.moves.row.stop(Which::All);
+            }
+        }
+        if self.desk.is_due() && self.moves.row.is_empty() {
             self.desk.start_due(&mut self.moves);
         }
         let open = module.is_none() && self.moves.halted.is_none();
@@ -622,21 +278,100 @@ impl<D: Desk> Control<D> {
         if open && readable && self.moves.needs_scan(now) {
             self.moves.scan(&self.desk, now);
         }
-        let wanted = self.moves.running.is_some() || !self.moves.plan.due.is_empty();
-        let line = if open && wanted { self.desk.line_closed() } else { None };
-        if line.is_some() {
-            self.moves.stop_running();
-        }
-        if open && line.is_none() && self.moves.running.is_none() && !self.desk.is_busy() {
-            self.moves.start_next(&self.desk, game.is_none());
-        }
-        let held_by = module.or(line).map(|reason| self.desk.waits_text(reason));
+        let by_hand = if open { self.advance_asked() } else { None };
+        let own = if open && by_hand.is_none() { self.advance_own(game) } else { None };
+        self.held = by_hand.or(own);
+        let held_by = module.or(by_hand).map(|reason| self.desk.waits_text(reason));
         self.moves.answer_sends(held_by);
         let another_language = self.said.changes();
-        status::publish(&mut self.desk, &mut self.moves, module.or(game).or(line));
+        let reason = module.or(self.held).or(game);
+        status::publish(&mut self.desk, &mut self.moves, reason);
         if another_language {
             (self.draw_again)();
         }
+    }
+
+    /// Asks the gates for the clips the user asked for and starts them, or stops every job: what
+    /// holds a copy by hand holds every one. The closed gate.
+    fn advance_asked(&mut self) -> Option<WaitReason> {
+        let flies = self.moves.row.jobs().iter().any(Running::is_by_hand);
+        if !flies && !self.moves.plan.due.iter().any(|due| due.asked) {
+            return None;
+        }
+        if let Err(reason) = self.ask_line(true, false) {
+            self.moves.row.stop(Which::All);
+            return Some(reason);
+        }
+        if !self.desk.is_busy() {
+            self.moves.start_clips(&self.desk, true);
+        }
+        None
+    }
+
+    /// Asks the gates for what the add-on starts by itself and starts it, or stops it (module doc,
+    /// What goes first). The closed gate, `game` among them.
+    fn advance_own(&mut self, game: Option<WaitReason>) -> Option<WaitReason> {
+        let now = self.moves.clock.now();
+        let (row, due) = (&self.moves.row, &self.moves.plan.due);
+        // The user's own clips go before the test and the sweep.
+        let asked = row.jobs().iter().any(Running::is_by_hand)
+            || due.iter().any(|due| due.asked && !row.flies(due.clip));
+        let test = !asked && !row.is_alone() && self.wants_test(now);
+        let sweep = !asked && !self.moves.swept;
+        let runs = row.jobs().iter().any(|job| !job.is_by_hand());
+        if !runs && !test && !sweep && !due.iter().any(|due| !due.asked) {
+            return None;
+        }
+        let clips = row.jobs().iter().any(|job| job.going().is_some() && !job.is_by_hand());
+        // A wanted test that still waits for clips to end sets no gate aside.
+        let measuring =
+            row.jobs().iter().any(|job| job.what() == What::Measure) || (test && !clips);
+        let closed = game.or_else(|| self.ask_line(false, measuring).err());
+        if closed.is_some() {
+            self.moves.row.stop(Which::Automatic);
+            return closed;
+        }
+        if self.desk.is_busy() || self.desk.is_due() {
+            return None;
+        }
+        let job = if test {
+            self.desk.network().map(|network| Job::Measure(network.address))
+        } else {
+            sweep.then_some(Job::Sweep(D::SWEEP))
+        };
+        match job {
+            Some(job) if self.moves.row.is_empty() => self.moves.start(&self.desk, job, false),
+            // The clips on their way end first; no further one starts.
+            Some(_) => {}
+            None => self.moves.start_clips(&self.desk, false),
+        }
+        None
+    }
+
+    /// Whether a test of the line's speed is due (`crate::uploads::measure`, When). No download is
+    /// measured: nothing here needs its rate.
+    fn wants_test(&self, now: Timestamp) -> bool {
+        self.desk.network().is_some_and(|network| {
+            let interface = self.gates.line.interface();
+            self.moves.measuring.wanted(network.limits, interface, false, now).is_some()
+        })
+    }
+
+    /// Asks the gates of the line, for the copies by hand or for what the add-on starts by itself,
+    /// a speed test for `measuring`. A place without a [`Network`] has none.
+    fn ask_line(&mut self, by_hand: bool, measuring: bool) -> Result<(), WaitReason> {
+        let Some(network) = self.desk.network() else { return Ok(()) };
+        let going = |job: &Running| job.going().is_some() && job.is_by_hand() == by_hand;
+        self.gates.check(&gates::Asked {
+            module: None,
+            limits: network.limits,
+            address: Some(&network.address),
+            paused: false,
+            uploading: self.moves.row.jobs().iter().any(going),
+            own_sent: self.moves.row.own_sent(),
+            measuring,
+            by_hand,
+        })
     }
 
     /// How long the mailbox may sleep: until something is worth a look ([`Self::rest`]), and while
@@ -644,21 +379,24 @@ impl<D: Desk> Control<D> {
     /// the user's actions on a copy are refused, whatever the gates of the copies say.
     fn sleep(&self) -> Option<TimeSpan> {
         let rest = self.rest();
-        if self.recorder.connected() {
+        if self.gates.recorder.connected() {
             return rest;
         }
         Some(rest.map_or(RECONNECT, |rest| rest.min(RECONNECT)))
     }
 
-    /// How long nothing is to do (the S3 add-on's Waking, without its line).
+    /// How long nothing is to do.
     fn rest(&self) -> Option<TimeSpan> {
         let moves = &self.moves;
-        let busy = moves.running.is_some() || self.desk.is_due() || self.desk.is_busy();
+        let busy = !moves.row.is_empty() || self.desk.is_due() || self.desk.is_busy();
         let module = self.closed();
         if busy || (module.is_none() && (!moves.plan.due.is_empty() || !moves.asked.is_empty())) {
             return Some(TICK);
         }
-        let look = self.desk.next_look();
+        // A gate that holds a test or the sweep opens by itself, but for a game's.
+        let connected = self.gates.recorder.connected();
+        let held = self.held.and_then(|reason| look_again(reason, connected));
+        let look = self.desk.next_look().into_iter().chain(held).min();
         if module.is_some() || moves.halted.is_some() {
             // Only the app's word, the recorder's or the place's own look changes it.
             return look;
@@ -671,9 +409,4 @@ impl<D: Desk> Control<D> {
         let longest = look.unwrap_or(LONGEST);
         Some(change.unwrap_or(LONGEST).min(LONGEST).min(RESCAN).min(longest))
     }
-}
-
-/// `time` plus `span`, on the wall clock.
-fn later(time: WallTime, span: TimeSpan) -> WallTime {
-    WallTime::from_unix_millis(time.as_unix_millis().saturating_add(span.as_millis()))
 }

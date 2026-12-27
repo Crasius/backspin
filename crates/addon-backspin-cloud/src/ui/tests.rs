@@ -4,9 +4,11 @@
 
 use bsp_addon::message::Status;
 use bsp_addon::message::status::{Activity, InFlight};
-use bsp_cloud::settings::AfterUpload;
+use bsp_addon_kit::uploads::measure::Run;
+use bsp_cloud::settings::{AfterUpload, TimeWindow, Weekdays};
 use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
+use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
@@ -15,11 +17,12 @@ use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::test_support::shots;
 use ui_theme::theme;
 
+use super::network_tests::MEASURED;
 use super::page::Page;
 use super::{Ask, Model, Room, Stand};
 use crate::share::Quality;
 
-type State = (Page, Model, Vec<Ask>);
+pub(super) type State = (Page, Model, Vec<Ask>);
 
 const GB: u64 = 1_000_000_000;
 
@@ -43,7 +46,7 @@ fn harness(model: Model, theme: Theme) -> Harness<'static, State> {
 }
 
 /// The page of `model` in the dark palette, its ask of coming to it taken.
-fn shown(model: &Model) -> Harness<'static, State> {
+pub(super) fn shown(model: &Model) -> Harness<'static, State> {
     let mut harness = harness(model.clone(), Theme::Dark);
     harness.run();
     assert_eq!(std::mem::take(&mut harness.state_mut().2), [Ask::Opened]);
@@ -51,7 +54,7 @@ fn shown(model: &Model) -> Harness<'static, State> {
 }
 
 /// What a click on the button `label` asks for, past the pointer's coming to the page.
-fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
+pub(super) fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
     harness.get_by_role_and_label(Role::Button, label).click();
     harness.run();
     let mut asks = std::mem::take(&mut harness.state_mut().2);
@@ -83,12 +86,28 @@ fn running(used: u64, room: Room) -> Model {
 /// Every state the page knows, by its name.
 fn states() -> Vec<(&'static str, Model)> {
     let mut working = running(120 * GB, Room::Fits);
+    working.flights = vec![InFlight { clip: "1".to_owned(), done: 250, total: 1000 }];
     working.status = Status {
         activity: Activity::Working,
         waiting: 3,
-        in_flight: Some(InFlight { clip: "1".to_owned(), done: 250, total: 1000 }),
+        in_flight: working.flights.first().cloned(),
         ..Status::default()
     };
+    let mut several = running(120 * GB, Room::Fits);
+    several.status = Status { activity: Activity::Working, waiting: 12, ..Status::default() };
+    several.flights = (1..=8)
+        .map(|clip| InFlight { clip: clip.to_string(), done: 125 * clip, total: 1000 })
+        .collect();
+    several.settings.network.measured = Some(MEASURED);
+    several.speed.local_now = MEASURED.at;
+    let mut limited = several.clone();
+    let network = &mut limited.settings.network;
+    network.rate_limit = Some(Bitrate::from_mbps(50));
+    network.line = Some(Bitrate::from_mbps(500));
+    network.metered = true;
+    network.hours = vec![TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 6 * 60 }];
+    let mut testing = running(120 * GB, Room::Fits);
+    testing.speed.run = Some(Run::Uploading { left: 6, rate: Some(Bitrate::from_mbps(84)) });
     let mut full = running(249 * GB, Room::Full);
     (full.status.activity, full.status.waiting) = (Activity::Stopped, 4);
     let mut held = running(249 * GB, Room::Held);
@@ -108,6 +127,9 @@ fn states() -> Vec<(&'static str, Model)> {
         ("no-answer", Model { stand: Stand::Unread, trouble, ..Model::default() }),
         ("no-plan", signed_in(Stand::NoPlan)),
         ("running", working),
+        ("several", several),
+        ("limited", limited),
+        ("testing", testing),
         ("links", Model { can_share: true, ..running(120 * GB, Room::Fits) }),
         ("almost-full", running(231 * GB, Room::Fits)),
         ("full", full),
@@ -121,7 +143,7 @@ fn states() -> Vec<(&'static str, Model)> {
 }
 
 /// The state `name` of [`states`].
-fn state(name: &str) -> Model {
+pub(super) fn state(name: &str) -> Model {
     let found = states().into_iter().find(|(state, _)| *state == name);
     found.expect("a state of the list").1
 }

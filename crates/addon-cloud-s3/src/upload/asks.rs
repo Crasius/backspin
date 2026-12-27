@@ -34,8 +34,9 @@ use std::sync::Arc;
 use bsp_addon::message::status::{Activity, InFlight};
 use bsp_addon::message::{self, FromAddon, ToAddon};
 use bsp_addon_kit::uploads::jobs::Which;
-use bsp_addon_kit::uploads::measure::{MEASURING, PAUSED};
+use bsp_addon_kit::uploads::measure::MEASURING;
 use bsp_cloud::files;
+use bsp_cloud::gate::WaitReason;
 use bsp_cloud::target::{Probe, Target};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
@@ -385,7 +386,7 @@ pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
 /// (`bsp_addon_kit::view::speed`, While it runs): the status's reason.
 fn held(control: &Control) -> Option<String> {
     match control.board.shown().activity {
-        Activity::Paused => Some(PAUSED.get().to_owned()),
+        Activity::Paused => Some(WaitReason::Paused.text().to_owned()),
         Activity::Stopped => control.board.cause().map(Kept::said),
         _ => control.waits_for.filter(|why| *why != MEASURING).map(|why| why.get().to_owned()),
     }

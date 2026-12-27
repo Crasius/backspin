@@ -74,8 +74,8 @@ pub fn show(ui: &mut Ui, row: &mut Row, net: &mut NetworkLimits, shown: Shown<'_
     card(ui, None, |ui, rows| {
         did.changed |= speed_limit(ui, rows, net);
         let free = 100 - NetworkLimits::BUSY_SHARE_PERCENT;
-        let hint =
-            if net.line.is_some() { t!("network.typed", free) } else { t!("network.tested", free) };
+        let words = shown.words;
+        let hint = if net.line.is_some() { words.typed } else { words.tested }(free);
         rows.setting(ui, (t!("network.speed"), Some(&hint)), |ui| {
             let spec = Rate {
                 name: t!("network.line"),

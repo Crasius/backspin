@@ -159,6 +159,8 @@
   "speed": {
     "to": "zu deinem Bucket",
     "from": "aus deinem Bucket",
-    "at": "im Bucket"
+    "at": "im Bucket",
+    "line": "Aus dem Tempotest, wohl zu niedrig: Gib deins ein. Für Uploads müssen {free} % davon frei sein.",
+    "typed": "Uploads laufen nur, wenn {free} % davon frei sind."
   }
 }

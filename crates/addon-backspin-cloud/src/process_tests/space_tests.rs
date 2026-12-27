@@ -7,6 +7,7 @@ use bsp_model::stats::RecorderState;
 
 use super::rig::Rig;
 use super::service::{Object, Upload, problem};
+use super::upload_tests::ready;
 use crate::ui::{Ask, Room, Stand};
 
 const MB: u64 = 1_000_000;
@@ -34,8 +35,7 @@ fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
     let object = Object { name: "other".to_owned(), bytes: vec![0; 2_000_000], etag };
     rig.service.set(|state| state.objects.insert(id(1), object));
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
-    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    ready(&running);
     running.pass(130);
     let page = running.until(|page| room(&page.stand) == Some(Room::Full));
     assert!(page.status.space.expect("the limit is known").full);
@@ -46,6 +46,8 @@ fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
     rig.service.set(|state| state.objects.clear());
     running.ask(Ask::Opened);
     running.pass(1);
+    running.until(|page| room(&page.stand) == Some(Room::Fits));
+    running.quiet_the_line();
     running.changed(1);
     assert!(Rig::copy(&video).is_some_and(|copy| copy.verified));
     running.until(|page| room(&page.stand) == Some(Room::Fits));
@@ -62,7 +64,7 @@ fn net_ended_uploads_are_cleared_and_what_stays_holds_the_space() {
         state.uploads.insert(id(2), Upload { is_ended: false, ..ended(MB / 2) });
     });
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
+    ready(&running);
     rig.service.until("the ended upload is cleared", |state| state.uploads.len() == 1);
     assert!(rig.service.now().uploads.contains_key(&id(2)), "one that runs is not touched");
 
@@ -85,8 +87,7 @@ fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
     let rig = Rig::signed_in(250 * MB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
-    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    ready(&running);
     running.pass(130);
     running.changed(1);
 
@@ -133,8 +134,7 @@ fn net_a_deleted_clip_gives_its_space_back() {
     let rig = Rig::signed_in(250 * MB);
     let video = rig.clip(1, 300_000);
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
-    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    ready(&running);
     running.pass(130);
     running.changed(1);
     assert_eq!(rig.service.now().objects.len(), 3, "the video, its picture, its sidecar");

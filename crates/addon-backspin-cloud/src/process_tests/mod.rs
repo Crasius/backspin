@@ -3,6 +3,7 @@
 //! plan does.
 
 mod move_tests;
+mod network_tests;
 mod real_tests;
 mod restore_tests;
 mod rig;

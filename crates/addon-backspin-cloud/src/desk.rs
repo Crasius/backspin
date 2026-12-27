@@ -1,8 +1,8 @@
 //! Backspin Cloud on the control thread (`bsp_addon_kit::copies::Desk`): the account, the space,
 //! the gates and what the user asked for on the page.
 //!
-//! - **The gates**, in order: signed in, the account read, a plan running; then this PC's
-//!   connection (none, or metered).
+//! - **The gates**, in order: signed in, the account read, a plan running; then the kit's over the
+//!   user's line (`bsp_addon_kit::copies::Network`) by the limits in the settings.
 //! - **The account is read** (`GET` of the account and the space, on `cloud-account`) when the page
 //!   opens, after an upload ended, after the user deleted a clip there or made or ended a link,
 //!   when a clip's menu opens and the last read is older than [`MENU`] (what the menu offers
@@ -18,8 +18,9 @@
 //!   [`TRIP`] without one. One asked for while a sign-out still speaks to the service starts after
 //!   it: both use the one line of the tokens, and the end of the sign-out closes the line and
 //!   deletes the tokens held.
-//! - **No room.** An upload that did not fit stops the uploads. They go on when a read of the space
-//!   shows room for that clip, and are tried once more every [`AGAIN`].
+//! - **No room.** An upload that did not fit lets no further one start; those on their way have
+//!   their space and end. They go on when a read of the space shows room for the smallest clip that
+//!   did not fit, and are tried once more every [`AGAIN`].
 //! - **Clips this PC does not know** (`crate::restore`) are looked for after the first read of the
 //!   account since the add-on started or the user signed in, when the page opens and when the user
 //!   asks for them there. A look that broke off goes on after the next read. None waits for a game
@@ -29,18 +30,17 @@
 
 mod looks;
 
-use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_addon::message::Links;
 use bsp_addon::message::status::Space;
-use bsp_addon::message::{Links, Status};
-use bsp_addon_kit::copies::Desk;
 use bsp_addon_kit::copies::control::Moves;
 use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::copies::{Desk, Network, Shown};
 use bsp_cloud::gate::WaitReason;
-use bsp_cloud::settings::AfterUpload;
+use bsp_cloud::settings::{AfterUpload, LineMeasurement};
 use bsp_cloud::target::Target;
-use bsp_cloud::{CloudSettings, TargetId};
+use bsp_cloud::{CloudSettings, TargetId, measure};
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
@@ -58,7 +58,7 @@ use crate::service::{Api, News, NoRoom, Refused, Why};
 use crate::settings::{self, CloudStorageSettings, account_id};
 use crate::share::Shares;
 use crate::target::{CloudTarget, Ways, sweep};
-use crate::ui::{Ask, Model, Room, Stand};
+use crate::ui::{Ask, Model, PLACE, Room, Stand};
 
 /// The add-on's normal round of the account (our own).
 const ROUND: TimeSpan = TimeSpan::from_secs(900);
@@ -70,8 +70,6 @@ const SOONEST: TimeSpan = TimeSpan::from_secs(60);
 const TRIP: TimeSpan = TimeSpan::from_secs(1800);
 /// How long the uploads rest after one did not fit (our own).
 const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
-/// How long Windows' word on the connection is taken for true (our own; one call takes 5 ms).
-const LINE_HOLDS: TimeSpan = TimeSpan::from_secs(5);
 
 /// What this add-on posts to its control thread.
 pub(crate) enum Mail {
@@ -159,7 +157,6 @@ pub(crate) struct CloudDesk {
     /// The clips only in the cloud, while the page asks whether to sign out.
     leaving: Option<usize>,
     signing_out: Option<SigningOut>,
-    line: Cell<Option<(Timestamp, Option<WaitReason>)>>,
 }
 
 impl CloudDesk {
@@ -196,7 +193,6 @@ impl CloudDesk {
             looks: Looks { due: Some(Wanted::Unknown), ..Looks::default() },
             leaving: None,
             signing_out: None,
-            line: Cell::new(None),
         }
     }
 
@@ -240,10 +236,15 @@ impl CloudDesk {
                 }
             }
             Ask::Rules(rules) => {
-                let account = self.settings.account.take();
+                // The page may have drawn an older account and an older speed test.
+                let (account, measured) =
+                    (self.settings.account.take(), self.settings.network.measured);
                 self.settings = CloudStorageSettings { account, ..*rules };
+                self.settings.network.measured = measured;
+                self.settings = std::mem::take(&mut self.settings).normalized();
                 self.save(moves);
             }
+            Ask::Measure => moves.test_speed(),
             Ask::AddClips => {
                 self.looks.due = Some(Wanted::Everything);
                 self.next_read = self.now();
@@ -437,14 +438,18 @@ impl CloudDesk {
                     self.next_read = now;
                 }
             }
-            News::NoRoom(room) => {
+            News::NoRoom(mut room) => {
                 let until = self.now() + AGAIN;
+                // Several did not fit at once: room for the smallest lets them go on.
+                if let Some(held) = self.shortage.as_ref().filter(|held| !held.is_tried) {
+                    room.needs = room.needs.min(held.room.needs);
+                }
                 self.shortage = Some(Shortage { room, until, is_tried: false });
             }
         }
     }
 
-    fn model(&self, status: &Status, is_paused: bool) -> Model {
+    fn model(&self, shown: Shown<'_>) -> Model {
         let stand = match &self.account {
             _ if self.attempt.is_some() => Stand::Browser,
             _ if !self.is_signed_in() => Stand::Out,
@@ -484,8 +489,10 @@ impl CloudDesk {
             leaving: self.leaving,
             can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
-            status: status.clone(),
-            is_paused,
+            status: shown.status.clone(),
+            flights: shown.flights.to_vec(),
+            speed: shown.speed,
+            is_paused: shown.is_paused,
         }
     }
 }
@@ -523,24 +530,19 @@ impl Desk for CloudDesk {
         }
     }
 
-    fn line_closed(&self) -> Option<WaitReason> {
-        let now = self.now();
-        if let Some((asked, closed)) = self.line.get()
-            && now.since(asked) < LINE_HOLDS
-        {
-            return closed;
-        }
-        let closed = match (self.office.world.connection)() {
-            Ok(line) if !line.internet => Some(WaitReason::Offline),
-            Ok(line) if line.metered => Some(WaitReason::Metered),
-            Ok(_) => None,
-            Err(error) => {
-                tracing::debug!("Windows does not tell the connection: {error}");
-                None
-            }
-        };
-        self.line.set(Some((now, closed)));
-        closed
+    fn network(&self) -> Option<Network<'_>> {
+        let world = &self.office.world;
+        Some(Network {
+            limits: &self.settings.network,
+            address: world.hosts.address(),
+            connection: world.connection,
+            words: &PLACE,
+        })
+    }
+
+    fn measured(&mut self, found: LineMeasurement, moves: &mut Moves<Mail>) {
+        measure::apply(&mut self.settings.network, found);
+        self.save(moves);
     }
 
     fn waits_text(&self, reason: WaitReason) -> Text {
@@ -651,7 +653,7 @@ impl Desk for CloudDesk {
         Some(true)
     }
 
-    fn show(&mut self, status: &Status, paused: bool) {
+    fn show(&mut self, shown: Shown<'_>) {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
@@ -659,7 +661,7 @@ impl Desk for CloudDesk {
             can_share: self.is_signed_in() && self.account.as_ref().is_some_and(Account::can_share),
             link_quality: self.settings.link_quality,
         };
-        let model = self.model(status, paused);
+        let model = self.model(shown);
         *self.office.page.lock().unwrap_or_else(PoisonError::into_inner) = model;
     }
 }

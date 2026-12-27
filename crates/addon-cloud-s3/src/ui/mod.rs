@@ -45,11 +45,16 @@ use bsp_addon::message::status::InFlight;
 use bsp_addon_kit::uploads::measure::{PlaceWords, Speed};
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
-use bsp_i18n::{Kept, text};
+use bsp_i18n::{Kept, t, text};
 
-/// The bucket in the words of the speed test.
-pub(crate) const PLACE: PlaceWords =
-    PlaceWords { to: text!("speed.to"), from: text!("speed.from"), at: text!("speed.at") };
+/// The bucket in the words of the Network card.
+pub(crate) const PLACE: PlaceWords = PlaceWords {
+    to: text!("speed.to"),
+    from: text!("speed.from"),
+    at: text!("speed.at"),
+    tested: |free| t!("speed.line", free),
+    typed: |free| t!("speed.typed", free),
+};
 
 /// What the last save or connection test came to, for the line under "Save and test".
 #[derive(Clone, Debug, PartialEq, Eq)]

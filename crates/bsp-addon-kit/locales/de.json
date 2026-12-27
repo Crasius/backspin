@@ -90,8 +90,6 @@
     "line": "Leitungstempo",
     "lower": "Niedriger",
     "higher": "Höher",
-    "typed": "Uploads laufen nur, wenn {free} % davon frei sind.",
-    "tested": "Aus dem Tempotest, wohl zu niedrig: Gib deins ein. Für Uploads müssen {free} % davon frei sein.",
     "metered": "Über getaktete Verbindungen hochladen",
     "paused": "Uploads sind pausiert; schalte sie unter Status ein."
   },
@@ -149,7 +147,6 @@
     "after_sweep": "Wartet: Zuerst endet das Aufräumen {at}.",
     "after_clip": "Wartet: Zuerst endet der laufende Upload eines Clips.",
     "after_clips": "Wartet: Zuerst enden die laufenden Uploads.",
-    "paused": "Uploads sind pausiert.",
     "waits": "Wartet: {why}",
     "measuring": "Die Verbindung wird gemessen."
   }

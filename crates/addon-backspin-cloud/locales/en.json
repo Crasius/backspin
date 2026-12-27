@@ -216,7 +216,7 @@
     "title": "Status",
     "upload": "Upload clips",
     "last_problem": "Last problem: {problem}",
-    "working": "Uploading a clip, {percent} % done.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
+    "working": "Uploading {clips, plural, one {a clip} other {{clips} clips}}, {percent} % done.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
     "paused": "Uploads are paused.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
     "no_space": "Uploads wait for space.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
     "stopped": "A problem stops the uploads.",
@@ -237,5 +237,11 @@
     "high": "Links play a copy at up to 1440p and 40 Mbps. It takes a little of your storage.",
     "balanced": "Links play a 1080p60 copy at 16 Mbps, which works on every phone and PC. It takes a little of your storage.",
     "small": "Links play a 1080p60 copy at 8 Mbps, which works on every phone and PC and starts fastest. It takes a little of your storage."
+  },
+  "speed": {
+    "to": "to Backspin Cloud",
+    "from": "from Backspin Cloud",
+    "line": "Too low? Type your own.",
+    "typed": "Uploads need {free} % of it free."
   }
 }

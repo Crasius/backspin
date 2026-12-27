@@ -97,6 +97,8 @@ pub(crate) fn serve_with(
             clock,
             timing: ground.timing,
             journals: Files::new(&ground.paths, &addon_id()).journals_dir(),
+            speed_test: ground.paths.addon_dir(&addon_id()).join("speed-test.json"),
+            clearing: Arc::default(),
             known: Arc::new(Known::load(&ground.paths)),
             tell,
         };

@@ -51,9 +51,6 @@ pub const RETRY: TimeSpan = TimeSpan::from_secs(10 * 60);
 /// What the status says while a measurement runs.
 pub const MEASURING: Text = text!("speed.measuring");
 
-/// Why a test the user asked for waits while the uploads are paused.
-pub const PAUSED: Text = text!("speed.paused");
-
 /// A measurement that failed, as the page's last problem.
 pub fn problem(error: &MeasureError) -> Kept {
     kept!("speed.problem", error = error.words())
@@ -75,7 +72,7 @@ pub enum Found {
     Download(Bitrate),
 }
 
-/// The place in the words of the speed test. In a language with cases each stands in one: in
+/// The place in the words of the Network card. In a language with cases each stands in one: in
 /// German all three carry their preposition ("zu deinem Bucket", "aus deinem Bucket", "im
 /// Bucket").
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +83,11 @@ pub struct PlaceWords {
     pub from: Text,
     /// "the cleanup at the bucket".
     pub at: Text,
+    /// Under the line's speed while it is the speed test's: that the user's own is likely higher.
+    /// It gets the share of it that must be free, in percent.
+    pub tested: fn(u64) -> String,
+    /// Under it once the user typed it, with the same share.
+    pub typed: fn(u64) -> String,
 }
 
 /// What the page shows of the speed test (`crate::view::speed`); the control thread fills it

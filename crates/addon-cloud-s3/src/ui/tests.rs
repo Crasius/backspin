@@ -221,12 +221,8 @@ fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
     click(&mut page, "Add to library", None);
     assert!(matches!(page.state().2.as_slice(), [Ask::AddClips]));
     for (restore, line, name) in [
-        (Restore::Reading, "Reading the bucket", "reading"),
-        (
-            Restore::Clips { done: 64, total: 812 },
-            "Adding clips to this library: 64 of 812.",
-            "adding",
-        ),
+        (Restore::Reading, "Reading the bucket…", "reading"),
+        (Restore::Clips { done: 64, total: 812 }, "64 of 812", "adding"),
         (Restore::Ended { added: 0, why: None }, "No clip was missing in this library.", "none"),
         (
             Restore::Ended { added: 812, why: None },
@@ -243,7 +239,11 @@ fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
         page.state_mut().1.restore = Some(restore);
         page.state_mut().2.clear();
         page.run();
-        page.get_by_label_contains(line);
+        if running {
+            page.get_by_role_and_label(Role::ProgressIndicator, line);
+        } else {
+            page.get_by_label_contains(line);
+        }
         let disabled = page.get_by_label("Add to library").accesskit_node().is_disabled();
         assert_eq!(disabled, running, "{name}");
         shot(&mut page, &format!("restore-{name}"));

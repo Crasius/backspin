@@ -240,8 +240,8 @@ impl Desk for ShareDesk {
         self.settings.place.as_ref()?.last_check.map(|check| check.can_delete)
     }
 
-    fn show(&mut self, shown: Shown<'_>) {
-        *self.page.lock().unwrap_or_else(PoisonError::into_inner) = Model {
+    fn show(&mut self, shown: Shown<'_>) -> bool {
+        let model = Model {
             settings: self.settings.clone(),
             stored_user: self.stored_user.clone(),
             status: shown.status.clone(),
@@ -249,5 +249,9 @@ impl Desk for ShareDesk {
             test: self.test.clone(),
             revision: self.revision,
         };
+        let mut page = self.page.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = *page != model;
+        *page = model;
+        is_new
     }
 }

@@ -221,8 +221,8 @@ fn flights(control: &mut Control) -> Vec<Flight> {
 }
 
 /// Step 5 of a round (module doc of `crate::upload`): builds the status and hands it to the
-/// board, then the settings page's model.
-pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
+/// board, then the settings page's model; whether the page shows another thing than before.
+pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) -> bool {
     let wall = control.clock.wall_now();
     if let Some(problem) = control.row.jobs().iter().find_map(|job| job.progress().problem()) {
         control.board.problem(wall, problem);
@@ -283,7 +283,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
             .and_then(|live| live.config.last_check)
             .map(|check| check.can_delete),
     });
-    asks::show_page(control, flights.into_iter().map(|(_, flight, _)| flight).collect());
+    asks::show_page(control, flights.into_iter().map(|(_, flight, _)| flight).collect())
 }
 
 /// Logs a wait once (`super::wait::WaitLog`): the asked clips that wait, or the next one that

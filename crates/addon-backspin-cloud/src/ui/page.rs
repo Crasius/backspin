@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::network::{self, Shown};
+use bsp_addon_kit::view::progress::progress;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
 use bsp_addon_kit::view::speed::Row;
 use bsp_i18n::{t, text};
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
-use ui_theme::theme::{self, tokens};
+use ui_theme::theme::{self, icons, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::dropdown::{self, Look};
@@ -160,12 +161,28 @@ fn state(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
 
 /// The clips in the cloud that this library does not have (`super`, module doc).
 fn library(ui: &mut Ui, rows: &mut Rows, model: &Model, asks: &mut Vec<Ask>) {
-    if let Some((done, total)) = model.adding {
-        message(ui, &t!("restore.adding", done, total), Tone::Accent, None);
-    } else if model.missing > 0 {
+    if model.adding.is_some() || model.is_searching {
+        let far = match model.adding {
+            Some((done, total)) => t!("restore.progress", done, total),
+            None => t!("restore.searching").to_owned(),
+        };
+        rows.setting(ui, (t!("restore.title"), Some(&far)), |ui| {
+            if model.is_searching {
+                let button = Button::secondary(t!("restore.add")).with_icon(icons::PLUS).busy(true);
+                ui.add_enabled_ui(false, |ui| button.show(ui));
+            }
+        });
+        progress(ui, model.adding, &far);
+        return;
+    }
+    if let Some(added) = model.added.filter(|_| model.not_added.is_none()) {
+        message(ui, &t!("restore.added", count = added), Tone::Success, None);
+    }
+    if model.missing > 0 {
         let title = t!("restore.missing", count = model.missing);
         rows.setting(ui, (&title, Some(t!("restore.missing_hint"))), |ui| {
-            if Button::secondary(t!("restore.add")).show(ui).clicked() {
+            let button = Button::secondary(t!("restore.add")).with_icon(icons::PLUS).busy(false);
+            if button.show(ui).clicked() {
                 asks.push(Ask::AddClips);
             }
         });

@@ -37,7 +37,9 @@ fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    let page = running.until(|page| room(&page.stand) == Some(Room::Full));
+    // The refusal is known before the upload it ends is over.
+    let page =
+        running.until(|page| room(&page.stand) == Some(Room::Full) && page.flights.is_empty());
     assert!(page.status.space.expect("the limit is known").full);
     assert_eq!(rig.service.calls("POST /api/v1/storage/uploads"), 2, "asked once more, then not");
     running.pass(30);

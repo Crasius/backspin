@@ -253,8 +253,9 @@ pub trait Desk {
     /// Whether copies at the place may be deleted; `None` while that is not known.
     fn can_delete(&self) -> Option<bool>;
 
-    /// Once a round: what the page shows from now on.
-    fn show(&mut self, shown: Shown<'_>);
+    /// Once a round: what the page shows from now on; whether that is another thing than before.
+    /// An open page is drawn anew then, without waiting for input.
+    fn show(&mut self, shown: Shown<'_>) -> bool;
 }
 
 /// Makes the draw of the settings view, one per open.

@@ -12,7 +12,7 @@ use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::test_support::shots;
 use ui_theme::theme;
@@ -137,6 +137,8 @@ fn states() -> Vec<(&'static str, Model)> {
         ("payment-failed", unpaid),
         ("plan-ended", signed_in(Stand::Ended { until, is_due: false })),
         ("adding", Model { adding: Some((250, 812)), ..running(120 * GB, Room::Fits) }),
+        ("searching", Model { missing: 3, is_searching: true, ..running(120 * GB, Room::Fits) }),
+        ("added", Model { added: Some(3), ..running(120 * GB, Room::Fits) }),
         ("missing", Model { missing: 3, ..running(120 * GB, Room::Fits) }),
         ("sign-out", Model { leaving: Some(12), ..running(120 * GB, Room::Fits) }),
     ]
@@ -268,8 +270,14 @@ fn clips_missing_in_the_library_are_offered_and_counted_while_they_come() {
     page.get_by_label("Not every clip was added: no connection. Backspin tries again by itself.");
 
     let page = shown(&state("adding"));
-    page.get_by_label("Adding your clips from Backspin Cloud to this library: 250 of 812.");
+    page.get_by_label("Adding your clips to this library");
+    page.get_by_role_and_label(Role::ProgressIndicator, "250 of 812");
     assert!(page.query_by_label("Add to library").is_none());
+    // A click shows at once and takes no second one.
+    let page = shown(&state("searching"));
+    page.get_by_role_and_label(Role::ProgressIndicator, "Looking for clips in Backspin Cloud…");
+    assert!(page.get_by_label("Add to library").accesskit_node().is_disabled());
+    shown(&state("added")).get_by_label("3 clips were added to this library.");
     assert!(shown(&state("running")).query_by_label("Add to library").is_none());
 }
 

@@ -285,8 +285,8 @@ impl<D: Desk> Control<D> {
         self.moves.answer_sends(held_by);
         let another_language = self.said.changes();
         let reason = module.or(self.held).or(game);
-        status::publish(&mut self.desk, &mut self.moves, reason);
-        if another_language {
+        let is_new = status::publish(&mut self.desk, &mut self.moves, reason);
+        if is_new || another_language {
             (self.draw_again)();
         }
     }

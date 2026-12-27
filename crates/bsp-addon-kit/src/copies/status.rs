@@ -159,7 +159,7 @@ pub(super) fn publish<D: Desk>(
     desk: &mut D,
     moves: &mut Moves<D::Mail>,
     reason: Option<WaitReason>,
-) {
+) -> bool {
     let is_networked = desk.network().is_some();
     let waited_out = moves.row.jobs().iter().find_map(|job| job.progress().problem());
     if let Some(problem) = waited_out.filter(|_| is_networked) {
@@ -212,9 +212,11 @@ pub(super) fn publish<D: Desk>(
     };
     let speed = speed(desk, moves, &status);
     let flights: Vec<InFlight> = flights.into_iter().map(|(flight, _)| flight).collect();
-    desk.show(Shown { status: &status, is_paused: moves.paused, flights: &flights, speed });
+    let is_new =
+        desk.show(Shown { status: &status, is_paused: moves.paused, flights: &flights, speed });
     moves.board.show_links(desk.links());
     moves.board.show(status);
+    is_new
 }
 
 /// The clips in flight in the order they started, each with its own bytes and, when they are `rated`,

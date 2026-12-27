@@ -89,6 +89,10 @@ pub(crate) struct Model {
     pub(crate) trouble: Option<String>,
     /// The clips that come into the library from the cloud now, so many of so many.
     pub(crate) adding: Option<(usize, usize)>,
+    /// The user asked for the missing clips and they are not all here yet.
+    pub(crate) is_searching: bool,
+    /// So many came the last time the user asked for them.
+    pub(crate) added: Option<usize>,
     /// The clips in the cloud that the library does not have.
     pub(crate) missing: usize,
     /// Why not every clip was added.

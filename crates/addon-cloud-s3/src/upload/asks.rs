@@ -361,8 +361,8 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
 }
 
 /// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
-/// flight.
-pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
+/// flight. Whether it shows another thing than before.
+pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) -> bool {
     let page = (&control.row, &PLACE);
     let speed = control.measuring.page(page, held(control).as_deref(), &*control.clock);
     let model = Model {
@@ -377,9 +377,9 @@ pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
         revision: control.revision,
     };
     let mut page = control.facts.page();
-    if *page != model {
-        *page = model;
-    }
+    let is_new = *page != model;
+    *page = model;
+    is_new
 }
 
 /// What holds an asked measurement back while no job does, in the user's words

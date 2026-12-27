@@ -205,7 +205,10 @@
     "leaving": "{only, plural, one {{only} Clip liegt nur in Backspin Cloud. Er lässt sich wieder abspielen, wenn du dich anmeldest.} other {{only} Clips liegen nur in Backspin Cloud. Sie lassen sich wieder abspielen, wenn du dich anmeldest.}}"
   },
   "restore": {
-    "adding": "Deine Clips aus Backspin Cloud kommen in diese Bibliothek: {done} von {total}.",
+    "title": "Deine Clips kommen in diese Bibliothek",
+    "searching": "Suche nach Clips in Backspin Cloud…",
+    "progress": "{done} von {total}",
+    "added": "{count, plural, =0 {In dieser Bibliothek fehlte kein Clip.} one {{count} Clip wurde zu dieser Bibliothek hinzugefügt.} other {{count} Clips wurden zu dieser Bibliothek hinzugefügt.}}",
     "missing": "{count, plural, one {{count} Clip fehlt in dieser Bibliothek} other {{count} Clips fehlen in dieser Bibliothek}}",
     "missing_hint": "In Backspin Cloud gespeichert.",
     "add": "Zur Bibliothek hinzufügen",

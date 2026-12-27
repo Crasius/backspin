@@ -216,6 +216,7 @@ impl CloudDesk {
     fn on_ask(&mut self, ask: Ask, moves: &mut Moves<Mail>) {
         match ask {
             Ask::Opened => {
+                self.looks.added = None;
                 looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
@@ -245,8 +246,7 @@ impl CloudDesk {
                 self.save(moves);
             }
             Ask::AddClips => {
-                self.looks.due = Some(Wanted::Everything);
-                self.next_read = self.now();
+                looks::add_clips(self);
             }
             Ask::Pause(paused) => moves.set_paused(paused),
             Ask::SignOut => match moves.count_only_copies() {
@@ -331,7 +331,7 @@ impl CloudDesk {
         self.shortage = None;
         self.leaving = None;
         self.is_purge_due = false;
-        self.looks = Looks { is_running: self.looks.is_running, ..Looks::default() };
+        self.looks = Looks { running: self.looks.running, ..Looks::default() };
         self.note = note;
     }
 
@@ -417,7 +417,7 @@ impl CloudDesk {
         {
             self.is_purge_due = true;
         }
-        if !self.looks.is_running
+        if self.looks.running.is_none()
             && let Some(wanted) = self.looks.due.take()
         {
             looks::look(self, wanted);
@@ -479,6 +479,8 @@ impl CloudDesk {
             note: self.note.as_ref().map(Kept::said),
             trouble: self.trouble.as_ref().map(Kept::said),
             adding: self.looks.adding,
+            is_searching: self.looks.is_asked,
+            added: self.looks.added,
             missing: self.looks.looked.missing,
             not_added: self.looks.looked.why.as_ref().map(Kept::said),
             leaving: self.leaving,
@@ -651,7 +653,7 @@ impl Desk for CloudDesk {
         Some(true)
     }
 
-    fn show(&mut self, status: &Status, paused: bool) {
+    fn show(&mut self, status: &Status, paused: bool) -> bool {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
@@ -660,7 +662,10 @@ impl Desk for CloudDesk {
             link_quality: self.settings.link_quality,
         };
         let model = self.model(status, paused);
-        *self.office.page.lock().unwrap_or_else(PoisonError::into_inner) = model;
+        let mut page = self.office.page.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = *page != model;
+        *page = model;
+        is_new
     }
 }
 

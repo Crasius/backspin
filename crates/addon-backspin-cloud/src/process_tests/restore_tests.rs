@@ -102,9 +102,11 @@ fn net_a_clip_deleted_here_comes_back_only_when_the_user_asks() {
     let running = rig.run(Some(in_game()));
     shows_missing(&running, 1);
     assert_eq!(library_of(&rig).remote_only.len(), 0);
+    // Both clicks are one look, and the page says so before the clock moves on.
     running.ask(Ask::AddClips);
-    running.pass(1);
-    shows_missing(&running, 0);
+    running.ask(Ask::AddClips);
+    let page = running.until(|page| page.added.is_some());
+    assert_eq!((page.added, page.missing, page.is_searching), (Some(1), 0, false));
     let found = library_of(&rig);
     assert_eq!(found.remote_only.len(), 1);
     assert_eq!(found.remote_only[0].id, clip_id(1));

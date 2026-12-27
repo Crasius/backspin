@@ -67,16 +67,24 @@ pub(super) fn test(model: &Model) -> Option<(String, Tone)> {
     }
 }
 
-/// The line under "Add to library" and its tone.
-pub(super) fn restore(restore: &Restore) -> (String, Tone) {
-    match restore {
-        Restore::Reading => (t!("restore.reading").to_owned(), Tone::Accent),
+/// How far "Add to library" is while it runs, and its steps once they are known.
+pub(super) fn restoring(restore: &Restore) -> Option<(String, Option<(usize, usize)>)> {
+    match *restore {
+        Restore::Reading => Some((t!("restore.reading").to_owned(), None)),
         Restore::Clips { done, total } => {
-            (t!("restore.adding", done = *done, total = *total), Tone::Accent)
+            Some((t!("restore.progress", done, total), Some((done, total))))
         }
-        Restore::Ended { why: Some(why), .. } => (t!("restore.failed", why), Tone::Error),
-        Restore::Ended { added, why: None } => (t!("restore.added", count = *added), Tone::Success),
+        Restore::Ended { .. } => None,
     }
+}
+
+/// The line under "Add to library" once it ended, and its tone.
+pub(super) fn restored(restore: &Restore) -> Option<(String, Tone)> {
+    let Restore::Ended { added, why } = restore else { return None };
+    Some(match why {
+        Some(why) => (t!("restore.failed", why), Tone::Error),
+        None => (t!("restore.added", count = *added), Tone::Success),
+    })
 }
 
 fn passed(can_delete: bool) -> (String, Tone) {

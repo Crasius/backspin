@@ -15,6 +15,7 @@
 //!   the next click goes on from there. It never waits for a game.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_addon_kit::restore::{in_lanes, stem_of};
 use bsp_cloud::settings::CloudTarget;
@@ -39,7 +40,7 @@ const SMALL_MOST: u64 = 1 << 20;
 /// How it goes on.
 #[derive(Debug)]
 pub(crate) enum Step {
-    /// So many of the missing clips were read; one of those added, for the app.
+    /// So many of the missing clips were read; after a batch one of those added, for the app.
     Clips { done: usize, total: usize, added: Option<ClipId> },
     /// So many were added, and why it did not get to the end.
     Ended { added: usize, why: Option<Kept> },
@@ -72,13 +73,13 @@ struct Read<'a> {
 
 impl Restore<'_> {
     /// Adds what is missing and tells each step.
-    pub(crate) fn run(&self, told: &dyn Fn(Step)) {
+    pub(crate) fn run(&self, told: &(dyn Fn(Step) + Sync)) {
         let mut added = 0;
         let why = self.add(&mut added, told).err();
         told(Step::Ended { added, why });
     }
 
-    fn add(&self, added: &mut usize, told: &dyn Fn(Step)) -> Result<(), Kept> {
+    fn add(&self, added: &mut usize, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
         let clips = clips_of(self.target.objects().map_err(|error| error.what)?);
         let storage = settings_file::load(self.paths).settings.storage;
         let paths = self.paths.clone().with_storage(&storage);
@@ -97,7 +98,15 @@ impl Restore<'_> {
             if self.stop.stopped() {
                 return Ok(());
             }
-            let (ids, failed) = self.batch(&paths, &mut here, batch);
+            let count = AtomicUsize::new(done);
+            // About a hundred times in all, however many there are.
+            let tell = || {
+                let done = count.fetch_add(1, Ordering::Relaxed);
+                if done.is_multiple_of((total / 100).max(1)) {
+                    told(Step::Clips { done, total, added: None });
+                }
+            };
+            let (ids, failed) = self.batch(&paths, &mut here, (batch, &tell));
             *added += ids.len();
             done += batch.len();
             told(Step::Clips { done, total, added: ids.last().copied() });
@@ -109,12 +118,12 @@ impl Restore<'_> {
     }
 
     /// Reads the clips of `batch` and puts those into the library whose id is not `here`: the ids
-    /// it added, and why it cannot go on.
+    /// it added, and why it cannot go on. `tell` is called before each clip that is added.
     fn batch(
         &self,
         paths: &AppPaths,
         here: &mut HashSet<ClipId>,
-        batch: &[BucketClip],
+        (batch, tell): (&[BucketClip], &(dyn Fn() + Sync)),
     ) -> (Vec<ClipId>, Option<Kept>) {
         let mut failed = None;
         let mut wanted = Vec::new();
@@ -128,6 +137,7 @@ impl Restore<'_> {
             }
         }
         let put = in_lanes(&wanted, |read| {
+            tell();
             let picture = match &read.clip.picture {
                 Some(picture) => self.small(picture)?,
                 None => None,

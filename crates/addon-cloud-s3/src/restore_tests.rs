@@ -132,8 +132,12 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     };
 
     let steps = click();
-    let [Step::Clips { done: 4, total: 4, added: Some(_) }, Step::Ended { added: 2, why: Some(_) }] =
-        steps.as_slice()
+    let [
+        Step::Clips { done: 0, total: 4, added: None },
+        Step::Clips { done: 1, total: 4, added: None },
+        Step::Clips { done: 4, total: 4, added: Some(_) },
+        Step::Ended { added: 2, why: Some(_) },
+    ] = steps.as_slice()
     else {
         panic!("{steps:?}")
     };

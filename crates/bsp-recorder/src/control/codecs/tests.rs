@@ -192,6 +192,8 @@ fn the_user_tests_again_beside_a_game_on_the_card_named_and_hears_each_step() {
     let _step = bench.harness.notice(|n| matches!(n, Notice::Gpus(_)));
     // Another click changes nothing: the test goes on where it is.
     bench.harness.send(&Command::TestCodecs { gpu });
+    // Handled while the first check still waits: later it would be an ask of its own.
+    bench.nothing_begins();
     bench.verdicts.send(Some(Works)).unwrap();
     bench.check(Hevc, Works);
     bench.check(H264, Works);

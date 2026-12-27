@@ -192,10 +192,6 @@ pub(in crate::ui) fn answer(
         }
         Ask::Delete => {
             let clips = chosen_with(page, clip);
-            // The dialog of one clip offers the delete of its copy once its add-on answered.
-            if view.copies.is_some() && clips.len() == 1 {
-                view.actions.push(Action::AskOffers(clips.clone()));
-            }
             page.state.confirming = Some(Confirming::new(clips));
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),

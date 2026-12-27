@@ -39,6 +39,7 @@ mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
 mod copy_trim_walkthrough;
+mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;

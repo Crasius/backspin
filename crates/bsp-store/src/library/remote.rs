@@ -7,6 +7,7 @@
 //! another PC had them set up. The mark of a clip brought back goes, since the video is not here.
 
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
 use bsp_model::clip::{ClipCopy, Sidecar};
 use serde_json::{Map, Value};
@@ -15,6 +16,10 @@ use super::ops::{self, file_stem_for};
 use super::patch::{BROUGHT_BACK, came_back, raise_version};
 use super::{ClipEntry, picture, read_listed};
 use crate::{AppPaths, atomic};
+
+/// Held from the choice of a name until its sidecar stands: two clips of one name that join at once
+/// would take the same one.
+static NAMING: Mutex<()> = Mutex::new(());
 
 /// Adds the clip whose sidecar's bytes are `json` as one only on `copy` (module doc). `name` is
 /// the stem of its files where they lie; here it takes ` (2)` and so on when another clip has it.
@@ -36,6 +41,7 @@ pub fn add_remote(
     file.insert("copies".to_owned(), Value::Array(copies));
     raise_version(&mut file);
     let stem = file_stem_for(name).unwrap_or_else(|| sidecar.id.to_string());
+    let _naming = NAMING.lock().unwrap_or_else(PoisonError::into_inner);
     let video_path = ops::free_name(&paths.game_dir(&sidecar.game)?, &stem)?;
     if let Some(picture) = picture {
         atomic::write(&picture::picture_path(&video_path), picture)?;

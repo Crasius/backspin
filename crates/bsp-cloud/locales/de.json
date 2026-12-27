@@ -13,6 +13,7 @@
     "abort": "Upload abbrechen",
     "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
+    "objects": "Objekte im Bucket auflisten",
     "versions": "Versionen des Objekts auflisten",
     "delete": "Objekt löschen",
     "read_test": "Testobjekt lesen",
@@ -65,6 +66,7 @@
     "no_version_list": "keine Liste von Versionen",
     "no_part_list": "keine Liste von Teilen",
     "no_upload_list": "keine Liste von Uploads",
+    "no_object_list": "keine Liste von Objekten",
     "no_etag": "kein ETag",
     "no_length": "keine Länge oder kein ETag",
     "no_upload_id": "keine Upload-ID"

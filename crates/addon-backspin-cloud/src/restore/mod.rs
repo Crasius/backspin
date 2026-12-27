@@ -14,7 +14,7 @@
 //!   user's word ([`Wanted::Everything`]) brings them back too. On a PC that used the account before
 //!   this file was kept nobody can tell the two apart: there the first look only counts.
 //! - **How.** The service signs the addresses of [`BATCH`] clips' sidecars and pictures in one
-//!   call, the store gives them on [`LANES`] threads, newest clips first. The app hears of
+//!   call, the store gives them on several threads ([`in_lanes`]), newest clips first. The app hears of
 //!   each batch, so the library fills while it goes on. What was added stays when a call fails, and
 //!   the next look goes on from there.
 
@@ -22,9 +22,8 @@ mod known;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 
+use bsp_addon_kit::restore::{in_lanes, stem_of};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, kept};
 use bsp_model::clip::Sidecar;
@@ -41,8 +40,6 @@ use crate::target::CloudTarget;
 
 /// Clips whose sidecars and pictures one call signs (our own; the service signs 500 objects).
 const BATCH: usize = 250;
-/// Sidecars and pictures read at once (our own).
-const LANES: usize = 8;
 
 /// A clip as it lies in the cloud.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,12 +271,6 @@ impl CloudClip {
     }
 }
 
-/// `name` without its folder and extension.
-fn stem_of(name: &str) -> &str {
-    let file = name.rsplit('/').next().unwrap_or(name);
-    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
-}
-
 /// The clips among `objects`, newest upload first (module doc). A name is a label and not unique:
 /// the ids are in the order the uploads began, and what lies beside a video goes up after it and
 /// before the next one of its name.
@@ -303,27 +294,6 @@ fn clips_of(mut objects: Vec<Stored>) -> Vec<CloudClip> {
     clips.retain(|clip| clip.beside.contains_key("json"));
     clips.reverse();
     clips
-}
-
-/// `work` on each of `items` on up to [`LANES`] threads; the results in the items' order.
-fn in_lanes<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let done = Mutex::new(Vec::with_capacity(items.len()));
-    std::thread::scope(|scope| {
-        for _ in 0..LANES.min(items.len()) {
-            scope.spawn(|| {
-                loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(at) else { return };
-                    let result = work(item);
-                    done.lock().unwrap_or_else(PoisonError::into_inner).push((at, result));
-                }
-            });
-        }
-    });
-    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-    done.sort_by_key(|(at, _)| *at);
-    done.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(test)]
@@ -357,16 +327,5 @@ mod tests {
             .map(|clip| (&*clip.video.id, &*clip.beside["json"], clip.beside.get("jpg")))
             .collect();
         assert_eq!(found, [("5", "8", None), ("4", "6", None), ("1", "3", Some(&"2".to_owned()))]);
-        assert_eq!(stem_of("Game/a.v2.mp4"), "a.v2");
-    }
-
-    #[test]
-    fn lanes_keep_the_order() {
-        let items: Vec<usize> = (0..100).collect();
-        assert_eq!(
-            in_lanes(&items, |item| item * 2),
-            items.iter().map(|i| i * 2).collect::<Vec<_>>()
-        );
-        assert_eq!(in_lanes(&[0_usize; 0], |item| *item), [0_usize; 0]);
     }
 }

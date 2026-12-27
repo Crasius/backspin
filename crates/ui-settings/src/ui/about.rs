@@ -96,11 +96,11 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
         RowId::Translation(place) => {
             let translator = LANGUAGES.get(place).and_then(|language| language.translator.as_ref());
             if let Some(by) = translator
-                && controls::button(
-                    ui,
-                    by.site,
-                    &t!("about.open_page", name = by.name, site = by.site),
-                )
+                && Button::secondary(by.site)
+                    .opens_browser()
+                    .named(&t!("about.open_page", name = by.name, site = by.site))
+                    .show(ui)
+                    .clicked()
             {
                 page.request(Action::OpenLink(by.url));
             }

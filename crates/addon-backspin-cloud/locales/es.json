@@ -209,7 +209,7 @@
     "missing": "{count, plural, one {Falta {count} clip en esta biblioteca} many {Faltan {count} clips en esta biblioteca} other {Faltan {count} clips en esta biblioteca}}",
     "missing_hint": "Guardados en Backspin Cloud.",
     "add": "Agregar a la biblioteca",
-    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta otra vez por su cuenta.",
+    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta de nuevo por sí solo.",
     "not_written": "no se pudo escribir en la carpeta de los clips ({error})"
   },
   "status": {

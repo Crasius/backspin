@@ -12,7 +12,6 @@ use bsp_addon::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_addon::message::action::{SHARE_LINK, STOP_UPLOAD, UPLOAD_NOW};
 use bsp_addon::message::{FromAddon, ToAddon};
 use bsp_addon_kit::copies::Files;
-use bsp_addon_kit::uploads::overview::State;
 use bsp_cloud::journal::Journal;
 use bsp_cloud::target::{ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Target as _};
 use bsp_cloud::verify::Md5;
@@ -323,8 +322,10 @@ fn net_an_address_on_a_foreign_host_is_not_dialled() {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    let page = running.until(|page| matches!(page.overview.state, State::Stopped(_)));
-    let State::Stopped(why) = page.overview.state else { unreachable!("looked for") };
+    let why = running.message("the problem", |message| match message {
+        FromAddon::Status(status) => status.last_problem.as_ref().map(|last| last.message.clone()),
+        _ => None,
+    });
     assert!(why.contains("not Backspin Cloud's"), "{why}");
     assert!(rig.service.now().signed > 0);
     assert_eq!(rig.service.calls("/store/"), 0);

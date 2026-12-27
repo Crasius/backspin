@@ -9,9 +9,13 @@
 //!   the app's own page; the theme and reduced motion then follow every frame-in.
 //! - [`progress`](mod@progress): the bar of work that goes on, on a settings card.
 //! - [`rules`]: the rules' cards every storage add-on's settings page draws.
+//! - [`network`]: the Network and Upload hours cards of an add-on that uploads over the user's
+//!   line, with the speed test's row ([`speed`]).
 
+pub mod network;
 pub mod progress;
 pub mod rules;
+pub mod speed;
 
 mod runner;
 mod thread;

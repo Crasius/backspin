@@ -32,7 +32,7 @@
 //!
 //! [`Facts`] is what the control thread keeps for the front: the recorder's word on games, the
 //! placement of the fetch threads, the video paths of the last library read (of the clips here
-//! and of those only on a copy) and the clip being copied.
+//! and of those only on a copy) and the clips being copied.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,7 +70,7 @@ pub struct Facts {
     /// Whether a game is in front; the recorder's link keeps it.
     pub(crate) in_front: Arc<InFront>,
     clips: Mutex<HashMap<ClipId, PathBuf>>,
-    copying: Mutex<Option<ClipId>>,
+    copying: Mutex<Vec<ClipId>>,
 }
 
 impl Facts {
@@ -107,13 +107,13 @@ impl Facts {
         }
     }
 
-    /// The clip being copied to the place, if one is.
-    pub(crate) fn copying(&self) -> Option<ClipId> {
-        *lock(&self.copying)
+    /// The clips being copied to the place.
+    pub(crate) fn copying(&self) -> Vec<ClipId> {
+        lock(&self.copying).clone()
     }
 
-    pub(crate) fn set_copying(&self, clip: Option<ClipId>) {
-        *lock(&self.copying) = clip;
+    pub(crate) fn set_copying(&self, clips: Vec<ClipId>) {
+        *lock(&self.copying) = clips;
     }
 }
 

@@ -12,9 +12,9 @@
 //!   passed, "Add to library" brings the clips of the bucket back that the library is missing.
 //! - **What uploads** and **After upload** (`rules`): the age and the kinds; keep or remove
 //!   the local video, with what Remove does said before it is set.
-//! - **Network** and **Upload hours** (`network`): open like every group; the speed limit
+//! - **Network** and **Upload hours** (the kit's cards, `bsp_addon_kit::view::network`): open like every group; the speed limit
 //!   (off unless the user sets one), the line's upload speed busy is a share of, the speed test
-//!   with "Test speed" and its life while it runs (`speed`), the metered connection, and the
+//!   with "Test speed" and its life while it runs, the metered connection, and the
 //!   hours.
 //!
 //! **Data, not calls.** The page reads [`Model`], which the control thread keeps current in
@@ -27,11 +27,9 @@
 //! Credential Manager. It is never logged, written to a file or shown again: the page says only
 //! whether keys are stored.
 
-mod network;
 mod page;
 mod preset;
 mod rules;
-mod speed;
 mod target;
 mod words;
 
@@ -41,13 +39,22 @@ mod speed_tests;
 mod tests;
 
 pub(crate) use page::page;
-pub(crate) use speed::{Run, Speed};
 
 use bsp_addon::message::Status;
 use bsp_addon::message::status::InFlight;
+use bsp_addon_kit::uploads::measure::{PlaceWords, Speed};
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
-use bsp_i18n::Kept;
+use bsp_i18n::{Kept, t, text};
+
+/// The bucket in the words of the Network card.
+pub(crate) const PLACE: PlaceWords = PlaceWords {
+    to: text!("speed.to"),
+    from: text!("speed.from"),
+    at: text!("speed.at"),
+    tested: |free| t!("speed.line", free),
+    typed: |free| t!("speed.typed", free),
+};
 
 /// What the last save or connection test came to, for the line under "Save and test".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +96,7 @@ pub(crate) struct Model {
     pub(crate) test: Option<Test>,
     /// The last "Add to library", while the program runs.
     pub(crate) restore: Option<Restore>,
-    /// The speed test's life (`speed`).
+    /// The speed test's life.
     pub(crate) speed: Speed,
     /// Rises whenever the settings changed under the page, so its form reads them again.
     pub(crate) revision: u64,

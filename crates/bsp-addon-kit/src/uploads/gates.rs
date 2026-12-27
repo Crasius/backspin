@@ -6,18 +6,20 @@
 //!
 //! | Stage | Facts | Costs |
 //! |---|---|---|
-//! | [`Stage::Module`] | the settings, whether the keys are stored | nothing |
-//! | [`Stage::Local`] | the pause, the hours, Windows' word on the connection | one `WinRT` call, at most once per [`CONNECTION_FOR`] |
-//! | [`Stage::Game`] | the recorder's reports | a question on its pipe, which wakes the recorder |
-//! | [`Stage::Line`] | the interface's counters | the target's name at the resolver, once; then a table read |
+//! | `Stage::Module` | the place's own word: is it set up, may clips go | nothing |
+//! | `Stage::Local` | the pause, the hours, Windows' word on the connection | one `WinRT` call, at most once per `CONNECTION_FOR` |
+//! | `Stage::Game` | the recorder's reports | a question on its pipe, which wakes the recorder |
+//! | `Stage::Line` | the interface's counters | the place's name at the resolver, once; then a table read |
 //!
-//! [`staged`] hands `check` the facts of the stages reached and open ones for the stages
+//! `staged` hands `check` the facts of the stages reached and open ones for the stages
 //! after. So the reason the user reads is the first closed gate in this order: a pause, the
 //! hours and the connection come before the game, other than in `check`'s own order. A paused
 //! uploader then asks the recorder nothing, and outside its hours it wakes twice a minute.
 //!
+//! The module gate is each add-on's own ([`Asked::module`]); the rest is the same for all.
+//!
 //! **No recorder means no step past this PC by the add-on itself.** For an automatic upload the
-//! target's name is resolved in the last stage only, after the recorder has reported no game
+//! place's name is resolved in the last stage only, after the recorder has reported no game
 //! for a minute. Until then the uploader has opened no socket and asked no resolver, unless the
 //! user started an upload by hand (below).
 //!
@@ -25,7 +27,7 @@
 //! finds the quiet line's threshold, so it cannot wait for a line that is quiet by the
 //! threshold of before. It still waits for every other gate, the game's first.
 //!
-//! **An upload the user started by hand stops after [`Stage::Local`]** ([`Asked::by_hand`];
+//! **An upload the user started by hand stops after `Stage::Local`** ([`Asked::by_hand`];
 //! `bsp_cloud::gate`, The user's hand): the game gate, the hours and the quiet line keep the
 //! automatic uploads away from a match, out of the user's evening and off a busy line, and "Upload
 //! now" says the user wants this clip now. So the recorder is not asked for it and the line not
@@ -35,29 +37,29 @@
 //! [`look_again`] says when a closed gate is worth another look. A running game needs none:
 //! its end arrives as the recorder's report.
 
+use std::io;
 use std::sync::Arc;
 
 use bsp_cloud::gate::{self, Connection, Facts, Line, NO_GAME_FOR, Recorder, WaitReason};
-use bsp_cloud::settings::{CloudSettings, HandSet, NetworkLimits};
+use bsp_cloud::settings::{HandSet, NetworkLimits};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, utc_offset_minutes};
 use bsp_model::units::Bitrate;
 
-use crate::mailbox::Post;
-use crate::recorder::{RECONNECT, RecorderLink};
-use crate::upload::line::LineWatch;
-use crate::upload::target::Live;
+use super::line::{Address, LineWatch, Told};
+use super::recorder::GameLink;
+use crate::recorder::RECONNECT;
 
 /// The pace of the rounds while a gate's facts change by the second (our own; the gate
 /// table's "once a second").
-pub(crate) const TICK: TimeSpan = TimeSpan::from_secs(1);
+pub const TICK: TimeSpan = TimeSpan::from_secs(1);
 /// Windows is asked for the connection at most this often (our own; a call takes about 5 ms).
-pub(crate) const CONNECTION_FOR: TimeSpan = TimeSpan::from_secs(5);
+const CONNECTION_FOR: TimeSpan = TimeSpan::from_secs(5);
 /// Outside the upload hours the uploader looks at the clock this often (our own).
-pub(crate) const HOURS_LOOK: TimeSpan = TimeSpan::from_secs(30);
+const HOURS_LOOK: TimeSpan = TimeSpan::from_secs(30);
 
 /// How far the facts are gathered (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Stage {
+enum Stage {
     Module,
     Local,
     Game,
@@ -77,7 +79,7 @@ static ALWAYS: NetworkLimits = NetworkLimits {
 const ONLINE: Connection = Connection { internet: true, metered: false };
 
 /// `facts` as far as `stage` has gathered them: the gates of later stages count as open.
-pub(crate) fn staged<'a>(facts: &Facts<'a>, stage: Stage) -> Facts<'a> {
+fn staged<'a>(facts: &Facts<'a>, stage: Stage) -> Facts<'a> {
     let mut staged = *facts;
     if stage < Stage::Line {
         staged.line = Line::Quiet;
@@ -94,7 +96,7 @@ pub(crate) fn staged<'a>(facts: &Facts<'a>, stage: Stage) -> Facts<'a> {
 }
 
 /// When a gate closed for `reason` is looked at again; `None` waits for mail (module doc).
-pub(crate) const fn look_again(reason: WaitReason, recorder_connected: bool) -> Option<TimeSpan> {
+pub const fn look_again(reason: WaitReason, recorder_connected: bool) -> Option<TimeSpan> {
     match reason {
         // The user changes these in the app, which then tells the uploader.
         WaitReason::ModuleOff
@@ -116,44 +118,49 @@ pub(crate) const fn look_again(reason: WaitReason, recorder_connected: bool) -> 
 
 /// What a round asks the gates with.
 #[expect(clippy::struct_excessive_bools, reason = "four independent facts of one round")]
-pub(crate) struct Asked<'a> {
-    /// The add-on's switch in the base's settings (`bsp_model::addon`).
-    pub(crate) enabled: bool,
-    pub(crate) cloud: &'a CloudSettings,
-    pub(crate) live: Option<&'a Live>,
-    pub(crate) paused: bool,
+#[derive(Clone, Copy)]
+pub struct Asked<'a> {
+    /// The place's own closed gate; `None` while it is open.
+    pub module: Option<WaitReason>,
+    pub limits: &'a NetworkLimits,
+    /// Where the place is, for the quiet line's route; `None` while that is not known.
+    pub address: Option<&'a Address>,
+    pub paused: bool,
     /// A clip is going up.
-    pub(crate) uploading: bool,
-    /// All bytes the uploader handed to the target so far.
-    pub(crate) own_sent: u64,
+    pub uploading: bool,
+    /// All bytes the add-on handed to the place so far.
+    pub own_sent: u64,
     /// The job that runs or would start measures the line (module doc).
-    pub(crate) measuring: bool,
+    pub measuring: bool,
     /// The clip that goes up or would start is one the user asked for (module doc).
-    pub(crate) by_hand: bool,
+    pub by_hand: bool,
 }
 
 /// The facts' sources and the stages over them (module doc).
-pub(crate) struct Gates {
+pub struct Gates {
     clock: Arc<dyn Clock>,
-    post: Post,
-    pub(crate) recorder: RecorderLink,
-    pub(crate) line: LineWatch,
+    pub recorder: GameLink,
+    pub line: LineWatch,
+    /// Asks Windows for the connection.
+    ask_connection: fn() -> io::Result<Connection>,
     connection: Option<(Connection, Timestamp)>,
 }
 
 impl Gates {
-    pub(crate) fn new(clock: Arc<dyn Clock>, post: Post, recorder: RecorderLink) -> Self {
-        let line = LineWatch::new(ALWAYS.quiet_line);
-        Self { clock, post, recorder, line, connection: None }
-    }
-
-    /// The module gate alone: it costs nothing and decides whether the uploader runs at all.
-    pub(crate) fn module(&self, asked: &Asked<'_>) -> Result<(), WaitReason> {
-        gate::check(&staged(&self.facts(asked), Stage::Module))
+    /// The gates over `recorder` and `connection`, Windows' word on it
+    /// (`bsp_cloud::connection`); `told` gets the resolver's answers for [`LineWatch::resolved`].
+    pub fn new(
+        clock: Arc<dyn Clock>,
+        recorder: GameLink,
+        connection: fn() -> io::Result<Connection>,
+        told: Told,
+    ) -> Self {
+        let line = LineWatch::new(ALWAYS.quiet_line, told);
+        Self { clock, recorder, line, ask_connection: connection, connection: None }
     }
 
     /// Every gate, stage by stage; the first closed one (module doc).
-    pub(crate) fn check(&mut self, asked: &Asked<'_>) -> Result<(), WaitReason> {
+    pub fn check(&mut self, asked: &Asked<'_>) -> Result<(), WaitReason> {
         let now = self.clock.now();
         let mut facts = self.facts(asked);
         gate::check(&staged(&facts, Stage::Module))?;
@@ -172,12 +179,9 @@ impl Gates {
         if asked.measuring {
             return Ok(());
         }
-        facts.line = match asked.live.map(|live| &live.s3) {
-            Some(Ok(target)) => {
-                self.line.observe(target, &self.post, now, asked.own_sent, asked.uploading)
-            }
-            _ => Line::Measuring,
-        };
+        facts.line = asked.address.map_or(Line::Measuring, |address| {
+            self.line.observe(address, now, asked.own_sent, asked.uploading)
+        });
         gate::check(&facts)
     }
 
@@ -185,10 +189,8 @@ impl Gates {
     fn facts<'a>(&self, asked: &Asked<'a>) -> Facts<'a> {
         let now = self.clock.now();
         Facts {
-            enabled: asked.enabled,
-            target: asked.live.map(|live| &live.config),
-            keys_stored: asked.live.is_some_and(|live| live.keys_stored),
-            limits: &asked.cloud.network,
+            module: asked.module,
+            limits: asked.limits,
             recorder: self.recorder.recorder(now),
             connection: ONLINE,
             line: Line::Measuring,
@@ -208,7 +210,7 @@ impl Gates {
         {
             return connection;
         }
-        let connection = bsp_cloud::connection().unwrap_or_else(|error| {
+        let connection = (self.ask_connection)().unwrap_or_else(|error| {
             tracing::debug!("Windows did not tell the connection: {error}");
             Connection { internet: false, metered: false }
         });

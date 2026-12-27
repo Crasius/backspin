@@ -32,10 +32,11 @@ const GB: u64 = 1_000_000_000;
 /// The parts the transfers cut (`bsp_cloud::transfer`).
 const PART: usize = 16 << 20;
 
-/// The gate opened and the account read.
+/// Every gate opened: no game for long enough, the account read, the line quiet.
 pub fn ready(running: &Running<'_>) {
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    running.quiet_the_line();
 }
 
 /// Reads the first block of stream `stream` of `clip` as the app's player does.

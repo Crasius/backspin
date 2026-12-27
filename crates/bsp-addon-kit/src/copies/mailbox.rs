@@ -12,6 +12,7 @@
 //! (`crate::pacing`).
 
 use std::cell::Cell;
+use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use bsp_addon::message::ToAddon;
@@ -39,6 +40,8 @@ pub(super) enum Mail<M> {
     Recorder(RecorderState),
     /// The pipe to the recorder closed.
     RecorderLost,
+    /// The resolver's answer to the request `round` (`crate::uploads::line`).
+    Resolved { round: u64, address: Option<IpAddr> },
     /// The worker's job `job` ended (`super::work`).
     Done { job: u64, outcome: Outcome },
     /// A job of the add-on's own needs this clip at the place (`super::sends`).

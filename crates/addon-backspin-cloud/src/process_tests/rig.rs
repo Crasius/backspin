@@ -70,9 +70,11 @@ pub fn in_game() -> RecorderState {
     RecorderState::Buffering { game: GameId::new("test") }
 }
 
-fn status_of(state: &Mutex<RecorderState>) -> Notice {
+/// The status for `state`. Who sends it holds the lock until it is sent: an answer made before a
+/// change and sent after its report would leave the add-on with the older word.
+fn status_of(state: &RecorderState) -> Notice {
     Notice::Status {
-        state: state.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+        state: state.clone(),
         stats: PipelineStats::default(),
         health: Vec::new(),
         version: "test".to_owned(),
@@ -101,7 +103,9 @@ impl FakeRecorder {
         let server = IpcServer::start(pipe, move |client, command| {
             if matches!(command, Command::QueryStatus) {
                 let _test_gone = ask.send(());
-                if answers.wait().send(client, &status_of(&held)).is_ok() {
+                let answers = answers.wait();
+                let held = held.lock().unwrap_or_else(PoisonError::into_inner);
+                if answers.send(client, &status_of(&held)).is_ok() {
                     sent.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -113,7 +117,8 @@ impl FakeRecorder {
 
     fn report(&self) {
         let clients = u64::try_from(self.server.notices().clients().len()).expect(OWN);
-        self.server.broadcast(&status_of(&self.state)).expect(OWN);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        self.server.broadcast(&status_of(&state)).expect(OWN);
         self.delivered.fetch_add(clients, Ordering::SeqCst);
     }
 

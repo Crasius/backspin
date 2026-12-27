@@ -160,7 +160,7 @@ fn fifteen_add_ons_fit_one_page_and_name_their_servers() {
     }
     stage.harness.get_by_role_and_label(Role::Button, "Details of Backspin Cloud").click();
     stage.settle();
-    assert!(shows(&stage, "cloud.backspin.northbyte.sh"), "each server by its name");
+    assert!(shows(&stage, "cloud.backspin-clips.com"), "each server by its name");
     assert!(!shows(&stage, "*."), "a host and what is under it are one entry");
     stage.harness.set_size(egui::vec2(1280.0, 800.0));
     for (theme, name) in [(Theme::Dark, "addons-details"), (Theme::Light, "addons-details-light")] {

@@ -16,7 +16,7 @@ use bsp_cloud::http::Timeouts;
 use ureq::http::Uri;
 
 /// The service.
-pub const SERVICE: &str = "cloud.backspin.northbyte.sh";
+pub const SERVICE: &str = "cloud.backspin-clips.com";
 /// The stores in the EU that may hold a clip: one at Backblaze, three at Hetzner, ours at
 /// Cloudflare and a name of our own. The service says with each address which one it is. An
 /// installed copy looks for no update, so it knows them all before a clip lies there. Each address
@@ -27,7 +27,7 @@ pub const STORES: [&str; 6] = [
     "nbg1.your-objectstorage.com",
     "hel1.your-objectstorage.com",
     "3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
-    "clips.backspin.northbyte.sh",
+    "media.backspin-clips.com",
 ];
 
 /// No bound a test meets: a day.
@@ -123,27 +123,27 @@ mod tests {
     fn only_https_on_the_hosts_of_the_manifest_is_dialled() {
         let hosts = Hosts::product();
         for good in [
-            "https://cloud.backspin.northbyte.sh/account",
+            "https://cloud.backspin-clips.com/account",
             "https://s3.eu-central-003.backblazeb2.com/bucket/a?X-Amz-Signature=1",
             "https://bucket.S3.eu-central-003.backblazeb2.com:443/a",
             "https://fsn1.your-objectstorage.com/bucket/a",
             "https://3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com/bucket/a",
-            "https://clips.backspin.northbyte.sh/a",
+            "https://media.backspin-clips.com/a",
         ] {
             assert!(hosts.may_fetch(good), "{good}");
         }
         for bad in [
-            "http://cloud.backspin.northbyte.sh/account",
+            "http://cloud.backspin-clips.com/account",
             "https://evils3.eu-central-003.backblazeb2.com/a",
             "https://s3.eu-central-003.backblazeb2.com.evil.example/a",
-            "https://cloud.backspin.northbyte.sh@evil.example/a",
-            "https://cloud.backspin.northbyte.sh:8443/a",
+            "https://cloud.backspin-clips.com@evil.example/a",
+            "https://cloud.backspin-clips.com:8443/a",
             "http://127.0.0.1:9000/a",
             "file:///C:/Windows/notepad.exe",
             "https://s3.us-west-004.backblazeb2.com/a",
             "https://your-objectstorage.com/a",
             "https://other.eu.r2.cloudflarestorage.com/a",
-            "https://backspin.northbyte.sh/a",
+            "https://backspin-clips.com/a",
             "/account",
             "",
         ] {
@@ -155,6 +155,6 @@ mod tests {
         );
         let test = Hosts::loopback(9000);
         assert!(test.may_fetch("http://127.0.0.1:9001/part"));
-        assert!(!test.may_fetch("https://cloud.backspin.northbyte.sh/part"));
+        assert!(!test.may_fetch("https://cloud.backspin-clips.com/part"));
     }
 }

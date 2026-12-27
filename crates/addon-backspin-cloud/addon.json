@@ -10,7 +10,7 @@
   "hosts": {
     "kind": "list",
     "hosts": [
-      "cloud.backspin.northbyte.sh",
+      "cloud.backspin-clips.com",
       "s3.eu-central-003.backblazeb2.com",
       "*.s3.eu-central-003.backblazeb2.com",
       "fsn1.your-objectstorage.com",
@@ -21,8 +21,8 @@
       "*.hel1.your-objectstorage.com",
       "3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
       "*.3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
-      "clips.backspin.northbyte.sh",
-      "*.clips.backspin.northbyte.sh"
+      "media.backspin-clips.com",
+      "*.media.backspin-clips.com"
     ]
   },
   "permissions": [

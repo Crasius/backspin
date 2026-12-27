@@ -16,7 +16,7 @@ use crate::ui::{Ask, Model};
 
 const GB: u64 = 1_000_000_000;
 
-fn library_of(rig: &Rig) -> LibraryScan {
+pub fn library_of(rig: &Rig) -> LibraryScan {
     library::scan(&rig.paths)
 }
 
@@ -25,14 +25,12 @@ fn upload(rig: &Rig, clips: u128) {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    for clip in 1..=clips {
-        running.changed(clip);
-    }
+    running.all_changed(1..=clips);
     running.stop();
 }
 
 /// Nothing of the clips and of what the add-on knew is left, as on a PC that was set up again.
-fn set_up_again(rig: &Rig) {
+pub fn set_up_again(rig: &Rig) {
     fs::remove_dir_all(rig.paths.clips_dir()).expect(OWN);
     forget(rig);
 }
@@ -43,7 +41,7 @@ fn forget(rig: &Rig) {
 }
 
 /// Blocks until the page shows `missing` clips after a look of its own.
-fn shows_missing(running: &Running<'_>, missing: usize) -> Model {
+pub fn shows_missing(running: &Running<'_>, missing: usize) -> Model {
     running.until(|page| page.adding.is_none() && page.missing == missing)
 }
 
@@ -102,9 +100,11 @@ fn net_a_clip_deleted_here_comes_back_only_when_the_user_asks() {
     let running = rig.run(Some(in_game()));
     shows_missing(&running, 1);
     assert_eq!(library_of(&rig).remote_only.len(), 0);
+    // Both clicks are one look, and the page says so before the clock moves on.
     running.ask(Ask::AddClips);
-    running.pass(1);
-    shows_missing(&running, 0);
+    running.ask(Ask::AddClips);
+    let page = running.until(|page| page.added.is_some());
+    assert_eq!((page.added, page.missing, page.is_searching), (Some(1), 0, false));
     let found = library_of(&rig);
     assert_eq!(found.remote_only.len(), 1);
     assert_eq!(found.remote_only[0].id, clip_id(1));

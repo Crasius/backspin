@@ -311,6 +311,84 @@ fn delete_can_take_the_copy_along_and_waits_for_the_add_on_first() {
     assert!(harness.state().library.is_here(id(2)), "the clip here waits for the copy's delete");
 }
 
+/// Every clip of the wall selected and the delete's question open.
+fn asked_for_all(harness: &mut Harness<'_, App>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run();
+    harness.state_mut().take_actions();
+    harness.get_by_role_and_label(Role::Button, "Delete the 3 clips selected").click();
+    harness.run();
+    harness.run();
+}
+
+/// Regression: the question of several clips said nothing of their copies elsewhere, so nobody
+/// could tell whether they go. It names the place and how many, leaves them alone until the user
+/// ticks the box, and then the copies go first, each before its clip here.
+#[test]
+fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them_along() {
+    let scratch = Scratch::new("places-delete-many");
+    let mut copies = copies();
+    copies.offers.insert(id(3), vec![offer(DELETE_REMOTE, "Delete from Backblaze B2")]);
+    let mut harness = started(&scratch, Some(copies));
+    asked_for_all(&mut harness);
+    let asked = harness.state_mut().take_actions();
+    assert!(
+        asked.iter().any(|action| matches!(action, Action::AskOffers(clips) if clips.len() == 3)),
+        "the question asks the add-ons itself, no menu opened before: {asked:?}"
+    );
+    let stay = format!("The 2 copies on {PLACE} stay. 1 clip is only there.");
+    assert!(harness.query_by_label(&stay).is_some(), "off at first, and it says so");
+    assert!(harness.query_by_label_contains("are deleted from this PC permanently").is_some());
+    if let Some(path) =
+        ui_theme::test_support::shots::save(&mut harness, "library-delete-many").unwrap()
+    {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    let also = format!("Also delete the 2 copies on {PLACE}");
+    harness.get_by_role_and_label(Role::CheckBox, &also).click();
+    harness.run();
+    let gone = format!("The 2 copies on {PLACE} are deleted permanently too.");
+    assert!(harness.query_by_label(&gone).is_some(), "the warning shows while the box is on");
+    if let Some(path) =
+        ui_theme::test_support::shots::save(&mut harness, "library-delete-many-on").unwrap()
+    {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    harness.get_by_role_and_label(Role::Button, "Delete 3 clips").click();
+    harness.run();
+    settle(&mut harness);
+    let mut asks: Vec<_> = addon_asks(harness.state_mut())
+        .into_iter()
+        .map(|ask| (ask.clip.as_u128(), ask.action, ask.then_delete))
+        .collect();
+    asks.sort_unstable();
+    assert_eq!(asks, [2, 3].map(|clip| (clip, DELETE_REMOTE.to_owned(), true)));
+    assert_eq!(support::ids(harness.state()).len(), 2, "only the clip without a copy went yet");
+}
+
+/// The box left off deletes the clips here and asks nothing of an add-on; a copy its add-on cannot
+/// delete is counted apart, with the reason.
+#[test]
+fn a_delete_of_several_clips_leaves_the_copies_alone_until_the_box_is_ticked() {
+    let scratch = Scratch::new("places-delete-many-off");
+    let mut copies = copies();
+    let why = "The key may not delete.".to_owned();
+    let refused = Offer { disabled: Some(why.clone()), ..offer(DELETE_REMOTE, "Delete") };
+    copies.offers.insert(id(3), vec![refused]);
+    let mut harness = started(&scratch, Some(copies));
+    asked_for_all(&mut harness);
+    let also = format!("Also delete the copy on {PLACE}");
+    assert!(harness.query_by_role_and_label(Role::CheckBox, &also).is_some());
+    let stays = format!("The copy on {PLACE} stays. {why}");
+    assert!(harness.query_by_label(&stays).is_some(), "why the other one stays");
+    harness.state_mut().take_actions();
+    harness.get_by_role_and_label(Role::Button, "Delete 3 clips").click();
+    harness.run();
+    settle(&mut harness);
+    assert_eq!(addon_asks(harness.state_mut()), [], "no copy was asked to go");
+    assert_eq!(support::ids(harness.state()), [0_u128; 0], "the clips here went");
+}
+
 /// Regression: the card of a clip only in the cloud had no picture, although its `.jpg` lay beside
 /// its sidecar. The look for the video came before the look for the picture.
 #[test]

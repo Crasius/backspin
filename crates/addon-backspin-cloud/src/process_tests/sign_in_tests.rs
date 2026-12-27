@@ -10,6 +10,7 @@ use bsp_model::stats::RecorderState;
 use super::move_tests::upload;
 use super::rig::{OWN, Rig, Running, in_game};
 use super::service::problem;
+use super::upload_tests::ready;
 use crate::addon::addon_id;
 use crate::purge;
 use crate::settings::account_id;
@@ -80,8 +81,8 @@ fn net_the_plan_stands_on_the_page_from_the_start() {
     let rig = Rig::signed_in(250 * GB);
     rig.service.set(|state| state.can_share = Some(true));
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
-    let read = running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    ready(&running);
+    let read = running.page();
     // The look for unfinished uploads at the start is over first.
     rig.service.until("the start is over", |state| {
         state.called("GET /api/v1/storage/uploads") && state.open == 0
@@ -188,8 +189,7 @@ fn net_another_account_never_takes_the_copies_of_the_one_before() {
 fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     let rig = Rig::signed_in(250 * GB);
     let running = rig.run(Some(RecorderState::WaitingForGame));
-    running.open_the_gate();
-    running.until(|page| matches!(page.stand, Stand::Running { .. }));
+    ready(&running);
     // The look for unfinished uploads at the start uses the same tokens: it is over first.
     rig.service.until("the start is over", |state| {
         state.called("GET /api/v1/storage/uploads") && state.open == 0

@@ -205,23 +205,21 @@
     "leaving": "{only, plural, one {{only} clip is only in Backspin Cloud. It plays again after you sign in.} other {{only} clips are only in Backspin Cloud. They play again after you sign in.}}"
   },
   "restore": {
-    "adding": "Adding your clips from Backspin Cloud to this library: {done} of {total}.",
+    "title": "Adding your clips to this library",
+    "searching": "Looking for clips in Backspin Cloud…",
+    "progress": "{done} of {total}",
+    "added": "{count, plural, =0 {No clip was missing in this library.} one {{count} clip was added to this library.} other {{count} clips were added to this library.}}",
     "missing": "{count, plural, one {{count} clip is not in this library} other {{count} clips are not in this library}}",
     "missing_hint": "Stored in Backspin Cloud.",
     "add": "Add to library",
     "not_added": "Not every clip was added: {why}. Backspin tries again by itself.",
     "not_written": "the clips folder could not be written ({error})"
   },
-  "status": {
-    "title": "Status",
-    "upload": "Upload clips",
-    "last_problem": "Last problem: {problem}",
-    "working": "Uploading a clip, {percent} % done.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "paused": "Uploads are paused.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "no_space": "Uploads wait for space.{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "stopped": "A problem stops the uploads.",
-    "waits": "{why}{waiting, plural, =0 {} one { {waiting} clip waits.} other { {waiting} clips wait.}}",
-    "up_to_date": "Up to date. Nothing waits."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Upload clips",
+    "stored": "In the cloud",
+    "no_space": "Uploads wait for space."
   },
   "payment": {
     "failed": "Your last payment failed. Check it on your account page.",
@@ -237,5 +235,11 @@
     "high": "Links play a copy at up to 1440p and 40 Mbps. It takes a little of your storage.",
     "balanced": "Links play a 1080p60 copy at 16 Mbps, which works on every phone and PC. It takes a little of your storage.",
     "small": "Links play a 1080p60 copy at 8 Mbps, which works on every phone and PC and starts fastest. It takes a little of your storage."
+  },
+  "speed": {
+    "to": "to Backspin Cloud",
+    "from": "from Backspin Cloud",
+    "line": "Too low? Type your own.",
+    "typed": "Uploads need {free} % of it free."
   }
 }

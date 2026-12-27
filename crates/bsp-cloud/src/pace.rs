@@ -166,6 +166,12 @@ impl Progress {
         self.tell();
     }
 
+    /// The transfer has `bytes` more to move than [`Self::begin`] said.
+    pub(crate) fn more(&self, bytes: u64) {
+        self.total.fetch_add(bytes, Ordering::Relaxed);
+        self.tell();
+    }
+
     pub(crate) fn add(&self, bytes: u64) {
         self.done.fetch_add(bytes, Ordering::Relaxed);
         self.sent.fetch_add(bytes, Ordering::Relaxed);

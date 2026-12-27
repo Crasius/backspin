@@ -29,13 +29,14 @@ use tracing::{info, warn};
 use super::clip::Site;
 use super::control::{Control, ControlSetup};
 use super::front::{Facts, Front};
-use super::mailbox::{Mailbox, Post};
-use super::recorder::RecorderLink;
+use super::mailbox::{Mail, Mailbox, Post};
 use super::{Desk, Pages, Place};
 use crate::export::InFront;
 use crate::pacing::Pacing;
 use crate::program::{self, Program};
+use crate::recorder::Heard;
 use crate::threads;
+use crate::uploads::recorder::GameLink;
 
 /// What the program is: its id, its manifest and its names.
 pub struct Package {
@@ -164,7 +165,21 @@ pub fn serve<D: Desk>(
         front.connect(server.notices().clone());
     }
     let shown = Arc::clone(&front);
-    let recorder = RecorderLink::new(setup.recorder_pipe, post.clone(), in_front);
+    let hears = post.clone();
+    // On the thread of the pipe's reader: a game in front is known at once.
+    let on = Arc::new(move |heard| {
+        hears.send(match heard {
+            Heard::State { state, running } => {
+                in_front.heard(&running);
+                Mail::Recorder(state)
+            }
+            Heard::Lost => {
+                in_front.heard(&[]);
+                Mail::RecorderLost
+            }
+        });
+    });
+    let recorder = GameLink::new(setup.recorder_pipe, on);
     Control::new(ControlSetup {
         paths,
         clock,

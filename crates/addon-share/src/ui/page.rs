@@ -10,15 +10,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
-use bsp_i18n::{t, text};
+use bsp_addon_kit::view::uploads::{self, UploadsWords};
+use bsp_i18n::text;
 use egui::{Ui, vec2};
-use ui_widgets::controls::chips::Tone;
-use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
-use ui_widgets::layout::panel::{card, group_title, message};
 
 use super::place::Form;
-use super::{Ask, Model, words};
+use super::{Ask, Model};
 use crate::desk::Mail;
 use crate::settings::ShareSettings;
 
@@ -38,11 +36,22 @@ const WORDS: RulesWords = RulesWords {
     confirm: text!("rules.confirm"),
 };
 
+/// The Uploads card in this add-on's words.
+const MOVES: UploadsWords = UploadsWords {
+    title: text!("uploads.title"),
+    switch: text!("uploads.switch"),
+    stored: text!("uploads.stored"),
+    is_copy: true,
+};
+
 /// The page's own state between passes.
 #[derive(Default)]
 pub(crate) struct Page {
     pub(super) form: Form,
     pub(super) rules: RulesForm,
+    moves: uploads::Form,
+    /// The page was drawn before.
+    is_known: bool,
 }
 
 impl Page {
@@ -50,6 +59,9 @@ impl Page {
     pub(crate) fn show(&mut self, ui: &mut Ui, model: &Model) -> Vec<Ask> {
         self.form.follow(model);
         let mut asks = Vec::new();
+        if !std::mem::replace(&mut self.is_known, true) {
+            asks.push(Ask::Opened);
+        }
         let configured = model.place().is_some();
         frame::area("share page").show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -61,7 +73,7 @@ impl Page {
                 &mut (self, &mut asks),
                 COLUMN_MIN,
                 |ui, (page, asks)| {
-                    status_group(ui, model, asks);
+                    moves_group(ui, &mut page.moves, model, asks);
                     ui.add_space(GROUP_GAP);
                     page.form.show(ui, model, asks);
                 },
@@ -83,25 +95,13 @@ pub(crate) fn page(shown: Arc<Mutex<Model>>, post: Post<Mail>) -> Draw {
     })
 }
 
-/// Status: what the moves do, the switch that pauses them, the last problem.
-fn status_group(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, t!("status.title"));
-    let (line, tone) = words::status(model);
-    card(ui, None, |ui, rows| {
-        let mut on = !model.paused;
-        rows.setting(ui, (t!("status.move"), None), |ui| {
-            if switch(ui, &mut on, t!("status.move")).changed() {
-                asks.push(Ask::Pause(!on));
-            }
-        });
-        message(ui, &line, tone, None);
-        if let Some(problem) = &model.status.last_problem
-            && tone != Tone::Error
-        {
-            let last = t!("status.last_problem", problem = &problem.message);
-            message(ui, &last, Tone::Neutral, None);
-        }
-    });
+/// Status: the kit's card.
+fn moves_group(ui: &mut Ui, form: &mut uploads::Form, model: &Model, asks: &mut Vec<Ask>) {
+    let shown =
+        uploads::Shown { overview: &model.overview, is_paused: model.paused, stopped: None };
+    let did = uploads::show(ui, form, &MOVES, shown);
+    asks.extend(did.pause.map(Ask::Pause));
+    asks.extend(did.try_again.then_some(Ask::TryAgain));
 }
 
 /// What moves and After the copy: the kit's cards on this add-on's settings.

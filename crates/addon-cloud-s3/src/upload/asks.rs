@@ -24,6 +24,11 @@
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
 //!
+//! # The page's figures
+//! The page that opens, and one whose rules or target the user changes, reads the library in the
+//! next round whatever holds the uploads (`bsp_addon_kit::uploads::overview`). "Try again" on what
+//! failed asks for those clips as "Upload now" does, so they go at once, also while a game runs.
+//!
 //! # Clips from the bucket
 //! The page's "Add to library" reads the bucket on a thread of its own (`crate::restore`), one at a
 //! time, at once also while a game runs or the uploads are paused. Another target ends it, and what
@@ -31,26 +36,29 @@
 
 use std::sync::Arc;
 
-use bsp_addon::message::status::{Activity, InFlight};
+use bsp_addon::message::status::Activity;
 use bsp_addon::message::{self, FromAddon, ToAddon};
+use bsp_addon_kit::uploads::jobs::Which;
+use bsp_addon_kit::uploads::measure::MEASURING;
+use bsp_addon_kit::uploads::overview::{Look, Overview};
 use bsp_cloud::files;
+use bsp_cloud::gate::WaitReason;
+use bsp_cloud::plan::Plan;
 use bsp_cloud::target::{Probe, Target};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, kept, language, t, text};
+use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::ClientId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::utc_offset_minutes;
 use bsp_store::json_file::LoadNote;
 use bsp_store::library::read_entry;
 use bsp_store::settings_file;
 
 use super::Control;
-use super::measure::MEASURING;
 use crate::addon::{self, Asked};
 use crate::mailbox::Mail;
 use crate::restore::{self, Step};
-use crate::ui::{Ask, Model, Restore, Speed, Test};
+use crate::ui::{Ask, Model, PLACE, Restore, Test};
 
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
@@ -117,7 +125,7 @@ fn invoked(control: &mut Control, asked: Asked) -> Result<(), Kept> {
         Asked::StopUpload(clip) => {
             tracing::info!("The user stops the upload of clip {clip}.");
             control.due.stop(clip);
-            super::jobs::stop(control, super::jobs::Which::Clip(clip));
+            control.row.stop(Which::Clip(clip));
             Ok(())
         }
         Asked::MeasureLine => {
@@ -170,7 +178,17 @@ fn reload(control: &mut Control) -> Result<(), Kept> {
 
 /// One ask of the settings page (module doc, Saving the target).
 pub(super) fn on_view(control: &mut Control, ask: Ask) {
+    if matches!(ask, Ask::Opened | Ask::Save { .. } | Ask::Rules(_)) {
+        control.counting.want();
+    }
     match ask {
+        Ask::Opened => {}
+        Ask::TryAgain => {
+            tracing::info!("The settings page asks to try again.");
+            control.board.owe_slots();
+            control.due.try_again();
+            control.counting.tried();
+        }
         Ask::Save { target, keys } => {
             tracing::info!("The settings page saves target {}.", target.id);
             if let Some(keys) = keys
@@ -261,6 +279,8 @@ pub(super) fn on_restore(control: &mut Control, step: Step) {
             if control.restoring.take().is_some_and(|stop| stop.stopped()) {
                 return;
             }
+            // They count in the page's figures.
+            control.counting.want();
             Restore::Ended { added, why }
         }
     };
@@ -359,22 +379,35 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
     }
 }
 
-/// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
-/// flight.
-pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
-    let (now, offset) = (control.clock.now(), utc_offset_minutes());
-    let job = control.running.iter().find(|running| running.measures && !running.stopping);
-    let job = job.map(|running| (running.steps.now(), running.progress.sent()));
-    let speed = Speed {
-        local_now: control.clock.wall_now().with_offset_minutes(offset),
-        offset_minutes: offset,
-        ..control.measuring.shown(job, held(control), now)
-    };
+/// The uploads as the page shows them; `reason` is the closed gate.
+fn overview(control: &mut Control, reason: Option<WaitReason>) -> Overview {
+    let nothing = Plan::default();
+    let (due, failed) = (&control.due, control.due.failed());
+    let halted = control.halted.as_ref().and(control.board.cause());
+    control.counting.overview(&Look {
+        now: control.clock.now(),
+        target: control.live.as_ref().map(|live| &live.config.id),
+        row: &control.row,
+        entries: due.clips().0,
+        plan: due.plan().unwrap_or(&nothing),
+        behind: &due.behind,
+        failed: (failed.len(), failed.first().map(|failed| failed.reason.said())),
+        halted: halted.map(Kept::said),
+        is_paused: control.paused,
+        reason: reason.map(|reason| (reason, reason.text().to_owned())),
+    })
+}
+
+/// Hands the settings page what it shows (`crate::ui::Model`); `reason` is the closed gate. Whether
+/// it shows another thing than before.
+pub(super) fn show_page(control: &mut Control, reason: Option<WaitReason>) -> bool {
+    let overview = overview(control, reason);
+    let page = (&control.row, &PLACE);
+    let speed = control.measuring.page(page, held(control).as_deref(), &*control.clock);
     let model = Model {
         cloud: control.cloud.clone(),
         keys_stored: control.live.as_ref().is_some_and(|live| live.keys_stored),
-        status: control.board.shown().clone(),
-        flights,
+        overview,
         paused: control.paused,
         test: control.test.clone(),
         restore: control.restore.clone(),
@@ -382,29 +415,17 @@ pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
         revision: control.revision,
     };
     let mut page = control.facts.page();
-    if *page != model {
-        *page = model;
-    }
+    let is_new = *page != model;
+    *page = model;
+    is_new
 }
 
-/// What holds an asked measurement back while none runs, in the user's words
-/// (`crate::ui::speed`, While it runs): the job that runs first, or the status's reason.
+/// What holds an asked measurement back while no job does, in the user's words
+/// (`bsp_addon_kit::view::speed`, While it runs): the status's reason.
 fn held(control: &Control) -> Option<String> {
-    match control.running.as_slice() {
-        [] => {}
-        [alone] if alone.alone() => {
-            return Some(t!("speed.after_sweep").to_owned());
-        }
-        [_] => return Some(t!("speed.after_clip").to_owned()),
-        _ => return Some(t!("speed.after_clips").to_owned()),
+    match control.board.shown().activity {
+        Activity::Paused => Some(WaitReason::Paused.text().to_owned()),
+        Activity::Stopped => control.board.cause().map(Kept::said),
+        _ => control.waits_for.filter(|why| *why != MEASURING).map(|why| why.get().to_owned()),
     }
-    let why = match control.board.shown().activity {
-        Activity::Paused => text!("speed.paused").get().to_owned(),
-        Activity::Stopped => control.board.cause()?.said(),
-        _ => control.waits_for.filter(|why| *why != MEASURING)?.get().to_owned(),
-    };
-    let mut chars = why.chars();
-    let first = chars.next().filter(|_| !language().capital_nouns);
-    let why = first.map_or(why.clone(), |first| first.to_lowercase().chain(chars).collect());
-    Some(t!("speed.waits", why))
 }

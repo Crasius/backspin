@@ -2,9 +2,7 @@
 //! a settings page (a 1440 by 900 window less the 228 px sidebar and the 32 px head). With
 //! `BSP_SHOTS` set each state is also shot (`ui_theme::test_support::shots`) as `s3-<state>`.
 
-use bsp_addon::message::status::{Activity, InFlight};
 use bsp_cloud::TargetId;
-use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{
     AfterUpload, CloudTarget, LineMeasurement, S3Provider, S3Target, TargetCheck, TargetKind,
 };
@@ -20,7 +18,8 @@ use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::theme;
 
 use super::page::Page;
-use super::{Ask, Model, Restore, Test, preset, words};
+use super::speed_tests::painted;
+use super::{Ask, Model, Restore, Test, overviews, preset, words};
 
 pub(super) type State = (Page, Model, Vec<Ask>);
 
@@ -32,11 +31,20 @@ fn harness_in(model: Model, theme: Theme) -> Harness<'static, State> {
     harness_sized(model, theme, vec2(1212.0, 868.0))
 }
 
+/// The page of `model` in a window of `size`, its ask of coming to it taken.
 pub(super) fn harness_sized(
     model: Model,
     theme: Theme,
     size: egui::Vec2,
 ) -> Harness<'static, State> {
+    let mut harness = opened(model, theme, size);
+    harness.run();
+    let asks = std::mem::take(&mut harness.state_mut().2);
+    assert!(matches!(asks.as_slice(), [Ask::Opened]), "it wants its figures once: {asks:?}");
+    harness
+}
+
+fn opened(model: Model, theme: Theme, size: egui::Vec2) -> Harness<'static, State> {
     let egui_theme = if theme == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
     Harness::builder()
         .with_size(size)
@@ -102,7 +110,7 @@ pub(super) fn set_up() -> Model {
         upload: Bitrate::from_mbps(38),
         download: None,
     });
-    model.status.activity = Activity::Waiting;
+    model.overview = overviews::idle();
     model
 }
 
@@ -220,12 +228,8 @@ fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
     click(&mut page, "Add to library", None);
     assert!(matches!(page.state().2.as_slice(), [Ask::AddClips]));
     for (restore, line, name) in [
-        (Restore::Reading, "Reading the bucket", "reading"),
-        (
-            Restore::Clips { done: 64, total: 812 },
-            "Adding clips to this library: 64 of 812.",
-            "adding",
-        ),
+        (Restore::Reading, "Reading the bucket…", "reading"),
+        (Restore::Clips { done: 64, total: 812 }, "64 of 812", "adding"),
         (Restore::Ended { added: 0, why: None }, "No clip was missing in this library.", "none"),
         (
             Restore::Ended { added: 812, why: None },
@@ -242,7 +246,11 @@ fn the_clips_in_the_bucket_are_added_to_the_library_on_a_click() {
         page.state_mut().1.restore = Some(restore);
         page.state_mut().2.clear();
         page.run();
-        page.get_by_label_contains(line);
+        if running {
+            page.get_by_role_and_label(Role::ProgressIndicator, line);
+        } else {
+            page.get_by_label_contains(line);
+        }
         let disabled = page.get_by_label("Add to library").accesskit_node().is_disabled();
         assert_eq!(disabled, running, "{name}");
         shot(&mut page, &format!("restore-{name}"));
@@ -281,9 +289,7 @@ fn the_network_group_is_open_and_its_controls_stand_in_one_column() {
     harness.run();
     harness.get_by_role_and_label(Role::Label, "Your upload speed");
     assert!(harness.query_by_label("Upload at most").is_none(), "the limit shows as off");
-    let model = &harness.state().1;
-    let measured = words::measured(model.cloud.network.measured, &model.speed);
-    assert!(measured.starts_with("38 Mbit/s to your bucket"), "{measured}");
+    assert!(painted(&harness, "38 Mbit/s to your bucket; tested"));
     click(&mut harness, "Test speed", None);
     assert!(matches!(harness.state().2.as_slice(), [Ask::Measure]));
     harness.state_mut().2.clear();
@@ -337,27 +343,8 @@ fn the_network_group_is_open_and_its_controls_stand_in_one_column() {
     shot(&mut harness, "network");
 }
 
-/// A wait reason reads as its words in the status line; working shows the share done.
 #[test]
-fn the_status_says_the_wait_reason_and_the_upload_in_flight() {
-    let mut harness = harness(set_up());
-    let reason = WaitReason::Game;
-    harness.state_mut().1.status.waits_for = Some(reason.text().to_owned());
-    harness.state_mut().1.status.waiting = 3;
-    harness.run();
-    harness.get_by_label_contains(reason.text());
-    shot(&mut harness, "wait-game");
-    let status = &mut harness.state_mut().1.status;
-    status.activity = Activity::Working;
-    status.in_flight = Some(InFlight { clip: "01".to_owned(), done: 41, total: 100 });
-    harness.run();
-    harness.get_by_label_contains("Uploading a clip, 41 % done. 3 clips wait.");
-    shot(&mut harness, "working");
-}
-
-#[test]
-fn the_words_of_the_rates_and_the_test() {
-    assert_eq!(words::mbit(Bitrate::from_kbps(4200)), "4.2 Mbit/s");
+fn the_words_of_the_test() {
     let mut model = set_up();
     model.cloud.targets[0].last_check.as_mut().unwrap().can_delete = false;
     let (line, _) = words::test(&model).unwrap();
@@ -380,7 +367,7 @@ fn the_page_fills_the_window_and_shows_the_endpoint_hint_whole() {
             let width = window - ui_theme::theme::tokens::SIDEBAR_WIDTH;
             let mut harness = harness_sized(model, theme, vec2(width, 868.0));
             harness.run();
-            let status = harness.get_by_role_and_label(Role::Label, "Status").rect();
+            let status = harness.get_by_role_and_label(Role::Label, "Uploads").rect();
             let rules = harness.get_by_role_and_label(Role::Label, "What uploads").rect();
             let right = status.right().max(rules.right());
             assert!((right - (width - 8.0 - 20.0)).abs() <= 1.0, "{window}: ends at {right}");

@@ -285,6 +285,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
                     target: &id,
                     video: &video,
                     picture: Some(&picture),
+                    input: None,
                     sidecar: &sidecar,
                     recording: false,
                     journal: &journal,
@@ -421,6 +422,7 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     let target = rig.target();
     let plan = |name: &str| ObjectPlan {
         name: format!("cs2/{name}.mp4"),
+        is_full_name: false,
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,

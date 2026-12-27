@@ -1,65 +1,66 @@
 //! When the speed test runs, and what becomes of its result (`docs/architecture.md`, Cloud,
-//! Measuring the line). The test itself is `bsp_cloud::measure`'s: the upload rate to the bucket
+//! Measuring the line). The test itself is `bsp_cloud::measure`'s: the upload rate to the place
 //! and nothing else.
 //!
 //! # When ([`Measuring::wanted`])
 //! - **At setup**: the limits hold no measurement. The module gate has asked for a passing
 //!   connection test before, so this is the first round after one.
-//! - **"Measure again"**: the app's `MeasureLine`.
+//! - **"Test speed"** on the page ([`Measuring::ask`]).
 //! - **Another interface**: the quiet-line watch read its last sample on another interface
 //!   than the measurement's. The watch samples only while something is due, so a moved route
 //!   is noticed with the next clip, not before.
-//! - **The download rate alone**: a measurement without one, once a verified copy is known;
+//! - **The download rate alone**, for an add-on that asks for it: a measurement without one, once a verified copy is known;
 //!   one try per copy that came since, so a copy that cannot be read is not asked for ever.
 //!   A new speed test on the same interface keeps the download rate there was, so the read-back
 //!   runs once per interface, not after every test.
 //!
 //! A measurement is a job like a clip: it waits for the gates, the game's first, and stops
 //! with them; it does not wait for the quiet line, whose threshold it finds
-//! (`crate::upload::gates`). It comes before the sweep and the clips and runs alone, on every
-//! lane the uploads use (`crate::upload::jobs`, Side by side), so it rates what the uploads can
+//! (`super::gates`). It comes before the sweep and the clips and runs alone, on every
+//! lane the uploads use (`super::jobs`, Side by side), so it rates what the uploads can
 //! reach. One that failed is tried again after [`RETRY`]; one a gate stopped, with the next
 //! open gates.
 //!
 //! # The page
-//! The settings page shows the measurement's life (`crate::ui::speed`): [`Measuring::shown`]
+//! The settings page shows the measurement's life (`crate::view::speed`): `Measuring::shown`
 //! turns the running job's step (`bsp_cloud::measure::Steps`), its time left and the upload's
 //! rate so far, or what holds an asked measurement back, into the page's
-//! [`crate::ui::Speed`]. It counts the user's asks and the measurements that ended well, so
+//! [`Speed`]. It counts the user's asks and the measurements that ended well, so
 //! the page knows that its click was taken and when a result is new; a whole measurement that
 //! failed keeps its words until the next one starts or ends well.
 //!
 //! # The result
 //! The control thread applies it to the limits it works with (`bsp_cloud::measure::apply`: the
-//! quiet-line threshold unless the user set it by hand; never the rate limit) and publishes
-//! it in the status. Only the app writes `settings.json`: it stores the measurement from the status with the same `apply` and tells
-//! the uploader to reload. Until then the result lives in this process ([`Measuring::merge`]
-//! puts it back over settings that do not hold it yet), so an uploader that ends before any
-//! app saw its status measures again at its next start.
-
-use std::sync::Arc;
+//! quiet-line threshold unless the user set it by hand; never the rate limit) and saves it. Until
+//! the settings hold it the result lives in this process: [`Measuring::merge`] puts it back over
+//! settings that were read again and lack it.
 
 use bsp_cloud::LineCounters;
-use bsp_cloud::measure::{self, At, KnownCopy, MeasureError, Probe, Step, Steps};
-use bsp_cloud::pace::Progress;
+use bsp_cloud::measure::{self, At, KnownCopy, MeasureError, Probe, Step};
 use bsp_cloud::settings::{LineMeasurement, NetworkLimits};
-use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::transfer::Lanes;
-use bsp_cloud::wait::StopSignal;
-use bsp_i18n::{Kept, Text, kept, text};
-use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_cloud::target::Target;
+use bsp_i18n::{Kept, Text, kept, language, t, text};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime, utc_offset_minutes};
 use bsp_model::units::Bitrate;
 
-use crate::ui::{Run, Speed};
+use super::jobs::{Row, Seat, What};
+use super::line::Address;
+
+const DAY_MS: i64 = 86_400_000;
 
 /// A measurement that failed is tried again after this (our own).
-pub(crate) const RETRY: TimeSpan = TimeSpan::from_secs(10 * 60);
+pub const RETRY: TimeSpan = TimeSpan::from_secs(10 * 60);
 /// What the status says while a measurement runs.
-pub(crate) const MEASURING: Text = text!("status.measuring");
+pub const MEASURING: Text = text!("speed.measuring");
+
+/// A measurement that failed, as the page's last problem.
+pub fn problem(error: &MeasureError) -> Kept {
+    kept!("speed.problem", error = error.words())
+}
 
 /// The measurement a round wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wanted {
+pub enum Wanted {
     /// The whole measurement.
     Line,
     /// The download rate, into the measurement there is.
@@ -68,14 +69,68 @@ pub(crate) enum Wanted {
 
 /// What a measurement job found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Found {
+pub enum Found {
     Line(LineMeasurement),
     Download(Bitrate),
 }
 
+/// The place in the words of the Network card. In a language with cases each stands in one: in
+/// German all three carry their preposition ("zu deinem Bucket", "aus deinem Bucket", "im
+/// Bucket").
+#[derive(Clone, Copy, Debug)]
+pub struct PlaceWords {
+    /// "121 Mbit/s to your bucket".
+    pub to: Text,
+    /// "Reading a clip back from your bucket".
+    pub from: Text,
+    /// "the cleanup at the bucket".
+    pub at: Text,
+    /// Under the line's speed while it is the speed test's: that the user's own is likely higher.
+    /// It gets the share of it that must be free, in percent.
+    pub tested: fn(u64) -> String,
+    /// Under it once the user typed it, with the same share.
+    pub typed: fn(u64) -> String,
+}
+
+/// What the page shows of the speed test (`crate::view::speed`); the control thread fills it
+/// (`Measuring::shown`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Speed {
+    /// A test runs or waits.
+    pub run: Option<Run>,
+    /// Why the last test failed, while no other runs.
+    pub failed: Option<String>,
+    /// The user's asks the control thread took.
+    pub asks: u64,
+    /// The tests that ended with a result.
+    pub done: u64,
+    /// The start of today, in local time, for the result's day: a time that ran on would be another
+    /// page every round.
+    pub local_now: WallTime,
+    /// Minutes to add to UTC for local time.
+    pub offset_minutes: i32,
+}
+
+/// A test that runs or waits: its step and, in whole seconds, the time the step has left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Run {
+    /// Asked, held back: what holds it, as a sentence.
+    Waiting(String),
+    /// Taken, before the upload.
+    Starting,
+    /// The rate so far, from its first second on.
+    Uploading {
+        left: u32,
+        rate: Option<Bitrate>,
+    },
+    Reading {
+        left: u32,
+    },
+}
+
 /// The control thread's memory of the measuring (module doc).
 #[derive(Debug, Default)]
-pub(crate) struct Measuring {
+pub struct Measuring {
     /// This process's own result, until the settings hold one as new.
     found: Option<LineMeasurement>,
     /// The user asked to measure again.
@@ -94,7 +149,7 @@ pub(crate) struct Measuring {
 
 impl Measuring {
     /// The user's "Measure again": also ends the wait after a failure.
-    pub(crate) fn ask(&mut self) {
+    pub fn ask(&mut self) {
         self.asked = true;
         self.not_before = None;
         self.download_failed = false;
@@ -103,13 +158,13 @@ impl Measuring {
     }
 
     /// A clip went up verified: there is a copy to read.
-    pub(crate) fn copy_came(&mut self) {
+    pub fn copy_came(&mut self) {
         self.download_failed = false;
     }
 
     /// Puts this process's result over reloaded `limits` that do not hold one as new, and
     /// forgets it once they do.
-    pub(crate) fn merge(&mut self, limits: &mut NetworkLimits) {
+    pub fn merge(&mut self, limits: &mut NetworkLimits) {
         let Some(found) = self.found else { return };
         if limits.measured.is_some_and(|stored| stored.at >= found.at) {
             self.found = None;
@@ -120,7 +175,7 @@ impl Measuring {
 
     /// Which measurement is due at `now` (module doc, When). `interface` is the one the
     /// quiet-line watch last sampled; `copy` says that a verified copy is known.
-    pub(crate) fn wanted(
+    pub fn wanted(
         &self,
         limits: &NetworkLimits,
         interface: Option<u64>,
@@ -142,7 +197,7 @@ impl Measuring {
     /// The measurement job `wanted` ended: the result goes into `limits`; a failure comes back
     /// in the user's words. A stop changes nothing, so the measurement starts again with the
     /// gates.
-    pub(crate) fn ended(
+    pub fn ended(
         &mut self,
         wanted: Wanted,
         result: Result<Found, MeasureError>,
@@ -182,15 +237,29 @@ impl Measuring {
         Ok(())
     }
 
-    /// What the settings page shows of the measuring at `now` (module doc, The page): `job` is
-    /// the running measurement's steps and the bytes it handed the target so far; `held` says
-    /// what holds an asked measurement back while none runs.
-    pub(crate) fn shown(
+    /// What the settings page shows of the measuring now (module doc, The page): the measurement in
+    /// `row`, or what holds an asked one back: the job that runs first, else `why`.
+    pub fn page(
         &self,
-        job: Option<(At, u64)>,
-        held: Option<String>,
-        now: Timestamp,
+        (row, words): (&Row, &PlaceWords),
+        why: Option<&str>,
+        clock: &dyn Clock,
     ) -> Speed {
+        let held = ahead(row, words).or_else(|| why.map(waits));
+        let job = row.jobs().iter().find(|job| job.what() == What::Measure && !job.is_stopping());
+        let job = job.map(|job| (job.steps().now(), job.progress().sent()));
+        let offset_minutes = utc_offset_minutes();
+        let local = clock.wall_now().with_offset_minutes(offset_minutes).as_unix_millis();
+        Speed {
+            local_now: WallTime::from_unix_millis(local.div_euclid(DAY_MS) * DAY_MS),
+            offset_minutes,
+            ..self.shown(job, held, clock.now())
+        }
+    }
+
+    /// [`Self::page`] without the time of day: `job` is the running measurement's steps and the
+    /// bytes it handed the target so far.
+    fn shown(&self, job: Option<(At, u64)>, held: Option<String>, now: Timestamp) -> Speed {
         let run = match job {
             Some((at, sent)) => Some(running(at, sent, now)),
             None if self.asked => Some(held.map_or(Run::Starting, Run::Waiting)),
@@ -199,6 +268,24 @@ impl Measuring {
         let failed = if run.is_some() { None } else { self.failed.as_ref().map(Kept::said) };
         Speed { run, failed, asks: self.asks, done: self.done, ..Speed::default() }
     }
+}
+
+/// The jobs of `row` an asked measurement waits for.
+fn ahead(row: &Row, words: &PlaceWords) -> Option<String> {
+    Some(match row.jobs() {
+        [] => return None,
+        [alone] if alone.is_alone() => t!("speed.after_sweep", at = words.at),
+        [_] => t!("speed.after_clip").to_owned(),
+        _ => t!("speed.after_clips").to_owned(),
+    })
+}
+
+/// The reason `why`, a sentence of its own, as what a test waits for.
+fn waits(why: &str) -> String {
+    let mut chars = why.chars();
+    let first = chars.next().filter(|_| !language().capital_nouns);
+    let why = first.map_or(why.to_owned(), |first| first.to_lowercase().chain(chars).collect());
+    t!("speed.waits", why)
 }
 
 /// The step `at` of a running measurement at `now`, with its whole seconds left and, while the
@@ -226,34 +313,37 @@ fn whole_secs(span: TimeSpan) -> u32 {
 }
 
 /// What the worker measures with.
-pub(crate) struct Tools<'a> {
-    pub(crate) target: &'a Arc<S3Target>,
-    pub(crate) clock: &'a dyn Clock,
-    pub(crate) stop: &'a StopSignal,
-    pub(crate) progress: &'a Progress,
-    pub(crate) steps: &'a Steps,
-    /// The lanes the uploads use; the speed test runs on all of them.
-    pub(crate) lanes: &'a Lanes,
+pub struct Tools<'a> {
+    pub target: &'a dyn Target,
+    /// Where the target is, for the interface's counters, as the quiet-line watch finds it
+    /// (`super::line`).
+    pub address: &'a Address,
+    pub clock: &'a dyn Clock,
+    /// The job's place in the row: the speed test runs on all of its lanes.
+    pub seat: &'a Seat,
+    /// The target sells space (`Probe::one_part_each`).
+    pub one_part_each: bool,
 }
 
-/// Runs the measurement `wanted` on the worker thread. The whole one resolves the target's
-/// name for the interface's counters, like the quiet-line watch (`crate::upload::line`).
-pub(crate) fn run(
+/// Runs the measurement `wanted` on the worker thread.
+pub fn run(
     tools: &Tools<'_>,
     wanted: Wanted,
     copy: Option<&KnownCopy>,
 ) -> Result<Found, MeasureError> {
+    let seat = tools.seat;
     let probe = Probe {
-        target: &**tools.target,
+        target: tools.target,
         clock: tools.clock,
-        wait: tools.stop,
-        progress: tools.progress,
-        steps: tools.steps,
-        lanes: tools.lanes,
+        wait: &*seat.stop,
+        progress: &seat.progress,
+        steps: &seat.steps,
+        lanes: &seat.lanes,
+        one_part_each: tools.one_part_each,
     };
     match (wanted, copy) {
         (Wanted::Line, _) => {
-            let mut counters = LineCounters::to(tools.target.address()?);
+            let mut counters = LineCounters::to(tools.address.resolve()?);
             measure::measure_line(&probe, &mut counters).map(Found::Line)
         }
         (Wanted::Download, Some(copy)) => {
@@ -265,12 +355,8 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use bsp_cloud::settings::HandSet;
-    use bsp_model::time::WallTime;
-
-    use crate::ui::{Run, Speed};
-
     use super::*;
+    use bsp_cloud::settings::HandSet;
 
     const NOW: Timestamp = Timestamp::from_hns(10_000_000_000);
     const CABLE: u64 = 7;

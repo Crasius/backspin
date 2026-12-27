@@ -59,6 +59,7 @@ impl Stored {
         assert_eq!(uploaded.verdict, Verdict::Verified);
         let copy = CloudCopy {
             beside: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
             target: id,
             object: uploaded.remote.object.clone(),
             size: uploaded.file.size,

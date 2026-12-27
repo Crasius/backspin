@@ -151,6 +151,7 @@
   },
   "delete": {
     "body": "The clip is deleted permanently. This can't be undone.",
+    "copy_stays": "Its copy on {place} stays.",
     "title": "Delete “{title}”?",
     "yes": "Delete clip"
   },

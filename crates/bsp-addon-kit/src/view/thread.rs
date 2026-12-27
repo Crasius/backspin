@@ -5,7 +5,8 @@
 //! - **It never asks for a frame by itself.** A view that wants its next frame says so in its
 //!   paint list, and the app sends the frame-in (`bsp_addon::paint`, `Next`), so animations run
 //!   on the app's clock.
-//! - **Another language** changes the words without an input the app would send:
+//! - **Another language, or news for the page**, changes what it shows without an input the app would
+//!   send (a click's work goes on, a job ends):
 //!   [`OpenView::draw_again`] runs the last frame-in once more, and the app shows the new list as
 //!   any other.
 //! - **It runs at normal priority**, the app's UI priority, while the add-on's work threads run

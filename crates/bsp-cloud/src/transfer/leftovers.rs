@@ -86,6 +86,7 @@ mod tests {
         let begin = |name: &str| {
             let plan = ObjectPlan {
                 name: name.to_owned(),
+                is_full_name: false,
                 size: ByteSize::from_bytes(100),
                 part_size: ByteSize::from_bytes(10),
                 checksum: false,
@@ -116,6 +117,7 @@ mod tests {
         let begin = |name: &str| {
             let plan = ObjectPlan {
                 name: name.to_owned(),
+                is_full_name: false,
                 size: ByteSize::from_bytes(100),
                 part_size: ByteSize::from_bytes(10),
                 checksum: false,

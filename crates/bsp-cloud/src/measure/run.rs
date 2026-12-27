@@ -18,6 +18,11 @@
 //!    sockets, and by the interface's own count of sent bytes where that is less, which the
 //!    buffers cannot inflate.
 //!
+//! **One part each** ([`Probe::one_part_each`]). A target that sells space holds the whole size an
+//! upload declares as used while it runs. There each connection sends the same part number over
+//! and over, which replaces the part before, so the test declares one [`PART`] a connection
+//! instead of [`UPLOAD_MAX`] and needs that little of the user's space until its abort.
+//!
 //! [`measure_download`] reads a verified copy back for the download rate, a job of its own
 //! (blocks of [`DOWNLOAD_BLOCK`] until [`DOWNLOAD_FOR`] passed, [`DOWNLOAD_MAX`] came or the
 //! whole copy did); a copy that cannot be read leaves the rate open.
@@ -103,6 +108,8 @@ pub struct Probe<'a> {
     /// The lanes the uploads use: the upload runs on every one of them at once (module doc,
     /// The steps, 2).
     pub lanes: &'a Lanes,
+    /// Every connection sends one part of its own again and again (module doc, One part each).
+    pub one_part_each: bool,
 }
 
 /// A verified copy in the cloud, for the download rate.
@@ -150,9 +157,11 @@ pub fn measure_line(
 /// Step 2: the upload, aborted whatever it found.
 fn upload_rate(probe: &Probe<'_>, counters: &mut dyn Counters) -> Result<Bitrate, MeasureError> {
     let connections = u64::try_from(probe.lanes.cap()).unwrap_or(1);
+    let each = if probe.one_part_each { PART } else { UPLOAD_MAX };
     let plan = ObjectPlan {
         name: OBJECT.to_owned(),
-        size: ByteSize::from_bytes(UPLOAD_MAX.as_bytes().saturating_mul(connections)),
+        is_full_name: false,
+        size: ByteSize::from_bytes(each.as_bytes().saturating_mul(connections)),
         part_size: PART,
         checksum: false,
     };
@@ -205,11 +214,16 @@ impl Sending<'_> {
     /// ends.
     fn connection(&self, index: u32) {
         let Some(_lane) = self.probe.lanes.take(self.probe.wait, false) else { return };
-        let first = index.saturating_mul(Self::parts()).saturating_add(1);
-        for number in first..first.saturating_add(Self::parts()) {
+        for sent in 0..Self::parts() {
             if self.ended() {
                 break;
             }
+            // The numbers start at 1.
+            let number = if self.probe.one_part_each {
+                index.saturating_add(1)
+            } else {
+                index.saturating_mul(Self::parts()).saturating_add(sent + 1)
+            };
             let mut body = Body { bytes: self.part, sending: self };
             let len = PART.as_bytes();
             let piece = Piece { number, len, md5: self.md5, crc64nvme: None, body: &mut body };

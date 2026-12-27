@@ -14,15 +14,10 @@
     "at": "auf der Netzwerkfreigabe",
     "no_delete": "Dateien auf dieser Netzwerkfreigabe lassen sich nicht löschen."
   },
-  "status": {
+  "uploads": {
     "title": "Status",
-    "move": "Clips verschieben",
-    "last_problem": "Letztes Problem: {problem}",
-    "working": "Kopiert einen Clip, {percent} % fertig.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "paused": "Verschieben ist pausiert.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "stopped": "Ein Problem hält das Verschieben an.",
-    "waiting": "Wartet: {why}{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "up_to_date": "Alles erledigt. Nichts wartet."
+    "switch": "Clips verschieben",
+    "stored": "Auf der Freigabe"
   },
   "waits": {
     "no_place": "Richte zuerst ein, wohin Clips sollen.",

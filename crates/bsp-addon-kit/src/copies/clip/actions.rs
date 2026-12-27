@@ -79,19 +79,19 @@ fn upload_place(place: &dyn Place, entry: &ClipEntry) -> Option<String> {
 }
 
 /// What the menu's ask gets for each of `clips`, in the order asked (module doc): the copy's
-/// own entry, then the entries of a copy of ours; none for a clip that is not found. The clip
-/// being copied is read once for the whole ask, the clips with one scan at most (`Site::entries`).
+/// own entry, then the entries of a copy of ours; none for a clip that is not found. The clips
+/// being copied are read once for the whole ask, the clips with one scan at most (`Site::entries`).
 pub(in crate::copies) fn offered(
     site: &Site,
     clips: &[String],
     copies_text: bool,
 ) -> Vec<ClipOffer> {
     let place = site.place.as_ref();
-    let copying = site.facts.copying().map(|copying| copying.to_string());
+    let copying: Vec<String> = site.facts.copying().iter().map(ToString::to_string).collect();
     let found = site.entries(clips.iter().map(String::as_str));
     let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
-        let upload = upload_entry(place, (copying.as_ref() == Some(clip), entry.as_ref()));
+        let upload = upload_entry(place, (copying.contains(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
         if let Some(entry) = &entry {
             actions.extend(place.own().iter().flat_map(|own| own.offers(entry, copies_text)));

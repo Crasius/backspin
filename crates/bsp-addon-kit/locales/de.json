@@ -78,5 +78,76 @@
   "work": {
     "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
     "no_sidecar": "Die Kopie ließ sich nicht in der Begleitdatei vermerken: {error}."
+  },
+  "network": {
+    "title": "Netzwerk",
+    "limit": "Upload-Tempo begrenzen",
+    "at_most": "Höchstens hochladen mit",
+    "limit_name": "Tempolimit für Uploads",
+    "slower": "Langsamer",
+    "faster": "Schneller",
+    "speed": "Dein Upload-Tempo",
+    "line": "Leitungstempo",
+    "lower": "Niedriger",
+    "higher": "Höher",
+    "metered": "Über getaktete Verbindungen hochladen",
+    "paused": "Uploads sind pausiert; schalte sie unter Status ein."
+  },
+  "hours": {
+    "title": "Upload-Zeiten",
+    "any": "Jederzeit hochladen",
+    "any_note": "Oder nur in den Zeiten, die du festlegst.",
+    "set": "Zeiten festlegen",
+    "name": "Upload-Zeiten {number}",
+    "between": "Hochladen zwischen",
+    "remove": "Diese Zeiten entfernen",
+    "earlier_end": "Früheres Ende",
+    "later_end": "Späteres Ende",
+    "earlier_start": "Früherer Beginn",
+    "later_start": "Späterer Beginn",
+    "add": "Zeiten hinzufügen",
+    "every_day": "Jeden Tag",
+    "weekdays": "Werktags",
+    "weekends": "Am Wochenende"
+  },
+  "month": {
+    "jan": "Jan.",
+    "feb": "Feb.",
+    "mar": "März",
+    "apr": "Apr.",
+    "may": "Mai",
+    "jun": "Juni",
+    "jul": "Juli",
+    "aug": "Aug.",
+    "sep": "Sep.",
+    "oct": "Okt.",
+    "nov": "Nov.",
+    "dec": "Dez."
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "speed": {
+    "title": "Tempotest",
+    "test": "Tempo testen",
+    "testing": "Testet…",
+    "again": "Erneut versuchen",
+    "tested": "Getestet",
+    "never": "Noch nicht getestet. Der Test läuft vor dem ersten Upload.",
+    "measured_today": "{rate} {to}; getestet heute {time}.",
+    "measured": "{rate} {to}; getestet am {day}. {month} {time}.",
+    "starting": "Tempotest startet…",
+    "uploading_at": "Upload-Tempo wird getestet… {rate}, noch {left} s",
+    "uploading": "Upload-Tempo wird getestet… noch {left} s",
+    "reading": "Ein Clip wird {from} zurückgelesen… noch {left} s",
+    "failed": "Der Tempotest ist fehlgeschlagen: {why}",
+    "problem": "Leitung messen: {error}",
+    "no_copy": "In der Cloud liegt keine Kopie zum Lesen.",
+    "after_sweep": "Wartet: Zuerst endet das Aufräumen {at}.",
+    "after_clip": "Wartet: Zuerst endet der laufende Upload eines Clips.",
+    "after_clips": "Wartet: Zuerst enden die laufenden Uploads.",
+    "waits": "Wartet: {why}",
+    "measuring": "Die Verbindung wird gemessen."
   }
 }

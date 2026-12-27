@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::view::Draw;
+use bsp_addon_kit::view::network::{self, Shown};
 use bsp_addon_kit::view::progress::progress;
 use bsp_addon_kit::view::rules::{self, Rules, RulesForm, RulesWords};
+use bsp_addon_kit::view::speed::Row;
 use bsp_i18n::{t, text};
 use egui::accesskit::Role;
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
@@ -21,7 +23,7 @@ use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
-use super::{Ask, Model, Room, Stand, words};
+use super::{Ask, Model, PLACE, Room, Stand, words};
 use crate::addon::LABEL;
 use crate::desk::Mail;
 use crate::settings::CloudStorageSettings;
@@ -49,6 +51,7 @@ const WORDS: RulesWords = RulesWords {
 #[derive(Default)]
 pub(crate) struct Page {
     pub(super) rules: RulesForm,
+    speed: Row,
     /// The page was drawn before, and the pointer was on it in the last pass.
     is_known: bool,
     had_pointer: bool,
@@ -63,6 +66,8 @@ impl Page {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let right = |ui: &mut Ui, (page, asks): &mut (&mut Self, &mut Vec<Ask>)| {
                 rules_group(ui, &mut page.rules, model, asks);
+                ui.add_space(GROUP_GAP);
+                network_groups(ui, &mut page.speed, model, asks);
             };
             frame::columns(
                 ui,
@@ -303,6 +308,19 @@ fn rules_group(ui: &mut Ui, form: &mut RulesForm, model: &Model, asks: &mut Vec<
     if model.can_share {
         ui.add_space(GROUP_GAP);
         links(ui, model, asks);
+    }
+}
+
+/// Network and Upload hours: the kit's cards on this add-on's settings.
+fn network_groups(ui: &mut Ui, row: &mut Row, model: &Model, asks: &mut Vec<Ask>) {
+    let mut taken = model.settings.clone();
+    let shown = Shown { speed: &model.speed, words: &PLACE, paused: model.is_paused };
+    let did = network::show(ui, row, &mut taken.network, shown);
+    if did.test {
+        asks.push(Ask::Measure);
+    }
+    if did.changed {
+        asks.push(Ask::Rules(Box::new(taken.normalized())));
     }
 }
 

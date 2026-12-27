@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _, pipe};
 use std::marker::PhantomData;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -22,8 +23,8 @@ use bsp_addon_kit::export::{Exporter, InFront, Worker};
 use bsp_addon_kit::pacing::{Pacing, Steps};
 use bsp_cloud::gate::Connection;
 use bsp_cloud::secret::Secret;
-use bsp_cloud::settings::{AgeUnit, UploadAge};
-use bsp_cloud::{CloudCopy, KeyStore};
+use bsp_cloud::settings::{AgeUnit, LineMeasurement, NetworkLimits, UploadAge};
+use bsp_cloud::{CloudCopy, KeyStore, LineCounters};
 use bsp_i18n::Language;
 use bsp_ipc::{
     AddonClient, AddonEvent, Command, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice,
@@ -36,7 +37,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
-use bsp_model::units::ByteSize;
+use bsp_model::units::{Bitrate, ByteSize};
 use bsp_store::library::input::input_path;
 use bsp_store::{AppPaths, library, settings_file};
 
@@ -69,9 +70,11 @@ pub fn in_game() -> RecorderState {
     RecorderState::Buffering { game: GameId::new("test") }
 }
 
-fn status_of(state: &Mutex<RecorderState>) -> Notice {
+/// The status for `state`. Who sends it holds the lock until it is sent: an answer made before a
+/// change and sent after its report would leave the add-on with the older word.
+fn status_of(state: &RecorderState) -> Notice {
     Notice::Status {
-        state: state.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+        state: state.clone(),
         stats: PipelineStats::default(),
         health: Vec::new(),
         version: "test".to_owned(),
@@ -100,7 +103,9 @@ impl FakeRecorder {
         let server = IpcServer::start(pipe, move |client, command| {
             if matches!(command, Command::QueryStatus) {
                 let _test_gone = ask.send(());
-                if answers.wait().send(client, &status_of(&held)).is_ok() {
+                let answers = answers.wait();
+                let held = held.lock().unwrap_or_else(PoisonError::into_inner);
+                if answers.send(client, &status_of(&held)).is_ok() {
                     sent.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -112,7 +117,8 @@ impl FakeRecorder {
 
     fn report(&self) {
         let clients = u64::try_from(self.server.notices().clients().len()).expect(OWN);
-        self.server.broadcast(&status_of(&self.state)).expect(OWN);
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        self.server.broadcast(&status_of(&state)).expect(OWN);
         self.delivered.fetch_add(clients, Ordering::SeqCst);
     }
 
@@ -186,6 +192,20 @@ impl Exporter for FakeWorker {
     }
 }
 
+/// A line the tests' own traffic never makes busy, tested on the interface the stand-in is reached
+/// on, so no test of it is due.
+fn tested() -> NetworkLimits {
+    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let sample = LineCounters::to(loopback).sample(Timestamp::from_hns(1));
+    let interface = sample.expect("Windows reads the loopback interface's counters").interface;
+    let (at, upload) = (WallTime::from_unix_millis(1_794_400_000_000), Bitrate::from_mbps(100));
+    NetworkLimits {
+        line: Some(NetworkLimits::LINE.1),
+        measured: Some(LineMeasurement { at, interface, upload, download: None }),
+        ..NetworkLimits::default()
+    }
+}
+
 /// The id of clip `number` in this test process: the clip's lock is named by its id and shared by
 /// the whole session, so another process's clip of the same number would hold it.
 pub fn clip_id(number: u128) -> ClipId {
@@ -203,6 +223,8 @@ pub struct Rig {
     pub service: StandIn,
     /// Where the real service listens, for a test whose runs speak to it.
     pub real: Option<u16>,
+    /// Windows calls the connection a metered one.
+    pub is_metered: bool,
     /// The recorder's program, as far as a link needs it.
     pub worker: Arc<FakeWorker>,
 }
@@ -223,6 +245,7 @@ impl Rig {
         settings_file::save(&paths, &base).expect(OWN);
         let own = CloudStorageSettings {
             upload_after: UploadAge { count: 1, unit: AgeUnit::Days },
+            network: tested(),
             ..CloudStorageSettings::default()
         };
         settings::save(&paths, &own).expect(OWN);
@@ -237,6 +260,7 @@ impl Rig {
             keys: KeyStore::in_memory(),
             service,
             real: None,
+            is_metered: false,
             worker: Arc::default(),
         }
     }
@@ -265,6 +289,13 @@ impl Rig {
         rig
     }
 
+    /// Changes the network limits in the settings of the next run.
+    pub fn limits(&self, change: impl FnOnce(&mut NetworkLimits)) {
+        let mut own = settings::load(&self.paths).settings;
+        change(&mut own.network);
+        settings::save(&self.paths, &own).expect(OWN);
+    }
+
     pub fn keys(&self) -> KeyStore {
         self.keys.clone()
     }
@@ -281,6 +312,8 @@ impl Rig {
             clock,
             timing: Pacing::Stepped(self.clock()).timing(),
             journals: self.paths.local_dir().to_path_buf(),
+            speed_test: self.paths.local_dir().join("speed-test.json"),
+            clearing: Arc::default(),
             known: Arc::new(Known::load(&self.paths)),
             tell,
         }
@@ -375,7 +408,11 @@ impl Rig {
             browser: Arc::new(move |address| {
                 opened.send(address.to_owned()).map_err(std::io::Error::other)
             }),
-            connection: || Ok(Connection { internet: true, metered: false }),
+            connection: if self.is_metered {
+                || Ok(Connection { internet: true, metered: true })
+            } else {
+                || Ok(Connection { internet: true, metered: false })
+            },
             exporter: Arc::clone(&self.worker) as Arc<dyn Exporter>,
             film_strip: |_file, _size| Some(STRIP.to_vec()),
         };
@@ -492,6 +529,12 @@ impl Running<'_> {
         self.pass(62);
     }
 
+    /// Lets the add-on, which has something to send, see its line quiet for longer than that gate
+    /// asks.
+    pub fn quiet_the_line(&self) {
+        self.pass(32);
+    }
+
     /// Runs the add-on's action `action` on `clip`; its job's number.
     pub fn invoke(&self, action: &str, clip: u128) -> u64 {
         self.pick((action, None), clip)
@@ -555,11 +598,21 @@ impl Running<'_> {
 
     /// Blocks until the add-on said that the sidecar of `clip` changed.
     pub fn changed(&self, clip: u128) {
-        let clip = clip_id(clip).to_string();
-        self.message("the clip changes", |message| {
-            matches!(message, FromAddon::ClipChanged { clip: changed } if *changed == clip)
-                .then_some(())
-        });
+        self.all_changed([clip]);
+    }
+
+    /// Blocks until the add-on said so of every one of `clips`, in any order: they go up side by
+    /// side.
+    pub fn all_changed(&self, clips: impl IntoIterator<Item = u128>) {
+        let mut left: Vec<String> =
+            clips.into_iter().map(|clip| clip_id(clip).to_string()).collect();
+        while !left.is_empty() {
+            let changed = self.message("the clip changes", |message| match message {
+                FromAddon::ClipChanged { clip } => Some(clip.clone()),
+                _ => None,
+            });
+            left.retain(|clip| *clip != changed);
+        }
     }
 
     /// The sentence `job` ended with; `Err` when it failed.

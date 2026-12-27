@@ -25,9 +25,7 @@ fn upload(rig: &Rig, clips: u128) {
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    for clip in 1..=clips {
-        running.changed(clip);
-    }
+    running.all_changed(1..=clips);
     running.stop();
 }
 

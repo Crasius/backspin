@@ -6,8 +6,8 @@
 //! - **Signed in without a plan**: "Open account page" and the account.
 //! - **Running**: the switch of the uploads with their state in words; the used space as a line
 //!   and a bar, with the one thing that is wrong under it, if one is; the account. At the right the
-//!   kit's rules' cards (`bsp_addon_kit::view::rules`) and, while the plan includes links, what a
-//!   link plays.
+//!   kit's rules' cards (`bsp_addon_kit::view::rules`), while the plan includes links what a
+//!   link plays, and the kit's Network and Upload hours cards (`bsp_addon_kit::view::network`).
 //! - **The plan ended**: until when the clips play.
 //! - **Clips this library does not have** (`crate::restore`), under the space: how far they are
 //!   while they come, else how many there are and "Add to library". Nothing when none is missing.
@@ -21,13 +21,27 @@ mod page;
 mod words;
 
 #[cfg(test)]
+mod network_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use page::page;
 
 use bsp_addon::message::Status;
+use bsp_addon::message::status::InFlight;
+use bsp_addon_kit::uploads::measure::{PlaceWords, Speed};
+use bsp_i18n::{t, text};
 
 use crate::settings::CloudStorageSettings;
+
+/// Backspin Cloud in the words of the Network card.
+pub(crate) const PLACE: PlaceWords = PlaceWords {
+    to: text!("speed.to"),
+    from: text!("speed.from"),
+    at: text!("words.at"),
+    tested: |_free| t!("speed.line").to_owned(),
+    typed: |free| t!("speed.typed", free),
+};
 
 /// Whether the clips that are due fit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,6 +103,10 @@ pub(crate) struct Model {
     pub(crate) can_share: bool,
     pub(crate) settings: CloudStorageSettings,
     pub(crate) status: Status,
+    /// Every clip in flight, in the order they started; the status names the first alone.
+    pub(crate) flights: Vec<InFlight>,
+    /// The speed test's life.
+    pub(crate) speed: Speed,
     pub(crate) is_paused: bool,
 }
 
@@ -106,6 +124,8 @@ pub(crate) enum Ask {
     AccountPage,
     /// Take the rules of these settings.
     Rules(Box<CloudStorageSettings>),
+    /// Test the line's speed.
+    Measure,
     /// Add every clip that is missing here to the library.
     AddClips,
     /// Uploads stop (`true`) or go on.

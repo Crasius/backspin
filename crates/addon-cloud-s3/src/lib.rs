@@ -13,11 +13,11 @@
 //!
 //! # The loop
 //! The control thread runs rounds (`upload`): read the library and plan when something may
-//! have changed, gather the gates' facts cheapest first (`upload::gates`), start jobs or stop
+//! have changed, gather the gates' facts cheapest first (`bsp_addon_kit::uploads::gates`), start jobs or stop
 //! the running ones, publish the status (`upload::status`). A job (`upload::work`) is a clip,
 //! the sweep of unfinished uploads no journal names, or a measurement of the line
-//! (`upload::measure`). Clips go up several at a time, and each sends its parts side by side;
-//! the sweep and a measurement run alone (`upload::jobs`). All of them share sixteen
+//! (`bsp_addon_kit::uploads::measure`). Clips go up several at a time, and each sends its parts side by side;
+//! the sweep and a measurement run alone (`bsp_addon_kit::uploads::jobs`). All of them share sixteen
 //! lanes, which bound the open connections and the memory (16 parts of 16 MiB), and the one
 //! budget of the user's rate limit (`bsp_cloud::transfer::lanes`, `bsp_cloud::pace`).
 //!
@@ -31,12 +31,13 @@
 //! - **Part threads** (`bsp-upload-part`, and `bsp-measure` for a speed test), one per part on
 //!   its way, at most sixteen in the process, below normal priority: each sends the bytes its
 //!   worker read and ends (`bsp_cloud::transfer::upload`, Side by side).
-//! - **Resolver** (`bsp-resolve`), for the length of one name lookup (`upload::line`).
+//! - **Resolver** (`bsp-resolve`), for the length of one name lookup (`bsp_addon_kit::uploads::line`).
 //! - **Connection test** (`cloud-s3-check`), for the length of one test (`upload`).
 //! - **Clips from the bucket** (`cloud-s3-restore`), while the clips the library is missing are added,
 //!   with eight reading threads below normal priority (`restore`).
 //! - **Pipe threads** (`bsp-ipc`): the add-on's pipe server for the app (one per client slot, one
-//!   dispatch thread, which runs the front) and the reader of the recorder's pipe (`recorder`).
+//!   dispatch thread, which runs the front) and the reader of the recorder's pipe
+//!   (`bsp_addon_kit::uploads::recorder`).
 //! - **Clip threads** (`front`): one per stream's open, clip menu and action on a copy, each
 //!   below normal priority; of the Bring backs four download at once and the others wait
 //!   without a thread (`places`); a stream's data pipes and its fetch thread (`bsp_addon_kit::stream`,
@@ -85,7 +86,6 @@ mod front;
 mod launch;
 mod mailbox;
 mod places;
-mod recorder;
 mod restore;
 mod run;
 mod ui;

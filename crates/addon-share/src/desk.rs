@@ -8,9 +8,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_addon::message::Status;
-use bsp_addon_kit::copies::Desk;
 use bsp_addon_kit::copies::control::Moves;
+use bsp_addon_kit::copies::{Desk, Shown};
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::{AfterUpload, TargetCheck};
 use bsp_cloud::target::Target;
@@ -241,12 +240,12 @@ impl Desk for ShareDesk {
         self.settings.place.as_ref()?.last_check.map(|check| check.can_delete)
     }
 
-    fn show(&mut self, status: &Status, paused: bool) -> bool {
+    fn show(&mut self, shown: Shown<'_>) -> bool {
         let model = Model {
             settings: self.settings.clone(),
             stored_user: self.stored_user.clone(),
-            status: status.clone(),
-            paused,
+            status: shown.status.clone(),
+            paused: shown.is_paused,
             test: self.test.clone(),
             revision: self.revision,
         };

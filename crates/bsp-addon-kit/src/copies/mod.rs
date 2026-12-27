@@ -1,6 +1,6 @@
 //! The program of an add-on that keeps copies of the user's clips in **one place**: a network
 //! share, a storage service. What such an add-on does is the same whatever the place: it moves
-//! old clips there one at a time under the game gate, plays them from there, runs the user's
+//! old clips there under the game gate, plays them from there, runs the user's
 //! actions on a clip's copy and says what it does. That loop lives here once; an add-on brings
 //! what is its own:
 //!
@@ -11,17 +11,22 @@
 //! - **The page** ([`Pages`]): what draws the settings view.
 //!
 //! The add-on `share` and the add-on `backspin-cloud` run on it ([`run::serve`]). The add-on
-//! `cloud-s3` keeps a loop of its own: it sends several clips at once and measures the line,
-//! which this one does not.
+//! `cloud-s3` keeps a loop of its own: it is older and knows more
+//! targets than one; both run on the same parts (`crate::uploads`).
+//!
+//! **Over the user's line** ([`Network`]). An add-on whose place lies in the internet names the
+//! user's limits: then several clips go up at once under the rate limit, the hours, the quiet line
+//! and the word on metered connections hold, and the speed test runs. One without them, as `share`,
+//! moves one clip at a time and asks no gate of the line.
 //!
 //! | Module | What it is |
 //! |---|---|
 //! | [`run`] | the process around the control thread |
-//! | [`control`] | the control thread: the gates, the plan, one job at a time |
-//! | `work` | a job on its worker: one clip's copy, or the sweep |
+//! | [`control`] | the control thread: the gates and what starts next |
+//! | `moves` | what it knows of the copies: the plan, the asks, the jobs |
+//! | `work` | a job on its worker: one clip's copy, the sweep, a speed test |
 //! | `status` | what the apps see of it: the status, the cards' slots |
 //! | [`mailbox`] | everything that wakes the control thread |
-//! | `recorder` | the recorder's word on games |
 //! | [`front`] | the app's messages, each to where it is served |
 //! | `clip` | one clip the app names: its menu, its actions, its stream |
 //! | `places` | the Bring backs that run at once and those that wait |
@@ -32,8 +37,9 @@
 //! # Threads
 //! - **Control thread**, the caller of [`run::serve`]. Its file I/O is the settings files and the
 //!   library's scan.
-//! - **Worker** (`bsp-copy`), one at a time, in background processing mode, and the part threads
-//!   of its transfer (`bsp_cloud::transfer`).
+//! - **Workers** (`bsp-copy`), one per job, in background processing mode, and the part threads
+//!   of their transfers (`bsp_cloud::transfer`).
+//! - **Resolver** (`bsp-resolve`), for the length of one name lookup (`crate::uploads::line`).
 //! - **Pipe threads** (`bsp-ipc`) and the reader of the recorder's pipe.
 //! - **Clip threads** (`front`): one per stream's open, clip menu and action on a copy, below
 //!   normal priority; four Bring backs at once (`places`).
@@ -46,19 +52,20 @@ pub mod own;
 pub mod run;
 
 mod clip;
+mod moves;
 mod places;
-mod recorder;
 mod sends;
 mod status;
 mod work;
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_addon::message::status::Space;
+use bsp_addon::message::status::{InFlight, Space};
 use bsp_addon::message::{Links, Status};
-use bsp_cloud::gate::WaitReason;
-use bsp_cloud::settings::AfterUpload;
+use bsp_cloud::gate::{Connection, WaitReason};
+use bsp_cloud::settings::{AfterUpload, LineMeasurement, NetworkLimits};
 use bsp_cloud::source::StreamState;
 use bsp_cloud::target::{Target, TargetError};
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
@@ -70,6 +77,8 @@ use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 
 use self::control::Moves;
+use crate::uploads::line::Address;
+use crate::uploads::measure::{PlaceWords, Speed};
 use crate::view::Draw;
 
 /// What an add-on says about its place, in the sentences this module makes (module doc).
@@ -139,6 +148,27 @@ pub trait Place: Send + Sync + 'static {
 /// how many unfinished copies went.
 pub type Sweep = fn(&dyn Target, &Path, WallTime) -> Result<u32, TargetError>;
 
+/// How the uploads use the user's line (module doc, Over the user's line).
+pub struct Network<'a> {
+    pub limits: &'a NetworkLimits,
+    /// Where the place is, for the route the quiet line watches.
+    pub address: Address,
+    /// Asks Windows for the connection to the internet (`bsp_cloud::connection`).
+    pub connection: fn() -> io::Result<Connection>,
+    /// The place in the words of the speed test.
+    pub words: &'static PlaceWords,
+}
+
+/// What a round ends with, for the page ([`Desk::show`]).
+pub struct Shown<'a> {
+    pub status: &'a Status,
+    pub is_paused: bool,
+    /// Every clip in flight, in the order they started; the status names the first alone.
+    pub flights: &'a [InFlight],
+    /// The speed test's life; at rest without a [`Network`].
+    pub speed: Speed,
+}
+
 /// The place as the control thread runs it (module doc).
 pub trait Desk {
     /// What this add-on posts to its control thread: the page's asks, the ends of its own work.
@@ -164,11 +194,14 @@ pub trait Desk {
     /// Why no clip may go at all, by the place's own state; the first closed gate.
     fn closed(&self) -> Option<WaitReason>;
 
-    /// Why no clip may go now over this PC's connection; asked only while one is due or on its
-    /// way.
-    fn line_closed(&self) -> Option<WaitReason> {
+    /// How the uploads use the user's line; the same answer from the start to the end whether there
+    /// is one, `None` for a place of the user's own.
+    fn network(&self) -> Option<Network<'_>> {
         None
     }
+
+    /// The speed test found this: into the settings, whose limits the next round asks for.
+    fn measured(&mut self, _found: LineMeasurement, _moves: &mut Moves<Self::Mail>) {}
 
     /// A gate in this add-on's words.
     fn waits_text(&self, reason: WaitReason) -> Text;
@@ -196,7 +229,7 @@ pub trait Desk {
     /// Work of the place's own runs, and no copy starts beside it.
     fn is_busy(&self) -> bool;
 
-    /// No copy is on its way: starts the work that [`Self::is_due`].
+    /// No job is on its way: starts the work that [`Self::is_due`].
     fn start_due(&mut self, moves: &mut Moves<Self::Mail>);
 
     /// When to look at [`Self::is_due`] again without any mail; `None` for never.
@@ -222,7 +255,7 @@ pub trait Desk {
 
     /// Once a round: what the page shows from now on; whether that is another thing than before.
     /// An open page is drawn anew then, without waiting for input.
-    fn show(&mut self, status: &Status, paused: bool) -> bool;
+    fn show(&mut self, shown: Shown<'_>) -> bool;
 }
 
 /// Makes the draw of the settings view, one per open.

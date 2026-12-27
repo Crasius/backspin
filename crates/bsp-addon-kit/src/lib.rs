@@ -20,6 +20,8 @@
 //!   pipe.
 //! - [`restore`]: many small reads side by side, for the clips that come back into a library that
 //!   lost them.
+//! - [`uploads`]: what the uploads of an add-on share whatever its place: the gates, the jobs side
+//!   by side, the quiet line, the speed test.
 //! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
 //!   the parts above; the add-on brings the place and its page.
 //! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
@@ -46,6 +48,7 @@ pub mod program;
 pub mod recorder;
 pub mod restore;
 pub mod stream;
+pub mod uploads;
 pub mod view;
 
 bsp_i18n::catalog!("en", "de");

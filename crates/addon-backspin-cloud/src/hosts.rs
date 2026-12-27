@@ -10,9 +10,14 @@
 //! it ends with an answer or a closed connection. The resource guard suspends a test run for longer
 //! than any bound of ours, and a call that ran out meanwhile failed tests of something else.
 
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs as _};
+use std::sync::Arc;
 use std::time::Duration;
 
+use bsp_addon_kit::uploads::line::Address;
 use bsp_cloud::http::Timeouts;
+use bsp_cloud::target::{Problem, TargetError};
+use bsp_i18n::text;
 use ureq::http::Uri;
 
 /// The service.
@@ -55,6 +60,19 @@ impl Hosts {
     /// The service's address with `path`, which starts with a slash.
     pub(crate) fn service(&self, path: &str) -> String {
         format!("{}{path}", self.base)
+    }
+
+    /// Where the service is, for the route the quiet line watches. The clips' bytes go to a store
+    /// beside it, whose name only a running upload knows; both lie beyond this PC's one way out.
+    pub(crate) fn address(&self) -> Address {
+        if self.is_loopback {
+            return Address::Known(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        Address::Named(Arc::new(|| {
+            let found = (SERVICE, 443).to_socket_addrs().ok().and_then(|mut found| found.next());
+            let unknown = || TargetError::new(Problem::Unreachable, text!("why.no_address"));
+            found.map(|address| address.ip()).ok_or_else(unknown)
+        }))
     }
 
     /// Every call goes over `https`.

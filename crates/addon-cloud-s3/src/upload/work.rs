@@ -1,9 +1,9 @@
 //! The workers: each job on a thread of its own (crate doc, Threads).
 //!
 //! A job is one clip, the sweep of unfinished uploads no journal names, or a measurement of
-//! the line (`crate::upload::measure`). Several clips run side by side, the other two alone
-//! (`crate::upload::jobs`). The control thread starts a job once every gate is open and ends
-//! it through the job's [`StopSignal`] and `Target::hang_up`; the job's last act is its
+//! the line (`bsp_addon_kit::uploads::measure`). Several clips run side by side, the other two alone
+//! (`bsp_addon_kit::uploads::jobs`). The control thread starts a job once every gate is open and
+//! ends it through the job's stop signal and `Target::hang_up`; the job's last act is its
 //! [`Outcome`] in the control thread's mailbox, under the job's id.
 //!
 //! # One clip
@@ -48,20 +48,19 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use bsp_addon_kit::library::leaves_after_upload;
+use bsp_addon_kit::uploads::jobs::Seat;
+use bsp_addon_kit::uploads::line::Address;
+use bsp_addon_kit::uploads::measure::{self, Found, Tools, Wanted};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::files;
 use bsp_cloud::journal;
-use bsp_cloud::measure::{KnownCopy, MeasureError, Steps, clear_leftovers};
-use bsp_cloud::pace::{Budget, Pace, Progress};
+use bsp_cloud::measure::{KnownCopy, MeasureError, clear_leftovers};
 use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::{AfterUpload, CloudTarget};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{ErrorClass, TargetError};
 use bsp_cloud::transfer::retry::CLIP_SKIP;
-use bsp_cloud::transfer::{
-    ClipUpload, Lanes, Transfer, TransferError, release_video, sweep_leftovers,
-};
-use bsp_cloud::wait::StopSignal;
+use bsp_cloud::transfer::{ClipUpload, TransferError, release_video, sweep_leftovers};
 use bsp_decode::stills::{RgbaImage, StillError};
 use bsp_i18n::{Kept, kept};
 use bsp_model::clip::ClipKind;
@@ -72,7 +71,6 @@ use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
 use crate::mailbox::{Mail, Post};
-use crate::upload::measure::{self, Found, Tools, Wanted};
 
 /// A clip whose file could not be read, or whose sidecar could not be written, is tried again
 /// after this (our own: another program holds the file, the disk is full).
@@ -80,22 +78,14 @@ pub(crate) const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 
 /// What a job works with.
 pub(crate) struct Bench {
-    /// The job's id (`crate::upload::jobs`).
-    pub(crate) job: u64,
     pub(crate) paths: AppPaths,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) target: Arc<S3Target>,
+    /// Where the bucket is, for a measurement.
+    pub(crate) address: Address,
     pub(crate) config: CloudTarget,
-    /// The lanes every job shares.
-    pub(crate) lanes: Arc<Lanes>,
-    /// The user's rate limit, one for every job.
-    pub(crate) budget: Budget,
-    /// A clip the user asked for: its calls take the next free lane.
-    pub(crate) by_hand: bool,
-    pub(crate) stop: Arc<StopSignal>,
-    pub(crate) progress: Arc<Progress>,
-    /// Where a measurement stands, for the settings page (`crate::upload::measure`).
-    pub(crate) steps: Arc<Steps>,
+    /// The job's place in the row of jobs: what they share, its stop and its progress.
+    pub(crate) seat: Seat,
 }
 
 pub(crate) enum Job {
@@ -165,7 +155,7 @@ pub(crate) enum Failure {
 /// Starts `job` on a worker thread of its own; its outcome arrives as [`Mail::Done`].
 pub(crate) fn start(job: Job, bench: Bench, post: Post) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new().name("bsp-upload".to_owned()).spawn(move || {
-        let mut last = LastWord { job: bench.job, post, said: false };
+        let mut last = LastWord { job: bench.seat.job, post, said: false };
         if let Err(error) = bsp_addon_kit::threads::begin_background_mode() {
             tracing::warn!("The upload thread reads at normal I/O priority: {error}");
         }
@@ -174,12 +164,11 @@ pub(crate) fn start(job: Job, bench: Bench, post: Post) -> io::Result<JoinHandle
             Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: upload(&bench, &entry) },
             Job::Measure(wanted, copy) => {
                 let tools = Tools {
-                    target: &bench.target,
+                    target: &*bench.target,
+                    address: &bench.address,
                     clock: &*bench.clock,
-                    stop: &bench.stop,
-                    progress: &bench.progress,
-                    steps: &bench.steps,
-                    lanes: &bench.lanes,
+                    seat: &bench.seat,
+                    one_part_each: false,
                 };
                 Outcome::Measured(wanted, measure::run(&tools, wanted, copy.as_ref()))
             }
@@ -198,9 +187,8 @@ fn sweep(bench: &Bench) -> Result<u32, TargetError> {
 }
 
 fn upload(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
-    let pace = Pace::sharing(&*bench.clock, &*bench.stop, &bench.budget);
-    let transfer = Transfer::new(&*bench.target, &pace, &bench.progress)
-        .sharing(Arc::clone(&bench.lanes), bench.by_hand);
+    let pace = bench.seat.pace(&*bench.clock);
+    let transfer = bench.seat.transfer(&*bench.target, &pace);
     let journal = files::journal_file(&bench.paths, entry.id);
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)

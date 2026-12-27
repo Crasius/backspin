@@ -33,24 +33,25 @@ use std::sync::Arc;
 
 use bsp_addon::message::status::{Activity, InFlight};
 use bsp_addon::message::{self, FromAddon, ToAddon};
+use bsp_addon_kit::uploads::jobs::Which;
+use bsp_addon_kit::uploads::measure::MEASURING;
 use bsp_cloud::files;
+use bsp_cloud::gate::WaitReason;
 use bsp_cloud::target::{Probe, Target};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, kept, language, t, text};
+use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::ClientId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::utc_offset_minutes;
 use bsp_store::json_file::LoadNote;
 use bsp_store::library::read_entry;
 use bsp_store::settings_file;
 
 use super::Control;
-use super::measure::MEASURING;
 use crate::addon::{self, Asked};
 use crate::mailbox::Mail;
 use crate::restore::{self, Step};
-use crate::ui::{Ask, Model, Restore, Speed, Test};
+use crate::ui::{Ask, Model, PLACE, Restore, Test};
 
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
@@ -117,7 +118,7 @@ fn invoked(control: &mut Control, asked: Asked) -> Result<(), Kept> {
         Asked::StopUpload(clip) => {
             tracing::info!("The user stops the upload of clip {clip}.");
             control.due.stop(clip);
-            super::jobs::stop(control, super::jobs::Which::Clip(clip));
+            control.row.stop(Which::Clip(clip));
             Ok(())
         }
         Asked::MeasureLine => {
@@ -362,14 +363,8 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
 /// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
 /// flight. Whether it shows another thing than before.
 pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) -> bool {
-    let (now, offset) = (control.clock.now(), utc_offset_minutes());
-    let job = control.running.iter().find(|running| running.measures && !running.stopping);
-    let job = job.map(|running| (running.steps.now(), running.progress.sent()));
-    let speed = Speed {
-        local_now: control.clock.wall_now().with_offset_minutes(offset),
-        offset_minutes: offset,
-        ..control.measuring.shown(job, held(control), now)
-    };
+    let page = (&control.row, &PLACE);
+    let speed = control.measuring.page(page, held(control).as_deref(), &*control.clock);
     let model = Model {
         cloud: control.cloud.clone(),
         keys_stored: control.live.as_ref().is_some_and(|live| live.keys_stored),
@@ -387,24 +382,12 @@ pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) -> bool {
     is_new
 }
 
-/// What holds an asked measurement back while none runs, in the user's words
-/// (`crate::ui::speed`, While it runs): the job that runs first, or the status's reason.
+/// What holds an asked measurement back while no job does, in the user's words
+/// (`bsp_addon_kit::view::speed`, While it runs): the status's reason.
 fn held(control: &Control) -> Option<String> {
-    match control.running.as_slice() {
-        [] => {}
-        [alone] if alone.alone() => {
-            return Some(t!("speed.after_sweep").to_owned());
-        }
-        [_] => return Some(t!("speed.after_clip").to_owned()),
-        _ => return Some(t!("speed.after_clips").to_owned()),
+    match control.board.shown().activity {
+        Activity::Paused => Some(WaitReason::Paused.text().to_owned()),
+        Activity::Stopped => control.board.cause().map(Kept::said),
+        _ => control.waits_for.filter(|why| *why != MEASURING).map(|why| why.get().to_owned()),
     }
-    let why = match control.board.shown().activity {
-        Activity::Paused => text!("speed.paused").get().to_owned(),
-        Activity::Stopped => control.board.cause()?.said(),
-        _ => control.waits_for.filter(|why| *why != MEASURING)?.get().to_owned(),
-    };
-    let mut chars = why.chars();
-    let first = chars.next().filter(|_| !language().capital_nouns);
-    let why = first.map_or(why.clone(), |first| first.to_lowercase().chain(chars).collect());
-    Some(t!("speed.waits", why))
 }

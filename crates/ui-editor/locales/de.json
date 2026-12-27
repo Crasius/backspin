@@ -151,6 +151,7 @@
   },
   "delete": {
     "body": "Der Clip wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
+    "copy_stays": "Die Kopie bei {place} bleibt.",
     "title": "„{title}“ löschen?",
     "yes": "Clip löschen"
   },

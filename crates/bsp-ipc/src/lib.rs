@@ -42,7 +42,7 @@ pub use addon::{
 };
 pub use client::{BUSY_WAIT, ClientEvent, DisconnectReason, IpcClient, PipeClient, PipeEvent};
 pub use instance::{APP, RECORDER, SingleInstance};
-pub use protocol::codec_check::{CODEC_CHECK_ARG, CodecVerdict, codec_of_word, codec_word};
+pub use protocol::codec_check::{CodecCheck, CodecVerdict};
 pub use protocol::export::{
     DecodeLack, EXPORT_PAUSE, EXPORT_RESUME, ExportStep, GAIN_UNCHANGED, SoundAsk, Undecodable,
     VideoAsk,

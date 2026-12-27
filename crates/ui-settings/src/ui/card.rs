@@ -52,7 +52,7 @@ pub(crate) enum Ink {
     Hint,
     /// What a change did to the running game.
     Note,
-    /// A change that waits for the user.
+    /// What waits for the user: a change to apply, a codec in use that failed its test.
     Pending,
 }
 

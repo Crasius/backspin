@@ -141,8 +141,8 @@ pub(crate) struct State {
     /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
     /// test's frame says otherwise before the first one.
     pub playback: crate::PlaybackProbe,
-    /// What a codec's test finds (`crate::page::encoder::codec_check`): every codec works, unless a test says
-    /// otherwise before the page is drawn.
+    /// What a codec's test finds (`crate::page::encoder::codec_check`): every codec works, unless a
+    /// test says otherwise before the page is drawn.
     pub check_codec: crate::CodecProbe,
     /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
     /// (`backdrop::frames`).

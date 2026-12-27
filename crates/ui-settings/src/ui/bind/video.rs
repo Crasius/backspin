@@ -5,9 +5,10 @@
 use bsp_i18n::t;
 use bsp_model::settings::RateControl;
 use egui::{Id, Ui};
-use ui_theme::theme::tokens;
+use ui_theme::theme::{icons, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::toggles;
+use ui_widgets::layout::column;
 
 use super::{FRAME_RATES, rate, switch};
 use crate::logic::lists::quality::{QUALITIES, Quality};
@@ -84,14 +85,23 @@ pub(super) fn video(
     }
 }
 
-/// The Codec test row's button, busy while the test runs.
+/// The Codec test row's controls: Test as wide as the Codec dropdown above it, whose edges it
+/// keeps in every state (the spinner takes its icon's place), and left of it the way out of a
+/// broken codec, where a row's Reset stands too.
 pub(super) fn codec_check(ui: &mut Ui, page: &mut SettingsPage, name: &str) -> Option<When> {
-    let mut button = Button::secondary(t!("codec_check.test")).named(name);
-    if codec_check::is_running(page) {
-        button = button.busy(true);
-    }
-    if button.show(ui).clicked() {
+    let width = column::width(ui.ctx(), column::Kind::Dropdown, tokens::PANEL_DROPDOWN_WIDTH);
+    let test = Button::secondary(t!("codec_check.test"))
+        .with_icon(icons::ARROW_CLOCKWISE)
+        .busy(codec_check::is_running(page))
+        .min_width(width)
+        .named(name);
+    if test.show(ui).clicked() {
         codec_check::start(page);
+    }
+    let better = codec_check::broken(page).and_then(|broken| broken.better)?;
+    if Button::secondary(&t!("codec_check.use", codec = better.label())).show(ui).clicked() {
+        let now = ui.input(|input| input.time);
+        codec_check::replace(page, better, now);
     }
     None
 }

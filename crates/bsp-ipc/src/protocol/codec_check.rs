@@ -1,6 +1,8 @@
-//! The messages between the app and a codec check: the recorder's binary started with
-//! [`CODEC_CHECK_ARG`] and a codec's word ([`codec_word`]), one process per codec. It encodes a
-//! short test picture with the graphics card, plays it back and ends.
+//! The messages between the app and a codec check: the recorder's binary started with the
+//! arguments of a [`CodecCheck`], one process per codec. It encodes a short test picture with the
+//! graphics card the arguments name, plays it back and ends. The card comes with the start and not
+//! from the settings file: while a game runs, another card waits for the user's Apply and the file
+//! still holds the old one.
 //!
 //! A driver can claim a codec and still fail it, so what the driver says is not enough. One that
 //! crashes or hangs in the check takes that codec's process with it and nothing else.
@@ -8,10 +10,49 @@
 //! The answer is the exit code ([`CodecVerdict`]); any other code is a check that died, which is a
 //! codec that does not record. Standard output has the reason in the worker's words, for the log.
 
-use bsp_model::clip::VideoCodec;
+use std::ffi::OsString;
 
-/// The argument that makes the recorder's binary a codec check; the codec's word follows it.
-pub const CODEC_CHECK_ARG: &str = "--check-codec";
+use bsp_model::clip::VideoCodec;
+use bsp_model::settings::GpuChoice;
+
+/// The argument that makes the recorder's binary a codec check; the codec's word follows it, then
+/// the chosen graphics card as JSON, if the user chose one.
+const ARG: &str = "--check-codec";
+
+/// One codec to try on one graphics card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodecCheck {
+    pub codec: VideoCodec,
+    /// The settings' graphics card; `None` is the one that runs the games.
+    pub gpu: Option<GpuChoice>,
+}
+
+impl CodecCheck {
+    /// The command line that starts it.
+    ///
+    /// # Errors
+    ///
+    /// When the card cannot be written as JSON.
+    pub fn args(&self) -> serde_json::Result<Vec<String>> {
+        let mut args = vec![ARG.to_owned(), word(self.codec).to_owned()];
+        if let Some(gpu) = &self.gpu {
+            args.push(serde_json::to_string(gpu)?);
+        }
+        Ok(args)
+    }
+
+    /// The check a command line starts; `None` for any other start, and for a codec or a card
+    /// this build cannot read.
+    pub fn of_args(mut args: impl Iterator<Item = OsString>) -> Option<Self> {
+        args.find(|arg| arg == ARG)?;
+        let codec = of_word(args.next()?.to_str()?)?;
+        let gpu = match args.next() {
+            Some(gpu) => Some(serde_json::from_str(gpu.to_str()?).ok()?),
+            None => None,
+        };
+        Some(Self { codec, gpu })
+    }
+}
 
 /// What a codec does on this graphics card, as tried.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +87,7 @@ impl CodecVerdict {
 }
 
 /// `codec` on the check's command line.
-pub const fn codec_word(codec: VideoCodec) -> &'static str {
+const fn word(codec: VideoCodec) -> &'static str {
     match codec {
         VideoCodec::Av1 => "av1",
         VideoCodec::Hevc => "hevc",
@@ -54,11 +95,11 @@ pub const fn codec_word(codec: VideoCodec) -> &'static str {
     }
 }
 
-/// The codec of a command line's `word`.
-pub fn codec_of_word(word: &str) -> Option<VideoCodec> {
+/// The codec whose [`word`] is `given`.
+fn of_word(given: &str) -> Option<VideoCodec> {
     [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264]
         .into_iter()
-        .find(|codec| codec_word(*codec) == word)
+        .find(|codec| word(*codec) == given)
 }
 
 #[cfg(test)]
@@ -77,11 +118,27 @@ mod tests {
         }
     }
 
+    fn read(args: &[&str]) -> Option<CodecCheck> {
+        CodecCheck::of_args(args.iter().map(OsString::from))
+    }
+
     #[test]
-    fn a_codec_comes_back_from_its_word() {
+    fn a_check_comes_back_from_its_command_line_with_its_card() {
+        let named = GpuChoice { name: Some("NVIDIA \"GTX\" 1660 Super".to_owned()), luid: 9 };
         for codec in [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264] {
-            assert_eq!(codec_of_word(codec_word(codec)), Some(codec));
+            for gpu in [None, Some(named.clone()), Some(GpuChoice { name: None, luid: 7 })] {
+                let check = CodecCheck { codec, gpu };
+                let args = check.args().unwrap();
+                assert_eq!(CodecCheck::of_args(args.iter().map(OsString::from)), Some(check));
+            }
         }
-        assert_eq!(codec_of_word("vp9"), None);
+    }
+
+    #[test]
+    fn only_a_start_with_the_argument_and_a_known_codec_is_a_check() {
+        for other in [&["--check-codec"][..], &["--check-codec", "vp9"], &["hevc"], &[]] {
+            assert_eq!(read(other), None, "{other:?}");
+        }
+        assert_eq!(read(&["--check-codec", "hevc", "{"]), None, "never another card instead");
     }
 }

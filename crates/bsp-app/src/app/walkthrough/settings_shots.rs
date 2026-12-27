@@ -247,9 +247,9 @@ fn controls_at_the_boards_rows(stage: &Stage, section: Section) {
     assert!((search.left() - 47.0).abs() <= 0.5, "the search's words at 47: {search:?}");
     match section {
         Section::Recording => {
-            top_at(rect(stage, Role::RadioButton, "30"), 179.0, "Frame rate, a second row");
-            top_at(rect(stage, Role::ComboBox, "Resolution"), 232.0, "Resolution, a third row");
-            top_at(rect(stage, Role::ComboBox, "Graphics card"), 595.5, "Graphics card");
+            top_at(rect(stage, Role::RadioButton, "30"), 235.0, "Frame rate, a second row");
+            top_at(rect(stage, Role::ComboBox, "Resolution"), 288.0, "Resolution, a third row");
+            top_at(rect(stage, Role::ComboBox, "Graphics card"), 615.5, "Graphics card");
         }
         Section::Audio => {
             // The level bar's 6 over its caption's 15 line (`.mu`), 5 apart.

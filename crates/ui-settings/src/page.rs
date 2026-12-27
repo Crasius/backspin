@@ -164,7 +164,7 @@ impl SettingsPage {
         let detected_games = games_file::read(&paths);
         let texts = Texts::of_start(&draft, &paths, &detected_games);
         let mut messages = Messages::default();
-        messages.derive(&draft, (None, None), &[]);
+        messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
         let art = Art::new(steam, paths.clone(), spawner.clone());
         Self {
@@ -675,8 +675,7 @@ impl SettingsPage {
             detected: &self.detected_games,
         };
         self.texts = Texts::build(&inputs);
-        let (devices, gpus) = (self.devices.as_deref(), self.gpus.as_deref());
-        self.messages.derive(&self.draft, (devices, gpus), self.codec_check.tried());
+        self.messages.derive(&self.draft, self.devices.as_deref(), self.gpus.as_deref());
         // The open game page's sheet follows the draft; a page that closed lets it go.
         self.sheet = self.view.game.as_ref().map(|game| self.sheet_of(game));
     }

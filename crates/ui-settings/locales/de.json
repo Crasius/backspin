@@ -792,13 +792,15 @@
     "system": "Sprache von Windows"
   },
   "codec_check": {
-    "hint": "Nimmt mit jedem Codec einen kurzen Test auf und spielt ihn ab.",
+    "hint": "Nimmt kurz auf und spielt es ab.",
     "test": "Testen",
+    "testing": "Teste {codec}.",
     "not_run": "Der Test konnte nicht starten.",
-    "failed": "Fehlgeschlagen: {codecs}.",
+    "failed": "Fehlerhaft: {codecs}.",
     "works": "Funktioniert: {codecs}.",
-    "missing": "Nicht auf dieser Grafikkarte: {codecs}.",
-    "in_use": "{codec} hat den Test auf dieser Grafikkarte nicht bestanden. Aktualisiere den Treiber und teste noch einmal.",
+    "missing": "Nicht vorhanden: {codecs}.",
+    "in_use": "{codec} fehlerhaft. Treiber aktualisieren.",
+    "in_use_by": "{codec} in {count, plural, one {{game}} other {# Spielen}} fehlerhaft.",
     "use": "{codec} nutzen"
   }
 }

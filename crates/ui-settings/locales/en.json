@@ -792,13 +792,15 @@
     "system": "Windows language"
   },
   "codec_check": {
-    "hint": "Records a short test in each codec and plays it back.",
+    "hint": "Records and plays back a short test.",
     "test": "Test",
+    "testing": "Testing {codec}.",
     "not_run": "The test could not start.",
     "failed": "Failed: {codecs}.",
     "works": "Works: {codecs}.",
-    "missing": "Not on this graphics card: {codecs}.",
-    "in_use": "{codec} failed the test on this graphics card. Update its driver and test again.",
+    "missing": "Not on this card: {codecs}.",
+    "in_use": "{codec} failed. Update the driver.",
+    "in_use_by": "{codec} failed. {count, plural, one {{game} records} other {# games record}} in it.",
     "use": "Use {codec}"
   }
 }

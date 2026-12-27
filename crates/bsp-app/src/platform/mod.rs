@@ -31,8 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use bsp_ipc::CodecVerdict;
-use bsp_model::clip::VideoCodec;
+use bsp_ipc::{CodecCheck, CodecVerdict};
 
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
@@ -83,14 +82,14 @@ pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {
 /// must not hold the test for ever.
 const CODEC_CHECK_TIME: Duration = Duration::from_secs(15);
 
-/// Tries `codec` in a process of the recorder's program (`bsp_ipc::protocol::codec_check`) and
+/// Runs `check` in a process of the recorder's program (`bsp_ipc::protocol::codec_check`) and
 /// waits for it; `None` when the process did not start. One that crashes or takes longer than
 /// [`CODEC_CHECK_TIME`] is a codec that does not record.
-pub fn check_codec(codec: VideoCodec) -> Option<CodecVerdict> {
+pub fn check_codec(check: &CodecCheck) -> Option<CodecVerdict> {
+    let codec = check.codec;
     let started = recorder_path().and_then(|exe| {
         Command::new(exe)
-            .arg(bsp_ipc::CODEC_CHECK_ARG)
-            .arg(bsp_ipc::codec_word(codec))
+            .args(check.args()?)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

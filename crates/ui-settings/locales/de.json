@@ -39,7 +39,7 @@
   },
   "row": {
     "codec": "Codec",
-    "codec_hint": "AV1 macht die kleinsten Dateien. H.264 läuft überall.",
+    "codec_hint": "AV1 macht die kleinsten Dateien. H.264 funktioniert überall.",
     "codec_also": "av1 hevc h.265 h.264 encoder kodierung test prüfen treiber fehler defekt grafikkarte gpu",
     "frame_rate": "Bildrate",
     "frame_rate_also": "fps bilder pro sekunde",
@@ -692,7 +692,7 @@
     "never_larger": "Nie größer als der Clip.",
     "picture": "Bild",
     "more": "Mehr",
-    "codec_hint": "H.264 läuft überall.",
+    "codec_hint": "H.264 funktioniert überall.",
     "sound": "Ton",
     "sound_hint": "Die meisten Player spielen nur die erste Spur.",
     "mixed_only": "Nur für eine Mischspur.",

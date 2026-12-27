@@ -58,7 +58,7 @@ The project's source of truth is a GitLab repository; this GitHub repository is 
 
 1. Open the pull request on GitHub against `main` and fill in the template, including the CLA statement.
 2. The pull request workflow (`.github/workflows/pull-request.yml`) checks it on Windows: format, repository rules, clippy and the tests. A maintainer may have to approve the run for a first-time contributor.
-3. A maintainer reads the whole change, then lands it through GitLab with a merge commit that keeps your commits as they are. Nobody merges on GitHub, and nobody squashes or rebases your commits.
+3. A maintainer reads the whole change, then approves it and sets the label `merge-approved`. That lands it through GitLab, once the checks there pass, with a merge commit that keeps your commits as they are. A commit you push after the approval needs a new one. Nobody merges on GitHub, and nobody squashes or rebases your commits.
 4. When GitLab's `main` reaches the mirror, GitHub shows your pull request as merged.
 
 Push more commits to your branch to answer review comments. Until it is landed you may also rewrite your branch; once it is landed, your commits are part of `main`.

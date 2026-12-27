@@ -28,6 +28,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 - New code matches the surrounding comment density, naming and idiom.
 - An external limit (API caps, encoder session limits, codec levels) is stated or enforced only when its docs name it or it was measured at the exact boundary.
 - Public text (the app, the website, release notes, the README) states what the product does. Internal test status, evidence notes and doubts never appear there.
+- `CHANGELOG.md` lists only changes a player notices directly when using Backspin, worded as that effect. Technical changes (refactors, internals, build, pipeline, dependencies, file names) never go in, not even reworded; a release without a noticeable change says so in one plain sentence.
 
 ## Git
 - Choose your tools. Keep the maintainer's checkout clean. See `.agents/rules/change-loop.md` for checks, merge authority and cleanup after merge. Ship from the main checkout after a green GitLab merge request (`docs/release.md`).

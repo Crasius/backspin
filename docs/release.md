@@ -4,7 +4,7 @@ The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`
 
 ## Cut a release
 
-1. In a worktree, run `pwsh -NoProfile -File scripts/set-version.ps1 -Version X.Y.Z`. It sets `version` in `[workspace.package]` of the root `Cargo.toml` and in every `crates/addon-*/addon.json`, and runs `cargo update --workspace --offline` so that `Cargo.lock` follows (it changes only the workspace crates' versions and compiles nothing). In the same change, add the section `## vX.Y.Z` to the top of `CHANGELOG.md`: what changed for players, in plain words. Merge through a green merge request: its pipeline runs the checks and builds every release program (`release-part`).
+1. In a worktree, run `pwsh -NoProfile -File scripts/set-version.ps1 -Version X.Y.Z`. It sets `version` in `[workspace.package]` of the root `Cargo.toml` and in every `crates/addon-*/addon.json`, and runs `cargo update --workspace --offline` so that `Cargo.lock` follows (it changes only the workspace crates' versions and compiles nothing). In the same change, add the section `## vX.Y.Z` to the top of `CHANGELOG.md`: only what players notice, in plain words (`AGENTS.md`, Engineering). Merge through a green merge request: its pipeline runs the checks and builds every release program (`release-part`).
 2. Tag the merge commit right away and push the tag: `git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`. The `main` pipeline need not end first, because the publish asks for the proof itself (The publish).
 3. The tag's job `creative-downloads` publishes. Its artifacts `publish.json` and `release-notes.md` show what went out. When it ends as a warning (exit code 76), it published nothing and started a second pipeline for the tag, which checks, builds and publishes: wait for that one.
 

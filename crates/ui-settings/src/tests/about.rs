@@ -59,14 +59,15 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     );
 }
 
-/// Every contributed language is credited under Translations by the name its translator chose, and
-/// the button names the site and asks the shell for their page; the app's own languages have no row.
+/// Every contributed language is credited under Community translations by the name its translator
+/// chose, and the button names the site and asks the shell for their page; the app's own languages
+/// have no row.
 #[test]
 fn about_credits_every_translator_and_opens_their_page() {
     let scratch = Scratch::new("about-translations");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     show_page(&mut harness, Page::About);
-    assert!(harness.query_by_role_and_label(Role::Label, "Translations").is_some());
+    assert!(harness.query_by_role_and_label(Role::Label, "Community translations").is_some());
     for language in &LANGUAGES {
         let is_named = harness.query_by_role_and_label(Role::Label, language.name).is_some();
         assert_eq!(is_named, language.translator.is_some(), "{}", language.name);

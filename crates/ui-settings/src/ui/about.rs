@@ -10,8 +10,8 @@
 //! - **The groups** (`super::table`): Licences (Backspin's own, whose View shows its text, and
 //!   the third-party software, whose Open lists it, both in [`licences`]) and For bug reports
 //!   (Log files, Settings file, Activity, the rows General's About card held; Activity opens the
-//!   log, [`activity`]), then Translations: who contributed a language (`bsp_i18n::LANGUAGES`),
-//!   each with a way to their page.
+//!   log, [`activity`]), then Community translations: who contributed a language
+//!   (`bsp_i18n::LANGUAGES`), each with a way to their page.
 //!
 //! The mark is drawn from the SVG master's three shapes (`assets/icon/backspin.svg`), so it is
 //! sharp at every scale without a picture to decode.

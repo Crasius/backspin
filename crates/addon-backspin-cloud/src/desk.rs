@@ -27,6 +27,8 @@
 //! - **Copies whose clip is gone** (`crate::purge`) are looked for when a clip was not there, and
 //!   when a plan ended and its clips were due to be deleted.
 
+mod looks;
+
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -47,8 +49,7 @@ use ui_widgets::time_text;
 
 use crate::addon::LABEL;
 use crate::place::Standing;
-use crate::purge;
-use crate::restore::{Look, Looks, Step, Wanted};
+use crate::restore::{Looks, Step, Wanted};
 use crate::run::World;
 use crate::seen::{self, Seen};
 use crate::service::answers::{Account, PlanStatus, Storage};
@@ -215,7 +216,7 @@ impl CloudDesk {
     fn on_ask(&mut self, ask: Ask, moves: &mut Moves<Mail>) {
         match ask {
             Ask::Opened => {
-                self.want(Wanted::Unknown);
+                looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
             Ask::Back => {
@@ -311,7 +312,7 @@ impl CloudDesk {
                     self.save(moves);
                 }
                 moves.go_on();
-                self.want(Wanted::Unknown);
+                looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
             Outcome::Cancelled => self.note = Some(kept!("note.cancelled")),
@@ -419,84 +420,7 @@ impl CloudDesk {
         if !self.looks.is_running
             && let Some(wanted) = self.looks.due.take()
         {
-            self.look(wanted);
-        }
-    }
-
-    /// A look for `wanted` is due, or the greater one that is already.
-    fn want(&mut self, wanted: Wanted) {
-        self.looks.due = self.looks.due.max(Some(wanted));
-    }
-
-    /// Looks for clips this PC does not know, on a thread of its own.
-    fn look(&mut self, wanted: Wanted) {
-        let Some(account) = self.settings.account.clone() else { return };
-        self.looks.is_running = true;
-        let target = CloudTarget::new(self.office.ways.clone());
-        let known = Arc::clone(&self.office.ways.known);
-        let (paths, post) = (self.office.paths.clone(), self.office.post.clone());
-        spawn("cloud-look", move || {
-            let look =
-                Look { paths: &paths, account: &account, target: &target, known: &known, wanted };
-            look.run(&|step| post.own(Mail::Look(step)));
-        });
-    }
-
-    fn on_look(&mut self, step: Step, moves: &mut Moves<Mail>) {
-        match step {
-            Step::Adding { done, total, added } => {
-                self.looks.adding = Some((done, total));
-                // One clip of the batch: the app reads its whole library again for it.
-                if let Some(clip) = added {
-                    moves.clip_changed(clip);
-                }
-            }
-            Step::Ended(looked) => {
-                self.looks.is_running = false;
-                self.looks.adding = None;
-                tracing::info!(
-                    "{} clips of Backspin Cloud were added to the library, {} are not in it.",
-                    looked.added,
-                    looked.missing
-                );
-                if let Some(why) = &looked.why {
-                    tracing::warn!("Not every clip was looked at: {}", why.source());
-                    self.want(Wanted::Unknown);
-                }
-                if self.is_signed_in() {
-                    self.looks.looked = looked;
-                }
-                moves.look_again();
-            }
-        }
-    }
-
-    /// Looks for copies whose clip is gone, on a thread of its own.
-    fn purge(&mut self) {
-        self.is_purge_due = false;
-        let Some(account) = self.settings.account.clone() else { return };
-        let target = CloudTarget::new(self.office.ways.clone());
-        self.is_purging = true;
-        let (paths, post) = (self.office.paths.clone(), self.office.post.clone());
-        spawn("cloud-purge", move || {
-            let purged = purge::run(&paths, &account, &target);
-            drop(target);
-            post.own(Mail::Purged(purged));
-        });
-    }
-
-    fn was_purged(&mut self, purged: Result<Vec<ClipId>, String>, moves: &mut Moves<Mail>) {
-        self.is_purging = false;
-        match purged {
-            Ok(gone) => {
-                tracing::info!("{} clips are no longer in Backspin Cloud.", gone.len());
-                self.purged = Some(Purged { deletion_at: self.storage.deletion_at });
-                for clip in gone {
-                    moves.clip_changed(clip);
-                }
-                moves.look_again();
-            }
-            Err(why) => tracing::warn!("The stored clips could not be listed: {why}"),
+            looks::look(self, wanted);
         }
     }
 
@@ -653,8 +577,8 @@ impl Desk for CloudDesk {
             Mail::News(news) => self.on_news(news, moves),
             Mail::SignIn(outcome) => self.signed_in(outcome, moves),
             Mail::Read(read) => self.was_read(read, moves),
-            Mail::Purged(purged) => self.was_purged(purged, moves),
-            Mail::Look(step) => self.on_look(step, moves),
+            Mail::Purged(purged) => looks::was_purged(self, purged, moves),
+            Mail::Look(step) => looks::on_look(self, step, moves),
             Mail::SignedOut => {
                 if self.signing_out.take() == Some(SigningOut::SignIn) {
                     self.sign_in();
@@ -696,7 +620,7 @@ impl Desk for CloudDesk {
     }
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
-        self.purge();
+        looks::purge(self);
     }
 
     fn next_look(&self) -> Option<TimeSpan> {

@@ -15,7 +15,7 @@ pub fn stem_of(name: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
-/// `work` on each of `items` on up to [`LANES`] threads below normal priority; the results in the
+/// `work` on each of `items` on up to eight threads below normal priority; the results in the
 /// items' order.
 pub fn in_lanes<'a, T: Sync, R: Send>(items: &'a [T], work: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);

@@ -92,6 +92,8 @@ pub enum Trigger<'a> {
     OwnerSelection,
     /// Retention at start, with the rule it enforced (for example "1 older than 30 days").
     Retention { rule: &'a str },
+    /// The user moved the clips to a folder outside the library, which has checked copies.
+    MovedOut,
     /// An add-on takes the videos off this PC and keeps the clips as their copies (module doc,
     /// The video only), with why: after a proven copy to a target set to remove, or the user's
     /// "Remove from this PC".
@@ -102,6 +104,7 @@ impl fmt::Display for Trigger<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Owner | Self::OwnerSelection => f.write_str("the user deleted them"),
+            Self::MovedOut => f.write_str("the user moved them to a folder"),
             Self::Retention { rule } => write!(f, "retention enforced its rule: {rule}"),
             Self::CopyStays { why } => {
                 write!(f, "only their videos, their copies stand for them: {why}")
@@ -126,7 +129,7 @@ impl Removes {
     /// What a delete for `trigger` removes of `entry`.
     pub fn of(entry: &ClipEntry, trigger: Trigger<'_>) -> Self {
         match trigger {
-            Trigger::Owner | Trigger::OwnerSelection => Self::WholeClip,
+            Trigger::Owner | Trigger::OwnerSelection | Trigger::MovedOut => Self::WholeClip,
             Trigger::Retention { .. } => Self::by_retention(entry),
             Trigger::CopyStays { .. } if entry.standing_copy_of_video().is_some() => {
                 Self::VideoOnly

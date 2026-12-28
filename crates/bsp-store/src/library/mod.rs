@@ -38,7 +38,7 @@
 //! - [`input`]: the clip's input track `<stem>.bspinput` beside the pair, which the
 //!   operations above carry and the library never reads.
 //! - [`clip_move`]: which clips the app moves from one storage place to another now, for the
-//!   add-ons, whose own rules leave them alone.
+//!   add-ons, whose own rules leave them alone, and a clip's checked copy in any folder.
 //! - [`view`]: pure sorting and grouping for the UI (newest first, by game, by local day), the
 //!   storage per game and kind, and the library's tag index.
 //!

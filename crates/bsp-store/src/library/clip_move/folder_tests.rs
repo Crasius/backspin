@@ -1,0 +1,142 @@
+use std::cell::Cell;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use bsp_model::clip::ClipKind;
+
+use super::*;
+use crate::AppPaths;
+use crate::library::{read_entry, scan};
+use crate::scratch::{Scratch, sidecar, write_clip};
+
+/// Longer than one step, and no whole number of sectors.
+const LENGTH: usize = STEP + 12_345;
+
+fn on(_: u64) -> bool {
+    true
+}
+
+/// A clip with a picture and an input track, and an empty folder for it.
+fn world(name: &str) -> (Scratch, ClipEntry, PathBuf) {
+    let scratch = Scratch::new(name);
+    let video: Vec<u8> = (0..LENGTH).map(|n| u8::try_from(n % 251).unwrap()).collect();
+    let clip = sidecar(1, "cs2", ClipKind::Auto, 1_000);
+    let path = write_clip(&scratch.paths(), "Round 1", &clip, &video);
+    fs::write(picture::picture_path(&path), b"picture").unwrap();
+    fs::write(input::input_path(&path), b"input").unwrap();
+    let root = scratch.path().join("nas");
+    fs::create_dir_all(&root).unwrap();
+    let entry = read_entry(&path).unwrap();
+    (scratch, entry, root)
+}
+
+fn files(root: &Path) -> Vec<String> {
+    let Ok(dir) = fs::read_dir(root.join("cs2")) else { return Vec::new() };
+    let mut names: Vec<String> =
+        dir.map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+const WHOLE: [&str; 4] = ["Round 1.bspinput", "Round 1.jpg", "Round 1.json", "Round 1.mp4"];
+
+#[test]
+fn a_copied_clip_is_whole_and_the_folder_opens_as_a_clips_folder() {
+    let (scratch, entry, root) = world("folder-copy");
+    assert_eq!(find_in_folder(&root, &entry).unwrap(), None);
+    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    assert_eq!(files(&root), WHOLE);
+    assert_eq!(fs::read(&video).unwrap(), fs::read(&entry.video_path).unwrap());
+    assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video));
+    let paths = AppPaths::new(scratch.path().join("c"), scratch.path().join("l"), root);
+    let found = scan(&paths);
+    assert_eq!((found.entries.len(), found.notes), (1, Vec::new()));
+    assert_eq!((found.entries[0].size, found.entries[0].modified), (entry.size, entry.modified));
+}
+
+/// Someone else's files of the clip's name, the video or anything beside it, stay as they are.
+#[test]
+fn a_foreign_file_keeps_its_name_and_its_content() {
+    for name in ["Round 1.mp4", "Round 1.json", "Round 1.jpg"] {
+        let (_scratch, entry, root) = world("folder-foreign");
+        fs::create_dir_all(root.join("cs2")).unwrap();
+        fs::write(root.join("cs2").join(name), b"theirs").unwrap();
+        let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+        assert_eq!(video.file_name().unwrap(), "Round 1 (2).mp4", "{name}");
+        assert_eq!(fs::read(root.join("cs2").join(name)).unwrap(), b"theirs", "{name}");
+        assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video), "{name}");
+    }
+}
+
+/// What a crash can leave: the temp file, the sidecar alone, the empty name before the rename. None
+/// of them is a clip there, and the next copy ends under the clip's own name.
+#[test]
+fn a_half_copy_is_never_taken_for_a_whole_one() {
+    for (step, cut) in ["temp", "sidecar", "empty"].into_iter().enumerate() {
+        let (_scratch, entry, root) = world("folder-crash");
+        let dir = root.join("cs2");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!(".{}.tmp", entry.id)), b"half").unwrap();
+        if step > 0 {
+            fs::copy(&entry.sidecar_path, dir.join("Round 1.json")).unwrap();
+        }
+        if step > 1 {
+            fs::write(dir.join("Round 1.mp4"), b"").unwrap();
+        }
+        assert_eq!(find_in_folder(&root, &entry).unwrap(), None, "{cut}");
+        assert!(!prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap(), "{cut}");
+        copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+        assert_eq!(files(&root), WHOLE, "{cut}");
+        assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap(), "{cut}");
+    }
+}
+
+/// A copy of the right length and time with one wrong byte: the listing takes it, the proof does
+/// not, and the clip gets a good copy beside it.
+#[test]
+fn a_proof_reads_every_byte() {
+    let (_scratch, entry, root) = world("folder-proof");
+    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    let mut bytes = fs::read(&video).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    let time = fs::metadata(&video).unwrap().modified().unwrap();
+    fs::write(&video, &bytes).unwrap();
+    File::options().write(true).open(&video).unwrap().set_modified(time).unwrap();
+    assert!(find_in_folder(&root, &entry).unwrap().is_some());
+    assert!(!prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
+    let again = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    assert_eq!(again.file_name().unwrap(), "Round 1 (2).mp4");
+    assert_eq!(fs::read(&video).unwrap(), bytes, "nothing is overwritten");
+    assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
+}
+
+/// The proof before a delete brings what belongs to the clip there up to date.
+#[test]
+fn a_proof_completes_what_belongs_to_the_clip() {
+    let (_scratch, entry, root) = world("folder-complete");
+    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    fs::remove_file(input::input_path(&video)).unwrap();
+    let tagged = Sidecar { tags: vec!["ace".to_owned()], ..entry.sidecar.clone() };
+    assert!(prove_in_folder(&root, &entry, &tagged, &on).unwrap());
+    assert_eq!(files(&root), WHOLE);
+    assert_eq!(read_entry(&video).unwrap().sidecar.tags, ["ace"]);
+}
+
+#[test]
+fn a_stop_leaves_nothing_and_a_folder_that_is_away_is_named_as_such() {
+    let (_scratch, entry, root) = world("folder-stop");
+    let asked = Cell::new(0);
+    let once = |_| asked.replace(asked.get() + 1) == 0;
+    let stopped = copy_to_folder(&root, &entry, &entry.sidecar, &once);
+    assert!(matches!(stopped, Err(CopyError::Stopped)), "{stopped:?}");
+    assert_eq!(files(&root), [""; 0]);
+    let away = root.join("gone");
+    for result in [
+        copy_to_folder(&away, &entry, &entry.sidecar, &on).map(drop),
+        find_in_folder(&away, &entry).map(drop),
+        prove_in_folder(&away, &entry, &entry.sidecar, &on).map(drop),
+    ] {
+        assert!(matches!(result, Err(CopyError::Away(_))), "{result:?}");
+    }
+    assert!(!away.exists());
+}

@@ -31,7 +31,7 @@ const KEYFRAMES: TimeSpan = TimeSpan::from_secs(1);
 pub const LONGEST: TimeSpan = TimeSpan::from_secs(60);
 
 /// A clip the video is made of.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     pub video: PathBuf,
     pub sidecar: Sidecar,

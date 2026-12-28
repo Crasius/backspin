@@ -71,6 +71,16 @@
     "parts": "{kills, plural, =0 {} one {# kill} other {# kills}}{both, select, true { and } other {}}{assists, plural, =0 {} one {# assist} other {# assists}}",
     "streak": "{kills} kill streak"
   },
+  "preview": {
+    "title": "Preview",
+    "none": "The preview shows here after your first match with a kill.",
+    "lasts": "Lasts {seconds} s",
+    "hint": "Your latest play, with a still picture of the clip.",
+    "play": "Play the preview",
+    "stop": "Stop the preview",
+    "sound": "Sound: {tracks}.",
+    "silent": "No sound."
+  },
   "options": {
     "title": "Play of the game",
     "from_now": "These choices apply only to new plays. The ones you have stay as they are.",

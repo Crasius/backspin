@@ -26,6 +26,7 @@ use ui_widgets::layout::panel::{Rows, card, group_title, message};
 use crate::discord;
 use crate::play::Options;
 use crate::prefs::Prefs;
+use crate::preview::{Preview, Sample};
 
 /// The view's id in `addon.json`.
 pub const VIEW: &str = "settings";
@@ -41,7 +42,7 @@ const ENDING: [u32; 4] = [0, 600, 1_200, 2_000];
 const REFRESH: Duration = Duration::from_millis(500);
 
 /// What the page shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
     pub prefs: Prefs,
     /// A Discord channel is set.
@@ -50,6 +51,8 @@ pub struct Model {
     pub cs2_problem: Option<Kept>,
     /// Why Deadlock's matches are not followed although that is switched on.
     pub deadlock_problem: Option<Kept>,
+    /// The play the preview shows; `None` before the first match with one.
+    pub sample: Option<Arc<Sample>>,
 }
 
 /// What the user asked for.
@@ -64,6 +67,7 @@ struct Page {
     typed: String,
     /// The tab that shows, by its place in the row.
     tab: usize,
+    preview: Preview,
 }
 
 impl Page {
@@ -76,7 +80,13 @@ impl Page {
             ui.add_space(tokens::SPACE_L);
             if self.tab == 1 {
                 let mut prefs = model.prefs;
-                frame::columns(ui, &mut prefs, COLUMN_MIN, shown_part, Some(title_and_sound));
+                let preview = &mut self.preview;
+                let left = |ui: &mut Ui, prefs: &mut Prefs| {
+                    shown_part(ui, prefs);
+                    ui.add_space(tokens::SPACE_L);
+                    preview.show(ui, model.sample.as_deref(), &prefs.options);
+                };
+                frame::columns(ui, &mut prefs, COLUMN_MIN, left, Some(title_and_sound));
                 if prefs != model.prefs {
                     asks.push(Ask::Switch(prefs));
                 }
@@ -375,12 +385,62 @@ mod tests {
         assert_eq!(pick(Role::RadioButton, "0.6 s"), with(Options { ending: 600, ..all }));
     }
 
+    fn sample() -> Option<Arc<Sample>> {
+        let source = crate::montage::Source {
+            video: std::env::var_os("BSP_STILL").map(Into::into).unwrap_or_default(),
+            sidecar: crate::sessions::tests::clip(
+                "cs2",
+                None,
+                1_000,
+                &[("kill", 12), ("kill", 14)],
+            ),
+        };
+        let card = crate::card::Card {
+            name: "Backspin Player".to_owned(),
+            is_account: true,
+            run: "Double kill".to_owned(),
+            ..Default::default()
+        };
+        let play = crate::play::pick(std::slice::from_ref(&source), &[])?;
+        Some(Arc::new(Sample { card, play, source }))
+    }
+
+    #[test]
+    fn the_preview_follows_the_choices_and_rests_unless_it_plays() {
+        let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
+        harness.state_mut().0.tab = 1;
+        harness.run();
+        harness.get_by_label_contains("after your first match with a kill");
+        harness.state_mut().1.sample = sample();
+        // `run` ends only once nothing asks for a frame.
+        harness.run();
+        harness.get_by_label("Lasts 12.2 s");
+        harness.get_by_label_contains("Game, Other apps, Microphone");
+        shot(&mut harness, "preview");
+        harness.state_mut().1.prefs.options =
+            Options { before: 1_000, system: false, ..Options::default() };
+        harness.run();
+        harness.get_by_label("Lasts 10.2 s");
+        harness.get_by_label_contains("Game, Microphone");
+        harness.get_by_label("Play the preview").click();
+        harness.run_steps(8);
+        assert!(harness.ctx.has_requested_repaint(), "it plays");
+        // Past the title, which is 2.5 s long, the clip's picture stands alone.
+        harness.run_steps(10);
+        shot(&mut harness, "preview-plays");
+        harness.get_by_label("Stop the preview").click();
+        harness.run();
+        harness.get_by_label("Play the preview");
+        assert!(harness.state().2.is_empty(), "it changes nothing");
+    }
+
     #[test]
     fn the_plays_tab_fits_in_every_language() {
         for tag in ["en", "es", "de"] {
             bsp_i18n::set_language(bsp_i18n::Language::of_tag(tag).unwrap());
             for (name, width) in [("wide", 1212.0), ("narrow", 640.0)] {
-                let mut harness = harness(Model::default(), Theme::Dark, width);
+                let model = Model { sample: sample(), ..Model::default() };
+                let mut harness = harness(model, Theme::Dark, width);
                 harness.state_mut().0.tab = 1;
                 harness.run();
                 shot(&mut harness, &format!("play-{tag}-{name}"));
@@ -432,6 +492,7 @@ mod tests {
             has_channel: true,
             cs2_problem: Some(bsp_i18n::kept!("cs2.not_found")),
             deadlock_problem: Some(bsp_i18n::kept!("deadlock.no_log")),
+            sample: None,
         };
         let mut on = harness(model.clone(), Theme::Dark, 640.0);
         on.run();

@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::Card;
 use crate::montage::{self, Moment, Source};
+use crate::preview::Times;
 use crate::{export, sessions};
 
 /// The longest title or fade a file of the settings can ask for (our own).
@@ -78,7 +79,7 @@ impl Default for Options {
 
 impl Options {
     /// Whether a play keeps the sound `kind`.
-    fn keeps(&self, kind: AudioTrackKind) -> bool {
+    pub fn keeps(&self, kind: AudioTrackKind) -> bool {
         match kind {
             AudioTrackKind::Game => self.game,
             AudioTrackKind::System => self.system,
@@ -87,7 +88,7 @@ impl Options {
     }
 
     /// `card` as far as the user wants it shown.
-    fn shown(&self, card: &Card) -> Card {
+    pub fn shown(&self, card: &Card) -> Card {
         let mut card = card.clone();
         if card.is_account && !self.name {
             card.name.clear();
@@ -132,6 +133,20 @@ impl Play {
         let before = span(options.before) + span(options.fade.min(LONGEST));
         let start = (self.first - before).max(TimeSpan::ZERO);
         Self { start, end: (self.last + span(options.after)).min(length.max(self.last)), ..self }
+    }
+
+    /// How long the parts of a play that `options` make of the clip `sidecar` are.
+    pub fn times(self, options: &Options, sidecar: &Sidecar) -> Times {
+        let cut = self.cut(options, sidecar.duration);
+        let seconds = |span: TimeSpan| ui_theme::narrow(span.as_secs_f64());
+        Times {
+            title: seconds(span(options.title.min(LONGEST))),
+            before: seconds(cut.first - cut.start),
+            kills: seconds(cut.last - cut.first),
+            after: seconds(cut.end - cut.last),
+            fade: seconds(span(options.fade.min(LONGEST))),
+            ending: seconds(cut.ending(sidecar, span(options.ending))),
+        }
     }
 
     /// How long it fades out: a clip can end soon after the last kill, which has to be seen.
@@ -320,6 +335,12 @@ mod tests {
         assert_eq!(cut(8_000, 8_000, 1_000), (S(3), S(22)));
         // No more than the clip holds, whatever a file says.
         assert_eq!(cut(u32::MAX, u32::MAX, u32::MAX), (S(0), S(30)));
+        let of = source(1_000, &[12, 14]).sidecar;
+        let times = play.times(&Options { ending: 9_000, ..Options::default() }, &of);
+        // The clip is 30 s long; the end fades over no more than half of what follows the kill.
+        let whole =
+            Times { title: 2.5, before: 3.7, kills: 2.0, after: 4.0, fade: 0.7, ending: 2.0 };
+        assert_eq!(times, whole);
         // A kill at the clip's very start does not take the room before it away.
         let early = pick(&[source(1_000, &[2])], &[]).unwrap();
         let near = Options { before: 1_000, fade: 0, ..Options::default() };

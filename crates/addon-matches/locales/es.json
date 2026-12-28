@@ -71,6 +71,16 @@
     "parts": "{kills, plural, =0 {} one {# kill} many {# kills} other {# kills}}{both, select, true { y } other {}}{assists, plural, =0 {} one {# asistencia} many {# asistencias} other {# asistencias}}",
     "streak": "Racha de {kills} kills"
   },
+  "preview": {
+    "title": "Vista previa",
+    "none": "La vista previa aparece aquí después de tu primera partida con una kill.",
+    "lasts": "Dura {seconds} s",
+    "hint": "Tu última jugada, con una foto fija del clip.",
+    "play": "Ver vista previa",
+    "stop": "Detener",
+    "sound": "Sonido: {tracks}.",
+    "silent": "Sin sonido."
+  },
   "options": {
     "title": "Play of the game",
     "from_now": "Estos cambios se aplican solo a las jugadas nuevas. Las que ya tienes quedan igual.",

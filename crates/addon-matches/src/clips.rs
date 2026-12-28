@@ -737,6 +737,11 @@ mod tests {
             (title.as_str(), video, run),
             ("Ahri 5/1/7, play of the game", folder.join("b"), 3)
         );
+        let sample = crate::preview::sample(&clips, &known).unwrap();
+        assert_eq!(
+            (sample.source.video, sample.card.name),
+            (folder.join("b"), "Ahri 5/1/7".into())
+        );
         assert_eq!(
             (card.name.as_str(), card.place.as_str(), card.run.as_str()),
             ("Ahri 5/1/7", "Arena", ""),

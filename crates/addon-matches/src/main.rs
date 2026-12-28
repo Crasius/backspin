@@ -50,6 +50,7 @@ mod phone;
 mod play;
 mod portraits;
 mod prefs;
+mod preview;
 mod sessions;
 mod sheet;
 mod tagging;
@@ -394,6 +395,7 @@ impl Desk {
         let draw = match view {
             page::VIEW => {
                 self.show_page();
+                self.show_sample();
                 let post = self.post.clone();
                 Ok(page::draw(Arc::clone(&self.page), move |ask| {
                     drop(post.send(Mail::Page(ask)));

@@ -5,7 +5,9 @@
 //!   has the part with the most kills and assists, of equal ones the one with more kills. Damage
 //!   cannot choose: the client tells the match's, not when it was dealt; the title shows it.
 //! - **The title** stands alone before the clip starts, then fades off its first moments: nothing
-//!   of the play runs unseen. The play ends [`TAIL`] later than a highlight and fades out.
+//!   of the play runs unseen. The play then fades out.
+//! - **What the user chose** ([`Options`]) holds for the plays made from then on: how much of the
+//!   clip it shows, the title's times, the sound it keeps and whether it names the account.
 //! - **How** ([`make`]): the recorder's export worker draws the title and encodes the part again,
 //!   into a new clip of the library, its sound tracks still apart. The clip it is from does not
 //!   change.
@@ -20,24 +22,84 @@ use std::path::Path;
 use bsp_ipc::{Cover, ExportJob, SoundAsk, VideoAsk};
 use bsp_model::clip::streaks::is_kill;
 use bsp_model::clip::tags::PLAY;
-use bsp_model::clip::{ClipMarker, PartMark, Sidecar, Trim};
+use bsp_model::clip::{AudioTrackKind, ClipMarker, PartMark, Sidecar, Trim};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
+use serde::{Deserialize, Serialize};
 
 use crate::card::Card;
 use crate::montage::{self, Moment, Source};
 use crate::{export, sessions};
 
-/// How long the title stands alone (our own, as are the three below).
-const TITLE: TimeSpan = TimeSpan::from_millis(2_500);
-/// How long it fades off the clip, which starts this much earlier for it.
-const FADE: TimeSpan = TimeSpan::from_millis(700);
-/// What the play shows more after its last kill than a highlight does.
-const TAIL: TimeSpan = TimeSpan::from_secs(2);
-/// How long picture and sound fade at the end, and at most a third of what follows the last kill.
-const ENDING: TimeSpan = TimeSpan::from_millis(1_200);
+/// The longest title or fade a file of the settings can ask for (our own).
+const LONGEST: u32 = 10_000;
+
+/// What the user chose of the plays made from now on; every time in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch of the page each")]
+pub struct Options {
+    /// What it shows before its first kill, besides what the title fades over.
+    pub before: u32,
+    /// What it shows after its last one.
+    pub after: u32,
+    /// How long the title stands alone.
+    pub title: u32,
+    /// How long it fades off the clip, which starts this much earlier for it.
+    pub fade: u32,
+    /// How long picture and sound fade at the end, at most half of what follows the last kill.
+    pub ending: u32,
+    /// The title names the player's account.
+    pub name: bool,
+    /// The sound it keeps: the game's, the other apps', the microphone's.
+    pub game: bool,
+    pub system: bool,
+    pub microphone: bool,
+}
+
+impl Default for Options {
+    /// The page marks these as suggested (our own).
+    fn default() -> Self {
+        Self {
+            before: 3_000,
+            after: 4_000,
+            title: 2_500,
+            fade: 700,
+            ending: 1_200,
+            name: true,
+            game: true,
+            system: true,
+            microphone: true,
+        }
+    }
+}
+
+impl Options {
+    /// Whether a play keeps the sound `kind`.
+    fn keeps(&self, kind: AudioTrackKind) -> bool {
+        match kind {
+            AudioTrackKind::Game => self.game,
+            AudioTrackKind::System => self.system,
+            AudioTrackKind::Microphone => self.microphone,
+        }
+    }
+
+    /// `card` as far as the user wants it shown.
+    fn shown(&self, card: &Card) -> Card {
+        let mut card = card.clone();
+        if card.is_account && !self.name {
+            card.name.clear();
+        }
+        card
+    }
+}
+
+/// `millis` of an option as a time.
+fn span(millis: u32) -> TimeSpan {
+    TimeSpan::from_millis(i64::from(millis))
+}
 
 /// A run of kills in a clip: when its last one is, and how many they are.
 pub type Run = (TimeSpan, usize);
@@ -49,6 +111,9 @@ pub struct Play {
     pub source: usize,
     pub start: TimeSpan,
     pub end: TimeSpan,
+    /// When the first and the last kill it is about are.
+    pub first: TimeSpan,
+    pub last: TimeSpan,
     /// The kills of its best run; none in a play of assists.
     pub run: usize,
 }
@@ -62,12 +127,19 @@ impl Play {
         (kills, here().filter(|marker| sessions::is_part(sidecar, &marker.kind)).count() - kills)
     }
 
+    /// The part `options` ask for, as far as the clip, which is `length` long, holds it.
+    fn cut(self, options: &Options, length: TimeSpan) -> Self {
+        let before = span(options.before) + span(options.fade.min(LONGEST));
+        let start = (self.first - before).max(TimeSpan::ZERO);
+        Self { start, end: (self.last + span(options.after)).min(length.max(self.last)), ..self }
+    }
+
     /// How long it fades out: a clip can end soon after the last kill, which has to be seen.
-    fn ending(&self, sidecar: &Sidecar) -> TimeSpan {
+    fn ending(&self, sidecar: &Sidecar, longest: TimeSpan) -> TimeSpan {
         let marks = sidecar.markers.iter().filter(|m| sessions::is_part(sidecar, &m.kind));
         let last = marks.map(|marker| marker.at).filter(|at| *at < self.end).max();
         let after = self.end - last.unwrap_or(self.start);
-        ENDING.min(TimeSpan::from_millis(after.as_millis() / 3))
+        longest.min(TimeSpan::from_millis(after.as_millis() / 2))
     }
 }
 
@@ -97,12 +169,13 @@ fn best(sources: &[Source], runs: &[Vec<Run>], counts: fn(&Sidecar, &str) -> boo
         let of_clip = runs.get(moment.source).map_or(&[][..], Vec::as_slice);
         let run = of_clip.iter().filter(|(at, _)| is_in(*at)).max_by_key(|(_, kills)| *kills);
         // The game leaves a run more time between two kills than a part holds.
-        let begins = run.map(|run| begin(of_clip, *run) - montage::BEFORE);
-        let begins = begins.map_or(moment.start, |at| at.max(TimeSpan::ZERO).min(moment.start));
-        let moment = Moment { start: begins, ..moment };
-        let start = (moment.start - FADE).max(TimeSpan::ZERO);
-        let end = (moment.end + TAIL).min(sidecar.duration.max(moment.end));
-        let mut play = Play { source: moment.source, start, end, run: 0 };
+        let first = run.map_or(moment.first, |run| begin(of_clip, *run).min(moment.first));
+        let start = (first - montage::BEFORE).max(TimeSpan::ZERO).min(moment.start);
+        let moment = Moment { start, first, ..moment };
+        let Moment { source, end, last, .. } = moment;
+        let play = Play { source, start, end, first, last, run: 0 };
+        // What the title says of it holds for the part it shows as we suggest it.
+        let mut play = play.cut(&Options::default(), sidecar.duration);
         let shown = play.shown(sidecar);
         play.run = run.map_or(0, |(_, kills)| *kills).max(shown.0.min(1));
         let length = Reverse(moment.end - moment.start);
@@ -123,9 +196,14 @@ pub fn make(
     folder: &Path,
     source: &Source,
     (play, title, card): (Play, String, &Card),
+    options: &Options,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(ClipId, String), String> {
+    let play = play.cut(options, source.sidecar.duration);
+    let card = &options.shown(card);
     let mut sidecar = montage::made_from(&source.sidecar, title);
+    let keep = sidecar.audio.iter().map(|track| options.keeps(track.kind)).collect();
+    sidecar.audio.retain(|track| options.keeps(track.kind));
     // The library knows it by its tag.
     sidecar.tags = vec![PLAY.to_owned()];
     let video = montage::path_of(paths, &sidecar).map_err(|error| format!("{error}."))?;
@@ -134,8 +212,9 @@ pub fn make(
     let cover = drawn.and_then(|drawn| {
         let kept = std::fs::write(&pixels, drawn);
         kept.inspect_err(|error| tracing::warn!("The title was not written: {error}")).ok()?;
-        let ending = play.ending(&source.sidecar);
-        Some(Cover { pixels: pixels.clone(), shown: TITLE, fade: FADE, ending })
+        let ending = play.ending(&source.sidecar, span(options.ending));
+        let shown = span(options.title.min(LONGEST));
+        Some(Cover { pixels: pixels.clone(), shown, fade: span(options.fade.min(LONGEST)), ending })
     });
     // Where the clip starts in the new file.
     let waits = cover.as_ref().map_or(TimeSpan::ZERO, |cover| cover.shown);
@@ -146,7 +225,7 @@ pub fn make(
         range: Some(Trim { start: play.start, end: play.end }),
         video: VideoAsk::AsSource,
         // Every track of its own, for the listening mix of the clip.
-        sound: SoundAsk::copy_all(),
+        sound: SoundAsk::Copy { keep },
         overlay: None,
         cover,
     };
@@ -194,6 +273,7 @@ mod tests {
     use crate::sessions::tests::clip;
 
     const S: fn(i64) -> TimeSpan = TimeSpan::from_secs;
+    const FADE: TimeSpan = TimeSpan::from_millis(700);
 
     fn source(saved: i64, kills: &[i64]) -> Source {
         let kills: Vec<_> = kills.iter().map(|at| ("kill", *at)).collect();
@@ -207,7 +287,8 @@ mod tests {
             [source(1_000, &[8, 13, 18, 23]), source(2_000, &[12, 14]), source(3_000, &[12, 14])];
         let double = vec![(S(14), 2)];
         let play = pick(&sources, &[Vec::new(), double.clone(), double]).unwrap();
-        let whole = Play { source: 1, start: S(9) - FADE, end: S(18), run: 2 };
+        let whole =
+            Play { source: 1, start: S(9) - FADE, end: S(18), first: S(12), last: S(14), run: 2 };
         assert_eq!(play, whole);
         // No run is told: the part with the most kills.
         assert_eq!(pick(&sources, &[]).unwrap().source, 0);
@@ -220,8 +301,46 @@ mod tests {
         early.sidecar.duration = S(5);
         let play = pick(&[early], &[]).unwrap();
         assert_eq!((play.start, play.end), (S(0), S(5)));
-        let ending = |ends| Play { end: S(ends), ..play }.ending(&source(1_000, &[2]).sidecar);
-        assert_eq!((ending(3), ending(8)), (TimeSpan::from_millis(333), ENDING));
+        let of = source(1_000, &[2]).sidecar;
+        let ending = |ends| Play { end: S(ends), ..play }.ending(&of, TimeSpan::from_millis(1_200));
+        let half = TimeSpan::from_millis(500);
+        assert_eq!((ending(3), ending(8)), (half, TimeSpan::from_millis(1_200)));
+    }
+
+    #[test]
+    fn a_play_shows_as_much_around_its_kills_as_the_user_chose() {
+        let play = pick(&[source(1_000, &[12, 14])], &[]).unwrap();
+        let cut = |before, after, fade| {
+            let options = Options { before, after, fade, ..Options::default() };
+            let cut = play.cut(&options, S(30));
+            (cut.start, cut.end)
+        };
+        assert_eq!(cut(3_000, 4_000, 700), (play.start, play.end));
+        assert_eq!(cut(1_000, 2_000, 0), (S(11), S(16)));
+        assert_eq!(cut(8_000, 8_000, 1_000), (S(3), S(22)));
+        // No more than the clip holds, whatever a file says.
+        assert_eq!(cut(u32::MAX, u32::MAX, u32::MAX), (S(0), S(30)));
+        // A kill at the clip's very start does not take the room before it away.
+        let early = pick(&[source(1_000, &[2])], &[]).unwrap();
+        let near = Options { before: 1_000, fade: 0, ..Options::default() };
+        assert_eq!(early.cut(&near, S(30)).start, S(1));
+    }
+
+    #[test]
+    fn a_play_keeps_the_sound_and_the_name_the_user_chose() {
+        let all = Options::default();
+        assert!(AudioTrackKind::ALL.iter().all(|kind| all.keeps(*kind)));
+        let alone = Options { system: false, microphone: false, ..all };
+        assert_eq!(AudioTrackKind::ALL.map(|kind| alone.keeps(kind)), [true, false, false]);
+        let quiet = Options { game: false, ..all };
+        assert_eq!(AudioTrackKind::ALL.map(|kind| quiet.keeps(kind)), [false, true, true]);
+        let card = Card { name: "Mi".to_owned(), is_account: true, ..Card::default() };
+        let hidden = Options { name: false, ..all };
+        assert_eq!(all.shown(&card), card);
+        assert_eq!(hidden.shown(&card).name, "");
+        // A champion's name is nobody's account.
+        let champion = Card { name: "Ahri 5/1/7".to_owned(), ..Card::default() };
+        assert_eq!(hidden.shown(&champion), champion);
     }
 
     #[test]
@@ -230,7 +349,8 @@ mod tests {
         let sources = [source(1_000, &[4, 12, 14, 23])];
         let runs = [vec![(S(4), 1), (S(12), 1), (S(14), 2), (S(23), 3)]];
         let play = pick(&sources, &runs).unwrap();
-        let whole = Play { source: 0, start: S(9) - FADE, end: S(27), run: 3 };
+        let whole =
+            Play { source: 0, start: S(9) - FADE, end: S(27), first: S(12), last: S(23), run: 3 };
         assert_eq!(play, whole);
         assert_eq!(play.shown(&sources[0].sidecar), (3, 0));
     }
@@ -244,7 +364,8 @@ mod tests {
         let fight = of(2_000, &[("assist", 9), ("kill", 11), ("assist", 13)]);
         let sources = [of(1_000, &[("kill", 10)]), fight.clone()];
         let play = pick(&sources, &[]).unwrap();
-        let whole = Play { source: 1, start: S(6) - FADE, end: S(17), run: 1 };
+        let whole =
+            Play { source: 1, start: S(6) - FADE, end: S(17), first: S(9), last: S(13), run: 1 };
         assert_eq!(play, whole);
         assert_eq!(play.shown(&sources[1].sidecar), (1, 2));
         // A double kill is more than a fight with as many people in it.

@@ -1,5 +1,5 @@
-//! What the user switched on in the add-on's page, one JSON file in the add-on's folder. All of it
-//! starts switched off: each one writes into the user's clips, the disk or a game's folder, or asks
+//! What the user chose in the add-on's page, one JSON file in the add-on's folder. Every switch
+//! starts off: each one writes into the user's clips, the disk or a game's folder, or asks
 //! a service.
 
 use std::path::Path;
@@ -7,6 +7,8 @@ use std::{fs, io};
 
 use bsp_store::atomic::write_json;
 use serde::{Deserialize, Serialize};
+
+use crate::play::Options;
 
 const FILE: &str = "switches.json";
 
@@ -26,6 +28,8 @@ pub struct Prefs {
     pub play: bool,
     /// Record whole matches ([`crate::whole`]).
     pub whole: bool,
+    /// How a play of the game is made.
+    pub options: Options,
 }
 
 /// The switches kept in `folder`; those of a file that does not read are off.
@@ -51,9 +55,16 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("bsp-prefs-{}", std::process::id()));
         drop(fs::remove_dir_all(&folder));
         assert_eq!(read(&folder), Prefs::default());
-        let prefs = Prefs { tags: true, ..Prefs::default() };
+        let options = Options { name: false, before: 8_000, ..Options::default() };
+        let prefs = Prefs { tags: true, options, ..Prefs::default() };
         write(&folder, prefs).unwrap();
         assert_eq!(read(&folder), prefs);
+        // A file from before the play had options, and one with a part of them.
+        fs::write(folder.join(FILE), r#"{"play":true}"#).unwrap();
+        assert_eq!(read(&folder), Prefs { play: true, ..Prefs::default() });
+        fs::write(folder.join(FILE), r#"{"options":{"system":false}}"#).unwrap();
+        let options = Options { system: false, ..Options::default() };
+        assert_eq!(read(&folder), Prefs { options, ..Prefs::default() });
         fs::write(folder.join(FILE), "{").unwrap();
         assert_eq!(read(&folder), Prefs::default());
         fs::remove_dir_all(folder).unwrap();

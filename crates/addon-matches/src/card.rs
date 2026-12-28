@@ -26,6 +26,8 @@ pub struct Card {
     pub emblem: Option<PathBuf>,
     /// Who played: "Mid Player".
     pub name: String,
+    /// `name` is the player's account, which the user may not want to show.
+    pub is_account: bool,
     /// Where: "LAN, ARAM: Mayhem".
     pub place: String,
     /// "Victorious Kog'Maw 22/14/15".
@@ -146,6 +148,7 @@ mod tests {
         let path = |name| PathBuf::from(std::env::var_os(name).unwrap());
         for (width, height) in [(2560, 1440), (1440, 1080)] {
             let card = Card {
+                is_account: true,
                 art: Some(path("BSP_ART")),
                 emblem: None,
                 name: "Backspin Player".to_owned(),

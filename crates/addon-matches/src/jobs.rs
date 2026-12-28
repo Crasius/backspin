@@ -16,7 +16,7 @@ use bsp_store::{AppPaths, settings_file};
 
 use crate::card::Card;
 use crate::montage::{self, Source};
-use crate::play::{self, Play};
+use crate::play::{self, Options, Play};
 use crate::{Desk, Mail, clips, discord, voice};
 
 /// How often an app hears how far a job is.
@@ -45,6 +45,7 @@ impl Work {
         self,
         paths: &AppPaths,
         folder: &std::path::Path,
+        options: &Options,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Ended {
         match self {
@@ -54,7 +55,8 @@ impl Work {
                     .map_err(|error| t!("jobs.highlights", error = error.to_string()))
             }
             Self::Play { title, source, play, card } => {
-                let made = play::make(paths, folder, &source, (play, title, &card), progress);
+                let made =
+                    play::make(paths, folder, &source, (play, title, &card), options, progress);
                 if let Ok((id, _)) = &made
                     && let Err(error) = crate::tagging::note_play(folder, &id.to_string())
                 {
@@ -118,7 +120,7 @@ impl Desk {
         let storage = settings_file::load(&self.paths).settings.storage;
         let (paths, folder) = (self.paths.clone().with_storage(&storage), self.folder.clone());
         let notices = self.server.as_ref().map(|server| server.notices().clone());
-        let post = self.post.clone();
+        let (post, options) = (self.post.clone(), self.prefs.options);
         let run = move || {
             if let Err(error) = threads::lower_thread_priority() {
                 tracing::warn!("The thread keeps normal priority: {error}");
@@ -141,7 +143,7 @@ impl Desk {
                     });
                 }
             };
-            let ended = work.run(&paths, &folder, &mut progress);
+            let ended = work.run(&paths, &folder, &options, &mut progress);
             // Nobody reads it once the program ends.
             drop(post.send(Mail::Ended(asker, ended)));
         };
@@ -264,10 +266,15 @@ mod tests {
         let out = PathBuf::from(value("BSP_OUT"));
         let made = AppPaths::new(out.join("config"), out.join("local"), out.join("clips"));
         let ids = value("BSP_CLIP_ID");
+        // The page's choices as its file has them, else the suggested ones.
+        let options = std::env::var("BSP_OPTIONS")
+            .map_or_else(|_| Options::default(), |text| serde_json::from_str(&text).unwrap());
         let plays = ids.split(',').map(|id| (clips::PLAY, id));
         for (action, id) in plays.chain(ids.split(',').take(1).map(|id| (clips::DAY, id))) {
             match clips::work(action, id, &clips, &known) {
-                Ok(work) => println!("{:?}", work.run(&made, &out, &mut |_, _| {}).unwrap().1),
+                Ok(work) => {
+                    println!("{:?}", work.run(&made, &out, &options, &mut |_, _| {}).unwrap().1);
+                }
                 Err(error) => println!("{action}: {error}"),
             }
         }

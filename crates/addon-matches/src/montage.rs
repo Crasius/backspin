@@ -43,6 +43,9 @@ pub struct Moment {
     pub source: usize,
     pub start: TimeSpan,
     pub end: TimeSpan,
+    /// When its first and its last kill are.
+    pub first: TimeSpan,
+    pub last: TimeSpan,
     pub kills: usize,
 }
 
@@ -72,11 +75,11 @@ pub fn moments_of(sources: &[Source], counts: fn(&Sidecar, &str) -> bool) -> Vec
             let joins = last.is_some_and(|last| kill - last <= BEFORE + AFTER + KEYFRAMES);
             last = Some(kill);
             if let Some(moment) = moments.last_mut().filter(|_| joins) {
-                (moment.end, moment.kills) = (end, moment.kills + 1);
+                (moment.end, moment.last, moment.kills) = (end, kill, moment.kills + 1);
                 continue;
             }
             let start = (kill - BEFORE).max(TimeSpan::ZERO);
-            moments.push(Moment { source: at, start, end, kills: 1 });
+            moments.push(Moment { source: at, start, end, first: kill, last: kill, kills: 1 });
         }
     }
     moments

@@ -113,6 +113,7 @@ impl Known {
             return Some(Card {
                 art: deadlock::art::title(self.deadlock.folder(), of.hero),
                 name: cs2::steam_name().unwrap_or_default(),
+                is_account: true,
                 place: brawl(of).to_owned(),
                 title: fought(found, &self.deadlock).label,
                 ..Card::default()
@@ -142,7 +143,7 @@ impl Known {
         // Without a log nobody is named: the champion stands there.
         let is_named = !look.player.is_empty();
         let (name, title) = if is_named { (look.player, title) } else { (title, String::new()) };
-        Some(Card { art, name, place, title, ..Card::default() })
+        Some(Card { art, name, is_account: is_named, place, title, ..Card::default() })
     }
 
     /// The title of a play on the Counter-Strike 2 map `map`, as far as the map and the mode tell.
@@ -154,6 +155,7 @@ impl Known {
         Card {
             art: cs2::emblems::map(self.cs2.folder(), config.as_deref(), map),
             name: cs2::steam_name().unwrap_or_default(),
+            is_account: true,
             place,
             ..Card::default()
         }

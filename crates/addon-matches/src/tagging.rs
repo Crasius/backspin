@@ -7,6 +7,7 @@
 use bsp_i18n::in_english;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::{fs, io};
 
 use bsp_model::clip::Sidecar;
@@ -20,14 +21,33 @@ use crate::told::{self, Known};
 
 const FILE: &str = "tagged.ledger";
 
+/// One at a time writes the ledger: a job notes a play while the desk tags.
+static LEDGER: Mutex<()> = Mutex::new(());
+
+type Ledger = BTreeMap<String, Vec<String>>;
+
+/// A ledger that does not read stops the tagging: without it tags would come back.
+fn read(folder: &Path) -> io::Result<Ledger> {
+    match fs::read(folder.join(FILE)) {
+        Ok(text) => Ok(serde_json::from_slice(&text)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Ledger::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Notes that the new play `clip` was made with its tag.
+pub fn note_play(folder: &Path, clip: &str) -> io::Result<()> {
+    let _one = LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut given = read(folder)?;
+    given.entry(clip.to_owned()).or_default().push(PLAY.to_owned());
+    fs::create_dir_all(folder)?;
+    write_json(&folder.join(FILE), &given)
+}
+
 /// Tags the clips of `clips` whose match is known; the ids of those that changed.
 pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<String>> {
-    // A ledger that does not read stops the tagging: without it tags would come back.
-    let mut given: BTreeMap<String, Vec<String>> = match fs::read(folder.join(FILE)) {
-        Ok(text) => serde_json::from_slice(&text)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(error) => return Err(error),
-    };
+    let _one = LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut given = read(folder)?;
     let mut due = Vec::new();
     let kills = feeds::of_clips(clips, known);
     for clip in clips {
@@ -43,8 +63,10 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
         let play = clip.is_play().then(|| PLAY.to_owned());
         let tags =
             play.into_iter().chain(told.tags).chain(run).filter_map(|tag| normalize_tag(&tag));
-        if !given.contains_key(&clip.id) {
-            given.insert(clip.id.clone(), taken_off(clip, clips, &given));
+        // New here, or a play noted when it was made.
+        if given.get(&clip.id).is_none_or(|had| *had == [PLAY]) {
+            let off = taken_off(clip, clips, &given);
+            given.entry(clip.id.clone()).or_default().extend(off);
         }
         let had = given.entry(clip.id.clone()).or_default();
         let new: Vec<String> = tags.filter(|tag| !had.contains(tag)).collect();
@@ -58,7 +80,7 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
         return Ok(Vec::new());
     }
     // Before the clips: a tag given but not kept here would come back after the user took it off.
-    let keep = |given: &mut BTreeMap<String, Vec<String>>| {
+    let keep = |given: &mut Ledger| {
         given.retain(|_, tags| !tags.is_empty());
         write_json(&folder.join(FILE), given)
     };
@@ -87,7 +109,7 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
 }
 
 /// The tags the user took off the clip that `clip` was made from.
-fn taken_off(clip: &Clip, clips: &[Clip], given: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+fn taken_off(clip: &Clip, clips: &[Clip], given: &Ledger) -> Vec<String> {
     let source = clip.sidecar.source_clip.map(|id| id.to_string());
     let source = source.and_then(|id| clips.iter().find(|clip| clip.id == id));
     let Some(source) = source else { return Vec::new() };
@@ -161,7 +183,18 @@ mod tests {
         assert_eq!(entry.sidecar.tags.last().unwrap(), "play-of-the-game");
         update_sidecar(&entry, |sidecar| sidecar.tags.clear()).unwrap();
         run(&known);
-        assert!(read_entry(&play).unwrap().sidecar.tags.is_empty());
+        assert_eq!(read_entry(&play).unwrap().sidecar.tags, [""; 0]);
+        // One made with the tag, which the user took off before the tagging was on.
+        let noted = root.join("clips").join("lol").join("noted.mp4");
+        fs::write(&noted, "").unwrap();
+        made.id = bsp_model::ids::ClipId::from_u128(78);
+        made.tags = Vec::new();
+        bsp_store::library::write_new(&made, &noted).unwrap();
+        note_play(&own, &made.id.to_string()).unwrap();
+        run(&known);
+        let tags = read_entry(&noted).unwrap().sidecar.tags;
+        assert!(!tags.contains(&PLAY.to_owned()), "{tags:?}");
+        assert_eq!(tags, ["victory"], "and what was taken off its source stays off too");
         fs::write(own.join(FILE), "{").unwrap();
         assert!(tag(&own, &clips::scan(&paths), &known).is_err());
         fs::remove_dir_all(root).unwrap();

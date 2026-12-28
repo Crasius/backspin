@@ -16,9 +16,10 @@ use ui_theme::theme::{self, Palette, icons};
 use ui_widgets::controls::tabs::{self, Segments};
 use ui_widgets::{focus, glyph};
 
-use super::{PAGE_PADDING, Page, card};
 use crate::logic::filter::Filter;
 use crate::logic::history::{Line, Row};
+use crate::ui::layout::float;
+use crate::ui::{PAGE_PADDING, Page, card};
 
 /// The bar with the games, a day's line and a match's row (our own numbers).
 const BAR: f32 = 44.0;
@@ -26,6 +27,8 @@ const DAY: f32 = 44.0;
 const ROW: f32 = 56.0;
 /// The widest the list gets: beyond it a row's ends are too far apart to read as one.
 const WIDEST: f32 = 1100.0;
+/// The lines drawn past each end of the view: a day's and a match's.
+const PAST: usize = 2;
 /// The columns of a row from its right end: the clips, the time, the result and the score.
 const CLIPS: f32 = 100.0;
 const TIME: f32 = 60.0;
@@ -47,13 +50,15 @@ impl State {
 }
 
 /// Whether the history stands in the wall's place: opened, and with a match to show.
-pub(super) fn is_open(page: &Page<'_>) -> bool {
+pub(in crate::ui) fn is_open(page: &Page<'_>) -> bool {
     page.state.history.is_open && page.history.count() > 0
 }
 
 /// Draws the history into `rect`.
-pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
-    page.history.update(&page.filter.search, (page.today, page.offset_minutes));
+pub(in crate::ui) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
+    let shown = page.model.shown().iter().map(|entry| entry.id);
+    let of = (page.today, page.offset_minutes);
+    page.history.update(&page.filter.search, of, (page.model.version(), shown));
     let palette = theme::palette(ui.ctx());
     let width = (rect.width() - 2.0 * PAGE_PADDING).min(WIDEST);
     let list = Rect::from_min_size(
@@ -88,13 +93,15 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
     let area = Rect::from_min_max(below.min, rect.max);
     ui_widgets::within(ui, area, |ui| {
         // Another narrowing starts at the top.
-        let scroll = ScrollArea::vertical().id_salt(("match history", version));
+        let of = (page.history.game.as_deref(), page.filter.search.as_str());
+        let scroll = ScrollArea::vertical().id_salt(("match history", of));
         scroll.auto_shrink(false).show_viewport(ui, |ui, view| {
             ui.set_min_height(tops.last().copied().unwrap_or_default() + PAGE_PADDING);
             let origin = ui.max_rect().min;
-            let first = tops.partition_point(|top| *top <= view.top()).saturating_sub(1);
+            // Some lines past both ends are there too, for the keyboard to go to.
+            let first = tops.partition_point(|top| *top <= view.top()).saturating_sub(1 + PAST);
             for (line, (at, top)) in lines.iter().zip(tops.iter().enumerate()).skip(first) {
-                if *top > view.bottom() {
+                if *top > view.bottom() + float(PAST) * DAY {
                     break;
                 }
                 let height = if matches!(line, Line::Day { .. }) { DAY } else { ROW };
@@ -157,33 +164,34 @@ fn day(ui: &Ui, rect: Rect, palette: &Palette, (at, label, count): (usize, &str,
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(Role::Heading));
     let line = rect.with_min_y(rect.bottom() - 30.0);
     let end = words(ui, line, (label, TypeRole::Heading, palette.text_primary));
-    let rest = line.with_min_x(end + tokens::GAP_10);
-    words(ui, rest, (count, TypeRole::Body, palette.text_secondary));
+    let after = line.with_min_x(end + tokens::GAP_10);
+    words(ui, after, (count, TypeRole::Body, palette.text_secondary));
 }
 
 /// A match's row; whether the user went to its clips.
 fn row_of(ui: &Ui, rect: Rect, palette: &Palette, row: &Row) -> bool {
     let has_clips = !row.clips.is_empty();
-    let sense = if has_clips { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, Id::unique(("history match", &row.id)), sense);
+    let sense = if has_clips { Sense::click() } else { Sense::focusable_noninteractive() };
+    let answer = ui.interact(rect, Id::unique(("history match", &row.id)), sense);
     let role = if has_clips { Role::Button } else { Role::Label };
-    response.widget_info(|| WidgetInfo::labeled(role, true, &row.spoken));
-    if has_clips && (response.hovered() || response.has_focus()) {
+    answer.widget_info(|| WidgetInfo::labeled(role, true, &row.spoken));
+    if answer.gained_focus() {
+        answer.scroll_to_me(None);
+    }
+    if has_clips && (answer.hovered() || answer.has_focus()) {
         ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, palette.hover);
     }
     let inner = rect.shrink2(vec2(tokens::SPACE_S, 0.0));
     let side = card::portrait::SIDE;
     let picture =
         Rect::from_min_size(pos2(inner.left(), inner.center().y - side / 2.0), vec2(side, side));
-    match row.picture.as_deref().and_then(|file| card::portrait::texture(ui.ctx(), file)) {
-        Some(texture) => {
-            egui::Image::new(&texture).corner_radius(tokens::RADIUS_CONTROL).paint_at(ui, picture);
-        }
-        None => {
-            ui.painter().rect_filled(picture, tokens::RADIUS_CONTROL, palette.control);
-            let ink = palette.text_secondary;
-            glyph::paint(ui, icons::GAME_CONTROLLER, picture.center(), tokens::ICON_INLINE, ink);
-        }
+    let file = row.picture.as_deref();
+    if let Some(texture) = file.and_then(|file| card::portrait::texture(ui.ctx(), file)) {
+        egui::Image::new(&texture).corner_radius(tokens::RADIUS_CONTROL).paint_at(ui, picture);
+    } else {
+        ui.painter().rect_filled(picture, tokens::RADIUS_CONTROL, palette.control);
+        let ink = palette.text_secondary;
+        glyph::paint(ui, icons::GAME_CONTROLLER, picture.center(), tokens::ICON_INLINE, ink);
     }
     let mut right = inner.right();
     let mut column = |width: f32| {
@@ -214,8 +222,8 @@ fn row_of(ui: &Ui, rect: Rect, palette: &Palette, row: &Row) -> bool {
         let at = pos2(room.right() - galley.size().x, room.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, ink);
     }
-    focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
-    response.clicked()
+    focus::ring_inside(ui, &answer, rect, tokens::RADIUS_CONTROL);
+    answer.clicked()
 }
 
 /// `words` in one line at the left middle of `rect`, cut where it ends; where they end.

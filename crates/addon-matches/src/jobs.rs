@@ -55,6 +55,11 @@ impl Work {
             }
             Self::Play { title, source, play, card } => {
                 let made = play::make(paths, folder, &source, (play, title, &card), progress);
+                if let Ok((id, _)) = &made
+                    && let Err(error) = crate::tagging::note_play(folder, &id.to_string())
+                {
+                    tracing::warn!("The play's tag was not noted: {error}");
+                }
                 made.map(|(id, said)| (Some(id), said)).map_err(|error| t!("jobs.play", error))
             }
             Self::CleanVoice { source, title } => {

@@ -1,5 +1,5 @@
 //! The library's controls in the app's head: the search "Search clips or tags" and, 10 after it,
-//! the filter button (`super::filters`) and the View button (`super::look`). The app draws its name before them and the recorder's
+//! the filter button (`super::filters`) and the View button ([`look`]). The app draws its name before them and the recorder's
 //! state and the gear after them. While any clip is selected the selection bar stands in their
 //! place.
 //!
@@ -15,21 +15,25 @@
 //! filter and this button are the head's square buttons, as the gear is
 //! (`ui_widgets::controls::dropdown::HeadButton`).
 
+mod look;
+
 use bsp_i18n::t;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 use ui_theme::theme::{icons, tokens};
 use ui_widgets::controls::dropdown::HeadButton;
 use ui_widgets::controls::field::{self, SearchLook};
 
-use super::{Page, filters, history, look};
+use super::collections::history;
+use super::{Page, filters};
 
 /// The search's outer width: 300 and 12 of padding at either side, 324 across.
 const SEARCH_WIDTH: f32 = tokens::SEARCH_WIDTH + 2.0 * SEARCH_PAD;
 const SEARCH_PAD: f32 = 12.0;
 /// The narrowest search: its hint still reads in full (our own number).
-const SEARCH_MIN: f32 = 168.0;
-/// Between the head's controls (`gap: 10px`).
+const SEARCH_MIN: f32 = 174.0;
+/// Between the search and the buttons (`gap: 10px`), and between the buttons, which are one group.
 const GAP: f32 = tokens::GAP_10;
+const BUTTONS_GAP: f32 = tokens::SPACE_XS;
 /// The stretch of the head's row that stays free to drag the window by, between the library's
 /// controls and what the app draws at the row's end (our own number). The search gives way for it,
 /// and the app cuts the recorder's state for it. It was 160 while the head began with the wordmark;
@@ -64,6 +68,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
             let is_history = history::is_open(page);
             let hint = if is_history { t!("history.search") } else { t!("head.search") };
             search(ui, &mut page.filter.search, (hint, buttons));
+            ui.spacing_mut().item_spacing.x = BUTTONS_GAP;
             // The history narrows by its own bar.
             ui.add_enabled_ui(!is_history, |ui| filters::button(ui, page));
             look::button(ui, page);
@@ -90,8 +95,8 @@ fn rail_button(ui: &mut Ui, page: &mut Page<'_>) {
 
 /// The search field; Ctrl+F focuses it, Escape in it clears it. `buttons` stand after it.
 fn search(ui: &mut Ui, query: &mut String, (hint, buttons): (&str, f32)) {
-    let beside = buttons * (GAP + tokens::HEAD_CONTROL) + HEAD_DRAG_ROOM;
-
+    let buttons = buttons * (tokens::HEAD_CONTROL + BUTTONS_GAP) - BUTTONS_GAP;
+    let beside = GAP + buttons + HEAD_DRAG_ROOM;
     let width = (ui.available_width() - beside).clamp(SEARCH_MIN, SEARCH_WIDTH);
     let response = field::search_field(ui, query, (hint, SearchLook::Header), width);
     if ui.is_enabled() && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F)) {

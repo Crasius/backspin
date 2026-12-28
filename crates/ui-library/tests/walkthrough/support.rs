@@ -373,6 +373,7 @@ pub struct FakeCopies {
     pub offers: HashMap<ClipId, Vec<Offer>>,
     pub groups: HashMap<ClipId, Group>,
     pub history: Vec<Played>,
+    pub key: u64,
 }
 
 impl Copies for FakeCopies {
@@ -385,7 +386,7 @@ impl Copies for FakeCopies {
     }
 
     fn groups_key(&self) -> u64 {
-        1
+        self.key
     }
 
     fn live(&self, clip: ClipId) -> Option<Live> {

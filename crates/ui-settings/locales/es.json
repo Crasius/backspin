@@ -874,6 +874,7 @@
     "hover": "Lo que reproduce un clip de la biblioteca cuando dejas el mouse encima. Momentos muestra solo lo mejor, Clip completo lo reproduce entero y Desactivada deja la imagen fija.",
     "sort": "Qué clips van arriba en la biblioteca: los más recientes o los más antiguos.",
     "group_by": "Partida junta los clips de una misma partida. Día junta todos los clips de un día. Los clips sin partida conocida siempre van por día.",
+    "match_line": "Muestra los clips de una partida uno al lado del otro, en una sola línea que mueves con las flechas, en vez de llenar varias filas. Es útil cuando una partida tiene muchos clips.",
     "tile_size": "Qué tan grandes se ven los clips en la biblioteca. Más grandes se ven mejor, más pequeños caben más en la pantalla. Tus videos no cambian.",
     "join": "Lo que pasa dentro de este tiempo desde la primera kill va en el mismo clip. Más tiempo te da un clip largo, menos te da varios cortos. En juegos con rondas, como Counter-Strike 2, un clip guarda la ronda completa.",
     "wait": "Después de la última kill, Backspin espera este tiempo antes de cerrar el clip. Si llega otra, va en el mismo clip.",

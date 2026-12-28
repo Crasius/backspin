@@ -132,6 +132,12 @@ fn moment(id: ClipId, made: &HashMap<ClipId, Made>) -> Option<i64> {
 }
 
 impl Clip {
+    /// Whether the clip is a play of the game: by the title it was given.
+    pub fn is_play(&self) -> bool {
+        self.sidecar.kind == ClipKind::Export
+            && self.sidecar.title.as_deref().is_some_and(|title| title.ends_with(PLAY_TITLE))
+    }
+
     /// The match read from its game that it is from.
     pub fn told(&self, known: &Known) -> Option<Told> {
         let at = |at| known.at(self.sidecar.game.as_str(), at);
@@ -192,14 +198,6 @@ fn group(clip: &Clip, known: &Known) -> Option<Group> {
         details: t!("clips.recorded", kills = session.kills),
         pictures: Vec::new(),
     })
-}
-
-impl Clip {
-    /// Whether the clip is a play of the game: by the title it was given.
-    pub fn is_play(&self) -> bool {
-        self.sidecar.kind == ClipKind::Export
-            && self.sidecar.title.as_deref().is_some_and(|title| title.ends_with(PLAY_TITLE))
-    }
 }
 
 /// The recorder's own clips whose match `is_wanted` and whose video is here, with their match.

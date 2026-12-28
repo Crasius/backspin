@@ -172,3 +172,69 @@ fn the_rail_lists_the_plays_of_the_game() {
     settle(&mut harness);
     assert_eq!(wall(&harness).len(), 3);
 }
+
+/// Every match is reached by Tab however long the list is, and the list keeps its place when the
+/// add-on tells its matches anew.
+#[test]
+fn the_keyboard_reaches_the_last_match() {
+    let scratch = Scratch::new("history-keys");
+    let mut harness = harness(&scratch, Theme::Dark);
+    let copies = harness.state_mut().copies.as_mut().unwrap();
+    copies.history = (0..40)
+        .map(|at| {
+            let id = format!("m{at}");
+            let who = format!("Hero{at}");
+            played((&id, at), LEAGUE, (&who, "1/2/3"), ("Defeat", false), "ARAM, 18 min")
+        })
+        .collect();
+    copies.key = 2;
+    settle(&mut harness);
+    row(&harness, "Match history").click();
+    settle(&mut harness);
+    assert!(harness.query_by_label_contains("Hero39 ").is_none(), "far below");
+    harness.get_by_label_contains("Hero0 ").focus();
+    harness.run();
+    for _ in 0..39 {
+        harness.key_press(Key::Tab);
+        settle(&mut harness);
+    }
+    let last = |harness: &Harness<'_, App>| {
+        let node = harness.get_by_label_contains("Hero39 ");
+        (node.is_focused(), node.rect())
+    };
+    let (is_focused, rect) = last(&harness);
+    assert!(is_focused && rect.bottom() <= 900.0, "{rect:?}");
+    harness.state_mut().copies.as_mut().unwrap().key = 3;
+    settle(&mut harness);
+    assert_eq!(last(&harness).1, rect, "told anew");
+    // Without the add-on the wall is back, and stays when it comes again.
+    let copies = harness.state_mut().copies.as_mut().unwrap();
+    let history = std::mem::take(&mut copies.history);
+    copies.key = 4;
+    settle(&mut harness);
+    let copies = harness.state_mut().copies.as_mut().unwrap();
+    (copies.history, copies.key) = (history, 5);
+    settle(&mut harness);
+    assert_eq!(wall(&harness).len(), 3);
+}
+
+/// A collection picked from the plays shows all its clips.
+#[test]
+fn a_collection_picked_from_the_plays_drops_their_tag() {
+    let scratch = Scratch::new("plays-collection");
+    crate::collections::write_shelf(&scratch.paths());
+    let mut play = Clip::new(20);
+    play.tags = vec!["play-of-the-game".to_owned()];
+    play.write(&scratch.paths());
+    let app = App::new(&scratch, HeldWrites::open());
+    let mut harness = support::harness(app, vec2(1440.0, 900.0));
+    settle(&mut harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    settle(&mut harness);
+    row(&harness, "Play of the game").click();
+    settle(&mut harness);
+    assert_eq!(wall(&harness), [20]);
+    row(&harness, "Clutches").click();
+    settle(&mut harness);
+    assert_eq!(wall(&harness), [9, 10]);
+}

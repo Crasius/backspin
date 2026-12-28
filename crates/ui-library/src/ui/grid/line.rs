@@ -41,15 +41,23 @@ impl Lines {
 
     /// How many tiles of the line lie left of its view now.
     pub(super) fn at(&self, ctx: &Context, group: &Group, (count, columns): (usize, usize)) -> f32 {
-        let is_at_once = self.first.get(&group.id).is_some_and(|line| line.is_at_once);
-        let duration = if is_at_once { 0.0 } else { motion::SLOW };
-        let first = float(self.first(group, count, columns));
-        motion::glide(ctx, Id::unique(("library line", &group.id)), first, duration)
+        // Most lines never moved: they cost no look into the animations.
+        let Some(line) = self.first.get(&group.id) else { return 0.0 };
+        let duration = if line.is_at_once { 0.0 } else { motion::SLOW };
+        motion::glide(ctx, glides(group), float(self.first(group, count, columns)), duration)
     }
 
-    fn go(&mut self, group: &Group, first: usize, is_at_once: bool) {
+    fn go(&mut self, ctx: &Context, group: &Group, first: usize, is_at_once: bool) {
+        if !self.first.contains_key(&group.id) {
+            // Its first way starts where it stands.
+            motion::glide(ctx, glides(group), 0.0, 0.0);
+        }
         self.first.insert(group.id.clone(), Line { first, is_at_once });
     }
+}
+
+fn glides(group: &Group) -> Id {
+    Id::unique(("library line", &group.id))
 }
 
 /// Moves the line that holds the clip at `place`, if it is in one, so that it shows it.
@@ -65,7 +73,7 @@ pub(in crate::ui) fn reveal(ctx: &Context, page: &mut Page<'_>, layout: &Layout,
     let (slot, columns) = (place - section.range.start, layout.columns());
     let first = lines.first(group, section.range.len(), columns);
     let first = if slot < first { slot } else { (slot + 1).saturating_sub(columns) };
-    lines.go(group, first, true);
+    lines.go(ctx, group, first, true);
     ctx.request_repaint();
 }
 
@@ -115,7 +123,7 @@ pub(super) fn controls(
         to = stepped(to, way.trunc()).min(last);
     }
     if to != first {
-        lines.go(group, to, false);
+        lines.go(ui.ctx(), group, to, false);
         ui.ctx().request_repaint();
     }
 }

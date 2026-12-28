@@ -61,7 +61,7 @@ pub(crate) enum RowKey {
     All,
     /// The plays of the game: the clips with their tag.
     Plays,
-    /// The match history in the wall's place (`crate::ui::history`).
+    /// The match history in the wall's place (`super::history`).
     History,
     Collection(CollectionId),
 }
@@ -283,7 +283,7 @@ fn own_row(
     acts: &mut Vec<Act>,
 ) -> Response {
     let rect = ui.allocate_space(vec2(ui.available_width(), ROW)).1.shrink2(vec2(SIDE, 0.0));
-    let is_history = crate::ui::history::is_open(page);
+    let is_history = super::history::is_open(page);
     let count_text = count.to_string();
     let (name, spoken, is_picked, act) = match key {
         RowKey::History => {
@@ -343,7 +343,7 @@ fn tree_row(
     response.dnd_set_drag_payload(Dragged::Collection(id));
     let count = page.shelf.index.count(id);
     let count_text = count.to_string();
-    let is_picked = page.filter.collection == Some(id) && !crate::ui::history::is_open(page);
+    let is_picked = page.filter.collection == Some(id) && !super::history::is_open(page);
     let is_lit = response.hovered() || response.has_focus() || menu::is_open(ui, &response);
     let has_tools = is_lit && !is_renaming && page.shelf.can_change();
     let shown_count = if has_tools || is_renaming { "" } else { count_text.as_str() };
@@ -584,9 +584,8 @@ fn answer(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>, now: f64, act: Act)
     match act {
         Act::Pick(id) => {
             page.filter.collection = id;
-            if is_plays(page) {
-                page.filter.tag = None;
-            }
+            // The plays' row is left with its tag.
+            page.filter.tag.take_if(|tag| tag == PLAY);
             page.state.selection.clear();
             page.state.history.set_open(false);
         }

@@ -1,6 +1,6 @@
-//! The head's View button: how the wall looks, beside what it shows (`super::filters`). Its popup
-//! holds the clips or the match history (`super::history`) where an add-on knows one, the clip size (General > Library > Tile size, as Ctrl+wheel steps it) and, where the wall
-//! stands by matches, whether each match is one line (`super::grid::line`). Both show at once behind
+//! The head's View button: how the wall looks, beside what it shows (`crate::ui::filters`). Its popup
+//! holds the clips or the match history (`crate::ui::collections::history`) where an add-on knows one, the clip size (General > Library > Tile size, as Ctrl+wheel steps it) and, where the wall
+//! stands by matches, whether each match is one line (`crate::ui::grid::line`). Both show at once behind
 //! the popup and are saved as the settings they are.
 
 use bsp_i18n::t;
@@ -14,8 +14,9 @@ use ui_widgets::controls::dropdown::HeadButton;
 use ui_widgets::controls::tabs::{self, Segments};
 use ui_widgets::controls::{slider, toggles};
 
-use super::layout::float;
-use super::{Action, Page, history};
+use crate::ui::collections::history;
+use crate::ui::layout::float;
+use crate::ui::{Action, Page};
 
 /// The popup's inner width: "Partidas en una línea" with its switch, and a slider with its words
 /// (our own).
@@ -26,7 +27,7 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
     let library = page.state.library;
     let is_history = history::is_open(page);
     let has_history = page.history.count() > 0;
-    let mut shows = usize::from(is_history);
+    let mut picked = usize::from(is_history);
     let mut chosen = Vec::new();
     let id = Id::unique("library look");
     let is_open = Popup::is_id_open(ui.ctx(), id);
@@ -43,7 +44,7 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
             if has_history {
                 row(ui, t!("look.shows"), |ui| {
                     let names = [t!("wall.name"), t!("history.title")];
-                    tabs::segmented(ui, Segments::Row, &names, &mut shows);
+                    tabs::segmented(ui, Segments::Row, &names, &mut picked);
                 });
             }
             if is_history {
@@ -76,8 +77,8 @@ pub(super) fn button(ui: &mut Ui, page: &mut Page<'_>) {
         Popup::close_id(ui.ctx(), id);
     }
     page.state.looks.append(&mut chosen);
-    if (shows == 1) != is_history {
-        page.state.history.set_open(shows == 1);
+    if (picked == 1) != is_history {
+        page.state.history.set_open(picked == 1);
         ui.ctx().request_repaint();
     }
 }

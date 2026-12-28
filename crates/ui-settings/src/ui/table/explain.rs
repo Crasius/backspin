@@ -66,6 +66,7 @@ pub(crate) fn words(page: &SettingsPage, row: RowId) -> Option<Cow<'static, str>
         RowId::HoverPreview => t!("explain.hover"),
         RowId::Sort => t!("explain.sort"),
         RowId::GroupBy => t!("explain.group_by"),
+        RowId::MatchLine => t!("explain.match_line"),
         RowId::TileSize => t!("explain.tile_size"),
         _ => return None,
     }))

@@ -874,6 +874,7 @@
     "hover": "Was ein Clip in der Bibliothek abspielt, wenn die Maus darauf ruht. „Momente“ zeigt nur das Beste, „Ganzer Clip“ spielt alles, und „Aus“ lässt das Standbild.",
     "sort": "Welche Clips in der Bibliothek oben stehen: die neuesten oder die ältesten.",
     "group_by": "„Match“ stellt die Clips eines Matches zusammen, „Tag“ alle Clips eines Tages. Clips ohne bekanntes Match stehen immer nach Tag.",
+    "match_line": "Zeigt die Clips eines Matches nebeneinander in einer Zeile, die du mit den Pfeilen bewegst, statt mehrere Reihen zu füllen. Praktisch, wenn ein Match viele Clips hat.",
     "tile_size": "So groß sehen die Clips in der Bibliothek aus. Große sieht man besser, von kleinen passen mehr auf den Bildschirm. Deine Videos ändern sich nicht.",
     "join": "Was in dieser Zeit nach dem ersten Kill passiert, kommt in denselben Clip. Mehr gibt einen langen Clip, weniger mehrere kurze. In Spielen mit Runden, etwa Counter-Strike 2, zeigt ein Clip die ganze Runde.",
     "wait": "Nach dem letzten Kill wartet Backspin so lange, bevor es den Clip abschließt. Kommt noch einer, kommt er in denselben Clip.",

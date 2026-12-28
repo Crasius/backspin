@@ -8,7 +8,7 @@
 //! - `head`: the search and the filter button (or the selection bar), drawn into the app's
 //!   56 px head between its name and its status; `filters`: the filter's button, its popover
 //!   and the chips of the active filters over the wall.
-//!   `look`: the head's View button, the clip size and the matches in one line.
+//!   `head::look`: the head's View button, the clip size and the matches in one line.
 //! - `grid`: the virtualised wall by day, its scroll anchor, the sticky day line and the
 //!   skeleton; `layout` its geometry; `tile` one tile with its hover look and keys; `picture`
 //!   the tile's picture (stored picture, its blurred stand-in, the veil of a clip that cannot
@@ -52,10 +52,8 @@ mod dialog;
 mod filters;
 mod grid;
 mod head;
-mod history;
 mod hover;
 pub mod layout;
-mod look;
 mod menu;
 mod picture;
 mod rail;
@@ -319,9 +317,9 @@ pub(crate) struct ViewState {
     pub collections: collections::State,
     /// The tag add of a selection while it is open (`tagging`).
     pub tagging: Option<select::tagging::Open>,
-    /// The match history in the wall's place (`history`).
-    pub history: history::State,
-    /// The wall's choices as the last frame had them, for the head's View button (`look`), and what
+    /// The match history in the wall's place (`collections::history`).
+    pub history: collections::history::State,
+    /// The wall's choices as the last frame had them, for the head's View button (`head::look`), and what
     /// the user chose there since.
     library: LibrarySettings,
     looks: Vec<Action>,
@@ -455,8 +453,12 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let key = view.copies.map_or(u64::MAX, card::Copies::groups_key);
     let told = || view.copies.map(|copies| (copies.history(), copies.groups()));
     page.history.take(key, || told().unwrap_or_default());
+    if page.history.count() == 0 {
+        // It does not come back by itself over the wall when the add-on does.
+        page.state.history.set_open(false);
+    }
     page.derive();
-    if history::is_open(page) {
+    if collections::history::is_open(page) {
         show_history(ui, full, page, view);
         return;
     }
@@ -506,10 +508,14 @@ fn show_history(ui: &mut Ui, full: Rect, page: &mut Page<'_>, view: &mut View<'_
     if let Some(rail) = rail {
         collections::show_rail(ui, rail, page, view);
     }
-    history::show(ui, rest, page);
+    collections::history::show(ui, rest, page);
     // A preview that played lets go.
     hover::rest::update(ui.ctx(), &mut page.state.rest, None, view);
     dialog::show(ui, page, view);
+    if ui.is_enabled() {
+        // What the rail's rows open.
+        collections::show_over(ui, page, view);
+    }
     ui.advance_cursor_after_rect(full);
 }
 

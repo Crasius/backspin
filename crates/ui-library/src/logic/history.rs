@@ -55,8 +55,9 @@ pub struct Row {
     pub spoken: String,
 }
 
-/// What the lines were made for: the game, the search, the day, the offset and the language.
-type Stamp = (Option<String>, String, Day, i32, &'static Language);
+/// What the lines were made for: the game, the search, the day, the offset, the language and the
+/// version of the clips.
+type Stamp = (Option<String>, String, Day, i32, &'static Language, u64);
 
 #[derive(Default)]
 pub struct History {
@@ -112,20 +113,32 @@ impl History {
         self.clips.get(&clip).is_some_and(|of| of == id)
     }
 
-    /// Makes the lines `search` and the picked game leave.
-    pub fn update(&mut self, search: &str, (today, offset_minutes): (Day, i32)) {
-        let is_made = self.stamp.as_ref().is_some_and(|(game, words, day, offset, tag)| {
+    /// Makes the lines `search` and the picked game leave, counting the clips of `shown`, which are
+    /// others when `version` is.
+    pub fn update(
+        &mut self,
+        search: &str,
+        (today, offset_minutes): (Day, i32),
+        (version, shown): (u64, impl Iterator<Item = ClipId>),
+    ) {
+        let is_made = self.stamp.as_ref().is_some_and(|(game, words, day, offset, tag, of)| {
             (game, words.as_str()) == (&self.game, search)
-                && (*day, *offset, *tag) == (today, offset_minutes, language())
+                && (*day, *offset, *tag, *of) == (today, offset_minutes, language(), version)
         });
         if is_made {
             return;
         }
-        self.stamp =
-            Some((self.game.clone(), search.to_owned(), today, offset_minutes, language()));
+        self.stamp = Some((
+            self.game.clone(),
+            search.to_owned(),
+            today,
+            offset_minutes,
+            language(),
+            version,
+        ));
         self.version += 1;
         let mut with_clips: HashMap<&str, usize> = HashMap::new();
-        for id in self.clips.values() {
+        for id in shown.filter_map(|clip| self.clips.get(&clip)) {
             *with_clips.entry(id.as_str()).or_default() += 1;
         }
         let search = search.to_lowercase();
@@ -202,6 +215,11 @@ mod tests {
         Played { group, game: game.to_owned(), score: "8/3/12".to_owned() }
     }
 
+    /// Brings `history` up to date for `search` while clips 1 and 2 are here.
+    fn update(history: &mut History, search: &str) {
+        history.update(search, (TODAY, 0), (1, [1, 2].map(ClipId::from_u128).into_iter()));
+    }
+
     /// The days, and the ids under each.
     fn read(history: &History) -> Vec<String> {
         let line = |line: &Line| match line {
@@ -224,7 +242,7 @@ mod tests {
         let of = all[2].group.clone();
         history.take(1, || (all, HashMap::from([(clip(1), of.clone()), (clip(2), of)])));
         history.take(1, || unreachable!("the same key"));
-        history.update("", (TODAY, 0));
+        update(&mut history, "");
         let today = "Today: 2 matches, 1 win";
         let whole = [today, "late", "early", "Yesterday: 1 match, 1 win", "old"];
         assert_eq!(read(&history), whole);
@@ -237,14 +255,18 @@ mod tests {
         );
         assert!(history.holds("early", clip(2)) && !history.holds("late", clip(2)));
         let made = history.lines().1;
-        history.update("", (TODAY, 0));
+        update(&mut history, "");
         assert_eq!(history.lines().1, made, "nothing to make anew");
-        history.update("defeat dead", (TODAY, 0));
+        update(&mut history, "defeat dead");
         assert_eq!(read(&history), ["Today: 1 match, 0 wins", "late"]);
         history.game = Some(league.to_owned());
-        history.update("", (TODAY, 0));
+        update(&mut history, "");
         let of_league = ["Today: 1 match, 1 win", "early", "Yesterday: 1 match, 1 win", "old"];
         assert_eq!(read(&history), of_league);
+        let none = std::iter::empty();
+        history.update("", (TODAY, 0), (2, none));
+        let Line::Match(row) = &history.lines().0[1] else { panic!("a match") };
+        assert_eq!((row.id.as_str(), row.clips.as_str()), ("early", ""), "its clips are deleted");
         history.take(2, || (vec![played("late", 1, deadlock, false)], HashMap::new()));
         assert_eq!(history.game, None, "the game has no match any more");
     }

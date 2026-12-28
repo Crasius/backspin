@@ -25,6 +25,7 @@ mod delete;
 mod drag_out;
 mod drop;
 mod head;
+pub(super) mod history;
 mod quick;
 mod rail;
 pub(super) mod rows;

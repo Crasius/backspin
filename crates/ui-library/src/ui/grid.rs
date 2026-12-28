@@ -324,9 +324,13 @@ fn scroll_to(
         let shown_top = top + BAND_HEIGHT;
         if rect.top() + WALL_TOP < shown_top || rect.bottom() + WALL_TOP > top + view {
             let to = rect.top() + WALL_TOP - BAND_HEIGHT - layout::HEADING_PAD;
-            // A filter changed with it (the match history's way here) starts no wall at the top.
             page.state.grid.laid_out = Some(now);
             return Some(to.min(end).max(0.0));
+        }
+        // A filter changed with it (the match history's way here) starts no wall at the top.
+        if page.state.grid.laid_out.as_ref().is_some_and(|before| before.0 != now.0) {
+            page.state.grid.laid_out = Some(now);
+            return None;
         }
     }
     let before = page.state.grid.laid_out.replace(now.clone())?;
@@ -381,6 +385,36 @@ fn visible_wall(ui: &Ui) -> Rect {
     )
 }
 
+/// Draws the heading of `section`, with the arrows of a line that holds more than it shows; whether
+/// the section is a match, and where its line shows while more than that of its tiles, `drawn`, are
+/// on their way through it.
+fn draw_heading(
+    ui: &mut Ui,
+    page: &mut Page<'_>,
+    layout: &Layout,
+    (section, drawn, origin): (usize, usize, Pos2),
+    in_view: &mut HashSet<Day>,
+) -> (bool, Option<Rect>) {
+    let Some(day) = page.derived.sections().get(section) else { return (false, None) };
+    let is_match = day.group.is_some();
+    let width = ui.max_rect().width();
+    let is_line = is_match && page.state.library.match_line;
+    let shown = Rect::everything_right_of(origin.x).with_max_x(origin.x + width);
+    let cut = (is_line && drawn > layout.columns()).then_some(shown);
+    let Some(rect) = layout.heading_rect(section, origin, width) else { return (is_match, cut) };
+    let overflows = is_line && day.range.len() > layout.columns();
+    let room = if overflows { line::ARROWS } else { 0.0 };
+    heading::show(ui, rect.with_max_x(rect.right() - room), section, day);
+    in_view.insert(day.day);
+    if overflows {
+        let top = rect.bottom() + layout::BLOCK_GAP;
+        let row = vec2(rect.width(), layout.tile_size().y);
+        let row = Rect::from_min_size(pos2(rect.left(), top), row);
+        line::controls(ui, page, section, (rect, row, layout.columns()));
+    }
+    (is_match, cut)
+}
+
 /// Draws the headings and tiles in `viewport`, the pictures under the sticky day line `band`,
 /// and asks for the next row's pictures; the tile under the pointer.
 fn draw(
@@ -394,7 +428,6 @@ fn draw(
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
     let ppp = ctx.pixels_per_point();
     let loading = Loading { id: Id::unique("library pictures"), generation: page.model.version() };
-    let heading_width = ui.max_rect().width();
     let (wall, mut hovered, mut overlay_tile) = (visible_wall(ui), None, None);
     let mut in_view = HashSet::new();
     let has_panel = page.state.details.is_open();
@@ -404,29 +437,12 @@ fn draw(
     let overlay_pointed = page.state.overlay.pointed(pointer);
     let (selected, many) = (card::answer::selected(page), card::answer::many(page));
     for (section, places) in layout.visible(viewport.y_range()) {
-        let day = page.derived.sections().get(section);
-        let is_match = day.is_some_and(|day| day.group.is_some());
-        let heading = layout.heading_rect(section, origin, heading_width);
-        let is_line = is_match && view.library.match_line;
-        if let (Some(day), Some(rect)) = (day, heading) {
-            let overflows = is_line && day.range.len() > layout.columns();
-            let room = if overflows { line::ARROWS } else { 0.0 };
-            heading::show(ui, rect.with_max_x(rect.right() - room), section, day);
-            in_view.insert(day.day);
-            if overflows {
-                let top = rect.bottom() + layout::BLOCK_GAP;
-                let row = vec2(rect.width(), layout.tile_size().y);
-                let row = Rect::from_min_size(pos2(rect.left(), top), row);
-                line::controls(ui, page, section, (rect, row, layout.columns()));
-            }
-        }
+        let of = (section, places.len(), origin);
+        let (is_match, cut) = draw_heading(ui, page, layout, of, &mut in_view);
         // A line on its way cuts the tiles at its ends; at rest a tile keeps the room around it.
         let clip = ui.clip_rect();
-        let is_moving = is_line && places.len() > layout.columns();
-        let shown = Rect::everything_right_of(origin.x).with_max_x(origin.x + heading_width);
-        if is_moving {
-            ui.set_clip_rect(clip.intersect(shown));
-        }
+        let cut = cut.unwrap_or(Rect::EVERYTHING);
+        ui.set_clip_rect(clip.intersect(cut));
         for place in places {
             let (Some((rect, is_hero)), Some(&index)) =
                 (layout.tile_rect(place, origin), page.derived.order().get(place))
@@ -442,8 +458,7 @@ fn draw(
             let thumb =
                 page.thumbs.thumb(entry, page.model.is_here(entry.id), pixels_wide, pass, now);
             if let Some(band) = band {
-                let band = if is_moving { band.intersect(shown) } else { band };
-                under_band(ui, band.intersect(rect), rect, (thumb, loading));
+                under_band(ui, band.intersect(cut).intersect(rect), rect, (thumb, loading));
             }
             let mark = card::mark(page.model, entry, view.copies, now).under(is_match);
             let is_long =

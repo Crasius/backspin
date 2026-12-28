@@ -874,6 +874,7 @@
     "hover": "What a clip in the library plays while the mouse rests on it. Moments shows only the best parts, Whole clip plays all of it, and Off keeps the still picture.",
     "sort": "Which clips stand at the top of the library: the newest or the oldest.",
     "group_by": "Match puts the clips of one match together. Day puts together all the clips of a day. Clips whose match is not known always go by day.",
+    "match_line": "Shows the clips of a match side by side in a single line that you move with the arrows, instead of filling several rows. Handy when a match has many clips.",
     "tile_size": "How large the clips look in the library. Larger ones are easier to see, smaller ones fit more on the screen. Your videos do not change.",
     "join": "What happens within this time of the first kill goes into the same clip. More gives you one long clip, less gives you several short ones. In games with rounds, such as Counter-Strike 2, a clip holds the whole round.",
     "wait": "After the last kill, Backspin waits this long before it finishes the clip. If another one comes, it goes into the same clip.",

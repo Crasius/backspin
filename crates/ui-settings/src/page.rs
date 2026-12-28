@@ -26,9 +26,8 @@ use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
 use bsp_model::units::FrameSize;
-use bsp_store::AppPaths;
-use bsp_store::games_file;
 use bsp_store::library::view::GameUsage;
+use bsp_store::{AppPaths, games_file};
 use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 

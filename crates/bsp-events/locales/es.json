@@ -1,0 +1,40 @@
+{
+  "gsi": {
+    "port": "el puerto {port} en 127.0.0.1 está en uso o reservado",
+    "listen": "no se puede escuchar en 127.0.0.1:{port}",
+    "thread": "no se puede iniciar el hilo de escucha de GSI"
+  },
+  "log": {
+    "no_folder": "no se conoce la carpeta AppData\\Local del usuario",
+    "unread": "no se pudo leer el registro del juego: {error}"
+  },
+  "poll": {
+    "silent": "la API no responde",
+    "status": "la API respondió con el estado {status}",
+    "tls": "falló la conexión TLS: {error}",
+    "malformed": "la respuesta de la API no era HTTP/1.1 dentro de nuestros límites",
+    "tls_setup": "falló la configuración de TLS: {error}",
+    "thread": "no se puede iniciar el hilo de consulta: {error}"
+  },
+  "report": {
+    "not_asked": "No se pudieron pedir los datos de la partida de {provider}",
+    "file_unread": "No se pudo leer un archivo de {provider}",
+    "no_connection": "Sin conexión con {provider}",
+    "not_secure": "Falló la conexión segura con {provider}",
+    "answer_unread": "No se pudo leer la respuesta de {provider}",
+    "unsendable": "No se pudo consultar a {provider}",
+    "local_refused": "La API local de {provider} no respondió a la solicitud",
+    "local_silent": "La API local de {provider} no responde",
+    "local_certificate": "El certificado de la API local no es el fijado"
+  },
+  "stats": {
+    "none": "{game} no escribe archivos de estadísticas",
+    "no_steam": "no se encontró Steam",
+    "no_app": "{game} no tiene app de Steam",
+    "no_library": "la carpeta de estadísticas de {game} no está en ninguna biblioteca de Steam",
+    "no_local_low": "no se encontró AppData\\LocalLow",
+    "no_run": "{game} aún no guardó ninguna run en {folder}",
+    "wait": "el hilo de estadísticas no puede esperar: {error}",
+    "never_read": "{file}: nunca se leyó completo: {why}"
+  }
+}

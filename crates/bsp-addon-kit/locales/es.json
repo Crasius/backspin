@@ -1,0 +1,184 @@
+{
+  "asked": {
+    "needs_clip": "Esta acción necesita un clip.",
+    "no_action": "{addon} no tiene la acción {action} para esto.",
+    "no_id": "{clip} no es el id de un clip.",
+    "not_offered": "{addon} no ofrece esto."
+  },
+  "beside": {
+    "not_recorded": "Anotar qué archivos se enviaron"
+  },
+  "card": {
+    "queued": "En cola para {name}"
+  },
+  "check": {
+    "no_answer": "{error}.",
+    "not_written": "No se pudo escribir el archivo del clip: {error}."
+  },
+  "clip": {
+    "no_copy": "Este clip no tiene copia {at}.",
+    "is_here": "El video del clip está en esta PC.",
+    "not_checked": "La copia {at} aún no está verificada.",
+    "remove_from_pc": "Quitar de esta PC",
+    "move_back": "Mover de vuelta a esta PC",
+    "bring_back": "Traer de vuelta a esta PC",
+    "delete": "Eliminar {at}",
+    "stopped": "Se detuvo la descarga; nada cambió en esta PC.",
+    "not_brought_back": "El clip no se trajo de vuelta: {error}.",
+    "back_copy_stays": "El clip está de nuevo en esta PC. Su copia sigue {at}: {why}.",
+    "moved_back": "El clip está de nuevo en esta PC y ya no está en {place}.",
+    "moved_back_still_named": "El clip está de nuevo en esta PC y ya no está en {place}, pero su archivo de datos aún menciona la copia: {error}.",
+    "video_stays": "El video se queda en esta PC: {why}.",
+    "video_left": "El video ya no está en esta PC; el clip se reproduce desde {place}.",
+    "no_fetch": "No se pudo obtener el clip: {error}.",
+    "not_fetched": "El clip no se obtuvo: {error}.",
+    "not_downloaded": "El clip no se descargó: {error}.",
+    "not_read": "No se pudo leer el clip: {error}.",
+    "nothing_deleted": "{why} No se eliminó nada.",
+    "not_deleted": "{place} no lo hizo: {error}.",
+    "deleted": "El clip se eliminó {at}.",
+    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}."
+  },
+  "library": {
+    "gone": "El clip ya no está en la biblioteca.",
+    "no_clip": "{clip} no es un clip."
+  },
+  "program": {
+    "other_contract": "{addon} usa el contrato {contract}; la app ofreció {offered}."
+  },
+  "rules": {
+    "age": "Antigüedad",
+    "younger": "Más reciente",
+    "older": "Más antiguo",
+    "unit": "Unidad de antigüedad",
+    "auto_clips": "Clips automáticos",
+    "own_clips": "Tus clips y ediciones",
+    "recordings": "Grabaciones largas",
+    "input_too": "Los movimientos del mouse y las teclas grabados se envían junto con el clip.",
+    "video": "El video en esta PC",
+    "keep": "Conservar en esta PC",
+    "remove": "Quitar de esta PC",
+    "keep_after_all": "Conservar"
+  },
+  "sends": {
+    "stopped": "Se detuvo la subida."
+  },
+  "stays": {
+    "not_proven": "no se pudo comprobar la descarga con ella",
+    "no_delete": "ahí no se puede eliminar nada",
+    "not_marked": "no se pudo marcar el clip como traído de vuelta ({error})",
+    "refused": "{place} no la eliminó ({error})"
+  },
+  "stream": {
+    "no_copy": "Este clip no tiene una copia verificada {at}.",
+    "no_answer": "{place} no respondió: {error}.",
+    "not_opened": "No se pudo abrir el clip: {error}.",
+    "no_pipes": "Los pipes del clip no se abrieron: {error}."
+  },
+  "view": {
+    "not_opened": "La página de ajustes no se abrió: {error}.",
+    "unknown": "{addon} no tiene la vista {view}."
+  },
+  "work": {
+    "no_journal": "No se pudo crear la carpeta del diario de la copia: {error}.",
+    "no_sidecar": "No se pudo escribir la copia en el archivo de datos: {error}."
+  },
+  "network": {
+    "title": "Red",
+    "limit": "Limitar velocidad de subida",
+    "at_most": "Subir como máximo a",
+    "limit_name": "Límite de velocidad de subida",
+    "slower": "Más lento",
+    "faster": "Más rápido",
+    "speed": "Tu velocidad de subida",
+    "line": "Velocidad de la conexión",
+    "lower": "Menor",
+    "higher": "Mayor",
+    "metered": "Subir en conexiones de uso medido",
+    "paused": "Las subidas están en pausa; actívalas en Subidas."
+  },
+  "hours": {
+    "title": "Horario de subida",
+    "any": "Subir a cualquier hora",
+    "any_note": "O solo en el horario que definas.",
+    "set": "Definir horario",
+    "name": "Horario de subida {number}",
+    "between": "Subir entre",
+    "remove": "Quitar este horario",
+    "earlier_end": "Terminar antes",
+    "later_end": "Terminar después",
+    "earlier_start": "Empezar antes",
+    "later_start": "Empezar después",
+    "add": "Agregar horario",
+    "every_day": "Todos los días",
+    "weekdays": "Lunes a viernes",
+    "weekends": "Fines de semana"
+  },
+  "month": {
+    "jan": "ene",
+    "feb": "feb",
+    "mar": "mar",
+    "apr": "abr",
+    "may": "may",
+    "jun": "jun",
+    "jul": "jul",
+    "aug": "ago",
+    "sep": "sep",
+    "oct": "oct",
+    "nov": "nov",
+    "dec": "dic"
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "speed": {
+    "title": "Prueba de velocidad",
+    "test": "Probar velocidad",
+    "testing": "Probando…",
+    "again": "Reintentar",
+    "tested": "Probada",
+    "never": "Aún sin probar. Se ejecuta antes de la primera subida.",
+    "measured_today": "{rate} {to}; probada hoy {time}.",
+    "measured": "{rate} {to}; probada el {day} {month} {time}.",
+    "starting": "Iniciando la prueba de velocidad…",
+    "uploading_at": "Probando velocidad de subida… {rate}, quedan {left} s",
+    "uploading": "Probando velocidad de subida… quedan {left} s",
+    "reading": "Leyendo un clip {from}… quedan {left} s",
+    "failed": "La prueba de velocidad falló: {why}",
+    "problem": "Medir la conexión: {error}",
+    "no_copy": "No hay ninguna copia en la nube para leer.",
+    "after_sweep": "En espera: primero termina la limpieza {at} en curso.",
+    "after_clip": "En espera: primero termina la subida del clip en curso.",
+    "after_clips": "En espera: primero terminan las subidas de clips en curso.",
+    "waits": "En espera: {why}",
+    "measuring": "Midiendo la conexión."
+  },
+  "uploads": {
+    "looking": "Revisando tu biblioteca…",
+    "up_to_date": "Al día.",
+    "partly": "No todo se completó.",
+    "going": "{kind, select, copy {Copiando clips.} other {Subiendo clips.}}",
+    "going_soon": "{kind, select, copy {Copiando clips, queda menos de un minuto.} other {Subiendo clips, queda menos de un minuto.}}",
+    "going_minutes": "{kind, select, copy {Copiando clips, quedan unos {minutes} min.} other {Subiendo clips, quedan unos {minutes} min.}}",
+    "going_hours": "{kind, select, copy {Copiando clips, quedan unas {hours} h.} other {Subiendo clips, quedan unas {hours} h.}}",
+    "rest": "{going} El resto espera: {why}",
+    "sends_details": "Enviando cambios en inputs, títulos e imágenes.",
+    "starting": "Preparando todo…",
+    "settling": "Esperando a que el clip deje de cambiar.",
+    "held": "{kind, select, copy {{why} Los clips esperan.} other {{why} Las subidas esperan.}}",
+    "paused": "{kind, select, copy {El traslado está en pausa.} other {Las subidas están en pausa.}}",
+    "figure_going": "{kind, select, copy {Copiando} other {Subiendo}}",
+    "figure_queued": "En cola",
+    "far": "{sent} de {total} {unit}",
+    "far_at": "{sent} de {total} {unit}, {rate}",
+    "details": "Inputs, títulos e imágenes",
+    "details_far": "{done, number} de {total, plural, one {# clip} many {# clips} other {# clips}}",
+    "trouble": "Se intenta de nuevo por sí solo: {why}",
+    "failed": "{count, plural, one {No se pudo subir # clip} many {No se pudieron subir # clips} other {No se pudieron subir # clips}}: {why}",
+    "failed_copy": "{count, plural, one {No se pudo copiar # clip} many {No se pudieron copiar # clips} other {No se pudieron copiar # clips}}: {why}",
+    "failed_details": "No se enviaron los inputs, títulos o imágenes de {count, plural, one {# clip} many {# clips} other {# clips}}: {why}",
+    "try_again": "Reintentar",
+    "try_again_name": "Reintentar los clips"
+  }
+}

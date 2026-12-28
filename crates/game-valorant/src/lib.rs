@@ -63,7 +63,7 @@ pub mod events;
 pub mod log;
 pub mod riot;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::{Text, text};
 use bsp_integration::{

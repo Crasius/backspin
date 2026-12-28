@@ -103,7 +103,7 @@ fn a_click_answers_at_once() {
 #[test]
 #[ignore = "shots: only writes the card's pictures; run with BSP_SHOTS set and --ignored"]
 fn every_state_is_shot_in_both_palettes() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     let looks = [
         (english, Theme::Dark, 1212.0, "dark"),
         (english, Theme::Light, 1212.0, "light"),
@@ -125,7 +125,7 @@ fn every_state_is_shot_in_both_palettes() {
 /// hint is cut in both languages (`tests`), so what counts is what the card adds to it.
 #[test]
 fn the_card_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let mut audited = overviews::all().into_iter().map(|(name, overview, paused)| {
         let found = audit(&mut page(overview, paused), "", &WINDOWS);

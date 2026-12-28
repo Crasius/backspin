@@ -100,7 +100,7 @@ pub mod stills;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub use audio::gain;
 pub use decode::{ClipSource, FileBytes, Sound, Wake};

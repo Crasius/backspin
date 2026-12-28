@@ -89,7 +89,7 @@ mod tests {
             let file = format!(r#"{{"general":{{"language":"{tag}"}}}}"#);
             serde_json::from_str::<Settings>(&file).unwrap()
         };
-        let [english, german] = &bsp_i18n::LANGUAGES;
+        let [english, german, ..] = &bsp_i18n::LANGUAGES;
         let chosen = load("de");
         assert_eq!(chosen.general.language, LanguageChoice::Of(german));
         assert_eq!(chosen.general.language.over(english), german);

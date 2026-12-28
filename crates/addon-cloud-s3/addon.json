@@ -50,6 +50,17 @@
         "credentials": "Bewahrt die Schlüssel deines Speichers in der Windows-Anmeldeinformationsverwaltung auf.",
         "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft."
       }
+    },
+    "es": {
+      "description": "Sube los clips más antiguos a tu propio almacenamiento S3 y los reproduce desde ahí.",
+      "labels": { "s3": "Almacenamiento compatible con S3" },
+      "rules": {
+        "network": "Se conecta solo al almacenamiento S3 que indicas.",
+        "clips": "Sube los clips que eligen tus reglas y los que eliges tú.",
+        "remove_videos": "Solo tras una subida verificada, y solo si lo configuras o lo pides.",
+        "credentials": "Guarda las claves de tu almacenamiento en el Administrador de credenciales de Windows.",
+        "background": "Sigue subiendo con la ventana de Backspin cerrada. Las subidas automáticas esperan mientras hay un juego abierto."
+      }
     }
   }
 }

@@ -1,0 +1,44 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "multikill",
+      "count": "{n}K"
+    },
+    "kill": {
+      "one": "Eliminación",
+      "many": "Eliminaciones",
+      "title": "eliminación"
+    },
+    "assist": {
+      "one": "Asistencia",
+      "many": "Asistencias",
+      "title": "asistencia"
+    }
+  },
+  "sources": {
+    "hud": "Tus eliminaciones y asistencias"
+  },
+  "facts": {
+    "16_9_only": {
+      "label": "Solo 16:9",
+      "hint": "Las pantallas ultraanchas aún no son compatibles."
+    },
+    "potg_clips": {
+      "label": "Clips de POTG",
+      "hint": "La Play of the Game puede crear clips con los kills de otro jugador."
+    }
+  },
+  "hud": {
+    "elimination_notice": {
+      "name": "Aviso de eliminación",
+      "place": "debajo del crosshair"
+    },
+    "kill_cam": {
+      "name": "Kill cam",
+      "place": "pantalla completa"
+    }
+  },
+  "credit": "Imágenes de Overwatch © Blizzard Entertainment, Inc. Blizzard no respalda ni patrocina este proyecto."
+}

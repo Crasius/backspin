@@ -17,6 +17,8 @@
 //! transport, Trim's control row, a panel's foot); an icon button is a bar's unless told otherwise.
 //! [`Button::small`] 28 is an inline action ([`inline_action`]). [`Button::key_hint`] puts a key
 //! cap after the words ("Set start I", "Save Enter"), its key in the words' weight.
+//! [`Button::opens_browser`] puts the small arrow out of a square after the words, as a link's
+//! ("Northbyte" in About): a click leaves the app.
 //!
 //! **One control per job**:
 //! - A destructive confirmation is [`Button::danger`] without an icon: its words say what goes
@@ -119,6 +121,8 @@ pub struct Button<'a> {
     hint_gap: f32,
     /// `Some` for a button that can be busy: it keeps an icon slot in both states.
     busy: Option<bool>,
+    /// A click opens the browser, which the arrow after the words says.
+    opens_browser: bool,
     /// `Some` for an on/off toggle, on while `true` (module doc, Toggles).
     toggled: Option<bool>,
     height: Height,
@@ -181,6 +185,7 @@ impl<'a> Button<'a> {
             key_hint: None,
             hint_gap: HINT_GAP,
             busy: None,
+            opens_browser: false,
             toggled: None,
             height: Height::Row,
             is_outlined: false,
@@ -222,6 +227,12 @@ impl<'a> Button<'a> {
     /// button takes no clicks and keeps its width.
     pub fn busy(mut self, is_busy: bool) -> Self {
         self.busy = Some(is_busy);
+        self
+    }
+
+    /// A click opens a page in the browser: the arrow after the words says so (module doc).
+    pub fn opens_browser(mut self) -> Self {
+        self.opens_browser = true;
         self
     }
 
@@ -307,7 +318,8 @@ impl<'a> Button<'a> {
         let hint = self
             .key_hint
             .map_or(0.0, |key| self.hint_gap + chips::key_hint_width(ui, key, self.weight()));
-        icon + gap + words + hint
+        let arrow = if self.opens_browser { ICON_GAP + tokens::ICON_SMALL } else { 0.0 };
+        icon + gap + words + arrow + hint
     }
 
     fn outer_width(&self, content: f32) -> f32 {
@@ -521,6 +533,13 @@ fn paint_content(
         let at = pos2(x + (width - drawn.size().x) / 2.0, rect.center().y - drawn.size().y / 2.0);
         ui.painter().galley(at, drawn, color);
         x += width;
+    }
+    if button.opens_browser {
+        let size = tokens::ICON_SMALL;
+        let center = pos2(x + ICON_GAP + size / 2.0, rect.center().y);
+        let quiet = if button.kind == Kind::Secondary { palette.text_secondary } else { color };
+        crate::glyph::paint(ui, icons::ARROW_SQUARE_OUT, center, size, quiet);
+        x += ICON_GAP + size;
     }
     if let Some(key) = button.key_hint {
         let on_light = button.kind == Kind::Primary;

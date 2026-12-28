@@ -215,16 +215,11 @@
     "not_added": "Nicht jeder Clip wurde hinzugefügt: {why}. Backspin versucht es von selbst erneut.",
     "not_written": "der Clips-Ordner ließ sich nicht beschreiben ({error})"
   },
-  "status": {
-    "title": "Status",
-    "upload": "Clips hochladen",
-    "last_problem": "Letztes Problem: {problem}",
-    "working": "Lädt {clips, plural, one {einen Clip} other {{clips} Clips}} hoch, {percent} % fertig.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "paused": "Uploads sind pausiert.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "no_space": "Uploads warten auf freien Speicher.{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "stopped": "Ein Problem hält die Uploads an.",
-    "waits": "{why}{waiting, plural, =0 {} one { {waiting} Clip wartet.} other { {waiting} Clips warten.}}",
-    "up_to_date": "Alles erledigt. Nichts wartet."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Clips hochladen",
+    "stored": "In der Cloud",
+    "no_space": "Uploads warten auf freien Speicher."
   },
   "payment": {
     "failed": "Deine letzte Zahlung ist fehlgeschlagen. Prüfe sie auf deiner Kontoseite.",
@@ -244,7 +239,7 @@
   "speed": {
     "to": "zu Backspin Cloud",
     "from": "aus Backspin Cloud",
-    "line": "Zu niedrig? Gib deins ein.",
+    "line": "Zu niedrig? Gib deine ein.",
     "typed": "Uploads brauchen {free} % davon frei."
   }
 }

@@ -10,10 +10,14 @@
 //! | [`jobs`] | the jobs on their worker threads: how many side by side, what a stop reaches |
 //! | [`measure`] | when the speed test runs, and what becomes of its result |
 //! | [`rates`] | the upload rate of each clip in flight, and a rate in words |
+//! | [`overview`] | what the settings page shows of all of it, how far a run is (`stretch`) included |
 
 pub mod gates;
 pub mod jobs;
 pub mod line;
 pub mod measure;
+pub mod overview;
 pub mod rates;
 pub mod recorder;
+
+mod stretch;

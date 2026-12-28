@@ -1,6 +1,6 @@
 //! What the apps see of the copies: the status (`bsp_addon::message::Status`) and the clips' slots
 //! for their cards (`ClipSlot`), built once per round ([`publish`]) and sent only when they
-//! changed; the settings page gets the same status (`super::Desk::show`). The public links
+//! changed; the settings page gets an overview of its own (`crate::uploads::overview`, `super::Desk::show`). The public links
 //! (`super::Desk::links`) go the way of the slots. What is kept from round to round (the last
 //! problem, why a clip was skipped) keeps its cause and is said here, so after a switch of the
 //! language the next round's differ and go out (`crate::language`).
@@ -8,7 +8,7 @@
 //! **The clip's state** says what the user can act on: every clip in flight with
 //! how far it is and, over the user's line (`super::Network`), its rate, the clips asked for and what holds them, the skipped ones with why (the place
 //! unreachable, the file changed) and the ones moved since the program started. The status itself has room for one clip in flight
-//! and names the one that started first; the page gets them all (`super::Shown`).
+//! and names the one that started first; the page gets them all.
 
 use std::collections::HashSet;
 
@@ -25,6 +25,7 @@ use super::moves::Moves;
 use super::{Desk, Shown};
 use crate::uploads::jobs::{Running, What};
 use crate::uploads::measure::{MEASURING, Speed};
+use crate::uploads::overview::{Look, Overview};
 
 /// How many moved clips the slots keep (the S3 add-on's number).
 const DONE_KEPT: usize = 32;
@@ -211,12 +212,28 @@ pub(super) fn publish<D: Desk>(
         can_delete: desk.can_delete(),
     };
     let speed = speed(desk, moves, &status);
-    let flights: Vec<InFlight> = flights.into_iter().map(|(flight, _)| flight).collect();
-    let is_new =
-        desk.show(Shown { status: &status, is_paused: moves.paused, flights: &flights, speed });
+    let overview = overview(desk, moves, reason);
+    let is_new = desk.show(Shown { overview, is_paused: moves.paused, speed });
     moves.board.show_links(desk.links());
     moves.board.show(status);
     is_new
+}
+
+/// The uploads as the page shows them; `reason` is the closed gate.
+fn overview<D: Desk>(desk: &D, moves: &mut Moves<D::Mail>, reason: Option<WaitReason>) -> Overview {
+    let why = moves.skipped.last().map(|skipped| skipped.reason.said());
+    moves.counting.overview(&Look {
+        now: moves.clock.now(),
+        target: Some(&desk.target_id()),
+        row: &moves.row,
+        entries: &moves.entries,
+        plan: &moves.plan,
+        behind: &moves.behind,
+        failed: (moves.skipped.len(), why),
+        halted: moves.halted.as_ref().map(Kept::said),
+        is_paused: moves.paused,
+        reason: reason.map(|reason| (reason, desk.waits_text(reason).get().to_owned())),
+    })
 }
 
 /// The clips in flight in the order they started, each with its own bytes and, when they are `rated`,

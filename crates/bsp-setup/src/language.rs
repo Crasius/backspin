@@ -28,7 +28,7 @@ mod tests {
 
     #[test]
     fn the_window_speaks_the_apps_choice_or_else_windows_language() {
-        let [english, german] = &LANGUAGES;
+        let [english, german, ..] = &LANGUAGES;
         let dir = TestDir::new("language");
         let file = dir.path().join("settings.json");
         assert_eq!(of_the_user(&file, german), german, "before the first install");

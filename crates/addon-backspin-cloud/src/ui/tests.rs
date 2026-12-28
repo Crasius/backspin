@@ -2,9 +2,8 @@
 //! a settings page (the S3 page's). With `BSP_SHOTS` set each state is also shot in both palettes
 //! (`ui_theme::test_support::shots`) as `cloud-<state>-<palette>`.
 
-use bsp_addon::message::Status;
-use bsp_addon::message::status::{Activity, InFlight};
 use bsp_addon_kit::uploads::measure::Run;
+use bsp_addon_kit::uploads::overview::{Overview, State as Uploads};
 use bsp_cloud::settings::{AfterUpload, TimeWindow, Weekdays};
 use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
@@ -19,7 +18,7 @@ use ui_theme::theme;
 
 use super::network_tests::MEASURED;
 use super::page::Page;
-use super::{Ask, Model, Room, Stand};
+use super::{Ask, Model, Room, Stand, overviews};
 use crate::share::Quality;
 
 pub(super) type State = (Page, Model, Vec<Ask>);
@@ -79,25 +78,16 @@ fn signed_in(stand: Stand) -> Model {
 fn running(used: u64, room: Room) -> Model {
     let mut model =
         signed_in(Stand::Running { payment_failed: false, used, limit: 250 * GB, room });
-    model.status.activity = Activity::Waiting;
+    model.overview = overviews::idle();
     model
 }
 
 /// Every state the page knows, by its name.
 fn states() -> Vec<(&'static str, Model)> {
     let mut working = running(120 * GB, Room::Fits);
-    working.flights = vec![InFlight { clip: "1".to_owned(), done: 250, total: 1000 }];
-    working.status = Status {
-        activity: Activity::Working,
-        waiting: 3,
-        in_flight: working.flights.first().cloned(),
-        ..Status::default()
-    };
+    working.overview = overviews::going(1, 3);
     let mut several = running(120 * GB, Room::Fits);
-    several.status = Status { activity: Activity::Working, waiting: 12, ..Status::default() };
-    several.flights = (1..=8)
-        .map(|clip| InFlight { clip: clip.to_string(), done: 125 * clip, total: 1000 })
-        .collect();
+    several.overview = overviews::going(8, 12);
     several.settings.network.measured = Some(MEASURED);
     several.speed.local_now = MEASURED.at;
     let mut limited = several.clone();
@@ -108,10 +98,15 @@ fn states() -> Vec<(&'static str, Model)> {
     network.hours = vec![TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 6 * 60 }];
     let mut testing = running(120 * GB, Room::Fits);
     testing.speed.run = Some(Run::Uploading { left: 6, rate: Some(Bitrate::from_mbps(84)) });
-    let mut full = running(249 * GB, Room::Full);
-    (full.status.activity, full.status.waiting) = (Activity::Stopped, 4);
-    let mut held = running(249 * GB, Room::Held);
-    (held.status.activity, held.status.waiting) = (Activity::Stopped, 1);
+    let stopped = |room, queued| Model {
+        overview: Overview {
+            state: Uploads::Stopped("There is no room.".to_owned()),
+            queued: Some(queued),
+            ..overviews::idle()
+        },
+        ..running(249 * GB, room)
+    };
+    let (full, held) = (stopped(Room::Full, 4), stopped(Room::Held, 1));
     let mut unpaid = running(40 * GB, Room::Fits);
     if let Stand::Running { payment_failed, .. } = &mut unpaid.stand {
         *payment_failed = true;
@@ -187,7 +182,8 @@ fn without_a_plan_the_page_leads_to_one() {
 #[test]
 fn running_it_shows_the_space_and_takes_the_rules() {
     let mut page = shown(&state("running"));
-    page.get_by_label("Uploading a clip, 25 % done. 3 clips wait.");
+    page.get_by_label("Uploading clips, about 2 min left.");
+    page.get_by_label("In the cloud: 1,461");
     page.get_by_role_and_label(Role::ProgressIndicator, "120 GB of 250 GB used");
     assert_eq!(asked(&mut page, "Change plan"), [Ask::AccountPage]);
     assert_eq!(asked(&mut page, "Open account"), [Ask::AccountPage]);
@@ -229,7 +225,8 @@ fn what_is_wrong_is_said_once_with_what_helps() {
 
     let mut page = shown(&state("full"));
     page.get_by_label("Your storage is full. New clips stay on this PC.");
-    page.get_by_label("Uploads wait for space. 4 clips wait.");
+    page.get_by_label("Uploads wait for space.");
+    page.get_by_label("In queue: 4");
     assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
 
     let page = shown(&state("held"));
@@ -299,7 +296,12 @@ fn the_pointer_that_comes_back_is_told_once() {
 #[test]
 #[ignore = "shots: only writes the page's boards; run with BSP_SHOTS set and --ignored"]
 fn every_state_is_shot_in_both_palettes() {
-    for (name, model) in states() {
+    let uploads = overviews::all().into_iter().map(|(name, overview, is_paused)| {
+        let model = Model { overview, is_paused, ..running(120 * GB, Room::Fits) };
+        (format!("uploads-{name}"), model)
+    });
+    let states = states().into_iter().map(|(name, model)| (name.to_owned(), model));
+    for (name, model) in states.chain(uploads) {
         for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             let mut page = harness(model.clone(), theme);
             page.run();
@@ -311,7 +313,7 @@ fn every_state_is_shot_in_both_palettes() {
 /// The German words are longer: every state holds them in each window of the audit.
 #[test]
 fn the_page_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let mut findings = Vec::new();
     for (name, model) in states() {

@@ -88,17 +88,10 @@
     "halted": "{why} Uploads stop until the target's settings change and its connection test passes.",
     "refused": "The target refused the keys."
   },
-  "status": {
-    "title": "Status",
-    "upload": "Upload clips",
-    "last_problem": "Last problem: {problem}",
-    "held_back": "Waiting until the clip is no longer being changed.",
-    "working": "Uploading {clips, plural, one {a clip} other {{clips} clips}}, {percent} % done.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
-    "paused": "Uploads are paused.{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
-    "stopped": "A problem stops the uploads.",
-    "waiting": "Waiting: {why}{waiting, plural, =0 {} one { One clip waits.} other { {waiting} clips wait.}}",
-    "up_to_date": "Up to date. Nothing waits.",
-    "off": "Set up where clips go to start."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Upload clips",
+    "stored": "In your bucket"
   },
   "test": {
     "saved": "Saved. The test starts now.",

@@ -10,6 +10,8 @@
 //!   skip);
 //! - [`READ_AGAIN`] passed: clips the recorder saved and edits the user made since.
 //!
+//! The settings page that opens has it read once more, whatever holds the uploads (`super::asks`).
+//!
 //! In memory only, gone with the process: the clips the user asked for with "Upload now",
 //! each until its upload ended, the clips that failed, each until its `retry_after`, and the
 //! clips whose upload the user stopped ("Stop upload"), each held back until the user asks
@@ -44,7 +46,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bsp_addon::message::status::MAX_FAILED_LISTED;
 use bsp_addon_kit::beside::Behind;
 use bsp_addon_kit::library::mark_brought_back;
 use bsp_cloud::measure::KnownCopy;
@@ -239,6 +240,26 @@ impl Due {
         plan
     }
 
+    /// The user asks to try again what did not go: the clips as if they had asked for each, and the
+    /// files beside videos once the gates let them.
+    pub(crate) fn try_again(&mut self) {
+        for failed in std::mem::take(&mut self.failed) {
+            self.ask(failed.clip);
+        }
+        self.behind.go_again();
+        self.stale = true;
+    }
+
+    /// The clips of the last read: those whose video is here, and those only on a copy.
+    pub(crate) fn clips(&self) -> (&[ClipEntry], &[ClipEntry]) {
+        self.read.as_ref().map_or((&[], &[]), |read| (&read.entries, &read.remote))
+    }
+
+    /// The plan of the last read; its places are those of [`Self::clips`]'s first.
+    pub(crate) fn plan(&self) -> Option<&Plan> {
+        self.read.as_ref().map(|read| &read.plan)
+    }
+
     /// The video path of every clip the last read found, by its id, also of the clips only on a
     /// copy, where their video was (`crate::front::Facts`).
     pub(crate) fn videos(&self) -> HashMap<ClipId, PathBuf> {
@@ -292,7 +313,6 @@ impl Due {
         let failed = failure.is_some();
         if let Some(failure) = failure {
             self.failed.insert(0, failure);
-            self.failed.truncate(MAX_FAILED_LISTED);
         }
         // A failure changes the plan's next change (its skip's end); the last clip's end is
         // the moment to look for what came meanwhile (module doc).

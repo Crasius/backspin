@@ -1,11 +1,14 @@
 //! The space and the plan: full, held by uploads that never finished, no plan, an ended plan.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use bsp_addon::message::action::DELETE_REMOTE;
+use bsp_addon::message::action::{DELETE_REMOTE, STOP_UPLOAD};
+use bsp_addon::message::{FromAddon, ToAddon};
+use bsp_addon_kit::uploads::overview::State;
 use bsp_model::stats::RecorderState;
 
-use super::rig::Rig;
+use super::rig::{Rig, Running};
 use super::service::{Object, Upload, problem};
 use super::upload_tests::ready;
 use crate::ui::{Ask, Room, Stand};
@@ -25,6 +28,21 @@ fn room(stand: &Stand) -> Option<Room> {
     if let Stand::Running { room, .. } = stand { Some(*room) } else { None }
 }
 
+/// Whether the plan is full by what the app was told last; `None` without a plan.
+fn is_full(running: &Running<'_>) -> Option<bool> {
+    running.send(&ToAddon::QueryStatus);
+    // The control thread answers in turn.
+    let last = running.invoke(STOP_UPLOAD, 99);
+    let said = Cell::new(None);
+    running.message("the status", |message| {
+        if let FromAddon::Status(status) = message {
+            said.set(status.space.map(|space| space.full));
+        }
+        matches!(message, FromAddon::Done { job, .. } if *job == last).then_some(())
+    });
+    said.get()
+}
+
 /// A clip that does not fit stops the uploads and says so; once the user made room, the next look
 /// at the space lets them go on.
 #[test]
@@ -38,9 +56,10 @@ fn net_a_full_storage_stops_the_uploads_until_there_is_room() {
     ready(&running);
     running.pass(130);
     // The refusal is known before the upload it ends is over.
-    let page =
-        running.until(|page| room(&page.stand) == Some(Room::Full) && page.flights.is_empty());
-    assert!(page.status.space.expect("the limit is known").full);
+    let page = running
+        .until(|page| room(&page.stand) == Some(Room::Full) && page.overview.going.is_empty());
+    assert!(matches!(page.overview.state, State::Stopped(_)), "{:?}", page.overview.state);
+    assert_eq!(is_full(&running), Some(true));
     assert_eq!(rig.service.calls("POST /api/v1/storage/uploads"), 2, "asked once more, then not");
     running.pass(30);
     assert_eq!(rig.service.calls("POST /api/v1/storage/uploads"), 2);
@@ -78,8 +97,8 @@ fn net_ended_uploads_are_cleared_and_what_stays_holds_the_space() {
     let _video = rig.clip(1, 2_000_000);
     // The library is read again within 300 s, and the line has to be quiet from then on.
     running.pass(335);
-    let page = running.until(|page| room(&page.stand) == Some(Room::Held));
-    assert!(!page.status.space.expect("the limit is known").full);
+    running.until(|page| room(&page.stand) == Some(Room::Held));
+    assert_eq!(is_full(&running), Some(false));
     running.stop();
 }
 
@@ -103,7 +122,7 @@ fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
     running.pass(1);
     let page = running.until(|page| matches!(page.stand, Stand::Ended { .. }));
     assert!(matches!(page.stand, Stand::Ended { until: Some(_), is_due: false }));
-    assert_eq!(page.status.space, None);
+    assert_eq!(is_full(&running), None);
     let started = rig.service.calls("POST /api/v1/storage/uploads");
     running.pass(400);
     assert_eq!(rig.service.calls("POST /api/v1/storage/uploads"), started, "nothing goes up");

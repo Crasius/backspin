@@ -105,6 +105,10 @@ fn measured(control: &mut Control, job: Option<(TimeSpan, u64)>) {
 pub(super) fn finished(control: &mut Control, id: u64, outcome: Outcome) {
     let ended = control.row.ended(id, control.clock.now());
     let job = ended.map(|ended| (ended.took, ended.sent));
+    let size = ended.and_then(|ended| match ended.what {
+        What::Clip(_, size) => Some(size.as_bytes()),
+        _ => None,
+    });
     let wall = control.clock.wall_now();
     match outcome {
         Outcome::Lost => {}
@@ -139,7 +143,7 @@ pub(super) fn finished(control: &mut Control, id: u64, outcome: Outcome) {
             Err(Failure::Skipped { reason, retry_in }) => {
                 let why = reason.source();
                 tracing::warn!("What changed beside clip {clip} did not go up: {why}");
-                control.due.behind.rests(clip, after(wall, retry_in));
+                control.due.behind.rests(clip, after(wall, retry_in), reason);
             }
         },
         Outcome::Clip { clip, result } => match result {
@@ -152,6 +156,9 @@ pub(super) fn finished(control: &mut Control, id: u64, outcome: Outcome) {
                 tracing::info!("Clip {clip} is up after {took} and {sent} bytes: {copy}, {kept}.");
                 if stored.verified {
                     control.measuring.copy_came();
+                }
+                if let (Some(size), Some(live)) = (size, &control.live) {
+                    control.counting.went(&live.config.id, (clip, size), stored.verified);
                 }
                 control.due.ended(clip, None);
                 super::status::uploaded(&mut control.uploaded, clip);

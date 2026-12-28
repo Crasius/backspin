@@ -144,7 +144,6 @@
     "size": "ihre Größe weicht von der Datei ab",
     "etag": "ihr ETag weicht von dem der gesendeten Daten ab",
     "checksum": "ihre CRC64NVME weicht von der der gesendeten Daten ab",
-    "ends_early": "das Objekt ist kürzer, als die Kopie verzeichnet",
     "ends_early": "das Objekt endet zu früh"
   },
   "keep": {

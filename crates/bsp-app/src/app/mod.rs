@@ -206,6 +206,7 @@ impl App {
             steam: parts.steam,
             about: parts.about,
             free_space: parts.free_space,
+            buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
             frames: backdrop_frames(&sources.pictures),
             backdrops: ui_state.value.overlay_backdrops.clone(),

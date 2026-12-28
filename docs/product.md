@@ -48,7 +48,7 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - **Only when it disturbs nothing.** An automatic upload never runs while a game runs; one started by hand does. Only while this PC's line is quiet, within a rate limit, in hours you can set, and not on a metered connection unless allowed. This holds for your bucket and for Backspin Cloud; a network share has only the first rule. An upload that stops continues where it stopped.
 - **Verified.** A clip counts as uploaded once the bucket reports it with the right size and checksum. Then the local file stays, or is deleted from this PC if you chose that for the target; staying is the default.
 - **Seamless playback.** A clip that is only in the cloud stays in the library with its picture and plays like a local one, buffered from the bucket, also while a game runs. You can bring it back to the PC or remove a local copy by hand.
-- **Visible.** The library marks where a clip is (on this PC, uploading, in the cloud too, only in the cloud, failed). The settings show the state, what waits and why it waits.
+- **Visible.** The library marks where a clip is (on this PC, uploading, in the cloud too, only in the cloud, failed). The add-on's settings show how many clips upload, wait and are there, how far they are and about how long it takes, what else is left to send, and why something waits. What failed is named, and one click tries it again.
 
 ## Editor
 - Trim in and out with keyboard and mouse, exact to the frame and always lossless: the export starts at the keyframe before the in point, with an edit list that hides the frames before it.

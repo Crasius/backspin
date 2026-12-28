@@ -348,7 +348,7 @@ fn overlay_settings_use_the_second_card_and_back_keeps_the_cut() {
         let back = "Back to clip details";
         assert!(places.aside.contains_rect(rig.harness.get_by_label(back).rect()));
         rig.harness.get_by_label("Remove input data").scroll_to_me();
-        rig.harness.run();
+        rig.rest();
         assert!(places.aside.contains_rect(rig.harness.get_by_label("Remove input data").rect()));
         assert!(places.aside.contains_rect(rig.harness.get_by_label(back).rect()));
         click(&mut rig, Role::Button, back);
@@ -525,7 +525,7 @@ fn idle_frames_ask_for_nothing_and_build_no_mesh() {
 /// Scrolls the button `name` into view and clicks it.
 fn reach(rig: &mut Rig, name: &str) {
     rig.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
-    rig.harness.run();
+    rig.rest();
     click(rig, Role::Button, name);
 }
 

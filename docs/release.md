@@ -84,6 +84,14 @@ Only a merge request limited to Markdown files directly under `docs/` and the ro
 
 The workspace is built for Windows only: `bsp-model`, which nearly every crate depends on, calls Win32 for its clock, and the pipeline crates need D3D11, WGC or WASAPI. So their tests do not run on the Linux runner; they run locally through `scripts/rust-check.sh`, under cargo-nextest (rule `rust-build`, The check). The pipeline type-checks every test in `clippy-tests` and runs repo-lint's own tests on the host. It does not link the tests (`cargo xwin test --no-run`): the local check builds and runs them, and the release build links every program. Wine is not used: most tests need a real D3D11 device, WGC or WASAPI, which it does not offer, and a test that passes under Wine says nothing of Windows.
 
+### GitHub
+
+`.github/workflows/pull-request.yml` checks a pull request on GitHub's runners in jobs beside each other: `lint` on Linux, `clippy` and `tests` on Windows.
+
+- A pull request builds what it changes and runs the tests of the changed crates and their dependents (`ci/github-scope.sh`). A documentation-only one runs just `lint`; one that changes the workflow or a file in `ci/` or `scripts/` checks everything.
+- A push to `main` runs the same jobs with every test and keeps each successful build in GitHub's cache, from which the pull requests start (`ci/restore-mtimes.sh`). After a changed `Cargo.lock`, root `Cargo.toml` or toolchain, `main` builds once from the ground up.
+- A test that hangs ends after two minutes there (profile `ci` in `.config/nextest.toml`).
+
 ## Secret scan
 
 Job `secret-scan` scans with gitleaks and its default rules (`ci/secret-scan.sh`): in a merge request the request's commits, from its diff base to `HEAD`, fetching the full history only when the shallow clone does not reach that base; in one that sets a new version and on `main` the full history. `.gitleaks.toml` exempts one value from the rule `generic-api-key`: the made-up GSI token `0123456789abcdef0123456789abcdef` of the CS2 and Dota 2 fixtures and tests. Any other value, and every other rule, still fails the job.
@@ -104,5 +112,5 @@ Every package holds `THIRD-PARTY-NOTICES.txt` beside its program, and the setup'
 ## Limits
 
 - The programs are not signed. Windows SmartScreen warns on a file that came through a browser. A signature of the setup would have to be made after its payload is appended: the payload lies past the end of the PE image, and `bsp_setup::payload` finds it by the file's last 24 bytes, which an appended signature would move.
-- The GitLab pipeline runs no test of the Windows crates; it type-checks them. The tests run on a Windows machine (`scripts/rust-check.sh`), and for a GitHub pull request on its Windows runner (`.github/workflows/pull-request.yml`).
+- The GitLab pipeline runs no test of the Windows crates; it type-checks them. The tests run on a Windows machine (`scripts/rust-check.sh`), and on GitHub's Windows runner for a pull request and after each push to `main` (GitHub, above).
 - The GitLab pipeline has no Windows runner, so nothing starts the cross-built programs before they ship.

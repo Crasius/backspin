@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn the_language_is_the_settings_then_the_apps_word() {
-        let [english, german] = &LANGUAGES;
+        let [english, german, ..] = &LANGUAGES;
         let hello = |language: Option<&str>| ToAddon::Hello {
             contracts: Vec::new(),
             base_version: String::new(),

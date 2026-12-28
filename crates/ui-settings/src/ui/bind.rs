@@ -224,6 +224,7 @@ pub(crate) fn control(
         | RowId::TileSize => general(ui, page, id, labels),
         RowId::OwnLicence
         | RowId::ThirdParty
+        | RowId::Translation(_)
         | RowId::LogFiles
         | RowId::SettingsFile
         | RowId::Activity => {

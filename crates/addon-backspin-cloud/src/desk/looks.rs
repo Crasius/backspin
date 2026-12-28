@@ -71,6 +71,10 @@ pub(super) fn on_look(desk: &mut CloudDesk, step: Step, moves: &mut Moves<Mail>)
                     desk.looks.is_asked = false;
                     desk.looks.added = Some(looked.added);
                 }
+                if looked.added > 0 {
+                    // They count in the page's figures.
+                    moves.show_figures();
+                }
                 desk.looks.looked = looked;
                 if desk.looks.is_asked {
                     // The click came while this one ran.

@@ -21,7 +21,7 @@
 pub mod events;
 mod stats;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::text;
 use bsp_integration::{Game, SourceAbout, StatsDef, StatsRoot};

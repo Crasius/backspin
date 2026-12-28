@@ -4,7 +4,8 @@
 //! 1. **Ends** the add-on when the add-on is switched off, no target is set up or the app
 //!    said `Shutdown`; a running job is stopped first and waited for.
 //! 2. **Looks for the recorder** and, while it says that no game runs or a clip the user asked
-//!    for waits, **reads the library** when something may have changed (`crate::upload::due`).
+//!    for waits, **reads the library** when something may have changed (`crate::upload::due`); once
+//!    also for the settings page's figures, whatever holds the uploads (`asks`).
 //! 3. **Asks the gates** (`bsp_addon_kit::uploads::gates`), but only when there is something to do: a job
 //!    runs, a measurement of the line is wanted (`bsp_addon_kit::uploads::measure`), a clip is due or the
 //!    sweep of unfinished uploads is. With nothing to do the uploader asks nobody and sleeps
@@ -68,13 +69,14 @@ use bsp_addon_kit::recorder::RECONNECT;
 use bsp_addon_kit::uploads::gates::{Asked, Gates, TICK, look_again};
 use bsp_addon_kit::uploads::jobs::{Places, Row, Running, What, Which};
 use bsp_addon_kit::uploads::measure::{Measuring, Wanted};
+use bsp_addon_kit::uploads::overview::{Counting, Drawn};
 use bsp_addon_kit::uploads::rates::Rates;
 use bsp_cloud::KeyStore;
 use bsp_cloud::gate::{WaitReason, s3_module};
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Text;
-use bsp_model::addon::CLOUD_S3;
+use bsp_model::addon::{AddonId, CLOUD_S3};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
@@ -134,6 +136,8 @@ pub(crate) struct Control {
     post: Post,
     gates: Gates,
     due: Due,
+    /// What the page's figures are kept from.
+    counting: Counting,
     board: Board,
     /// The jobs on worker threads and what they share.
     row: Row,
@@ -169,6 +173,7 @@ pub(crate) struct Control {
     /// The language the last round spoke (`bsp_addon_kit::language`).
     said: Said,
     draw_again: Box<dyn Fn()>,
+    drawn: Drawn,
 }
 
 impl Control {
@@ -201,6 +206,7 @@ impl Control {
             post,
             gates,
             due,
+            counting: Counting::default(),
             board,
             row: Row::new(Places::Several),
             paused: false,
@@ -222,6 +228,7 @@ impl Control {
             waits_for: None,
             said: Said::now(),
             draw_again,
+            drawn: Drawn::default(),
         };
         control.apply(&settings, cloud);
         control
@@ -270,6 +277,9 @@ impl Control {
         // Whatever holds the uploads: without the recorder's word the user's actions on a copy are
         // refused (`crate::clip::actions`).
         self.gates.recorder.connect(self.clock.now());
+        if self.counting.is_wanted() {
+            self.read_library(self.clock.wall_now());
+        }
         let (reason, wait) = self.advance(module);
         self.publish(reason);
         if self.gates.recorder.connected() {
@@ -291,10 +301,20 @@ impl Control {
     /// once more.
     fn publish(&mut self, reason: Option<WaitReason>) {
         let another_language = self.said.changes();
-        let is_new = status::publish(self, reason);
-        if is_new || another_language {
+        let is_new = status::publish(self, reason) || another_language;
+        // While a job runs the next round comes by itself.
+        let at_once = another_language || self.row.is_empty();
+        if self.drawn.is_due(self.clock.now(), is_new, at_once) {
             (self.draw_again)();
         }
+    }
+
+    /// Reads the library and plans (`due`).
+    fn read_library(&mut self, wall: WallTime) {
+        let Some(live) = &self.live else { return };
+        self.due.read(&self.cloud, &live.config.id, wall);
+        self.facts.set_clips(self.due.videos());
+        self.counting.read(self.due.clips(), (&AddonId::cloud_s3(), &live.config.id));
     }
 
     /// Steps 2 to 4 of a round: the reason nothing more goes up, and how long to sleep.
@@ -318,12 +338,8 @@ impl Control {
         let (now, wall) = (self.clock.now(), self.clock.wall_now());
         let no_game = self.gates.recorder.no_game();
         // The user's own clip goes up during a game too, so it is looked up then.
-        if (no_game || !self.due.asked().is_empty())
-            && self.due.wants_read(wall)
-            && let Some(live) = &self.live
-        {
-            self.due.read(&self.cloud, &live.config.id, wall);
-            self.facts.set_clips(self.due.videos());
+        if (no_game || !self.due.asked().is_empty()) && self.due.wants_read(wall) {
+            self.read_library(wall);
         }
         // The clips that are due and not in flight, with whether the user asked for each.
         let queue: Vec<(ClipId, bool)> = self
@@ -473,6 +489,12 @@ impl Control {
     }
 
     fn handle(&mut self, mail: Mail) {
+        if matches!(
+            mail,
+            Mail::Command { .. } | Mail::View(_) | Mail::Checked { .. } | Mail::Restore(_)
+        ) {
+            self.drawn.told();
+        }
         match mail {
             // The round after it looks at the stepped clock (`crate::mailbox`).
             Mail::Tick => {}
@@ -525,3 +547,7 @@ impl Control {
 fn config(live: &Live) -> &CloudTarget {
     &live.config
 }
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod overview_tests;

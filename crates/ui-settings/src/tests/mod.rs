@@ -236,14 +236,13 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             steam: state.steam.clone(),
             about: about(),
             free_space: |_| Ok(FREE),
+            buffer_drive: state.drive,
             playback: state.playback,
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };
         let mut page = SettingsPage::new(setup);
-        if state.drive_on_worker {
-            page.ssd.check_with(state.drive);
-        } else {
+        if !state.drive_on_worker {
             page.ssd.answered((state.drive)(&state.paths).is_ok());
         }
         state.page = Some(page);

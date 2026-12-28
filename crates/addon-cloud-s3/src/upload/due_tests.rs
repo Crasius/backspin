@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use bsp_addon::message::status::MAX_FAILED_LISTED;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
 
@@ -138,7 +139,9 @@ fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
     for id in 10..10 + 2 * MAX_FAILED_LISTED as u128 {
         due.ended(ClipId::from_u128(id), Some(failure(ClipId::from_u128(id), "No.")));
     }
-    assert_eq!(due.failed().len(), MAX_FAILED_LISTED, "the list the status carries is bounded");
+    assert_eq!(due.failed().len(), 2 * MAX_FAILED_LISTED + 1, "every one of them rests");
+    let listed = crate::upload::status::failed_clips(due.failed());
+    assert_eq!(listed.len(), MAX_FAILED_LISTED, "the list the status carries is bounded");
 }
 
 /// An asked clip goes up during a game, when the library is not read again after it.

@@ -5,7 +5,8 @@
 //! - **What changed** ([`Behind`]) is a list each read of the library makes anew, of the clips whose
 //!   video is here and of those only on their copy. It holds the ids and the paths of clips, so at
 //!   most as many as the library has, and nothing once all is sent. A clip whose files did not go
-//!   is left alone for a while; its clip's own state does not change by it.
+//!   is left alone for a while, or until the user asks to try again; its clip's own state does not
+//!   change by it. The list also knows how many clips went since it last had none, for the page.
 //! - **Sending them** ([`send`]) is a job of the add-on's own (`crate::uploads::jobs`): the video
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
 //!   the clip still has the copy the job began with ([`CopyPatch::Renew`]); a copy deleted meanwhile
@@ -49,8 +50,10 @@ pub type StaysInUse = dyn Fn(&str) -> bool + Send + Sync;
 pub struct Behind {
     /// Each with where its video is or was.
     clips: Vec<(ClipId, PathBuf)>,
-    /// The clips whose files did not go, each until when.
-    resting: Vec<(ClipId, WallTime)>,
+    /// The clips whose files did not go, each until when and why.
+    resting: Vec<(ClipId, WallTime, Kept)>,
+    /// The clips whose files went since nothing was left.
+    done: usize,
 }
 
 impl Behind {
@@ -63,13 +66,16 @@ impl Behind {
         now: WallTime,
         left_alone: impl Fn(ClipId) -> bool,
     ) {
-        self.resting.retain(|(_, until)| *until > now);
+        if self.left() == 0 {
+            self.done = 0;
+        }
+        self.resting.retain(|(_, until, _)| *until > now);
         let is_behind = |entry: &ClipEntry, is_here| {
             CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target).is_some_and(|copy| {
                 holds_removed_input(entry, &copy) || !behind(entry, &copy, is_here).is_empty()
             })
         };
-        let resting = |clip| self.resting.iter().any(|(held, _)| *held == clip);
+        let resting = |clip| self.resting.iter().any(|(held, ..)| *held == clip);
         let all = here.iter().map(|entry| (entry, true));
         self.clips = all
             .chain(away.iter().map(|entry| (entry, false)))
@@ -84,15 +90,41 @@ impl Behind {
         &self.clips
     }
 
+    /// The clips whose files went since nothing was left.
+    pub const fn done(&self) -> usize {
+        self.done
+    }
+
+    /// The clips whose files are left, those that rest included.
+    pub const fn left(&self) -> usize {
+        self.clips.len() + self.resting.len()
+    }
+
+    /// The clips whose files did not go and rest.
+    pub const fn resting(&self) -> usize {
+        self.resting.len()
+    }
+
+    /// Why the last of them did not go.
+    pub fn why(&self) -> Option<String> {
+        self.resting.last().map(|(.., why)| why.said())
+    }
+
     /// The files of `clip` went.
     pub fn sent(&mut self, clip: ClipId) {
         self.clips.retain(|(held, _)| *held != clip);
+        self.done += 1;
     }
 
-    /// The files of `clip` did not go; no read before `until` lists it.
-    pub fn rests(&mut self, clip: ClipId, until: WallTime) {
-        self.sent(clip);
-        self.resting.push((clip, until));
+    /// The files of `clip` did not go, for `why`; no read before `until` lists it.
+    pub fn rests(&mut self, clip: ClipId, until: WallTime, why: Kept) {
+        self.clips.retain(|(held, _)| *held != clip);
+        self.resting.push((clip, until, why));
+    }
+
+    /// The user asks to try again: the next read lists what rests.
+    pub fn go_again(&mut self) {
+        self.resting.clear();
     }
 }
 

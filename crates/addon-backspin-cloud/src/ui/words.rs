@@ -1,47 +1,15 @@
 //! The page's sentences. Plain functions of the model, so their words are tested without a
 //! context.
 
-use bsp_addon::message::status::Activity;
 use bsp_i18n::{language, t};
 use ui_widgets::controls::chips::Tone;
 
-use super::{Model, Room};
+use super::Room;
 use crate::share::Quality;
 use crate::target::{FULL, HELD};
 
 /// A gigabyte as plans count it.
 const GB: u64 = 1_000_000_000;
-
-/// The state of the uploads in one line and its tone.
-pub(super) fn status(model: &Model, room: Room) -> (String, Tone) {
-    let status = &model.status;
-    let waiting = status.waiting;
-    match status.activity {
-        Activity::Working => {
-            let (done, total) =
-                model.flights.iter().fold((0_u64, 0_u64), |(done, total), flight| {
-                    (done.saturating_add(flight.done), total.saturating_add(flight.total))
-                });
-            let percent = done.saturating_mul(100) / total.max(1);
-            let clips = model.flights.len().max(1);
-            (t!("status.working", clips, percent, waiting), Tone::Accent)
-        }
-        Activity::Paused => (t!("status.paused", waiting), Tone::Neutral),
-        // The space's own line says why.
-        Activity::Stopped if room != Room::Fits => (t!("status.no_space", waiting), Tone::Warning),
-        Activity::Stopped => {
-            let why = status
-                .last_problem
-                .as_ref()
-                .map_or(t!("status.stopped"), |problem| problem.message.as_str());
-            (why.to_owned(), Tone::Error)
-        }
-        Activity::Waiting | Activity::Off => match &status.waits_for {
-            Some(why) => (t!("status.waits", why, waiting), Tone::Warning),
-            None => (t!("status.up_to_date").to_owned(), Tone::Success),
-        },
-    }
-}
 
 /// The used space ("120 GB of 250 GB used").
 pub(super) fn used((used, limit): (u64, u64)) -> String {

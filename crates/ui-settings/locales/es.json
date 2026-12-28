@@ -41,7 +41,7 @@
   "row": {
     "codec": "Codec",
     "codec_hint": "AV1 crea los archivos más pequeños. H.264 se reproduce en todas partes.",
-    "codec_also": "av1 hevc h.265 h.264 encoder",
+    "codec_also": "av1 hevc h.265 h.264 encoder probar prueba driver falló roto tarjeta gráfica gpu",
     "frame_rate": "FPS",
     "frame_rate_also": "fps",
     "resolution": "Resolución",
@@ -792,5 +792,13 @@
   },
   "language": {
     "system": "Idioma de Windows"
+  },
+  "codec_test": {
+    "works": "funciona",
+    "broken": "no funciona",
+    "running": "en prueba",
+    "start": "Probar codecs",
+    "broken_now": "{wanted} no funciona aquí; se graba en {used}.",
+    "none_works": "Ningún codec funciona. Actualiza el driver."
   }
 }

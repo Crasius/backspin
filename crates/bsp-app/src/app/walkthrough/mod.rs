@@ -6,7 +6,8 @@
 //! in the library head's state, what asks for frames, a shot start that changes no clip, the memory
 //! a left view gives back (`memory_walkthrough`), the hover preview that closes with its overlay
 //! (`preview_walkthrough`), the Settings sidebar's support link (`support_walkthrough`), the Games
-//! page's note that asks for a tip (`tip_walkthrough`), the language switched while the app runs
+//! page's note that asks for a tip (`tip_walkthrough`), the first start's setup
+//! (`setup_walkthrough`), the language switched while the app runs
 //! (`language_walkthrough`), the storage add-ons on the Storage page and in the quick settings
 //! (`places_walkthrough`), the move of clips from one of them to another (`moving_walkthrough`), a
 //! clip's public link (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
@@ -61,6 +62,7 @@ mod refused_walkthrough;
 mod retention_walkthrough;
 mod selection_walkthrough;
 mod settings_shots;
+mod setup_walkthrough;
 mod shot_walkthrough;
 mod shots_walkthrough;
 mod split_walkthrough;
@@ -218,7 +220,16 @@ impl World {
             steam: None,
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
-            buffer_drive: |_| Ok(()),
+            machine: ui_base::platform::Machine {
+                processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
+                memory: Some(bsp_model::units::ByteSize::from_gib(32).as_bytes()),
+                memory_mhz: Some(6000),
+                refresh_hz: Some(144),
+            },
+            buffer_drive: |_| {
+                let size = bsp_model::units::ByteSize::from_bytes(999_300_000_000);
+                Ok(bsp_store::Disk { kind: Some(bsp_store::DiskKind::Ssd), size })
+            },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
         }
@@ -560,17 +571,20 @@ fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
         || (*link == LinkState::Connected && app.link.status().is_none());
+    // A first start shows the library, and so scans it, only after the setup; the
+    // retention waits for that scan.
+    let is_unseen = app.setup.is_some() && app.retention.is_waiting();
     // The library under the stage takes its scans when it shows again.
-    let library_runs = !app.stage.is_open() && app.library.is_busy();
+    let library_runs = !app.stage.is_open() && !is_unseen && app.library.is_busy();
     // The settings take their loads' results only while a page of them shows.
-    let settings_load =
-        matches!(app.history.current(), Page::Settings(_)) && app.settings.is_loading();
+    let settings_load = (app.setup.is_some() || matches!(app.history.current(), Page::Settings(_)))
+        && app.settings.is_loading();
     link_runs
         || app.background.running() != 0
         || library_runs
         || app.stage.editor().is_busy()
-        || app.library.is_loading()
-        || app.retention.is_waiting()
+        || (!is_unseen && app.library.is_loading())
+        || (app.setup.is_none() && app.retention.is_waiting())
         || app.settings.is_saving()
         || settings_load
         || app.quick.pending.is_some()

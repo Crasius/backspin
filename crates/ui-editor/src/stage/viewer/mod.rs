@@ -20,6 +20,7 @@ mod cut;
 mod organize;
 mod panel;
 
+pub(super) use around::drag_panel;
 pub(super) use organize::{Organizer, Undo, reverse};
 pub use panel::CopyLine;
 

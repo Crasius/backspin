@@ -551,7 +551,8 @@ fn all_settings_and_add_a_game_land_on_their_pages() {
     open(&mut only_game);
     click_on(&mut only_game, Role::Button, ALL_SETTINGS.get());
     assert_eq!(only_game.page(), Page::Settings(games), "the game's own page");
-    assert!(only_game.harness.query_by_label_contains("Frame rate").is_some(), "its Recording tab");
+    let row = only_game.harness.query_by_role_and_label(Role::Label, "Frame rate");
+    assert!(row.is_some(), "its Recording tab");
     assert!(only_game.harness.query_by_role_and_label(Role::Button, ADD_GAME.get()).is_none());
     let mut add = started("quick-nav-add", None);
     open(&mut add);

@@ -18,11 +18,13 @@
 //! the timeline and for its hint or cut actions throughout a drag. A narrow player borrows
 //! the space under the second card for those actions.
 
-use egui::{Rect, pos2, vec2};
+use egui::{Rangef, Rect, pos2, vec2};
 use ui_theme::theme::tokens::{self, full, viewer};
 
 /// The side panel's width: 1440 less the room, the gap and the picture panel's 1140.
 pub const ASIDE: f32 = 256.0;
+/// The narrowest and the widest the user may drag the Viewer's panel (our own numbers).
+pub const PANEL_RANGE: Rangef = Rangef { min: 280.0, max: 620.0 };
 /// The bottom panel's least height: the strip, the gap and the control row inside its padding and
 /// border (159).
 pub const BOTTOM: f32 = 159.0;
@@ -117,11 +119,14 @@ impl Places {
         Self { head, picture, aside, bottom, strip, lane, controls, toasts: picture, around }
     }
 
-    /// The Viewer over the library in `rect`, the whole window (module doc).
-    pub fn overlay(rect: Rect, has_lane: bool) -> Self {
+    /// The Viewer over the library in `rect`, the whole window (module doc), its panel `wanted` wide
+    /// where the player keeps its least width beside it.
+    pub fn overlay(rect: Rect, has_lane: bool, wanted: f32) -> Self {
         let is_wide = rect.width() >= viewer::COMPACT_FROM;
         let (panel, gutter, inset) = if is_wide {
-            (viewer::PANEL, viewer::LANE, viewer::INSET)
+            let player = 2.0 * (viewer::LANE + viewer::CARD_PAD) + tokens::SPACE_L + CARD_LEAST;
+            let most = (rect.width() - player).max(viewer::PANEL);
+            (PANEL_RANGE.clamp(wanted).min(most), viewer::LANE, viewer::INSET)
         } else {
             (ASIDE, viewer::COMPACT_LANE, viewer::COMPACT_INSET)
         };
@@ -266,10 +271,13 @@ mod tests {
     #[test]
     fn viewer_cards_and_time_axis_do_not_move_or_overlap_at_either_breakpoint() {
         for width in (720..=1920).step_by(10) {
-            for has_lane in [false, true] {
+            let panels = [0.0, viewer::PANEL, 9000.0];
+            for (has_lane, panel) in
+                [false, true].into_iter().flat_map(|lane| panels.map(|panel| (lane, panel)))
+            {
                 let width = f32::from(u16::try_from(width).unwrap());
                 let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 480.0));
-                let places = Places::overlay(window, has_lane);
+                let places = Places::overlay(window, has_lane, panel);
                 let around = places.around;
                 assert!(window.contains_rect(around.card) && window.contains_rect(places.aside));
                 assert_eq!(around.card.y_range(), places.aside.y_range());

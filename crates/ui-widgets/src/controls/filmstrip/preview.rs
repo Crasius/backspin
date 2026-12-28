@@ -9,6 +9,8 @@
 //!   (its marker and label) at the right. It stands 16 above the strip, centred on its position and
 //!   kept inside the strip's width.
 //!
+//! Under either's words stands the moment's kill feed ([`super::feed`]), if it has one.
+//!
 //! A screen reader reads either as a tooltip: its time, and its moment after a comma.
 
 use egui::accesskit::Role;
@@ -20,6 +22,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole, full};
 use ui_theme::theme::{self, style};
 
+use super::feed::Feed;
 use crate::markers::{self, Mark};
 use crate::picture::{self, card};
 
@@ -42,7 +45,7 @@ pub fn preview_popup(
     id: Id,
     (x, strip_top): (f32, f32),
     frame: Option<TextureId>,
-    (time, moment): (&str, &str),
+    (time, moment, feed): (&str, &str, Feed<'_>),
 ) -> Rect {
     let palette = theme::palette(ctx);
     let pad = tokens::PREVIEW_PAD;
@@ -50,7 +53,13 @@ pub fn preview_popup(
     let words = text::normal_line_height(ctx, &TypeRole::Small.font());
     let size = vec2(
         tokens::PREVIEW.x + 2.0 * pad + 2.0,
-        pad + tokens::PREVIEW.y + POPUP_TEXT_TOP + words + POPUP_TEXT_BOTTOM + pad + 2.0,
+        pad + tokens::PREVIEW.y
+            + POPUP_TEXT_TOP
+            + words
+            + POPUP_TEXT_BOTTOM
+            + feed.height()
+            + pad
+            + 2.0,
     );
     let window = ctx.content_rect();
     let left =
@@ -58,7 +67,7 @@ pub fn preview_popup(
     let top = (strip_top - tokens::PREVIEW_GAP - size.y).max(window.top());
     let rect = Rect::from_min_size(pos2(left, top), size);
     Area::new(id).order(Order::Tooltip).fixed_pos(rect.min).interactable(false).show(ctx, |ui| {
-        read_as(ui, rect, (time, moment));
+        read_as(ui, rect, (time, moment, feed));
         let painter = ui.painter();
         let frame_shape = egui::Frame::new()
             .fill(palette.panel)
@@ -77,6 +86,9 @@ pub fn preview_popup(
         painter.galley(pos2(picture.left() + pad, row_top), time, palette.text_primary);
         let right = picture.right() - pad - moment.size().x;
         painter.galley(pos2(right, row_top), moment, palette.text_secondary);
+        let rows = pos2(picture.left() + pad, row_top + words + POPUP_TEXT_BOTTOM);
+        let rows = Rect::from_min_max(rows, pos2(picture.right() - pad, rect.bottom()));
+        feed.paint(ui, rows, &palette);
     });
     rect
 }
@@ -89,22 +101,24 @@ pub fn preview_card(
     id: Id,
     (x, strip): (f32, Rect),
     frame: Option<TextureId>,
-    (time, moment): (&str, Option<(Mark, &str)>),
+    (time, moment, feed): (&str, Option<(Mark, &str)>, Feed<'_>),
 ) -> Rect {
     let palette = picture::PALETTE;
-    let size =
-        vec2(full::PREVIEW_CARD, 2.0 * CARD_PAD + full::PREVIEW_FRAME.y + full::PREVIEW_FOOT);
+    let foot = full::PREVIEW_FRAME.y + full::PREVIEW_FOOT;
+    let size = vec2(full::PREVIEW_CARD, 2.0 * CARD_PAD + foot + feed.height());
     let left = (x - size.x / 2.0).clamp(strip.left(), (strip.right() - size.x).max(strip.left()));
     let rect = Rect::from_min_size(pos2(left, strip.top() - full::PREVIEW_ABOVE - size.y), size);
     Area::new(id).order(Order::Tooltip).fixed_pos(rect.min).interactable(false).show(ctx, |ui| {
-        read_as(ui, rect, (time, moment.map_or("", |(_, label)| label)));
+        read_as(ui, rect, (time, moment.map_or("", |(_, label)| label), feed));
         card::paint(ui.painter(), rect, card::POPUP);
         let picture = Rect::from_min_size(rect.min + vec2(CARD_PAD, CARD_PAD), full::PREVIEW_FRAME);
         ui.painter().add(framed(picture, CARD_FRAME_RADIUS, frame, palette.frame));
         let foot = Rect::from_min_max(
             pos2(picture.left() + FOOT_PAD, picture.bottom()),
-            pos2(picture.right() - FOOT_PAD, rect.bottom() - CARD_PAD),
+            pos2(picture.right() - FOOT_PAD, picture.bottom() + full::PREVIEW_FOOT),
         );
+        let rows = pos2(foot.right(), rect.bottom() - CARD_PAD);
+        feed.paint(ui, Rect::from_min_max(foot.left_bottom(), rows), &theme::DARK);
         let middle = |height: f32| foot.center().y - height / 2.0;
         let time = text::line(
             ui,
@@ -127,10 +141,14 @@ pub fn preview_card(
 }
 
 /// A screen reader's words for a preview in `rect`: its time, and its moment after a comma.
-fn read_as(ui: &mut egui::Ui, rect: Rect, (time, moment): (&str, &str)) {
+fn read_as(ui: &mut egui::Ui, rect: Rect, (time, moment, feed): (&str, &str, Feed<'_>)) {
     let read = ui.allocate_rect(rect, Sense::hover());
     read.widget_info(|| {
-        let words = if moment.is_empty() { time.to_owned() } else { format!("{time}, {moment}") };
+        let mut words =
+            if moment.is_empty() { time.to_owned() } else { format!("{time}, {moment}") };
+        if !feed.kills.is_empty() {
+            words = format!("{words}: {}", feed.said());
+        }
         WidgetInfo::labeled(Role::Tooltip, true, words)
     });
 }

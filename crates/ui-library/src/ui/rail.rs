@@ -115,6 +115,10 @@ pub fn marks(sections: &[Section], today: Day) -> Vec<Mark> {
     let mut month: Option<(i32, u8)> = None;
     for (index, section) in sections.iter().enumerate() {
         let day = section.day;
+        // A day of several matches is marked at its first.
+        if index.checked_sub(1).and_then(|at| sections.get(at)).is_some_and(|s| s.day == day) {
+            continue;
+        }
         if words::is_recent(day, today) {
             marks.push(Mark {
                 label: words::rail_label(day, today).to_owned(),
@@ -363,6 +367,8 @@ mod tests {
             count: String::new(),
             day: Day { year: 2026, month, day },
             range: 0..1,
+            group: None,
+            is_whole_day: true,
         }
     }
 
@@ -386,5 +392,13 @@ mod tests {
             [("Today", 0), ("Sat", 1), ("Fri", 2), ("Thu", 3), ("Nov", 4), ("Oct", 5), ("Sep", 7)]
                 .map(|(label, at)| (label.to_owned(), at))
         );
+    }
+
+    #[test]
+    fn a_day_of_several_matches_is_marked_once() {
+        let today = Day { year: 2026, month: 11, day: 8 };
+        let days = [section(11, 8), section(11, 8), section(11, 7), section(11, 7)];
+        let at: Vec<usize> = marks(&days, today).into_iter().map(|mark| mark.section).collect();
+        assert_eq!(at, [0, 2]);
     }
 }

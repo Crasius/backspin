@@ -54,7 +54,7 @@ pub(crate) fn head_button(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
 /// The integration port, checked when the user leaves its field.
 fn port(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, now: f64) {
     let field = Field::GsiPort;
-    let words = Words::new(PORT.get(), Some(t!("row.port_hint")));
+    let words = Words::new(PORT.get(), Some(t!("row.port_hint"))).about(t!("explain.port"));
     let mut typed = std::mem::take(&mut page.view.port);
     let left = card.row(ui, words, ui_theme::theme::tokens::SETTINGS_ROW, |ui, label| {
         let edit = egui::TextEdit::singleline(&mut typed).desired_width(PORT_WIDTH);

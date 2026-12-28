@@ -76,7 +76,7 @@ pub use gpu::GpuChoice;
 pub use hotkeys::{
     Hotkey, HotkeyAction, HotkeyInput, HotkeySettings, Modifiers, MouseButton, vk_name,
 };
-pub use library::{HoverPreview, LibrarySettings, LibrarySort, TileSize};
+pub use library::{HoverPreview, LibraryGroups, LibrarySettings, LibrarySort, TileSize};
 pub use overlay::OverlaySettings;
 pub use per_game::{AudioOverrides, GameField, GameOverrides, PerGameSettings, RecordingOverrides};
 pub use recording::RatePreset;

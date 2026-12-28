@@ -4,9 +4,12 @@
 //! have no board; and what the recorder's codec test found, with the user's own ask for one
 //! ([`test_codecs`]). The rules are `logic::fields`'; this reads the page's state for them.
 
+pub mod recommended;
+
 use bsp_i18n::t;
 use bsp_ipc::Command;
 use bsp_model::clip::VideoCodec;
+use bsp_model::control::codec_test::CodecVerdict;
 use bsp_model::control::{EncodeSupport, FullChroma};
 
 use super::SettingsPage;
@@ -39,6 +42,28 @@ pub(crate) fn encoder(page: &SettingsPage) -> Option<EncodeSupport> {
 pub(crate) fn test_codecs(ctx: &egui::Context, page: &mut SettingsPage) {
     let gpu = page.settings().general.gpu.clone();
     page.send_later(ctx, Command::TestCodecs { gpu });
+}
+
+/// Where the recorder's test of one codec stands, for the welcome of a first start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodecTest {
+    NotTested,
+    Running,
+    Found(CodecVerdict),
+}
+
+/// Where the test of `codec` stands on the card the page shows. A codec whose turn in the running
+/// test is still to come counts as running, unless an earlier test knows it.
+pub fn codec_test(page: &SettingsPage, codec: VideoCodec) -> CodecTest {
+    let Some(tests) = encoder(page).map(|encoder| encoder.tests) else {
+        return CodecTest::NotTested;
+    };
+    match tests.of(codec) {
+        _ if tests.running == Some(codec) => CodecTest::Running,
+        Some(verdict) => CodecTest::Found(verdict),
+        None if tests.running.is_some() => CodecTest::Running,
+        None => CodecTest::NotTested,
+    }
 }
 
 /// What the Codec row says in its hint's place when the codec test found the shown settings' codec

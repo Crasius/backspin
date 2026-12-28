@@ -13,14 +13,18 @@
 //!   span, moved to its own first frame, and what stood at the span's start at zero
 //!   ([`within`]).
 //!
-//! Stored shape: `{"at": <offset>, "state": "playing" | "over"}` and `{"at": <offset>, "facets":
-//! [...]}`; a clip without a course writes neither list.
+//! - **A joined file** (a match's highlights) shows moments one after another that were not played
+//!   so: each part says when its first picture was played, so what counts time in the game
+//!   (`super::streaks`) does not count the file's.
+//!
+//! Stored shape: `{"at": <offset>, "state": "playing" | "over"}`, `{"at": <offset>, "facets":
+//! [...]}` and `{"at": <offset>, "played": <unix ms>}`; a clip without a course writes no list.
 
 use serde::{Deserialize, Serialize};
 
 use super::Facet;
 use crate::event::RoundState;
-use crate::time::TimeSpan;
+use crate::time::{TimeSpan, WallTime};
 
 /// A round state from `at` on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,14 @@ pub struct RoundMark {
 pub struct MatchMark {
     pub at: TimeSpan,
     pub facets: Vec<Facet>,
+}
+
+/// A part of a joined file from `at` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartMark {
+    pub at: TimeSpan,
+    /// When its first picture was played.
+    pub played: WallTime,
 }
 
 /// Something of the course that stands from its time on.
@@ -54,6 +66,16 @@ impl Mark for RoundMark {
 }
 
 impl Mark for MatchMark {
+    fn at(&self) -> TimeSpan {
+        self.at
+    }
+
+    fn moved(self, at: TimeSpan) -> Self {
+        Self { at, ..self }
+    }
+}
+
+impl Mark for PartMark {
     fn at(&self) -> TimeSpan {
         self.at
     }

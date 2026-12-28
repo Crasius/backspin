@@ -69,6 +69,7 @@ fn clip(id: u128, game: &str, kind: ClipKind, markers: Vec<ClipMarker>) -> Clip 
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),
+        parts: Vec::new(),
         matches: Vec::new(),
     };
     sidecar.keep_markers(markers);

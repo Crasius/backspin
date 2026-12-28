@@ -12,9 +12,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use bsp_addon::message::action::REMOVE_FROM_PC;
+use bsp_addon::message::slot;
 use bsp_addon::message::{FromAddon, Outcome, ToAddon, Track};
 use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipCopy;
+use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::addons::Discovered;
@@ -493,6 +495,47 @@ fn a_clip_whose_addon_is_missing_says_which_addon_it_needs_and_dials_nothing() {
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.
 #[test]
+fn a_kill_that_names_nobody_in_the_list_is_left_out() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let person = |name: &str| slot::Portrait { file: "gone.png".into(), words: name.to_owned() };
+    let kill = |killer, victim| slot::FeedKill {
+        marker: "kill".to_owned(),
+        at: 10,
+        run: 0,
+        killer,
+        victim,
+        assists: vec![1, 77],
+    };
+    let clip = ClipId::from_u128(9);
+    let slot = bsp_addon::message::ClipSlot {
+        feed: Some(Arc::new(slot::Feed {
+            people: vec![person("Twitch"), person("Ashe")],
+            kills: vec![kill(Some(0), 1), kill(Some(9), 1), kill(None, 200), kill(None, 0)],
+        })),
+        ..bsp_addon::message::ClipSlot::upload(
+            clip.to_string(),
+            slot::Phase::Done,
+            String::new(),
+            slot::Tone::Neutral,
+        )
+    };
+    dial.push(FromAddon::Slots(vec![slot]));
+    let ctx = egui::Context::default();
+    let told: Vec<_> = super::ui::feed(&ctx, &addons, clip)
+        .into_iter()
+        .map(|told| {
+            (told.kill.killer.map(|one| one.name), told.kill.victim.name, told.kill.assists.len())
+        })
+        .collect();
+    let twitch = || "Twitch".to_owned();
+    assert_eq!(told, [(Some(twitch()), "Ashe".to_owned(), 1), (None, twitch(), 1)]);
+    assert!(super::ui::feed(&ctx, &addons, ClipId::from_u128(8)).is_empty());
+}
+
+#[test]
 fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
     let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
     let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
@@ -511,6 +554,9 @@ fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
         progress: None,
         phase: None,
         rate: None,
+        portrait: None,
+        group: None,
+        feed: None,
     };
     dial.push(FromAddon::Slots(vec![slot.clone()]));
     assert_eq!(addons.status(ID), Some(status));
@@ -578,4 +624,74 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     assert!(addons.answered(ID, &clips[0]) && addons.offers(&clips[0]).is_empty(), "not ask 1's");
     assert!(clips.iter().all(|clip| addons.answered(ID, clip)), "every clip's offer is kept");
     assert!(!addons.answered(ID, &stranger), "a clip the ask did not name");
+}
+
+/// The pictures of a match cross once, with one of its clips: every clip's group has them.
+#[test]
+fn a_groups_pictures_reach_every_clip_of_it() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let item = slot::Portrait { file: "3026.png".into(), words: "Guardian Angel".to_owned() };
+    let slot = |clip: u128, group: &str, pictures| {
+        let group = slot::Group {
+            id: group.to_owned(),
+            at: 0,
+            title: "Talon 23/14/13".to_owned(),
+            result: None,
+            details: "ARAM: Mayhem, 19 min".to_owned(),
+            pictures,
+        };
+        let clip = ClipId::from_u128(clip).to_string();
+        let done = (slot::Phase::Done, slot::Tone::Neutral);
+        bsp_addon::message::ClipSlot {
+            group: Some(group),
+            ..bsp_addon::message::ClipSlot::upload(clip, done.0, String::new(), done.1)
+        }
+    };
+    let slots =
+        vec![slot(1, "a", Vec::new()), slot(2, "a", vec![vec![item]]), slot(3, "b", Vec::new())];
+    dial.push(FromAddon::Slots(slots));
+    let groups = addons.groups();
+    let pictures = |clip| groups[&ClipId::from_u128(clip)].pictures.clone();
+    assert_eq!(pictures(1), [[("3026.png".into(), "Guardian Angel".to_owned())]]);
+    assert_eq!(pictures(2), pictures(1));
+    assert!(pictures(3).is_empty(), "another match");
+}
+
+/// A slot with only a line says what a clip is, not what runs on it: a job on the clip shows.
+#[test]
+fn a_line_that_only_describes_a_clip_hides_no_upload() {
+    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    addons.follow(&switched_on(ID));
+    ready(&addons, ID);
+    let line = bsp_addon::message::slot::SlotLine {
+        text: "Ahri 5/1/7, Victory".to_owned(),
+        tone: bsp_addon::message::slot::Tone::Neutral,
+    };
+    let slot = bsp_addon::message::ClipSlot {
+        clip: "09".to_owned(),
+        badge: None,
+        line: Some(line),
+        progress: None,
+        phase: None,
+        rate: None,
+        portrait: None,
+        group: None,
+        feed: None,
+    };
+    dial.push(FromAddon::Slots(vec![slot.clone()]));
+    assert_eq!(addons.live("09").map(|on| on.slot), Some(slot));
+    let progress = bsp_addon::message::Progress { done: 3, total: 9 };
+    dial.push(FromAddon::Status(bsp_addon::message::Status {
+        in_flight: Some(bsp_addon::message::status::InFlight {
+            clip: "09".to_owned(),
+            done: progress.done,
+            total: progress.total,
+        }),
+        ..Default::default()
+    }));
+    assert_eq!(addons.live("09").and_then(|on| on.slot.progress), Some(progress));
 }

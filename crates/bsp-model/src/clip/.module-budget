@@ -1,0 +1,1 @@
+One module per fact a clip's sidecar states or that is read off it (kinds, markers, facets, tags, the title, runs of kills, tallies): all describe the one Sidecar of clip.rs, and a sub-folder would only part a fact from the type that holds it.

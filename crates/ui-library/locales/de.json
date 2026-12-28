@@ -241,9 +241,12 @@
     "lies_in": "In {folder}"
   },
   "collections": {
+    "width": "Breite der Sammlungen",
     "title": "Sammlungen",
     "all": "Alle Clips",
     "all_count": "Alle Clips, {count}",
+    "plays": "Play of the game",
+    "plays_count": "Play of the game, {count}",
     "new_name": "Neue Sammlung",
     "new_tip": "Neue Sammlung (Strg+N)",
     "hide_tip": "Sammlungen ausblenden (Strg+B)",
@@ -295,6 +298,7 @@
     "loading": "Clips werden geladen…"
   },
   "details": {
+    "width": "Breite der Clipdetails",
     "title": "Clip-Details",
     "close": "Details schließen",
     "name_label": "Name",
@@ -341,6 +345,28 @@
     "find": "In der Liste suchen",
     "save": "Als Sammlung speichern",
     "no_match": "Kein Treffer"
+  },
+  "line": {
+    "back": "Vorherige Clips",
+    "next": "Weitere Clips",
+    "back_name": "Vorherige Clips, {title}",
+    "next_name": "Weitere Clips, {title}"
+  },
+  "look": {
+    "button": "Ansicht",
+    "name": "Ansicht ändern",
+    "shows": "Anzeigen",
+    "size": "Clipgröße",
+    "line": "Matches in einer Zeile"
+  },
+  "history": {
+    "play": "Play of the Game öffnen",
+    "by_game": "Nach Spiel trennen",
+    "title": "Matchverlauf",
+    "count": "Matchverlauf, {count, plural, one {1 Match} other {{count} Matches}}",
+    "search": "Matches suchen",
+    "none": "Kein Match gefunden.",
+    "day": "{count, plural, one {1 Match} other {{count} Matches}}, {wins, plural, one {1 Sieg} other {{wins} Siege}}"
   },
   "head": {
     "search": "Clips oder Tags suchen",

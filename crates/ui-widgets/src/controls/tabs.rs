@@ -31,6 +31,9 @@ use crate::layout::row;
 /// Height of a tab row and thickness of the chosen tab's line.
 pub const TAB_HEIGHT: f32 = 36.0;
 const UNDERLINE: f32 = 2.0;
+/// The dot on a marked part: its radius, and its middle from the part's corner (our own numbers).
+const MARK: f32 = 2.5;
+const MARK_INSET: f32 = 5.0;
 
 /// A segmented control's look (module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +154,18 @@ pub fn tabs(ui: &mut Ui, id: Id, labels: &[&str], selected: &mut usize) -> bool 
 /// first while none is chosen; the arrows choose the part before or after it, round at the ends,
 /// and take the focus along. A click chooses without taking the focus.
 pub fn segmented(ui: &mut Ui, look: Segments, labels: &[&str], selected: &mut usize) -> bool {
+    segmented_marked(ui, look, labels, selected, None)
+}
+
+/// [`segmented`] with an orange dot on the part `marked` names, which says why under the pointer and
+/// to a screen reader ("Recommended").
+pub fn segmented_marked(
+    ui: &mut Ui,
+    look: Segments,
+    labels: &[&str],
+    selected: &mut usize,
+    marked: Option<(usize, &str)>,
+) -> bool {
     let look = look.look();
     let chosen = *selected;
     let parts = ground(ui, labels, look, |index| index == chosen);
@@ -174,6 +189,13 @@ pub fn segmented(ui: &mut Ui, look: Segments, labels: &[&str], selected: &mut us
             stepped_to = arrow_step(ui, response.id, index, labels.len());
         }
         paint_segment(ui, &response, rect, (label, is_selected));
+        if let Some((_, why)) = marked.filter(|(at, _)| *at == index) {
+            let ink = theme::palette(ui.ctx()).markers.one_tap;
+            let at = rect.right_top() + vec2(-MARK_INSET, MARK_INSET);
+            ui.painter().circle_filled(at, MARK, ink);
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(why));
+            response.on_hover_text(why);
+        }
     }
     if let Some((to, label)) = stepped_to.and_then(|to| Some((to, *labels.get(to)?))) {
         *selected = to;
@@ -321,8 +343,20 @@ mod tests {
 
     use ui_theme::theme::tokens;
 
-    use super::{Segments, segmented, segmented_multi, segmented_width, tabs};
+    use super::{Segments, segmented, segmented_marked, segmented_multi, segmented_width, tabs};
     use crate::controls::buttons::Button;
+
+    #[test]
+    fn the_marked_part_says_why_and_no_other() {
+        let mut harness =
+            Harness::builder().with_context_setup(ui_theme::test_support::install).build_ui(|ui| {
+                let marked = Some((1, "Recommended"));
+                segmented_marked(ui, Segments::Row, &["30", "60"], &mut 0, marked);
+            });
+        harness.run();
+        let why = |label| harness.get_by_label(label).accesskit_node().description();
+        assert_eq!((why("30"), why("60").as_deref()), (None, Some("Recommended")));
+    }
 
     #[test]
     fn a_click_changes_the_choice_and_the_selected_state_follows() {

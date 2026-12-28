@@ -38,8 +38,8 @@ use egui_kittest::kittest::Queryable;
 use ui_base::runtime::{Background, WORKER_THREADS};
 use ui_library::logic::filter::Filter;
 use ui_library::{
-    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources,
-    Unplayable, View,
+    Action, Copies, DrawnCard, Group, HoverPreview, Library, Live, Offer, PictureSource, Played,
+    Sources, Unplayable, View,
 };
 use ui_theme::keys;
 use ui_theme::test_support::wait::Wakes;
@@ -236,6 +236,7 @@ impl Clip {
             input_removed: false,
             collections: self.collections.clone(),
             rounds: Vec::new(),
+            parts: Vec::new(),
             matches: Vec::new(),
         };
         sidecar.keep_markers(self.markers.clone());
@@ -370,9 +371,24 @@ pub struct FakeCopies {
     pub live: HashMap<ClipId, Live>,
     pub unreachable: HashMap<ClipId, String>,
     pub offers: HashMap<ClipId, Vec<Offer>>,
+    pub groups: HashMap<ClipId, Group>,
+    pub history: Vec<Played>,
+    pub key: u64,
 }
 
 impl Copies for FakeCopies {
+    fn groups(&self) -> HashMap<ClipId, Group> {
+        self.groups.clone()
+    }
+
+    fn history(&self) -> Vec<Played> {
+        self.history.clone()
+    }
+
+    fn groups_key(&self) -> u64 {
+        self.key
+    }
+
     fn live(&self, clip: ClipId) -> Option<Live> {
         self.live.get(&clip).cloned()
     }
@@ -524,6 +540,9 @@ impl App {
         for action in &view.actions {
             if let Action::TileSize(size) = action {
                 app.settings.tile_size = *size;
+            }
+            if let Action::MatchLine(on) = action {
+                app.settings.match_line = *on;
             }
         }
         app.actions.extend(view.actions);

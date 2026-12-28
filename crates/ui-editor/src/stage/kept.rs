@@ -5,6 +5,7 @@
 use bsp_model::clip::AudioTrackKind;
 use serde::{Deserialize, Deserializer, Serialize};
 use ui_player::{Listening, Speed};
+use ui_theme::theme::tokens::viewer;
 
 /// The level the user set for a kind of track; it carries over to the next clip, and the app keeps
 /// it across starts in its UI state file (`Editor::levels`).
@@ -19,7 +20,7 @@ pub struct TrackLevel {
 
 /// What the user hears and how fast it plays: the player's listening level and speed, and Trim's
 /// "Snap to moments" and Loop. They carry over to the next clip, and the app keeps them across
-/// starts in its UI state file (`Editor::playback`).
+/// starts in its UI state file (`Editor::playback`), with the width of the Viewer's panel.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playback {
@@ -34,12 +35,14 @@ pub struct Playback {
     pub snap: bool,
     /// Trim plays its kept part round and round; off unless the user turns it on.
     pub loops: bool,
+    /// The width of the Viewer's panel (`layout::PANEL_RANGE`).
+    pub panel: f32,
 }
 
 impl Default for Playback {
     fn default() -> Self {
         let Listening { volume, muted } = Listening::default();
-        Self { volume, muted, speed: Speed::NORMAL, snap: true, loops: false }
+        Self { volume, muted, speed: Speed::NORMAL, snap: true, loops: false, panel: viewer::PANEL }
     }
 }
 
@@ -51,6 +54,7 @@ impl Playback {
             && self.speed == other.speed
             && self.snap == other.snap
             && self.loops == other.loops
+            && self.panel.to_bits() == other.panel.to_bits()
     }
 }
 

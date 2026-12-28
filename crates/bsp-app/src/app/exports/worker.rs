@@ -202,6 +202,7 @@ fn supervise(order: &Order, job_dir: &Path, tell: &Tell, input: &Input) {
         video: make.video,
         sound: make.sound.clone(),
         overlay: make.overlay.clone(),
+        cover: None,
     };
     let (job_file, mut worker) = match start(job_dir, &job) {
         Ok(started) => started,
@@ -257,6 +258,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            cover: None,
         };
         let folder = dir.join("local");
         let file = JobFile::write(&folder, &job).unwrap();

@@ -43,10 +43,12 @@ pub use addon::{
 pub use client::{BUSY_WAIT, ClientEvent, DisconnectReason, IpcClient, PipeClient, PipeEvent};
 pub use instance::{APP, RECORDER, SingleInstance};
 pub use protocol::export::{
+    Cover, EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice,
+};
+pub use protocol::export::{
     DecodeLack, EXPORT_PAUSE, EXPORT_RESUME, ExportStep, GAIN_UNCHANGED, SoundAsk, Undecodable,
     VideoAsk,
 };
-pub use protocol::export::{EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
 pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,

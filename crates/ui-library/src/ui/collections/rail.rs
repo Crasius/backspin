@@ -1,5 +1,5 @@
-//! The collections rail: "Collections" with New and Hide, All clips with the library's count, a
-//! line, then the tree, each row with its caret, its mark (a stack, or a funnel for a collection
+//! The collections rail: "Collections" with New and Hide, All clips with the library's count, the
+//! plays of the game and the match history where there are any, a line, then the tree, each row with its caret, its mark (a stack, or a funnel for a collection
 //! with rules), its name and its count with its sub-collections'.
 //!
 //! - **A click picks** the row's collection (the wall shows it); a double click or F2 renames
@@ -20,6 +20,7 @@
 //! the collections, never per frame (`crate::logic::collections::Index`).
 
 use bsp_i18n::t;
+use bsp_model::clip::tags::PLAY;
 use bsp_model::collection::{Collection, CollectionId};
 use egui::accesskit::Role;
 use egui::{
@@ -58,6 +59,10 @@ const TOOL: f32 = 24.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RowKey {
     All,
+    /// The plays of the game: the clips with their tag.
+    Plays,
+    /// The match history in the wall's place (`super::history`).
+    History,
     Collection(CollectionId),
 }
 
@@ -90,6 +95,8 @@ impl RailState {
 /// What the user did on the rail this frame.
 pub(super) enum Act {
     Pick(Option<CollectionId>),
+    Plays,
+    History,
     Fold(CollectionId),
     New(Option<CollectionId>),
     Rename(CollectionId),
@@ -189,24 +196,9 @@ fn visible(page: &Page<'_>) -> Vec<Row> {
 
 fn rows(ui: &mut Ui, page: &mut Page<'_>, palette: &Palette, acts: &mut Vec<Act>) {
     let width = ui.available_width();
-    let picked = page.filter.collection;
-    let all = ui.allocate_space(vec2(width, ROW)).1.shrink2(vec2(SIDE, 0.0));
-    let count = page.model.shown().len().to_string();
-    let response = ui.interact(all, row_id(RowKey::All), Sense::click());
-    let look = Look { name: t!("collections.all"), count: &count, is_picked: picked.is_none() };
-    paint_row(ui, &response, palette, &look, NAME_X - INDENT - 5.0);
-    response.widget_info(|| {
-        WidgetInfo::selected(
-            Role::TreeItem,
-            true,
-            picked.is_none(),
-            t!("collections.all_count", count = &count),
-        )
-    });
-    take_focus(page, &response, RowKey::All);
-    if response.clicked() {
-        acts.push(Act::Pick(None));
-    }
+    let own = own_rows(page);
+    let responses: Vec<Response> =
+        own.iter().map(|row| own_row(ui, page, *row, palette, acts)).collect();
     let (_, line) = ui.allocate_space(vec2(width, LINE_ROOM));
     let shown = visible(page);
     // The line parts All clips from the collections: without one under it, it parts nothing.
@@ -215,10 +207,14 @@ fn rows(ui: &mut Ui, page: &mut Page<'_>, palette: &Palette, acts: &mut Vec<Act>
         let x = line.left() + SIDE + 8.0..=line.right() - SIDE - 8.0;
         ui.painter().hline(x, y, Stroke::new(1.0, palette.line));
     }
-    let keys: Vec<RowKey> = std::iter::once(RowKey::All)
+    let keys: Vec<RowKey> = own
+        .iter()
+        .map(|(key, _)| *key)
         .chain(shown.iter().map(|row| RowKey::Collection(row.id)))
         .collect();
-    row_keys(ui, &response, page, (RowKey::All, &keys), acts);
+    for (response, (key, _)) in responses.iter().zip(&own) {
+        row_keys(ui, response, page, (*key, &keys), acts);
+    }
     for row in &shown {
         let rect = ui.allocate_space(vec2(width, ROW)).1.shrink2(vec2(SIDE, 0.0));
         tree_row(ui, rect, page, row, palette, acts);
@@ -263,6 +259,58 @@ fn paint_row(ui: &Ui, response: &Response, palette: &Palette, look: &Look<'_>, n
     focus::ring_inside(ui, response, rect, tokens::RADIUS_SMALL);
 }
 
+/// Whether the wall shows the plays of the game.
+fn is_plays(page: &Page<'_>) -> bool {
+    page.filter.collection.is_none() && page.filter.tag.as_deref() == Some(PLAY)
+}
+
+/// The library's own rows over the collections: All clips, and the plays of the game and the match
+/// history while there is one.
+fn own_rows(page: &Page<'_>) -> Vec<(RowKey, usize)> {
+    let plays = page.tags.by_use().iter().find(|used| used.tag == PLAY);
+    let plays = plays.map_or(0, |used| used.clips);
+    let rest = [(RowKey::Plays, plays), (RowKey::History, page.history.count())];
+    let all = (RowKey::All, page.model.shown().len());
+    std::iter::once(all).chain(rest.into_iter().filter(|(_, count)| *count > 0)).collect()
+}
+
+/// One of [`own_rows`]: the name, and what a screen reader hears.
+fn own_row(
+    ui: &mut Ui,
+    page: &mut Page<'_>,
+    (key, count): (RowKey, usize),
+    palette: &Palette,
+    acts: &mut Vec<Act>,
+) -> Response {
+    let rect = ui.allocate_space(vec2(ui.available_width(), ROW)).1.shrink2(vec2(SIDE, 0.0));
+    let is_history = super::history::is_open(page);
+    let count_text = count.to_string();
+    let (name, spoken, is_picked, act) = match key {
+        RowKey::History => {
+            let spoken = t!("history.count", count);
+            (t!("history.title"), spoken, is_history, Act::History)
+        }
+        RowKey::Plays => {
+            let spoken = t!("collections.plays_count", count = &count_text);
+            (t!("collections.plays"), spoken, !is_history && is_plays(page), Act::Plays)
+        }
+        RowKey::All | RowKey::Collection(_) => {
+            let is_picked = !is_history && page.filter.collection.is_none() && !is_plays(page);
+            let spoken = t!("collections.all_count", count = &count_text);
+            (t!("collections.all"), spoken, is_picked, Act::Pick(None))
+        }
+    };
+    let response = ui.interact(rect, row_id(key), Sense::click());
+    let look = Look { name, count: &count_text, is_picked };
+    paint_row(ui, &response, palette, &look, NAME_X - INDENT - 5.0);
+    response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, is_picked, &spoken));
+    take_focus(page, &response, key);
+    if response.clicked() {
+        acts.push(act);
+    }
+    response
+}
+
 fn take_focus(page: &mut Page<'_>, response: &Response, key: RowKey) {
     if page.state.collections.rail.focus == Some(key) {
         page.state.collections.rail.focus = None;
@@ -295,7 +343,7 @@ fn tree_row(
     response.dnd_set_drag_payload(Dragged::Collection(id));
     let count = page.shelf.index.count(id);
     let count_text = count.to_string();
-    let is_picked = page.filter.collection == Some(id);
+    let is_picked = page.filter.collection == Some(id) && !super::history::is_open(page);
     let is_lit = response.hovered() || response.has_focus() || menu::is_open(ui, &response);
     let has_tools = is_lit && !is_renaming && page.shelf.can_change();
     let shown_count = if has_tools || is_renaming { "" } else { count_text.as_str() };
@@ -458,7 +506,7 @@ fn row_keys(
     let collections = page.shelf.collections();
     let id = match key {
         RowKey::Collection(id) => Some(id),
-        RowKey::All => None,
+        RowKey::All | RowKey::Plays | RowKey::History => None,
     };
     if let Some(id) = id
         && let Some(held) = collections.get(id)
@@ -520,7 +568,11 @@ fn row_keys(
         page.state.collections.rail.focus = at.checked_sub(1).and_then(|at| keys.get(at)).copied();
     }
     if pressed(Modifiers::NONE, Key::Enter) || pressed(Modifiers::NONE, Key::Space) {
-        acts.push(Act::Pick(id));
+        acts.push(match key {
+            RowKey::Plays => Act::Plays,
+            RowKey::History => Act::History,
+            RowKey::All | RowKey::Collection(_) => Act::Pick(id),
+        });
     }
     if page.state.collections.rail.focus.is_some() {
         focus::use_keyboard(ui.ctx());
@@ -532,8 +584,18 @@ fn answer(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>, now: f64, act: Act)
     match act {
         Act::Pick(id) => {
             page.filter.collection = id;
+            // The plays' row is left with its tag.
+            page.filter.tag.take_if(|tag| tag == PLAY);
             page.state.selection.clear();
+            page.state.history.set_open(false);
         }
+        Act::Plays => {
+            page.filter.collection = None;
+            page.filter.tag = Some(PLAY.to_owned());
+            page.state.selection.clear();
+            page.state.history.set_open(false);
+        }
+        Act::History => page.state.history.set_open(true),
         Act::Fold(id) => {
             let folded = &mut page.state.collections.folded;
             if !folded.remove(&id) {

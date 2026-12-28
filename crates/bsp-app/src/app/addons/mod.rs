@@ -57,18 +57,20 @@ pub(in crate::app) mod fake_sheet;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use bsp_addon::manifest::ViewKind;
 use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
+use bsp_addon::message::slot::{Feed, Tone};
 use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
 use bsp_i18n::{Kept, kept, language, text};
 use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipCopy;
-use bsp_model::time::Clock;
+use bsp_model::ids::ClipId;
+use bsp_model::time::{Clock, WallTime};
 use bsp_store::addons::{Discovered, UsableAddons};
 use bsp_store::library::ClipEntry;
 
@@ -129,6 +131,23 @@ pub fn needs_addon(copy: &ClipCopy, found: &[Discovered]) -> Kept {
             let name = found.manifest.as_ref().map_or(id, |manifest| manifest.name_in(tag));
             kept!("addons.needed", place = &copy.label, name = name)
         }
+    }
+}
+
+/// A match as an add-on tells it, in the library's words; the picture is its teller's.
+fn in_words(group: &bsp_addon::message::slot::Group) -> ui_library::Group {
+    let set = |set: &Vec<bsp_addon::message::slot::Portrait>| {
+        set.iter().map(|one| (one.file.clone(), one.words.clone())).collect()
+    };
+    let result = group.result.as_ref();
+    ui_library::Group {
+        id: group.id.clone(),
+        at: WallTime::from_unix_millis(group.at),
+        title: group.title.clone(),
+        result: result.map(|result| (result.text.clone(), result.tone == Tone::Good)),
+        details: group.details.clone(),
+        picture: None,
+        pictures: group.pictures.iter().map(set).collect(),
     }
 }
 
@@ -408,7 +427,8 @@ impl Addons {
 
     /// What runs on `clip` now (module doc), in this order: the user's upload until its add-on's
     /// next slots, an add-on's slot, a job of the app's, an add-on's upload in flight by its
-    /// status; `None` while nothing does.
+    /// status, and last a slot with only a line, which describes the clip; `None` while nothing
+    /// does.
     pub fn live(&self, clip: &str) -> Option<OnClip> {
         let done_at = self.moments.iter().find(|(held, _)| held == clip).map(|(_, at)| *at);
         let on =
@@ -420,6 +440,9 @@ impl Addons {
             progress,
             phase,
             rate: None,
+            portrait: None,
+            group: None,
+            feed: None,
         };
         for link in &self.links {
             let board = link.board();
@@ -427,9 +450,15 @@ impl Addons {
                 return Some(on(link, bare(Some(Phase::Queued), None)));
             }
         }
+        let describes = |slot: &ClipSlot| {
+            slot.badge.is_none() && slot.progress.is_none() && slot.phase.is_none()
+        };
+        let slot_of = |link: &Link, quiet: bool| {
+            let board = link.board();
+            board.slots.iter().find(|s| s.clip == clip && describes(s) == quiet).cloned()
+        };
         for link in &self.links {
-            let slot = link.board().slots.iter().find(|slot| slot.clip == clip).cloned();
-            if let Some(slot) = slot {
+            if let Some(slot) = slot_of(link, false) {
                 return Some(on(link, slot));
             }
         }
@@ -440,10 +469,75 @@ impl Addons {
                 return Some(on(link, bare(None, Some(progress))));
             }
         }
-        self.links.iter().find_map(|link| {
+        let flying = self.links.iter().find_map(|link| {
             let flight = link.board().status.as_ref()?.in_flight.clone()?;
             let progress = Some(Progress { done: flight.done, total: flight.total });
             (flight.clip == clip).then(|| on(link, bare(Some(Phase::Going), progress)))
+        });
+        flying.or_else(|| self.links.iter().find_map(|link| Some(on(link, slot_of(link, true)?))))
+    }
+
+    /// The match the add-ons name for each clip, in the library's words.
+    pub fn groups(&self) -> HashMap<ClipId, ui_library::Group> {
+        let mut groups: HashMap<ClipId, ui_library::Group> = HashMap::new();
+        for link in &self.links {
+            for slot in &link.board().slots {
+                let (Some(group), Ok(clip)) = (&slot.group, slot.clip.parse()) else {
+                    continue;
+                };
+                groups.entry(clip).or_insert_with(|| ui_library::Group {
+                    picture: slot.portrait.as_ref().map(|portrait| portrait.file.clone()),
+                    ..in_words(group)
+                });
+            }
+        }
+        // One clip carries them for its whole group.
+        let carried = groups.values().filter(|group| !group.pictures.is_empty());
+        let carried: HashMap<String, _> =
+            carried.map(|group| (group.id.clone(), group.pictures.clone())).collect();
+        for group in groups.values_mut() {
+            if let Some(pictures) = carried.get(&group.id) {
+                group.pictures.clone_from(pictures);
+            }
+        }
+        groups
+    }
+
+    /// Every match the add-ons know, in the library's words.
+    pub fn history(&self) -> Vec<ui_library::Played> {
+        let mut history = Vec::new();
+        for link in &self.links {
+            let board = link.board();
+            history.extend(board.matches.iter().map(|found| ui_library::Played {
+                group: ui_library::Group {
+                    picture: found.picture.clone(),
+                    ..in_words(&found.group)
+                },
+                game: found.game.clone(),
+                score: found.score.clone(),
+                logo: found.logo.clone(),
+            }));
+        }
+        history
+    }
+
+    /// Who killed whom in `clip`, as the first add-on that knows tells it.
+    pub fn feed(&self, clip: &str) -> Option<Arc<Feed>> {
+        self.links.iter().find_map(|link| {
+            let board = link.board();
+            let slot = board.slots.iter().find(|slot| slot.clip == clip && slot.feed.is_some())?;
+            slot.feed.clone()
+        })
+    }
+
+    /// Another number whenever slots or matches came or went.
+    pub fn groups_key(&self) -> u64 {
+        self.links.iter().fold(0, |key: u64, link| {
+            let board = link.board();
+            let seen = board.slots_seen + board.matches_seen;
+            let is_empty = board.slots.is_empty() && board.matches.is_empty();
+            let of_link = seen.wrapping_mul(2) + u64::from(is_empty);
+            key.wrapping_mul(1_000_003).wrapping_add(of_link)
         })
     }
 

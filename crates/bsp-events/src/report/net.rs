@@ -178,6 +178,15 @@ impl Resolver for Ipv4First {
     }
 }
 
+/// `loopback_get` with the report's own bounds, for a program outside this crate.
+pub fn loopback_body(
+    at: (u16, &[u8]),
+    path: &str,
+    header: (&str, &str),
+) -> Result<Vec<u8>, GetError> {
+    loopback_get(at, path, header, Timeouts::LOOPBACK)
+}
+
 /// The body of a GET of `path` on `127.0.0.1:port` with `header`, when the API whose
 /// certificate chains to `root_pem` answers 200 (module doc, Loopback); else the client's error.
 pub(super) fn loopback_get(

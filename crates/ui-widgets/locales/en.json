@@ -70,5 +70,12 @@
     "copy_details": "Copy details",
     "dismiss": "Dismiss",
     "failed": "{label} did not work: {reason}."
+  },
+  "feed": {
+    "killed": "{killer} killed {victim}",
+    "died": "{victim} died"
+  },
+  "info": {
+    "about": "What is this: {name}"
   }
 }

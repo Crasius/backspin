@@ -23,6 +23,8 @@
 //!   frame (`super::control`); while it waits there the decoder fills the pool and comes to
 //!   rest, and the encoder session stays open.
 
+pub(super) mod cover;
+
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
@@ -41,6 +43,7 @@ use super::scale::Scaler;
 use super::source::{Clip, Input};
 use super::spool::{Spool, SpoolReader};
 use super::{Event, ExportError, Progress, Step, TOLD_EVERY, Timings};
+use cover::Title;
 
 /// The decoded frames the decoder may hold in video memory at once: those a send hands out
 /// before the decoder's thread reads them back. Ours: a stream without reordering hands out one
@@ -89,6 +92,7 @@ pub(crate) struct Pass<'a> {
     pub clip: &'a Clip,
     pub pick: &'a Pick,
     pub overlay: Option<&'a mut Overlay>,
+    pub title: Option<&'a Title>,
     pub scaled: Option<&'a mut Scaled>,
     pub clock: &'a dyn Clock,
     pub control: &'a Control,
@@ -189,6 +193,10 @@ impl Frames<'_, '_> {
             let at_ms = overlay.input.track_ms(clip.presented_at(clip.first + presented));
             let track = overlay.input.track_at(at_ms)?;
             overlay.painter.paint(track, at_ms, picture);
+        }
+        if let Some(title) = self.pass.title {
+            let at = clip.presented_at(clip.first + presented) - clip.presented_at(clip.first);
+            title.paint(at, clip.length() - at, picture);
         }
         let painted = clock.now();
         let picture: &Nv12 = match &mut self.pass.scaled {

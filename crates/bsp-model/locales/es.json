@@ -196,31 +196,31 @@
     "shift": "Mayús",
     "win": "Win",
     "mouse": {
-      "middle": "Botón\u00a0central",
-      "x1": "Mouse\u00a04",
-      "x2": "Mouse\u00a05"
+      "middle": "Botón central",
+      "x1": "Mouse 4",
+      "x2": "Mouse 5"
     },
     "backspace": "Retroceso",
     "tab": "Tab",
     "enter": "Enter",
     "pause": "Pausa",
-    "caps_lock": "Bloq\u00a0Mayús",
+    "caps_lock": "Bloq Mayús",
     "esc": "Esc",
     "space": "Espacio",
-    "page_up": "Re\u00a0Pág",
-    "page_down": "Av\u00a0Pág",
+    "page_up": "Re Pág",
+    "page_down": "Av Pág",
     "end": "Fin",
     "home": "Inicio",
     "left": "Izquierda",
     "up": "Arriba",
     "right": "Derecha",
     "down": "Abajo",
-    "print_screen": "Impr\u00a0Pant",
+    "print_screen": "Impr Pant",
     "insert": "Insert",
     "delete": "Supr",
-    "num_lock": "Bloq\u00a0Num",
-    "scroll_lock": "Bloq\u00a0Despl",
-    "other": "Tecla\u00a0{code}"
+    "num_lock": "Bloq Num",
+    "scroll_lock": "Bloq Despl",
+    "other": "Tecla {code}"
   },
   "change": {
     "next_use": "Se aplica desde el próximo uso",
@@ -259,6 +259,10 @@
       "newest": "Más recientes primero",
       "oldest": "Más antiguos primero"
     },
+    "groups": {
+      "match": "Partida",
+      "day": "Día"
+    },
     "tiles": {
       "smallest": "Muy pequeño",
       "small": "Pequeño",
@@ -277,5 +281,12 @@
     "high": "Alta",
     "off": "No",
     "count": "{count, plural, one {# región} many {# regiones} other {# regiones}}"
+  },
+  "streaks": {
+    "kill": "Kill",
+    "double": "Double kill",
+    "triple": "Triple kill",
+    "quadra": "Quadra kill",
+    "penta": "¡Pentakill!"
   }
 }

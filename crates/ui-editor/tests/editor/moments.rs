@@ -61,7 +61,7 @@ fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
     rig.open_entry(entry.clone());
 
     assert_eq!(rows(&rig), HEADSHOTS, "the Viewer's list: one row per kill");
-    assert_eq!(plates(&rig), (4, 0), "the strip: one round plate per kill, no count on any");
+    assert_eq!(plates(&rig), (3, 1), "the strip: one plate per kill, the run's name on its last");
 
     for landing in LANDINGS {
         rig.press(Key::L);
@@ -76,7 +76,7 @@ fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
     rig.harness.get_by_role_and_label(Role::Button, "Full screen").click();
     rig.harness.run_steps(2);
     assert!(rig.shell().editor().is_fullscreen());
-    assert_eq!(plates(&rig), (4, 0), "the same plates in full screen");
+    assert_eq!(plates(&rig), (3, 1), "the same plates in full screen");
     rig.harness.get_by_role_and_label(Role::Button, "Moments").click();
     rig.harness.run_steps(2);
     assert_eq!(rows(&rig), HEADSHOTS, "the Moments popup: one row per kill");

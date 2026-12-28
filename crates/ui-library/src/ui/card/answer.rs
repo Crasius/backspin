@@ -134,8 +134,10 @@ pub(in crate::ui) fn answer(
             page.state.selection.range(&order, clip, is_added);
         }
         Ask::Extend(step) => {
-            let to = neighbour(layout, place, step).and_then(|to| clip_at(page, to));
-            if let Some(to) = to {
+            let next = neighbour(layout, place, step);
+            let to = next.and_then(|to| Some((to, clip_at(page, to)?)));
+            if let Some((next, to)) = to {
+                crate::ui::grid::reveal_in_line(ctx, page, layout, next);
                 let order = reading_order(page, layout);
                 page.state.selection.extend(&order, clip, to);
                 ctx.memory_mut(|memory| memory.request_focus(tile::tile_id(to)));
@@ -290,6 +292,7 @@ fn neighbour(layout: &Layout, place: usize, step: Step) -> Option<usize> {
             let is_beyond = |y: f32| if step == Step::Up { y < at.y - 1.0 } else { y > at.y + 1.0 };
             layout
                 .places()
+                .filter(|other| layout.is_in_view(*other))
                 .filter_map(|other| Some((other, layout.tile_rect(other, Pos2::ZERO)?.0)))
                 .filter(|(_, rect)| is_beyond(rect.center().y))
                 .min_by(|(_, a), (_, b)| {

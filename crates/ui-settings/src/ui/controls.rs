@@ -15,7 +15,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::menu::{self, Entry};
+use ui_widgets::controls::menu::{self, Entry, State};
 use ui_widgets::controls::{dropdown, number, slider, tabs, toggles};
 use ui_widgets::focus;
 use ui_widgets::layout::column;
@@ -53,7 +53,7 @@ fn list(ui: &Ui, owner: &Response, choices: &Choices) -> Option<usize> {
         .enumerate()
         .map(|(index, (words, mark))| {
             let entry = Entry::check(words, choices.selected == Some(index));
-            if mark.is_empty() { entry } else { entry.shortcut(mark) }
+            if mark.is_empty() { entry } else { entry.state(State::Word(mark)) }
         })
         .collect();
     menu::context_menu(ui, owner, &entries).filter(|index| choices.selected != Some(*index))
@@ -81,8 +81,19 @@ pub(crate) fn switch(ui: &mut Ui, on: &mut bool, (name, label): (&str, Id)) -> b
 /// One of `labels` as the row's segments; `selected` past the end selects none. The index the user
 /// chose.
 pub(crate) fn segments(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    segments_marked(ui, labels, selected, None)
+}
+
+/// [`segments`] with a dot on the part to take, and why (`tabs::segmented_marked`).
+pub(crate) fn segments_marked(
+    ui: &mut Ui,
+    labels: &[&str],
+    selected: usize,
+    marked: Option<(usize, &str)>,
+) -> Option<usize> {
     let mut index = selected;
-    (tabs::segmented(ui, tabs::Segments::Row, labels, &mut index) && index != selected)
+    let look = tabs::Segments::Row;
+    (tabs::segmented_marked(ui, look, labels, &mut index, marked) && index != selected)
         .then_some(index)
 }
 

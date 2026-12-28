@@ -45,12 +45,13 @@ use bsp_model::clip::overlay::{
     CapCell, CapKey, CapPlace, KeyPos, KeysPreset, KeysStyle, MousePreset, MouseStyle, Place,
 };
 use bsp_model::clip::{AudioTrackKind, InputOverlay, Trim, VideoCodec};
-use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
+use bsp_model::settings::{ExportPreset, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::library::input::input_path;
 
 use super::encode::Stream;
+use super::fit::Held;
 use super::frames::{Part, decode, decoder_on, open_decoder};
 use super::pick::Pick;
 use super::spool::SpoolReader;
@@ -108,6 +109,7 @@ fn overlay_job(source: &Path, destination: PathBuf) -> Job {
         video: Video::AsSource,
         sound: Sound::Copy { keep: Vec::new() },
         overlay: Some(overlay()),
+        cover: None,
         adapter: None,
     }
 }
@@ -361,7 +363,10 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let mut heard = Vec::new();
     let mut mix_of = |gains: &[u16]| {
         let rate = Bitrate::from_kbps(192);
-        mix::mix(&clip, gains, rate, watch, &mut |done, total| heard.push((done, total))).unwrap()
+        mix::mix(&clip, (gains, rate), (Held::default(), None), watch, &mut |done, total| {
+            heard.push((done, total));
+        })
+        .unwrap()
     };
 
     // Two tracks, one at half its level: one and a half times the sine, one second of it.
@@ -398,7 +403,13 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let cancelled = Control::new();
     cancelled.cancel();
     let rate = Bitrate::from_kbps(128);
-    let ended = mix::mix(&clip, &[], rate, (&still(), &cancelled), &mut |_, _| {});
+    let ended = mix::mix(
+        &clip,
+        (&[], rate),
+        (Held::default(), None),
+        (&still(), &cancelled),
+        &mut |_, _| {},
+    );
     assert!(matches!(ended, Err(ExportError::Cancelled)));
 }
 
@@ -425,7 +436,9 @@ fn the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_not
     let control = Control::new();
     let mut heard = Vec::new();
     let mut told = |event| heard.push(event);
-    let tracks = Tracks::read(&sound, &clip, (&still(), &control), 30, &mut told).unwrap();
+    let tracks =
+        Tracks::read(&sound, &clip, (Held::default(), None), (&still(), &control), 30, &mut told)
+            .unwrap();
     let reader = spooled(&destination, 30..60);
     let video_bytes = reader.bytes();
     let encoded = Encoded { spec: fixture().video.clone(), reader };
@@ -489,7 +502,9 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     };
     assert_eq!(target.pick.frames(), 45);
     let control = Control::new();
-    let tracks = Tracks::read(&sound, &clip, (&still(), &control), 45, &mut |_| {}).unwrap();
+    let tracks =
+        Tracks::read(&sound, &clip, (Held::default(), None), (&still(), &control), 45, &mut |_| {})
+            .unwrap();
     let TrackSpec::Video(video) = fixture().video.clone() else { panic!("the fixture's video") };
     let spec = TrackSpec::Video(VideoSpec { frame_rate: rate, ..video });
     let progress = Progress { step: Step::Writing, pass: 1, frames_done: 0, frames: 45 };
@@ -824,6 +839,7 @@ fn preset_job(
         },
         sound: Sound::Mix { bitrate: preset.sound_bitrate, gains: Vec::new() },
         overlay: preset.overlay.then_some(overlay),
+        cover: None,
         adapter: None,
     }
 }
@@ -949,6 +965,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
                 video: Video::Recode { codec, rate, lines: Some(1080), fps },
                 sound: Sound::Copy { keep: Vec::new() },
                 overlay: None,
+                cover: None,
                 adapter: None,
             };
             let report = match run(&job, &still(), &Control::new(), &mut |_| {}) {
@@ -988,6 +1005,7 @@ fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
         },
         sound: Sound::Copy { keep: Vec::new() },
         overlay: None,
+        cover: None,
         adapter: None,
     };
     let refused = run(&job, &still(), &Control::new(), &mut |_| {});
@@ -1061,6 +1079,7 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
     let job = Job {
         range: Some(second_part()),
         overlay: None,
+        cover: None,
         ..overlay_job(&source, destination.clone())
     };
     let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
@@ -1077,6 +1096,74 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
             "frame {number} of the part is the clip's {at}: off by {own:.2}, its neighbours \
              {before:.2} and {after:.2}"
         );
+    }
+}
+
+/// The clip waits for its title on its first frame, whichever way its sound goes.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
+fn a_title_stands_before_the_whole_clip() {
+    let dir = TempDir::new("export-cover");
+    let source = pattern_clip(&dir, &[AudioTrackKind::Game, AudioTrackKind::Microphone]);
+    let size = Clip::open(&source, None).unwrap().size();
+    let pixels = dir.join("title.rgba");
+    std::fs::write(&pixels, vec![255u8; (size.width * size.height * 4) as usize]).unwrap();
+    let cover = Cover {
+        pixels,
+        shown: TimeSpan::from_secs(1),
+        fade: TimeSpan::from_millis(200),
+        ending: TimeSpan::from_millis(200),
+    };
+    let sounds = [
+        ("mix.mp4", Sound::Mix { bitrate: Bitrate::from_kbps(192), gains: Vec::new() }),
+        ("copy.mp4", Sound::Copy { keep: Vec::new() }),
+    ];
+    let own = decoded(&source, &[45]).remove(0);
+    let sound_ends = |path: &Path| {
+        let file = Mp4File::open(path).unwrap();
+        let track = file.track(file.audio_tracks().next().unwrap()).unwrap();
+        let (start, end) = track.presented_range();
+        [start, end].map(|at| track.spec.span(at + track.shift()).as_millis())
+    };
+    let [_, sound_end] = sound_ends(&source);
+    for (name, sound) in sounds {
+        let is_copy = matches!(sound, Sound::Copy { .. });
+        // At the clip's own frame times; in H.264, which every graphics card encodes.
+        let video = Video::Preset {
+            codec: VideoCodec::H264,
+            limit: Limit::Bitrate(Bitrate::from_mbps(8)),
+            picture: Picture::Source,
+            frame_rate: RateCap::Source,
+        };
+        let job = Job {
+            video,
+            overlay: None,
+            sound,
+            cover: Some(cover.clone()),
+            ..overlay_job(&source, dir.join(name))
+        };
+        let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+        assert_eq!(report.frames, test_support::FRAMES as u64 + 30, "{name}: a second of title");
+        assert_eq!(report.duration, frames(120), "{name}");
+        let last = test_support::FRAMES + 29;
+        let shown = decoded(&job.destination, &[0, 29, 75, last]);
+        let mean = |picture: &Nv12| {
+            let sum: u64 = picture.luma().iter().map(|luma| u64::from(*luma)).sum();
+            sum / picture.luma().len() as u64
+        };
+        assert!(mean(&shown[0]) > 225 && mean(&shown[1]) > 225, "{name}: the title alone");
+        let off = luma_difference(&shown[2], &own, &[], false);
+        assert!(off < 6.0, "{name}: frame 75 is the clip's 45, off by {off:.2}");
+        assert!(mean(&shown[3]) < mean(&own), "{name}: it ends dark");
+        let [start, end] = sound_ends(&job.destination);
+        assert_eq!(start, 0, "{name}: the sound is silent under the title and fades with it");
+        let file = Mp4File::open(&job.destination).unwrap();
+        let kinds =
+            file.audio_tracks().map(|at| file.track(at).unwrap().spec.as_audio().unwrap().kind);
+        let kinds: Vec<_> = kinds.collect();
+        let both = [AudioTrackKind::Game, AudioTrackKind::Microphone];
+        assert_eq!(kinds, if is_copy { &both[..] } else { &both[..1] }, "{name}");
+        assert!((end - sound_end - 1_000).abs() <= 40, "{name}: {end} for {sound_end}");
     }
 }
 

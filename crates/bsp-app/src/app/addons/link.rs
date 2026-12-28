@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use bsp_addon::manifest::Manifest;
 use bsp_addon::message::action::{Action, UPLOAD_NOW};
-use bsp_addon::message::slot::{MAX_LINKS, MAX_SLOTS, Phase};
+use bsp_addon::message::slot::{MAX_LINKS, MAX_MATCHES, MAX_SLOTS, Match, Phase};
 use bsp_addon::message::{
     ClipOffer, ClipSlot, FromAddon, Links, Outcome, Progress, Status, Step, StreamState, ToAddon,
     Track,
@@ -130,6 +130,9 @@ pub struct Board {
     pub state: Option<LinkState>,
     pub status: Option<Status>,
     pub slots: Vec<ClipSlot>,
+    /// The matches the add-on knows, and how often it told them.
+    pub matches: Vec<Match>,
+    pub matches_seen: u64,
     /// The add-on makes public links now.
     pub can_share: bool,
     /// The clips with a public link, each with whether that is blocked.
@@ -186,6 +189,11 @@ impl Board {
             FromAddon::Refused { reason } => return self.refuse(reason.into()),
             FromAddon::Status(status) => self.status = Some(status),
             FromAddon::Slots(slots) => self.take_slots(slots),
+            FromAddon::Matches(mut matches) => {
+                matches.truncate(MAX_MATCHES);
+                self.matches = matches;
+                self.matches_seen += 1;
+            }
             FromAddon::Links(Links { can_share, mut clips }) => {
                 clips.truncate(MAX_LINKS);
                 self.can_share = can_share;
@@ -315,6 +323,7 @@ impl Board {
         self.asked.clear();
         self.watching = false;
         self.slots.clear();
+        self.matches.clear();
         self.can_share = false;
         self.links.clear();
         self.queued.clear();

@@ -45,6 +45,7 @@ use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
 use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
+use crate::logic::history::History;
 use crate::logic::words::{self, Day};
 use crate::logic::{Change, Epoch, Failure, Model, Notice, WriteJob, Written};
 use crate::shelf::Shelf;
@@ -60,6 +61,7 @@ pub struct Library {
     sources: Sources,
     model: Model,
     derived: Derived,
+    history: History,
     filter: Filter,
     thumbs: ThumbStore,
     state: ViewState,
@@ -115,6 +117,7 @@ impl Library {
             sources,
             model: Model::default(),
             derived: Derived::default(),
+            history: History::default(),
             filter,
             thumbs,
             state: ViewState::default(),
@@ -329,6 +332,18 @@ impl Library {
         self
     }
 
+    /// How the user arranged the page: the app keeps it across starts.
+    pub fn panes(&self) -> ui::Panes {
+        self.state.panes
+    }
+
+    /// The page arranged as the app kept it.
+    #[must_use]
+    pub fn with_panes(mut self, panes: ui::Panes) -> Self {
+        self.state.panes = panes;
+        self
+    }
+
     /// Draws what the page shows over another view (the quick-add popover over the Viewer):
     /// the app calls it after that view, in each frame the page itself is not drawn.
     pub fn show_over(&mut self, ui: &mut Ui, view: &mut View<'_>) {
@@ -368,6 +383,7 @@ impl Library {
             model: &self.model,
             derived: &mut self.derived,
             filter: &mut self.filter,
+            history: &mut self.history,
             thumbs: &mut self.thumbs,
             state: &mut self.state,
             tags: &self.tags.1,

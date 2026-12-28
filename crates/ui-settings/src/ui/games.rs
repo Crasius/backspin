@@ -26,6 +26,7 @@
 
 pub(crate) mod add;
 pub(crate) mod detection;
+pub(crate) mod setup;
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::game::{GameId, enable_auto_clips};
@@ -81,8 +82,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     };
     let mut opened = None;
     for (index, game) in games.iter().enumerate() {
-        if let Some(open) = tile_ui(ui, page, game, place(index), now) {
-            opened = Some(open);
+        if tile_ui(ui, page, game, place(index), now).is_some() {
+            opened = Some(game.clone());
         }
     }
     let last = place(games.len());
@@ -173,14 +174,21 @@ fn tile_width(width: f32, per_line: usize, gap: f32) -> f32 {
     (width - gap * (per_line as f32 - 1.0)) / per_line as f32
 }
 
-/// One tile (module doc); the game to open when the user clicked it or its Set up.
+/// What the user pressed on a tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pressed {
+    Tile,
+    SetUp,
+}
+
+/// One tile in `rect` (module doc); what the user pressed on it. Set up is carried out already.
 fn tile_ui(
     ui: &mut Ui,
     page: &mut SettingsPage,
     game: &GameId,
     rect: Rect,
     now: f64,
-) -> Option<GameId> {
+) -> Option<Pressed> {
     let palette = theme::palette(ui.ctx());
     let tile = page.texts.tile(game)?.clone();
     let id = ui.make_persistent_id(("ui-settings game tile", game.as_str()));
@@ -208,9 +216,9 @@ fn tile_ui(
     if set_up && let Some(profile) = page.texts.game(game).map(|text| text.game.clone()) {
         enable_auto_clips(&profile, &mut page.draft);
         page.commit(Field::GameRules, When::Now, now);
-        return Some(game.clone());
+        return Some(Pressed::SetUp);
     }
-    response.clicked().then(|| game.clone())
+    response.clicked().then_some(Pressed::Tile)
 }
 
 /// A tile's picture in `place` (module doc), or the game's name on the plain fill without one,

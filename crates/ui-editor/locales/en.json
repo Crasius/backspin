@@ -343,6 +343,7 @@
     "limit_clip": "Up to {most} tags per clip"
   },
   "viewer": {
+    "width": "Width of the panel",
     "export": "Export",
     "mix": "Listening mix",
     "keep": "Keep in saved clip",

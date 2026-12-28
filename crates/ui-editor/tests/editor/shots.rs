@@ -184,8 +184,13 @@ pub(crate) fn board_in(
     let level = |kind, volume| TrackLevel { kind, volume, muted: false };
     let levels = vec![level(AudioTrackKind::Game, 0.8), level(AudioTrackKind::Microphone, 0.55)];
     rig.editor().set_levels(levels);
-    let playback =
-        Playback { volume: 0.7, muted: false, speed: Speed::NORMAL, snap: true, loops: false };
+    let playback = Playback {
+        volume: 0.7,
+        muted: false,
+        speed: Speed::NORMAL,
+        snap: true,
+        ..Playback::default()
+    };
     rig.editor().set_playback(playback);
     rig.editor().enter(mode);
     rig.open_clip(OpenClip {

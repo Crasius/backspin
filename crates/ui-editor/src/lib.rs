@@ -68,6 +68,7 @@ pub mod strips;
 pub mod test_support;
 
 pub use logic::export::Labels;
+pub use logic::moments::FeedKill;
 pub use stage::layout::{self, Places};
 pub use stage::{
     Buffered, ClipFiles, CopyJob, CopyLine, CopySave, DiskFiles, Editor, EditorAction, EditorEnv,

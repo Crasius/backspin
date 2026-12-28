@@ -1,4 +1,4 @@
-//! The Settings page's frame: the 228 px sidebar at the left on the deep colour with the 1 px line
+//! The Settings page's frame: the sidebar (228 px, until the user drags its edge) at the left on the deep colour with the 1 px line
 //! at its right, and the section beside it.
 //!
 //! - **Sidebar**, from the top, 12 in: "Back to clips" (a 36 px item on the page head's middle
@@ -27,12 +27,14 @@
 use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
-    CursorIcon, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    CursorIcon, Rangef, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons};
 use ui_widgets::controls::field::{self, SearchLook};
+use ui_widgets::controls::splitter::{Bounds, Edge, on_edge};
 use ui_widgets::layout::row;
 
 use crate::app::nav::{Move, Page, Section};
@@ -77,9 +79,20 @@ impl From<Move> for Asked {
     }
 }
 
-/// The rects of the sidebar and the section in `body`.
-pub fn split(body: Rect) -> (Rect, Rect) {
-    let edge = body.left() + tokens::SIDEBAR_WIDTH;
+/// The narrowest and the widest the user may drag the sidebar (our own numbers).
+const RANGE: Rangef = Rangef { min: 190.0, max: 420.0 };
+
+/// The edge of the sidebar at `rect`, which the user drags to make it `width` wide.
+pub fn drag(ui: &mut Ui, rect: Rect, width: &mut f32) {
+    let bounds = Bounds { range: RANGE, default: tokens::SIDEBAR_WIDTH };
+    on_edge(ui, (rect, Edge::Right), width, bounds, t!("sidebar.width"));
+}
+
+/// The rects of the sidebar, `width` wide, and the section in `body`. A sidebar wider than its first
+/// width leaves the section half of a small window.
+pub fn split(body: Rect, width: f32) -> (Rect, Rect) {
+    let most = (body.width() / 2.0).max(tokens::SIDEBAR_WIDTH);
+    let edge = body.left() + RANGE.clamp(width).min(most);
     (
         Rect::from_min_max(body.min, pos2(edge, body.bottom())),
         Rect::from_min_max(pos2(edge, body.top()), body.max),

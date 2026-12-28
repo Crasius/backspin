@@ -40,10 +40,14 @@ mod standing;
 pub mod storage;
 pub mod uninstall;
 
+use std::collections::HashMap;
+
 use super::stream::PipeState;
 use super::stream::open::Streamed;
 use bsp_i18n::{Text, language, t, text};
-use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
+use bsp_model::time::TimeSpan;
+use ui_editor::{Buffered, CopyLine, Fare, FeedKill, RemoteStream};
+use ui_widgets::controls::filmstrip::feed::{Fighter, Kill};
 
 use bsp_addon::manifest::{PagePlace, ViewKind};
 use bsp_addon::message::Doing;
@@ -164,6 +168,18 @@ impl ui_library::Copies for HostCopies<'_> {
 
     fn answered(&self, addon: &str, clip: ClipId) -> bool {
         self.addons.answered(addon, &clip.to_string())
+    }
+
+    fn groups(&self) -> HashMap<ClipId, ui_library::Group> {
+        self.addons.groups()
+    }
+
+    fn history(&self) -> Vec<ui_library::Played> {
+        self.addons.history()
+    }
+
+    fn groups_key(&self) -> u64 {
+        self.addons.groups_key()
     }
 }
 
@@ -288,9 +304,32 @@ pub fn live_of(on: super::OnClip) -> Live {
         rate: slot.rate,
         is_warning,
         done_at,
+        portrait: slot.portrait.map(|portrait| (portrait.file, portrait.words)),
         icon: None,
         step: None,
     }
+}
+
+/// The kills behind `clip`'s markers for the Viewer's strip, with the pictures that are on the disk
+/// by now. A kill that names nobody in the add-on's list is left out.
+pub fn feed(ctx: &egui::Context, addons: &Addons, clip: ClipId) -> Vec<FeedKill> {
+    let Some(feed) = addons.feed(&clip.to_string()) else { return Vec::new() };
+    let someone = |place: &u8| {
+        let person = feed.people.get(usize::from(*place))?;
+        let picture = person.file.is_file().then(|| ui_library::portrait(ctx, &person.file));
+        Some(Fighter { picture: picture.flatten(), name: person.words.clone() })
+    };
+    let kill = |told: &bsp_addon::message::slot::FeedKill| {
+        let killer = match &told.killer {
+            Some(place) => Some(someone(place)?),
+            None => None,
+        };
+        let assists = told.assists.iter().filter_map(someone).collect();
+        let kill = Kill { killer, victim: someone(&told.victim)?, assists };
+        let (at, run) = (TimeSpan::from_hns(told.at), usize::from(told.run));
+        Some(FeedKill { kind: told.marker.clone(), at, run, kill })
+    };
+    feed.kills.iter().filter_map(kill).collect()
 }
 
 /// The Viewer's copy line for `entry` (module doc), at the frame's time: what the card shows,

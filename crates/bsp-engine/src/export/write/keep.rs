@@ -12,7 +12,7 @@
 
 use bsp_model::time::Clock;
 
-use super::super::fit::{self, Target};
+use super::super::fit::{self, Held, Target};
 use super::super::source::Clip;
 use super::super::{Control, Event, ExportError, Job, Progress, Report, Step, Timings};
 use super::{NewFile, Tracks};
@@ -32,7 +32,8 @@ pub(in crate::export) fn run(
     }
     let frames = clip.frames() as u64;
     told(Event::Started { plan: target.plan, frames });
-    let tracks = Tracks::read(&job.sound, &clip, (clock, control), frames, told)?;
+    let tracks =
+        Tracks::read(&job.sound, &clip, (Held::default(), None), (clock, control), frames, told)?;
     let mixed = clock.now();
     control.checkpoint()?;
     let progress = Progress { step: Step::Writing, pass: 0, frames_done: 0, frames };

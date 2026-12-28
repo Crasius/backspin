@@ -15,9 +15,9 @@ use egui::Id;
 
 use super::jobs::OpKind;
 use super::overlay::Overlay;
-use super::{Neighbour, Shows};
+use super::{Editor, Neighbour, Shows};
 use crate::logic::frames::Grid;
-use crate::logic::moments::{self, Group, Moment};
+use crate::logic::moments::{self, FeedKill, Group, Moment};
 use crate::logic::timecode::{self, Form, TimeText};
 use crate::logic::trim::TrimRange;
 use crate::logic::words::{self, Step};
@@ -64,6 +64,8 @@ pub(super) struct Hover {
     pub at: Option<f32>,
     /// The input time the pointer came to rest at `at`.
     pub since: f64,
+    /// The moment whose plate the pointer is on.
+    pub plate: Option<usize>,
 }
 
 /// Where the delete stands.
@@ -205,6 +207,8 @@ pub(super) struct Session {
     pub organizer: super::viewer::Organizer,
     /// What the clip's copies do now, as the app last said (`Editor::set_copy_line`).
     pub copy_line: Option<super::viewer::CopyLine>,
+    /// The kills behind the clip's markers and the key they came with (`Editor::set_feed`).
+    pub feed: (Option<u64>, Vec<FeedKill>),
     /// The title the library shows for the clip; a rename replaces it.
     pub title: String,
     /// A rename being written: shown dimmed until it lands.
@@ -302,6 +306,7 @@ impl Session {
             neighbour_meta: Default::default(),
             entry,
             copy_line: None,
+            feed: (None, Vec::new()),
             title,
             pending_title: None,
             pending_favourite: None,
@@ -323,7 +328,7 @@ impl Session {
             size: self.entry.size.to_string(),
             saved_by: words::saved_by(sidecar),
         };
-        self.moments = moments::of(&sidecar.markers, &sidecar.kinds);
+        self.moments = moments::of_clip(sidecar, &self.feed.1);
         self.groups = moments::groups(&self.moments);
         let tip = |step: Step| {
             let neighbour = self.neighbours[step.slot()].as_ref();
@@ -453,9 +458,26 @@ impl Session {
         }
         let (new, old) = (&entry.sidecar, &self.entry.sidecar);
         if new.markers != old.markers || new.kinds != old.kinds {
-            self.moments = moments::of(&new.markers, &new.kinds);
+            self.moments = moments::of_clip(new, &self.feed.1);
             self.groups = moments::groups(&self.moments);
         }
         self.entry = entry;
+    }
+}
+
+impl Editor {
+    /// Whether a clip is open that has not the kills of `key` yet.
+    pub fn wants_feed(&self, key: u64) -> bool {
+        self.session.as_ref().is_some_and(|session| session.feed.0 != Some(key))
+    }
+
+    /// The kills behind the open clip's markers, for the strip's preview; the app sets them when
+    /// their `key` changed ([`Self::wants_feed`]).
+    pub fn set_feed(&mut self, key: u64, kills: Vec<FeedKill>) {
+        if let Some(session) = self.session.as_mut() {
+            session.moments = moments::of_clip(&session.entry.sidecar, &kills);
+            session.groups = moments::groups(&session.moments);
+            session.feed = (Some(key), kills);
+        }
     }
 }

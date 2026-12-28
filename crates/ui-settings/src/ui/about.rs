@@ -7,25 +7,24 @@
 //!   included, for a bug report on the clipboard. Where the words leave no room beside them,
 //!   Copy version stands under them. The head names no person: the imprint on the publisher's
 //!   site does.
-//! - **The groups** (`super::table`): Licences (Backspin's own, whose View shows its text, and
+//! - **The groups** (`super::table`): Your PC and what is recommended for it, the clips' place and the start with Windows ([`pc`]), Licences (Backspin's own, whose View shows its text, and
 //!   the third-party software, whose Open lists it, both in [`licences`]) and For bug reports
 //!   (Log files, Settings file, Activity, the rows General's About card held; Activity opens the
 //!   log, [`activity`]), then Community translations: who contributed a language
 //!   (`bsp_i18n::LANGUAGES`), each with a way to their page.
 //!
-//! The mark is drawn from the SVG master's three shapes (`assets/icon/backspin.svg`), so it is
-//! sharp at every scale without a picture to decode.
+//! The mark is `ui_widgets::mark`.
 
 pub(crate) mod activity;
 pub(crate) mod licences;
+pub(crate) mod pc;
 
 use std::sync::Arc;
 
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use egui::accesskit::Role;
-use egui::epaint::{PathShape, PathStroke};
 use egui::{
-    Align, Color32, CursorIcon, Galley, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
+    Align, Color32, CursorIcon, Galley, Id, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
@@ -34,10 +33,12 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::focus;
 
+use self::pc::Pc;
 use super::controls;
 use super::table::RowId;
 use crate::activity::Level;
 use crate::page::{Action, Page, SettingsPage};
+use crate::save::When;
 
 /// The publisher and its site.
 pub(crate) const PUBLISHER: &str = "Northbyte";
@@ -82,9 +83,21 @@ pub(crate) fn translated_by<const PLACE: usize>(_: &SettingsPage) -> String {
     translator.map_or_else(String::new, |by| t!("about.translated_by", name = by.name))
 }
 
-/// The control of one of About's rows (module doc).
-pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
+/// The control of one of About's rows (module doc); when to save the change it made.
+pub(crate) fn row(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    id: RowId,
+    labels: (&str, Id),
+) -> Option<When> {
     match id {
+        RowId::Pc(Pc::Start) => {
+            let is_on = &mut page.draft.general.start_with_windows;
+            return controls::switch(ui, is_on, labels).then_some(When::Now);
+        }
+        RowId::Pc(Pc::Clips) if controls::button(ui, t!("button.open"), t!("pc.open_storage")) => {
+            page.request(Action::Open(Page::Storage));
+        }
         RowId::OwnLicence if controls::button(ui, t!("button.view"), t!("about.view_licence")) => {
             page.view.licences.open_own();
         }
@@ -123,6 +136,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
         }
         _ => {}
     }
+    None
 }
 
 /// The head (module doc).
@@ -164,7 +178,8 @@ fn head(ui: &mut Ui, page: &mut SettingsPage) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let top = rect.top() + (height - below - words).max(0.0) / 2.0;
     let mark_top = rect.top() + (height - below - MARK).max(0.0) / 2.0;
-    mark(ui, Rect::from_min_size(pos2(rect.left() + HEAD_INSET, mark_top), vec2(MARK, MARK)));
+    let place = Rect::from_min_size(pos2(rect.left() + HEAD_INSET, mark_top), vec2(MARK, MARK));
+    ui_widgets::mark::paint(ui, place, 1.0);
     let left = rect.left() + text_left;
     let mut y = top;
     y = label(ui, (galleys.name, palette.text_primary), pos2(left, y), ("name", &name))
@@ -252,39 +267,4 @@ fn publisher(ui: &mut Ui, page: &mut SettingsPage, at: Pos2, room: f32) {
     if response.clicked() {
         page.request(Action::OpenLink(PUBLISHER_URL));
     }
-}
-
-/// The app's mark (module doc) in `rect`: the master's ring, its arrow head and the record dot,
-/// in the master's 256 units.
-fn mark(ui: &Ui, rect: Rect) {
-    const RING: Color32 = Color32::from_rgb(0xF9, 0x73, 0x16);
-    const DOT: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
-    let scale = rect.width() / 256.0;
-    let at = |x: f32, y: f32| pos2(rect.left() + x * scale, rect.top() + y * scale);
-    let painter = ui.painter();
-    // The ring: the master's arc of radius 86 around the centre, from (142.9, 43.3) clockwise
-    // the long way to (47.2, 98.6), 32 wide with round ends.
-    let center = (128.0_f32, 128.0_f32);
-    let start = (43.3_f32 - center.1).atan2(142.9 - center.0);
-    let end = (98.6_f32 - center.1).atan2(47.2 - center.0);
-    let sweep = (end - start).rem_euclid(std::f32::consts::TAU);
-    let steps = 64_u8;
-    let points: Vec<Pos2> = (0..=steps)
-        .map(|step| {
-            let angle = start + sweep * f32::from(step) / f32::from(steps);
-            at(center.0 + 86.0 * angle.cos(), center.1 + 86.0 * angle.sin())
-        })
-        .collect();
-    let width = 32.0 * scale;
-    for cap in [points.first(), points.last()].into_iter().flatten() {
-        painter.circle_filled(*cap, width / 2.0, RING);
-    }
-    painter.add(PathShape::line(points, PathStroke::new(width, RING)));
-    // The arrow head, with the master's 10 wide round join.
-    let head = vec![at(16.0, 126.0), at(84.0, 126.0), at(50.0, 82.0)];
-    painter.add(PathShape::convex_polygon(head.clone(), RING, Stroke::new(10.0 * scale, RING)));
-    for corner in head {
-        painter.circle_filled(corner, 5.0 * scale, RING);
-    }
-    painter.circle_filled(at(128.0, 128.0), 40.0 * scale, DOT);
 }

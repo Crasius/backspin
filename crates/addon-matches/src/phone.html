@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="{lang}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  :root { color-scheme: dark }
+  body { margin: 0 auto; padding: 16px; max-width: 720px; background: #101012; color: #f2f2f3;
+         font: 16px/1.5 system-ui, sans-serif }
+  h1 { font-size: 18px; margin: 8px 0 16px }
+  video { width: 100%; border-radius: 12px; background: #000 }
+  a { display: block; margin: 16px 0 8px; padding: 14px; border-radius: 12px; text-align: center;
+      background: #f2f2f3; color: #101012; font-weight: 600; text-decoration: none }
+  a:focus-visible { outline: 3px solid #7aa7ff; outline-offset: 3px }
+  p { margin: 0; color: #a5a5ab; font-size: 14px }
+</style>
+<h1>{title}</h1>
+<video src="/{path}/clip.mp4" controls playsinline preload="metadata"></video>
+<a href="/{path}/clip.mp4?save" download="clip.mp4">{save}</a>
+<p>{hint}</p>
+</html>

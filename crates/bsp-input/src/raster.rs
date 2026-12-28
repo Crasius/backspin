@@ -58,6 +58,12 @@ impl Canvas {
         Self { width, height, pixels: vec![0; width as usize * height as usize * 4] }
     }
 
+    /// A canvas of ready `pixels`, premultiplied RGBA; `None` when they are not its size.
+    pub fn of_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let is_whole = pixels.len() == width as usize * height as usize * 4;
+        is_whole.then_some(Self { width, height, pixels })
+    }
+
     pub const fn width(&self) -> u32 {
         self.width
     }

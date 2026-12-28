@@ -62,6 +62,23 @@ pub struct ExportJob {
     /// the clip without it.
     #[serde(default)]
     pub overlay: Option<InputOverlay>,
+    /// A title before the clip; `None` starts with the clip and ends as it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Cover>,
+}
+
+/// A title before the clip. The sound fades with the picture: under a title [`SoundAsk::Copy`]
+/// makes each kept track anew, still a track of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cover {
+    /// A file of the picture's rows from the top, premultiplied RGBA, of the clip's size.
+    pub pixels: PathBuf,
+    /// How long it stands alone: the clip has not started and nothing is heard.
+    pub shown: TimeSpan,
+    /// How long it then fades off the clip, which plays from its first frame and gets loud.
+    pub fade: TimeSpan,
+    /// How long picture and sound take to fade out at the new file's end.
+    pub ending: TimeSpan,
 }
 
 /// The picture an export makes.

@@ -343,6 +343,7 @@
     "limit_clip": "Hasta {most} etiquetas por clip"
   },
   "viewer": {
+    "width": "Ancho del panel",
     "export": "Exportar",
     "mix": "Mezcla al escuchar",
     "keep": "Conservar en el clip guardado",

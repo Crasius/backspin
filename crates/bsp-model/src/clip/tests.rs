@@ -119,6 +119,7 @@ fn sidecar_round_trips() {
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
         input_removed: true,
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
+        parts: vec![PartMark { at: TimeSpan::ZERO, played: WallTime::from_unix_millis(7) }],
         rounds: vec![RoundMark { at: TimeSpan::from_secs(4), state: RoundState::Over }],
         matches: vec![MatchMark {
             at: TimeSpan::ZERO,

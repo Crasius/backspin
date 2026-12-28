@@ -23,6 +23,7 @@ mod preview;
 mod quick;
 mod recodes;
 mod retention;
+mod setup;
 mod split;
 mod stage;
 mod status;
@@ -39,7 +40,6 @@ use bsp_ipc::Notice;
 use bsp_model::game::GameId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
-use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::storage_by_game;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2};
 use ui_base::frame_stats::FrameStats;
@@ -47,7 +47,7 @@ use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
 use ui_base::runtime::Background;
 use ui_editor::EditorAction;
 use ui_library::{Library, Sources, View};
-use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
+use ui_settings::{Frames, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
@@ -106,6 +106,8 @@ struct PageOut {
     editor: Vec<EditorAction>,
     /// What the Add-ons page asked.
     addons: Option<addons::ui::list::Asked>,
+    /// What the first start's setup was asked.
+    setup: Option<setup::Asked>,
     /// The library head's state button, which opens the quick settings (`quick`).
     state: Option<egui::Response>,
 }
@@ -164,6 +166,8 @@ pub struct App {
     usage_of: Option<usize>,
     /// The machine's language, for "Match system" (`language`).
     system_language: &'static Language,
+    /// Where the first start's setup stands, while it shows (`setup`).
+    setup: Option<setup::Step>,
     /// What tells a second start that the window is up, until it did.
     window_up: Option<WindowUp>,
 }
@@ -208,6 +212,7 @@ impl App {
             free_space: parts.free_space,
             buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
+            machine: parts.machine,
             frames: backdrop_frames(&sources.pictures),
             backdrops: ui_state.value.overlay_backdrops.clone(),
         };
@@ -228,7 +233,8 @@ impl App {
             sources,
             state_file: StateFile::new(paths.ui_state_file(), ui_state.value.clone()),
             paths,
-            settings: settings_page(setup, ui_state.note.as_ref()),
+            settings: setup::settings_page(setup, &ui_state),
+            setup: (!ui_state.value.setup_seen).then_some(setup::Step::Welcome(None)),
             history: History::new(Page::Library),
             section: Section::Recording,
             settings_query: String::new(),
@@ -365,7 +371,8 @@ impl App {
             let (rail, without_subs) = self.library.rail_state();
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
-                .with_rail(rail, without_subs);
+                .with_rail(rail, without_subs)
+                .with_panes(self.library.panes());
             self.usage_of = None;
         }
     }
@@ -431,6 +438,9 @@ impl App {
                         frame::behind(&mut under);
                     }
                     match page {
+                        _ if self.setup.is_some() => {
+                            (out.setup, out.settings) = setup::show(&mut under, body, self);
+                        }
                         Page::Library => self.show_library(&mut under, body, &mut out),
                         page => self.show_settings(&mut under, body, page, &mut out),
                     }
@@ -445,6 +455,8 @@ impl App {
                         addons::ui::copy_line(ui.ctx(), &self.addons, entry, is_here)
                     });
                     self.stage.set_copy_lines(line, job);
+                    let feed = |clip| addons::ui::feed(ui.ctx(), &self.addons, clip);
+                    self.stage.set_feed(self.addons.groups_key(), feed);
                     self.stage.set_collections(&self.library);
                     // Before the stage, so the quick add over it takes its keys (Escape) first.
                     self.show_library_over(ui, &mut out);
@@ -537,7 +549,7 @@ impl App {
     /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
     /// sidebar's search finds on every page; the Add-ons page; or an add-on's page.
     fn show_settings(&mut self, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
-        let (bar, content) = frame::sidebar::split(rect);
+        let (bar, content) = frame::sidebar::split(rect, self.ui_state.sidebar);
         let found = self.settings.finds(&self.settings_query);
         let addon_pages: Vec<(usize, String)> = addons::ui::settings_pages(&self.addons)
             .into_iter()
@@ -568,6 +580,7 @@ impl App {
             }
             Page::Library => {}
         }
+        frame::sidebar::drag(ui, bar, &mut self.ui_state.sidebar);
     }
 }
 
@@ -579,6 +592,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.announce_window(ctx);
         self.every_pass(ctx);
+        if self.window.went_down(ctx) {
+            crate::platform::give_memory_back();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -615,6 +631,9 @@ impl eframe::App for App {
         if let Some(action) = out.settings {
             actions::run_settings_action(self, &ctx, action);
         }
+        if let Some(asked) = out.setup {
+            setup::run(self, &ctx, asked);
+        }
         if let Some(asked) = out.addons {
             actions::on_addons_page(self, &ctx, asked);
         }
@@ -626,6 +645,7 @@ impl eframe::App for App {
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();
         self.ui_state.keep_rail(&self.library);
+        self.ui_state.panes = self.library.panes();
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
@@ -660,15 +680,6 @@ fn dress_window(
 /// The GL renderer the frame statistics name; the default without GL (tests).
 fn renderer(cc: &eframe::CreationContext<'_>) -> platform::gl::Renderer {
     cc.gl.as_deref().map(platform::gl::renderer).unwrap_or_default()
-}
-
-/// The settings page on `setup`, its activity log naming a UI state file that could not be read.
-fn settings_page(setup: Setup, note: Option<&LoadNote>) -> SettingsPage {
-    let mut page = SettingsPage::new(setup);
-    if let Some(note) = note {
-        page.log(Level::Warning, ui_state::state_note(note));
-    }
-    page
 }
 
 /// The add-on host on what `parts` found, waking the app when a link or a view has news.

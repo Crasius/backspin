@@ -5,22 +5,25 @@
 //! clips arrive in any count (US-04), the tile size that Ctrl+wheel and Ctrl+Plus/Minus/0 step over
 //! the wall with the tiles in view kept, and an idle page that asks for no frame.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{LibrarySettings, TileSize};
+use bsp_model::settings::{LibrarySettings, Theme, TileSize};
+use bsp_model::time::WallTime;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::Action;
 use ui_library::ui::PAGE_PADDING;
 use ui_library::ui::layout::GAP;
+use ui_library::{Action, Group};
 use ui_theme::test_support::repaint_sources;
 
 use crate::support::{
-    self, App, Clip, Gate, HeldWrites, PREVIEW_AT, Scratch, WINDOW, cards, drawn, rows, settle,
-    wheel,
+    self, App, Clip, FakeCopies, Gate, HeldWrites, NEWEST_MS, PREVIEW_AT, Scratch, WINDOW, cards,
+    drawn, rows, settle, wheel,
 };
 
 /// The app with the day's best clip drawn like every other.
@@ -91,6 +94,51 @@ fn the_days_group_the_clips_newest_first_under_their_headings() {
             < 0.5,
         "a day starts a new row"
     );
+}
+
+/// A match's heading shows what was built as small pictures, as many sets as there is room for.
+#[test]
+fn a_matchs_heading_shows_its_build_and_names_each_piece() {
+    let scratch = Scratch::new("build");
+    support::write_clips(&scratch.paths(), 1..=3);
+    let picture = |name: &str, ink: [u8; 4]| {
+        let file = scratch.paths().addon_dir(&AddonId::new("matches").unwrap()).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba(ink)).save(&file).unwrap();
+        file
+    };
+    let augment = (picture("1.png", [255, 255, 255, 200]), "All For You".to_owned());
+    let item = (picture("2.png", [200, 160, 40, 255]), "Guardian Angel".to_owned());
+    let gone = (PathBuf::from("gone.png"), "Not here".to_owned());
+    let group = Group {
+        id: "1".to_owned(),
+        at: WallTime::from_unix_millis(NEWEST_MS),
+        title: "Talon 23/14/13".to_owned(),
+        result: Some(("Victory".to_owned(), true)),
+        details: "ARAM: Mayhem, 19 min, 32.4k damage".to_owned(),
+        picture: None,
+        pictures: vec![vec![augment; 4], vec![item, gone]],
+    };
+    for (theme, width) in [(Theme::Dark, 1440.0), (Theme::Light, 1440.0), (Theme::Dark, 725.0)] {
+        let mut app = App::new(&scratch, HeldWrites::open());
+        let groups = (1..=3).map(|id| (ClipId::from_u128(id), group.clone())).collect();
+        app.copies = Some(FakeCopies { groups, ..FakeCopies::default() });
+        let mut harness = support::harness(app, vec2(width, WINDOW.y));
+        ui_theme::theme::activate(&harness.ctx, theme);
+        settle(&mut harness);
+        let name = format!("library-build-{theme:?}-{width}").to_lowercase();
+        ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+        let pieces: Vec<String> = harness
+            .query_all_by_role(Role::Image)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect();
+        let whole = [vec!["All For You"; 4], vec!["Guardian Angel"]].concat();
+        assert_eq!(
+            pieces,
+            if width > 1000.0 { whole } else { whole[..4].to_vec() },
+            "{width}: what fits"
+        );
+    }
 }
 
 #[test]
@@ -434,4 +482,79 @@ fn ctrl_wheel_and_keys_over_the_wall_step_the_tile_size_and_keep_the_view() {
 enum Step {
     Wheel(f32),
     Key(Key),
+}
+
+/// The clips of one row of the wall in view, by their numbers.
+fn in_row(harness: &Harness<'_, App>) -> Vec<u128> {
+    cards(harness).iter().map(|(clip, _)| clip.as_u128()).collect()
+}
+
+/// The View button sets the clip size and stands a match in one line, whose arrows, wheel and keys
+/// bring the rest of its clips.
+#[test]
+fn the_view_button_sets_the_size_and_stands_a_match_in_one_line() {
+    let scratch = Scratch::new("line");
+    support::write_clips(&scratch.paths(), 1..=9);
+    let group = Group {
+        id: "1".to_owned(),
+        at: WallTime::from_unix_millis(NEWEST_MS),
+        title: "Talon 23/14/13".to_owned(),
+        result: Some(("Victory".to_owned(), true)),
+        details: "ARAM: Mayhem, 19 min".to_owned(),
+        picture: None,
+        pictures: Vec::new(),
+    };
+    let mut app = App::new(&scratch, HeldWrites::open());
+    let groups = (1..=9).map(|id| (ClipId::from_u128(id), group.clone())).collect();
+    app.copies = Some(FakeCopies { groups, ..FakeCopies::default() });
+    let mut harness = support::harness(app, WINDOW);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness).len(), 9, "rows, as before");
+    harness.get_by_role_and_label(Role::Button, "View").click();
+    settle(&mut harness);
+    harness.get_by_role_and_label(Role::Switch, "Matches in one line").click();
+    settle(&mut harness);
+    assert!(harness.state().settings.match_line, "the setting");
+    harness.get_by_role_and_label(Role::Slider, "Clip size").focus();
+    harness.run();
+    harness.key_press(Key::ArrowRight);
+    settle(&mut harness);
+    assert_eq!(harness.state().settings.tile_size, TileSize::Large);
+    ui_theme::test_support::shots::save(&mut harness, "library-view-popup").unwrap();
+    harness.key_press(Key::Escape);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [1, 2, 3, 4], "one line of what fits");
+    let arrow = |harness: &Harness<'_, App>, name: &str| {
+        let node = harness.get_by_label_contains(name);
+        (node.accesskit_node().is_disabled(), node.rect())
+    };
+    assert!(arrow(&harness, "Clips before").0 && !arrow(&harness, "More clips").0);
+    let before = arrow(&harness, "More clips").1;
+    for shown in [[5, 6, 7, 8], [6, 7, 8, 9]] {
+        harness.get_by_label_contains("More clips").click();
+        settle(&mut harness);
+        assert_eq!(in_row(&harness), shown, "by what it shows");
+    }
+    assert!(!arrow(&harness, "Clips before").0 && arrow(&harness, "More clips").0);
+    assert_eq!(arrow(&harness, "More clips").1, before, "the arrows stay under the pointer");
+    ui_theme::test_support::shots::save(&mut harness, "library-match-line").unwrap();
+    // Shift+wheel up goes a clip back.
+    harness.get_by_label_contains("Round 6,").hover();
+    harness.run();
+    harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, 1.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::SHIFT,
+    });
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [5, 6, 7, 8]);
+    // Shift+Left from the first tile brings the one before it, and the keyboard goes with it.
+    harness.get_by_label_contains("Round 5,").focus();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [4, 5, 6, 7]);
+    assert!(harness.get_by_label_contains("Round 4,").is_focused());
 }

@@ -34,12 +34,23 @@ use crate::vdf::{self, Vdf};
 
 /// The file name; the games load every `gamestate_integration_*.cfg` in their config folder.
 pub const CONFIG_FILE: &str = "gamestate_integration_backspin.cfg";
-const TEMP_FILE: &str = "gamestate_integration_backspin.cfg.tmp";
 
 /// Writes `game`'s config file into `config_dir`, replacing an earlier one, and returns its
 /// path. The folder must exist, except the last one of a game that may lack it (module doc,
 /// Folders). A game without a push integration has no config file.
 pub fn install(game: &Game, config_dir: &Path, port: u16, token: &str) -> io::Result<PathBuf> {
+    install_as(CONFIG_FILE, game, config_dir, port, token)
+}
+
+/// [`install`] under the file name `file`, for a program with a listener of its own beside the
+/// recorder's: the games post to every file's address.
+pub fn install_as(
+    file: &str,
+    game: &Game,
+    config_dir: &Path,
+    port: u16,
+    token: &str,
+) -> io::Result<PathBuf> {
     let Some(gsi) = &game.gsi else {
         let message = format!("{} has no Game State Integration", game.name);
         return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
@@ -59,8 +70,8 @@ pub fn install(game: &Game, config_dir: &Path, port: u16, token: &str) -> io::Re
             Ok(()) | Err(_) => {}
         }
     }
-    let target = config_dir.join(CONFIG_FILE);
-    let temp = config_dir.join(TEMP_FILE);
+    let target = config_dir.join(file);
+    let temp = config_dir.join(format!("{file}.tmp"));
     let written = write_synced(&temp, config_text(gsi, port, token).as_bytes())
         .and_then(|()| fs::rename(&temp, &target));
     if written.is_err() {
@@ -73,13 +84,18 @@ pub fn install(game: &Game, config_dir: &Path, port: u16, token: &str) -> io::Re
 /// Removes our config file from `config_dir` if it carries `token`, and a temp file a failed
 /// write left; a missing file is fine (module doc, Folders). The folder stays.
 pub fn uninstall(config_dir: &Path, token: &str) -> io::Result<()> {
-    let target = config_dir.join(CONFIG_FILE);
+    uninstall_as(CONFIG_FILE, config_dir, token)
+}
+
+/// [`uninstall`] of the file [`install_as`] wrote as `file`.
+pub fn uninstall_as(file: &str, config_dir: &Path, token: &str) -> io::Result<()> {
+    let target = config_dir.join(file);
     let ours = match read_small(&target) {
         Ok(text) => carries(&text, token),
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error),
     };
-    let temp = config_dir.join(TEMP_FILE);
+    let temp = config_dir.join(format!("{file}.tmp"));
     for path in ours.then_some(target).into_iter().chain([temp]) {
         match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

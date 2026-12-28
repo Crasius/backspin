@@ -1,0 +1,58 @@
+[package]
+name = "addon-matches"
+description = "The matches add-on's program: reads the user's score and result from League of Legends' and Counter-Strike 2's own local feeds and Deadlock's log, groups and tags the clips of a match, makes its highlights video and sends a clip to Discord on the user's click."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "backspin-addon-matches"
+path = "src/main.rs"
+
+[dependencies]
+# The header of the League client's local API.
+base64.workspace = true
+bsp-addon.workspace = true
+bsp-addon-kit.workspace = true
+# The AAC encoder of a copy with a clean microphone.
+bsp-audio.workspace = true
+# The Credential Manager and the TLS client for the user's Discord channel.
+bsp-cloud.workspace = true
+# The poll thread and its pinned TLS client for 127.0.0.1:2999.
+bsp-events.workspace = true
+bsp-i18n.workspace = true
+bsp-integration.workspace = true
+bsp-ipc.workspace = true
+# Joins the parts of a highlights video.
+bsp-media.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+# The settings page (src/page.rs): egui code on the app's theme and widgets, never eframe.
+egui.workspace = true
+# The port and Riot's root certificate.
+game-cs2.workspace = true
+game-league.workspace = true
+# RNNoise in Rust: takes the noise out of a microphone track.
+nnnoiseless.workspace = true
+# The QR code a phone reads the address of a clip from.
+qrcodegen.workspace = true
+# Draws Counter-Strike 2's own emblems from the user's install, and a play of the game's title.
+resvg = { workspace = true, features = ["raster-images", "text"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+ui-theme.workspace = true
+ui-widgets.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
+ui-theme = { workspace = true, features = ["test-support"] }

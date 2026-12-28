@@ -241,9 +241,12 @@
     "lies_in": "In {folder}"
   },
   "collections": {
+    "width": "Width of the collections",
     "title": "Collections",
     "all": "All clips",
     "all_count": "All clips, {count}",
+    "plays": "Play of the game",
+    "plays_count": "Play of the game, {count}",
     "new_name": "New collection",
     "new_tip": "New collection (Ctrl+N)",
     "hide_tip": "Hide collections (Ctrl+B)",
@@ -295,6 +298,7 @@
     "loading": "Loading clips…"
   },
   "details": {
+    "width": "Width of the clip details",
     "title": "Clip details",
     "close": "Close details",
     "name_label": "Name",
@@ -341,6 +345,28 @@
     "find": "Find in list",
     "save": "Save as collection",
     "no_match": "No match"
+  },
+  "line": {
+    "back": "Clips before",
+    "next": "More clips",
+    "back_name": "Clips before, {title}",
+    "next_name": "More clips, {title}"
+  },
+  "look": {
+    "button": "View",
+    "name": "Change the view",
+    "shows": "Show",
+    "size": "Clip size",
+    "line": "Matches in one line"
+  },
+  "history": {
+    "play": "Open the play of the game",
+    "by_game": "Separate by game",
+    "title": "Match history",
+    "count": "Match history, {count, plural, one {1 match} other {{count} matches}}",
+    "search": "Search matches",
+    "none": "No match found.",
+    "day": "{count, plural, one {1 match} other {{count} matches}}, {wins, plural, one {1 win} other {{wins} wins}}"
   },
   "head": {
     "search": "Search clips or tags",

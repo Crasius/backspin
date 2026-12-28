@@ -22,7 +22,8 @@
 //!    AAC track; or nothing, when the tracks are copied as they are.
 //! 3. **Encode** (`frames`), one pass: decode on the GPU's own decoder (`bsp_decode`)
 //!    on a thread of its own, from the keyframe before the part, and read each frame back; pick
-//!    the frames of the new rate (`pick`); burn the overlay in (`paint`, `blend`); scale
+//!    the frames of the new rate (`pick`); burn the overlay in (`paint`, `blend`) and the title
+//!    before the clip, which waits for it (`frames::cover`); scale
 //!    (`scale`);
 //!    encode with the hardware encoder (`encode`) into a temp file beside the destination
 //!    (`spool`). A job with a size runs this again at a lower bitrate while the result is too
@@ -75,7 +76,7 @@ use bsp_model::units::FrameSize;
 use blend::Nv12;
 use encode::Stage;
 use fit::Target;
-use frames::{Overlay, Pass, Scaled};
+use frames::{Overlay, Pass, Scaled, cover::Title};
 use paint::Painter;
 use scale::Scaler;
 use source::{Clip, Input};
@@ -85,7 +86,9 @@ use write::{Encoded, NewFile, Tracks};
 /// What a [`Cause::Undecodable`] carries, for the worker that words it (`bsp-recorder`).
 pub use bsp_decode::{DecodeError, Refusal};
 pub use control::Control;
-pub use job::{Cause, Event, ExportError, Job, Progress, Report, Sound, Step, Timings, Video};
+pub use job::{
+    Cause, Cover, Event, ExportError, Job, Progress, Report, Sound, Step, Timings, Video,
+};
 
 /// How often [`run`] tells its progress. Ours: a bar that moves five times a second.
 const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(200);
@@ -104,8 +107,9 @@ pub fn run(
     }
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
-    let target = Target::resolve(&job.video, &job.sound, &clip)?;
+    let target = target(job, &clip)?;
     let mut overlay = overlay(job, &clip)?;
+    let title = job.cover.as_ref().map(|cover| Title::open(cover, clip.size())).transpose()?;
     let mut scaled = scaled(&clip, &target);
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
@@ -119,7 +123,14 @@ pub fn run(
     told(Event::Started { plan: target.plan, frames });
     let mut timings = Timings::default();
     let before = clock.now();
-    let tracks = Tracks::read(&job.sound, &clip, (clock, control), frames, told)?;
+    let tracks = Tracks::read(
+        &job.sound,
+        &clip,
+        (target.held, job.cover.as_ref()),
+        (clock, control),
+        frames,
+        told,
+    )?;
     timings.mix = clock.now().since(before);
     let seconds = u64::try_from(clip.length().as_millis() / 1_000 + 1).unwrap_or(0);
     let mut counts = vec![target.pick.frames()];
@@ -140,6 +151,7 @@ pub fn run(
             clip: &clip,
             pick: &target.pick,
             overlay: overlay.as_mut(),
+            title: title.as_ref(),
             scaled: scaled.as_mut(),
             clock,
             control,
@@ -172,6 +184,15 @@ pub fn run(
         rasters: overlay.as_ref().map_or(0, |overlay| overlay.painter.rasters()),
         timings,
     })
+}
+
+/// What `job` makes of `clip`, held back while its title stands alone.
+fn target(job: &Job, clip: &Clip) -> Result<Target, ExportError> {
+    let mut target = Target::resolve(&job.video, &job.sound, clip)?;
+    if let Some(cover) = &job.cover {
+        target.hold(cover.shown, clip);
+    }
+    Ok(target)
 }
 
 /// The overlay `job` burns into `clip`, if any (see [`Job::overlay`]).

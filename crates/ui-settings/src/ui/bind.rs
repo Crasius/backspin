@@ -42,12 +42,13 @@ pub(crate) mod moving;
 pub(crate) mod overlay;
 pub(crate) mod places;
 pub(crate) mod regions;
+pub(crate) mod setup;
 mod video;
 
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use bsp_model::settings::{
-    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort, RateControl,
-    Theme, TileSize,
+    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LanguageChoice, LibraryGroups,
+    LibrarySort, RateControl, Theme, TileSize,
 };
 use bsp_model::units::Bitrate;
 use egui::{Id, Key, TextEdit, Ui};
@@ -67,6 +68,7 @@ use crate::activity::Level;
 use crate::logic::fields::{self, Field, FieldMessage};
 use crate::logic::lists::{self, CAPTURE_NAMES, CAPTURES, Choices, quality};
 use crate::logic::{hotkeys, limits};
+use crate::page::encoder::recommended;
 use crate::page::{Action, SettingsPage};
 use crate::save::When;
 
@@ -113,7 +115,9 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     }
     let label = def.label.text(page).into_owned();
     let second = note::second_line(page, def);
+    let info = table::explain::words(page, def.id);
     let words = Words {
+        info: info.as_deref(),
         ink: second.ink,
         is_own: second.is_own,
         ..Words::new(&label, second.words.as_deref())
@@ -168,10 +172,9 @@ pub(crate) fn control(
     ui: &mut Ui,
     page: &mut SettingsPage,
     id: RowId,
-    (name, label): (&str, Id),
+    labels: (&str, Id),
     wants_focus: bool,
 ) -> Option<When> {
-    let labels = (name, label);
     match id {
         RowId::Codec
         | RowId::FrameRate
@@ -179,6 +182,7 @@ pub(crate) fn control(
         | RowId::QualityBy
         | RowId::Bitrate
         | RowId::FullChroma => video::video(ui, page, id, labels),
+        RowId::SetUp => setup::row(ui, page),
         RowId::KeepLast
         | RowId::StartWithGame
         | RowId::ClipLength
@@ -187,7 +191,7 @@ pub(crate) fn control(
         | RowId::Record
         | RowId::Cursor
         | RowId::Gpu => buffer_and_capture(ui, page, id, labels),
-        RowId::SharpRegions => regions::row(ui, page, label),
+        RowId::SharpRegions => regions::row(ui, page, labels.1),
         RowId::Input
         | RowId::InputKeys
         | RowId::InputDepth
@@ -202,10 +206,10 @@ pub(crate) fn control(
         | RowId::MicrophoneDevice
         | RowId::MicTest
         | RowId::AudioBitrate => audio(ui, page, id, labels),
-        RowId::Key(action) => key(ui, page, action, (name, label), wants_focus),
+        RowId::Key(action) => key(ui, page, action, labels, wants_focus),
         RowId::FixedKey(index) => {
             let cap = FIXED_KEYS.get(index).map_or("", |(_, cap)| cap.text());
-            keys::fixed_cap(ui, cap).labelled_by(label);
+            keys::fixed_cap(ui, cap).labelled_by(labels.1);
             None
         }
         RowId::Folder
@@ -221,16 +225,16 @@ pub(crate) fn control(
         | RowId::BestClipBig
         | RowId::HoverPreview
         | RowId::Sort
+        | RowId::GroupBy
+        | RowId::MatchLine
         | RowId::TileSize => general(ui, page, id, labels),
         RowId::OwnLicence
         | RowId::ThirdParty
         | RowId::Translation(_)
         | RowId::LogFiles
         | RowId::SettingsFile
-        | RowId::Activity => {
-            super::about::row(ui, page, id);
-            None
-        }
+        | RowId::Pc(_)
+        | RowId::Activity => super::about::row(ui, page, id, labels),
         // The places' and the move's rows draw themselves (`places`, `moving`); a game page and Export draw their own rows
         // (`super::game`, `super::export`), and the search shows them with Open (`super::search`).
         RowId::Places
@@ -259,6 +263,7 @@ fn buffer_and_capture(
     id: RowId,
     (name, label): (&str, Id),
 ) -> Option<When> {
+    let best_place = recommended::storage(page, page.recording());
     let recording = page.recording_mut();
     let now = Some(When::Now);
     match id {
@@ -284,14 +289,20 @@ fn buffer_and_capture(
         }
         RowId::KeepItIn => {
             let at = STORAGES.iter().position(|storage| *storage == recording.buffer_storage);
-            let picked = controls::segments(ui, &STORAGE_NAMES, at.unwrap_or(usize::MAX))?;
+            let best = STORAGES.iter().position(|storage| *storage == best_place);
+            let marked = best.map(|at| (at, t!("mark.recommended")));
+            let selected = at.unwrap_or(usize::MAX);
+            let picked = controls::segments_marked(ui, &STORAGE_NAMES, selected, marked)?;
             recording.buffer_storage = *STORAGES.get(picked)?;
             now
         }
         RowId::Record => {
             let at = CAPTURES.iter().position(|capture| *capture == recording.capture);
-            let picked =
-                controls::segments(ui, &CAPTURE_NAMES.map(Text::get), at.unwrap_or(usize::MAX))?;
+            let usual = bsp_model::settings::RecordingSettings::default().capture;
+            let usual = CAPTURES.iter().position(|capture| *capture == usual);
+            let marked = usual.map(|at| (at, t!("mark.suggested")));
+            let (names, selected) = (CAPTURE_NAMES.map(Text::get), at.unwrap_or(usize::MAX));
+            let picked = controls::segments_marked(ui, &names, selected, marked)?;
             recording.capture = *CAPTURES.get(picked)?;
             now
         }
@@ -364,7 +375,11 @@ fn audio(
         RowId::AudioBitrate => {
             let kbps = limits::kbps(page.audio().bitrate);
             let at = limits::AUDIO_KBPS.iter().position(|rate| *rate == kbps);
-            let picked = controls::segments(ui, &AUDIO_RATES, at.unwrap_or(usize::MAX))?;
+            let usual = limits::kbps(bsp_model::settings::AudioSettings::default().bitrate);
+            let usual = limits::AUDIO_KBPS.iter().position(|rate| *rate == usual);
+            let marked = usual.map(|at| (at, t!("mark.suggested")));
+            let selected = at.unwrap_or(usize::MAX);
+            let picked = controls::segments_marked(ui, &AUDIO_RATES, selected, marked)?;
             page.audio_mut().bitrate = Bitrate::from_kbps(*limits::AUDIO_KBPS.get(picked)?);
             now
         }
@@ -455,6 +470,7 @@ fn general(
         }
         RowId::ClipSound => switch(ui, &mut page.draft.general.clip_sound, (name, label)),
         RowId::BestClipBig => switch(ui, &mut page.draft.library.best_clip_big, (name, label)),
+        RowId::MatchLine => switch(ui, &mut page.draft.library.match_line, (name, label)),
         RowId::HoverPreview => {
             let library = &mut page.draft.library;
             let names = HoverPreview::ALL.map(HoverPreview::label);
@@ -470,6 +486,14 @@ fn general(
             let picked =
                 controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
             library.sort = *LibrarySort::ALL.get(picked)?;
+            now
+        }
+        RowId::GroupBy => {
+            let library = &mut page.draft.library;
+            let names = LibraryGroups::ALL.map(LibraryGroups::label);
+            let at = LibraryGroups::ALL.iter().position(|by| *by == library.groups);
+            let picked = controls::segments(ui, &names, at.unwrap_or(usize::MAX))?;
+            library.groups = *LibraryGroups::ALL.get(picked)?;
             now
         }
         RowId::TileSize => {

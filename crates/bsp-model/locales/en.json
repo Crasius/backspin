@@ -259,6 +259,10 @@
       "newest": "Newest first",
       "oldest": "Oldest first"
     },
+    "groups": {
+      "match": "Match",
+      "day": "Day"
+    },
     "tiles": {
       "smallest": "Smallest",
       "small": "Small",
@@ -277,5 +281,12 @@
     "high": "High",
     "off": "Off",
     "count": "{count, plural, one {# region} other {# regions}}"
+  },
+  "streaks": {
+    "kill": "Kill",
+    "double": "Double kill",
+    "triple": "Triple kill",
+    "quadra": "Quadra kill",
+    "penta": "Pentakill!"
   }
 }

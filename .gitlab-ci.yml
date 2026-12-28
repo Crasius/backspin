@@ -208,7 +208,7 @@ release-part:
     matrix:
       # Every crates/addon-* is a part; the layout stops when one is missing here.
       # Three jobs of about the same length. A fourth made a release no faster.
-      - PARTS: ["app setup", "recorder addon-backspin-cloud", "addon-cloud-s3 addon-share"]
+      - PARTS: ["app setup", "recorder addon-backspin-cloud", "addon-cloud-s3 addon-share addon-matches"]
   artifacts:
     # The tag's publish reads them.
     expire_in: 14 days

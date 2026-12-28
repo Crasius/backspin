@@ -27,8 +27,8 @@ pub(crate) use jpeg::{Rgba, decode as decode_jpeg, encode as encode_jpeg};
 pub(crate) use known_folder::{KnownFolder, known_folder};
 pub(crate) use registry::steam_path;
 pub(crate) use replace::replace_file;
-pub use volume::free_space;
 pub(crate) use volume::ssd_check;
+pub use volume::{Disk, DiskKind, disk, free_space};
 
 /// The window `owner` (an `HWND` as the UI hands it over) as the calls take it.
 fn window(owner: std::num::NonZeroIsize) -> windows::Win32::Foundation::HWND {

@@ -25,6 +25,9 @@
 //! **A job in steps** ([`Step`]): a job that does one thing after the other names the one it is at,
 //! and its progress counts that step alone.
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 /// Clips one [`super::FromAddon::Slots`] names at most (our own bound: the message crosses
@@ -95,13 +98,118 @@ pub struct ClipSlot {
     /// Bytes a second while the upload goes, as the add-on measured them lately.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<u64>,
+    /// A small picture with a few words on the card, for a plain line in a calm tone; an upload
+    /// or a warning takes its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portrait: Option<Portrait>,
+    /// What the clip belongs to with others (a match): the wall may stand them together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+    /// Who killed whom in the clip: the Viewer shows it over the clip's moments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<Arc<Feed>>,
+}
+
+/// The kills behind a clip's markers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feed {
+    /// Everyone in it once: the picture (which need not be there) and the name.
+    pub people: Vec<Portrait>,
+    /// In time order. The numbers in it are places in [`Self::people`].
+    pub kills: Vec<FeedKill>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands a reference")]
+fn is_none(run: &u8) -> bool {
+    *run == 0
+}
+
+/// The kill one marker of the clip stands for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedKill {
+    /// The marker's kind and its time in the clip, in 100 ns units as the sidecar has it. The
+    /// kind is empty for a kill the clip does not show: it stands before the one that went on
+    /// with its run.
+    pub marker: String,
+    pub at: i64,
+    /// Its number in the run of the user's kills it is of, as the game counts them; 0 for a kill
+    /// that is not the user's.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub run: u8,
+    /// `None` when no player did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub killer: Option<u8>,
+    pub victim: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assists: Vec<u8>,
+}
+
+/// Clips that belong together, as the heading over them says it. Every clip of the group carries
+/// the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// The add-on's own name for the group.
+    pub id: String,
+    /// When it began, in milliseconds since the Unix epoch: its place on the wall.
+    pub at: i64,
+    /// "Kha'Zix 8/3/12".
+    pub title: String,
+    /// How it ended ("Victory").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<SlotLine>,
+    /// "ARAM: Mayhem, 18 min".
+    pub details: String,
+    /// Small pictures after the details in sets (the items of a match), each with its name for the
+    /// tooltip. A message holds only so much, so one clip of the group may carry them for all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Vec<Portrait>>,
+}
+
+/// Matches one [`super::FromAddon::Matches`] names at most (our own bound, as [`MAX_SLOTS`]).
+pub const MAX_MATCHES: usize = 2048;
+
+/// A match the user played, whether a clip of it is here or not: a row of the match history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Match {
+    /// As the slots of its clips name it; its small pictures are the items alone, and none where
+    /// the message has no room left.
+    pub group: Group,
+    /// The game's name.
+    pub game: String,
+    /// "8/3/12", the end of the group's title; empty while it is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub score: String,
+    /// A PNG of the add-on's own on this PC that stands for what was played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PathBuf>,
+    /// The game's logo as a PNG of the add-on's own; one match of a game carries it for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<PathBuf>,
+}
+
+/// A picture that stands for what a clip shows (who was played), and a few words beside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Portrait {
+    /// A PNG of the add-on's own on this PC.
+    pub file: PathBuf,
+    pub words: String,
 }
 
 impl ClipSlot {
     /// A slot of `clip` in `phase` with the line `text`, nothing else.
     pub fn upload(clip: String, phase: Phase, text: String, tone: Tone) -> Self {
         let line = Some(SlotLine { text, tone });
-        Self { clip, badge: None, line, progress: None, phase: Some(phase), rate: None }
+        Self {
+            clip,
+            badge: None,
+            line,
+            progress: None,
+            phase: Some(phase),
+            rate: None,
+            portrait: None,
+            group: None,
+            feed: None,
+        }
     }
 }
 

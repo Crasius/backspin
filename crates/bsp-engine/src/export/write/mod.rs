@@ -6,6 +6,8 @@
 //!   frames last one tick of the new rate each and the file starts at 0.
 //! - **The mixed track** starts at its first sample and hides nothing: its edit has no offset
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
+//! - **Under a title** kept tracks stay apart but are made anew, each alone: copied bytes cannot
+//!   fade with it.
 //! - **Cancelled** while it writes, the writer removes its `.part` file; the pause does not
 //!   reach this step, which takes seconds.
 
@@ -18,13 +20,17 @@ use bsp_media::{
     TrackSpec, VideoSpec, Window,
 };
 use bsp_model::time::{Clock, Timestamp};
+use bsp_model::units::Bitrate;
 
 use super::control::Control;
-use super::fit::Target;
+use super::fit::{Held, Target};
 use super::mix::{self, Mixed};
 use super::source::{AudioPlan, Clip};
 use super::spool::SpoolReader;
-use super::{Event, ExportError, Progress, Sound, Step, TOLD_EVERY};
+use super::{Cover, Event, ExportError, Progress, Sound, Step, TOLD_EVERY};
+
+/// The bitrate of a track that is made anew to fade with a title: the best AAC of the recorder's.
+const FADED: Bitrate = Bitrate::from_kbps(192);
 
 /// One pass's encoded video: its track and its packets.
 pub(crate) struct Encoded {
@@ -36,31 +42,56 @@ pub(crate) struct Encoded {
 pub(crate) enum Tracks {
     /// The clip's tracks as bytes.
     Copied(Vec<AudioPlan>),
-    /// One mixed track; `None` when no track was left to hear.
-    Mixed(Option<Mixed>),
+    /// The tracks made anew: one mixed track, none when no track was left to hear, or under a
+    /// title each kept track alone.
+    Mixed(Vec<Mixed>),
 }
 
 impl Tracks {
-    /// The sound `sound` asks for of the part of `clip`. A mix tells its progress as a share of
+    /// The sound `sound` asks for of the part of `clip`, which starts after `held` and fades as
+    /// `cover` says ([`Cover`]). A mix tells its progress as a share of
     /// `frames`.
     pub(crate) fn read(
         sound: &Sound,
         clip: &Clip,
+        (held, cover): (Held, Option<&Cover>),
         watch: (&dyn Clock, &Control),
         frames: u64,
         told: &mut dyn FnMut(Event),
     ) -> Result<Self, ExportError> {
+        let mut share = |done: u64, total: u64| {
+            let frames_done = u128::from(done) * u128::from(frames) / u128::from(total.max(1));
+            let frames_done = u64::try_from(frames_done).unwrap_or(frames);
+            let progress = Progress { step: Step::Reading, pass: 1, frames_done, frames };
+            told(Event::Progress(progress));
+        };
         match sound {
-            Sound::Copy { keep } => Ok(Self::Copied(clip.audio(keep))),
+            // Bytes cannot fade: each track is mixed alone.
+            Sound::Copy { keep } if cover.is_some() => {
+                let count = clip.file.audio_tracks().count();
+                let kept: Vec<usize> =
+                    (0..count).filter(|at| keep.get(*at).copied().unwrap_or(true)).collect();
+                let (mut tracks, of) = (Vec::new(), kept.len() as u64);
+                for (number, at) in (0u64..).zip(kept) {
+                    let alone: Vec<u16> =
+                        (0..count).map(|other| if other == at { 100 } else { 0 }).collect();
+                    let mut told = |done: u64, total: u64| share(number * total + done, of * total);
+                    let sound = (alone.as_slice(), FADED);
+                    tracks.extend(mix::mix(clip, sound, (held, cover), watch, &mut told)?);
+                }
+                Ok(Self::Mixed(tracks))
+            }
+            Sound::Copy { keep } => {
+                let mut plans = clip.audio(keep);
+                for plan in &mut plans {
+                    let later = held.in_ticks(plan.spec.timescale());
+                    plan.samples.iter_mut().for_each(|sample| sample.pts += later);
+                }
+                Ok(Self::Copied(plans))
+            }
             Sound::Mix { bitrate, gains } => {
-                let mut share = |done: u64, total: u64| {
-                    let frames_done =
-                        u128::from(done) * u128::from(frames) / u128::from(total.max(1));
-                    let frames_done = u64::try_from(frames_done).unwrap_or(frames);
-                    let progress = Progress { step: Step::Reading, pass: 1, frames_done, frames };
-                    told(Event::Progress(progress));
-                };
-                Ok(Self::Mixed(mix::mix(clip, gains, *bitrate, watch, &mut share)?))
+                let mixed = mix::mix(clip, (gains, *bitrate), (held, cover), watch, &mut share)?;
+                Ok(Self::Mixed(mixed.into_iter().collect()))
             }
         }
     }
@@ -68,7 +99,7 @@ impl Tracks {
     pub(crate) fn bytes(&self) -> u64 {
         match self {
             Self::Copied(plans) => plans.iter().map(AudioPlan::bytes).sum(),
-            Self::Mixed(mixed) => mixed.as_ref().map_or(0, Mixed::bytes),
+            Self::Mixed(mixed) => mixed.iter().map(Mixed::bytes).sum(),
         }
     }
 
@@ -110,6 +141,7 @@ impl NewFile<'_> {
     ) -> Result<ClipSummary, ExportError> {
         let Encoded { spec, reader } = encoded;
         let (clip, target) = (self.clip, self.target);
+        let held = target.held;
         if reader.samples().len() != target.pick.frames() {
             return Err(ExportError::Encoder("a frame came back without its packet".to_owned()));
         }
@@ -118,8 +150,11 @@ impl NewFile<'_> {
             if target.paced {
                 // A cut's frames last one tick of the new rate each.
                 Some((i64::try_from(frame).ok()? * i64::from(ticks), ticks))
+            } else if let Some(frame) = frame.checked_sub(held.frames) {
+                clip.frame_time(frame).map(|(pts, duration)| (pts + held.ticks, duration))
             } else {
-                clip.frame_time(frame)
+                let (_, duration) = clip.frame_time(0)?;
+                Some((i64::try_from(frame).ok()? * i64::from(duration), duration))
             }
         };
         let video: Vec<SampleMeta> = reader
@@ -136,7 +171,10 @@ impl NewFile<'_> {
             let timescale = spec.timescale();
             Window { start: MediaTime::new(0, timescale), end: MediaTime::new(end, timescale) }
         } else {
-            clip.window()
+            let window = clip.window();
+            let timescale = clip.track.timescale();
+            let (start, end) = clip.part();
+            Window { end: MediaTime::new(end - start + held.ticks, timescale), ..window }
         };
         let picture = (&spec, video.as_slice(), window);
         self.compose(picture, VideoBytes::Encoded(reader), destination, (clock, control), told)
@@ -246,7 +284,7 @@ impl SampleSource for Samples<'_> {
                 Ok(&self.buf)
             }
             Tracks::Mixed(mixed) => mixed
-                .as_ref()
+                .get(audio)
                 .and_then(|mixed| mixed.packet(sample))
                 .ok_or(MediaError::InvalidInput("a packet of the mixed track")),
         }

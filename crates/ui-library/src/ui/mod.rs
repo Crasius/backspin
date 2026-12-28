@@ -8,6 +8,7 @@
 //! - `head`: the search and the filter button (or the selection bar), drawn into the app's
 //!   56 px head between its name and its status; `filters`: the filter's button, its popover
 //!   and the chips of the active filters over the wall.
+//!   `head::look`: the head's View button, the clip size and the matches in one line.
 //! - `grid`: the virtualised wall by day, its scroll anchor, the sticky day line and the
 //!   skeleton; `layout` its geometry; `tile` one tile with its hover look and keys; `picture`
 //!   the tile's picture (stored picture, its blurred stand-in, the veil of a clip that cannot
@@ -67,27 +68,30 @@ use bsp_model::clip::tags::TagIndex;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{
-    ExportPreset, HotkeySettings, LibrarySettings, PresetId, RecordingSettings, Template, TileSize,
+    ExportPreset, HotkeySettings, LibraryGroups, LibrarySettings, PresetId, RecordingSettings,
+    Template, TileSize,
 };
 use bsp_model::time::{Clock, TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
 use egui::{Rect, Ui};
 use ui_base::runtime::Background;
-use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
+use crate::logic::history::History;
 use crate::logic::selection::Selection;
 use crate::logic::words::Day;
 use crate::logic::{Change, Model};
 use crate::shelf::Shelf;
 use crate::thumbs::ThumbStore;
 
+pub use self::card::portrait::texture as portrait;
 pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Live, Offer, SharedClip, Upload, Variant,
-    icon_of as upload_icon,
+    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, Played, SharedClip, Upload,
+    Variant, icon_of as upload_icon,
 };
+pub use self::collections::panes::Panes;
 pub use self::grid::DrawnCard;
 pub use self::head::HEAD_DRAG_ROOM;
 pub use self::rail::RailDrawn;
@@ -181,6 +185,8 @@ pub enum Action {
     /// Ctrl+wheel or Ctrl+Plus/Minus/0 over the wall chose this tile size: the app saves it as
     /// General > Library > Tile size. The wall shows it already.
     TileSize(TileSize),
+    /// The head's View button: whether each match stands in one line (General > Library).
+    MatchLine(bool),
 }
 
 /// Where a muted `ui_player::Player` plays the hover overlay's cut once the pointer rested on a
@@ -311,6 +317,14 @@ pub(crate) struct ViewState {
     pub collections: collections::State,
     /// The tag add of a selection while it is open (`tagging`).
     pub tagging: Option<select::tagging::Open>,
+    /// The match history in the wall's place (`collections::history`).
+    pub history: collections::history::State,
+    /// How the user arranged the page ([`Panes`]).
+    pub panes: Panes,
+    /// The wall's choices as the last frame had them, for the head's View button (`head::look`), and what
+    /// the user chose there since.
+    library: LibrarySettings,
+    looks: Vec<Action>,
 }
 
 /// One frame of the page: what the view reads, and the changes it hands back.
@@ -318,6 +332,7 @@ pub(crate) struct Page<'p> {
     pub model: &'p Model,
     pub derived: &'p mut Derived,
     pub filter: &'p mut Filter,
+    pub history: &'p mut History,
     pub thumbs: &'p mut ThumbStore,
     pub state: &'p mut ViewState,
     /// The library's tags by use: the details panel's suggestions.
@@ -424,14 +439,39 @@ pub(crate) fn show_over(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// Draws the page into the rest of `ui`.
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
+    for look in std::mem::take(&mut page.state.looks) {
+        match look {
+            Action::TileSize(size) => view.library.tile_size = size,
+            Action::MatchLine(on) => view.library.match_line = on,
+            _ => {}
+        }
+        view.actions.push(look);
+    }
+    page.state.library = view.library;
+    let copies = view.copies.filter(|_| view.library.groups == LibraryGroups::Match);
+    let key = copies.map_or(u64::MAX, card::Copies::groups_key);
+    page.derived.group(key, || copies.map(card::Copies::groups).unwrap_or_default());
+    // The history has every match, however the wall stands.
+    let key = view.copies.map_or(u64::MAX, card::Copies::groups_key);
+    let told = || view.copies.map(|copies| (copies.history(), copies.groups()));
+    page.history.take(key, || told().unwrap_or_default());
+    if page.history.count() == 0 {
+        // It does not come back by itself over the wall when the add-on does.
+        page.state.history.set_open(false);
+    }
     page.derive();
+    if collections::history::is_open(page) {
+        show_history(ui, full, page, view);
+        return;
+    }
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
     collections::keys(ui, page, view, &order);
-    let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let (rail, rest) = collections::split(full, &page.state.collections, panel_width);
-    let (wall, panel) = details::split(rest, page.state.details.is_open());
+    let details = page.state.details.is_open().then(|| page.state.panes.details_in(full.width()));
+    let widths = (page.state.panes.rail, details.unwrap_or_default());
+    let (rail, rest) = collections::split(full, &page.state.collections, widths);
+    let (wall, panel) = details::split(rest, details);
     if let Some(rail) = rail {
         collections::show_rail(ui, rail, page, view);
     }
@@ -445,6 +485,10 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let hovered = ui_widgets::within(ui, wall, |ui| grid::show(ui, page, view));
     if let Some(panel) = panel {
         details::show(ui, panel, page);
+        page.state.panes.drag_details(ui, panel);
+    }
+    if let Some(rail) = rail {
+        page.state.panes.drag_rail(ui, rail);
     }
     // Also when no tile shows, so a preview that played lets go.
     let rested = hovered.filter(|_| view.has_pointer_come);
@@ -459,9 +503,37 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     ui.advance_cursor_after_rect(full);
 }
 
+/// The page while the match history stands in the wall's place: beside the rail, without what
+/// belongs to clips.
+fn show_history(ui: &mut Ui, full: Rect, page: &mut Page<'_>, view: &mut View<'_>) {
+    page.state.selection.clear();
+    page.state.rail.set_shown(false);
+    page.state.overlay.close();
+    page.state.grid.drawn.clear();
+    collections::keys(ui, page, view, &[]);
+    let (rail, rest) =
+        collections::split(full, &page.state.collections, (page.state.panes.rail, 0.0));
+    if let Some(rail) = rail {
+        collections::show_rail(ui, rail, page, view);
+    }
+    collections::history::show(ui, rest, page, view);
+    if let Some(rail) = rail {
+        page.state.panes.drag_rail(ui, rail);
+    }
+    // A preview that played lets go.
+    hover::rest::update(ui.ctx(), &mut page.state.rest, None, view);
+    dialog::show(ui, page, view);
+    if ui.is_enabled() {
+        // What the rail's rows open.
+        collections::show_over(ui, page, view);
+    }
+    ui.advance_cursor_after_rect(full);
+}
+
 /// Whether the rail stands closed or has no room: the head shows its button then.
 pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
-    let panel = if state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    state.collections.is_closed || !collections::has_room(full, panel)
+    let details = state.details.is_open().then(|| state.panes.details_in(full.width()));
+    let widths = (state.panes.rail, details.unwrap_or_default());
+    state.collections.is_closed || !collections::has_room(full, widths)
 }

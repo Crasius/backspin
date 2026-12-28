@@ -1,0 +1,196 @@
+//! The setup of a first start: everything a new user may want to choose, on pages the shell frames
+//! (its title, its foot with the way on). The rows are the settings pages' own (`super::group`), so
+//! they save, warn and read as they do there. Beside each stands an info mark that says in plain
+//! words what it does (`crate::ui::table::explain`), and some say what is recommended for this PC
+//! (`crate::page::encoder::recommended`) in the hint's place.
+//!
+//! - **Recording**: the PC and the presets ([`pc`]); under them the video on the left and the replay
+//!   buffer with the key that saves a clip on the right.
+//! - **Extras**: the sound and the app on the left; the clips' folder and their space on the right.
+//! - **Games** (`crate::ui::games::setup`): the games with auto clips, those that need one step of the
+//!   user first.
+
+pub(crate) mod pc;
+
+use bsp_i18n::{LANGUAGES, t, text};
+use bsp_model::settings::{HotkeyAction, LanguageChoice};
+use egui::{Rect, Ui, UiBuilder, pos2, vec2};
+use ui_theme::theme::tokens;
+
+use crate::logic::fields::Field;
+use crate::logic::lists;
+use crate::page::encoder::recommended;
+use crate::page::{Action, Page, SettingsPage};
+use crate::save::When;
+use crate::ui::table::{GroupDef, RowDef, RowId, Words};
+use crate::ui::{COLUMN_GAP, controls, games};
+
+/// A page of the setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SetupPage {
+    Recording,
+    Extras,
+    Games,
+}
+
+const fn of(id: RowId, label: bsp_i18n::Text, hint: Option<fn(&SettingsPage) -> String>) -> RowDef {
+    let hint = match hint {
+        Some(hint) => Some(Words::Of(hint)),
+        None => None,
+    };
+    RowDef { id, label: Words::Fixed(label), hint, also: None }
+}
+
+const fn group(title: bsp_i18n::Text, rows: &'static [RowDef]) -> GroupDef {
+    GroupDef {
+        page: Page::Recording,
+        line: 0,
+        right: false,
+        title,
+        head: None,
+        rows,
+        section: None,
+        per_game: false,
+    }
+}
+
+const VIDEO: GroupDef = group(text!("group.video"), VIDEO_ROWS);
+const VIDEO_ROWS: &[RowDef] = &[
+    of(RowId::Codec, text!("row.codec"), Some(recommended::codec_hint)),
+    of(
+        RowId::Resolution,
+        text!("row.resolution"),
+        Some(|page| {
+            let wanted = recommended::of(page).resolution;
+            let is_it = page.settings().recording.resolution == wanted;
+            recommended::hint(is_it, &lists::resolution_words(wanted))
+        }),
+    ),
+    of(
+        RowId::FrameRate,
+        text!("row.frame_rate"),
+        Some(|page| {
+            let wanted = recommended::of(page).preset.frame_rate;
+            let is_it = page.settings().recording.frame_rate == wanted;
+            recommended::hint(is_it, &wanted.to_string())
+        }),
+    ),
+    of(
+        RowId::QualityBy,
+        text!("row.quality"),
+        Some(|page| {
+            let wanted = recommended::of(page);
+            let is_it = page.settings().recording.rate_control == wanted.rate_control();
+            recommended::hint(is_it, &wanted.bitrate().to_string())
+        }),
+    ),
+    RowDef {
+        id: RowId::Bitrate,
+        label: Words::Of(|page| page.rate_words().0.to_owned()),
+        hint: Some(Words::Of(|page| page.rate_words().1.to_owned())),
+        also: None,
+    },
+];
+const REPLAY: GroupDef = group(text!("group.replay_buffer"), REPLAY_ROWS);
+const REPLAY_ROWS: &[RowDef] = &[
+    of(RowId::Key(HotkeyAction::SaveClip), text!("action.save_clip"), None),
+    of(RowId::ClipLength, text!("row.clip_length"), None),
+    of(RowId::KeepLast, text!("row.keep_last"), None),
+    of(RowId::KeepItIn, text!("row.keep_it_in"), Some(recommended::storage_hint)),
+];
+const SOUND: GroupDef = group(text!("setup.sound"), SOUND_ROWS);
+const SOUND_ROWS: &[RowDef] = &[
+    of(RowId::OtherApps, text!("row.other_apps"), Some(|_| t!("setup.other_apps").to_owned())),
+    of(RowId::Microphone, text!("row.microphone"), None),
+    of(RowId::MicrophoneDevice, text!("setup.device"), None),
+];
+const APP: GroupDef = group(text!("group.app"), APP_ROWS);
+const APP_ROWS: &[RowDef] = &[
+    of(RowId::ClipSound, text!("row.clip_sound"), None),
+    of(RowId::StartWithWindows, text!("row.start_with_windows"), None),
+    of(RowId::Theme, text!("row.theme"), None),
+];
+const FOLDER: GroupDef = GroupDef {
+    head: Some(Words::Of(|page| page.free.words(page.paths.clips_dir()))),
+    ..group(text!("group.clips_folder"), FOLDER_ROWS)
+};
+const FOLDER_ROWS: &[RowDef] = &[RowDef {
+    id: RowId::Folder,
+    label: Words::Of(|page| page.texts.folder.clone()),
+    hint: None,
+    also: None,
+}];
+const SPACE: GroupDef = GroupDef {
+    head: Some(Words::Fixed(text!("group.space_head"))),
+    ..group(text!("group.space"), SPACE_ROWS)
+};
+const SPACE_ROWS: &[RowDef] = &[
+    of(RowId::AutoBudget, text!("row.auto_budget"), None),
+    of(RowId::LongBudget, text!("row.long_budget"), None),
+    of(RowId::CleanUp, text!("setup.clean_up"), Some(|_| t!("row.clean_up_hint").to_owned())),
+];
+
+/// Below this width the columns stand under each other. Ours: a row with its dropdown stands whole.
+const TWO_COLUMNS: f32 = 760.0;
+
+/// The row that starts the setup again.
+pub(super) fn row(ui: &mut Ui, page: &mut SettingsPage) -> Option<When> {
+    if controls::button(ui, t!("button.start"), t!("row.set_up_start")) {
+        page.request(Action::SetUp);
+    }
+    None
+}
+
+/// The languages as one choice, for the welcome: whoever cannot read the page finds their own.
+pub(crate) fn language(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
+    let names: Vec<&str> = LANGUAGES.iter().map(|language| language.name).collect();
+    let in_use = LANGUAGES.iter().position(|language| language.tag == bsp_i18n::language().tag);
+    let picked = controls::segments(ui, &names, in_use.unwrap_or(usize::MAX));
+    if let Some(language) = picked.and_then(|at| LANGUAGES.get(at)) {
+        page.draft.general.language = LanguageChoice::Of(language);
+        page.commit(Field::Language, When::Now, now);
+    }
+}
+
+/// Draws `which` at `ui`'s cursor, as wide as it allows.
+pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, which: SetupPage, now: f64) {
+    match which {
+        SetupPage::Games => games::setup::show(ui, page, now),
+        SetupPage::Recording => {
+            pc::parts(ui, page);
+            ui.add_space(tokens::SPACE_XL);
+            pc::presets(ui, page, now);
+            ui.add_space(tokens::SPACE_XL);
+            columns(ui, page, [&[&VIDEO], &[&REPLAY]], now);
+        }
+        SetupPage::Extras => columns(ui, page, [&[&SOUND, &APP], &[&FOLDER, &SPACE]], now),
+    }
+}
+
+/// `groups` side by side, or under each other where the page is narrow.
+fn columns(ui: &mut Ui, page: &mut SettingsPage, groups: [&[&GroupDef]; 2], now: f64) {
+    let top = ui.cursor().min;
+    let width = ui.available_width();
+    let is_wide = width >= TWO_COLUMNS;
+    let column = if is_wide { (width - COLUMN_GAP) / 2.0 } else { width };
+    let (mut at, mut bottom) = (top, top.y);
+    for (salt, groups) in groups.into_iter().enumerate() {
+        let place = Rect::from_min_size(at, vec2(column, f32::INFINITY));
+        let mut child = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(place));
+        child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        for (index, group) in groups.iter().enumerate() {
+            if index > 0 {
+                child.add_space(tokens::SPACE_XL);
+            }
+            super::group(&mut child, page, group, now);
+        }
+        let end = child.min_rect().bottom();
+        bottom = bottom.max(end);
+        at = if is_wide {
+            pos2(at.x + column + COLUMN_GAP, top.y)
+        } else {
+            pos2(top.x, end + tokens::SPACE_XL)
+        };
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, bottom)));
+}

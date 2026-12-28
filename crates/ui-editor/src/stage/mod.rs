@@ -130,6 +130,8 @@ pub struct Editor {
     /// The next open plays at once: the clip it replaces played.
     plays_on: bool,
     switches: TrimSwitches,
+    /// The width the user gave the Viewer's panel.
+    panel: f32,
     /// Trim's points of clips the user left without a save (module doc, Points not saved yet).
     drafts: HashMap<ClipId, Trim>,
     fullscreen: Fullscreen,
@@ -170,6 +172,7 @@ pub struct Editor {
     copy_job: Option<CopyJob>,
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the open clip's kills are set in session.rs")]
 impl Editor {
     /// An editor on `env`, drawing through `player` (the app passes `Player::new` with its sound;
     /// tests pass a player with a recording surface).
@@ -204,6 +207,7 @@ impl Editor {
             presets: Vec::new(),
             list: presets::List::default(),
             sliders: Vec::new(),
+            panel: ui_theme::theme::tokens::viewer::PANEL,
             intents: Vec::new(),
             actions: Vec::new(),
             remote: None,
@@ -350,7 +354,7 @@ impl Editor {
         let places = if self.fullscreen.is_on {
             Places::full_screen(ui.max_rect())
         } else if self.mode == Mode::Viewer {
-            Places::overlay(ui.max_rect(), self.has_lane())
+            Places::overlay(ui.max_rect(), self.has_lane(), self.panel)
         } else {
             Places::laned(ui.max_rect(), self.has_lane())
         };
@@ -360,6 +364,7 @@ impl Editor {
             act::bounds(self, tick.now);
             act::take_keys(self, &ctx);
             self.draw(ui, &places, tick);
+            viewer::drag_panel(ui, &places, &mut self.panel, &mut self.sliders);
             if let Some(remote) = self.remote.as_mut() {
                 remote::show(ui, remote, places.picture, &mut self.player);
             }
@@ -456,13 +461,14 @@ impl Editor {
         let Listening { volume, muted } = self.player.listening();
         let speed = self.player.speed();
         let TrimSwitches { snaps, loops } = self.switches;
-        Playback { volume, muted, speed, snap: snaps, loops }
+        Playback { volume, muted, speed, snap: snaps, loops, panel: self.panel }
     }
 
     /// The listening level, the speed, Snap and Loop the app kept; they hold for every clip from
     /// now on.
     pub fn set_playback(&mut self, playback: Playback) {
-        let Playback { volume, muted, speed, snap, loops } = playback;
+        let Playback { volume, muted, speed, snap, loops, panel } = playback;
+        self.panel = panel;
         self.player.set_listening(Listening { volume, muted });
         self.player.set_speed(speed);
         self.switches = TrimSwitches { snaps: snap, loops };

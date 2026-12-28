@@ -35,6 +35,7 @@ pub mod choices;
 pub mod collections;
 pub mod derived;
 pub mod filter;
+pub mod history;
 pub mod moment;
 pub mod place;
 pub mod selection;
@@ -461,6 +462,7 @@ pub(crate) mod tests {
             input_removed: false,
             collections: Vec::new(),
             rounds: Vec::new(),
+            parts: Vec::new(),
             matches: Vec::new(),
             tags: Vec::new(),
         };

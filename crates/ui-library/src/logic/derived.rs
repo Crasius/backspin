@@ -14,6 +14,12 @@
 //! (the index's version, the collection and its switch); a new key rebuilds the order, the same key
 //! costs a comparison. The filter's Collection list comes the same way.
 //!
+//! # Matches
+//!
+//! While General > Library > Group by says so, the clips an add-on names one match for stand
+//! together under a heading of their own ([`Derived::group`], handed over like the collection's
+//! members), at the match's time and after the loose clips of its day.
+//!
 //! # Arrivals (US-04)
 //!
 //! While the user is scrolled down, a clip that arrives (new to the model: the recorder's save, the
@@ -23,14 +29,18 @@
 //! which starts at the top. An arrival after the last card in view joins at once: no card in view
 //! moves for it.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::PathBuf;
 
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
+use bsp_model::clip::tags::PLAY;
 use bsp_model::clip::words::facet as said;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
+use bsp_model::time::WallTime;
 use bsp_store::library::ClipEntry;
 
 use super::Model;
@@ -61,6 +71,28 @@ pub struct Section {
     pub count: String,
     pub day: Day,
     pub range: Range<usize>,
+    /// The match its clips are from, when it is no plain day.
+    pub group: Option<Group>,
+    /// It holds every clip of its day.
+    pub is_whole_day: bool,
+}
+
+/// Clips that belong together (a match), as an add-on tells it of each of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub id: String,
+    /// When it began: its place on the wall.
+    pub at: WallTime,
+    /// "Kha'Zix 8/3/12".
+    pub title: String,
+    /// How it ended ("Victory"), and whether that is good.
+    pub result: Option<(String, bool)>,
+    /// "ARAM: Mayhem, 18 min".
+    pub details: String,
+    /// A picture on this PC that stands for it.
+    pub picture: Option<PathBuf>,
+    /// Small pictures on this PC after the details, in sets, each with its name.
+    pub pictures: Vec<Vec<(PathBuf, String)>>,
 }
 
 /// One active field of the filter as the chip over the wall says it.
@@ -124,6 +156,10 @@ pub struct Derived {
     rescoped: bool,
     /// The filter's Collection list, while there is a collection.
     collections: Option<Options>,
+    /// The clips' matches, and the key they came under ([`Self::group`]).
+    groups: HashMap<ClipId, Group>,
+    grouped: Option<u64>,
+    groups_version: u64,
 }
 
 impl Derived {
@@ -176,7 +212,7 @@ impl Derived {
             self.held.retain(|id| ids.contains(id));
             self.known = ids;
         }
-        self.select(shown, filter, today, (hold, &arrivals));
+        self.select(shown, filter, (today, offset_minutes), (hold, &arrivals));
         self.ways_back = self.ways_back_of(shown, filter);
         let filter = filter.clone();
         self.stamp = Some(Stamp { version, offset_minutes, today, filter, holding, language });
@@ -200,6 +236,25 @@ impl Derived {
         self.choices.set_collections(self.collections.clone());
         self.choices_version += 1;
         self.rescoped = true;
+    }
+
+    /// Hands over the match of each clip that has one, under `key`; asked for only when the key is
+    /// new, and the wall is built again only when they differ.
+    pub fn group(&mut self, key: u64, groups: impl FnOnce() -> HashMap<ClipId, Group>) {
+        if self.grouped.replace(key) == Some(key) {
+            return;
+        }
+        let groups = groups();
+        if groups != self.groups {
+            self.groups = groups;
+            self.groups_version += 1;
+            self.rescoped = true;
+        }
+    }
+
+    /// Rises whenever other clips stand together.
+    pub fn groups_version(&self) -> u64 {
+        self.groups_version
     }
 
     /// The places in `shown` of the clips that pass `filter`.
@@ -245,34 +300,78 @@ impl Derived {
         &mut self,
         shown: &[ClipEntry],
         filter: &Filter,
-        today: Day,
+        (today, offset_minutes): (Day, i32),
         (hold, arrivals): (Option<ClipId>, &HashSet<ClipId>),
     ) {
         self.order = self.passing(shown, filter).collect();
+        self.join_groups(shown, offset_minutes);
         self.hold(shown, hold, arrivals);
         self.sections.clear();
-        let mut open: Option<Day> = None;
+        let mut open: Option<(Day, Option<&str>)> = None;
         for (place, &index) in self.order.iter().enumerate() {
-            let Some(day) = self.texts.get(index).map(|texts| texts.day) else {
+            let Some(texts) = self.texts.get(index) else {
                 continue;
             };
+            let group = shown.get(index).and_then(|entry| self.groups.get(&entry.id));
+            let day = group.map_or(texts.day, |group| Day::of(group.at, offset_minutes));
+            let key = (day, group.map(|group| group.id.as_str()));
             match self.sections.last_mut() {
-                Some(last) if open == Some(day) => last.range.end = place + 1,
+                Some(last) if open == Some(key) => last.range.end = place + 1,
                 _ => {
                     self.sections.push(Section {
-                        label: words::day_label(day, today),
+                        label: group.map_or_else(
+                            || words::day_label(day, today),
+                            |group| group.title.clone(),
+                        ),
                         count: String::new(),
                         day,
                         range: place..place + 1,
+                        group: group.cloned(),
+                        is_whole_day: true,
                     });
-                    open = Some(day);
+                    open = Some(key);
                 }
             }
         }
-        for section in &mut self.sections {
-            let count = self.counts.get(&section.day).copied();
-            section.count = words::clips(count.unwrap_or(section.range.len()));
+        let days: Vec<Day> = self.sections.iter().map(|section| section.day).collect();
+        for (at, section) in self.sections.iter_mut().enumerate() {
+            let is_split = |beside: Option<usize>| {
+                beside.and_then(|beside| days.get(beside)) == Some(&section.day)
+            };
+            section.is_whole_day = !is_split(at.checked_sub(1)) && !is_split(Some(at + 1));
+            section.count = if let Some(group) = &section.group {
+                let when = words::recorded(group.at, offset_minutes, today);
+                format!("{}, {when}, {}", group.details, words::clips(section.range.len()))
+            } else {
+                let count = self.counts.get(&section.day).copied();
+                words::clips(count.unwrap_or(section.range.len()))
+            };
         }
+    }
+
+    /// Puts the clips of a match together at the match's time, whenever each was made (an edit
+    /// may be days younger), after the loose clips of its day.
+    fn join_groups(&mut self, shown: &[ClipEntry], offset_minutes: i32) {
+        if self.groups.is_empty() {
+            return;
+        }
+        let place = |&index: &usize| {
+            let group = shown.get(index).and_then(|entry| self.groups.get(&entry.id));
+            let day = match group {
+                Some(group) => Some(Day::of(group.at, offset_minutes)),
+                None => self.texts.get(index).map(|texts| texts.day),
+            };
+            let day = day.map(|day| (day.year, day.month, day.day));
+            let at = group.map(|group| (Reverse(group.at.as_unix_millis()), group.id.as_str()));
+            // The match's best moment leads it.
+            let is_play = shown
+                .get(index)
+                .is_some_and(|entry| entry.sidecar.tags.iter().any(|tag| tag == PLAY));
+            (Reverse(day), at, group.is_some() && !is_play)
+        };
+        let mut order = self.order.clone();
+        order.sort_by_cached_key(place);
+        self.order = order;
     }
 
     /// Keeps the arrivals placed before `hold` out of the order, with those held already (module
@@ -386,13 +485,15 @@ fn texts(entry: &ClipEntry, offset_minutes: i32) -> ClipTexts {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use bsp_model::clip::ClipKind;
     use bsp_model::ids::ClipId;
     use bsp_store::library::LibraryScan;
 
     use bsp_model::game::GameId;
 
-    use super::{Derived, Narrowing};
+    use super::{Derived, Group, Narrowing};
     use crate::logic::filter::{Field, Filter, Pick};
     use crate::logic::moment::Moment;
     use crate::logic::tests::{clip, kill, marker};
@@ -544,5 +645,47 @@ mod tests {
         starred.search = "nothing has this".to_owned();
         derived.update(&model, &starred, (TODAY, 0), None);
         assert_eq!(derived.ways_back(), [], "no single filter is the cause");
+    }
+
+    #[test]
+    fn the_clips_of_a_match_stand_together_at_its_time() {
+        // 1 to 3 on the 6th (21:20, 21:10, 21:00 UTC), 200 on the 5th (12:10 UTC).
+        let model = model();
+        let mut derived = Derived::default();
+        let filter = Filter::default();
+        derived.update(&model, &filter, (TODAY, 0), None);
+        let group = |id: &str, clip: usize| Group {
+            id: id.to_owned(),
+            at: model.shown()[clip].sidecar.created,
+            title: "Kha'Zix 8/3/12".to_owned(),
+            result: Some(("Victory".to_owned(), true)),
+            details: "ARAM, 18 min".to_owned(),
+            picture: None,
+            pictures: Vec::new(),
+        };
+        // Clip 1 is an edit made today of the match that clip 200 is from.
+        let (old, new) = (group("old", 3), group("new", 2));
+        let id = ClipId::from_u128;
+        let groups = HashMap::from([(id(1), old.clone()), (id(200), old.clone()), (id(3), new)]);
+        derived.group(1, || groups.clone());
+        assert!(derived.update(&model, &filter, (TODAY, 0), None));
+        assert_eq!(ids(&derived, &model), [2, 3, 1, 200], "the loose clips of a day first");
+        let title = "Kha'Zix 8/3/12";
+        assert_eq!(sections(&derived), [("Today", 0..1), (title, 1..2), (title, 2..4)]);
+        let counts: Vec<&str> = derived.sections().iter().map(|s| s.count.as_str()).collect();
+        let (first, second) =
+            ("ARAM, 18 min, Today 21:00, 1 clip", "ARAM, 18 min, Yesterday 12:10, 2 clips");
+        assert_eq!(counts, ["1 clip", first, second]);
+        let whole: Vec<bool> = derived.sections().iter().map(|s| s.is_whole_day).collect();
+        assert_eq!(whole, [false, false, true]);
+        assert_eq!(derived.sections()[2].group, Some(old));
+        let version = derived.groups_version();
+        derived.group(1, || unreachable!("the same key"));
+        derived.group(2, || groups);
+        assert!(!derived.update(&model, &filter, (TODAY, 0), None), "the same matches");
+        assert_eq!(derived.groups_version(), version);
+        derived.group(3, HashMap::new);
+        assert!(derived.update(&model, &filter, (TODAY, 0), None));
+        assert_eq!(sections(&derived), [("Today", 0..3), ("Yesterday", 3..4)]);
     }
 }

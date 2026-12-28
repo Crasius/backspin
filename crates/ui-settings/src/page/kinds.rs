@@ -51,6 +51,8 @@ pub struct Setup {
     /// Asks the player's hardware decoder what it plays in 4:4:4
     /// (`ui_player::hardware::full_chroma` in the app, a fake in tests; `crate::playback`).
     pub playback: PlaybackProbe,
+    /// The PC (`ui_base::platform::Machine::read`), for what is recommended to a new user.
+    pub machine: ui_base::platform::Machine,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
     /// the library's picture source in the app, synthetic frames in tests.
     pub frames: Frames,
@@ -160,6 +162,8 @@ pub enum Action {
     OpenSupport,
     /// Storage's "Where clips go": a place was picked, or its line's button pressed.
     Place(PlaceAsked),
+    /// General's "Setup": the shell's setup of a first start again.
+    SetUp,
     /// Storage's "Move clips".
     Move(MoveAsked),
 }

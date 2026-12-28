@@ -27,6 +27,7 @@
 //! - [`places`]: where a clip is (only here, also on a copy, only there) on its card and as a
 //!   filter, what an add-on reports running, a clip whose add-on is not there, the add-ons'
 //!   entries in the clip menu and the delete dialog's "also there".
+//! - [`history`]: the match history in the wall's place, and the plays of the game in the rail.
 //! - [`states`]: the empty library, no favourites and no match with their ways on, the card of a
 //!   clip that cannot play, and the layout checks.
 //!
@@ -44,6 +45,8 @@ mod filters;
 mod grid;
 #[cfg(test)]
 mod held;
+#[cfg(test)]
+mod history;
 #[cfg(test)]
 mod interaction;
 #[cfg(test)]

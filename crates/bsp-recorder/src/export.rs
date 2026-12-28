@@ -29,8 +29,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bsp_engine::export::{
-    Cause, Control, DecodeError, Event, ExportError, Job, Progress, Refusal, Report, Sound, Step,
-    Video,
+    Cause, Control, Cover, DecodeError, Event, ExportError, Job, Progress, Refusal, Report, Sound,
+    Step, Video,
 };
 use bsp_ipc::{
     DecodeLack, EXPORT_ARG, EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure, ExportJob,
@@ -103,7 +103,7 @@ fn tell(out: &mut impl Write, notice: &ExportNotice) {
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.
 fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
-    let ExportJob { source, destination, range, video, sound, overlay } = job;
+    let ExportJob { source, destination, range, video, sound, overlay, cover } = job;
     let video = match video {
         VideoAsk::AsSource => Video::AsSource,
         VideoAsk::Preset { codec, limit, picture, frame_rate } => {
@@ -116,7 +116,13 @@ fn engine_job(job: ExportJob, adapter: Option<GpuChoice>) -> Job {
         SoundAsk::Copy { keep } => Sound::Copy { keep },
         SoundAsk::Mix { bitrate, gains } => Sound::Mix { bitrate, gains },
     };
-    Job { source, destination, range, video, sound, overlay, adapter }
+    let cover = cover.map(|bsp_ipc::Cover { pixels, shown, fade, ending }| Cover {
+        pixels,
+        shown,
+        fade,
+        ending,
+    });
+    Job { source, destination, range, video, sound, overlay, cover, adapter }
 }
 
 /// The notice of what the engine tells while it works.
@@ -219,6 +225,7 @@ mod tests {
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
             overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+            cover: None,
         }
     }
 
@@ -234,6 +241,12 @@ mod tests {
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: vec![100, 0] },
             overlay: None,
+            cover: Some(bsp_ipc::Cover {
+                pixels: PathBuf::from(r"C:\Temp\title.rgba"),
+                shown: TimeSpan::from_secs(3),
+                fade: TimeSpan::from_millis(600),
+                ending: TimeSpan::from_secs(1),
+            }),
             ..overlay_job()
         }
     }

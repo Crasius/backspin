@@ -168,6 +168,7 @@ fn run(
         },
         sound: SoundAsk::copy_all(),
         overlay: None,
+        cover: None,
     };
     let told = match encode(job_dir, &job, input, tell) {
         Ok(_) if input.was_cancelled() => Told::Cancelled,

@@ -1,7 +1,7 @@
 //! Windows: the integrated title bar ([`caption`] the window procedure, [`title_bar`] the page
 //! head as the caption, [`caption_buttons`] the drawn buttons, [`hit_test`], [`geometry`]),
 //! window placement ([`placement`]), the window's style at start, and the system settings the UI
-//! follows: reduced motion, text scale, the monitor's refresh rate, the time zone and the
+//! follows: reduced motion, text scale, the RAM's speed ([`memory`]), the monitor's refresh rate, the time zone and the
 //! priority of the UI's worker threads.
 #![expect(
     unsafe_code,
@@ -14,10 +14,12 @@ pub mod explorer;
 pub mod file_dialog;
 mod geometry;
 pub mod hit_test;
+mod memory;
 pub mod placement;
 pub mod title_bar;
 
 use egui::ViewportBuilder;
+pub use memory::memory_mhz;
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 
 /// A Win32 struct's size as the `cbSize` field wants it.
@@ -105,6 +107,64 @@ pub fn lower_thread_priority() {
     unsafe { SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
+/// The processor as Windows names it (`HARDWARE\DESCRIPTION`), without the marks and the words
+/// that say nothing to a user ([`plain_processor`]).
+pub fn processor_name() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let key: Vec<u16> =
+        "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0\0".encode_utf16().collect();
+    let value: Vec<u16> = "ProcessorNameString\0".encode_utf16().collect();
+    let mut name = [0_u16; 128];
+    let mut size = u32::try_from(size_of_val(&name)).unwrap_or(0);
+    // SAFETY: both names are NUL-terminated UTF-16 that live for the call; the buffer is a local
+    // of `size` bytes, which the call does not write past.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            name.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    let end = name.iter().position(|unit| *unit == 0).unwrap_or(name.len());
+    let name = plain_processor(&String::from_utf16_lossy(name.get(..end)?));
+    (status == 0 && !name.is_empty()).then_some(name)
+}
+
+/// "Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz" as "Intel Core i7-9700K".
+fn plain_processor(name: &str) -> String {
+    let name = name.split(" @ ").next().unwrap_or(name).replace("(R)", "").replace("(TM)", "");
+    let is_said = |word: &&str| !matches!(*word, "CPU" | "Processor") && !word.ends_with("-Core");
+    name.split_whitespace().filter(is_said).collect::<Vec<_>>().join(" ")
+}
+
+/// The RAM built into the PC, in bytes.
+pub fn installed_memory() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
+    let mut kib = 0_u64;
+    // SAFETY: writes the local, which lives for the call.
+    let is_read = unsafe { GetPhysicallyInstalledSystemMemory(&raw mut kib) } != 0;
+    is_read.then(|| kib.saturating_mul(1024))
+}
+
+/// Refresh rate of the main monitor, where games open, as the display settings report it.
+pub fn main_refresh_hz() -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    let mode_size = u16::try_from(size_of::<DEVMODEW>()).unwrap_or(u16::MAX);
+    let mut mode = DEVMODEW { dmSize: mode_size, ..Default::default() };
+    // SAFETY: no name means the main display; `mode` carries its size and lives for the call.
+    let is_read =
+        unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &raw mut mode) }
+            != 0;
+    // 0 and 1 mean "the hardware default", not a rate.
+    (is_read && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
+}
+
 /// Refresh rate of the monitor the window is on, as the display settings report it.
 pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
     use windows_sys::Win32::Graphics::Gdi::{
@@ -131,4 +191,20 @@ pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
         } != 0;
     // 0 and 1 mean "the hardware default", not a rate.
     (is_read && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_processor;
+
+    #[test]
+    fn a_processor_reads_without_its_marks() {
+        for (named, plain) in [
+            ("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz", "Intel Core i7-9700K"),
+            ("13th Gen Intel(R) Core(TM) i5-13400F", "13th Gen Intel Core i5-13400F"),
+            ("AMD Ryzen 7 5800X 8-Core Processor             ", "AMD Ryzen 7 5800X"),
+        ] {
+            assert_eq!(plain_processor(named), plain);
+        }
+    }
 }

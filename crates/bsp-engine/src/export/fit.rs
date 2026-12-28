@@ -19,12 +19,13 @@
 //!   the clip again, so a second pass doubles the time.
 
 use bsp_audio::AacBitrate;
+use bsp_media::MediaTime;
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{
     CONTAINER, ClipFacts, ExportPreset, Limit, Plan, PresetId, RateControl, Recode,
     Sound as PresetSound, plan,
 };
-use bsp_model::time::HNS_PER_SEC;
+use bsp_model::time::{HNS_PER_SEC, TimeSpan};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::encode::Stream;
@@ -63,6 +64,24 @@ pub(crate) struct Target {
     /// Whether the frame rate is cut: the new file's frames then last one tick of the new rate
     /// each; otherwise every frame keeps its time in the clip.
     pub paced: bool,
+    /// The frames the new file shows before the clip starts, under its title.
+    pub held: Held,
+}
+
+/// The time before the clip in the new file ([`Target::hold`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub frames: usize,
+    /// How long they show together, in ticks of `timescale`.
+    pub ticks: i64,
+    pub timescale: u32,
+}
+
+impl Held {
+    /// The time in ticks of `timescale`.
+    pub(crate) fn in_ticks(self, timescale: u32) -> i64 {
+        MediaTime::new(self.ticks, self.timescale.max(1)).rescale(timescale)
+    }
 }
 
 impl Target {
@@ -123,7 +142,23 @@ impl Target {
         if pick.frames() == 0 {
             return Err(ExportError::Picture("a frame in the part"));
         }
-        Ok(Self { codec, plan, limit, quality, pick, paced })
+        Ok(Self { codec, plan, limit, quality, pick, paced, held: Held::default() })
+    }
+
+    /// Lets the clip wait on its first frame for the whole frames in `time`.
+    pub(crate) fn hold(&mut self, time: TimeSpan, clip: &Clip) {
+        // How long a frame of the new file lasts, in ticks of `timescale`.
+        let rate = self.plan.frame_rate;
+        let first = clip.frame_time(0).map_or(1, |(_, duration)| duration);
+        let (lasts, timescale) =
+            if self.paced { (rate.den, rate.num) } else { (first, clip.track.timescale()) };
+        let lasts = i64::from(lasts.max(1));
+        let ticks = i128::from(time.as_hns().max(0)) * i128::from(timescale)
+            / i128::from(TimeSpan::from_secs(1).as_hns());
+        let frames = i64::try_from(ticks).unwrap_or(0) / lasts;
+        self.held =
+            Held { frames: usize::try_from(frames).unwrap_or(0), ticks: frames * lasts, timescale };
+        self.pick.hold(self.held.frames);
     }
 
     /// The stream a pass at `bitrate` encodes; a target at constant quality ignores it.

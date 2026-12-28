@@ -30,7 +30,8 @@ pub(super) fn pick(page: &mut Page<'_>, is_on: bool) {
     }
     let shown = page.model.shown();
     let mut picked = HashMap::new();
-    for section in page.derived.sections() {
+    // The best of a day stands for the whole of it, so a day split into matches has none.
+    for section in page.derived.sections().iter().filter(|s| s.group.is_none() && s.is_whole_day) {
         let places = page.derived.order().get(section.range.clone()).unwrap_or_default();
         let entries = || places.iter().filter_map(|&index| shown.get(index));
         let newest = entries().map(|entry| entry.sidecar.created.as_unix_millis()).max();

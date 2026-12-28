@@ -33,6 +33,10 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
+pub mod portrait;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 use std::cmp::Ordering;
 
@@ -44,6 +48,8 @@ use egui::{Color32, CornerRadius, Id, Rect, Response, Sense, Ui, WidgetInfo, pos
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 
+pub use crate::logic::derived::Group;
+pub use crate::logic::history::Played;
 use crate::logic::upload::Shown;
 pub use crate::logic::upload::{Live, Upload};
 use crate::logic::{Model, place, upload};
@@ -54,7 +60,7 @@ const INSET: f32 = tokens::SPACE_S;
 const PILL_HEIGHT: f32 = 22.0;
 const PILL_PAD: f32 = tokens::SPACE_S;
 /// The pill's ground, as dark as the plates at rest; a hovered button pill a little darker.
-const PILL_ALPHA: u8 = 150;
+pub(super) const PILL_ALPHA: u8 = 150;
 const PILL_HOVER_ALPHA: u8 = 200;
 /// The progress bar's height along the picture's bottom edge.
 const BAR: f32 = 3.0;
@@ -148,6 +154,18 @@ pub trait Copies {
     /// Whether the add-on `addon` answered what it offers for `clip` since the page last asked:
     /// only then does a missing entry say that the add-on has nothing to do for the clip.
     fn answered(&self, addon: &str, clip: ClipId) -> bool;
+    /// The match of each clip that has one, asked for when [`Self::groups_key`] changed.
+    fn groups(&self) -> HashMap<ClipId, Group> {
+        HashMap::new()
+    }
+    /// Every match the add-ons know, asked for when [`Self::groups_key`] changed.
+    fn history(&self) -> Vec<Played> {
+        Vec::new()
+    }
+    /// Another number whenever the add-ons may tell other matches.
+    fn groups_key(&self) -> u64 {
+        0
+    }
     /// The public link of `clip`, while it has one.
     fn link(&self, _clip: ClipId) -> Option<SharedClip> {
         None
@@ -165,6 +183,23 @@ pub(super) enum Look {
     /// A pill with its icon and words; `is_warning` inks it in the warning colour; `retry`
     /// puts "Try again" beside it.
     Pill { icon: icons::Icon, words: String, is_warning: bool, retry: bool },
+    /// An add-on's small picture and its words; the quiet cloud stands before it with a `place`.
+    Portrait { file: PathBuf, words: String, place: bool },
+}
+
+impl Look {
+    /// This look, or the portrait of `live` where the card would stay quiet.
+    fn or_portrait(self, live: Option<&Live>) -> Self {
+        let place = match self {
+            Self::Nothing => false,
+            Self::Quiet => true,
+            other => return other,
+        };
+        match live.and_then(|live| live.portrait.clone()) {
+            Some((file, words)) => Self::Portrait { file, words, place },
+            None => self,
+        }
+    }
 }
 
 /// What one card shows about its place and its upload (module doc).
@@ -190,6 +225,17 @@ pub(super) struct Mark {
 }
 
 impl Mark {
+    /// This mark on a tile; under a match's heading, which shows the portrait, without it.
+    pub fn under(mut self, is_match: bool) -> Self {
+        match self.look {
+            _ if !is_match => {}
+            Look::Portrait { place: true, .. } => self.look = Look::Quiet,
+            Look::Portrait { place: false, .. } => self.look = Look::Nothing,
+            _ => {}
+        }
+        self
+    }
+
     /// Whether its video plays now: from this PC, or from a copy that can be reached.
     pub fn plays(&self) -> bool {
         self.is_here || self.blocked.is_none()
@@ -241,6 +287,7 @@ pub(super) fn mark(
         Some(Shown::Quiet) => Look::Quiet,
         None => Look::Nothing,
     };
+    let look = look.or_portrait(live.as_ref());
     let mark = Mark { look, progress, said, is_here, moment_left, ..Mark::default() };
     Mark { has_place, step, link, ..mark }
 }
@@ -275,6 +322,20 @@ pub(super) fn paint(ui: &Ui, (clip, frame): (ClipId, Rect), mark: &Mark, has_che
     let mut after = at;
     match &mark.look {
         Look::Nothing => {}
+        Look::Portrait { file, words, place } => {
+            let at = if *place {
+                quiet(ui, (id, at), mark.said.as_deref());
+                pos2(at.x + PILL_HEIGHT + PILLS_GAP, at.y)
+            } else {
+                at
+            };
+            let rect = portrait::paint(ui, (frame, at), (file, words));
+            after.x = rect.right() + PILLS_GAP;
+            let room = ui.interact(rect, id.with("portrait"), Sense::hover());
+            if let Some(said) = &mark.said {
+                room.on_hover_text(said.as_str());
+            }
+        }
         Look::Quiet => {
             quiet(ui, (id, at), mark.said.as_deref());
             after.x += PILL_HEIGHT + PILLS_GAP;
@@ -456,4 +517,30 @@ pub(super) fn spoken(mark: &Mark) -> String {
         said.push_str(why);
     }
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_portrait_stands_only_where_the_card_is_quiet() {
+        let portrait = Some((PathBuf::from("121.png"), "8/3/12 Victory".to_owned()));
+        let live = Live { portrait, ..Live::default() };
+        let shown = |place| Look::Portrait {
+            file: PathBuf::from("121.png"),
+            words: "8/3/12 Victory".to_owned(),
+            place,
+        };
+        assert_eq!(Look::Nothing.or_portrait(Some(&live)), shown(false));
+        assert_eq!(Look::Quiet.or_portrait(Some(&live)), shown(true));
+        let words = "42 %".to_owned();
+        let pill = Look::Pill { icon: icons::ARROW_UP, words, is_warning: false, retry: false };
+        assert_eq!(pill.clone().or_portrait(Some(&live)), pill, "an upload comes first");
+        assert_eq!(Look::Nothing.or_portrait(None), Look::Nothing);
+        for (place, left) in [(false, Look::Nothing), (true, Look::Quiet)] {
+            let mark = Mark { look: shown(place), ..Mark::default() };
+            assert_eq!(mark.under(true).look, left, "its heading shows the portrait");
+        }
+    }
 }

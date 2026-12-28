@@ -94,6 +94,7 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),
+        parts: Vec::new(),
         matches: Vec::new(),
     }
 }

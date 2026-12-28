@@ -108,6 +108,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
+        ui_settings::Action::SetUp => super::setup::again(app),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
         ui_settings::Action::Move(asked) => moving::view::run(app, ctx, asked),
     }
@@ -178,6 +179,7 @@ pub fn run_library_actions(
             Action::Addon(ask) => run_addon(app, ctx, ask),
             // The wall's Ctrl+wheel: saved as General > Library > Tile size.
             Action::TileSize(size) => app.settings.set_tile_size(size, now),
+            Action::MatchLine(on) => app.settings.set_match_line(on, now),
             Action::Export { clips, preset } => {
                 exports::entries::from_library(app, &clips, &preset);
             }

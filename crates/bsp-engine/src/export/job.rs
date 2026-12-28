@@ -31,8 +31,23 @@ pub struct Job {
     /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
     /// is left out of a preset's export.
     pub overlay: Option<InputOverlay>,
+    /// A title before the clip (`frames::cover`); `None` starts with the clip and ends as it does.
+    pub cover: Option<Cover>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
+}
+
+/// A title before the clip. A mixed sound fades with the picture; a copied one only waits for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cover {
+    /// Its rows from the top, premultiplied RGBA, of the clip's size.
+    pub pixels: PathBuf,
+    /// How long it stands alone: the clip has not started and nothing is heard.
+    pub shown: TimeSpan,
+    /// How long it then fades off the clip, which plays from its first frame and gets loud.
+    pub fade: TimeSpan,
+    /// How long picture and sound take to fade out at the new file's end.
+    pub ending: TimeSpan,
 }
 
 /// The picture a job asks for.

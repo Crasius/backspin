@@ -16,6 +16,7 @@ mod wire;
 
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
+use self::encoder::recommended;
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
@@ -25,9 +26,8 @@ use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
 use bsp_model::units::FrameSize;
-use bsp_store::AppPaths;
-use bsp_store::games_file;
 use bsp_store::library::view::GameUsage;
+use bsp_store::{AppPaths, games_file};
 use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
 
@@ -126,6 +126,8 @@ pub struct SettingsPage {
     /// What the player's hardware decoder plays in 4:4:4, for the 4:4:4 row
     /// (`crate::playback`).
     playback: PlaybackCheck,
+    /// The PC, for what the setup recommends (`encoder::recommended`).
+    pub(crate) advice: recommended::Advice,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
@@ -150,15 +152,14 @@ impl SettingsPage {
             free_space,
             buffer_drive,
             playback,
+            machine,
             frames,
             backdrops,
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
-        let mut activity = ActivityLog::new(clock, utc_offset_minutes);
-        if let Some(note) = &load.note {
-            activity.push(Level::Warning, crate::activity::load_note(note, &paths));
-        }
+        let activity =
+            crate::activity::opened(clock, utc_offset_minutes, load.note.as_ref(), &paths);
         let detected_games = games_file::read(&paths);
         let texts = Texts::build(&Inputs {
             settings: &draft,
@@ -202,6 +203,7 @@ impl SettingsPage {
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
+            advice: recommended::Advice::new(machine),
             saver: Saver::new(spawner),
             revision: 0,
             last_field: None,
@@ -238,7 +240,7 @@ impl SettingsPage {
         } else {
             self.metered_at = None;
         }
-        if page == Page::Storage {
+        if matches!(page, Page::Storage | Page::About) {
             self.free.want(ui.ctx(), self.paths.clips_dir(), now);
         }
         crate::ui::page(ui, self, page, query, now);
@@ -247,11 +249,9 @@ impl SettingsPage {
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.
     fn take_screen(&mut self, ctx: &Context) {
-        let viewport = ctx.input(|input| input.viewport().clone());
-        let (Some(points), Some(scale)) = (viewport.monitor_size, viewport.native_pixels_per_point)
-        else {
-            return;
-        };
+        let Some(points) = ctx.input(|input| input.viewport().monitor_size) else { return };
+        // The display scale and the app's own zoom: egui divides by both.
+        let scale = ctx.pixels_per_point();
         let screen = FrameSize::new(pixels(points.x * scale), pixels(points.y * scale));
         if screen != self.screen && screen.width > 0 && screen.height > 0 {
             self.screen = screen;
@@ -322,6 +322,7 @@ impl SettingsPage {
             self.live.changed(&self.draft);
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
         }
+        recommended::poll(self, ctx.input(|input| input.time));
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }
@@ -497,6 +498,11 @@ impl SettingsPage {
     /// The wall's Ctrl+wheel or Ctrl+Plus/Minus chose its tile size: saved at once.
     pub fn set_tile_size(&mut self, size: bsp_model::settings::TileSize, now: f64) {
         library::set_tile_size(self, size, now);
+    }
+
+    /// Whether the library shows each match in one line; saved at once.
+    pub fn set_match_line(&mut self, on: bool, now: f64) {
+        library::set_match_line(self, on, now);
     }
 
     /// Switches add-on `id` on or off; saved at once.

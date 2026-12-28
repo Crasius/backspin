@@ -4,6 +4,7 @@
 use bsp_model::settings::{GameField, HotkeyAction};
 
 use crate::logic::fields::Field;
+use crate::ui::about::pc::Pc;
 
 /// The control of a row (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,14 +63,21 @@ pub(crate) enum RowId {
     /// The move of clips from one place to another; shown only while there is something to show.
     Move,
     StartWithWindows,
+    /// General's way back to the first start's setup, which the shell frames.
+    SetUp,
     Language,
     Theme,
     ClipSound,
     BestClipBig,
     HoverPreview,
     Sort,
+    /// What the wall's headings stand for.
+    GroupBy,
+    MatchLine,
     /// The wall's tile size.
     TileSize,
+    /// What About tells of this PC (`super::super::about::pc`).
+    Pc(Pc),
     /// About's licence of Backspin itself, whose View shows its text.
     OwnLicence,
     /// About's third-party licences, whose Open shows them in a dialog (`super::super::about`).
@@ -179,13 +187,15 @@ impl RowId {
             Self::LongBudget => Field::RecordingBudget,
             Self::CleanUp => Field::MaxAge,
             Self::Places => Field::Addons,
-            Self::StartWithWindows => Field::StartWithWindows,
+            Self::StartWithWindows | Self::Pc(Pc::Start) => Field::StartWithWindows,
             Self::Language => Field::Language,
             Self::Theme => Field::Theme,
             Self::ClipSound => Field::ClipSound,
             Self::BestClipBig => Field::BestClipBig,
             Self::HoverPreview => Field::HoverPreview,
             Self::Sort => Field::LibrarySort,
+            Self::GroupBy => Field::LibraryGroups,
+            Self::MatchLine => Field::MatchLine,
             Self::TileSize => Field::TileSize,
             Self::Port => Field::GsiPort,
             Self::JoinWithin => Field::FightSpan,
@@ -200,8 +210,10 @@ impl RowId {
             | Self::OpenFolder
             | Self::KeptClips
             | Self::Move
+            | Self::Pc(_)
             | Self::OwnLicence
             | Self::ThirdParty
+            | Self::SetUp
             | Self::Translation(_)
             | Self::LogFiles
             | Self::SettingsFile

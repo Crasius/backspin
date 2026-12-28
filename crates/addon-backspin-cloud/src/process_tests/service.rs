@@ -91,6 +91,10 @@ pub struct State {
     /// and kept the answer of so far.
     pub holds_parts: bool,
     pub held: u32,
+    /// The service keeps the answer to every completed upload until this is false again; the
+    /// objects it stored and kept the answer of so far.
+    pub holds_ends: bool,
+    pub ends_held: u32,
     /// Every call as `METHOD path`, without the query.
     pub calls: Vec<String>,
     /// Connections accepted and still open.
@@ -280,6 +284,10 @@ impl StandIn {
             }
             let reply = self.set(|state| (state.port == port).then(|| answer(state, &call)));
             let Some(reply) = reply else { return };
+            if call.path.ends_with("/complete") && self.now().holds_ends {
+                self.set(|state| state.ends_held += 1);
+                self.until("the completions are let go", |state| !state.holds_ends);
+            }
             let is_lost = call.path == "/connect/token"
                 && self.set(|state| {
                     let left = state.loses_refreshes.checked_sub(1);

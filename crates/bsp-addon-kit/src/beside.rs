@@ -10,7 +10,8 @@
 //! - **Sending them** ([`send`]) is a job of the add-on's own (`crate::uploads::jobs`): the video
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
 //!   the clip still has the copy the job began with ([`CopyPatch::Renew`]); a copy deleted meanwhile
-//!   takes what was sent with it.
+//!   takes what was sent with it. So nobody else may record what a job sends: an add-on that looks
+//!   at the place for the files of other PCs leaves those of its own jobs alone.
 //! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same
 //!   job, before anything is sent, and the copy recorded then no longer names it. When the delete
 //!   fails, or the process dies before the copy is recorded, the copy still names it, so the next

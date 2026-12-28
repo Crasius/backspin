@@ -7,6 +7,11 @@
 //! uploads since. An upload that ended is noted before anyone knows whose clip it was, and also
 //! for a picture or a sidecar; the next look sorts that out. The file lost costs no clip: the
 //! next look counts what it cannot tell.
+//!
+//! Beside the file it holds the ids of the uploads that began since the add-on started
+//! ([`Known::began`]), a few dozen bytes for each file sent and none before the first: what lies in
+//! the cloud under one of them is its upload's to record, not a look's (`super::complete`). They are
+//! never let go, since a look may still hold a list from before an object was deleted.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -50,6 +55,8 @@ pub(super) enum Memory {
 pub(crate) struct Known {
     path: PathBuf,
     file: Mutex<File>,
+    /// The uploads of this run (module doc).
+    began: Mutex<HashSet<String>>,
 }
 
 impl Known {
@@ -59,7 +66,7 @@ impl Known {
         if let Some(note) = &loaded.note {
             tracing::warn!("The clips known here: {note:?}");
         }
-        Self { path, file: Mutex::new(loaded.value) }
+        Self { path, file: Mutex::new(loaded.value), began: Mutex::default() }
     }
 
     /// Changes the file; one that cannot be written is only known until the add-on ends.
@@ -69,6 +76,17 @@ impl Known {
         if let Err(error) = save_json(&self.path, &*file) {
             tracing::warn!("The clips known here were not kept: {error}");
         }
+    }
+
+    /// An upload that becomes `object` goes on here from now on.
+    pub(crate) fn began(&self, object: &str) {
+        let mut began = self.began.lock().unwrap_or_else(PoisonError::into_inner);
+        began.insert(object.to_owned());
+    }
+
+    /// Whether `object` is of an upload of this run.
+    pub(super) fn is_sent_here(&self, object: &str) -> bool {
+        self.began.lock().unwrap_or_else(PoisonError::into_inner).contains(object)
     }
 
     /// The upload of `object` ended here.

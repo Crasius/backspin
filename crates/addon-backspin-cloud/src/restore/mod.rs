@@ -153,7 +153,8 @@ impl Look<'_> {
             // Before the first clip: a look that breaks off goes on, it does not only count.
             self.known.looked_at(self.account);
         }
-        complete::run(self.target, &clips, (&scan.entries, &scan.remote_only), &named)?;
+        let of_library = (&*scan.entries, &*scan.remote_only);
+        complete::run((self.target, self.known), &clips, of_library, &named)?;
         let mut unread = Vec::new();
         for clip in clips.iter().filter(|clip| !named.contains_key(&clip.video.id)) {
             match self.known.memory_of(&clip.video.id) {

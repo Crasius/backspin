@@ -9,8 +9,8 @@ use ui_theme::theme::style::popup_frame;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 
-/// The mark's target, and the words' widest line. Ours.
-const TARGET: f32 = 24.0;
+/// The side of the mark's target, and the words' widest line. Ours.
+pub const TARGET: f32 = 24.0;
 const WORDS: f32 = 300.0;
 
 /// The mark for `name`, which `words` explain.

@@ -46,7 +46,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     let choices = choices(&page.places.all, &on);
     let names = (on.len() > 1).then(|| on.join(&format!(" {} ", t!("list.join"))));
     let label = def.label.text(page);
-    let words = Words::new(&label, names.as_deref());
+    let words = Words::new(&label, names.as_deref()).about(t!("explain.places"));
     let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, id| {
         controls::dropdown(ui, &choices, (&label, id), tokens::PANEL_DROPDOWN_WIDTH)
     });

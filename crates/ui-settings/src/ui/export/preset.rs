@@ -111,7 +111,8 @@ fn limit_row(
     preset: &ExportPreset,
 ) -> Option<ExportPreset> {
     let is_size = matches!(preset.limit, Limit::Size(_));
-    let words = Words::new(t!("export.limit"), Some(t!("export.limit_hint")));
+    let words = Words::new(t!("export.limit"), Some(t!("export.limit_hint")))
+        .about(t!("explain.export_limit"));
     let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
         controls::segments(ui, &LIMITS.map(Text::get), usize::from(!is_size))
     })?;
@@ -132,8 +133,13 @@ fn value_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<Expo
         Limit::Bitrate(_) => (Limit::Bitrate(BITRATE_RANGE.0), Limit::Bitrate(BITRATE_RANGE.1)),
     };
     let (low, high) = (logic::limit_value(low), logic::limit_value(high));
+    let info = match preset.limit {
+        Limit::Size(_) => t!("explain.export_fits_in"),
+        Limit::Bitrate(_) => t!("explain.bitrate"),
+    };
+    let words = Words::new(label, Some(hint)).about(info);
     let signs = (t!("export.lower", label), t!("export.higher", label));
-    let typed = card.row(ui, Words::new(label, Some(hint)), tokens::SETTINGS_ROW, |ui, row| {
+    let typed = card.row(ui, words, tokens::SETTINGS_ROW, |ui, row| {
         unit_words(ui, unit);
         let shown = number::Number {
             value: logic::limit_value(preset.limit),
@@ -173,7 +179,7 @@ fn picture_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<Ex
     };
     let picked = card.row(
         ui,
-        Words::new(t!("export.picture"), Some(hint)),
+        Words::new(t!("export.picture"), Some(hint)).about(t!("explain.export_picture")),
         tokens::SETTINGS_ROW,
         |ui, label| {
             controls::dropdown(
@@ -191,15 +197,15 @@ fn picture_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<Ex
 fn rate_row(ui: &mut Ui, card: &mut Card, preset: &ExportPreset) -> Option<ExportPreset> {
     let values = logic::rates(preset.limit);
     let choices = Choices::of(&values, &preset.frame_rate, |rate| rate.label().to_owned());
-    let picked =
-        card.row(ui, Words::new(t!("row.frame_rate"), None), tokens::SETTINGS_ROW, |ui, label| {
-            controls::dropdown(
-                ui,
-                &choices,
-                (t!("row.frame_rate"), label),
-                tokens::PANEL_DROPDOWN_WIDTH,
-            )
-        })?;
+    let words = Words::new(t!("row.frame_rate"), None).about(t!("explain.export_frame_rate"));
+    let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
+        controls::dropdown(
+            ui,
+            &choices,
+            (t!("row.frame_rate"), label),
+            tokens::PANEL_DROPDOWN_WIDTH,
+        )
+    })?;
     Some(ExportPreset { frame_rate: *values.get(picked)?, ..preset.clone() })
 }
 
@@ -263,14 +269,16 @@ fn more_rows(
     let mut edited = None;
     let codecs = encoder::codecs(page);
     let choices = Choices::of(&codecs, &preset.codec, |codec| codec.label().to_owned());
-    let words = Words::new(t!("row.codec"), Some(t!("export.codec_hint")));
+    let words =
+        Words::new(t!("row.codec"), Some(t!("export.codec_hint"))).about(t!("explain.codec"));
     if let Some(picked) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
         controls::dropdown(ui, &choices, (t!("row.codec"), label), tokens::PANEL_DROPDOWN_WIDTH)
     }) && let Some(codec) = codecs.get(picked)
     {
         edited = Some(ExportPreset { codec: *codec, ..preset.clone() });
     }
-    let words = Words::new(t!("export.sound"), Some(t!("export.sound_hint")));
+    let words = Words::new(t!("export.sound"), Some(t!("export.sound_hint")))
+        .about(t!("explain.export_sound"));
     let at = Sound::ALL.iter().position(|sound| *sound == preset.sound).unwrap_or(0);
     if let Some(picked) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
         controls::segments(ui, &SOUNDS.map(Text::get), at)
@@ -285,7 +293,7 @@ fn more_rows(
     });
     if let Some(picked) = card.row(
         ui,
-        Words::new(t!("export.sound_quality"), hint),
+        Words::new(t!("export.sound_quality"), hint).about(t!("explain.audio_bitrate")),
         tokens::SETTINGS_ROW,
         |ui, label| {
             if !is_mixed {
@@ -302,7 +310,8 @@ fn more_rows(
     {
         edited = Some(ExportPreset { sound_bitrate: *rate, ..preset.clone() });
     }
-    let words = Words::new(t!("group.overlay"), Some(t!("export.overlay_hint")));
+    let words = Words::new(t!("group.overlay"), Some(t!("export.overlay_hint")))
+        .about(t!("explain.export_overlay"));
     let mut overlay = preset.overlay;
     if card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
         controls::switch(ui, &mut overlay, (t!("group.overlay"), label))

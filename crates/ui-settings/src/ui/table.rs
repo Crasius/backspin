@@ -14,13 +14,14 @@
 //! to the game (`SettingsPage::in_game`), each row that stands for a recording or audio field a
 //! game can own ([`RowId::game_field`], [`shows`]).
 
+pub(crate) mod explain;
 mod row_id;
 mod show;
 
 pub(crate) use row_id::RowId;
 pub(crate) use show::{groups_of, has_rows, matches, normalized, shows};
 
-use bsp_i18n::{Text, text};
+use bsp_i18n::{Text, t, text};
 use bsp_model::settings::HotkeyAction;
 
 use crate::page::{Page, Section, SettingsPage, encoder};
@@ -151,7 +152,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 text!("row.codec_also"),
             ),
             found(
-                row(RowId::FrameRate, text!("row.frame_rate"), None),
+                row(RowId::FrameRate, text!("row.frame_rate"), Some(text!("mark.frame_rate"))),
                 text!("row.frame_rate_also"),
             ),
             row(RowId::Resolution, text!("row.resolution"), Some(text!("row.resolution_hint"))),
@@ -188,7 +189,13 @@ pub(crate) const GROUPS: &[GroupDef] = &[
             row(RowId::ClipLength, text!("row.clip_length"), None),
             row(RowId::ShortClipLength, text!("row.short_clip_length"), None),
             found(
-                row(RowId::KeepItIn, text!("row.keep_it_in"), Some(text!("row.keep_it_in_hint"))),
+                hinted(RowId::KeepItIn, text!("row.keep_it_in"), |page| {
+                    // What suits this PC is its RAM's size, which Windows may not have told.
+                    match encoder::recommended::machine(page).memory {
+                        Some(_) => encoder::recommended::storage_hint(page),
+                        None => t!("row.keep_it_in_hint").to_owned(),
+                    }
+                }),
                 text!("row.keep_it_in_also"),
             ),
         ],

@@ -13,9 +13,9 @@ use ui_theme::theme::{self, motion};
 use ui_widgets::controls::info;
 use ui_widgets::layout::{panel, row};
 
-use super::explain;
 use crate::page::SettingsPage;
 use crate::page::encoder::recommended;
+use crate::ui::table::explain;
 
 /// The corner of the card and the tiles, as the settings' cards.
 const CORNER: u8 = 10;

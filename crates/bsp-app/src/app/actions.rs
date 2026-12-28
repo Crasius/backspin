@@ -179,6 +179,7 @@ pub fn run_library_actions(
             Action::Addon(ask) => run_addon(app, ctx, ask),
             // The wall's Ctrl+wheel: saved as General > Library > Tile size.
             Action::TileSize(size) => app.settings.set_tile_size(size, now),
+            Action::MatchLine(on) => app.settings.set_match_line(on, now),
             Action::Export { clips, preset } => {
                 exports::entries::from_library(app, &clips, &preset);
             }

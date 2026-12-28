@@ -38,6 +38,7 @@
 
 mod heading;
 mod hero;
+mod line;
 mod tile_size;
 
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,7 @@ use super::{PAGE_PADDING, Page, View, rail, states};
 use crate::logic::filter::Filter;
 use crate::logic::words::Day;
 use crate::thumbs::Thumb;
+pub(super) use line::reveal as reveal_in_line;
 
 /// The wall's padding at its top (`padding: 6px 20px 0`).
 const WALL_TOP: f32 = 6.0;
@@ -95,6 +97,8 @@ pub struct DrawnCard {
 #[derive(Default)]
 pub(crate) struct GridState {
     anchor: Option<Anchor>,
+    /// Where the lines of the matches stand (`line`).
+    lines: line::Lines,
     /// The filter, library and matches version, width and tile size the last frame laid out.
     laid_out: Option<(Filter, (u64, u64), u32, TileSize)>,
     pub drawn: Vec<DrawnCard>,
@@ -149,7 +153,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
     }
     tile_size::resize(ui, page, view, (area, has_focus));
     hero::pick(page, view.library.best_clip_big);
-    let (layout, has_rail) = lay_out(page, area, view.library);
+    let (layout, has_rail) = lay_out(ui.ctx(), page, area, view.library);
     page.state.rail.set_shown(has_rail);
     let wall = if has_rail { area.with_max_x(area.right() - rail::WIDTH) } else { area };
     let width = wall.width();
@@ -161,7 +165,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
         .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
         .content_margin(margin());
     let wheeled = overlay::wheel(ui.ctx(), &page.state.overlay, page.state.grid.offset);
-    if let Some(offset) = scroll_to(page, &layout, (width, size, ends.end)).or(wheeled) {
+    if let Some(offset) = scroll_to(ui.ctx(), page, &layout, (width, size, ends.end)).or(wheeled) {
         scroll = scroll.vertical_scroll_offset(offset);
     }
     let mut hovered = None;
@@ -228,10 +232,10 @@ fn headings(has_heroes: bool, has_matches: bool) -> layout::Headings {
 
 /// The wall's layout in `area` and whether it needs the date rail: laid out without the rail
 /// first, and again beside it when the wall is taller than its view.
-fn lay_out(page: &Page<'_>, area: Rect, library: LibrarySettings) -> (Layout, bool) {
+fn lay_out(ctx: &Context, page: &Page<'_>, area: Rect, library: LibrarySettings) -> (Layout, bool) {
     let has_matches = page.derived.sections().iter().any(|section| section.group.is_some());
     let heading = headings(library.best_clip_big, has_matches);
-    let lay = |with_rail: bool| {
+    let lay = |with_rail: bool, is_final: bool| {
         let width = area.width() - if with_rail { rail::WIDTH } else { 0.0 };
         let columns = layout::columns(width, library.tile_size);
         let days = page.derived.sections().iter().map(|section| layout::Day {
@@ -240,11 +244,16 @@ fn lay_out(page: &Page<'_>, area: Rect, library: LibrarySettings) -> (Layout, bo
             hero: page.state.grid.heroes.get(&section.day).and_then(|hero| {
                 hero::place(page.model, page.derived, section.range.clone(), hero.clip)
             }),
+            line: section.group.as_ref().filter(|_| library.match_line).map(|group| {
+                // The first try only measures the height, which no line's place changes.
+                let size = (section.range.len(), columns);
+                if is_final { page.state.grid.lines.at(ctx, group, size) } else { 0.0 }
+            }),
         });
         Layout::new((width - 2.0 * PAGE_PADDING).max(1.0), columns, heading, days)
     };
-    let layout = lay(false);
-    if layout.height() + WALL_TOP > area.height() { (lay(true), true) } else { (layout, false) }
+    let has_rail = lay(false, false).height() + WALL_TOP > area.height();
+    (lay(has_rail, true), has_rail)
 }
 
 /// The date rail in `rect` beside the wall at `place`; a jump it asks for.
@@ -291,6 +300,7 @@ fn jump(ctx: &Context, page: &mut Page<'_>, offset: f32) {
 /// when it is out of view (no further than `end`, the room past it is the user's), else none (the
 /// user's own scrolling).
 fn scroll_to(
+    ctx: &Context,
     page: &mut Page<'_>,
     layout: &Layout,
     (width, size, end): (f32, TileSize, f32),
@@ -299,23 +309,26 @@ fn scroll_to(
         page.state.grid.anchor = None;
         return Some(offset);
     }
-    if let Some(clip) = page.state.grid.reveal.take()
-        && let Some(place) = place_of(page, clip)
-        && let Some((rect, _)) = layout.tile_rect(place, Pos2::ZERO)
-    {
-        let (top, view) = (page.state.grid.offset, page.state.grid.view);
-        let shown_top = top + BAND_HEIGHT;
-        if rect.top() + WALL_TOP < shown_top || rect.bottom() + WALL_TOP > top + view {
-            let to = rect.top() + WALL_TOP - BAND_HEIGHT - layout::HEADING_PAD;
-            return Some(to.min(end).max(0.0));
-        }
-    }
     let now = (
         page.filter.clone(),
         (page.model.version(), page.derived.groups_version()),
         width.to_bits(),
         size,
     );
+    if let Some(clip) = page.state.grid.reveal.take()
+        && let Some(place) = place_of(page, clip)
+        && let Some((rect, _)) = layout.tile_rect(place, Pos2::ZERO)
+    {
+        line::reveal(ctx, page, layout, place);
+        let (top, view) = (page.state.grid.offset, page.state.grid.view);
+        let shown_top = top + BAND_HEIGHT;
+        if rect.top() + WALL_TOP < shown_top || rect.bottom() + WALL_TOP > top + view {
+            let to = rect.top() + WALL_TOP - BAND_HEIGHT - layout::HEADING_PAD;
+            // A filter changed with it (the match history's way here) starts no wall at the top.
+            page.state.grid.laid_out = Some(now);
+            return Some(to.min(end).max(0.0));
+        }
+    }
     let before = page.state.grid.laid_out.replace(now.clone())?;
     if before.0 != now.0 {
         page.state.grid.anchor = None;
@@ -394,9 +407,25 @@ fn draw(
         let day = page.derived.sections().get(section);
         let is_match = day.is_some_and(|day| day.group.is_some());
         let heading = layout.heading_rect(section, origin, heading_width);
+        let is_line = is_match && view.library.match_line;
         if let (Some(day), Some(rect)) = (day, heading) {
-            heading::show(ui, rect, section, day);
+            let overflows = is_line && day.range.len() > layout.columns();
+            let room = if overflows { line::ARROWS } else { 0.0 };
+            heading::show(ui, rect.with_max_x(rect.right() - room), section, day);
             in_view.insert(day.day);
+            if overflows {
+                let top = rect.bottom() + layout::BLOCK_GAP;
+                let row = vec2(rect.width(), layout.tile_size().y);
+                let row = Rect::from_min_size(pos2(rect.left(), top), row);
+                line::controls(ui, page, section, (rect, row, layout.columns()));
+            }
+        }
+        // A line on its way cuts the tiles at its ends; at rest a tile keeps the room around it.
+        let clip = ui.clip_rect();
+        let is_moving = is_line && places.len() > layout.columns();
+        let shown = Rect::everything_right_of(origin.x).with_max_x(origin.x + heading_width);
+        if is_moving {
+            ui.set_clip_rect(clip.intersect(shown));
         }
         for place in places {
             let (Some((rect, is_hero)), Some(&index)) =
@@ -413,6 +442,7 @@ fn draw(
             let thumb =
                 page.thumbs.thumb(entry, page.model.is_here(entry.id), pixels_wide, pass, now);
             if let Some(band) = band {
+                let band = if is_moving { band.intersect(shown) } else { band };
                 under_band(ui, band.intersect(rect), rect, (thumb, loading));
             }
             let mark = card::mark(page.model, entry, view.copies, now).under(is_match);
@@ -453,6 +483,7 @@ fn draw(
             }
             card::answer::respond(&ctx, page, view, (entry.id, place), (&out, layout));
         }
+        ui.set_clip_rect(clip);
     }
     page.state.grid.in_view = in_view;
     show_overlay(ui, page, view, (overlay_tile, wall), layout);
@@ -577,7 +608,7 @@ fn skeleton(ui: &mut Ui, page: &mut Page<'_>, area: Rect, library: LibrarySettin
     let heading = headings(has_hero, false);
     let columns = layout::columns(area.width(), library.tile_size);
     let count = if has_hero { 1 + 2 * (columns - 2) } else { columns * SKELETON_ROWS };
-    let day = layout::Day { count, hero: has_hero.then_some(0) };
+    let day = layout::Day { count, hero: has_hero.then_some(0), line: None };
     let wall = Layout::new((area.width() - 2.0 * PAGE_PADDING).max(1.0), columns, heading, [day]);
     let loading = Loading { id: Id::unique("library scan"), generation: 0 };
     let origin = area.min + vec2(PAGE_PADDING, WALL_TOP);

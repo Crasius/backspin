@@ -174,6 +174,10 @@ impl ui_library::Copies for HostCopies<'_> {
         self.addons.groups()
     }
 
+    fn history(&self) -> Vec<ui_library::Played> {
+        self.addons.history()
+    }
+
     fn groups_key(&self) -> u64 {
         self.addons.groups_key()
     }

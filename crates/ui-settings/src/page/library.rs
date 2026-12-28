@@ -27,3 +27,11 @@ pub(super) fn set_tile_size(page: &mut SettingsPage, size: TileSize, now: f64) {
         page.commit(Field::TileSize, When::Now, now);
     }
 }
+
+/// Whether a match stands in one line, as its row would set it.
+pub(super) fn set_match_line(page: &mut SettingsPage, on: bool, now: f64) {
+    if page.draft.library.match_line != on {
+        page.draft.library.match_line = on;
+        page.commit(Field::MatchLine, When::Now, now);
+    }
+}

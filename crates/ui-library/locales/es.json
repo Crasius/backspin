@@ -244,6 +244,8 @@
     "title": "Colecciones",
     "all": "Todos los clips",
     "all_count": "Todos los clips, {count}",
+    "plays": "Play of the game",
+    "plays_count": "Play of the game, {count}",
     "new_name": "Nueva colección",
     "new_tip": "Nueva colección (Ctrl+N)",
     "hide_tip": "Ocultar colecciones (Ctrl+B)",
@@ -341,6 +343,26 @@
     "find": "Buscar en la lista",
     "save": "Guardar como colección",
     "no_match": "Sin resultados"
+  },
+  "line": {
+    "back": "Clips anteriores",
+    "next": "Más clips",
+    "back_name": "Clips anteriores, {title}",
+    "next_name": "Más clips, {title}"
+  },
+  "look": {
+    "button": "Vista",
+    "name": "Cambiar la vista",
+    "shows": "Mostrar",
+    "size": "Tamaño de los clips",
+    "line": "Partidas en una línea"
+  },
+  "history": {
+    "title": "Historial de partidas",
+    "count": "Historial de partidas, {count, plural, one {1 partida} many {{count} partidas} other {{count} partidas}}",
+    "search": "Buscar partidas",
+    "none": "No se encontró ninguna partida.",
+    "day": "{count, plural, one {1 partida} many {{count} partidas} other {{count} partidas}}, {wins, plural, one {1 victoria} many {{wins} victorias} other {{wins} victorias}}"
   },
   "head": {
     "search": "Buscar clips o etiquetas",

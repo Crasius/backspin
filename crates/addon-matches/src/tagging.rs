@@ -2,7 +2,7 @@
 //!
 //! A tag is given once: what was given to a clip is kept in a file of the add-on, so one the user
 //! took away never comes back, also not on a copy of the clip, and none of the user's own is
-//! touched.
+//! touched. A play of the game is tagged as one (`bsp_model::clip::tags::PLAY`).
 
 use bsp_i18n::in_english;
 use std::collections::BTreeMap;
@@ -10,7 +10,7 @@ use std::path::Path;
 use std::{fs, io};
 
 use bsp_model::clip::Sidecar;
-use bsp_model::clip::tags::{normalize_tag, with_tag};
+use bsp_model::clip::tags::{PLAY, normalize_tag, with_tag};
 use bsp_store::atomic::write_json;
 use bsp_store::library::{read_entry, update_sidecar};
 
@@ -40,7 +40,9 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
             None => in_english(|| told::best_run(&clip.sidecar)),
         };
         let run = run.map(str::to_owned);
-        let tags = told.tags.into_iter().chain(run).filter_map(|tag| normalize_tag(&tag));
+        let play = clip.is_play().then(|| PLAY.to_owned());
+        let tags =
+            play.into_iter().chain(told.tags).chain(run).filter_map(|tag| normalize_tag(&tag));
         if !given.contains_key(&clip.id) {
             given.insert(clip.id.clone(), taken_off(clip, clips, &given));
         }
@@ -147,6 +149,19 @@ mod tests {
         bsp_store::library::write_new(&made, &copy).unwrap();
         run(&known);
         assert_eq!(read_entry(&copy).unwrap().sidecar.tags, left, "nor on a copy");
+        // A play of the game from before it had the tag gets it, and keeps it off too.
+        let play = root.join("clips").join("lol").join("play.mp4");
+        fs::write(&play, "").unwrap();
+        made.id = bsp_model::ids::ClipId::from_u128(77);
+        made.kind = bsp_model::clip::ClipKind::Export;
+        made.title = Some("Ahri 5/1/7, play of the game".to_owned());
+        bsp_store::library::write_new(&made, &play).unwrap();
+        run(&known);
+        let entry = read_entry(&play).unwrap();
+        assert_eq!(entry.sidecar.tags.last().unwrap(), "play-of-the-game");
+        update_sidecar(&entry, |sidecar| sidecar.tags.clear()).unwrap();
+        run(&known);
+        assert!(read_entry(&play).unwrap().sidecar.tags.is_empty());
         fs::write(own.join(FILE), "{").unwrap();
         assert!(tag(&own, &clips::scan(&paths), &known).is_err());
         fs::remove_dir_all(root).unwrap();

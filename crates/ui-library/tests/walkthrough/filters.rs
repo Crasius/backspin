@@ -137,6 +137,7 @@ fn the_head_holds_the_search_and_one_filter_button() {
     let expected = [
         "TextInput Search clips or tags",
         "Button Filter",
+        "Button View",
         "Button Show collections (Ctrl+B)",
         "Heading Today, 3 clips",
     ];

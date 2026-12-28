@@ -45,6 +45,7 @@ use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
 use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
+use crate::logic::history::History;
 use crate::logic::words::{self, Day};
 use crate::logic::{Change, Epoch, Failure, Model, Notice, WriteJob, Written};
 use crate::shelf::Shelf;
@@ -60,6 +61,7 @@ pub struct Library {
     sources: Sources,
     model: Model,
     derived: Derived,
+    history: History,
     filter: Filter,
     thumbs: ThumbStore,
     state: ViewState,
@@ -115,6 +117,7 @@ impl Library {
             sources,
             model: Model::default(),
             derived: Derived::default(),
+            history: History::default(),
             filter,
             thumbs,
             state: ViewState::default(),
@@ -368,6 +371,7 @@ impl Library {
             model: &self.model,
             derived: &mut self.derived,
             filter: &mut self.filter,
+            history: &mut self.history,
             thumbs: &mut self.thumbs,
             state: &mut self.state,
             tags: &self.tags.1,

@@ -503,6 +503,11 @@ impl SettingsPage {
         library::set_tile_size(self, size, now);
     }
 
+    /// Whether the library shows each match in one line; saved at once.
+    pub fn set_match_line(&mut self, on: bool, now: f64) {
+        library::set_match_line(self, on, now);
+    }
+
     /// Switches add-on `id` on or off; saved at once.
     pub fn set_addon(&mut self, id: bsp_model::addon::AddonId, enabled: bool, now: f64) {
         addons::set(self, id, enabled, now);

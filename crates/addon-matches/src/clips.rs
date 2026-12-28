@@ -27,6 +27,8 @@ use crate::{cs2, feeds, montage, play, sessions, sheet};
 
 /// The menu entry that makes a match's video.
 pub const MONTAGE: &str = "montage";
+/// The end of a play's title.
+const PLAY_TITLE: &str = ", play of the game";
 /// The menu entry that makes the match's play of the game.
 pub const PLAY: &str = "play";
 /// The menu entry that makes a video of the day's matches.
@@ -38,7 +40,7 @@ pub const DISCORD: &str = "discord";
 /// The menu entry that opens the sheet with a QR code.
 pub const PHONE: &str = "phone";
 /// The most bytes of slots handed over at once (our own bound, under the pipe's 1 MiB a message).
-const LARGEST: usize = 960 * 1024;
+pub const LARGEST: usize = 960 * 1024;
 /// The length the video of a day is chosen for (our own: twice a match's).
 const DAY_LONGEST: TimeSpan = TimeSpan::from_secs(120);
 /// When a day of play ends, in milliseconds after midnight (our own): a night counts to the
@@ -192,6 +194,14 @@ fn group(clip: &Clip, known: &Known) -> Option<Group> {
     })
 }
 
+impl Clip {
+    /// Whether the clip is a play of the game: by the title it was given.
+    pub fn is_play(&self) -> bool {
+        self.sidecar.kind == ClipKind::Export
+            && self.sidecar.title.as_deref().is_some_and(|title| title.ends_with(PLAY_TITLE))
+    }
+}
+
 /// The recorder's own clips whose match `is_wanted` and whose video is here, with their match.
 fn of_matches<'a>(
     clips: &'a [Clip],
@@ -260,7 +270,7 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
             of_match.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
     }
     Some(Work::Play {
-        title: format!("{}, play of the game", group.title),
+        title: format!("{}{PLAY_TITLE}", group.title),
         source: Box::new(clip.source()),
         play,
         card,
@@ -459,7 +469,7 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
 }
 
 /// The bytes of `part` and the comma after it in a message.
-fn size(part: &impl Serialize) -> usize {
+pub fn size(part: &impl Serialize) -> usize {
     serde_json::to_vec(part).map_or(usize::MAX / 2, |json| json.len() + 1)
 }
 

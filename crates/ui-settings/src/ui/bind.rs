@@ -230,6 +230,7 @@ pub(crate) fn control(
         | RowId::HoverPreview
         | RowId::Sort
         | RowId::GroupBy
+        | RowId::MatchLine
         | RowId::TileSize => general(ui, page, id, labels),
         RowId::OwnLicence
         | RowId::ThirdParty
@@ -464,6 +465,7 @@ fn general(
         }
         RowId::ClipSound => switch(ui, &mut page.draft.general.clip_sound, (name, label)),
         RowId::BestClipBig => switch(ui, &mut page.draft.library.best_clip_big, (name, label)),
+        RowId::MatchLine => switch(ui, &mut page.draft.library.match_line, (name, label)),
         RowId::HoverPreview => {
             let library = &mut page.draft.library;
             let names = HoverPreview::ALL.map(HoverPreview::label);

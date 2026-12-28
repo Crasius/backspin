@@ -240,7 +240,7 @@ fn the_filter_shots() {
     shoot(&mut stage, "wall-filters-5-empty-state");
 }
 
-/// Regression: a press outside the filter's popover did not close it. Beside the filter button the
+/// Regression: a press outside the filter's popover did not close it. Beside the head's buttons the
 /// head is the window's drag area: the window's hit test answers the caption there, so the system
 /// takes the press and egui gets no pointer event. The window procedure counts that press, and the
 /// open filter closes on it.
@@ -252,7 +252,7 @@ fn a_press_on_the_heads_drag_area_closes_the_open_filter() {
         |stage: &Stage| stage.harness.query_all_by_role(Role::MenuItemCheckBox).next().is_some();
     click_on(&mut stage, Role::Button, "Filter");
     assert!(is_open(&stage), "the filter is open");
-    let button = stage.harness.get_by_role_and_label(Role::Button, "Filter").rect();
+    let button = stage.harness.get_by_role_and_label(Role::Button, "View").rect();
     let beside = Pos2::new(button.right() + 40.0, button.center().y);
     assert_eq!(crate::app::walkthrough::hit(beside), Hit::Caption, "the window's, not egui's");
     // All egui learns of a press there is where the pointer is.

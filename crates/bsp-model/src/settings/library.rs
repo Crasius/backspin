@@ -122,6 +122,8 @@ pub struct LibrarySettings {
     pub sort: LibrarySort,
     /// "Group by".
     pub groups: LibraryGroups,
+    /// "Matches in one line": a match's clips stand in one row that moves sideways.
+    pub match_line: bool,
     /// "Tile size"; Ctrl+wheel and Ctrl+Plus/Minus over the wall step it too.
     pub tile_size: TileSize,
 }
@@ -133,6 +135,7 @@ impl Default for LibrarySettings {
             hover_preview: HoverPreview::Moments,
             sort: LibrarySort::NewestFirst,
             groups: LibraryGroups::Match,
+            match_line: false,
             tile_size: TileSize::Medium,
         }
     }

@@ -67,8 +67,8 @@ pub struct ExportJob {
     pub cover: Option<Cover>,
 }
 
-/// A title before the clip. With [`SoundAsk::Mix`] the sound fades with the picture; copied sound
-/// only waits for it.
+/// A title before the clip. The sound fades with the picture: under a title [`SoundAsk::Copy`]
+/// makes each kept track anew, still a track of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cover {
     /// A file of the picture's rows from the top, premultiplied RGBA, of the clip's size.

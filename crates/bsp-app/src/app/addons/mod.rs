@@ -134,6 +134,23 @@ pub fn needs_addon(copy: &ClipCopy, found: &[Discovered]) -> Kept {
     }
 }
 
+/// A match as an add-on tells it, in the library's words; the picture is its teller's.
+fn in_words(group: &bsp_addon::message::slot::Group) -> ui_library::Group {
+    let set = |set: &Vec<bsp_addon::message::slot::Portrait>| {
+        set.iter().map(|one| (one.file.clone(), one.words.clone())).collect()
+    };
+    let result = group.result.as_ref();
+    ui_library::Group {
+        id: group.id.clone(),
+        at: WallTime::from_unix_millis(group.at),
+        title: group.title.clone(),
+        result: result.map(|result| (result.text.clone(), result.tone == Tone::Good)),
+        details: group.details.clone(),
+        picture: None,
+        pictures: group.pictures.iter().map(set).collect(),
+    }
+}
+
 impl Addons {
     /// The host over the add-ons `found`, reaching them with `dial`; `wake` asks for a frame.
     pub fn new(
@@ -469,18 +486,8 @@ impl Addons {
                     continue;
                 };
                 groups.entry(clip).or_insert_with(|| ui_library::Group {
-                    id: group.id.clone(),
-                    at: WallTime::from_unix_millis(group.at),
-                    title: group.title.clone(),
-                    result: (group.result.as_ref())
-                        .map(|result| (result.text.clone(), result.tone == Tone::Good)),
-                    details: group.details.clone(),
                     picture: slot.portrait.as_ref().map(|portrait| portrait.file.clone()),
-                    pictures: (group.pictures.iter())
-                        .map(|set| {
-                            set.iter().map(|one| (one.file.clone(), one.words.clone())).collect()
-                        })
-                        .collect(),
+                    ..in_words(group)
                 });
             }
         }
@@ -496,6 +503,23 @@ impl Addons {
         groups
     }
 
+    /// Every match the add-ons know, in the library's words.
+    pub fn history(&self) -> Vec<ui_library::Played> {
+        let mut history = Vec::new();
+        for link in &self.links {
+            let board = link.board();
+            history.extend(board.matches.iter().map(|found| ui_library::Played {
+                group: ui_library::Group {
+                    picture: found.picture.clone(),
+                    ..in_words(&found.group)
+                },
+                game: found.game.clone(),
+                score: found.score.clone(),
+            }));
+        }
+        history
+    }
+
     /// Who killed whom in `clip`, as the first add-on that knows tells it.
     pub fn feed(&self, clip: &str) -> Option<Arc<Feed>> {
         self.links.iter().find_map(|link| {
@@ -505,11 +529,13 @@ impl Addons {
         })
     }
 
-    /// Another number whenever slots came or went.
+    /// Another number whenever slots or matches came or went.
     pub fn groups_key(&self) -> u64 {
         self.links.iter().fold(0, |key: u64, link| {
             let board = link.board();
-            let of_link = board.slots_seen.wrapping_mul(2) + u64::from(board.slots.is_empty());
+            let seen = board.slots_seen + board.matches_seen;
+            let is_empty = board.slots.is_empty() && board.matches.is_empty();
+            let of_link = seen.wrapping_mul(2) + u64::from(is_empty);
             key.wrapping_mul(1_000_003).wrapping_add(of_link)
         })
     }

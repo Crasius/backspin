@@ -583,8 +583,10 @@ impl Desk {
         }
         self.clips = clips::scan(&self.paths);
         let slots = FromAddon::Slots(clips::slots(&self.clips, &self.known));
+        let matches = FromAddon::Matches(self.known.history());
         for client in &self.watching {
             self.send(*client, &slots);
+            self.send(*client, &matches);
         }
     }
 

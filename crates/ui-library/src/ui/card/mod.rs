@@ -49,6 +49,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 
 pub use crate::logic::derived::Group;
+pub use crate::logic::history::Played;
 use crate::logic::upload::Shown;
 pub use crate::logic::upload::{Live, Upload};
 use crate::logic::{Model, place, upload};
@@ -156,6 +157,10 @@ pub trait Copies {
     /// The match of each clip that has one, asked for when [`Self::groups_key`] changed.
     fn groups(&self) -> HashMap<ClipId, Group> {
         HashMap::new()
+    }
+    /// Every match the add-ons know, asked for when [`Self::groups_key`] changed.
+    fn history(&self) -> Vec<Played> {
+        Vec::new()
     }
     /// Another number whenever the add-ons may tell other matches.
     fn groups_key(&self) -> u64 {

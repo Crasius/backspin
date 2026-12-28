@@ -78,10 +78,13 @@ pub struct Headings {
 
 /// One day of the wall as the layout needs it: its tile count and the place of its hero inside
 /// it, if it has one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Day {
     pub count: usize,
     pub hero: Option<usize>,
+    /// Its tiles stand in one line that shows as many as a row holds: how many tiles of it lie left
+    /// of the view, a part of one while the line moves. `None` for rows. A line has no hero.
+    pub line: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,7 +180,7 @@ impl Layout {
         let slot = slot_of(section.day, place - section.start);
         let is_hero = section.day.hero.is_some() && slot == 0;
         let (row, column) = self.cell(section, slot);
-        let left = float(column) * (self.tile.x + GAP);
+        let left = (float(column) - section.day.line.unwrap_or(0.0)) * (self.tile.x + GAP);
         let top = section.tiles_top + float(row) * (self.tile.y + GAP);
         let size = if is_hero { self.tile * 2.0 + Vec2::splat(GAP) } else { self.tile };
         Some((Rect::from_min_size(origin + vec2(left, top), size), is_hero))
@@ -227,6 +230,20 @@ impl Layout {
         self.tile_rect(place, Pos2::ZERO).map(|(rect, _)| rect.top())
     }
 
+    /// Whether the tile at `place` stands in its row's view: the ones a line ([`Day::line`]) moved
+    /// out of it do not.
+    pub fn is_in_view(&self, place: usize) -> bool {
+        self.section_of(place).is_some_and(|section| {
+            let at = place - section.start;
+            section.day.line.is_none_or(|line| self.shown_in_line(line).contains(&at))
+        })
+    }
+
+    /// The tiles a line moved by `line` shows, the cut ones at its ends too while it moves.
+    fn shown_in_line(&self, line: f32) -> Range<usize> {
+        whole(line)..whole((line + float(self.columns)).ceil())
+    }
+
     /// Every place of the wall, for the walks across it (Shift+arrows, Up and Down).
     pub fn places(&self) -> Range<usize> {
         0..self.sections.last().map_or(0, |section| section.start + section.day.count)
@@ -261,6 +278,9 @@ impl Layout {
     /// The row and column of `slot` (0 is the hero's, when the day has one).
     fn cell(&self, section: &Placed, slot: usize) -> (usize, usize) {
         let columns = self.columns;
+        if section.day.line.is_some() {
+            return (0, slot);
+        }
         if section.day.hero.is_none() {
             return (slot / columns, slot % columns);
         }
@@ -280,7 +300,10 @@ impl Layout {
     /// The places of `section` whose tiles start in `rows`, the hero first.
     fn places_in_rows(&self, section: &Placed, rows: Range<usize>) -> Vec<usize> {
         let count = section.day.count;
-        let slots = if section.day.hero.is_none() {
+        let slots = if let Some(line) = section.day.line {
+            let shown = if rows.contains(&0) { self.shown_in_line(line) } else { 0..0 };
+            shown.start.min(count)..shown.end.min(count)
+        } else if section.day.hero.is_none() {
             rows.start * self.columns..(rows.end * self.columns).min(count)
         } else {
             let beside = self.columns - 2;
@@ -359,6 +382,9 @@ pub fn columns(width: f32, size: TileSize) -> usize {
 
 /// The rows of a day of `day.count` tiles in `columns`; a hero takes two rows at least.
 fn rows(columns: usize, day: Day) -> usize {
+    if day.line.is_some() {
+        return day.count.min(1);
+    }
     if day.hero.is_none() {
         return day.count.div_ceil(columns);
     }
@@ -397,7 +423,7 @@ mod tests {
     const HEROES: Headings = Headings { line: HEADING, pad: HEADING_PAD };
 
     fn plain(count: usize) -> Day {
-        Day { count, hero: None }
+        Day { count, hero: None, line: None }
     }
 
     #[test]
@@ -440,7 +466,7 @@ mod tests {
     #[test]
     fn a_hero_takes_two_by_two_and_the_rest_flows_around_it() {
         // A day with a hero: the hero and twelve tiles in six columns, three rows.
-        let layout = Layout::new(1400.0, 6, HEROES, [Day { count: 13, hero: Some(4) }]);
+        let layout = Layout::new(1400.0, 6, HEROES, [Day { count: 13, hero: Some(4), line: None }]);
         let (hero, is_hero) = layout.tile_rect(4, Pos2::ZERO).unwrap();
         assert!(is_hero);
         assert!((hero.width() - 464.0).abs() < 0.01 && hero.left().abs() < 0.01);
@@ -459,7 +485,7 @@ mod tests {
             layout.visible(only_row_two).flat_map(|(_, places)| places).collect();
         assert!(shown.contains(&4), "the hero stands in row two too: {shown:?}");
         // A day of six in five columns: the hero and two rows of three beside it, one empty.
-        let short = Layout::new(1200.0, 5, HEROES, [Day { count: 6, hero: Some(0) }]);
+        let short = Layout::new(1200.0, 5, HEROES, [Day { count: 6, hero: Some(0), line: None }]);
         let all = short.visible(Rangef::new(0.0, short.height())).collect::<Vec<_>>();
         assert_eq!(all, [(0, vec![0, 1, 2, 3, 4, 5])], "every tile of a two-row day");
     }
@@ -468,7 +494,8 @@ mod tests {
     fn the_wall_reads_each_days_hero_first_then_the_tiles_around_it() {
         // Day one's hero is its fourth clip by time (a Shift+click went from it to the last tile
         // and left the three before it out); day two has none.
-        let layout = Layout::new(1400.0, 6, HEROES, [Day { count: 6, hero: Some(3) }, plain(2)]);
+        let layout =
+            Layout::new(1400.0, 6, HEROES, [Day { count: 6, hero: Some(3), line: None }, plain(2)]);
         let read: Vec<usize> = layout.reading_order().collect();
         assert_eq!(read, [3, 0, 1, 2, 4, 5, 6, 7]);
         assert_eq!(layout.read_beside(3, true), Some(0), "after the hero the tile beside it");
@@ -501,7 +528,8 @@ mod tests {
         assert_eq!(line_box(13.0), 16.0, "the 13 px count's");
         // A wall with heroes: Yesterday's three rows at 99 (93 under the wall's top), Friday's
         // tiles at 542.
-        let hybrid = Layout::new(1400.0, 6, HEROES, [Day { count: 13, hero: Some(0) }; 2]);
+        let hybrid =
+            Layout::new(1400.0, 6, HEROES, [Day { count: 13, hero: Some(0), line: None }; 2]);
         let (yesterday, _) = hybrid.tile_rect(0, Pos2::ZERO).unwrap();
         let (friday, _) = hybrid.tile_rect(13, Pos2::ZERO).unwrap();
         assert!((yesterday.top() + 62.0 - 99.0).abs() < 0.01, "{yesterday:?}");
@@ -514,5 +542,28 @@ mod tests {
         assert!((heading.top() - last.bottom() - BLOCK_GAP - PLAIN_PAD).abs() < 0.01);
         let first = main.heading_rect(0, Pos2::ZERO, 100.0).unwrap();
         assert!((first.top() - HEADING_PAD).abs() < 0.01, "the first day keeps 8");
+    }
+
+    /// A match in one line takes one row however many clips it has, and only what its line shows is
+    /// drawn, loaded and reached by the arrows up and down.
+    #[test]
+    fn a_line_takes_one_row_and_shows_the_part_it_is_moved_to() {
+        let line = |at: f32| Day { count: 14, hero: None, line: Some(at) };
+        let wall = |at: f32| Layout::new(1400.0, 6, HEROES, [plain(8), line(at), plain(3)]);
+        let all = Rangef::new(0.0, 5000.0);
+        let shown = |at: f32| wall(at).visible(all).nth(1).map(|(_, places)| places).unwrap();
+        assert_eq!(shown(0.0), (8..14).collect::<Vec<_>>());
+        assert_eq!(shown(8.0), (16..22).collect::<Vec<_>>(), "its end");
+        assert_eq!(shown(2.5), (10..17).collect::<Vec<_>>(), "a part of a tile while it moves");
+        let rows = Layout::new(1400.0, 6, HEROES, [plain(8), plain(6), plain(3)]);
+        assert_eq!(wall(0.0).height().to_bits(), rows.height().to_bits(), "one row high");
+        let left = |layout: &Layout, place| layout.tile_rect(place, Pos2::ZERO).unwrap().0.left();
+        assert_eq!(left(&wall(8.0), 16).to_bits(), left(&rows, 8).to_bits(), "at the left edge");
+        assert!(left(&wall(8.0), 15) < 0.0);
+        let top = rows.top_of(8).unwrap();
+        assert_eq!(wall(8.0).first_below(top + 1.0), Some(16), "the anchor is a tile in view");
+        let above = Rangef::new(0.0, top - 1.0);
+        assert_eq!(wall(8.0).row_after(above), (16..22).collect::<Vec<_>>());
+        assert_eq!(wall(8.0).read_beside(15, true), Some(16), "the reading order goes on");
     }
 }

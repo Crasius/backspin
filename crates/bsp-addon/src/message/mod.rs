@@ -171,6 +171,8 @@ pub enum FromAddon {
     /// Every clip the add-on has something live to say about; a clip that is no longer in the
     /// list has nothing. Pushed while the app watches.
     Slots(Vec<ClipSlot>),
+    /// Every match the add-on knows, the newest first. Pushed while the app watches.
+    Matches(Vec<slot::Match>),
     /// Every public link to a clip, and whether new ones can be made. Pushed while the app watches.
     Links(Links),
     /// The answer to [`ToAddon::ClipActions`] `ask`: one offer per clip it named, in one

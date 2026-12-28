@@ -36,6 +36,7 @@ use std::path::PathBuf;
 
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
+use bsp_model::clip::tags::PLAY;
 use bsp_model::clip::words::facet as said;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
@@ -362,7 +363,11 @@ impl Derived {
             };
             let day = day.map(|day| (day.year, day.month, day.day));
             let at = group.map(|group| (Reverse(group.at.as_unix_millis()), group.id.as_str()));
-            (Reverse(day), at)
+            // The match's best moment leads it.
+            let is_play = shown
+                .get(index)
+                .is_some_and(|entry| entry.sidecar.tags.iter().any(|tag| tag == PLAY));
+            (Reverse(day), at, group.is_some() && !is_play)
         };
         let mut order = self.order.clone();
         order.sort_by_cached_key(place);

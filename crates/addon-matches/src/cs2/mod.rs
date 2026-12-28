@@ -173,6 +173,10 @@ impl Games {
         self.list.last().map(|last| last.ended)
     }
 
+    pub fn all(&self) -> &[Played] {
+        &self.list
+    }
+
     /// The match a clip saved at `created` is from.
     pub fn of_clip(&self, created: i64) -> Option<&Played> {
         self.list.iter().rev().find(|played| played.holds(created))

@@ -12,12 +12,11 @@ use std::time::Duration;
 use bsp_addon_kit::view::Draw;
 use bsp_cloud::secret::Secret;
 use egui::{Ui, vec2};
-use ui_theme::theme::{self, icons, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::field::row_secret_field;
+use ui_widgets::controls::info;
 use ui_widgets::controls::toggles::switch;
-use ui_widgets::glyph;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{card, group_title, message};
 
@@ -76,7 +75,9 @@ impl Page {
         card(ui, None, |ui, rows| {
             let hint = if model.has_channel { t!("page.stored") } else { t!("page.from") };
             rows.setting(ui, (t!("page.webhook"), Some(hint)), |ui| {
-                row_secret_field(ui, &mut self.typed, ("", t!("page.webhook")))
+                let field = row_secret_field(ui, &mut self.typed, ("", t!("page.webhook")));
+                info::mark(ui, t!("page.webhook"), t!("page.webhook_how"));
+                field
             });
             let address = discord::address(&self.typed);
             let is_wrong = !self.typed.trim().is_empty() && address.is_none();
@@ -111,24 +112,23 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
     card(ui, None, |ui, rows| {
         let mut prefs = model.prefs;
         let Prefs { cs2, deadlock, tags, highlights, play, whole } = &mut prefs;
-        let all: [(&str, &str, &mut bool); 6] = [
-            (t!("page.cs2"), t!("page.cs2_hint"), cs2),
-            (t!("page.deadlock"), t!("page.deadlock_hint"), deadlock),
-            (t!("page.tags"), t!("page.tags_hint"), tags),
-            (t!("page.highlights"), t!("page.highlights_hint"), highlights),
-            (t!("page.play"), t!("page.play_hint"), play),
-            (t!("page.whole"), t!("page.whole_hint"), whole),
+        let all: [(&str, &str, &str, &mut bool); 6] = [
+            (t!("page.cs2"), t!("page.cs2_hint"), t!("page.cs2_how"), cs2),
+            (t!("page.deadlock"), t!("page.deadlock_hint"), t!("page.deadlock_how"), deadlock),
+            (t!("page.tags"), t!("page.tags_hint"), t!("page.tags_how"), tags),
+            (
+                t!("page.highlights"),
+                t!("page.highlights_hint"),
+                t!("page.highlights_how"),
+                highlights,
+            ),
+            (t!("page.play"), t!("page.play_hint"), t!("page.how"), play),
+            (t!("page.whole"), t!("page.whole_hint"), t!("page.whole_how"), whole),
         ];
-        for (label, hint, on) in all {
-            let explains = label == t!("page.play");
+        for (label, hint, how, on) in all {
             rows.setting(ui, (label, Some(hint)), |ui| {
                 switch(ui, on, label);
-                if explains {
-                    let color = theme::palette(ui.ctx()).text_secondary;
-                    let icon =
-                        glyph::named(ui, icons::INFO, tokens::ICON_SMALL, color, t!("page.how"));
-                    icon.on_hover_text(t!("page.how"));
-                }
+                info::mark(ui, label, how);
             });
         }
         let problems = [
@@ -210,12 +210,28 @@ mod tests {
     }
 
     #[test]
-    fn the_info_tip_tells_how_a_play_is_chosen() {
+    fn every_row_has_a_tip_in_plain_words() {
         let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
         harness.run();
-        harness.get_by_label(t!("page.how")).hover();
-        harness.run_steps(60);
-        assert_eq!(harness.query_all_by_label(t!("page.how")).count(), 2, "the icon and its tip");
+        let rows = [
+            ("Counter-Strike 2 score", t!("page.cs2_how")),
+            ("Deadlock matches", t!("page.deadlock_how")),
+            ("Tag clips", t!("page.tags_how")),
+            ("Highlights after every match", t!("page.highlights_how")),
+            ("Record whole matches", t!("page.whole_how")),
+            ("Channel webhook", t!("page.webhook_how")),
+            ("Play of the game after every match", t!("page.how")),
+        ];
+        for (name, words) in rows {
+            assert!(harness.query_by_label(words).is_none(), "{name}: closed");
+            let mark = harness.get_by(|node| {
+                let is_button = node.role() == Role::Button;
+                is_button && node.label().is_some_and(|label| label.contains(name))
+            });
+            mark.hover();
+            harness.run_steps(60);
+            harness.get_by_label(words);
+        }
         shot(&mut harness, "how");
     }
 

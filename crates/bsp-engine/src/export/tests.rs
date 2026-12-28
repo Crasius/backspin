@@ -1104,7 +1104,7 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
 #[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
 fn a_title_stands_before_the_whole_clip() {
     let dir = TempDir::new("export-cover");
-    let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
+    let source = pattern_clip(&dir, &[AudioTrackKind::Game, AudioTrackKind::Microphone]);
     let size = Clip::open(&source, None).unwrap().size();
     let pixels = dir.join("title.rgba");
     std::fs::write(&pixels, vec![255u8; (size.width * size.height * 4) as usize]).unwrap();
@@ -1156,7 +1156,13 @@ fn a_title_stands_before_the_whole_clip() {
         assert!(off < 6.0, "{name}: frame 75 is the clip's 45, off by {off:.2}");
         assert!(mean(&shown[3]) < mean(&own), "{name}: it ends dark");
         let [start, end] = sound_ends(&job.destination);
-        assert_eq!(start, if is_copy { 1_000 } else { 0 }, "{name}");
+        assert_eq!(start, 0, "{name}: the sound is silent under the title and fades with it");
+        let file = Mp4File::open(&job.destination).unwrap();
+        let kinds =
+            file.audio_tracks().map(|at| file.track(at).unwrap().spec.as_audio().unwrap().kind);
+        let kinds: Vec<_> = kinds.collect();
+        let both = [AudioTrackKind::Game, AudioTrackKind::Microphone];
+        assert_eq!(kinds, if is_copy { &both[..] } else { &both[..1] }, "{name}");
         assert!((end - sound_end - 1_000).abs() <= 40, "{name}: {end} for {sound_end}");
     }
 }

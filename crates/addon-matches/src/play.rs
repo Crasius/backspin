@@ -7,7 +7,8 @@
 //! - **The title** stands alone before the clip starts, then fades off its first moments: nothing
 //!   of the play runs unseen. The play ends [`TAIL`] later than a highlight and fades out.
 //! - **How** ([`make`]): the recorder's export worker draws the title and encodes the part again,
-//!   into a new clip of the library. The clip it is from does not change.
+//!   into a new clip of the library, its sound tracks still apart. The clip it is from does not
+//!   change.
 //! - **Its picture** in the library is the title ([`keep_picture`]), so the card stands out among
 //!   the match's other clips.
 
@@ -18,10 +19,10 @@ use std::path::Path;
 
 use bsp_ipc::{Cover, ExportJob, SoundAsk, VideoAsk};
 use bsp_model::clip::streaks::is_kill;
+use bsp_model::clip::tags::PLAY;
 use bsp_model::clip::{ClipMarker, PartMark, Sidecar, Trim};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
-use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 
@@ -37,8 +38,6 @@ const FADE: TimeSpan = TimeSpan::from_millis(700);
 const TAIL: TimeSpan = TimeSpan::from_secs(2);
 /// How long picture and sound fade at the end, and at most a third of what follows the last kill.
 const ENDING: TimeSpan = TimeSpan::from_millis(1_200);
-/// The mixed sound's bitrate, the recorder's own for a track.
-const SOUND: Bitrate = Bitrate::from_kbps(192);
 
 /// A run of kills in a clip: when its last one is, and how many they are.
 pub type Run = (TimeSpan, usize);
@@ -127,6 +126,8 @@ pub fn make(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(ClipId, String), String> {
     let mut sidecar = montage::made_from(&source.sidecar, title);
+    // The library knows it by its tag.
+    sidecar.tags = vec![PLAY.to_owned()];
     let video = montage::path_of(paths, &sidecar).map_err(|error| format!("{error}."))?;
     let pixels = folder.join("play.rgba");
     let drawn = card.pixels(sidecar.video.width, sidecar.video.height);
@@ -144,15 +145,14 @@ pub fn make(
         destination: video.clone(),
         range: Some(Trim { start: play.start, end: play.end }),
         video: VideoAsk::AsSource,
-        // One track, which can fade; a copied one starts and ends at once.
-        sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
+        // Every track of its own, for the listening mix of the clip.
+        sound: SoundAsk::copy_all(),
         overlay: None,
         cover,
     };
     let made = export::make(&job, folder, "play", progress);
     export::remove(&pixels);
     sidecar.duration = made.inspect_err(|_| montage::take_back(&video))?;
-    sidecar.audio.truncate(1);
     let played = sessions::span(&source.sidecar).0 + (play.start - waits).as_millis();
     let at = TimeSpan::ZERO;
     sidecar.parts = vec![PartMark { at, played: WallTime::from_unix_millis(played) }];

@@ -72,6 +72,7 @@ pub(crate) enum RowId {
     Sort,
     /// What the wall's headings stand for.
     GroupBy,
+    MatchLine,
     /// The wall's tile size.
     TileSize,
     /// About's licence of Backspin itself, whose View shows its text.
@@ -191,6 +192,7 @@ impl RowId {
             Self::HoverPreview => Field::HoverPreview,
             Self::Sort => Field::LibrarySort,
             Self::GroupBy => Field::LibraryGroups,
+            Self::MatchLine => Field::MatchLine,
             Self::TileSize => Field::TileSize,
             Self::Port => Field::GsiPort,
             Self::JoinWithin => Field::FightSpan,

@@ -483,3 +483,78 @@ enum Step {
     Wheel(f32),
     Key(Key),
 }
+
+/// The clips of one row of the wall in view, by their numbers.
+fn in_row(harness: &Harness<'_, App>) -> Vec<u128> {
+    cards(harness).iter().map(|(clip, _)| clip.as_u128()).collect()
+}
+
+/// The View button sets the clip size and stands a match in one line, whose arrows, wheel and keys
+/// bring the rest of its clips.
+#[test]
+fn the_view_button_sets_the_size_and_stands_a_match_in_one_line() {
+    let scratch = Scratch::new("line");
+    support::write_clips(&scratch.paths(), 1..=9);
+    let group = Group {
+        id: "1".to_owned(),
+        at: WallTime::from_unix_millis(NEWEST_MS),
+        title: "Talon 23/14/13".to_owned(),
+        result: Some(("Victory".to_owned(), true)),
+        details: "ARAM: Mayhem, 19 min".to_owned(),
+        picture: None,
+        pictures: Vec::new(),
+    };
+    let mut app = App::new(&scratch, HeldWrites::open());
+    let groups = (1..=9).map(|id| (ClipId::from_u128(id), group.clone())).collect();
+    app.copies = Some(FakeCopies { groups, ..FakeCopies::default() });
+    let mut harness = support::harness(app, WINDOW);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness).len(), 9, "rows, as before");
+    harness.get_by_role_and_label(Role::Button, "View").click();
+    settle(&mut harness);
+    harness.get_by_role_and_label(Role::Switch, "Matches in one line").click();
+    settle(&mut harness);
+    assert!(harness.state().settings.match_line, "the setting");
+    harness.get_by_role_and_label(Role::Slider, "Clip size").focus();
+    harness.run();
+    harness.key_press(Key::ArrowRight);
+    settle(&mut harness);
+    assert_eq!(harness.state().settings.tile_size, TileSize::Large);
+    ui_theme::test_support::shots::save(&mut harness, "library-view-popup").unwrap();
+    harness.key_press(Key::Escape);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [1, 2, 3, 4], "one line of what fits");
+    let arrow = |harness: &Harness<'_, App>, name: &str| {
+        let node = harness.get_by_label_contains(name);
+        (node.accesskit_node().is_disabled(), node.rect())
+    };
+    assert!(arrow(&harness, "Clips before").0 && !arrow(&harness, "More clips").0);
+    let before = arrow(&harness, "More clips").1;
+    for shown in [[5, 6, 7, 8], [6, 7, 8, 9]] {
+        harness.get_by_label_contains("More clips").click();
+        settle(&mut harness);
+        assert_eq!(in_row(&harness), shown, "by what it shows");
+    }
+    assert!(!arrow(&harness, "Clips before").0 && arrow(&harness, "More clips").0);
+    assert_eq!(arrow(&harness, "More clips").1, before, "the arrows stay under the pointer");
+    ui_theme::test_support::shots::save(&mut harness, "library-match-line").unwrap();
+    // Shift+wheel up goes a clip back.
+    harness.get_by_label_contains("Round 6,").hover();
+    harness.run();
+    harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, 1.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::SHIFT,
+    });
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [5, 6, 7, 8]);
+    // Shift+Left from the first tile brings the one before it, and the keyboard goes with it.
+    harness.get_by_label_contains("Round 5,").focus();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    settle(&mut harness);
+    assert_eq!(in_row(&harness), [4, 5, 6, 7]);
+    assert!(harness.get_by_label_contains("Round 4,").is_focused());
+}

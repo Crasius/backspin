@@ -126,6 +126,19 @@ fn every_from_addon() -> Vec<FromAddon> {
         FromAddon::Refused { reason: "This add-on needs contract 2.".to_owned() },
         FromAddon::Status(a_full_status()),
         FromAddon::Slots(vec![slot]),
+        FromAddon::Matches(vec![super::slot::Match {
+            group: super::slot::Group {
+                id: "1".to_owned(),
+                at: 1,
+                title: "Ahri 5/1/7".to_owned(),
+                result: Some(SlotLine { text: "Victory".to_owned(), tone: Tone::Good }),
+                details: "Arena, 10 min".to_owned(),
+                pictures: Vec::new(),
+            },
+            game: "League of Legends".to_owned(),
+            score: "5/1/7".to_owned(),
+            picture: Some("103.png".into()),
+        }]),
         FromAddon::Links(Links {
             can_share: true,
             clips: vec![ClipLink { clip: clip(), blocked: true }],

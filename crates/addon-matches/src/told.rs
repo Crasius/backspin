@@ -2,17 +2,17 @@
 //! its line, its picture and its tags.
 
 use bsp_i18n::t;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::path::{Path, PathBuf};
 
-use bsp_addon::message::slot::{Group, SlotLine, Tone};
+use bsp_addon::message::slot::{self, Group, SlotLine, Tone};
 use bsp_model::clip::{Sidecar, streaks};
 
 use crate::card::Card;
 use crate::cs2::{self, Games, Played};
 use crate::deadlock::{self, summary::Summary};
 use crate::matches::{Match, Matches};
-use crate::{looks, portraits, words};
+use crate::{clips, looks, portraits, words};
 
 /// The matches of every game the add-on reads.
 pub struct Known {
@@ -31,6 +31,8 @@ pub struct Told {
     pub picture: Option<PathBuf>,
     /// [`Self::label`] beside the picture, which stands for the name: "8/3/12 Victory".
     pub beside_picture: String,
+    /// "8/3/12"; empty while it is not known.
+    pub score: String,
     /// Its words as tags: who or where, the mode, how it ended.
     pub tags: Vec<String>,
 }
@@ -55,6 +57,31 @@ impl Known {
         } else {
             None
         }
+    }
+
+    /// Every match of every game, the newest first, as many as a message holds.
+    pub fn history(&self) -> Vec<slot::Match> {
+        let row = |game: &str, told: Told| slot::Match {
+            group: told.group,
+            game: game.to_owned(),
+            score: told.score,
+            picture: told.picture,
+        };
+        let lol = self.league.all().iter();
+        let lol = lol.map(|found| row(game_league::GAME.name, league(found, self.league.folder())));
+        let cs2 = self.cs2.all().iter();
+        let cs2 = cs2.map(|found| row(cs2::GAME.name, shooter(found, self.cs2.folder())));
+        let deadlock = self.deadlock.all().iter();
+        let deadlock =
+            deadlock.map(|found| row(deadlock::GAME.name, fought(found, &self.deadlock)));
+        let mut all: Vec<slot::Match> = lol.chain(cs2).chain(deadlock).collect();
+        all.sort_by_key(|found| Reverse(found.group.at));
+        all.truncate(slot::MAX_MATCHES);
+        let mut left = clips::LARGEST;
+        let mut fits = |part: usize| left.checked_sub(part).map(|rest| left = rest).is_some();
+        let kept = all.iter().take_while(|found| fits(clips::size(found))).count();
+        all.truncate(kept);
+        all
     }
 
     /// The title of a play in the match of `game` that ran at `at`, without its run: the player,
@@ -125,6 +152,7 @@ fn league(found: &Match, folder: &Path) -> Told {
         label: words::label(found),
         picture: found.champion_id.and_then(|id| portraits::of(folder, id)),
         beside_picture: words::beside_portrait(found),
+        score: words::score(found),
         tags: [found.champion.clone(), mode].into_iter().chain(result.clone()).collect(),
         group: Group {
             id: found.started.to_string(),
@@ -164,6 +192,7 @@ fn shooter(found: &Played, folder: &Path) -> Told {
         label: with(&title, ", "),
         picture: cs2::emblems::of(folder, found.side),
         beside_picture: with(&numbers, " "),
+        score: numbers,
         tags: [map.to_owned(), mode.to_owned()].into_iter().chain(word).collect(),
         group: Group {
             id: format!("cs2 {}", found.started),
@@ -189,7 +218,14 @@ fn fought(found: &deadlock::Played, games: &deadlock::Games) -> Told {
     };
     let Some(of) = &found.summary else {
         let label = group.title.clone();
-        return Told { beside_picture: label.clone(), label, picture: None, tags: vec![], group };
+        return Told {
+            beside_picture: label.clone(),
+            label,
+            picture: None,
+            score: String::new(),
+            tags: vec![],
+            group,
+        };
     };
     let numbers = format!("{}/{}/{}", of.kills, of.deaths, of.assists);
     let hero = games.heroes().and_then(|heroes| Some(heroes.get(&of.hero)?.name.clone()));
@@ -214,6 +250,7 @@ fn fought(found: &deadlock::Played, games: &deadlock::Games) -> Told {
         label: with(&title, ", "),
         picture: portraits::of(games.folder(), of.hero),
         beside_picture: with(&numbers, " "),
+        score: numbers,
         tags: hero
             .into_iter()
             .chain([brawl(of).to_owned()])
@@ -281,6 +318,30 @@ mod tests {
         let told = fought(&unscored, &games);
         assert_eq!(told.label, "Talon 5/0/7");
         assert_eq!(told.group.details, "Street Brawl, Not scored, MVP, 9 min");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The history has the matches without a clip too, of every game, the newest first.
+    #[test]
+    fn the_history_lists_the_matches_of_every_game() {
+        let root = std::env::temp_dir().join(format!("bsp-history-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        drop(deadlock::tests::told(root.join("deadlock")));
+        let mut known = Known::open(&root);
+        let found = serde_json::json!({
+            "started": 0, "ended": 600_000, "champion": "Kha'Zix", "kills": 8, "deaths": 3,
+            "assists": 12, "mode": "ARAM", "seconds": 600, "won": false
+        });
+        known.league.join(vec![serde_json::from_value(found).unwrap()]).unwrap();
+        let history = known.history();
+        let rows: Vec<_> = history
+            .iter()
+            .map(|row| (row.game.as_str(), row.group.title.as_str(), row.score.as_str()))
+            .collect();
+        let league = ("League of Legends", "Kha'Zix 8/3/12", "8/3/12");
+        assert_eq!(rows, [("Deadlock", "Talon 5/0/7", "5/0/7"), league]);
+        assert_eq!(history[1].group.result.as_ref().unwrap().tone, Tone::Bad);
+        assert_eq!(history[1].group.id, "0", "as the slots of its clips name it");
         std::fs::remove_dir_all(root).unwrap();
     }
 

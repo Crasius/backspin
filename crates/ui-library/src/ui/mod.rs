@@ -8,6 +8,7 @@
 //! - `head`: the search and the filter button (or the selection bar), drawn into the app's
 //!   56 px head between its name and its status; `filters`: the filter's button, its popover
 //!   and the chips of the active filters over the wall.
+//!   `look`: the head's View button, the clip size and the matches in one line.
 //! - `grid`: the virtualised wall by day, its scroll anchor, the sticky day line and the
 //!   skeleton; `layout` its geometry; `tile` one tile with its hover look and keys; `picture`
 //!   the tile's picture (stored picture, its blurred stand-in, the veil of a clip that cannot
@@ -51,8 +52,10 @@ mod dialog;
 mod filters;
 mod grid;
 mod head;
+mod history;
 mod hover;
 pub mod layout;
+mod look;
 mod menu;
 mod picture;
 mod rail;
@@ -79,6 +82,7 @@ use ui_theme::toasts::Toasts;
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
+use crate::logic::history::History;
 use crate::logic::selection::Selection;
 use crate::logic::words::Day;
 use crate::logic::{Change, Model};
@@ -87,8 +91,8 @@ use crate::thumbs::ThumbStore;
 
 pub use self::card::portrait::texture as portrait;
 pub use self::card::{
-    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, SharedClip, Upload, Variant,
-    icon_of as upload_icon,
+    Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, Played, SharedClip, Upload,
+    Variant, icon_of as upload_icon,
 };
 pub use self::grid::DrawnCard;
 pub use self::head::HEAD_DRAG_ROOM;
@@ -183,6 +187,8 @@ pub enum Action {
     /// Ctrl+wheel or Ctrl+Plus/Minus/0 over the wall chose this tile size: the app saves it as
     /// General > Library > Tile size. The wall shows it already.
     TileSize(TileSize),
+    /// The head's View button: whether each match stands in one line (General > Library).
+    MatchLine(bool),
 }
 
 /// Where a muted `ui_player::Player` plays the hover overlay's cut once the pointer rested on a
@@ -313,6 +319,12 @@ pub(crate) struct ViewState {
     pub collections: collections::State,
     /// The tag add of a selection while it is open (`tagging`).
     pub tagging: Option<select::tagging::Open>,
+    /// The match history in the wall's place (`history`).
+    pub history: history::State,
+    /// The wall's choices as the last frame had them, for the head's View button (`look`), and what
+    /// the user chose there since.
+    library: LibrarySettings,
+    looks: Vec<Action>,
 }
 
 /// One frame of the page: what the view reads, and the changes it hands back.
@@ -320,6 +332,7 @@ pub(crate) struct Page<'p> {
     pub model: &'p Model,
     pub derived: &'p mut Derived,
     pub filter: &'p mut Filter,
+    pub history: &'p mut History,
     pub thumbs: &'p mut ThumbStore,
     pub state: &'p mut ViewState,
     /// The library's tags by use: the details panel's suggestions.
@@ -426,10 +439,27 @@ pub(crate) fn show_over(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// Draws the page into the rest of `ui`.
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
+    for look in std::mem::take(&mut page.state.looks) {
+        match look {
+            Action::TileSize(size) => view.library.tile_size = size,
+            Action::MatchLine(on) => view.library.match_line = on,
+            _ => {}
+        }
+        view.actions.push(look);
+    }
+    page.state.library = view.library;
     let copies = view.copies.filter(|_| view.library.groups == LibraryGroups::Match);
     let key = copies.map_or(u64::MAX, card::Copies::groups_key);
     page.derived.group(key, || copies.map(card::Copies::groups).unwrap_or_default());
+    // The history has every match, however the wall stands.
+    let key = view.copies.map_or(u64::MAX, card::Copies::groups_key);
+    let told = || view.copies.map(|copies| (copies.history(), copies.groups()));
+    page.history.take(key, || told().unwrap_or_default());
     page.derive();
+    if history::is_open(page) {
+        show_history(ui, full, page, view);
+        return;
+    }
     let order = page.order();
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
@@ -461,6 +491,25 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         collections::show_over(ui, page, view);
         select::tagging::show(ui, page);
     }
+    ui.advance_cursor_after_rect(full);
+}
+
+/// The page while the match history stands in the wall's place: beside the rail, without what
+/// belongs to clips.
+fn show_history(ui: &mut Ui, full: Rect, page: &mut Page<'_>, view: &mut View<'_>) {
+    page.state.selection.clear();
+    page.state.rail.set_shown(false);
+    page.state.overlay.close();
+    page.state.grid.drawn.clear();
+    collections::keys(ui, page, view, &[]);
+    let (rail, rest) = collections::split(full, &page.state.collections, 0.0);
+    if let Some(rail) = rail {
+        collections::show_rail(ui, rail, page, view);
+    }
+    history::show(ui, rest, page);
+    // A preview that played lets go.
+    hover::rest::update(ui.ctx(), &mut page.state.rest, None, view);
+    dialog::show(ui, page, view);
     ui.advance_cursor_after_rect(full);
 }
 

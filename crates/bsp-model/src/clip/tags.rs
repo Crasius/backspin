@@ -16,6 +16,9 @@ use std::collections::BTreeMap;
 pub const MAX_TAG_CHARS: usize = 32;
 /// The most tags one clip holds (our own limit).
 pub const MAX_TAGS: usize = 16;
+/// The tag of a match's best moment behind a title, which an add-on made: the library lists those
+/// clips by it and stands each first among its match's.
+pub const PLAY: &str = "play-of-the-game";
 
 /// `raw` in the one spelling of a tag (module doc); `None` when nothing of it is left.
 pub fn normalize_tag(raw: &str) -> Option<String> {

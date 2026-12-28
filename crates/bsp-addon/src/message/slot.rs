@@ -165,6 +165,24 @@ pub struct Group {
     pub pictures: Vec<Vec<Portrait>>,
 }
 
+/// Matches one [`super::FromAddon::Matches`] names at most (our own bound, as [`MAX_SLOTS`]).
+pub const MAX_MATCHES: usize = 2048;
+
+/// A match the user played, whether a clip of it is here or not: a row of the match history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Match {
+    /// As the slots of its clips name it, without the small pictures.
+    pub group: Group,
+    /// The game's name.
+    pub game: String,
+    /// "8/3/12", the end of the group's title; empty while it is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub score: String,
+    /// A PNG of the add-on's own on this PC that stands for what was played.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PathBuf>,
+}
+
 /// A picture that stands for what a clip shows (who was played), and a few words beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Portrait {

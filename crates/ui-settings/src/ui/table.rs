@@ -500,6 +500,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
                 text!("row.group_by_also"),
             ),
             found(
+                row(RowId::MatchLine, text!("row.match_line"), Some(text!("row.match_line_hint"))),
+                text!("row.match_line_also"),
+            ),
+            found(
                 row(RowId::TileSize, text!("row.tile_size"), Some(text!("row.tile_size_hint"))),
                 text!("row.tile_size_also"),
             ),

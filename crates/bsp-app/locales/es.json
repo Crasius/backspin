@@ -86,6 +86,8 @@
     "no_windows": "Esta versión de Backspin no muestra ventanas propias de los add-ons.",
     "back_short": "Trayendo",
     "back_long": "Trayendo de vuelta a esta PC",
+    "delete_short": "Eliminando",
+    "delete_long": "Eliminando el clip y su copia",
     "link_short": "Compartiendo",
     "link_long": "Creando el enlace",
     "share": "Compartir enlace",

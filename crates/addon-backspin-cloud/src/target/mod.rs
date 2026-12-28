@@ -22,23 +22,34 @@
 //! for the next time. An upload whose journal holds every part is completed instead. One that has
 //! not ended is never touched: it may be another PC's, or its own journal resumes it.
 //!
+//! Several uploads that do not fit at once clear one after the other ([`Ways::clearing`]): two that
+//! ask for the completion of the same ended upload would take the second's answer, that it is not
+//! there any more, for an object to give up.
+//!
 //! # Full or held
 //! An object that does not fit even without the ended uploads that are still there finds the
 //! storage **full**. Otherwise the space is only **held** by them, and the user is not asked to
 //! delete clips or to buy more ([`News::NoRoom`]).
+//!
+//! # The speed test
+//! It is an upload like any other that is given up instead of finished, so no object comes of it and
+//! its space is free again (`speed_test`).
 //!
 //! # Reading
 //! An object is read in ranges at an address the service signs for 15 minutes; the address is kept
 //! until shortly before that (`addresses`), because the service counts and limits them.
 
 pub(crate) mod addresses;
+mod speed_test;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::TargetId;
 use bsp_cloud::http::{Line, read_into, retry_after, transport_error};
 use bsp_cloud::journal::{self, Journal};
+use bsp_cloud::measure;
 use bsp_cloud::target::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
     Resume, Session, Target, TargetError, TargetTraits,
@@ -52,9 +63,11 @@ use serde_json::json;
 use ureq::SendBody;
 use ureq::http::{Request, Response, StatusCode};
 
-use self::addresses::{Parts, Reads};
+use self::addresses::{Parts, Reads, checked};
+use crate::restore::Known;
 use crate::service::answers::{
-    Begun, HeldParts, Stored, StoredPage, Unfinished, UnfinishedList, counted,
+    Begun, HeldParts, ObjectAddress, ObjectAddresses, Stored, StoredPage, Unfinished,
+    UnfinishedList, counted,
 };
 use crate::service::tokens::Tokens;
 use crate::service::{Api, Ask, News, NoRoom, Refused, Tell, Why, id_of};
@@ -62,6 +75,8 @@ use crate::settings::account_id;
 
 /// The smallest part the service takes, but for an upload's last.
 const LEAST_PART: u64 = 5 * 1024 * 1024;
+/// The largest object the service gives out as one of many.
+pub(crate) const LARGEST_SMALL: u64 = 1024 * 1024;
 /// The longest a clearing waits for a store that is busy (our own; the service asks for 30 s).
 const LONGEST_PAUSE: TimeSpan = TimeSpan::from_secs(60);
 
@@ -79,6 +94,12 @@ pub(crate) struct Ways {
     pub(crate) timing: Timing,
     /// The journals of the uploads on their way (`bsp_addon_kit::copies::Files`).
     pub(crate) journals: PathBuf,
+    /// Names the speed test's upload while there is one (`speed_test`).
+    pub(crate) speed_test: PathBuf,
+    /// Held while ended uploads are cleared (module doc, Ended uploads).
+    pub(crate) clearing: Arc<Mutex<()>>,
+    /// The clips this PC has known (`crate::restore`); an upload that ends here is one.
+    pub(crate) known: Arc<Known>,
     pub(crate) tell: Tell,
 }
 
@@ -128,6 +149,33 @@ impl CloudTarget {
         }
     }
 
+    /// Where each of the small objects `ids` is read from, by its id; one that is not there, or is
+    /// larger than the service gives out this way, is left out.
+    pub(crate) fn addresses(
+        &self,
+        ids: &[String],
+    ) -> Result<HashMap<String, ObjectAddress>, TargetError> {
+        let ask = Ask::new(text!("call.ask"), "POST", "/api/v1/storage/read-urls");
+        let answer: ObjectAddresses = self.api.ask(&ask.with(json!({ "ids": ids })))?;
+        for object in &answer.objects {
+            checked(&self.api, &object.url)?;
+        }
+        Ok(answer.objects.into_iter().map(|object| (object.id.clone(), object)).collect())
+    }
+
+    /// The bytes of the small object at `address`.
+    pub(crate) fn fetch(&self, address: &ObjectAddress) -> Result<Vec<u8>, TargetError> {
+        const WHAT: Text = text!("call.read");
+        let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
+        let answer = answer.map_err(|(_status, error)| error)?;
+        let size = usize::try_from(address.size.min(LARGEST_SMALL)).unwrap_or(0);
+        // One more than it holds: the read meets the end, and the connection serves the next.
+        let mut bytes = vec![0; size + 1];
+        let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
+        bytes.truncate(read);
+        Ok(bytes)
+    }
+
     fn start(&self, object: &ObjectPlan) -> Result<Begun, Refused> {
         self.api.ask(&Ask::new(text!("call.start"), "POST", "/api/v1/storage/uploads").with(
             json!({
@@ -141,6 +189,7 @@ impl CloudTarget {
     fn complete(&self, upload: &str) -> Result<Stored, Refused> {
         let path = format!("/api/v1/storage/uploads/{upload}/complete");
         let stored: Stored = self.api.ask(&Ask::new(text!("call.finish"), "POST", path))?;
+        self.ways.known.uploaded(&stored.id);
         *lock(&self.finished) = Some(stored.clone());
         Ok(stored)
     }
@@ -154,7 +203,10 @@ impl CloudTarget {
 
     /// An object that did not fit (module doc, Ended uploads; Full or held).
     fn start_after_clearing(&self, object: &ObjectPlan) -> Result<Begun, TargetError> {
-        clear_ended(self, &self.ways.journals)?;
+        {
+            let _one_at_a_time = lock(&self.ways.clearing);
+            clear_ended(self, &self.ways.journals)?;
+        }
         let refused = match self.start(object) {
             Ok(begun) => return Ok(begun),
             Err(refused) => refused,
@@ -275,12 +327,17 @@ impl Target for CloudTarget {
             let count = u32::try_from(parts).unwrap_or(u32::MAX);
             (upload.to_owned(), count, held.collect())
         } else {
+            let is_test = object.name == measure::OBJECT;
             let begun = match self.start(object) {
-                Err(refused) if matches!(refused.why, Why::NoSpace { .. }) => {
+                // A test makes no room and tells of none: the clips may fit all the same.
+                Err(refused) if matches!(refused.why, Why::NoSpace { .. }) && !is_test => {
                     self.start_after_clearing(object)?
                 }
                 begun => begun?,
             };
+            if is_test {
+                speed_test::began(&self.ways.speed_test, &begun.id);
+            }
             (id_of(&begun.id)?.to_owned(), begun.part_count, Vec::new())
         };
         self.parts.open(&upload, count);
@@ -330,7 +387,11 @@ impl Target for CloudTarget {
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         let id = id_of(&session.object)?;
-        match self.clear(id) {
+        let cleared = self.clear(id);
+        if cleared.as_ref().err().is_none_or(|error| error.is(Problem::Missing)) {
+            speed_test::ended(&self.ways.speed_test, id);
+        }
+        match cleared {
             Err(error)
                 if error.is(Problem::Missing)
                     && lock(&self.asked).take_if(|asked| asked == id).is_some() =>
@@ -342,19 +403,17 @@ impl Target for CloudTarget {
     }
 
     /// The uploads whose time ran out (module doc, Ended uploads). Those of one object it cannot
-    /// tell: a name is a label here, and another PC may be sending one of the same name.
+    /// tell, but for this PC's speed test: a name is a label here, and another PC may be sending
+    /// one of the same name.
     fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+        if object == Some(measure::OBJECT) {
+            return Ok(speed_test::left(&self.ways.speed_test).into_iter().collect());
+        }
         if object.is_some() {
             let what = text!("why.not_by_name");
             return Err(TargetError::new(Problem::Unsupported, what));
         }
-        let session = |upload: Unfinished| Session {
-            object: upload.id.clone(),
-            upload_id: Some(upload.id),
-            held: Vec::new(),
-            checksum: false,
-        };
-        Ok(self.ended()?.into_iter().map(session).collect())
+        Ok(self.ended()?.into_iter().map(|upload| session_of(upload.id)).collect())
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -430,8 +489,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The upload `id` as it can be given up.
+fn session_of(id: String) -> Session {
+    Session { object: id.clone(), upload_id: Some(id), held: Vec::new(), checksum: false }
+}
+
 /// What the add-on clears at its start (`bsp_addon_kit::copies::Sweep`): the journals too old to
-/// resume, then the ended uploads; how many of these went.
+/// resume, what a stopped speed test left, then the ended uploads; how many uploads went.
 pub(crate) fn sweep(
     target: &dyn Target,
     journals: &Path,
@@ -441,7 +505,7 @@ pub(crate) fn sweep(
     if expired > 0 {
         tracing::info!("Removed {expired} upload journals too old to resume.");
     }
-    clear_ended(target, journals)
+    Ok(measure::clear_leftovers(target)? + clear_ended(target, journals)?)
 }
 
 /// Clears the ended uploads of `target` (module doc, Ended uploads); how many went.

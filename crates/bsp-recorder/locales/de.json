@@ -29,6 +29,7 @@
     "silent": "{game} sendet keine Ereignisse; starte es neu",
     "hotkey": "Ein anderes Programm nutzt das Tastenkürzel für „{action}“",
     "codec": "Diese Grafikkarte hat keinen {wanted}-Encoder; Aufnahme in {used}",
+    "codec_broken": "{wanted} ist auf dieser Grafikkarte defekt; Aufnahme in {used}",
     "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; Aufnahme gleichmäßig",
     "chroma": {
       "codec": "Aufnahme in 4:2:0 statt 4:4:4: {codec} hat kein 4:4:4, das diese Grafikkarte auch abspielt",
@@ -55,6 +56,9 @@
     "own": "{name} ist Backspin selbst. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
     "unnamed": "Spiel",
     "not_written": "games.json wurde nicht geschrieben ({error}); die Änderung gilt, bis der Recorder beendet wird"
+  },
+  "codecs": {
+    "not_run": "der Test konnte nicht starten"
   },
   "programs": {
     "not_started": "die Suche konnte nicht starten ({error})"

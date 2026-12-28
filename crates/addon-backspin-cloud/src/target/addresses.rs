@@ -34,7 +34,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// `url` when it points at a host of the manifest.
-fn checked(api: &Api, url: &str) -> Result<(), TargetError> {
+pub(super) fn checked(api: &Api, url: &str) -> Result<(), TargetError> {
     if api.tokens().hosts().may_fetch(url) {
         return Ok(());
     }

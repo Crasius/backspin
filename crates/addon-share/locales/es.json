@@ -14,15 +14,10 @@
     "at": "en la carpeta de red",
     "no_delete": "Los archivos de esta carpeta de red no se pueden eliminar."
   },
-  "status": {
+  "uploads": {
     "title": "Estado",
-    "move": "Mover clips",
-    "last_problem": "Último problema: {problem}",
-    "working": "Copiando un clip, {percent} % listo.{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "paused": "El traslado está en pausa.{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "stopped": "Un problema detiene el traslado.",
-    "waiting": "En espera: {why}{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "up_to_date": "Al día. Nada en espera."
+    "switch": "Mover clips",
+    "stored": "En la carpeta"
   },
   "waits": {
     "no_place": "Configura a dónde van los clips para empezar.",

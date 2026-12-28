@@ -178,7 +178,7 @@ impl Resolver for Ipv4First {
     }
 }
 
-/// [`loopback_get`] with the report's own bounds, for a program outside this crate.
+/// `loopback_get` with the report's own bounds, for a program outside this crate.
 pub fn loopback_body(
     at: (u16, &[u8]),
     path: &str,

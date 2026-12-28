@@ -123,6 +123,11 @@ impl Report {
         &self.status.state
     }
 
+    /// Whether no game runs, one the user switched off included.
+    pub(super) fn is_quiet(&self) -> bool {
+        self.status.state == RecorderState::WaitingForGame && self.status.switched_off.is_none()
+    }
+
     /// Forgets the pipeline's last status once it shut down for the user's absence, so the
     /// tray and the apps show no game until it runs again.
     pub(super) fn clear_status(&mut self) {

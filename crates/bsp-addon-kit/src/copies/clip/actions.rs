@@ -3,13 +3,15 @@
 //! ([`offered`]) and each action as a blocking job ([`run`]).
 //!
 //! - **Bring back** downloads the video beside its place, checks it against the copy and
-//!   renames it (`bsp_cloud::transfer::download`); only then is the clip marked as brought back
-//!   and its files at the place deleted. Where nothing may be deleted, the copy stays and the
+//!   renames it (`bsp_cloud::transfer::download`), with the picture and the input track that are
+//!   missing here (`crate::beside`); only then is the clip marked as brought back and its files at
+//!   the place deleted. Where nothing may be deleted, the copy stays and the
 //!   job ends as done in part.
 //! - **Remove from this PC**, only with a checked copy the place still holds as it was copied
 //!   (`bsp_cloud::transfer::release_copy`).
-//! - **Delete at the place**: sidecar, picture, layout, then the video.
-//! - **Fetch for a trim**: the video to its place through a stream over the cache.
+//! - **Delete at the place**: sidecar, picture, input track, layout, then the video.
+//! - **Fetch for a trim** or a move to another place: the video to its place through a stream over
+//!   the cache, with what is missing beside it, so the cut and the next place get all of it.
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
 //!
@@ -31,16 +33,15 @@ use bsp_addon::message::{ClipOffer, FromAddon, Outcome};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
-use bsp_cloud::source::{
-    FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole, layout_object,
-};
-use bsp_cloud::target::{Problem, RemoteRef, Target, TargetError};
+use bsp_cloud::source::{FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole};
+use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_store::library::{ClipEntry, CopyPatch};
 
 use super::{Site, stream};
+use crate::beside::{bring, delete_copy};
 use crate::check::check;
 use crate::copies::asked::OnCopy;
 use crate::copies::{Place, Words, work};
@@ -79,19 +80,19 @@ fn upload_place(place: &dyn Place, entry: &ClipEntry) -> Option<String> {
 }
 
 /// What the menu's ask gets for each of `clips`, in the order asked (module doc): the copy's
-/// own entry, then the entries of a copy of ours; none for a clip that is not found. The clip
-/// being copied is read once for the whole ask, the clips with one scan at most (`Site::entries`).
+/// own entry, then the entries of a copy of ours; none for a clip that is not found. The clips
+/// being copied are read once for the whole ask, the clips with one scan at most (`Site::entries`).
 pub(in crate::copies) fn offered(
     site: &Site,
     clips: &[String],
     copies_text: bool,
 ) -> Vec<ClipOffer> {
     let place = site.place.as_ref();
-    let copying = site.facts.copying().map(|copying| copying.to_string());
+    let copying: Vec<String> = site.facts.copying().iter().map(ToString::to_string).collect();
     let found = site.entries(clips.iter().map(String::as_str));
     let offer = |(clip, entry): (&String, Result<ClipEntry, Kept>)| {
         let entry = entry.ok();
-        let upload = upload_entry(place, (copying.as_ref() == Some(clip), entry.as_ref()));
+        let upload = upload_entry(place, (copying.contains(clip), entry.as_ref()));
         let mut actions: Vec<Action> = upload.into_iter().collect();
         if let Some(entry) = &entry {
             actions.extend(place.own().iter().flat_map(|own| own.offers(entry, copies_text)));
@@ -139,25 +140,6 @@ fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
     if copy.verified && may_go { t!("clip.move_back") } else { t!("clip.bring_back") }
 }
 
-/// Deletes the objects of `copy` on `line`: sidecar, picture, layout, then the video, so a
-/// delete that fails halfway leaves a clip that still plays from the copy (module doc). One
-/// that was never uploaded (a clip without a picture, no layout) or is gone already counts as
-/// deleted.
-pub(in crate::copies) fn delete_copy(
-    line: &dyn Target,
-    copy: &CloudCopy,
-) -> Result<(), TargetError> {
-    let beside = [copy.sibling("json"), copy.sibling("jpg"), layout_object(copy)];
-    for object in beside.into_iter().flatten().chain([copy.object.clone()]) {
-        match line.delete(&RemoteRef::named(object)) {
-            Ok(()) => {}
-            Err(error) if error.is(Problem::Missing) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
 /// After [`delete_copy`]: the clip's blocks leave the streaming cache and the sidecar of
 /// `entry` loses the entry of `copy`. The message for the app, when the file changed.
 fn forget_copy(
@@ -182,6 +164,8 @@ fn bring_back(
     let pace = Pace::free(site.clock.as_ref(), stop);
     let progress = Progress::new();
     let transfer = Transfer::new(line, &pace, &progress);
+    // First: once the video is here its copy goes, with all that lies beside it.
+    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
     let proven = match transfer.download_told(copy, &entry.video_path, told) {
         Ok(downloaded) => downloaded.proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
@@ -260,6 +244,7 @@ fn fetch(
         path: &entry.video_path,
         bitrate: stream::bitrate_of(copy.size, entry.sidecar.duration),
     };
+    bring(line.as_ref(), copy, entry).map_err(|error| kept!("clip.not_fetched", error))?;
     let env = stream::env(site, StreamSetup::default());
     let (source, handle) = RemoteSource::open(line, site.cache(), &streamed, env)
         .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;

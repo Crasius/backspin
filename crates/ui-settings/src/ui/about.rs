@@ -5,12 +5,13 @@
 //!   publisher ("By Northbyte"), Northbyte a link to its site that opens the default browser
 //!   ([`Action::OpenLink`]); Copy version at the right puts the build's one line, commit
 //!   included, for a bug report on the clipboard. Where the words leave no room beside them,
-//!   Copy version stands under them. The page names no person: the imprint on the publisher's
+//!   Copy version stands under them. The head names no person: the imprint on the publisher's
 //!   site does.
 //! - **The groups** (`super::table`): Licences (Backspin's own, whose View shows its text, and
 //!   the third-party software, whose Open lists it, both in [`licences`]) and For bug reports
 //!   (Log files, Settings file, Activity, the rows General's About card held; Activity opens the
-//!   log, [`activity`]).
+//!   log, [`activity`]), then Community translations: who contributed a language
+//!   (`bsp_i18n::LANGUAGES`), each with a way to their page.
 //!
 //! The mark is `ui_widgets::mark`.
 
@@ -19,7 +20,7 @@ pub(crate) mod licences;
 
 use std::sync::Arc;
 
-use bsp_i18n::{Text, kept, t, text};
+use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use egui::accesskit::Role;
 use egui::{
     Align, Color32, CursorIcon, Galley, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
@@ -68,6 +69,17 @@ pub(crate) fn third_party_hint(page: &SettingsPage) -> String {
     t!("about.packages", count)
 }
 
+/// "Español": the label of the credit of the language at `PLACE` in [`LANGUAGES`].
+pub(crate) fn language_name<const PLACE: usize>(_: &SettingsPage) -> String {
+    LANGUAGES[PLACE].name.to_owned()
+}
+
+/// "Translated by Nolardz": that row's hint.
+pub(crate) fn translated_by<const PLACE: usize>(_: &SettingsPage) -> String {
+    let translator = LANGUAGES[PLACE].translator.as_ref();
+    translator.map_or_else(String::new, |by| t!("about.translated_by", name = by.name))
+}
+
 /// The control of one of About's rows (module doc).
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
     match id {
@@ -78,6 +90,18 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
             if controls::button(ui, t!("button.open"), t!("about.open_third_party")) =>
         {
             page.view.licences.open_list();
+        }
+        RowId::Translation(place) => {
+            let translator = LANGUAGES.get(place).and_then(|language| language.translator.as_ref());
+            if let Some(by) = translator
+                && Button::secondary(by.site)
+                    .opens_browser()
+                    .named(&t!("about.open_page", name = by.name, site = by.site))
+                    .show(ui)
+                    .clicked()
+            {
+                page.request(Action::OpenLink(by.url));
+            }
         }
         RowId::LogFiles if controls::button(ui, t!("button.open"), t!("about.open_logs")) => {
             match page.paths.logs_dir() {

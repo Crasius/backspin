@@ -11,6 +11,7 @@
     "keyboards": "Listar teclados con teclas analógicas",
     "programs": "Listar programas abiertos",
     "record_game": "Grabar un juego",
+    "test_codecs": "Probar codecs",
     "unknown": "Comando desconocido"
   }
 }

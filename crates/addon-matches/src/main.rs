@@ -1,7 +1,7 @@
 //! `Backspin Matches.exe`: the matches add-on's program.
 //!
 //! - **During a match** it reads champion, score and result once a second from the game's own
-//!   API on this PC ([`league`]), and keeps one file per match ([`matches`]).
+//!   API on this PC ([`league`]), and keeps one file per match ([`mod@matches`]).
 //! - **Between matches**, while the League client runs, it reads the finished matches from the
 //!   client's list ([`client`], [`history`]): when it first sees the client, and after a match
 //!   until the list tells how it ended.

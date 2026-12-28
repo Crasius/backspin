@@ -17,8 +17,10 @@
 //!   as [`patch_copy`] writes.
 //! - [`patch_copy`]: an add-on's change of its own entry in a sidecar's copies, keeping every
 //!   other field of the file.
+//! - [`add_remote`]: a clip found whole on an add-on's target joins the library as one only there.
 //! - `lock`: every writer of an existing sidecar takes the clip's lock across processes and
 //!   changes the file as it is now, never the copy its caller holds.
+//! - [`input::remove_input`]: the clip's input track deleted for good, also on its copies.
 //! - [`replace_video`]: a shorter video in the place of a clip's own, with the cut input track
 //!   and the sidecar that go with it, all of it or nothing (the trim that cuts the clip's file).
 //! - [`delete_clips`]: both files of a clip deleted for good without a dialog, never through the
@@ -49,6 +51,7 @@ mod lock;
 mod ops;
 mod patch;
 pub mod picture;
+mod remote;
 mod replace;
 mod scan;
 pub mod strip;
@@ -72,6 +75,7 @@ pub use ops::{
     update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
+pub use remote::{Beside, add_remote};
 pub use replace::{VideoChanged, replace_video};
 pub use scan::{read_entry, read_listed, scan, wall_time};
 

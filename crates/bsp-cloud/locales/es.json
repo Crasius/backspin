@@ -13,6 +13,7 @@
     "abort": "Cancelar la subida",
     "sweep": "Cancelar las subidas sin terminar",
     "unfinished": "Listar las subidas sin terminar",
+    "objects": "Listar los objetos del bucket",
     "versions": "Listar las versiones del objeto",
     "delete": "Eliminar el objeto",
     "read_test": "Leer el objeto de prueba",
@@ -65,6 +66,7 @@
     "no_version_list": "no es una lista de versiones",
     "no_part_list": "no es una lista de partes",
     "no_upload_list": "no es una lista de subidas",
+    "no_object_list": "no es una lista de objetos",
     "no_etag": "sin ETag",
     "no_length": "sin longitud o ETag",
     "no_upload_id": "sin id de subida"
@@ -142,8 +144,7 @@
     "size": "su tamaño es distinto del tamaño del archivo",
     "etag": "su ETag es distinto del de los bytes enviados",
     "checksum": "su CRC64NVME es distinto del de los bytes enviados",
-    "ends_early": "el objeto termina antes de la longitud que registra su copia",
-    "layout_ends_early": "el objeto de estructura termina antes de tiempo"
+    "ends_early": "el objeto termina antes de tiempo"
   },
   "keep": {
     "no_proof": "el destino no puede demostrar que la copia está intacta",

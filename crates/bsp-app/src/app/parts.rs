@@ -108,9 +108,9 @@ pub struct Parts {
     /// The free space of the clips folder's drive, for the settings' Storage: the disk's in the
     /// app, a fixed 612 GB in the walkthroughs.
     pub free_space: ui_settings::FreeSpace,
-    /// Tries one codec on the graphics card, for the settings' Codec test: a process of the
-    /// recorder's program in the app; every codec works in a shot start and the walkthroughs.
-    pub check_codec: ui_settings::CodecProbe,
+    /// The replay buffer's drive, for the settings' Recording and the setup: the disk's answer
+    /// in the app, always an SSD of 1 TB in the walkthroughs, whatever drive the PC has.
+    pub buffer_drive: ui_settings::DriveCheck,
     /// The PC, for what the setup recommends.
     pub machine: ui_base::platform::Machine,
     /// The language "Match system" takes: Windows' in the app, English in a shot start and the
@@ -140,7 +140,6 @@ impl Parts {
         parts.ui_state.value.setup_seen &= !is_first;
         Self {
             language: bsp_i18n::system_language(),
-            check_codec: platform::check_codec,
             machine: ui_base::platform::Machine::read(),
             ..parts
         }
@@ -209,7 +208,7 @@ impl Parts {
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
-            check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
+            buffer_drive: AppPaths::replay_buffer_disk,
             machine: ui_base::platform::Machine { refresh_hz: Some(144), ..Default::default() },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,

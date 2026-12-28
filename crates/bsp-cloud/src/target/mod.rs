@@ -18,7 +18,8 @@
 //! in its bucket): `<game folder>/<file name>`. A [`Session`] and a [`RemoteRef`] carry the
 //! object's full name on the target, which is what a sidecar records
 //! (`crate::CloudCopy::object`) and what [`Target::stat`], [`Target::read`] and
-//! [`Target::delete`] take.
+//! [`Target::delete`] take. What goes beside a video that is there already is named in full
+//! ([`ObjectPlan::is_full_name`]): the root may be another one by now.
 //!
 //! # Errors
 //! [`TargetError`] says what failed in the target's own words and sorts every failure into one
@@ -46,6 +47,9 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 
 use crate::verify::Md5;
+
+/// Bytes of one ranged read of [`read_whole`] (our own).
+const READ: u64 = 4 << 20;
 
 /// A storage target (module doc).
 pub trait Target: Send + Sync {
@@ -140,6 +144,8 @@ impl Probe {
 pub struct ObjectPlan {
     /// The object's name under the target's root (module doc, Names).
     pub name: String,
+    /// `name` is the full name already, as a sidecar records it (module doc, Names).
+    pub is_full_name: bool,
     pub size: ByteSize,
     /// The size of every piece but the last.
     pub part_size: ByteSize,
@@ -329,4 +335,37 @@ impl TargetError {
     pub fn is(&self, problem: Problem) -> bool {
         self.problem == problem
     }
+}
+
+/// The bytes of the stored object `object` of at most `largest` bytes, read in ranges under the
+/// `ETag` it has now; `None` when it is not there or longer.
+pub fn read_whole(
+    target: &dyn Target,
+    object: &str,
+    largest: u64,
+) -> Result<Option<Vec<u8>>, TargetError> {
+    let stat = match target.stat(&RemoteRef::named(object.to_owned())) {
+        Ok(stat) => stat,
+        Err(error) if error.is(Problem::Missing) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let size = stat.size.as_bytes();
+    if size > largest {
+        tracing::warn!("The object {object} is {size} bytes; not read.");
+        return Ok(None);
+    }
+    let remote = RemoteRef { object: object.to_owned(), etag: Some(stat.etag) };
+    let mut bytes = vec![0_u8; usize::try_from(size).unwrap_or(0)];
+    let mut got = 0_usize;
+    while got < bytes.len() {
+        let into = bytes.get_mut(got..).unwrap_or_default();
+        let len = u64::try_from(into.len()).unwrap_or(0).min(READ);
+        let range = ByteRange { start: u64::try_from(got).unwrap_or(0), len };
+        let read = target.read(&remote, range, into)?;
+        if read == 0 {
+            return Err(TargetError::new(Problem::PastEnd, text!("copy.ends_early")));
+        }
+        got += read;
+    }
+    Ok(Some(bytes))
 }

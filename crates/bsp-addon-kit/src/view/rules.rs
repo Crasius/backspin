@@ -4,7 +4,7 @@
 //!
 //! - **What goes** (the add-on names it): the age a clip reaches before it goes (a count of
 //!   days, weeks or months) and the kinds: auto clips, the user's own clips and edits, long
-//!   recordings.
+//!   recordings. A line under them says that the recorded input goes along with a clip.
 //! - **After the copy** (the add-on names it), only once a place is set up: keep the video on
 //!   this PC (the default) or remove it once the copy is proven. Picking Remove first
 //!   says what it does, with the add-on's confirmation and "Keep" under it; only the
@@ -123,6 +123,7 @@ pub fn show(ui: &mut Ui, form: &mut RulesForm, rules: &mut Rules, words: &RulesW
         ] {
             rows.setting(ui, (label, None), |ui| changed |= switch(ui, on, label).changed());
         }
+        message(ui, t!("rules.input_too"), Tone::Neutral, None);
     });
     if let Some(remove) = &mut rules.remove {
         ui.add_space(frame::LINE_GAP);

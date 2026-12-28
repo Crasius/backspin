@@ -66,6 +66,7 @@ fn clip(id: u128, game: &str, kind: ClipKind, markers: Vec<ClipMarker>) -> Clip 
         overlay: None,
         brought_back: false,
         moved_from: Vec::new(),
+        input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),
         parts: Vec::new(),

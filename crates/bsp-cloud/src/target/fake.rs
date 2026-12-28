@@ -199,7 +199,11 @@ impl Target for FakeTarget {
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
         self.failing(Call::Begin)?;
-        let name = format!("{ROOT}/{}", object.name);
+        let name = if object.is_full_name {
+            object.name.clone()
+        } else {
+            format!("{ROOT}/{}", object.name)
+        };
         let mut state = self.state();
         let checksum = object.checksum && !state.no_checksums;
         let session = |upload_id, held| Session { object: name.clone(), upload_id, held, checksum };

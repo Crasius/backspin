@@ -1,13 +1,22 @@
 # The checks of a pull request on GitHub, the mirror that takes contributions; the main work and its
-# pipeline are on GitLab (docs/release.md). No push starts this workflow, and nothing runs on a
-# schedule. It runs the same scripts a contributor runs locally (CONTRIBUTING.md): the repository
-# rules (scripts/repo-lint.sh) and the format, clippy and test steps of scripts/rust-check.sh, on a
-# Windows runner, because Backspin is Windows only. Tests that need a graphics card, an audio
-# device or a game are #[ignore] and do not run here. `required` is the one check to require.
+# pipeline are on GitLab (docs/release.md). The jobs run beside each other and call the scripts a
+# contributor runs locally (CONTRIBUTING.md). `clippy` and `tests` need Windows, because Backspin is
+# Windows only. Tests that need a graphics card, an audio device or a game are #[ignore] and do not
+# run here. `required` is the one check to require.
+#
+# A pull request builds only what it changes. A push to main runs the same jobs and keeps each
+# build in a cache, workspace crates and linked tests included; a pull request starts from it.
+# cargo decides by file times what is fresh, and a clone dates every file now, so
+# ci/restore-mtimes.sh dates back the files that are the same as in the cached build's commit, whose
+# list lies in that build's folder. A build is kept only when it succeeded: after a failed one the
+# list would name files cargo never built. The tests on main are the whole suite, so they also show
+# a failure that the smaller scope of a pull request missed. Only main writes a cache.
 name: Pull request
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 # Pull requests come from anyone: the jobs only read the repository. Every action is pinned to a
@@ -15,53 +24,97 @@ on:
 permissions:
   contents: read
 
+# A new push ends the older run of its pull request. A run on main goes on, because the next pull
+# requests start from its build; of the waiting ones only the newest stays.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  NEXTEST_PROFILE: ci
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  repo-lint:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: repo-lint
-      - run: sh scripts/repo-lint.sh
+          fetch-depth: 2
+      - run: cargo fmt --all --check
+      - run: sh ci/repo-lint-base.sh
+      - run: cargo test --locked -p repo-lint
 
   rust:
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: clippy
+            build: clippy
+          - job: tests
+            build: test-build
     runs-on: windows-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          fetch-depth: 2
+      - id: scope
+        run: sh ci/github-scope.sh tmp/changed-files
+      # On main a changed lock or profile starts anew, so builds of old versions do not pile up in
+      # the cache. A pull request takes the newest build there is and compiles what differs.
+      - id: cache
+        if: steps.scope.outputs.run
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          shared-key: rust
-      - run: sh scripts/rust-check.sh --all
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ matrix.job }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/pull-request.yml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.job }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/pull-request.yml') }}-
+            ${{ github.event_name == 'pull_request' && format('{0}-', matrix.job) || '' }}
+      - name: Date back what the cached build has
+        if: steps.scope.outputs.run
+        run: CARGO_TARGET_DIR=target sh ci/restore-mtimes.sh
+      - name: Build
+        if: steps.scope.outputs.run
+        run: |
+          sh scripts/rust-check.sh ${{ steps.scope.outputs.scope }} --only ${{ matrix.build }}
+          mkdir -p target
+          git -c core.quotepath=off ls-files -s > target/ci-image-files
+      - name: Keep the build for pull requests
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Test
+        if: steps.scope.outputs.run && matrix.job == 'tests'
+        run: sh scripts/rust-check.sh ${{ steps.scope.outputs.scope }} --only tests
 
   required:
     if: always()
-    needs: [repo-lint, rust]
+    needs: [lint, rust]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: All checks passed
         run: |
-          [ "${{ needs.repo-lint.result }}" = success ] && [ "${{ needs.rust.result }}" = success ]
+          [ "${{ needs.lint.result }}" = success ] && [ "${{ needs.rust.result }}" = success ]

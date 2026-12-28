@@ -26,6 +26,7 @@
     "library": "Bibliothek",
     "licences": "Lizenzen",
     "bug_reports": "Für Fehlerberichte",
+    "translations": "Übersetzungen aus der Community",
     "each_game": "Jedes Spiel",
     "targets": "Clip-Ziele",
     "targets_head": "Was einen Clip auslöst",
@@ -39,10 +40,8 @@
   },
   "row": {
     "codec": "Codec",
-    "codec_hint": "AV1 macht die kleinsten Dateien. H.264 läuft überall.",
-    "codec_also": "av1 hevc h.265 h.264 encoder kodierung",
-    "codec_check": "Codecs testen",
-    "codec_check_also": "test prüfen treiber fehler defekt encoder grafikkarte gpu",
+    "codec_hint": "AV1 spart Platz, H.264 funktioniert überall.",
+    "codec_also": "av1 hevc h.265 h.264 encoder kodierung test prüfen treiber fehler defekt grafikkarte gpu",
     "frame_rate": "Bildrate",
     "frame_rate_also": "fps bilder pro sekunde",
     "resolution": "Auflösung",
@@ -145,6 +144,7 @@
     "activity": "Aktivität",
     "activity_hint": "Was im Hintergrund passiert ist.",
     "activity_also": "protokoll ereignisse fehler",
+    "translation_also": "übersetzung übersetzer sprache mitwirkende danke",
     "own_values": "Aufnahme und Ton pro Spiel",
     "own_values_hint": "Eigene Werte eines Spiels statt des Standards, auf seiner Seite.",
     "own_values_also": "eigene einstellungen überschreiben",
@@ -219,6 +219,8 @@
     "packages": "{count} Pakete, die in Backspin stecken.",
     "view_licence": "Lizenz von Backspin ansehen",
     "open_third_party": "Lizenzen von Dritten öffnen",
+    "translated_by": "Übersetzt von {name}",
+    "open_page": "{name} auf {site} öffnen",
     "open_logs": "Logdateien öffnen",
     "show_settings_file": "Einstellungsdatei anzeigen",
     "open_activity": "Aktivitätsprotokoll öffnen",
@@ -700,7 +702,7 @@
     "never_larger": "Nie größer als der Clip.",
     "picture": "Bild",
     "more": "Mehr",
-    "codec_hint": "H.264 läuft überall.",
+    "codec_hint": "H.264 funktioniert überall.",
     "sound": "Ton",
     "sound_hint": "Die meisten Player spielen nur die erste Spur.",
     "mixed_only": "Nur für eine Mischspur.",
@@ -797,16 +799,6 @@
   "language": {
     "system": "Sprache von Windows"
   },
-  "codec_check": {
-    "hint": "Nimmt mit jedem Codec einen kurzen Test auf und spielt ihn ab.",
-    "test": "Testen",
-    "not_run": "Der Test konnte nicht starten.",
-    "failed": "Fehlgeschlagen: {codecs}.",
-    "works": "Funktioniert: {codecs}.",
-    "missing": "Nicht auf dieser Grafikkarte: {codecs}.",
-    "in_use": "{codec} hat den Test auf dieser Grafikkarte nicht bestanden. Aktualisiere den Treiber und teste noch einmal.",
-    "use": "{codec} nutzen"
-  },
   "setup": {
     "recommended": "Empfohlen für diesen PC.",
     "recommends": "Empfohlen: {value}.",
@@ -848,5 +840,13 @@
     "long_budget": "So viel Platz dürfen Aufnahmen ganzer Sitzungen höchstens brauchen. Ist er voll, gehen die ältesten zuerst.",
     "clean_up": "Löscht automatische Clips und lange Aufnahmen, sobald sie so alt sind, auch wenn noch Platz ist. Clips, die du selbst speicherst, bleiben immer.",
     "start_with_windows": "Backspin öffnet sich beim Einschalten des PCs von selbst neben der Uhr. So vergisst du nie aufzunehmen."
+  },
+  "codec_test": {
+    "works": "funktioniert",
+    "broken": "defekt",
+    "running": "wird getestet",
+    "start": "Codecs testen",
+    "broken_now": "{wanted} ist hier defekt, Aufnahme in {used}.",
+    "none_works": "Kein Codec funktioniert. Treiber aktualisieren."
   }
 }

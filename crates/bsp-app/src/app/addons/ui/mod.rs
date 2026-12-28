@@ -62,6 +62,7 @@ use ui_library::{Answer, Confirm, Live, Offer, SharedClip, Upload, Variant};
 use ui_theme::theme::icons;
 
 use super::Addons;
+use super::deletes::Deletes;
 use super::trim::Trims;
 
 /// What the shell keeps for its add-on surfaces between frames.
@@ -77,9 +78,8 @@ pub struct Kept {
     pub sheet: Option<sheet::Held>,
     /// What the clips use on each add-on target, built when the library changed (`storage`).
     pub storage: storage::Figures,
-    /// The library's deletes waiting for an add-on to delete the clip's copy first
-    /// (`ui_library::AddonAsk::then_delete`): the job's number and the clip.
-    pub deletes_after: Vec<(u64, ClipId)>,
+    /// The library's deletes that wait for an add-on to delete the clip's copy first.
+    pub deletes: Deletes,
     /// The jobs the user stopped ([`STOP`]): their end is what they asked for, said as information
     /// and never as an error.
     pub stopped: Vec<u64>,
@@ -133,12 +133,13 @@ pub struct HostCopies<'a> {
     pub addons: &'a Addons,
     /// The app's trims of clips on a copy: what one does before its upload is the card's badge.
     pub trims: &'a Trims,
+    pub deletes: &'a Deletes,
 }
 
 impl ui_library::Copies for HostCopies<'_> {
     fn live(&self, clip: ClipId) -> Option<Live> {
-        let trimmed = self.trims.live(self.addons, clip);
-        trimmed.or_else(|| live_on(self.addons, &clip.to_string()))
+        let own = self.deletes.live(clip).or_else(|| self.trims.live(self.addons, clip));
+        own.or_else(|| live_on(self.addons, &clip.to_string()))
     }
 
     fn unreachable(&self, entry: &ClipEntry) -> Option<String> {
@@ -254,7 +255,7 @@ fn linking(addons: &Addons, clip: &str, reported: Option<Live>) -> Option<Live> 
 }
 
 /// A job of the app's as a pill with `icon` that says `short`, and `long` where there is room.
-fn job_live(
+pub(super) fn job_live(
     addon: String,
     progress: Option<(u64, u64)>,
     (icon, short, long): (icons::Icon, &str, &str),

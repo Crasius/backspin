@@ -19,10 +19,9 @@
 use std::path::Path;
 
 use crate::CloudCopy;
-use bsp_i18n::text;
 use bsp_media::{FileSource, Layout, MediaError, SourceIdentity};
 
-use crate::target::{ByteRange, Problem, RemoteRef, Target, TargetError};
+use crate::target::{Target, TargetError, read_whole};
 use crate::verify::bare_etag;
 
 /// The extension of a layout object and of nothing else in a bucket.
@@ -30,8 +29,6 @@ pub const LAYOUT_EXTENSION: &str = "bsplayout";
 /// The largest layout object the app reads (our own): `bsp_media::Layout` puts an hour of
 /// recording at about 9 MB, so this is a day of it.
 const LARGEST: u64 = 256 << 20;
-/// Bytes of one ranged read of the layout (our own).
-const READ: u64 = 4 << 20;
 
 /// The name of the layout object of `copy`, beside its video.
 pub fn layout_object(copy: &CloudCopy) -> Option<String> {
@@ -55,33 +52,11 @@ pub fn fetch_layout(target: &dyn Target, copy: &CloudCopy) -> Result<Option<Layo
     let (Some(object), Some(identity)) = (layout_object(copy), identity_of(copy)) else {
         return Ok(None);
     };
-    let stat = match target.stat(&RemoteRef::named(object.clone())) {
-        Ok(stat) => stat,
-        Err(error) if error.is(Problem::Missing) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let size = stat.size.as_bytes();
-    if size > LARGEST {
-        tracing::warn!("cloud: the layout object {object} is {size} bytes; not read");
-        return Ok(None);
-    }
-    let remote = RemoteRef { object, etag: Some(stat.etag) };
-    let mut bytes = vec![0_u8; usize::try_from(size).unwrap_or(0)];
-    let mut got = 0_usize;
-    while got < bytes.len() {
-        let into = bytes.get_mut(got..).unwrap_or_default();
-        let len = u64::try_from(into.len()).unwrap_or(0).min(READ);
-        let range = ByteRange { start: u64::try_from(got).unwrap_or(0), len };
-        let read = target.read(&remote, range, into)?;
-        if read == 0 {
-            return Err(TargetError::new(Problem::PastEnd, text!("copy.layout_ends_early")));
-        }
-        got += read;
-    }
+    let Some(bytes) = read_whole(target, &object, LARGEST)? else { return Ok(None) };
     let layout = match Layout::decode(&bytes) {
         Ok(layout) => layout,
         Err(error) => {
-            tracing::warn!("cloud: the layout object {} does not read: {error}", remote.object);
+            tracing::warn!("cloud: the layout object {} does not read: {error}", object);
             return Ok(None);
         }
     };

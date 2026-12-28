@@ -1,12 +1,14 @@
-//! Walkthroughs of the About page: its head and rows, the publisher's link, the search that finds
+//! Walkthroughs of the About page: its head and rows, the publisher's link, the translators, the search that finds
 //! its rows, and the licences dialog with its search, a package's licence, Back, Escape, Copy and
 //! Copy all.
 
+use bsp_i18n::LANGUAGES;
 use bsp_model::settings::Settings;
 use egui::accesskit::Role;
 use egui::{Key, OutputCommand, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use ui_theme::test_support::shots;
 
 use super::Settle as _;
 use super::{NOTICES, Scratch, State, harness, press, search, show_page, shows};
@@ -57,12 +59,42 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
     );
 }
 
+/// Every contributed language is credited under Community translations by the name its translator
+/// chose, and the button names the site and asks the shell for their page; the app's own languages
+/// have no row.
+#[test]
+fn about_credits_every_translator_and_opens_their_page() {
+    let scratch = Scratch::new("about-translations");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    show_page(&mut harness, Page::About);
+    assert!(harness.query_by_role_and_label(Role::Label, "Community translations").is_some());
+    for language in &LANGUAGES {
+        let is_named = harness.query_by_role_and_label(Role::Label, language.name).is_some();
+        assert_eq!(is_named, language.translator.is_some(), "{}", language.name);
+        let Some(by) = &language.translator else { continue };
+        assert!(shows(&harness, &format!("Translated by {}", by.name)));
+        press(&mut harness, Role::Button, &format!("Open {} on {}", by.name, by.site));
+        harness.run_settled();
+        assert_eq!(harness.state().actions.last(), Some(&Action::OpenLink(by.url)));
+    }
+    shots::save(&mut harness, "settings-about-translations").unwrap();
+}
+
 /// The sidebar's search finds About's rows by their words.
 #[test]
 fn the_search_finds_abouts_rows() {
     let scratch = Scratch::new("about-search");
     let mut harness = harness(&scratch, Settings::default(), AREA);
-    for word in ["licence", "license", "third-party", "northbyte", "version", "logs", "activity"] {
+    for word in [
+        "licence",
+        "license",
+        "third-party",
+        "northbyte",
+        "version",
+        "logs",
+        "activity",
+        "translator",
+    ] {
         assert_eq!(harness.state().page().finds(word), [Page::About], "{word}");
     }
     search(&mut harness, "licence");

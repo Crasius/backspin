@@ -2,19 +2,22 @@
 //! which only it writes ([`load`], [`save`]); the kit keeps its files beside it
 //! (`bsp_addon_kit::copies::Files`).
 //!
-//! They are the rules every storage add-on has (`bsp_cloud::settings`) and the account of the last
+//! They are the rules every storage add-on has (`bsp_cloud::settings`), the network limits and the
+//! upload hours of the S3 add-on (`NetworkLimits`) and the account of the last
 //! sign-in ([`account_id`]). The account names the copies in the sidecars, so clips of another
 //! account are never taken for this one's; it stays after a sign-out, because the clips do. No
 //! token and no e-mail address is in this file.
 //!
 //! **Defaults** (our own, as the other storage add-ons'): clips go after a month, auto clips and
-//! the user's own clips, no long recordings, the video kept on this PC, links in the recorded
-//! quality. Every field has a default, so a file without a field reads as before.
+//! the user's own clips, no long recordings, the video kept on this PC, no speed limit, no
+//! hours, nothing over a metered connection, links in the recorded quality. Every field has a default, so a file without a field reads as before.
 
 use std::io;
 use std::path::PathBuf;
 
-use bsp_cloud::settings::{AfterUpload, CloudSettings, TargetId, UploadAge, UploadKinds};
+use bsp_cloud::settings::{
+    AfterUpload, CloudSettings, NetworkLimits, TargetId, UploadAge, UploadKinds,
+};
 use bsp_store::AppPaths;
 use bsp_store::json_file::{LoadNote, load_json, save_json};
 use ring::digest;
@@ -33,6 +36,8 @@ pub struct CloudStorageSettings {
     pub kinds: UploadKinds,
     /// What happens to the video after a proven upload.
     pub after_upload: AfterUpload,
+    /// When and how fast the uploads use the line.
+    pub network: NetworkLimits,
     /// What a link plays unless the user picks the other quality.
     pub link_quality: Quality,
     /// The account of the last sign-in; `None` before the first.
@@ -42,17 +47,20 @@ pub struct CloudStorageSettings {
 impl CloudStorageSettings {
     /// The settings with every value in its range (`bsp_cloud::settings`' ranges).
     #[must_use]
-    fn normalized(self) -> Self {
+    pub(crate) fn normalized(self) -> Self {
         let rules = self.as_rules().normalized();
         let account = self.account.filter(TargetId::is_valid);
-        Self { upload_after: rules.upload_after, kinds: rules.kinds, account, ..self }
+        let CloudSettings { upload_after, kinds, network, .. } = rules;
+        Self { upload_after, kinds, network, account, ..self }
     }
 
-    /// The rules as the plan reads them (`bsp_cloud::plan`): the age and the kinds.
+    /// The rules as the plan reads them (`bsp_cloud::plan`): the age and the kinds, and the limits
+    /// beside them.
     pub(crate) fn as_rules(&self) -> CloudSettings {
         CloudSettings {
             upload_after: self.upload_after,
             kinds: self.kinds,
+            network: self.network.clone(),
             ..CloudSettings::default()
         }
     }
@@ -90,7 +98,28 @@ pub(crate) fn save(paths: &AppPaths, settings: &CloudStorageSettings) -> io::Res
 
 #[cfg(test)]
 mod tests {
+    use bsp_cloud::settings::AgeUnit;
+
     use super::*;
+
+    /// A file from before the network limits reads as it did, with the limits at their defaults.
+    #[test]
+    fn a_file_without_the_limits_reads_as_before() {
+        let old = r#"{ "upload_after": { "count": 3, "unit": "days" },
+            "kinds": { "auto_clips": true, "manual_clips": false, "recordings": true },
+            "after_upload": "remove", "link_quality": "balanced",
+            "account": "account-0123" }"#;
+        let read: CloudStorageSettings = serde_json::from_str(old).expect("it reads");
+        let read = read.normalized();
+        assert_eq!(read.upload_after, UploadAge { count: 3, unit: AgeUnit::Days });
+        assert!(read.kinds.recordings && !read.kinds.manual_clips);
+        assert_eq!(
+            (read.after_upload, read.link_quality),
+            (AfterUpload::Remove, Quality::Balanced)
+        );
+        assert_eq!(read.account, TargetId::new("account-0123"));
+        assert_eq!(read.network, NetworkLimits::default());
+    }
 
     #[test]
     fn an_account_is_named_by_no_address_and_the_same_however_it_is_typed() {

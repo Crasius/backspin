@@ -1,8 +1,8 @@
 //! Backspin Cloud on the control thread (`bsp_addon_kit::copies::Desk`): the account, the space,
 //! the gates and what the user asked for on the page.
 //!
-//! - **The gates**, in order: signed in, the account read, a plan running; then this PC's
-//!   connection (none, or metered).
+//! - **The gates**, in order: signed in, the account read, a plan running; then the kit's over the
+//!   user's line (`bsp_addon_kit::copies::Network`) by the limits in the settings.
 //! - **The account is read** (`GET` of the account and the space, on `cloud-account`) when the page
 //!   opens, after an upload ended, after the user deleted a clip there or made or ended a link,
 //!   when a clip's menu opens and the last read is older than [`MENU`] (what the menu offers
@@ -18,23 +18,30 @@
 //!   [`TRIP`] without one. One asked for while a sign-out still speaks to the service starts after
 //!   it: both use the one line of the tokens, and the end of the sign-out closes the line and
 //!   deletes the tokens held.
-//! - **No room.** An upload that did not fit stops the uploads. They go on when a read of the space
-//!   shows room for that clip, and are tried once more every [`AGAIN`].
+//! - **No room.** An upload that did not fit lets no further one start; those on their way have
+//!   their space and end. They go on when a read of the space shows room for the smallest clip that
+//!   did not fit, and are tried once more every [`AGAIN`].
+//! - **Clips this PC does not know** (`crate::restore`) are looked for after the first read of the
+//!   account since the add-on started or the user signed in, when the page opens and when the user
+//!   asks for them there. A look that broke off goes on after the next read. None waits for a game
+//!   or for the uploads.
 //! - **Copies whose clip is gone** (`crate::purge`) are looked for when a clip was not there, and
 //!   when a plan ended and its clips were due to be deleted.
 
-use std::cell::Cell;
+mod looks;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_addon::message::Links;
 use bsp_addon::message::status::Space;
-use bsp_addon::message::{Links, Status};
-use bsp_addon_kit::copies::Desk;
+use bsp_addon_kit::beside::StaysInUse;
 use bsp_addon_kit::copies::control::Moves;
 use bsp_addon_kit::copies::mailbox::Post;
+use bsp_addon_kit::copies::{Desk, Network, Shown};
 use bsp_cloud::gate::WaitReason;
-use bsp_cloud::settings::AfterUpload;
+use bsp_cloud::settings::{AfterUpload, LineMeasurement};
 use bsp_cloud::target::Target;
-use bsp_cloud::{CloudSettings, TargetId};
+use bsp_cloud::{CloudSettings, TargetId, measure};
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
@@ -43,7 +50,7 @@ use ui_widgets::time_text;
 
 use crate::addon::LABEL;
 use crate::place::Standing;
-use crate::purge;
+use crate::restore::{Looks, Step, Wanted};
 use crate::run::World;
 use crate::seen::{self, Seen};
 use crate::service::answers::{Account, PlanStatus, Storage};
@@ -52,7 +59,7 @@ use crate::service::{Api, News, NoRoom, Refused, Why};
 use crate::settings::{self, CloudStorageSettings, account_id};
 use crate::share::Shares;
 use crate::target::{CloudTarget, Ways, sweep};
-use crate::ui::{Ask, Model, Room, Stand};
+use crate::ui::{Ask, Model, PLACE, Room, Stand};
 
 /// The add-on's normal round of the account (our own).
 const ROUND: TimeSpan = TimeSpan::from_secs(900);
@@ -64,8 +71,6 @@ const SOONEST: TimeSpan = TimeSpan::from_secs(60);
 const TRIP: TimeSpan = TimeSpan::from_secs(1800);
 /// How long the uploads rest after one did not fit (our own).
 const AGAIN: TimeSpan = TimeSpan::from_secs(3600);
-/// How long Windows' word on the connection is taken for true (our own; one call takes 5 ms).
-const LINE_HOLDS: TimeSpan = TimeSpan::from_secs(5);
 
 /// What this add-on posts to its control thread.
 pub(crate) enum Mail {
@@ -78,6 +83,8 @@ pub(crate) enum Mail {
     Read(Result<(Account, Storage), Refused>),
     /// The look for copies whose clip is gone ended.
     Purged(Result<Vec<ClipId>, String>),
+    /// A look for clips this PC does not know goes on, or ended.
+    Look(Step),
     /// Both tokens are gone.
     SignedOut,
     /// The browser did not open.
@@ -146,10 +153,11 @@ pub(crate) struct CloudDesk {
     is_purging: bool,
     /// The last such look (module doc).
     purged: Option<Purged>,
+    /// The looks for clips this PC does not know (module doc).
+    looks: Looks,
     /// The clips only in the cloud, while the page asks whether to sign out.
     leaving: Option<usize>,
     signing_out: Option<SigningOut>,
-    line: Cell<Option<(Timestamp, Option<WaitReason>)>>,
 }
 
 impl CloudDesk {
@@ -183,9 +191,9 @@ impl CloudDesk {
             is_purge_due: false,
             is_purging: false,
             purged: None,
+            looks: Looks { due: Some(Wanted::Unknown), ..Looks::default() },
             leaving: None,
             signing_out: None,
-            line: Cell::new(None),
         }
     }
 
@@ -204,7 +212,12 @@ impl CloudDesk {
     /// What the user asked for on the page.
     fn on_ask(&mut self, ask: Ask, moves: &mut Moves<Mail>) {
         match ask {
-            Ask::Opened => self.next_read = self.now(),
+            Ask::Opened => {
+                self.looks.added = None;
+                moves.show_figures();
+                looks::want(self, Wanted::Unknown);
+                self.next_read = self.now();
+            }
             Ask::Back => {
                 if self.is_away {
                     self.next_read = self.now();
@@ -226,11 +239,21 @@ impl CloudDesk {
                 }
             }
             Ask::Rules(rules) => {
-                let account = self.settings.account.take();
+                // The page may have drawn an older account and an older speed test.
+                let (account, measured) =
+                    (self.settings.account.take(), self.settings.network.measured);
                 self.settings = CloudStorageSettings { account, ..*rules };
+                self.settings.network.measured = measured;
+                self.settings = std::mem::take(&mut self.settings).normalized();
                 self.save(moves);
+                moves.show_figures();
+            }
+            Ask::Measure => moves.test_speed(),
+            Ask::AddClips => {
+                looks::add_clips(self);
             }
             Ask::Pause(paused) => moves.set_paused(paused),
+            Ask::TryAgain => moves.try_again(),
             Ask::SignOut => match moves.count_only_copies() {
                 0 => self.sign_out(moves),
                 only => self.leaving = Some(only),
@@ -294,6 +317,7 @@ impl CloudDesk {
                     self.save(moves);
                 }
                 moves.go_on();
+                looks::want(self, Wanted::Unknown);
                 self.next_read = self.now();
             }
             Outcome::Cancelled => self.note = Some(kept!("note.cancelled")),
@@ -312,6 +336,7 @@ impl CloudDesk {
         self.shortage = None;
         self.leaving = None;
         self.is_purge_due = false;
+        self.looks = Looks { running: self.looks.running, ..Looks::default() };
         self.note = note;
     }
 
@@ -397,34 +422,10 @@ impl CloudDesk {
         {
             self.is_purge_due = true;
         }
-    }
-
-    /// Looks for copies whose clip is gone, on a thread of its own.
-    fn purge(&mut self) {
-        self.is_purge_due = false;
-        let Some(account) = self.settings.account.clone() else { return };
-        let target = CloudTarget::new(self.office.ways.clone());
-        self.is_purging = true;
-        let (paths, post) = (self.office.paths.clone(), self.office.post.clone());
-        spawn("cloud-purge", move || {
-            let purged = purge::run(&paths, &account, &target);
-            drop(target);
-            post.own(Mail::Purged(purged));
-        });
-    }
-
-    fn was_purged(&mut self, purged: Result<Vec<ClipId>, String>, moves: &mut Moves<Mail>) {
-        self.is_purging = false;
-        match purged {
-            Ok(gone) => {
-                tracing::info!("{} clips are no longer in Backspin Cloud.", gone.len());
-                self.purged = Some(Purged { deletion_at: self.storage.deletion_at });
-                for clip in gone {
-                    moves.clip_changed(clip);
-                }
-                moves.look_again();
-            }
-            Err(why) => tracing::warn!("The stored clips could not be listed: {why}"),
+        if self.looks.running.is_none()
+            && let Some(wanted) = self.looks.due.take()
+        {
+            looks::look(self, wanted);
         }
     }
 
@@ -441,14 +442,18 @@ impl CloudDesk {
                     self.next_read = now;
                 }
             }
-            News::NoRoom(room) => {
+            News::NoRoom(mut room) => {
                 let until = self.now() + AGAIN;
+                // Several did not fit at once: room for the smallest lets them go on.
+                if let Some(held) = self.shortage.as_ref().filter(|held| !held.is_tried) {
+                    room.needs = room.needs.min(held.room.needs);
+                }
                 self.shortage = Some(Shortage { room, until, is_tried: false });
             }
         }
     }
 
-    fn model(&self, status: &Status, is_paused: bool) -> Model {
+    fn model(&self, shown: Shown) -> Model {
         let stand = match &self.account {
             _ if self.attempt.is_some() => Stand::Browser,
             _ if !self.is_signed_in() => Stand::Out,
@@ -482,11 +487,17 @@ impl CloudDesk {
             email: self.account.as_ref().map(|account| account.email.clone()),
             note: self.note.as_ref().map(Kept::said),
             trouble: self.trouble.as_ref().map(Kept::said),
+            adding: self.looks.adding,
+            is_searching: self.looks.is_asked,
+            added: self.looks.added,
+            missing: self.looks.looked.missing,
+            not_added: self.looks.looked.why.as_ref().map(Kept::said),
             leaving: self.leaving,
             can_share: self.account.as_ref().is_some_and(Account::can_share),
             settings: self.settings.clone(),
-            status: status.clone(),
-            is_paused,
+            overview: shown.overview,
+            speed: shown.speed,
+            is_paused: shown.is_paused,
         }
     }
 }
@@ -524,24 +535,19 @@ impl Desk for CloudDesk {
         }
     }
 
-    fn line_closed(&self) -> Option<WaitReason> {
-        let now = self.now();
-        if let Some((asked, closed)) = self.line.get()
-            && now.since(asked) < LINE_HOLDS
-        {
-            return closed;
-        }
-        let closed = match (self.office.world.connection)() {
-            Ok(line) if !line.internet => Some(WaitReason::Offline),
-            Ok(line) if line.metered => Some(WaitReason::Metered),
-            Ok(_) => None,
-            Err(error) => {
-                tracing::debug!("Windows does not tell the connection: {error}");
-                None
-            }
-        };
-        self.line.set(Some((now, closed)));
-        closed
+    fn network(&self) -> Option<Network<'_>> {
+        let world = &self.office.world;
+        Some(Network {
+            limits: &self.settings.network,
+            address: world.hosts.address(),
+            connection: world.connection,
+            words: &PLACE,
+        })
+    }
+
+    fn measured(&mut self, found: LineMeasurement, moves: &mut Moves<Mail>) {
+        measure::apply(&mut self.settings.network, found);
+        self.save(moves);
     }
 
     fn waits_text(&self, reason: WaitReason) -> Text {
@@ -578,7 +584,8 @@ impl Desk for CloudDesk {
             Mail::News(news) => self.on_news(news, moves),
             Mail::SignIn(outcome) => self.signed_in(outcome, moves),
             Mail::Read(read) => self.was_read(read, moves),
-            Mail::Purged(purged) => self.was_purged(purged, moves),
+            Mail::Purged(purged) => looks::was_purged(self, purged, moves),
+            Mail::Look(step) => looks::on_look(self, step, moves),
             Mail::SignedOut => {
                 if self.signing_out.take() == Some(SigningOut::SignIn) {
                     self.sign_in();
@@ -620,7 +627,7 @@ impl Desk for CloudDesk {
     }
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
-        self.purge();
+        looks::purge(self);
     }
 
     fn next_look(&self) -> Option<TimeSpan> {
@@ -647,11 +654,16 @@ impl Desk for CloudDesk {
         self.office.shares.links()
     }
 
+    fn stays_in_use(&self) -> Arc<StaysInUse> {
+        let shares = Arc::clone(&self.office.shares);
+        Arc::new(move |object| shares.adopts(object))
+    }
+
     fn can_delete(&self) -> Option<bool> {
         Some(true)
     }
 
-    fn show(&mut self, status: &Status, paused: bool) {
+    fn show(&mut self, shown: Shown) -> bool {
         *self.office.standing.lock().unwrap_or_else(PoisonError::into_inner) = Standing {
             // A sign-in may bring another account before its outcome is here.
             account: self.settings.account.clone().filter(|_| self.attempt.is_none()),
@@ -659,8 +671,11 @@ impl Desk for CloudDesk {
             can_share: self.is_signed_in() && self.account.as_ref().is_some_and(Account::can_share),
             link_quality: self.settings.link_quality,
         };
-        let model = self.model(status, paused);
-        *self.office.page.lock().unwrap_or_else(PoisonError::into_inner) = model;
+        let model = self.model(shown);
+        let mut page = self.office.page.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = *page != model;
+        *page = model;
+        is_new
     }
 }
 

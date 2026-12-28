@@ -401,11 +401,13 @@ fn a_journal_that_outlived_its_finished_upload_is_held_against_the_object() {
 }
 
 #[test]
-fn a_clip_goes_up_as_video_then_picture_then_sidecar() {
+fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
     let bench = Bench::new("clip");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
     let picture = bench.file("cs2/clip.jpg", 300);
+    // Longer than a part.
+    let input = bench.file("cs2/clip.bspinput", 2500);
     let sidecar = bench.path("cs2/clip.json");
     fs::write(&sidecar, Bench::SIDECAR).unwrap();
     let (id, journal) = (Bench::target_id(), bench.journal());
@@ -414,30 +416,32 @@ fn a_clip_goes_up_as_video_then_picture_then_sidecar() {
         target: &id,
         video: &video,
         picture: Some(&picture),
+        input: Some(&input),
         sidecar: &sidecar,
         recording: false,
         journal: &journal,
         checksum: true,
     };
 
-    // The sidecar is the sixth send; without it the bucket shows no whole clip.
+    // The sidecar is the ninth send; without it the bucket shows no whole clip.
     let failing =
         Bent::on_send(
             &target,
             |send| {
-                if send == 6 { Err(error(Problem::Rejected)) } else { Ok(()) }
+                if send == 9 { Err(error(Problem::Rejected)) } else { Ok(()) }
             },
         );
     let failed = bench.with(&failing, None, |transfer| transfer.upload_clip(&clip));
     assert!(matches!(failed, Err(TransferError::Target(_))), "{failed:?}");
-    assert_eq!(target.objects(), [format!("{ROOT}/cs2/clip.jpg"), OBJECT.to_owned()]);
+    let others = ["bspinput", "jpg", "mp4"].map(|name| format!("{ROOT}/cs2/clip.{name}"));
+    assert_eq!(target.objects(), others);
 
     let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
-    let names = ["clip.jpg", "clip.json", "clip.mp4"].map(|name| format!("{ROOT}/cs2/{name}"));
+    let names = ["bspinput", "jpg", "json", "mp4"].map(|name| format!("{ROOT}/cs2/clip.{name}"));
     assert_eq!(target.objects(), names);
-    assert_eq!(target.sent_parts().len(), 4 + 1 + 2, "the video's parts went up once");
+    assert_eq!(target.sent_parts().len(), 4 + 4 + 5, "the video's parts went up once");
     let mut read = String::new();
-    target.object(&names[1]).unwrap().as_slice().read_to_string(&mut read).unwrap();
+    target.object(&names[2]).unwrap().as_slice().read_to_string(&mut read).unwrap();
     assert_eq!(read, Bench::SIDECAR);
     assert!(copy.verified);
     assert_eq!((copy.target.as_str(), copy.object.as_str()), ("fake", OBJECT));
@@ -446,7 +450,10 @@ fn a_clip_goes_up_as_video_then_picture_then_sidecar() {
     assert_eq!(copy.uploaded, bsp_model::time::Clock::wall_now(&bench.clock));
     let stamp = super::file_stamp(&video).unwrap();
     assert!(copy.matches_video(stamp.size, stamp.modified), "the copy is of the file as it is");
-    assert_eq!(copy.sibling("json").as_deref(), Some(names[1].as_str()));
+    assert_eq!(copy.sibling("json").as_deref(), Some(names[2].as_str()));
+    let mark = crate::beside::digest_of(Bench::SIDECAR.as_bytes()).unwrap();
+    let sent = [("bspinput", 2500), ("jpg", 300), ("json", mark)];
+    assert_eq!(copy.sent, sent.map(|(extension, mark)| (extension.to_owned(), mark)).into());
 }
 
 #[test]
@@ -464,6 +471,7 @@ fn a_recording_gets_its_layout_object_and_any_other_video_goes_without_one() {
         target: &id,
         video: &video,
         picture: None,
+        input: None,
         sidecar: &sidecar,
         recording: true,
         journal: &journal,

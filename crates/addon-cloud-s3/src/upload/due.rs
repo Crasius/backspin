@@ -10,6 +10,8 @@
 //!   skip);
 //! - [`READ_AGAIN`] passed: clips the recorder saved and edits the user made since.
 //!
+//! The settings page that opens has it read once more, whatever holds the uploads (`super::asks`).
+//!
 //! In memory only, gone with the process: the clips the user asked for with "Upload now",
 //! each until its upload ended, the clips that failed, each until its `retry_after`, and the
 //! clips whose upload the user stopped ("Stop upload"), each held back until the user asks
@@ -28,26 +30,30 @@
 //! it would go up again in the next round. The user's "Upload now" on it clears the mark in
 //! the sidecar, at the read that finds the asked clip ([`Due::read`]).
 //!
+//! What changed beside a video that is up (a title, a picture, the input track of a clip that went
+//! before the add-on took it) goes after it: the same read lists those clips ([`Due::behind`]).
+//!
 //! A clip the app moves from one storage place to another (`bsp_store::library::clip_move`) is
 //! the move's: it goes up only when it is asked for.
 //!
 //! A clip whose upload ended or that the user stopped leaves the plan of the last read at
 //! once ([`Due::ended`], [`Due::stop`]): during a game no new read follows, and the old plan
 //! would name the clip as the next one again. Clips go up several at a time
-//! (`crate::upload::jobs`), so the plan is walked past the clips in flight ([`Due::queue`]),
+//! (`bsp_addon_kit::uploads::jobs`), so the plan is walked past the clips in flight ([`Due::queue`]),
 //! and an upload that ends well asks for a new read only when it was the plan's last: a
 //! backlog of hundreds of clips is scanned once, not once a clip.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bsp_addon::message::status::MAX_FAILED_LISTED;
+use bsp_addon_kit::beside::Behind;
 use bsp_addon_kit::library::mark_brought_back;
 use bsp_cloud::measure::KnownCopy;
 use bsp_cloud::plan::FailedUpload;
 use bsp_cloud::plan::{self, Plan, PlanInput};
 use bsp_cloud::target::RemoteRef;
 use bsp_cloud::{CloudCopy, CloudSettings, TargetId};
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
@@ -75,6 +81,9 @@ pub(crate) struct Due {
     stopped: Vec<ClipId>,
     /// The newest first.
     failed: Vec<FailedUpload>,
+    /// The clips whose files changed since they were sent, of the last read
+    /// (`bsp_addon_kit::beside`).
+    pub(crate) behind: Behind,
     read: Option<Read>,
     /// Something changed since the last read.
     stale: bool,
@@ -88,6 +97,7 @@ impl Due {
             complete: Vec::new(),
             stopped: Vec::new(),
             failed: Vec::new(),
+            behind: Behind::default(),
             read: None,
             stale: true,
         }
@@ -172,6 +182,9 @@ impl Due {
         let mut plan = self.plan_over(&entries, cloud, target, now);
         plan.due.retain(|due| due.asked || !moving.contains(&due.clip));
         self.use_up(&plan);
+        let left_alone = |clip| self.stopped.contains(&clip) || moving.contains(&clip);
+        let of_us = (&AddonId::cloud_s3(), target);
+        self.behind.read((&entries, &scan.remote_only), of_us, now, left_alone);
         self.read = Some(Read { entries, remote: scan.remote_only, plan, at: now });
         self.stale = false;
     }
@@ -227,6 +240,26 @@ impl Due {
         plan
     }
 
+    /// The user asks to try again what did not go: the clips as if they had asked for each, and the
+    /// files beside videos once the gates let them.
+    pub(crate) fn try_again(&mut self) {
+        for failed in std::mem::take(&mut self.failed) {
+            self.ask(failed.clip);
+        }
+        self.behind.go_again();
+        self.stale = true;
+    }
+
+    /// The clips of the last read: those whose video is here, and those only on a copy.
+    pub(crate) fn clips(&self) -> (&[ClipEntry], &[ClipEntry]) {
+        self.read.as_ref().map_or((&[], &[]), |read| (&read.entries, &read.remote))
+    }
+
+    /// The plan of the last read; its places are those of [`Self::clips`]'s first.
+    pub(crate) fn plan(&self) -> Option<&Plan> {
+        self.read.as_ref().map(|read| &read.plan)
+    }
+
     /// The video path of every clip the last read found, by its id, also of the clips only on a
     /// copy, where their video was (`crate::front::Facts`).
     pub(crate) fn videos(&self) -> HashMap<ClipId, PathBuf> {
@@ -248,7 +281,7 @@ impl Due {
     }
 
     /// The largest verified copy on `target` the last read found, for the line's download
-    /// rate (`crate::upload::measure`).
+    /// rate (`bsp_addon_kit::uploads::measure`).
     pub(crate) fn known_copy(&self, target: &TargetId) -> Option<KnownCopy> {
         let entries = &self.read.as_ref()?.entries;
         let copies = entries.iter().filter_map(|entry| CloudCopy::on(&entry.sidecar, target));
@@ -280,7 +313,6 @@ impl Due {
         let failed = failure.is_some();
         if let Some(failure) = failure {
             self.failed.insert(0, failure);
-            self.failed.truncate(MAX_FAILED_LISTED);
         }
         // A failure changes the plan's next change (its skip's end); the last clip's end is
         // the moment to look for what came meanwhile (module doc).

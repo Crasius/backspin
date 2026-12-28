@@ -5,6 +5,9 @@
     "no_id": "{clip} is not a clip's id.",
     "not_offered": "{addon} does not offer this."
   },
+  "beside": {
+    "not_recorded": "Noting which files were sent"
+  },
   "card": {
     "queued": "Queued for {name}"
   },
@@ -51,6 +54,7 @@
     "auto_clips": "Auto clips",
     "own_clips": "Your clips and edits",
     "recordings": "Long recordings",
+    "input_too": "Recorded mouse movements and key presses go along with a clip.",
     "video": "The video on this PC",
     "keep": "Keep on this PC",
     "remove": "Remove from this PC",
@@ -78,5 +82,103 @@
   "work": {
     "no_journal": "The copy's journal folder could not be made: {error}.",
     "no_sidecar": "The copy could not be written into the sidecar: {error}."
+  },
+  "network": {
+    "title": "Network",
+    "limit": "Limit upload speed",
+    "at_most": "Upload at most",
+    "limit_name": "Upload speed limit",
+    "slower": "Slower",
+    "faster": "Faster",
+    "speed": "Your upload speed",
+    "line": "Line speed",
+    "lower": "Lower",
+    "higher": "Higher",
+    "metered": "Upload on metered connections",
+    "paused": "Uploads are paused; switch them on under Uploads."
+  },
+  "hours": {
+    "title": "Upload hours",
+    "any": "Upload at any time",
+    "any_note": "Or only in the hours you set.",
+    "set": "Set hours",
+    "name": "Upload hours {number}",
+    "between": "Upload between",
+    "remove": "Remove these hours",
+    "earlier_end": "Earlier end",
+    "later_end": "Later end",
+    "earlier_start": "Earlier start",
+    "later_start": "Later start",
+    "add": "Add hours",
+    "every_day": "Every day",
+    "weekdays": "Weekdays",
+    "weekends": "Weekends"
+  },
+  "month": {
+    "jan": "Jan",
+    "feb": "Feb",
+    "mar": "Mar",
+    "apr": "Apr",
+    "may": "May",
+    "jun": "Jun",
+    "jul": "Jul",
+    "aug": "Aug",
+    "sep": "Sep",
+    "oct": "Oct",
+    "nov": "Nov",
+    "dec": "Dec"
+  },
+  "rate": {
+    "mbit": "{rate} Mbit/s",
+    "kbit": "{rate} kbit/s"
+  },
+  "speed": {
+    "title": "Speed test",
+    "test": "Test speed",
+    "testing": "Testing…",
+    "again": "Try again",
+    "tested": "Tested",
+    "never": "Not tested yet. It runs before the first upload.",
+    "measured_today": "{rate} {to}; tested today {time}.",
+    "measured": "{rate} {to}; tested {day} {month} {time}.",
+    "starting": "Starting the speed test…",
+    "uploading_at": "Testing upload speed… {rate}, {left} s left",
+    "uploading": "Testing upload speed… {left} s left",
+    "reading": "Reading a clip back {from}… {left} s left",
+    "failed": "The speed test failed: {why}",
+    "problem": "Measuring the line: {error}",
+    "no_copy": "No copy in the cloud to read.",
+    "after_sweep": "Waiting: the cleanup {at} that runs now ends first.",
+    "after_clip": "Waiting: the clip upload that runs now ends first.",
+    "after_clips": "Waiting: the clip uploads that run now end first.",
+    "waits": "Waiting: {why}",
+    "measuring": "Measuring the connection."
+  },
+  "uploads": {
+    "looking": "Looking at your library…",
+    "up_to_date": "Up to date.",
+    "partly": "Not everything went through.",
+    "going": "{kind, select, copy {Copying clips.} other {Uploading clips.}}",
+    "going_soon": "{kind, select, copy {Copying clips, less than a minute left.} other {Uploading clips, less than a minute left.}}",
+    "going_minutes": "{kind, select, copy {Copying clips, about {minutes} min left.} other {Uploading clips, about {minutes} min left.}}",
+    "going_hours": "{kind, select, copy {Copying clips, about {hours} h left.} other {Uploading clips, about {hours} h left.}}",
+    "rest": "{going} The rest waits: {why}",
+    "sends_details": "Sending changed input data, titles and pictures.",
+    "starting": "Getting ready…",
+    "settling": "Waiting until the clip is no longer being changed.",
+    "held": "{kind, select, copy {{why} Clips wait.} other {{why} Uploads wait.}}",
+    "paused": "{kind, select, copy {Moves are paused.} other {Uploads are paused.}}",
+    "figure_going": "{kind, select, copy {Copying} other {Uploading}}",
+    "figure_queued": "In queue",
+    "far": "{sent} of {total} {unit}",
+    "far_at": "{sent} of {total} {unit}, {rate}",
+    "details": "Input data, titles and pictures",
+    "details_far": "{done, number} of {total, plural, one {# clip} other {# clips}}",
+    "trouble": "Trying again by itself: {why}",
+    "failed": "{count, plural, one {# clip} other {# clips}} could not be uploaded: {why}",
+    "failed_copy": "{count, plural, one {# clip} other {# clips}} could not be copied: {why}",
+    "failed_details": "Input data, titles or pictures of {count, plural, one {# clip} other {# clips}} did not go: {why}",
+    "try_again": "Try again",
+    "try_again_name": "Try the clips again"
   }
 }

@@ -101,6 +101,28 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         ],
         &["bsp-testkit"],
     ),
+    // The add-on that reads games: the feeds and definitions of the integrations it follows, and the
+    // AAC encoder for a copy with a clean microphone. Its row stands before the one for all.
+    (
+        "addon-matches",
+        &[
+            "bsp-addon",
+            "bsp-addon-kit",
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-cloud",
+            "bsp-media",
+            "bsp-audio",
+            "bsp-events",
+            "bsp-integration",
+            "game-cs2",
+            "game-league",
+            "ui-theme",
+            "ui-widgets",
+        ],
+        &["bsp-testkit"],
+    ),
     // The add-ons' programs: `addon-cloud-s3` (bin backspin-addon-cloud-s3, shipped as
     // `addons\cloud-s3\Backspin S3 Storage.exe`) and every later one, one row for all of them
     // as for the games. No row lists an add-on or the kit but this one: the base never links

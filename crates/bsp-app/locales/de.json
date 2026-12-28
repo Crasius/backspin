@@ -86,6 +86,8 @@
     "no_windows": "Diese Version von Backspin zeigt kein eigenes Fenster eines Add-ons.",
     "back_short": "Wird geholt",
     "back_long": "Wird auf diesen PC zurückgeholt",
+    "delete_short": "Wird gelöscht",
+    "delete_long": "Der Clip und seine Kopie werden gelöscht",
     "link_short": "Wird geteilt",
     "link_long": "Der Link wird erstellt",
     "share": "Link teilen",

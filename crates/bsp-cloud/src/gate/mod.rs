@@ -64,14 +64,10 @@ pub struct Connection {
 
 /// Everything the gates depend on, at one moment.
 #[derive(Clone, Copy, Debug)]
-#[expect(clippy::struct_excessive_bools, reason = "four independent facts of one moment")]
 pub struct Facts<'a> {
-    /// The module's switch (`CloudSettings::enabled`).
-    pub enabled: bool,
-    /// The target the uploads go to.
-    pub target: Option<&'a CloudTarget>,
-    /// The target's keys are in the Credential Manager.
-    pub keys_stored: bool,
+    /// The closed module gate, which each place judges by its own state ([`s3_module`] for the
+    /// S3 one); `None` while it is open.
+    pub module: Option<WaitReason>,
     pub limits: &'a NetworkLimits,
     pub recorder: Recorder,
     pub connection: Connection,
@@ -206,7 +202,9 @@ impl WaitReason {
 
 /// Whether an upload may run: `Ok`, or the first closed gate (module doc).
 pub fn check(facts: &Facts<'_>) -> Result<(), WaitReason> {
-    module(facts)?;
+    if let Some(reason) = facts.module {
+        return Err(reason);
+    }
     if !facts.by_hand {
         game(facts)?;
     }
@@ -228,24 +226,27 @@ pub fn check(facts: &Facts<'_>) -> Result<(), WaitReason> {
     Ok(())
 }
 
-fn module(facts: &Facts<'_>) -> Result<(), WaitReason> {
-    if !facts.enabled {
-        return Err(WaitReason::ModuleOff);
+/// The S3 module gate alone (module doc, The gates): the add-on's switch `enabled`, the `target` the
+/// uploads go to and whether its keys are in the Credential Manager. `None` while it is open.
+pub fn s3_module(
+    enabled: bool,
+    target: Option<&CloudTarget>,
+    keys_stored: bool,
+) -> Option<WaitReason> {
+    if !enabled {
+        return Some(WaitReason::ModuleOff);
     }
-    let Some(target) = facts.target else {
-        return Err(WaitReason::NoTarget);
+    let Some(target) = target else {
+        return Some(WaitReason::NoTarget);
     };
     let TargetKind::S3(s3) = &target.kind;
     if s3.endpoint.trim().is_empty() || s3.bucket.trim().is_empty() {
-        return Err(WaitReason::NoTarget);
+        return Some(WaitReason::NoTarget);
     }
-    if !facts.keys_stored {
-        return Err(WaitReason::KeysMissing);
+    if !keys_stored {
+        return Some(WaitReason::KeysMissing);
     }
-    if target.last_check.is_none() {
-        return Err(WaitReason::NotTested);
-    }
-    Ok(())
+    target.last_check.is_none().then_some(WaitReason::NotTested)
 }
 
 fn game(facts: &Facts<'_>) -> Result<(), WaitReason> {

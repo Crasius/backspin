@@ -2,24 +2,26 @@
 //! a settings page (the S3 page's). With `BSP_SHOTS` set each state is also shot in both palettes
 //! (`ui_theme::test_support::shots`) as `cloud-<state>-<palette>`.
 
-use bsp_addon::message::Status;
-use bsp_addon::message::status::{Activity, InFlight};
-use bsp_cloud::settings::AfterUpload;
+use bsp_addon_kit::uploads::measure::Run;
+use bsp_addon_kit::uploads::overview::{Overview, State as Uploads};
+use bsp_cloud::settings::{AfterUpload, TimeWindow, Weekdays};
 use bsp_i18n::{LANGUAGES, set_language};
 use bsp_model::settings::Theme;
+use bsp_model::units::Bitrate;
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use ui_theme::test_support::clip_audit::{WINDOWS, audit};
 use ui_theme::test_support::shots;
 use ui_theme::theme;
 
+use super::network_tests::MEASURED;
 use super::page::Page;
-use super::{Ask, Model, Room, Stand};
+use super::{Ask, Model, Room, Stand, overviews};
 use crate::share::Quality;
 
-type State = (Page, Model, Vec<Ask>);
+pub(super) type State = (Page, Model, Vec<Ask>);
 
 const GB: u64 = 1_000_000_000;
 
@@ -43,7 +45,7 @@ fn harness(model: Model, theme: Theme) -> Harness<'static, State> {
 }
 
 /// The page of `model` in the dark palette, its ask of coming to it taken.
-fn shown(model: &Model) -> Harness<'static, State> {
+pub(super) fn shown(model: &Model) -> Harness<'static, State> {
     let mut harness = harness(model.clone(), Theme::Dark);
     harness.run();
     assert_eq!(std::mem::take(&mut harness.state_mut().2), [Ask::Opened]);
@@ -51,7 +53,7 @@ fn shown(model: &Model) -> Harness<'static, State> {
 }
 
 /// What a click on the button `label` asks for, past the pointer's coming to the page.
-fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
+pub(super) fn asked(harness: &mut Harness<'_, State>, label: &str) -> Vec<Ask> {
     harness.get_by_role_and_label(Role::Button, label).click();
     harness.run();
     let mut asks = std::mem::take(&mut harness.state_mut().2);
@@ -76,23 +78,35 @@ fn signed_in(stand: Stand) -> Model {
 fn running(used: u64, room: Room) -> Model {
     let mut model =
         signed_in(Stand::Running { payment_failed: false, used, limit: 250 * GB, room });
-    model.status.activity = Activity::Waiting;
+    model.overview = overviews::idle();
     model
 }
 
 /// Every state the page knows, by its name.
 fn states() -> Vec<(&'static str, Model)> {
     let mut working = running(120 * GB, Room::Fits);
-    working.status = Status {
-        activity: Activity::Working,
-        waiting: 3,
-        in_flight: Some(InFlight { clip: "1".to_owned(), done: 250, total: 1000 }),
-        ..Status::default()
+    working.overview = overviews::going(1, 3);
+    let mut several = running(120 * GB, Room::Fits);
+    several.overview = overviews::going(8, 12);
+    several.settings.network.measured = Some(MEASURED);
+    several.speed.local_now = MEASURED.at;
+    let mut limited = several.clone();
+    let network = &mut limited.settings.network;
+    network.rate_limit = Some(Bitrate::from_mbps(50));
+    network.line = Some(Bitrate::from_mbps(500));
+    network.metered = true;
+    network.hours = vec![TimeWindow { days: Weekdays::ALL, start: 22 * 60, end: 6 * 60 }];
+    let mut testing = running(120 * GB, Room::Fits);
+    testing.speed.run = Some(Run::Uploading { left: 6, rate: Some(Bitrate::from_mbps(84)) });
+    let stopped = |room, queued| Model {
+        overview: Overview {
+            state: Uploads::Stopped("There is no room.".to_owned()),
+            queued: Some(queued),
+            ..overviews::idle()
+        },
+        ..running(249 * GB, room)
     };
-    let mut full = running(249 * GB, Room::Full);
-    (full.status.activity, full.status.waiting) = (Activity::Stopped, 4);
-    let mut held = running(249 * GB, Room::Held);
-    (held.status.activity, held.status.waiting) = (Activity::Stopped, 1);
+    let (full, held) = (stopped(Room::Full, 4), stopped(Room::Held, 1));
     let mut unpaid = running(40 * GB, Room::Fits);
     if let Stand::Running { payment_failed, .. } = &mut unpaid.stand {
         *payment_failed = true;
@@ -108,18 +122,25 @@ fn states() -> Vec<(&'static str, Model)> {
         ("no-answer", Model { stand: Stand::Unread, trouble, ..Model::default() }),
         ("no-plan", signed_in(Stand::NoPlan)),
         ("running", working),
+        ("several", several),
+        ("limited", limited),
+        ("testing", testing),
         ("links", Model { can_share: true, ..running(120 * GB, Room::Fits) }),
         ("almost-full", running(231 * GB, Room::Fits)),
         ("full", full),
         ("held", held),
         ("payment-failed", unpaid),
         ("plan-ended", signed_in(Stand::Ended { until, is_due: false })),
+        ("adding", Model { adding: Some((250, 812)), ..running(120 * GB, Room::Fits) }),
+        ("searching", Model { missing: 3, is_searching: true, ..running(120 * GB, Room::Fits) }),
+        ("added", Model { added: Some(3), ..running(120 * GB, Room::Fits) }),
+        ("missing", Model { missing: 3, ..running(120 * GB, Room::Fits) }),
         ("sign-out", Model { leaving: Some(12), ..running(120 * GB, Room::Fits) }),
     ]
 }
 
 /// The state `name` of [`states`].
-fn state(name: &str) -> Model {
+pub(super) fn state(name: &str) -> Model {
     let found = states().into_iter().find(|(state, _)| *state == name);
     found.expect("a state of the list").1
 }
@@ -161,7 +182,8 @@ fn without_a_plan_the_page_leads_to_one() {
 #[test]
 fn running_it_shows_the_space_and_takes_the_rules() {
     let mut page = shown(&state("running"));
-    page.get_by_label("Uploading a clip, 25 % done. 3 clips wait.");
+    page.get_by_label("Uploading clips, about 2 min left.");
+    page.get_by_label("In the cloud: 1,461");
     page.get_by_role_and_label(Role::ProgressIndicator, "120 GB of 250 GB used");
     assert_eq!(asked(&mut page, "Change plan"), [Ask::AccountPage]);
     assert_eq!(asked(&mut page, "Open account"), [Ask::AccountPage]);
@@ -203,7 +225,8 @@ fn what_is_wrong_is_said_once_with_what_helps() {
 
     let mut page = shown(&state("full"));
     page.get_by_label("Your storage is full. New clips stay on this PC.");
-    page.get_by_label("Uploads wait for space. 4 clips wait.");
+    page.get_by_label("Uploads wait for space.");
+    page.get_by_label("In queue: 4");
     assert_eq!(asked(&mut page, "Get more space"), [Ask::AccountPage]);
 
     let page = shown(&state("held"));
@@ -233,6 +256,28 @@ fn an_ended_plan_names_the_day_and_signing_out_asks() {
     assert_eq!(asked(&mut page, "Sign out"), [Ask::SignOutNow]);
 }
 
+/// Clips this library does not have can be added with one click; while they come the page says how
+/// far they are, and why some did not come.
+#[test]
+fn clips_missing_in_the_library_are_offered_and_counted_while_they_come() {
+    let mut page = shown(&state("missing"));
+    page.get_by_label("3 clips are not in this library");
+    assert_eq!(asked(&mut page, "Add to library"), [Ask::AddClips]);
+    let page = shown(&Model { not_added: Some("no connection".to_owned()), ..state("missing") });
+    page.get_by_label("Not every clip was added: no connection. Backspin tries again by itself.");
+
+    let page = shown(&state("adding"));
+    page.get_by_label("Adding your clips to this library");
+    page.get_by_role_and_label(Role::ProgressIndicator, "250 of 812");
+    assert!(page.query_by_label("Add to library").is_none());
+    // A click shows at once and takes no second one.
+    let page = shown(&state("searching"));
+    page.get_by_role_and_label(Role::ProgressIndicator, "Looking for clips in Backspin Cloud…");
+    assert!(page.get_by_label("Add to library").accesskit_node().is_disabled());
+    shown(&state("added")).get_by_label("3 clips were added to this library.");
+    assert!(shown(&state("running")).query_by_label("Add to library").is_none());
+}
+
 /// The page tells when the pointer comes back to it, once for each time.
 #[test]
 fn the_pointer_that_comes_back_is_told_once() {
@@ -251,7 +296,12 @@ fn the_pointer_that_comes_back_is_told_once() {
 #[test]
 #[ignore = "shots: only writes the page's boards; run with BSP_SHOTS set and --ignored"]
 fn every_state_is_shot_in_both_palettes() {
-    for (name, model) in states() {
+    let uploads = overviews::all().into_iter().map(|(name, overview, is_paused)| {
+        let model = Model { overview, is_paused, ..running(120 * GB, Room::Fits) };
+        (format!("uploads-{name}"), model)
+    });
+    let states = states().into_iter().map(|(name, model)| (name.to_owned(), model));
+    for (name, model) in states.chain(uploads) {
         for (theme, palette) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             let mut page = harness(model.clone(), theme);
             page.run();

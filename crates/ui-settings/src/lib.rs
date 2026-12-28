@@ -21,7 +21,7 @@
 //! - **About**, the last page: the app's mark, name and version, the build line and the publisher
 //!   with a link to its site ([`Action::OpenLink`]), then Licences (Backspin's own licence and the
 //!   third-party software, in a searchable dialog, module `about`) and For bug reports (log files,
-//!   the settings file, the activity log).
+//!   the settings file, the activity log) and Community translations (who contributed a language).
 //!
 //! Every word lives in the crate's `locales`; a switch of the language shows at once (module
 //! `page::language`).
@@ -110,8 +110,8 @@
 //!
 //! # What the shell provides
 //! - [`Setup`]: the data folders, the loaded settings, a clock, the background workers, the
-//!   folder picker, the program picker, the Steam folder, the build's time and the drive's free
-//!   space ([`FreeSpace`]).
+//!   folder picker, the program picker, the Steam folder, the build's time, the drive's free
+//!   space ([`FreeSpace`]) and whether the replay buffer's is an SSD ([`DriveCheck`]).
 //! - A [`RecorderLink`] in `show` and `poll` (`bsp_ipc::IpcClient`, `Option<IpcClient>`). The
 //!   page sends `ListAudioDevices`, `ListGpus`, `ListDetectedGames` and `ListIntegrations` once
 //!   (again after [`SettingsPage::request_lists`]), `ReloadSettings` after every write,
@@ -157,12 +157,12 @@ mod ui;
 
 pub use about::{About, Build, Channel, asks_for_tips};
 pub use activity::{ACTIVITY_BOUND, ActivityLog, Entry as ActivityEntry, Level};
+pub use drive::DriveCheck;
 pub use free::{FreeSpace, REREAD};
 pub use link::RecorderLink;
 pub use logic::backdrop::{Backdrops, LibraryClip};
 pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};
-pub use page::encoder::codec_check::{self, CodecProbe, CodecTest};
-pub use page::encoder::recommended;
+pub use page::encoder::{CodecTest, codec_test, recommended};
 pub use page::{Action, METER_RENEWAL, Page, SCREEN, Section, SettingsPage, Setup, quick};
 pub use page::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};

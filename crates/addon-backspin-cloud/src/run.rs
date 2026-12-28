@@ -17,6 +17,7 @@ use crate::desk::{CloudDesk, Mail, Office};
 use crate::hosts::Hosts;
 use crate::place::{CloudPlaces, Standing};
 use crate::platform;
+use crate::restore::Known;
 use crate::service::tokens::Tokens;
 use crate::service::{News, Tell};
 use crate::share::Shares;
@@ -41,6 +42,10 @@ pub struct World {
     pub exporter: Arc<dyn Exporter>,
     /// Makes its preview strip.
     pub film_strip: FilmStrip,
+    /// Everything that can use the sign-in holds it, so a test sees by its end when the last thread
+    /// of a run is gone.
+    #[cfg(test)]
+    pub(crate) held: std::sync::mpsc::Sender<()>,
 }
 
 impl World {
@@ -52,6 +57,8 @@ impl World {
             connection: bsp_cloud::connection,
             exporter: Arc::new(Installed),
             film_strip,
+            #[cfg(test)]
+            held: std::sync::mpsc::channel().0,
         }
     }
 }
@@ -86,7 +93,13 @@ pub(crate) fn serve_with(
     run::serve(package, setup, |ground| {
         let post = ground.post;
         let teller = post.clone();
-        let tell: Tell = Arc::new(move |news: News| teller.own(Mail::News(news)));
+        #[cfg(test)]
+        let held = world.held.clone();
+        let tell: Tell = Arc::new(move |news: News| {
+            #[cfg(test)]
+            let _held = &held;
+            teller.own(Mail::News(news));
+        });
         let hosts = world.hosts.clone();
         let clock = ground.clock;
         let tokens = Tokens::new(hosts, ground.keys, Arc::clone(&clock), Arc::clone(&tell));
@@ -96,6 +109,9 @@ pub(crate) fn serve_with(
             clock,
             timing: ground.timing,
             journals: Files::new(&ground.paths, &addon_id()).journals_dir(),
+            speed_test: ground.paths.addon_dir(&addon_id()).join("speed-test.json"),
+            clearing: Arc::default(),
+            known: Arc::new(Known::load(&ground.paths)),
             tell,
         };
         let standing = Arc::new(Mutex::new(Standing::default()));

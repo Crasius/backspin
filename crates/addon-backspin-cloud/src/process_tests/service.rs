@@ -84,8 +84,13 @@ pub struct State {
     pub holds_sign_outs: bool,
     /// The store stalls in the middle of every part from this number on.
     pub stalls_from: Option<u32>,
-    /// Parts it stalled in so far.
+    /// Parts it stalled in so far, and those it stalls in now.
     pub stalled: u32,
+    pub stalling: u32,
+    /// The store keeps the answer to every part until this is false again; the parts it has whole
+    /// and kept the answer of so far.
+    pub holds_parts: bool,
+    pub held: u32,
     /// Every call as `METHOD path`, without the query.
     pub calls: Vec<String>,
     /// Connections accepted and still open.
@@ -325,9 +330,17 @@ impl StandIn {
         reader.by_ref().take(takes).read_to_end(&mut body).ok()?;
         if is_stalled {
             // It answers nothing until the app goes away.
-            self.set(|state| state.stalled += 1);
+            self.set(|state| {
+                state.stalled += 1;
+                state.stalling += 1;
+            });
             let _rest = reader.read_to_end(&mut Vec::new());
+            self.set(|state| state.stalling -= 1);
             return None;
+        }
+        if method == "PUT" && self.now().holds_parts {
+            self.set(|state| state.held += 1);
+            self.until("the parts are let go", |state| !state.holds_parts);
         }
         (body.len() as u64 == length).then_some(Call { method, path, query, headers, body })
     }
@@ -457,6 +470,7 @@ fn api(state: &mut State, call: &Call) -> Reply {
                                 "size": object.bytes.len(), "etag": object.etag }),
             )
         }
+        ("POST", ["storage", "read-urls"]) => read_urls(state, &body),
         ("DELETE", ["storage", "objects", id]) => {
             state.objects.remove(*id).map_or_else(missing, |_| reply(204, &Value::Null))
         }
@@ -469,6 +483,24 @@ fn api(state: &mut State, call: &Call) -> Reply {
         }
         _ => missing(),
     }
+}
+
+/// The addresses of many small objects; one that is not there or is large is left out.
+fn read_urls(state: &mut State, body: &Value) -> Reply {
+    let ids = body["ids"].as_array().cloned().unwrap_or_default();
+    if ids.is_empty() || ids.len() > 500 {
+        return reply(400, &json!({ "errors": {} }));
+    }
+    let mut objects = Vec::new();
+    for id in ids.iter().filter_map(Value::as_str) {
+        let object = state.objects.get(id).cloned();
+        if let Some(object) = object.filter(|object| object.bytes.len() <= 1 << 20) {
+            let url = state.sign(&format!("object/{id}"));
+            let size = object.bytes.len();
+            objects.push(json!({ "id": id, "url": url, "size": size, "etag": object.etag }));
+        }
+    }
+    reply(200, &json!({ "expiresAt": "2027-01-18T10:00:00+00:00", "objects": objects }))
 }
 
 fn shares(state: &mut State, call: (&str, &[&str]), body: Value) -> Reply {

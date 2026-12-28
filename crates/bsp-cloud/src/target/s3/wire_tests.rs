@@ -327,6 +327,7 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
     let target = target(&canned, true);
     let plan = ObjectPlan {
         name: "cs2/a.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
@@ -401,6 +402,37 @@ fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object(
     assert!(request(1).contains("key-marker=clips%2Fcs2%2Fa.mp4"));
     assert!(request(1).contains("upload-id-marker=id-true"));
     assert!(request(2).contains("prefix=clips%2Fcs2%2Fa.mp4&"), "{}", request(2));
+}
+
+/// Every page under the target's folder; names come with their entities resolved, and an answer
+/// that is no listing is told.
+#[test]
+fn the_objects_are_listed_page_by_page_under_the_prefix() {
+    let page = |name: &str, rest: &str| {
+        let body = format!(
+            "<ListBucketResult><Contents><Key>clips/cs2/{name}</Key>\
+             <LastModified>2026-11-06T21:30:15.000Z</LastModified>\
+             <ETag>&quot;abc-4&quot;</ETag><Size>3500</Size></Contents>{rest}</ListBucketResult>"
+        );
+        answer("200 OK", &[], &body)
+    };
+    let more = "<IsTruncated>true</IsTruncated>\
+        <NextContinuationToken>a+b/c=</NextContinuationToken>";
+    let canned = serve(vec![
+        page("a &amp; b.mp4", more),
+        page("c.mp4", "<IsTruncated>false</IsTruncated>"),
+        answer("200 OK", &[], "<html></html>"),
+    ]);
+    let target = target(&canned, false);
+    let listed = target.objects().unwrap();
+    let names: Vec<_> = listed.iter().map(|listed| &*listed.object).collect();
+    assert_eq!(names, ["clips/cs2/a & b.mp4", "clips/cs2/c.mp4"]);
+    assert_eq!((listed[0].size.as_bytes(), &*listed[0].etag), (3500, "\"abc-4\""));
+    assert_eq!(target.objects().unwrap_err().problem, Problem::Unsupported);
+
+    let requests = canned.requests();
+    assert!(requests[0].contains("list-type=2") && requests[0].contains("prefix=clips%2F"));
+    assert!(requests[1].contains("continuation-token=a%2Bb%2Fc%3D"), "{}", requests[1]);
 }
 
 #[test]
@@ -703,6 +735,7 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
     let target = target(&canned, true);
     let plan = ObjectPlan {
         name: "cs2/a.mp4".to_owned(),
+        is_full_name: false,
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,

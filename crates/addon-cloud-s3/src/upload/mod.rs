@@ -4,15 +4,16 @@
 //! 1. **Ends** the add-on when the add-on is switched off, no target is set up or the app
 //!    said `Shutdown`; a running job is stopped first and waited for.
 //! 2. **Looks for the recorder** and, while it says that no game runs or a clip the user asked
-//!    for waits, **reads the library** when something may have changed (`crate::upload::due`).
-//! 3. **Asks the gates** (`crate::upload::gates`), but only when there is something to do: a job
-//!    runs, a measurement of the line is wanted (`crate::upload::measure`), a clip is due or the
+//!    for waits, **reads the library** when something may have changed (`crate::upload::due`); once
+//!    also for the settings page's figures, whatever holds the uploads (`asks`).
+//! 3. **Asks the gates** (`bsp_addon_kit::uploads::gates`), but only when there is something to do: a job
+//!    runs, a measurement of the line is wanted (`bsp_addon_kit::uploads::measure`), a clip is due or the
 //!    sweep of unfinished uploads is. With nothing to do the uploader asks nobody and sleeps
 //!    until the plan's next change. The gates are asked once for the uploads by hand (the clips
 //!    the user asked for, in flight or due) and once for what the add-on starts by itself: an
 //!    upload by hand passes the game gate, the hours and the quiet line, which hold only the
 //!    automatic ones.
-//! 4. **Starts** jobs while the gates of their kind are open (`jobs`, Side by side): the clips
+//! 4. **Starts** jobs while the gates of their kind are open (`bsp_addon_kit::uploads::jobs`): the clips
 //!    the user asked for first, then a wanted measurement, then the sweep, then the clips due
 //!    by their age, several clips at a time. Or **stops** the jobs whose gate closed: every
 //!    job when a gate closed that holds the uploads by hand too (the module, the connection,
@@ -52,9 +53,6 @@
 //! before the next clip (`bsp_cloud::transfer::leftovers`).
 
 pub(crate) mod due;
-pub(crate) mod gates;
-pub(crate) mod line;
-pub(crate) mod measure;
 pub(crate) mod status;
 pub(crate) mod target;
 pub(crate) mod wait;
@@ -67,12 +65,18 @@ use std::sync::Arc;
 
 use bsp_addon::message::Status;
 use bsp_addon_kit::language::Said;
+use bsp_addon_kit::recorder::RECONNECT;
+use bsp_addon_kit::uploads::gates::{Asked, Gates, TICK, look_again};
+use bsp_addon_kit::uploads::jobs::{Places, Row, Running, What, Which};
+use bsp_addon_kit::uploads::measure::{Measuring, Wanted};
+use bsp_addon_kit::uploads::overview::{Counting, Drawn};
+use bsp_addon_kit::uploads::rates::Rates;
 use bsp_cloud::KeyStore;
-use bsp_cloud::gate::WaitReason;
+use bsp_cloud::gate::{WaitReason, s3_module};
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
-use bsp_cloud::wait::Timing;
+use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Text;
-use bsp_model::addon::CLOUD_S3;
+use bsp_model::addon::{AddonId, CLOUD_S3};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
@@ -80,12 +84,8 @@ use bsp_store::AppPaths;
 
 use crate::front::Facts;
 use crate::mailbox::{Mail, Mailbox, Post};
-use crate::recorder::RECONNECT;
 use due::Due;
-use gates::{Asked, Gates, TICK, look_again};
-use jobs::{Running, Shared, Which};
-use measure::{Measuring, Wanted};
-use status::{Board, Rates, failed_clips};
+use status::{Board, failed_clips};
 use target::Live;
 use work::Job;
 
@@ -136,11 +136,11 @@ pub(crate) struct Control {
     post: Post,
     gates: Gates,
     due: Due,
+    /// What the page's figures are kept from.
+    counting: Counting,
     board: Board,
-    /// The jobs on worker threads, in the order they started (`jobs`).
-    running: Vec<Running>,
-    /// The lanes and the rate budget every job shares (`jobs`, Side by side).
-    shared: Shared,
+    /// The jobs on worker threads and what they share.
+    row: Row,
     paused: bool,
     quit: bool,
     /// The target entry that was refused (module doc, Refused keys).
@@ -148,8 +148,6 @@ pub(crate) struct Control {
     /// When the next sweep is due; `None` is now.
     sweep_at: Option<WallTime>,
     measuring: Measuring,
-    /// Bytes handed to the target by the jobs that ended.
-    sent_before: u64,
     /// Rounds that began with mail or a passed wait, for the log.
     wakes: u64,
     facts: Arc<Facts>,
@@ -157,6 +155,9 @@ pub(crate) struct Control {
     tested: Option<CloudTarget>,
     /// The last test's outcome in words, for the settings page.
     test: Option<crate::ui::Test>,
+    /// The clips from the bucket (`asks`): how far they are, and what stops them while they come.
+    restore: Option<crate::ui::Restore>,
+    restoring: Option<Arc<StopSignal>>,
     /// Rises with every change of the settings (`crate::ui::Model::revision`).
     revision: u64,
     /// When the control thread began (module doc, Staying for the app).
@@ -172,6 +173,7 @@ pub(crate) struct Control {
     /// The language the last round spoke (`bsp_addon_kit::language`).
     said: Said,
     draw_again: Box<dyn Fn()>,
+    drawn: Drawn,
 }
 
 impl Control {
@@ -204,19 +206,20 @@ impl Control {
             post,
             gates,
             due,
+            counting: Counting::default(),
             board,
-            running: Vec::new(),
-            shared: Shared::new(),
+            row: Row::new(Places::Several),
             paused: false,
             quit: false,
             halted: None,
             sweep_at: None,
             measuring: Measuring::default(),
-            sent_before: 0,
             wakes: 0,
             facts,
             tested: None,
             test: None,
+            restore: None,
+            restoring: None,
             revision: 0,
             started,
             rates: Rates::default(),
@@ -225,6 +228,7 @@ impl Control {
             waits_for: None,
             said: Said::now(),
             draw_again,
+            drawn: Drawn::default(),
         };
         control.apply(&settings, cloud);
         control
@@ -246,31 +250,21 @@ impl Control {
     }
 
     fn round(&mut self) -> Flow {
-        let asked = Asked {
-            enabled: self.enabled,
-            cloud: &self.cloud,
-            live: self.live.as_ref(),
-            paused: self.paused,
-            uploading: false,
-            own_sent: 0,
-            measuring: false,
-            by_hand: false,
-        };
-        let module = self.gates.module(&asked);
-        let ends = matches!(module, Err(WaitReason::ModuleOff | WaitReason::NoTarget));
-        let no_target = matches!(module, Err(WaitReason::NoTarget));
+        let module = self.module();
+        let no_target = module == Some(WaitReason::NoTarget);
+        let ends = no_target || module == Some(WaitReason::ModuleOff);
         let age = self.clock.now().since(self.started);
         let new = (age < RECONNECT).then(|| RECONNECT - age);
         if no_target && !self.quit && (new.is_some() || self.board.has_apps()) {
             // An app is connected and may set a target up on the settings page. Its leaving is mail
             // (`Mail::Gone`), and the pipe names it no more by then.
-            jobs::stop(self, Which::All);
-            self.publish(module.err());
+            self.row.stop(Which::All);
+            self.publish(module);
             return Flow::Wait(new);
         }
         if self.quit || ends {
-            if !self.running.is_empty() {
-                jobs::stop(self, Which::All);
+            if !self.row.is_empty() {
+                self.row.stop(Which::All);
                 return Flow::Wait(None);
             }
             self.board.show(Status {
@@ -283,6 +277,9 @@ impl Control {
         // Whatever holds the uploads: without the recorder's word the user's actions on a copy are
         // refused (`crate::clip::actions`).
         self.gates.recorder.connect(self.clock.now());
+        if self.counting.is_wanted() {
+            self.read_library(self.clock.wall_now());
+        }
         let (reason, wait) = self.advance(module);
         self.publish(reason);
         if self.gates.recorder.connected() {
@@ -291,23 +288,39 @@ impl Control {
         Flow::Wait(Some(wait.map_or(RECONNECT, |wait| wait.min(RECONNECT))))
     }
 
+    /// The closed module gate (`bsp_cloud::gate`): it costs nothing and decides whether the uploader
+    /// runs at all.
+    fn module(&self) -> Option<WaitReason> {
+        let live = self.live.as_ref();
+        let keys_stored = live.is_some_and(|live| live.keys_stored);
+        s3_module(self.enabled, live.map(config), keys_stored)
+    }
+
     /// Step 5 of a round: the status, the slots and the page's model, and in another language
-    /// than the last round's the open views once more (`bsp_addon_kit::language`).
+    /// than the last round's (`bsp_addon_kit::language`), or with another model, the open views
+    /// once more.
     fn publish(&mut self, reason: Option<WaitReason>) {
         let another_language = self.said.changes();
-        status::publish(self, reason);
-        if another_language {
+        let is_new = status::publish(self, reason) || another_language;
+        // While a job runs the next round comes by itself.
+        let at_once = another_language || self.row.is_empty();
+        if self.drawn.is_due(self.clock.now(), is_new, at_once) {
             (self.draw_again)();
         }
     }
 
+    /// Reads the library and plans (`due`).
+    fn read_library(&mut self, wall: WallTime) {
+        let Some(live) = &self.live else { return };
+        self.due.read(&self.cloud, &live.config.id, wall);
+        self.facts.set_clips(self.due.videos());
+        self.counting.read(self.due.clips(), (&AddonId::cloud_s3(), &live.config.id));
+    }
+
     /// Steps 2 to 4 of a round: the reason nothing more goes up, and how long to sleep.
-    fn advance(
-        &mut self,
-        module: Result<(), WaitReason>,
-    ) -> (Option<WaitReason>, Option<TimeSpan>) {
-        if let Err(reason) = module {
-            jobs::stop(self, Which::All);
+    fn advance(&mut self, module: Option<WaitReason>) -> (Option<WaitReason>, Option<TimeSpan>) {
+        if let Some(reason) = module {
+            self.row.stop(Which::All);
             // Its result comes as mail (`asks`).
             if reason == WaitReason::NotTested {
                 asks::test_target(self);
@@ -325,40 +338,34 @@ impl Control {
         let (now, wall) = (self.clock.now(), self.clock.wall_now());
         let no_game = self.gates.recorder.no_game();
         // The user's own clip goes up during a game too, so it is looked up then.
-        if (no_game || !self.due.asked().is_empty())
-            && self.due.wants_read(wall)
-            && let Some(live) = &self.live
-        {
-            self.due.read(&self.cloud, &live.config.id, wall);
-            self.facts.set_clips(self.due.videos());
+        if (no_game || !self.due.asked().is_empty()) && self.due.wants_read(wall) {
+            self.read_library(wall);
         }
         // The clips that are due and not in flight, with whether the user asked for each.
         let queue: Vec<(ClipId, bool)> = self
             .due
             .queue()
             .map(|(entry, asked)| (entry.id, asked))
-            .filter(|(clip, _)| !jobs::flies(self, *clip))
+            .filter(|(clip, _)| !self.row.flies(*clip))
             .collect();
-        let by_hand = self.running.iter().any(|running| running.by_hand)
+        let by_hand = self.row.jobs().iter().any(Running::is_by_hand)
             || queue.iter().any(|(_, asked)| *asked);
         // The user's own clip goes before a measurement and the sweep, which wait for the game
         // as every job of the add-on's own does.
-        let alone = self.running.iter().any(Running::alone);
-        let wanted = if by_hand || alone { None } else { self.wanted(now) };
+        let wanted = if by_hand || self.row.is_alone() { None } else { self.wanted(now) };
         let sweep = !by_hand && self.sweep_at.is_none_or(|at| at <= wall);
-        let own = self.running.iter().any(|running| !running.by_hand)
+        let own = self.row.jobs().iter().any(|running| !running.is_by_hand())
             || queue.iter().any(|(_, asked)| !*asked)
+            || !self.due.behind.clips().is_empty()
             || sweep
             || wanted.is_some();
         if !by_hand && !own {
             return (None, self.idle_wait(no_game, wall));
         }
-        let own_sent = self.sent_before
-            + self.running.iter().map(|running| running.progress.sent()).sum::<u64>();
         if by_hand {
             // What holds an upload by hand holds every upload.
-            if let Err(reason) = self.ask_gates(true, (true, false), own_sent) {
-                jobs::stop(self, Which::All);
+            if let Err(reason) = self.ask_gates(true, (true, false)) {
+                self.row.stop(Which::All);
                 let wait = look_again(reason, self.gates.recorder.connected());
                 return (Some(reason), self.asked_wait(wait, wall));
             }
@@ -366,22 +373,20 @@ impl Control {
         }
         let mut held = None;
         if own {
-            let clips = self
-                .running
-                .iter()
-                .any(|running| running.going().is_some_and(|_| !running.by_hand));
-            let measures = self.running.iter().any(|running| running.measures);
+            let clips =
+                self.row.jobs().iter().any(|running| running.uploads() && !running.is_by_hand());
+            let measures = self.row.jobs().iter().any(|running| running.what() == What::Measure);
             // A wanted measurement that still waits for clips to end sets no gate aside.
             let measuring = measures || (wanted.is_some() && !clips);
-            match self.ask_gates(false, (clips, measuring), own_sent) {
+            match self.ask_gates(false, (clips, measuring)) {
                 Ok(()) => self.start_own(&queue, sweep, wanted),
                 Err(reason) => {
-                    jobs::stop(self, Which::Automatic);
+                    self.row.stop(Which::Automatic);
                     held = Some(reason);
                 }
             }
         }
-        if !self.running.is_empty() {
+        if !self.row.is_empty() {
             return (held, Some(TICK));
         }
         let Some(reason) = held else { return (None, Some(TICK)) };
@@ -390,21 +395,20 @@ impl Control {
     }
 
     /// Asks the gates for the uploads by hand (`by_hand`) or for what the add-on starts by
-    /// itself, of which a clip is `uploading` or a measurement `measuring`; `own_sent` are the
-    /// bytes every job sent so far.
+    /// itself, of which a clip is `uploading` or a measurement `measuring`.
     fn ask_gates(
         &mut self,
         by_hand: bool,
         (uploading, measuring): (bool, bool),
-        own_sent: u64,
     ) -> Result<(), WaitReason> {
+        let address = self.live.as_ref().and_then(Live::address);
         let asked = Asked {
-            enabled: self.enabled,
-            cloud: &self.cloud,
-            live: self.live.as_ref(),
+            module: self.module(),
+            limits: &self.cloud.network,
+            address: address.as_ref(),
             paused: self.paused,
             uploading,
-            own_sent,
+            own_sent: self.row.own_sent(),
             measuring,
             by_hand,
         };
@@ -412,10 +416,10 @@ impl Control {
     }
 
     /// Starts the clips of `queue` that the user asked for (`by_hand`) or that are due by
-    /// their age, in its order, while there is a place for each (`jobs`, Side by side).
+    /// their age, in its order, while there is a place for each.
     fn start_clips(&mut self, queue: &[(ClipId, bool)], by_hand: bool) {
         for (clip, _) in queue.iter().filter(|(_, asked)| *asked == by_hand) {
-            if !jobs::has_place(self, by_hand) {
+            if !self.row.has_place(by_hand) {
                 break;
             }
             let entry = self.due.queue().find(|(entry, _)| entry.id == *clip);
@@ -426,8 +430,8 @@ impl Control {
     }
 
     /// Starts what the add-on does by itself, its gates being open: a wanted measurement, then
-    /// the sweep, each alone and so only once no job runs, then the clips due by their age
-    /// (`jobs`, Side by side).
+    /// the sweep, each alone and so only once no job runs, then what changed beside the videos that
+    /// are up and the clips due by their age.
     fn start_own(&mut self, queue: &[(ClipId, bool)], sweep: bool, wanted: Option<Wanted>) {
         let job = match wanted {
             Some(wanted) => {
@@ -437,10 +441,13 @@ impl Control {
             None => sweep.then_some(Job::Sweep),
         };
         match job {
-            Some(job) if self.running.is_empty() => jobs::start(self, job, false),
+            Some(job) if self.row.is_empty() => jobs::start(self, job, false),
             // The clips in flight run out first; no further one starts.
             Some(_) => {}
-            None => self.start_clips(queue, false),
+            None => {
+                jobs::start_beside(self);
+                self.start_clips(queue, false);
+            }
         }
     }
 
@@ -474,7 +481,7 @@ impl Control {
         Some(wait.max(TICK))
     }
 
-    /// The measurement of the line that is due now (`crate::upload::measure`, When).
+    /// The measurement of the line that is due now (`bsp_addon_kit::uploads::measure`, When).
     fn wanted(&self, now: Timestamp) -> Option<Wanted> {
         let copy = self.live.as_ref().and_then(|live| self.due.known_copy(&live.config.id));
         let interface = self.gates.line.interface();
@@ -482,6 +489,12 @@ impl Control {
     }
 
     fn handle(&mut self, mail: Mail) {
+        if matches!(
+            mail,
+            Mail::Command { .. } | Mail::View(_) | Mail::Checked { .. } | Mail::Restore(_)
+        ) {
+            self.drawn.told();
+        }
         match mail {
             // The round after it looks at the stepped clock (`crate::mailbox`).
             Mail::Tick => {}
@@ -501,6 +514,7 @@ impl Control {
             Mail::Done { job, outcome } => jobs::finished(self, job, outcome),
             Mail::View(ask) => asks::on_view(self, ask),
             Mail::Checked { target, result } => asks::checked(self, &target, result),
+            Mail::Restore(step) => asks::on_restore(self, step),
         }
     }
 
@@ -514,12 +528,11 @@ impl Control {
         self.revision += 1;
         let (old, new) = (self.live.as_ref().map(config), live.as_ref().map(config));
         let target_changed = old != new;
-        if target_changed || cloud.network.rate_limit != self.cloud.network.rate_limit {
-            jobs::stop(self, Which::All);
-            jobs::set_rate(self, cloud.network.rate_limit);
-        }
+        self.row.set_rate(cloud.network.rate_limit, self.clock.now());
         if target_changed {
+            self.row.stop(Which::All);
             self.gates.line.forget_route();
+            asks::end_restore(self);
         }
         if self.halted.as_ref() != new {
             self.halted = None;
@@ -534,3 +547,7 @@ impl Control {
 fn config(live: &Live) -> &CloudTarget {
     &live.config
 }
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod overview_tests;

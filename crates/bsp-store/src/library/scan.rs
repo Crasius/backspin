@@ -16,6 +16,9 @@
 //! [`ScanProblem::VideoMissing`]. An id seen before is a duplicate in either list, and a sidecar
 //! beside its video wins over a copy of it without one, whatever their paths.
 //!
+//! A clip whose input track was removed while the process died still has the file; the scan deletes
+//! it (`super::input`, Removed for good).
+//!
 //! One clip is read again by its video path without a scan, built as the scan builds it:
 //! [`read_entry`] while its video is here, [`read_listed`] also when it is only on a copy (an
 //! add-on's menu of a clip its last scan listed, which must not wait for a scan per clip).
@@ -33,7 +36,7 @@ use bsp_model::units::ByteSize;
 use serde::{Deserialize, Serialize};
 
 use super::view::sort_newest_first;
-use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem};
+use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, input};
 use crate::{AppPaths, at_path, atomic};
 
 /// Rises when an old index would be misread; an index of another version is rebuilt. 2: the
@@ -44,9 +47,10 @@ use crate::{AppPaths, at_path, atomic};
 /// version 6 (an index of version 5 holds markers in the shape before and no kinds). 7:
 /// the sidecar's collections of version 7 (an index of version 6 may hold a sidecar
 /// parsed without them). 8: the places a clip was moved away from (an index of version 7 may hold
-/// a sidecar parsed without them, and its place would upload the clip again). 9: the parts of a
-/// joined video (an index of version 8 may hold a sidecar parsed without them).
-const INDEX_VERSION: u32 = 9;
+/// a sidecar parsed without them, and its place would upload the clip again). 9: the mark of a
+/// removed input track (an index of version 8 may hold a sidecar parsed without it, and an add-on
+/// would bring the track back). 10: the parts of a joined video.
+const INDEX_VERSION: u32 = 10;
 
 /// The index as it is read.
 #[derive(Deserialize)]
@@ -139,6 +143,7 @@ pub fn scan(paths: &AppPaths) -> LibraryScan {
         }
     }
     let Paired { mut entries, mut remote_only } = pair_with_videos(found, &mut notes);
+    entries.iter().chain(&remote_only).for_each(input::finish_removal);
     sort_newest_first(&mut entries);
     sort_newest_first(&mut remote_only);
     LibraryScan { entries, remote_only, notes, parsed }

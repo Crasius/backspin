@@ -128,6 +128,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            input_removed: false,
             ..source.clone()
         };
         sidecar.keep_markers(markers);
@@ -175,6 +176,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            input_removed: false,
             ..source.clone()
         };
         sidecar.keep_markers(markers);
@@ -248,6 +250,7 @@ impl OverlayExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            input_removed: false,
             // Burnt in: the new clip has no layer to switch.
             overlay: None,
             ..source.clone()
@@ -407,6 +410,7 @@ pub(crate) mod tests {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            input_removed: false,
             collections: Vec::new(),
             rounds: Vec::new(),
             parts: Vec::new(),

@@ -204,16 +204,22 @@
     "open": "Abrir cuenta",
     "leaving": "{only, plural, one {{only} clip está solo en Backspin Cloud. Se podrá reproducir de nuevo cuando inicies sesión.} many {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.} other {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.}}"
   },
-  "status": {
-    "title": "Estado",
-    "upload": "Subir clips",
-    "last_problem": "Último problema: {problem}",
-    "working": "Subiendo un clip, {percent} % listo.{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "paused": "Las subidas están en pausa.{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "no_space": "Las subidas esperan espacio libre.{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "stopped": "Un problema detiene las subidas.",
-    "waits": "{why}{waiting, plural, =0 {} one { {waiting} clip en espera.} many { {waiting} clips en espera.} other { {waiting} clips en espera.}}",
-    "up_to_date": "Al día. Nada en espera."
+  "restore": {
+    "title": "Agregando tus clips a esta biblioteca",
+    "searching": "Buscando clips en Backspin Cloud…",
+    "progress": "{done} de {total}",
+    "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
+    "missing": "{count, plural, one {Falta {count} clip en esta biblioteca} many {Faltan {count} clips en esta biblioteca} other {Faltan {count} clips en esta biblioteca}}",
+    "missing_hint": "Guardados en Backspin Cloud.",
+    "add": "Agregar a la biblioteca",
+    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta de nuevo por sí solo.",
+    "not_written": "no se pudo escribir en la carpeta de los clips ({error})"
+  },
+  "uploads": {
+    "title": "Subidas",
+    "switch": "Subir clips",
+    "stored": "En la nube",
+    "no_space": "Las subidas esperan espacio libre."
   },
   "payment": {
     "failed": "Tu último pago falló. Revísalo en la página de tu cuenta.",
@@ -229,5 +235,11 @@
     "high": "Los enlaces reproducen una copia de hasta 1440p y 40 Mbps. Ocupa un poco de tu almacenamiento.",
     "balanced": "Los enlaces reproducen una copia en 1080p60 a 16 Mbps, que funciona en cualquier teléfono y PC. Ocupa un poco de tu almacenamiento.",
     "small": "Los enlaces reproducen una copia en 1080p60 a 8 Mbps, que funciona en cualquier teléfono y PC y es la que empieza más rápido. Ocupa un poco de tu almacenamiento."
+  },
+  "speed": {
+    "to": "a Backspin Cloud",
+    "from": "desde Backspin Cloud",
+    "line": "¿Muy baja? Escribe la tuya.",
+    "typed": "Las subidas necesitan el {free} % libre."
   }
 }

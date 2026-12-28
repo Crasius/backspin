@@ -3,7 +3,7 @@
 //! decoder the exports use, and must come back as they were.
 //!
 //! The picture is four flat quarters whose brightness moves from frame to frame, so a black, a
-//! green or a stuck recording is told apart from a good one ([`is_same`]). What the card is asked
+//! green or a stuck recording is told apart from a good one (`is_same`). What the card is asked
 //! for is ordinary (1080p at 60 fps, 8-bit 4:2:0): a codec that fails this records no game.
 
 use std::path::Path;

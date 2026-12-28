@@ -33,13 +33,17 @@ fn note(page: &SettingsPage, id: RowId) -> Option<Note> {
 /// The second line of the row `def` (module doc).
 pub(crate) fn second_line(page: &SettingsPage, def: &RowDef) -> Second {
     let note = note(page, def.id);
+    // A codec that is broken on this card says what is recorded instead, on a game's page too.
+    let broken = (def.id == RowId::Codec).then(|| encoder::broken_codec(page)).flatten();
     let ink = match note {
+        _ if broken.is_some() => Ink::Pending,
         Some(note) if note.is_pending() => Ink::Pending,
         Some(_) => Ink::Note,
         None => Ink::Hint,
     };
     // A 4:4:4 switch that is off says why in the hint's place, on a game's page too.
     let blocked = match def.id {
+        RowId::Codec => broken,
         RowId::FullChroma => encoder::full_chroma_block(page),
         // A GPU whose encoder takes no regions has no board, and the row says why.
         RowId::SharpRegions => encoder::regions_block(page),

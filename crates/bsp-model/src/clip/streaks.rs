@@ -2,10 +2,10 @@
 //! carries the run's name.
 //!
 //! - **League of Legends** ("Double kill" to "Pentakill!"): the game's rule as far as times tell
-//!   it. A kill at most [`NEXT`] after the one before goes on with the run, the fifth at most
-//!   [`FIFTH`] after the fourth. A run ends at five; the next kill starts a new one.
+//!   it. A kill at most `NEXT` after the one before goes on with the run, the fifth at most
+//!   `FIFTH` after the fourth. A run ends at five; the next kill starts a new one.
 //! - **Counter-Strike 2** ("2K" to "Ace", five or more): the kills of one round. A clip whose
-//!   mode has no rounds ([`TIMED`]) counts the kills of one life, each at most [`NEXT`] after the
+//!   mode has no rounds (`TIMED`) counts the kills of one life, each at most `NEXT` after the
 //!   one before. A run of one keeps the kill's own word ("Headshot").
 //! - **A joined file** ([`Sidecar::parts`]) counts League of Legends' times as they were played,
 //!   not as the file shows them. Counter-Strike 2's runs end with each part: a round or a life may

@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use bsp_addon_kit::uploads::line::Address;
 use bsp_cloud::KeyStore;
 use bsp_cloud::settings::{CloudSettings, CloudTarget};
 use bsp_cloud::target::s3::S3Target;
@@ -25,6 +26,21 @@ pub(crate) struct Live {
     pub(crate) s3: Result<Arc<S3Target>, Kept>,
     /// The same target with connections of its own, for the uploads the user starts by hand.
     pub(crate) by_hand: Option<Arc<S3Target>>,
+}
+
+impl Live {
+    /// Where the bucket is, for the quiet line and the speed test.
+    pub(crate) fn address(&self) -> Option<Address> {
+        let target = Arc::clone(self.s3.as_ref().ok()?);
+        Some(Address::Named(Arc::new(move || target.address())))
+    }
+}
+
+/// The target of `live` once more, with connections of its own (`crate::restore`).
+pub(crate) fn another(live: &Live, keys: &KeyStore) -> Result<S3Target, Kept> {
+    let stored = keys.load(&live.config.id).ok().flatten();
+    let keys = stored.ok_or_else(|| kept!("target.no_keys"))?;
+    S3Target::of(&live.config, &keys).map_err(|error| error.what)
 }
 
 /// The first target of `cloud`, with its keys from `keys`.

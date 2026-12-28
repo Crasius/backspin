@@ -184,9 +184,10 @@ fn a_game_track_with_the_whole_pc_sound_is_one_note_while_it_runs() {
 #[test]
 fn a_codec_fallback_is_one_note_for_the_session() {
     use bsp_model::clip::VideoCodec::{Av1, Hevc};
+    use bsp_model::control::codec_test::CodecVerdict;
     use bsp_model::control::{CodecSupport, EncodeSupport};
 
-    use crate::frame::encode::EncoderHealth;
+    use crate::frame::encode::{EncoderHealth, Fallback};
 
     let encoder = EncoderHealth::default();
     let older = EncodeSupport {
@@ -198,7 +199,14 @@ fn a_codec_fallback_is_one_note_for_the_session() {
     assert_eq!(encoder.choose(Hevc, older), Hevc, "a codec the GPU has is taken");
     assert_eq!(encoder.fallback(), None);
     assert_eq!(encoder.choose(Av1, older), Hevc, "AV1 falls back to HEVC");
-    assert_eq!((encoder.fallback(), encoder.support()), (Some((Av1, Hevc)), older));
+    let missing = Fallback { wanted: Av1, used: Hevc, is_broken: false };
+    assert_eq!((encoder.fallback(), encoder.support()), (Some(missing), older));
+    // A codec the test found broken falls back too, and the issue tells the two apart.
+    let mut failed = EncodeSupport { av1: CodecSupport::TenBit, ..older };
+    failed.tests.set(Av1, CodecVerdict::PlaybackFailed);
+    let other = EncoderHealth::default();
+    assert_eq!(other.choose(Av1, failed), Hevc);
+    assert_eq!(other.fallback(), Some(Fallback { is_broken: true, ..missing }));
     // A GPU that names no codec keeps the choice: the open then says why it fails.
     assert_eq!(EncoderHealth::default().choose(Av1, EncodeSupport::default()), Av1);
 
@@ -209,7 +217,7 @@ fn a_codec_fallback_is_one_note_for_the_session() {
         ..HealthInputs::default()
     };
     assert!(health.update(&inputs(1_000)), "raised once");
-    let issue = HealthIssue::CodecFallback { wanted: Av1, used: Hevc };
+    let issue = HealthIssue::CodecFallback { wanted: Av1, used: Hevc, broken: false };
     assert_eq!(health.issues(), std::slice::from_ref(&issue));
     assert!(issue.is_note());
     assert!(!health.update(&inputs(2_000)), "no second transition while the session runs");

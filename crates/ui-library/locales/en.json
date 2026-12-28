@@ -317,14 +317,18 @@
     "many": {
       "title": "Delete {count} clips?",
       "body": "The {count} clips, {size} together, are deleted permanently. This can't be undone.",
+      "here": "{count, plural, one {1 clip is} other {{count} clips, {size} together, are}} deleted from this PC permanently. This can't be undone.",
+      "only_there": "Their sidecars and pictures are deleted permanently. None of the videos is on this PC.",
       "yes": "Delete {count} clips"
     },
     "cancel": "Cancel",
     "copy": {
       "only_there": "Its sidecar and picture are deleted permanently. Its video is only on {place}.",
-      "also": "Also delete the copy on {place}",
-      "gone": "The copy on {place} is deleted permanently too.",
-      "stays": "The copy on {place} stays. {why}",
+      "also": "Also delete the {count, plural, one {copy} other {{count} copies}} on {place}",
+      "gone": "The {count, plural, one {copy on {place} is} other {{count} copies on {place} are}} deleted permanently too.",
+      "stays": "The {count, plural, one {copy on {place} stays} other {{count} copies on {place} stay}}.",
+      "stays_why": "The {count, plural, one {copy on {place} stays} other {{count} copies on {place} stay}}. {why}",
+      "stays_only": "The {count, plural, one {copy on {place} stays} other {{count} copies on {place} stay}}. {only, plural, one {1 clip is} other {{only} clips are}} only there.",
       "no_answer": "Its add-on has not answered yet."
     }
   },

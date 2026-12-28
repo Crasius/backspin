@@ -188,7 +188,6 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use bsp_addon::message::ToAddon;
     use bsp_ipc::{AddonClient, AddonServer, PipeEvent};
@@ -220,11 +219,11 @@ mod tests {
         for _ in 0..2 {
             // The second time there is nothing left to say.
             app.send(&ToAddon::Watch { on: true }).unwrap();
-            let (client, command) = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (client, command) = asked.recv().unwrap();
             assert!(!desk.on_app(client, &command));
         }
         desk.changed(&["three".to_owned()], None);
-        let next = || heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        let next = || heard.recv().unwrap();
         assert_eq!([next(), next(), next()], ["one", "two", "three"]);
         drop(std::fs::remove_dir_all(root));
     }

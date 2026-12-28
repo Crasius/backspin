@@ -162,7 +162,6 @@ impl Whole {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use bsp_ipc::IpcServer;
     use bsp_model::game::GameId;
@@ -190,7 +189,7 @@ mod tests {
 
     /// [`told`] with the second each state is said at.
     fn told_at(states: &[(i64, bool, &RecorderState)]) -> Vec<bool> {
-        let (mut whole, start) = (Whole::default(), QpcClock.now());
+        let (mut whole, start) = (Whole::default(), Timestamp::from_hns(0));
         let step = |(at, is_wanted, state): &(i64, bool, &RecorderState)| {
             whole.is_wanted = *is_wanted;
             whole.step(state, start + TimeSpan::from_secs(*at))
@@ -285,8 +284,7 @@ mod tests {
         let (post, heard) = mpsc::channel();
         let mut whole = Whole::default();
         whole.want(true, &pipe, move |said| post.send(said).unwrap());
-        let wait = Duration::from_secs(5);
-        let (client, command) = commands.recv_timeout(wait).unwrap();
+        let (client, command) = commands.recv().unwrap();
         assert!(matches!(command, Command::QueryStatus), "{command:?}");
         let status = |state| Notice::Status {
             state,
@@ -298,13 +296,14 @@ mod tests {
         };
         let next = |whole: &mut Whole, said: &Notice| {
             server.send(client, said).unwrap();
-            whole.hear(&heard.recv_timeout(wait).unwrap());
+            whole.hear(&heard.recv().unwrap());
         };
         let is_toggle = || {
-            let (_, command) = commands.recv_timeout(wait).unwrap();
+            let (_, command) = commands.recv().unwrap();
             matches!(command, Command::ToggleRecording)
         };
-        let old = QpcClock.now() - FRESH.mul(2);
+        // The PC's start.
+        let old = Timestamp::from_hns(0);
         whole.hear(&Heard::State(buffering("cs2"), old));
         assert!(!is_toggle(), "an old word is asked for again");
         next(&mut whole, &status(buffering("cs2")));

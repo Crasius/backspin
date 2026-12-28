@@ -14,10 +14,16 @@
 //!   in through the shared section, paint list out.
 //! - [`library`]: the one change an add-on makes to a sidecar, its own copy's entry, under the
 //!   clip's lock, and how it finds the clips the app names.
+//! - [`beside`]: the files that belong to a clip beside its video, on a copy: sent again when they
+//!   change, brought back, deleted with it.
 //! - [`check`]: whether the place holds its copy of a clip now, asked before another copy goes.
 //! - [`export`]: a file made from a clip by the recorder's program, and whether a game is in front.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
 //!   pipe.
+//! - [`restore`]: many small reads side by side, for the clips that come back into a library that
+//!   lost them.
+//! - [`uploads`]: what the uploads of an add-on share whatever its place: the gates, the jobs side
+//!   by side, the quiet line, the speed test.
 //! - [`copies`]: the whole program of an add-on that keeps copies of clips in one place, built on
 //!   the parts above; the add-on brings the place and its page.
 //! - [`pacing`]: how the control thread waits for its clock: real time in the product, a clock
@@ -33,6 +39,7 @@
 
 mod platform;
 
+pub mod beside;
 pub mod check;
 pub mod copies;
 pub mod export;
@@ -42,7 +49,9 @@ pub mod menu;
 pub mod pacing;
 pub mod program;
 pub mod recorder;
+pub mod restore;
 pub mod stream;
+pub mod uploads;
 pub mod view;
 
 bsp_i18n::catalog!("en", "de", "es");

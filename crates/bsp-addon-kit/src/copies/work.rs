@@ -1,13 +1,15 @@
-//! A job on its worker thread (`bsp-copy`): one clip's copy to the place, or the sweep of what
-//! earlier runs left there (`super::Desk::SWEEP`).
+//! A job on its worker thread (`bsp-copy`): one clip's copy to the place, the files of a clip that
+//! changed since (`crate::beside`), the sweep of what earlier runs left there
+//! (`super::Desk::SWEEP`), or a test of the line's speed (`crate::uploads::measure`).
 //!
 //! **A clip** goes as the S3 add-on's does (`addon_cloud_s3`'s `upload::work`), through
 //! `bsp_cloud::transfer` and its journal: the video in parts, the proof of what the place holds,
-//! then the picture, the sidecar and a recording's layout. The copy goes into the sidecar under this add-on's id, the journal goes,
-//! and with "Remove" set the video leaves this PC only once the place holds a checked copy that
-//! still matches it (`bsp_cloud::transfer::release_copy`). A clip the app
-//! moves between two places (`bsp_store::library::clip_move`) keeps its video: the move takes the one it
-//! fetched away itself. A failure keeps the local file in every case.
+//! then a recording's layout, the picture, the input track and the sidecar. The copy goes into the
+//! sidecar under this add-on's id, the journal goes, and with "Remove" set the video leaves this PC
+//! only once the place holds a checked copy that still matches it
+//! (`bsp_cloud::transfer::release_copy`). A clip the app moves between two places
+//! (`bsp_store::library::clip_move`) keeps its video: the move takes the one it fetched away
+//! itself. A failure keeps the local file in every case.
 //!
 //! **Failures** sort by what the user can do ([`Failure`]): one that only the user
 //! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
@@ -19,18 +21,17 @@
 //! panics ([`LastWord`]), so the control thread never waits for a job that is gone.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use bsp_cloud::journal;
-use bsp_cloud::pace::{Pace, Progress};
+use bsp_cloud::measure::{MeasureError, clear_leftovers};
 use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::target::{ErrorClass, Problem, Target, TargetError};
 use bsp_cloud::transfer::retry::CLIP_SKIP;
-use bsp_cloud::transfer::{ClipUpload, Transfer, TransferError, release_copy};
-use bsp_cloud::wait::StopSignal;
+use bsp_cloud::transfer::{ClipUpload, TransferError, release_copy};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_decode::stills::{RgbaImage, StillError};
 use bsp_i18n::{Kept, kept};
@@ -39,44 +40,21 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
-use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
+use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 
-use super::clip::actions::delete_copy;
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep};
+use crate::beside::{self, Sender, StaysInUse, delete_copy, drop_old_input};
 use crate::library::leaves_after_upload;
-
-/// The job on its worker.
-pub(super) struct Running {
-    pub(super) job: u64,
-    /// The clip, and whether the user asked for it; `None` for the sweep.
-    pub(super) clip: Option<(ClipId, bool)>,
-    pub(super) size: u64,
-    pub(super) stop: Arc<StopSignal>,
-    pub(super) target: Arc<dyn Target>,
-    pub(super) progress: Arc<Progress>,
-    pub(super) handle: JoinHandle<()>,
-}
-
-impl Running {
-    /// Stops the job (`super::control`, A game that starts).
-    pub(super) fn stop(&self) {
-        self.stop.stop();
-        self.target.hang_up();
-    }
-
-    /// A copy the add-on started by itself, which a game stops.
-    pub(super) fn automatic(&self) -> bool {
-        self.clip.is_none_or(|(_, asked)| !asked)
-    }
-}
+use crate::uploads::jobs::Seat;
+use crate::uploads::line::Address;
+use crate::uploads::measure::{self, Found, Tools, Wanted};
 
 /// How long a clip whose file could not be read waits (the S3 add-on's number).
 const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 
 /// What a worker works with.
 pub(super) struct Bench {
-    pub(super) job: u64,
     pub(super) paths: AppPaths,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) target: Arc<dyn Target>,
@@ -88,14 +66,20 @@ pub(super) struct Bench {
     pub(super) after_upload: AfterUpload,
     /// The place stores the whole object's CRC64NVME.
     pub(super) checksum: bool,
-    pub(super) stop: Arc<StopSignal>,
-    pub(super) progress: Arc<Progress>,
+    /// Whether a replaced file stays (`super::Desk::stays_in_use`).
+    pub(super) stays_in_use: Arc<StaysInUse>,
+    /// The job's place in the row of jobs: what they share, its stop and its progress.
+    pub(super) seat: Seat,
 }
 
 /// A worker's job.
 pub(super) enum Job {
     Sweep(Sweep),
     Clip(Box<ClipEntry>),
+    /// Send what changed beside the video of a clip, which is or was at this path.
+    Beside(ClipId, PathBuf),
+    /// Test the line's speed to the place at this address.
+    Measure(Address),
 }
 
 /// How a job ended.
@@ -106,6 +90,11 @@ pub(super) enum Outcome {
         clip: ClipId,
         result: Result<Stored, Failure>,
     },
+    Beside {
+        clip: ClipId,
+        result: Result<(), Failure>,
+    },
+    Measured(Result<Found, MeasureError>),
     /// The worker ended without a word (module doc, The last word).
     Lost,
 }
@@ -160,7 +149,7 @@ pub(super) fn start<M: Send + 'static>(
     post: Post<M>,
 ) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new().name("bsp-copy".to_owned()).spawn(move || {
-        let mut last = LastWord { job: bench.job, post, said: false };
+        let mut last = LastWord { job: bench.seat.job, post, said: false };
         if let Err(error) = crate::threads::begin_background_mode() {
             tracing::warn!("The copy thread reads at normal I/O priority: {error}");
         }
@@ -170,15 +159,49 @@ pub(super) fn start<M: Send + 'static>(
                 Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
             }
             Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(&bench, &entry) },
+            Job::Beside(clip, video) => {
+                Outcome::Beside { clip, result: send_beside(&bench, &video) }
+            }
+            Job::Measure(address) => Outcome::Measured(measure(&bench, &address)),
         };
         last.say(outcome);
     })
 }
 
+/// Tests the line's speed. The test holds space at the place while it runs, so one that a gate
+/// stopped gives it back with a single call and not at the next test; a call that fails leaves it
+/// to that one and to the sweep.
+fn measure(bench: &Bench, address: &Address) -> Result<Found, MeasureError> {
+    let target = bench.target.as_ref();
+    let (clock, seat) = (bench.clock.as_ref(), &bench.seat);
+    let tools = Tools { target, address, clock, seat, one_part_each: true };
+    let found = measure::run(&tools, Wanted::Line, None);
+    if found == Err(MeasureError::Stopped)
+        && let Err(error) = clear_leftovers(target)
+    {
+        tracing::info!("The stopped speed test holds its space until the next one: {error}");
+    }
+    found
+}
+
+/// Sends what changed beside `video` (`crate::beside`).
+fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
+    let sender = Sender {
+        addon: &bench.addon,
+        target_id: &bench.target_id,
+        target: bench.target.as_ref(),
+        clock: bench.clock.as_ref(),
+        seat: &bench.seat,
+        checksum: bench.checksum,
+        stays_in_use: bench.stays_in_use.as_ref(),
+    };
+    beside::send(&sender, video).map_err(|error| failure_of(&error))
+}
+
 /// Copies `entry` to the place (module doc).
 fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
-    let pace = Pace::free(bench.clock.as_ref(), bench.stop.as_ref());
-    let transfer = Transfer::new(bench.target.as_ref(), &pace, &bench.progress);
+    let pace = bench.seat.pace(bench.clock.as_ref());
+    let transfer = bench.seat.transfer(bench.target.as_ref(), &pace);
     let journal = bench.files.journal_file(entry.id);
     if let Some(folder) = journal.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
@@ -186,12 +209,15 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         return Err(file_failure(kept!("work.no_journal", error = error.to_string())));
     }
     let picture = picture::picture_path(&entry.video_path);
-    let copy = transfer
+    let input = input::input_path(&entry.video_path);
+    let has_input = !entry.sidecar.input_removed && input.is_file();
+    let mut copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.target_id,
             video: &entry.video_path,
             picture: picture.is_file().then_some(picture.as_path()),
+            input: has_input.then_some(input.as_path()),
             sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
@@ -200,6 +226,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
     let before = CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id);
+    drop_old_input(bench.target.as_ref(), (entry, before.as_ref()), &mut copy);
     let recorded = record(entry, copy.clone().into_copy_of(bench.addon.clone(), &bench.label))
         .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {

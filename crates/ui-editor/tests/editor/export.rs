@@ -44,7 +44,7 @@ fn x_then_1_in_trim_asks_for_the_kept_part_with_the_kept_tracks() {
     rig.harness.run_steps(2);
     open_list(&mut rig);
     rig.press(Key::Num1);
-    rig.harness.run();
+    rig.rest();
     let clip = rig.entry.id;
     let asked = EditorAction::Export {
         clip,
@@ -64,7 +64,7 @@ fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
     rig.harness.get_by_role_and_label(Role::Button, "Export").click();
     rig.harness.run_steps(2);
     rig.harness.get_by_role_and_label(Role::MenuItem, "YouTube").click();
-    rig.harness.run();
+    rig.rest();
     let tracks = rig.shell().editor().player().tracks().len();
     let asked = EditorAction::Export {
         clip: rig.entry.id,
@@ -76,7 +76,7 @@ fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
     rig.press(Key::X);
     rig.harness.run_steps(2);
     rig.harness.get_by_role_and_label(Role::MenuItem, "Edit presets\u{2026}").click();
-    rig.harness.run();
+    rig.rest();
     assert!(rig.took(|action| *action == EditorAction::EditPresets));
 }
 

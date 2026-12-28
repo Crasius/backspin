@@ -192,6 +192,8 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    use windows::Win32::Foundation::ERROR_GEN_FAILURE;
+
     use super::{DiskKind, classify, disk, free_space, kind, ssd_check};
 
     #[test]
@@ -244,11 +246,16 @@ mod tests {
 
     #[test]
     fn the_system_drive_answers_the_ssd_question() {
-        // Whatever the disk, the queries succeed on it: the answer is yes or a reason.
+        // The answer is yes or a reason, unless the disk's driver lacks the property (module doc):
+        // a virtual machine's disk fails the query with ERROR_GEN_FAILURE [measured]. A call made
+        // wrong fails with another code.
         let windows = std::env::var_os("SystemRoot")
             .map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
         let answer = ssd_check(&windows);
-        let answered = answer.as_ref().err().is_none_or(|e| e.kind() == io::ErrorKind::Unsupported);
+        let lacks_property = ERROR_GEN_FAILURE.0.cast_signed();
+        let answered = answer.as_ref().err().is_none_or(|e| {
+            e.kind() == io::ErrorKind::Unsupported || e.raw_os_error() == Some(lacks_property)
+        });
         assert!(answered, "{answer:?}");
     }
 }

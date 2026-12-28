@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{lang}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
@@ -16,6 +16,6 @@
 </style>
 <h1>{title}</h1>
 <video src="/{path}/clip.mp4" controls playsinline preload="metadata"></video>
-<a href="/{path}/clip.mp4?save" download="clip.mp4">Save to this phone</a>
-<p>On an iPhone it goes to Files. Keep Backspin's window open until it is saved.</p>
+<a href="/{path}/clip.mp4?save" download="clip.mp4">{save}</a>
+<p>{hint}</p>
 </html>

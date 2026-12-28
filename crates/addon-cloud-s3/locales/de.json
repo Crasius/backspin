@@ -72,16 +72,12 @@
     "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
     "no_sidecar": "Die Kopie ließ sich nicht in der Begleitdatei vermerken: {error}."
   },
-  "rate": {
-    "mbit": "{rate} Mbit/s",
-    "kbit": "{rate} kbit/s"
-  },
   "wait": {
     "gate": "{why} {until}",
     "busy": "Dieser PC nutzt die Verbindung: {other} neben den Uploads, als frei gilt sie bis {quiet}. {until}",
     "hours": "Außerhalb der Upload-Zeiten; die nächste beginnt um {start} (bis {end}). {until}",
     "measuring_badge": "Wartet: Leitung wird gemessen",
-    "measuring": "Die Verbindung wird für das Tempolimit der Uploads gemessen; der Upload startet direkt danach, innerhalb einer Minute.",
+    "measuring": "Die Verbindung wird für das Geschwindigkeitslimit der Uploads gemessen; der Upload startet direkt danach, innerhalb einer Minute.",
     "sweep_badge": "Wartet: räumt auf",
     "sweep": "Unfertige Uploads werden aus dem Bucket entfernt; der Upload startet direkt danach.",
     "behind_badge": "Wartet: anderer Upload",
@@ -92,18 +88,10 @@
     "halted": "{why} Uploads ruhen, bis du die Einstellungen des Ziels änderst und der Verbindungstest gelingt.",
     "refused": "Das Ziel hat die Schlüssel abgelehnt."
   },
-  "status": {
-    "title": "Status",
-    "upload": "Clips hochladen",
-    "last_problem": "Letztes Problem: {problem}",
-    "measuring": "Die Verbindung wird gemessen.",
-    "held_back": "Wartet, bis der Clip nicht mehr geändert wird.",
-    "working": "Lädt {clips, plural, one {einen Clip} other {{clips} Clips}} hoch, {percent} % fertig.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "paused": "Uploads sind pausiert.{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "stopped": "Ein Problem hält die Uploads an.",
-    "waiting": "Wartet: {why}{waiting, plural, =0 {} one { Ein Clip wartet.} other { {waiting} Clips warten.}}",
-    "up_to_date": "Alles erledigt. Nichts wartet.",
-    "off": "Richte zuerst ein, wohin Clips sollen."
+  "uploads": {
+    "title": "Uploads",
+    "switch": "Clips hochladen",
+    "stored": "In deinem Bucket"
   },
   "test": {
     "saved": "Gespeichert. Der Test startet jetzt.",
@@ -135,6 +123,16 @@
     "keys_stored": "Gespeichert. Zum Ersetzen beide eingeben.",
     "connection": "Verbindung"
   },
+  "restore": {
+    "title": "Clips in diesem Bucket",
+    "hint": "Fügt hinzu, was in dieser Bibliothek fehlt.",
+    "add": "Zur Bibliothek hinzufügen",
+    "reading": "Bucket wird gelesen…",
+    "progress": "{done} von {total}",
+    "added": "{count, plural, =0 {In dieser Bibliothek fehlte kein Clip.} one {{count} Clip wurde zu dieser Bibliothek hinzugefügt.} other {{count} Clips wurden zu dieser Bibliothek hinzugefügt.}}",
+    "failed": "Nicht jeder Clip wurde hinzugefügt: {why}",
+    "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error})"
+  },
   "missing": {
     "provider": "Wähle einen Anbieter.",
     "endpoint": "Gib den Endpunkt ein.",
@@ -151,73 +149,11 @@
     "question": "Videos nach geprüftem Upload entfernen?",
     "confirm": "Nach dem Upload entfernen"
   },
-  "network": {
-    "title": "Netzwerk",
-    "limit": "Upload-Tempo begrenzen",
-    "at_most": "Höchstens hochladen mit",
-    "limit_name": "Tempolimit für Uploads",
-    "slower": "Langsamer",
-    "faster": "Schneller",
-    "speed": "Dein Upload-Tempo",
-    "line": "Leitungstempo",
-    "lower": "Niedriger",
-    "higher": "Höher",
-    "typed": "Uploads laufen nur, wenn {free} % davon frei sind.",
-    "tested": "Aus dem Tempotest, wohl zu niedrig: Gib deins ein. Für Uploads müssen {free} % davon frei sein.",
-    "metered": "Über getaktete Verbindungen hochladen",
-    "paused": "Uploads sind pausiert; schalte sie unter Status ein."
-  },
-  "hours": {
-    "title": "Upload-Zeiten",
-    "any": "Jederzeit hochladen",
-    "any_note": "Oder nur in den Zeiten, die du festlegst.",
-    "set": "Zeiten festlegen",
-    "name": "Upload-Zeiten {number}",
-    "between": "Hochladen zwischen",
-    "remove": "Diese Zeiten entfernen",
-    "earlier_end": "Früheres Ende",
-    "later_end": "Späteres Ende",
-    "earlier_start": "Früherer Beginn",
-    "later_start": "Späterer Beginn",
-    "add": "Zeiten hinzufügen",
-    "every_day": "Jeden Tag",
-    "weekdays": "Werktags",
-    "weekends": "Am Wochenende"
-  },
   "speed": {
-    "title": "Tempotest",
-    "test": "Tempo testen",
-    "testing": "Testet…",
-    "again": "Erneut versuchen",
-    "tested": "Getestet",
-    "never": "Noch nicht getestet. Der Test läuft vor dem ersten Upload.",
-    "measured_today": "{rate} zu deinem Bucket; getestet heute {time}.",
-    "measured": "{rate} zu deinem Bucket; getestet am {day}. {month} {time}.",
-    "starting": "Tempotest startet…",
-    "uploading_at": "Upload-Tempo wird getestet… {rate}, noch {left} s",
-    "uploading": "Upload-Tempo wird getestet… noch {left} s",
-    "reading": "Ein Clip wird aus deinem Bucket zurückgelesen… noch {left} s",
-    "failed": "Der Tempotest ist fehlgeschlagen: {why}",
-    "problem": "Leitung messen: {error}",
-    "no_copy": "In der Cloud liegt keine Kopie zum Lesen.",
-    "after_sweep": "Wartet: Zuerst endet das Aufräumen im Bucket.",
-    "after_clip": "Wartet: Zuerst endet der laufende Upload eines Clips.",
-    "after_clips": "Wartet: Zuerst enden die laufenden Uploads.",
-    "paused": "Uploads sind pausiert.",
-    "waits": "Wartet: {why}"
-  },
-  "month": {
-    "jan": "Jan.",
-    "feb": "Feb.",
-    "mar": "März",
-    "apr": "Apr.",
-    "may": "Mai",
-    "jun": "Juni",
-    "jul": "Juli",
-    "aug": "Aug.",
-    "sep": "Sep.",
-    "oct": "Okt.",
-    "nov": "Nov.",
-    "dec": "Dez."
+    "to": "zu deinem Bucket",
+    "from": "aus deinem Bucket",
+    "at": "im Bucket",
+    "line": "Aus dem Test, wohl zu niedrig: Gib deine ein. Für Uploads müssen {free} % davon frei sein.",
+    "typed": "Uploads laufen nur, wenn {free} % davon frei sind."
   }
 }

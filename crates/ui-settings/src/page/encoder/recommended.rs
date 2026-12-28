@@ -1,30 +1,55 @@
 //! The recording settings this PC is best served with, for the setup of a first start: worked out
-//! from what the codec test found (`super::codec_check`), the graphics card and the main monitor.
+//! from what the recorder's codec test found (`super::codec_test`), the graphics card and the main monitor.
 //!
 //! They keep clips small: a player shares them more than he studies them.
 //!
 //! - **Codec**: HEVC where it recorded and played back in the test, for small files that play in
-//!   most places; else the first of [`ORDER`] that did. Untested, the same by what the encoder
+//!   most places; else the first of `ORDER` that did. Untested, the same by what the encoder
 //!   offers.
-//! - **Picture**: the tallest of [`PRESETS`] at [`FRAME_RATE`] that the screen shows and that stays
-//!   within [`MOST`].
-//! - **Replay buffer**: in RAM where it takes little of it ([`storage`]), else on the SSD.
+//! - **Picture**: the tallest of `PRESETS` at `FRAME_RATE` that the screen shows and that stays
+//!   within `MOST`.
+//! - **Replay buffer**: in RAM where it takes little of it (`storage`), else on the SSD.
 //!
-//! A first start takes them on its own once the test is over and the recorder named the card
-//! ([`first_start`]), each only where the user has not chosen yet. Later the
-//! setup only offers them. The presets are the shortcuts to other pictures: one press sets the
+//! A first start takes them on its own once the recorder tested the card ([`first_start`]), each only
+//! where the user has not chosen yet. The recorder tests no codec beside a game, so a setup that ends
+//! before the test takes them by what the encoder offers ([`setup_ended`]). Later the setup only
+//! offers them. The presets are the shortcuts to other pictures: one press sets the
 //! size, the frame rate, the bitrate and where the buffer waits.
 
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::GpuInfo;
+use bsp_model::control::codec_test::CodecVerdict;
 use bsp_model::settings::{BufferStorage, OutputResolution, RateControl, RecordingSettings};
 use bsp_model::units::{Bitrate, ByteSize, FrameSize};
+use ui_base::platform::Machine;
 
-use super::codec_check::{self, CodecTest};
+use super::{CodecTest, codec_test};
 use crate::logic::fields::{self, Field};
 use crate::page::SettingsPage;
 use crate::save::When;
+
+/// The PC, and whether a first start still waits to take what is recommended (module doc).
+pub(crate) struct Advice {
+    machine: Machine,
+    waits: Waits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waits {
+    /// Nothing is taken unasked.
+    No,
+    /// For every codec's test.
+    ForTests,
+    /// For the card alone: the setup is over.
+    ForCard,
+}
+
+impl Advice {
+    pub(crate) const fn new(machine: Machine) -> Self {
+        Self { machine, waits: Waits::No }
+    }
+}
 
 /// The codecs, the one to recommend first.
 const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H264];
@@ -93,7 +118,7 @@ impl Preset {
 pub(crate) fn presets(page: &SettingsPage) -> impl Iterator<Item = Preset> + use<> {
     let screen = page.screen();
     // A monitor of 119.88 Hz says 119.
-    let most = page.codec_check.machine.refresh_hz.map_or(u32::MAX, |hz| hz.max(FRAME_RATE) + 1);
+    let most = page.advice.machine.refresh_hz.map_or(u32::MAX, |hz| hz.max(FRAME_RATE) + 1);
     PRESETS.into_iter().filter(move |preset| preset.fits(screen) && preset.frame_rate <= most)
 }
 
@@ -143,18 +168,17 @@ fn place(takes: ByteSize, memory: Option<u64>, has_ssd: bool) -> BufferStorage {
 /// Where the replay buffer of `recording` waits best.
 pub(crate) fn storage(page: &SettingsPage, recording: &RecordingSettings) -> BufferStorage {
     let takes = recording.buffer_bytes(&page.settings().audio, recording.replay_buffer);
-    place(takes, page.codec_check.machine.memory, page.ssd.is_ssd())
+    place(takes, page.advice.machine.memory, page.ssd.is_ssd())
 }
 
 /// The recommended values (module doc).
 pub(crate) fn of(page: &SettingsPage) -> Recommended {
-    let worked = |codec: &VideoCodec| {
-        let works = CodecTest::Found(bsp_ipc::CodecVerdict::Works);
-        codec_check::result(page, *codec) == works
-    };
+    let worked =
+        |codec: &VideoCodec| codec_test(page, *codec) == CodecTest::Found(CodecVerdict::Works);
     let offered = || {
         let encoder = super::encoder(page)?;
-        ORDER.into_iter().find(|codec| encoder.encodes(*codec))
+        let is_good = |codec| encoder.encodes(codec) && !encoder.tests.is_broken(codec);
+        ORDER.into_iter().find(|codec| is_good(*codec))
     };
     let codec = ORDER.into_iter().find(worked).or_else(offered);
     let codec = codec.unwrap_or(RecordingSettings::default().codec);
@@ -243,10 +267,14 @@ pub(crate) fn take_preset(page: &mut SettingsPage, preset: Preset, now: f64) {
 }
 
 /// Takes the values a first start waits for, once what they follow from is known (module doc).
-pub(super) fn poll(page: &mut SettingsPage, now: f64) {
-    let is_known = !codec_check::is_running(page) && page.gpus().is_some() && page.ssd.is_known();
-    if page.codec_check.takes_advice && is_known {
-        page.codec_check.takes_advice = false;
+pub(crate) fn poll(page: &mut SettingsPage, now: f64) {
+    if page.advice.waits == Waits::No || page.gpus().is_none() || !page.ssd.is_known() {
+        return;
+    }
+    let tests = super::encoder(page).map(|encoder| encoder.tests).unwrap_or_default();
+    let is_tested = tests.is_complete() || page.advice.waits == Waits::ForCard;
+    if is_tested && tests.running.is_none() {
+        page.advice.waits = Waits::No;
         take(page, true, now);
         // Nobody has a clip to lose yet, and the setup has no Apply.
         if page.live.is_held() {
@@ -255,11 +283,18 @@ pub(super) fn poll(page: &mut SettingsPage, now: f64) {
     }
 }
 
-/// Tests the codecs and then takes the recommended values the user has not chosen himself: a
-/// first start (module doc).
-pub fn first_start(page: &mut SettingsPage) {
-    page.codec_check.takes_advice = true;
-    codec_check::start(page);
+/// Takes the recommended values the user has not chosen once the recorder tested the codecs: a first
+/// start (module doc).
+pub const fn first_start(page: &mut SettingsPage) {
+    page.advice.waits = Waits::ForTests;
+}
+
+/// The setup is over: a first start that still waits for the codec test takes the values without it
+/// (module doc).
+pub fn setup_ended(page: &mut SettingsPage) {
+    if page.advice.waits == Waits::ForTests {
+        page.advice.waits = Waits::ForCard;
+    }
 }
 
 /// Draws a page of the setup at `ui`'s cursor and runs [`SettingsPage::poll`], as [`SettingsPage::show`]
@@ -299,7 +334,7 @@ pub fn take_all(page: &mut SettingsPage, now: f64) {
 /// "2560 x 1440 at 240 Hz": the main screen.
 pub(crate) fn screen_words(page: &SettingsPage) -> String {
     let FrameSize { width, height } = page.screen();
-    match page.codec_check.machine.refresh_hz {
+    match page.advice.machine.refresh_hz {
         Some(hz) => t!("setup.screen", width, height, hz),
         None => t!("setup.screen_only", width, height),
     }
@@ -307,7 +342,7 @@ pub(crate) fn screen_words(page: &SettingsPage) -> String {
 
 /// This PC, as the shell read it.
 pub(crate) const fn machine(page: &SettingsPage) -> &ui_base::platform::Machine {
-    &page.codec_check.machine
+    &page.advice.machine
 }
 
 /// The graphics card's name, once the recorder said it.

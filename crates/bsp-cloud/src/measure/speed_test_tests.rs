@@ -221,6 +221,7 @@ impl Bench {
             progress: &self.progress,
             steps: &self.steps,
             lanes: &self.lanes,
+            one_part_each: false,
         }
     }
 
@@ -354,8 +355,13 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     assert_eq!(bench.line.target.objects(), [COPY]);
 
     // The sweep's way: the same clearing without a test.
-    let plan =
-        ObjectPlan { name: OBJECT.to_owned(), size: UPLOAD_MAX, part_size: PART, checksum: false };
+    let plan = ObjectPlan {
+        name: OBJECT.to_owned(),
+        is_full_name: false,
+        size: UPLOAD_MAX,
+        part_size: PART,
+        checksum: false,
+    };
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));
     assert_eq!(bench.unfinished(), 0);
@@ -415,5 +421,20 @@ fn the_upload_runs_on_every_lane_at_once_and_rates_the_whole_line() {
     parts.sort_unstable();
     assert_eq!(parts, (1..=16).collect::<Vec<u32>>(), "eight parts a connection");
     assert_eq!(bench.lanes.taken(), 0, "every lane came back");
+    assert_eq!(bench.unfinished(), 0);
+}
+
+/// Where the target sells space a connection replaces its one part again and again: the same bytes
+/// go up and give the same rate, and the target is asked for one part a connection.
+#[test]
+fn with_one_part_each_a_connection_sends_the_same_number_again_and_again() {
+    let bench = Bench::new(500, 500).on_lanes(2);
+    let probe = Probe { one_part_each: true, ..bench.probe() };
+    let found = measure_line(&probe, &mut Adapter::default()).unwrap();
+    assert!(found.upload.as_bps().abs_diff(500_000_000) < 10_000_000, "{found:?}");
+    assert_eq!(bench.progress.sent(), 2 * UPLOAD_MAX.as_bytes());
+    let mut parts = bench.line.target.sent_parts();
+    parts.sort_unstable();
+    assert_eq!(parts, [[1; 8], [2; 8]].concat());
     assert_eq!(bench.unfinished(), 0);
 }

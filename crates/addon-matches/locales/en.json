@@ -99,6 +99,8 @@
     "not_opened": "The page did not open: {error}."
   },
   "phone": {
+    "page_save": "Save to this phone",
+    "page_hint": "On an iPhone it goes to Files. Keep Backspin's window open until it is saved.",
     "windows": "If Windows asks, allow Backspin Matches on your network. Use this only on a network you trust: the video is not encrypted on its way.",
     "preparing": "Making a copy for the phone: {percent}%",
     "scan": "Scan this with the phone's camera, on the same Wi-Fi network.",

@@ -309,7 +309,7 @@ fn an_index_from_before_the_moves_is_rebuilt() {
 /// whose kills of different fights then read as one run.
 #[test]
 fn an_index_from_before_the_parts_is_rebuilt() {
-    let scratch = Scratch::new("scan-index-v8");
+    let scratch = Scratch::new("scan-index-v9");
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Export, 1_000), b"video");
     let entry = scan(&paths).entries.remove(0);
@@ -319,7 +319,7 @@ fn an_index_from_before_the_parts_is_rebuilt() {
     scan(&paths);
     let index = paths.library_index_file();
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
-    old["version"] = serde_json::json!(8);
+    old["version"] = serde_json::json!(9);
     old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("parts");
     fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(scan(&paths).entries.remove(0).sidecar.parts, [part]);

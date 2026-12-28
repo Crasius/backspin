@@ -90,6 +90,9 @@ pub struct Journal {
     /// objects by itself (`crate::CloudCopy::beside`): the next try stores no second one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
+    /// What of the files here they hold (`crate::CloudCopy::sent`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent: BTreeMap<String, u64>,
 }
 
 /// What a new journal starts with.
@@ -124,6 +127,7 @@ impl Journal {
             parts: Vec::new(),
             stalled: 0,
             beside: BTreeMap::new(),
+            sent: BTreeMap::new(),
         }
     }
 

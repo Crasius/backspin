@@ -26,6 +26,7 @@
     "library": "Biblioteca",
     "licences": "Licencias",
     "bug_reports": "Para informes de errores",
+    "translations": "Traducciones de la comunidad",
     "each_game": "Cada juego",
     "targets": "Objetivos de clip",
     "targets_head": "Lo que genera un clip",
@@ -40,9 +41,7 @@
   "row": {
     "codec": "Codec",
     "codec_hint": "AV1 crea los archivos más pequeños. H.264 se reproduce en todas partes.",
-    "codec_also": "av1 hevc h.265 h.264 encoder",
-    "codec_check": "Probar los codecs",
-    "codec_check_also": "probar revisar driver falló roto encoder tarjeta gráfica gpu",
+    "codec_also": "av1 hevc h.265 h.264 encoder probar prueba driver falló roto tarjeta gráfica gpu",
     "frame_rate": "FPS",
     "frame_rate_also": "fps",
     "resolution": "Resolución",
@@ -145,6 +144,7 @@
     "activity": "Actividad",
     "activity_hint": "Lo que pasó en segundo plano.",
     "activity_also": "registro eventos errores",
+    "translation_also": "traducción traductor idioma créditos gracias",
     "own_values": "Grabación y audio por juego",
     "own_values_hint": "Los valores propios de un juego en vez de los predeterminados, en su página.",
     "own_values_also": "ajustes propios reemplazar",
@@ -219,6 +219,8 @@
     "packages": "{count} paquetes con los que está hecho Backspin.",
     "view_licence": "Ver la licencia de Backspin",
     "open_third_party": "Abrir las licencias de terceros",
+    "translated_by": "Traducido por {name}",
+    "open_page": "Abrir {name} en {site}",
     "open_logs": "Abrir los archivos de registro",
     "show_settings_file": "Mostrar el archivo de ajustes",
     "open_activity": "Abrir el registro de actividad",
@@ -797,16 +799,6 @@
   "language": {
     "system": "Idioma de Windows"
   },
-  "codec_check": {
-    "hint": "Graba una prueba corta con cada codec y la reproduce.",
-    "test": "Probar",
-    "not_run": "La prueba no pudo empezar.",
-    "failed": "Falló: {codecs}.",
-    "works": "Funciona: {codecs}.",
-    "missing": "Tu GPU no lo tiene: {codecs}.",
-    "in_use": "{codec} falló la prueba en esta GPU. Actualiza el driver y prueba otra vez.",
-    "use": "Usar {codec}"
-  },
   "setup": {
     "recommended": "Recomendado para tu PC.",
     "recommends": "Recomendado: {value}.",
@@ -848,5 +840,13 @@
     "long_budget": "Lo máximo que pueden ocupar las grabaciones de sesiones completas. Cuando se llena, se borran primero las más viejas.",
     "clean_up": "Borra los clips automáticos y las grabaciones largas cuando cumplen este tiempo, aunque quede espacio. Los que guardas tú nunca se borran.",
     "start_with_windows": "Backspin se abre solo, junto al reloj, cuando enciendes la PC. Así nunca se te olvida grabar."
+  },
+  "codec_test": {
+    "works": "funciona",
+    "broken": "no funciona",
+    "running": "en prueba",
+    "start": "Probar codecs",
+    "broken_now": "{wanted} no funciona aquí; se graba en {used}.",
+    "none_works": "Ningún codec funciona. Actualiza el driver."
   }
 }

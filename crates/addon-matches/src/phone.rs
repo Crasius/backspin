@@ -9,13 +9,14 @@
 //!   found. It only gives this one file, takes nothing, and ends with the sheet or after
 //!   [`LASTS`]. The address is never logged. Nothing leaves the network.
 
-use bsp_i18n::t;
+use bsp_i18n::{language, t};
+use std::cell::Cell;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -37,8 +38,6 @@ pub const FITTED: VideoAsk = VideoAsk::Preset {
 };
 /// How long the address answers at most.
 const LASTS: TimeSpan = TimeSpan::from_secs(30 * 60);
-/// How often the server looks for a phone, unless the sheet closes first.
-const LOOK: Duration = Duration::from_millis(50);
 /// How long a phone may take none of an answer.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// How long a request's head may take, however it comes.
@@ -65,21 +64,38 @@ pub enum Stage {
     Failed(String),
 }
 
+/// What the server waits for.
+enum Event {
+    Phone(TcpStream, IpAddr),
+    /// A phone has saved the whole video.
+    Saved,
+    /// The sheet closed.
+    Closed,
+    /// The door takes no phone any more.
+    Broken(io::Error),
+}
+
 /// A clip offered to a phone until this goes.
 pub struct Offer {
     stage: Arc<Mutex<Stage>>,
-    /// Nothing is ever sent: the other end hears that this is gone.
-    _open: Sender<()>,
+    post: Sender<Event>,
+}
+
+impl Drop for Offer {
+    fn drop(&mut self) {
+        // A server that ended by itself hears nothing.
+        let _over = self.post.send(Event::Closed);
+    }
 }
 
 impl Offer {
     /// Offers the clip at `video`, called `title`; `folder` takes the copy.
     pub fn start(video: PathBuf, title: String, folder: PathBuf) -> Self {
-        let (open, closed) = mpsc::channel();
-        let offer = Self { stage: Arc::new(Mutex::new(Stage::Preparing(0))), _open: open };
+        let (post, events) = mpsc::channel();
+        let offer = Self { stage: Arc::new(Mutex::new(Stage::Preparing(0))), post: post.clone() };
         let stage = Arc::clone(&offer.stage);
         let run = move || {
-            if let Err(sentence) = give(&video, &title, &folder, &stage, &closed) {
+            if let Err(sentence) = give(&video, &title, &folder, &stage, (&post, &events)) {
                 tracing::warn!("{sentence}");
                 set(&stage, Stage::Failed(sentence));
             }
@@ -108,19 +124,24 @@ pub fn clean(folder: &Path) {
     }
 }
 
-/// Makes the copy and serves it until the other end of `closed` is gone.
+/// Makes the copy and serves it until [`Event::Closed`].
 fn give(
     video: &Path,
     title: &str,
     folder: &Path,
     stage: &Mutex<Stage>,
-    closed: &Receiver<()>,
+    (post, events): (&Sender<Event>, &Receiver<Event>),
 ) -> Result<(), String> {
     let secret = bsp_events::gsi_config::new_token()
         .map_err(|error| t!("phone.no_random", error = error.to_string()))?;
     let home = home().ok_or(t!("phone.no_network"))?;
     let copy = folder.join(format!("{COPY}{}.mp4", bsp_model::ids::ClipId::new(&QpcClock)));
-    let is_wanted = || closed.try_recv() != Err(TryRecvError::Disconnected);
+    // Before the server runs nothing else is said.
+    let is_closed = Cell::new(false);
+    let is_wanted = || {
+        is_closed.set(is_closed.get() || matches!(events.try_recv(), Ok(Event::Closed)));
+        !is_closed.get()
+    };
     let mut progress = |done: u64, of: u64| {
         let percent = done.saturating_mul(100) / of.max(1);
         set(stage, Stage::Preparing(u8::try_from(percent).unwrap_or(100)));
@@ -132,7 +153,7 @@ fn give(
         }
         let listener = TcpListener::bind((home, 0));
         let listener = listener.map_err(|error| t!("phone.no_port", error = error.to_string()))?;
-        serve(&listener, &Shared::new(copy.clone(), title, &secret), stage, closed)
+        serve(&listener, &Shared::new(copy.clone(), title, &secret), stage, (post, events))
     });
     export::remove(&copy);
     served
@@ -153,9 +174,8 @@ fn home() -> Option<Ipv4Addr> {
 struct Shared {
     file: PathBuf,
     page: String,
-    /// "/<secret>"
+    /// `/<secret>`
     path: String,
-    is_saved: AtomicBool,
     /// The server ends: no answer goes on.
     is_over: AtomicBool,
     /// The devices whose requests are being answered, once for each request.
@@ -166,10 +186,12 @@ impl Shared {
     fn new(file: PathBuf, title: &str, secret: &str) -> Arc<Self> {
         let title = title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let page = include_str!("phone.html").replace("{path}", secret);
+        let page = page.replace("{lang}", language().tag).replace("{save}", t!("phone.page_save"));
+        let page = page.replace("{hint}", t!("phone.page_hint"));
         let page = page.replace("{title}", &title);
         let path = format!("/{secret}");
-        let (is_saved, is_over, open) = Default::default();
-        Arc::new(Self { file, page, path, is_saved, is_over, open })
+        let (is_over, open) = Default::default();
+        Arc::new(Self { file, page, path, is_over, open })
     }
 
     /// Whether a request of `device` has a place, which it then takes.
@@ -191,59 +213,94 @@ impl Shared {
     }
 }
 
-/// Answers phones at `listener` until the other end of `closed` is gone or [`LASTS`], then cuts
-/// off what is still being sent and waits for that.
+/// Takes phones at `listener` and hands them to `post` until the server is over, which a last
+/// connection of its own tells it ([`serve`]).
+fn take_phones(listener: &TcpListener, shared: &Shared, post: &Sender<Event>) {
+    loop {
+        let event = match listener.accept() {
+            _ if shared.is_over.load(Ordering::Acquire) => return,
+            Ok((stream, device)) => Event::Phone(stream, device.ip()),
+            // A phone that went away before it was taken.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => Event::Broken(error),
+        };
+        let is_last = matches!(event, Event::Broken(_));
+        if post.send(event).is_err() || is_last {
+            return;
+        }
+    }
+}
+
+/// Answers phones at `listener` until [`Event::Closed`] or [`LASTS`], then cuts off what is still
+/// being sent and waits for that.
 fn serve(
     listener: &TcpListener,
     shared: &Arc<Shared>,
     stage: &Mutex<Stage>,
-    closed: &Receiver<()>,
+    (post, events): (&Sender<Event>, &Receiver<Event>),
 ) -> Result<(), String> {
+    let no_answer = |error: io::Error| t!("phone.no_answer", error = error.to_string());
+    let address = listener.local_addr().map_err(no_answer)?;
+    let code = QrCode::encode_text(&format!("http://{address}{}", shared.path), QrCodeEcc::Medium);
+    let code = Arc::new(code.map_err(|_| t!("phone.no_code").to_owned())?);
+    set(stage, Stage::Waiting(Arc::clone(&code)));
     let (answers, all_done) = mpsc::channel();
-    let ended = accept(listener, shared, stage, closed, &answers);
-    shared.is_over.store(true, Ordering::Release);
+    let ended = std::thread::scope(|scope| {
+        let take = || take_phones(listener, shared, post);
+        std::thread::Builder::new()
+            .name("phone door".to_owned())
+            .spawn_scoped(scope, take)
+            .map_err(no_answer)?;
+        let ended = answer_all(shared, (stage, &code), (post, events), &answers);
+        shared.is_over.store(true, Ordering::Release);
+        // Wakes the door; where it fails, a phone waits there already and does the same.
+        let _woken = TcpStream::connect(address);
+        ended
+    });
     drop(answers);
     // Every answer holds the other end, and none outlasts the patience with a phone.
     let _over = all_done.recv_timeout(PATIENCE);
     ended
 }
 
-fn accept(
-    listener: &TcpListener,
+/// Answers each phone on a thread of its own until the sheet closed or the time is up.
+fn answer_all(
     shared: &Arc<Shared>,
-    stage: &Mutex<Stage>,
-    closed: &Receiver<()>,
+    (stage, code): (&Mutex<Stage>, &Arc<QrCode>),
+    (post, events): (&Sender<Event>, &Receiver<Event>),
     answers: &Sender<()>,
 ) -> Result<(), String> {
-    let address = listener.local_addr().and_then(|at| listener.set_nonblocking(true).map(|()| at));
-    let address = address.map_err(|error| t!("phone.no_answer", error = error.to_string()))?;
-    let code = QrCode::encode_text(&format!("http://{address}{}", shared.path), QrCodeEcc::Medium);
-    let code = Arc::new(code.map_err(|_| t!("phone.no_code").to_owned())?);
-    set(stage, Stage::Waiting(Arc::clone(&code)));
     let until = QpcClock.now() + LASTS;
     loop {
-        if closed.try_recv() == Err(TryRecvError::Disconnected) {
-            return Ok(());
-        }
-        if QpcClock.now() >= until {
-            return Err(t!("phone.expired").to_owned());
-        }
-        if shared.is_saved.swap(false, Ordering::AcqRel) {
-            set(stage, Stage::Saved(Arc::clone(&code)));
-        }
-        let Ok((stream, device)) = listener.accept() else {
-            // The next round hears whether it closed.
-            let _is_open = closed.recv_timeout(LOOK);
-            continue;
+        let left = u64::try_from((until - QpcClock.now()).as_millis()).unwrap_or(0);
+        let (stream, device) = match events.recv_timeout(Duration::from_millis(left)) {
+            Ok(Event::Phone(stream, device)) => (stream, device),
+            Ok(Event::Saved) => {
+                set(stage, Stage::Saved(Arc::clone(code)));
+                continue;
+            }
+            Ok(Event::Closed) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Ok(Event::Broken(error)) => {
+                return Err(t!("phone.no_answer", error = error.to_string()));
+            }
+            Err(RecvTimeoutError::Timeout) => return Err(t!("phone.expired").to_owned()),
         };
-        let device = device.ip();
         if !shared.takes(device) {
             continue;
         }
-        let (of_request, done) = (Arc::clone(shared), answers.clone());
+        let (of_request, post, done) = (Arc::clone(shared), post.clone(), answers.clone());
         let run = move || {
             // A phone that goes away in the middle is no fault.
-            if let Err(error) = answer(stream, &of_request) {
+            if let Err(error) = answer(stream, &of_request, &post) {
                 tracing::debug!("A phone's request ended: {error}");
             }
             of_request.leaves(device);
@@ -256,10 +313,13 @@ fn accept(
 }
 
 /// Reads one request and answers it.
-fn answer(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
+fn answer(mut stream: TcpStream, shared: &Shared, post: &Sender<Event>) -> io::Result<()> {
     stream.set_write_timeout(Some(PATIENCE))?;
-    let Some(head) = head(&mut stream)? else { return Ok(()) };
+    let mut read = |patience, some: &mut [u8]| {
+        stream.set_read_timeout(Some(patience))?;
+        stream.read(some)
+    };
+    let Some(head) = head(&mut read, &QpcClock)? else { return Ok(()) };
     let mut words = head.lines().next().unwrap_or_default().split(' ');
     let (method, target) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
     let has_body = match method {
@@ -311,7 +371,8 @@ fn answer(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
                     at += sent;
                 }
                 if saves && at == length {
-                    shared.is_saved.store(true, Ordering::Release);
+                    // Before the phone sees the end of it.
+                    let _over = post.send(Event::Saved);
                 }
             }
             Ok(())
@@ -329,17 +390,19 @@ fn say(stream: &mut TcpStream, status: &str, more: &str, body: &[u8]) -> io::Res
     stream.write_all(body)
 }
 
-/// A request's head; `None` when it is no text, too long, too slow or cut off.
-fn head(stream: &mut TcpStream) -> io::Result<Option<String>> {
+/// Reads into the buffer for at most the time given.
+type ReadFor<'a> = dyn FnMut(Duration, &mut [u8]) -> io::Result<usize> + 'a;
+
+/// A request's head; `None` when it is no text, too long, too slow by `clock` or cut off.
+fn head(read: &mut ReadFor<'_>, clock: &dyn Clock) -> io::Result<Option<String>> {
     let (mut head, mut some) = (Vec::new(), [0; 1024]);
-    let until = QpcClock.now() + HEARS;
+    let until = clock.now() + HEARS;
     while !head.windows(4).any(|end| end == b"\r\n\r\n") {
-        let left = u64::try_from((until - QpcClock.now()).as_millis()).unwrap_or(0);
+        let left = u64::try_from((until - clock.now()).as_millis()).unwrap_or(0);
         if left == 0 {
             return Ok(None);
         }
-        stream.set_read_timeout(Some(Duration::from_millis(left)))?;
-        let read = stream.read(&mut some)?;
+        let read = read(Duration::from_millis(left), &mut some)?;
         if read == 0 || head.len() + read > HEAD {
             return Ok(None);
         }
@@ -363,7 +426,7 @@ fn part(asked: Option<&str>, length: u64) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::RecvTimeoutError;
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
     use super::*;
 
@@ -376,9 +439,9 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let shared = Shared::new(file.clone(), "Ahri <5/1/7> & co", "secret");
         let stage = Arc::new(Mutex::new(Stage::Preparing(0)));
-        let (open, closed) = mpsc::channel();
-        let told = Arc::clone(&stage);
-        let server = std::thread::spawn(move || serve(&listener, &shared, &told, &closed));
+        let (post, events) = mpsc::channel();
+        let (told, open) = (Arc::clone(&stage), post.clone());
+        let server = std::thread::spawn(move || serve(&listener, &shared, &told, (&post, &events)));
         let answers = requests.iter().map(|request| {
             let mut stream = TcpStream::connect(address).unwrap();
             write!(stream, "{request}\r\nHost: x\r\n\r\n").unwrap();
@@ -387,10 +450,7 @@ mod tests {
             all
         });
         let answers = answers.collect();
-        // A last look tells what the requests did.
-        let (_wait, never) = mpsc::channel::<()>();
-        assert_eq!(never.recv_timeout(LOOK * 4), Err(RecvTimeoutError::Timeout));
-        drop(open);
+        open.send(Event::Closed).unwrap();
         server.join().unwrap().unwrap();
         std::fs::remove_file(file).unwrap();
         let stage = stage.lock().unwrap().clone();
@@ -438,17 +498,18 @@ mod tests {
         assert!(matches!(stage, Stage::Saved(_)));
     }
 
-    /// A server of `length` zeros at its address, until the first of the ends is dropped; the
-    /// second hears that it ended.
-    fn server(name: &str, length: u64) -> (std::net::SocketAddr, Sender<()>, Receiver<()>) {
+    /// A server of `length` zeros at its address, until the first of the ends says that the sheet
+    /// closed; the second hears that it ended.
+    fn server(name: &str, length: u64) -> (std::net::SocketAddr, Sender<Event>, Receiver<()>) {
         let file = std::env::temp_dir().join(format!("bsp-{name}-{}.mp4", std::process::id()));
         File::create(&file).unwrap().set_len(length).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
-        let ((open, closed), (ends, ended)) = (mpsc::channel(), mpsc::channel());
+        let ((post, events), (ends, ended)) = (mpsc::channel(), mpsc::channel());
+        let open = post.clone();
         std::thread::spawn(move || {
             let shared = Shared::new(file.clone(), "", "secret");
-            serve(&listener, &shared, &Mutex::new(Stage::Preparing(0)), &closed).unwrap();
+            serve(&listener, &shared, &Mutex::new(Stage::Preparing(0)), (&post, &events)).unwrap();
             std::fs::remove_file(file).unwrap();
             drop(ends);
         });
@@ -461,39 +522,49 @@ mod tests {
         let mut stream = TcpStream::connect(address).unwrap();
         write!(stream, "GET /secret/clip.mp4?save HTTP/1.1\r\n\r\n").unwrap();
         stream.read_exact(&mut [0; 4096]).unwrap();
-        drop(open);
+        open.send(Event::Closed).unwrap();
         let rest = io::copy(&mut stream, &mut io::sink()).unwrap_or(0);
         assert!(rest < 200 * 1024 * 1024, "{rest} more bytes came");
-        let end = ended.recv_timeout(Duration::from_secs(5));
-        assert_eq!(end, Err(RecvTimeoutError::Disconnected), "and the copy is gone");
+        assert!(ended.recv().is_err(), "and the copy is gone");
     }
 
     #[test]
-    fn a_silent_device_keeps_no_place() {
-        let (address, _open, _) = server("silent", 10);
+    fn one_device_has_its_places_and_no_more() {
+        let (address, open, ended) = server("silent", 10);
         let silent: Vec<_> = (0..EACH).map(|_| TcpStream::connect(address).unwrap()).collect();
-        let ask = || {
-            let mut stream = TcpStream::connect(address).unwrap();
-            let mut all = String::new();
-            // One the server turned away may fail to send already.
-            let _turned_away = write!(stream, "HEAD /secret HTTP/1.1\r\n\r\n")
-                .and_then(|()| stream.read_to_string(&mut all));
-            all
+        let mut stream = TcpStream::connect(address).unwrap();
+        let mut all = String::new();
+        // One the server turned away may fail to send already.
+        let _turned_away = write!(stream, "HEAD /secret HTTP/1.1\r\n\r\n")
+            .and_then(|()| stream.read_to_string(&mut all));
+        assert_eq!(all, "");
+        drop(silent);
+        open.send(Event::Closed).unwrap();
+        assert!(ended.recv().is_err());
+    }
+
+    #[test]
+    fn a_place_is_free_again_after_its_request() {
+        let shared = Shared::new(PathBuf::new(), "", "secret");
+        let device = |last| IpAddr::V4(Ipv4Addr::new(192, 168, 1, last));
+        assert!((0..EACH).all(|_| shared.takes(device(1))) && !shared.takes(device(1)));
+        assert!((EACH..AT_ONCE).all(|_| shared.takes(device(2))) && !shared.takes(device(3)));
+        shared.leaves(device(1));
+        assert!(shared.takes(device(1)));
+    }
+
+    #[test]
+    fn a_device_that_sends_letter_by_letter_does_not_last_longer() {
+        let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let mut waits = Vec::new();
+        let mut read = |patience: Duration, some: &mut [u8]| {
+            waits.push(patience.as_secs());
+            clock.advance(TimeSpan::from_secs(1));
+            some[0] = b'x';
+            Ok(1)
         };
-        assert_eq!(ask(), "", "one device has its places and no more");
-        for mut stream in silent {
-            // Letter by letter it does not last longer either.
-            let begun = QpcClock.now();
-            while QpcClock.now() - begun < TimeSpan::from_secs(6) {
-                if stream.write_all(b"x").is_err() {
-                    break;
-                }
-                let (_wait, never) = mpsc::channel::<()>();
-                assert_eq!(never.recv_timeout(LOOK), Err(RecvTimeoutError::Timeout));
-            }
-            assert!(QpcClock.now() - begun < TimeSpan::from_secs(6));
-        }
-        assert!(ask().starts_with("HTTP/1.1 200 OK"));
+        assert_eq!(head(&mut read, &clock).unwrap(), None);
+        assert_eq!(waits, [4, 3, 2, 1], "each letter has what is left of the whole");
     }
 
     #[test]

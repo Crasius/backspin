@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 
 use bsp_i18n::t;
 use bsp_input::LogReader;
+use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{
     DeviceInfo, GpuInfo, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
 };
@@ -172,6 +173,10 @@ impl Pipeline for Engine {
 
     fn gpus(&self) -> Vec<GpuInfo> {
         self.shared.devices.gpus()
+    }
+
+    fn set_tested_gpus(&mut self, tested: &[TestedGpu]) {
+        self.shared.devices.set_tested(tested);
     }
 
     fn shutdown(self: Box<Self>) {

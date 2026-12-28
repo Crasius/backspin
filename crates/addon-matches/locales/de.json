@@ -99,6 +99,8 @@
     "not_opened": "Die Seite öffnete sich nicht: {error}."
   },
   "phone": {
+    "page_save": "Auf diesem Handy speichern",
+    "page_hint": "Auf dem iPhone landet es in „Dateien“. Lass das Fenster von Backspin offen, bis es gespeichert ist.",
     "windows": "Wenn Windows fragt, erlaube Backspin Matches in deinem Netzwerk. Nutze das nur in einem Netzwerk, dem du vertraust: Das Video ist unterwegs nicht verschlüsselt.",
     "preparing": "Kopie für das Handy wird erstellt: {percent} %",
     "scan": "Scanne das mit der Kamera des Handys, im selben WLAN.",

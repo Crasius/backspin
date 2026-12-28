@@ -11,6 +11,7 @@
     "keyboards": "Tastaturen mit analogen Tasten auflisten",
     "programs": "Laufende Programme auflisten",
     "record_game": "Spiel aufnehmen",
+    "test_codecs": "Codecs testen",
     "unknown": "Unbekannter Befehl"
   }
 }

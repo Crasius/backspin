@@ -26,6 +26,8 @@
 //!   `IntegrationsChanged` is kept and goes to every app (`Notice::Integrations`; the pipeline
 //!   sends it on a change only, at most once a second), `MicLevel` goes to every app
 //!   (`Notice::MicLevel`, at most 20 a second while the meter runs).
+//! - The codec test's steps from the `bsp-codecs` thread, which runs once per graphics card and
+//!   driver while no game does, and when an app asks (`TestCodecs`; submodule `codecs`).
 //! - The running programs from the `bsp-programs` thread (`ControlMsg::RunningPrograms`): to
 //!   every app that asked since the listing started, the thread joined.
 //! - Sleep, resume, lock and unlock from the window thread: the pipeline shuts down while the
@@ -69,6 +71,7 @@ use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
 use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipKind;
+use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{AnalogKeyboard, Pipeline, PipelineCommand, PipelineEvent, PipelineSink};
 use bsp_model::game::{DetectedGame, GameIntegration};
 use bsp_model::settings::{HotkeyAction, HotkeySettings, RecordingSettings, Settings};
@@ -82,11 +85,14 @@ use tracing::{debug, error, info, warn};
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::tray::TrayView;
 
+pub mod codecs;
 mod games;
 mod presence;
 mod programs;
 mod status;
 
+pub use codecs::CodecStep;
+use codecs::check::TestCodecs;
 use presence::Presence;
 pub use presence::PresenceEvent;
 pub use programs::ListPrograms;
@@ -158,6 +164,10 @@ pub struct ControlSetup {
     pub input: Option<LogReader>,
     /// Lists the programs that draw with the GPU now (submodule `programs`).
     pub programs: ListPrograms,
+    /// Tries the codecs of a graphics card (submodule `codecs`).
+    pub codecs: Arc<dyn TestCodecs>,
+    /// What the codec tests before this start found ([`codecs::load`]).
+    pub tested: Vec<TestedGpu>,
 }
 
 /// The longest replay buffer `settings` ask for: the all-games value or a game's own.
@@ -211,6 +221,7 @@ pub struct ControlLoop {
     programs: ListPrograms,
     /// The running-programs listing that runs, with the apps that asked.
     listing: programs::Listing,
+    codecs: codecs::Codecs,
     pipeline: Option<Box<dyn Pipeline>>,
     /// The pipeline's last integration status; `None` until it sent one.
     integrations: Option<Vec<GameIntegration>>,
@@ -236,6 +247,7 @@ impl ControlLoop {
             input: setup.input,
             programs: setup.programs,
             listing: programs::Listing::default(),
+            codecs: codecs::Codecs::new(setup.codecs, setup.tested),
             pipeline: None,
             integrations: None,
             keyboards: None,
@@ -246,7 +258,8 @@ impl ControlLoop {
     }
 
     /// Starts the pipeline, then handles messages until `Shutdown` or Quit, then shuts the
-    /// pipeline down, joins a running-programs listing and only then lets the desktop go: the window thread's session end waits
+    /// pipeline down, ends a codec test, joins a running-programs
+    /// listing and only then lets the desktop go: the window thread's session end waits
     /// for exactly that (`crate::shell`).
     pub fn run(mut self) {
         self.start_pipeline();
@@ -268,6 +281,7 @@ impl ControlLoop {
             info!("stopping the recording pipeline");
             pipeline.shutdown();
         }
+        self.codecs.shut_down();
         self.listing.join();
         drop(self.desktop);
     }
@@ -285,6 +299,7 @@ impl ControlLoop {
             Ok(mut pipeline) => {
                 // Before the settings, so the first scan knows the remembered games.
                 pipeline.command(PipelineCommand::RememberedGames(self.detected.clone()));
+                pipeline.set_tested_gpus(self.codecs.tested());
                 pipeline.apply_settings(&self.settings);
                 self.pipeline = Some(pipeline);
                 self.report.failure = None;
@@ -332,6 +347,7 @@ impl ControlLoop {
                 }
             }
             ControlMsg::RunningPrograms(list) => programs::on_listed(self, list),
+            ControlMsg::CodecTest(step) => codecs::on_step(self, step),
         }
         Flow::Continue
     }
@@ -410,7 +426,10 @@ impl ControlLoop {
                 None => self.fail(Some(client), what, &self.report.not_running()),
             },
             Command::ListGpus => match &self.pipeline {
-                Some(pipeline) => self.send(client, &Notice::Gpus(pipeline.gpus())),
+                Some(pipeline) => {
+                    self.send(client, &Notice::Gpus(pipeline.gpus()));
+                    codecs::on_listed(self);
+                }
                 None => self.fail(Some(client), what, &self.report.not_running()),
             },
             Command::ListDetectedGames => {
@@ -433,6 +452,7 @@ impl ControlLoop {
                 info!("{verb} {} (app)", game.as_str());
                 games::set_recording(self, Some((client, what)), game, record);
             }
+            Command::TestCodecs { ref gpu } => codecs::ask(self, client, gpu.clone()),
             Command::ListAnalogKeyboards => {
                 // Without a list yet, the thread's first one is on its way to every app.
                 if let Some(list) = &self.keyboards {
@@ -507,6 +527,7 @@ impl ControlLoop {
 
     fn apply(&mut self, settings: Settings) {
         let hotkeys_changed = settings.hotkeys != self.settings.hotkeys;
+        let gpu_changed = settings.general.gpu != self.settings.general.gpu;
         self.settings = settings;
         // Before anything is said: the refresh below then rebuilds the tray in this language.
         bsp_i18n::set_language(self.settings.general.language.over(self.system));
@@ -523,6 +544,9 @@ impl ControlLoop {
             None => self.start_pipeline(),
         }
         self.refresh_status(true);
+        if gpu_changed {
+            codecs::look(self);
+        }
     }
 
     /// The recorder's whole part in the add-ons besides answering their status questions: it
@@ -560,6 +584,7 @@ impl ControlLoop {
         if let Some(state) = state {
             presence::resume_recording(self, &state);
         }
+        codecs::follow(self);
     }
 
     /// Sends the status once a second while a game runs; tries a start that is due.

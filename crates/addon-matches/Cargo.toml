@@ -53,5 +53,6 @@ ureq.workspace = true
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-media = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

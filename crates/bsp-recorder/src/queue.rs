@@ -3,7 +3,8 @@
 //! lock around the pipeline.
 //!
 //! Producers: the window thread (hotkeys, tray, presence and device changes), the `bsp-analog`
-//! thread (its keyboards, on a change only), the `bsp-programs` thread (one list per listing), the IPC dispatch thread (app commands, stamped
+//! thread (its keyboards, on a change only), the `bsp-programs` thread (one list per listing), the
+//! `bsp-codecs` thread (at most seven steps per test), the IPC dispatch thread (app commands, stamped
 //! by [`ControlQueue::ipc_forwarder`]) and the pipeline's threads (events, through
 //! [`ControlQueue::pipeline_sink`]). None of them ever waits: [`ControlQueue::push`] takes the
 //! lock for one push into storage reserved up front, so a pipeline thread pays a copy, never an
@@ -11,7 +12,8 @@
 //!
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
-//!   `GameRemembered`, `IntegrationsChanged`), a running-programs list and the user's presence
+//!   `GameRemembered`, `IntegrationsChanged`), a running-programs list, a codec test's steps (a
+//!   lost end would leave the test running for ever) and the user's presence
 //!   changes (sleep, resume, lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
 //!   integration list or a lock is not lost to a burst of input. The engine sends a list only
 //!   when it changed, so a lost one would stay stale until the next change; Windows sends a lock
@@ -37,7 +39,7 @@ use bsp_model::game::GameId;
 use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, Timestamp};
 
-use crate::control::PresenceEvent;
+use crate::control::{CodecStep, PresenceEvent};
 
 /// Messages queued before input is refused. Our own limit: the control thread handles a message
 /// in microseconds, so 64 waiting means it is stuck.
@@ -89,6 +91,9 @@ pub enum ControlMsg {
     /// The programs that draw with the GPU now, from the `bsp-programs` thread's listing
     /// (`crate::control`, submodule `programs`).
     RunningPrograms(Vec<RunningProgram>),
+    /// A step of the codec test, from its `bsp-codecs` thread (`crate::control`, submodule
+    /// `codecs`).
+    CodecTest(CodecStep),
 }
 
 impl ControlMsg {
@@ -107,6 +112,7 @@ impl ControlMsg {
                     | PipelineEvent::IntegrationsChanged(_)
             ) | Self::Presence(_)
                 | Self::RunningPrograms(_)
+                | Self::CodecTest(_)
         )
     }
 }

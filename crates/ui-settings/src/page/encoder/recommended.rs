@@ -4,11 +4,11 @@
 //! They keep clips small: a player shares them more than he studies them.
 //!
 //! - **Codec**: HEVC where it recorded and played back in the test, for small files that play in
-//!   most places; else the first of [`ORDER`] that did. Untested, the same by what the encoder
+//!   most places; else the first of `ORDER` that did. Untested, the same by what the encoder
 //!   offers.
-//! - **Picture**: the tallest of [`PRESETS`] at [`FRAME_RATE`] that the screen shows and that stays
-//!   within [`MOST`].
-//! - **Replay buffer**: in RAM where it takes little of it ([`storage`]), else on the SSD.
+//! - **Picture**: the tallest of `PRESETS` at `FRAME_RATE` that the screen shows and that stays
+//!   within `MOST`.
+//! - **Replay buffer**: in RAM where it takes little of it (`storage`), else on the SSD.
 //!
 //! A first start takes them on its own once the recorder tested the card ([`first_start`]), each only
 //! where the user has not chosen yet. The recorder tests no codec beside a game, so a setup that ends

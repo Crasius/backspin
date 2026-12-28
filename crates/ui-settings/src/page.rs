@@ -21,17 +21,13 @@ pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
 
-use std::sync::Arc;
-
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
-use bsp_model::time::Clock;
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
-use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::GameUsage;
 use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
@@ -141,20 +137,6 @@ pub struct SettingsPage {
     pub(crate) places: addons::Places,
 }
 
-/// A new page's activity log, which names a settings file that did not load as it is.
-fn first_activity(
-    clock: Arc<dyn Clock>,
-    utc_offset_minutes: i32,
-    note: Option<&LoadNote>,
-    paths: &AppPaths,
-) -> ActivityLog {
-    let mut activity = ActivityLog::new(clock, utc_offset_minutes);
-    if let Some(note) = note {
-        activity.push(Level::Warning, crate::activity::load_note(note, paths));
-    }
-    activity
-}
-
 impl SettingsPage {
     pub fn new(setup: Setup) -> Self {
         let Setup {
@@ -177,7 +159,8 @@ impl SettingsPage {
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
-        let activity = first_activity(clock, utc_offset_minutes, load.note.as_ref(), &paths);
+        let activity =
+            crate::activity::opened(clock, utc_offset_minutes, load.note.as_ref(), &paths);
         let detected_games = games_file::read(&paths);
         let texts = Texts::build(&Inputs {
             settings: &draft,

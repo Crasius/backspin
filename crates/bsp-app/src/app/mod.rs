@@ -40,7 +40,6 @@ use bsp_ipc::Notice;
 use bsp_model::game::GameId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
-use bsp_store::json_file::JsonLoad;
 use bsp_store::library::view::storage_by_game;
 use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, pos2};
 use ui_base::frame_stats::FrameStats;
@@ -48,7 +47,7 @@ use ui_base::platform::{self, PlacedWindow, WindowPlacement, title_bar};
 use ui_base::runtime::Background;
 use ui_editor::EditorAction;
 use ui_library::{Library, Sources, View};
-use ui_settings::{Frames, Level, LibraryClip, SettingsPage, Setup};
+use ui_settings::{Frames, LibraryClip, SettingsPage, Setup};
 use ui_theme::theme::{self, tokens};
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
@@ -234,7 +233,7 @@ impl App {
             sources,
             state_file: StateFile::new(paths.ui_state_file(), ui_state.value.clone()),
             paths,
-            settings: settings_page(setup, &ui_state),
+            settings: setup::settings_page(setup, &ui_state),
             setup: (!ui_state.value.setup_seen).then_some(setup::Step::Welcome(None)),
             history: History::new(Page::Library),
             section: Section::Recording,
@@ -673,19 +672,6 @@ fn dress_window(
 /// The GL renderer the frame statistics name; the default without GL (tests).
 fn renderer(cc: &eframe::CreationContext<'_>) -> platform::gl::Renderer {
     cc.gl.as_deref().map(platform::gl::renderer).unwrap_or_default()
-}
-
-/// The settings page on `setup`, its activity log naming a UI state file that could not be read;
-/// on a first start it sets itself up for the PC (`setup`).
-fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage {
-    let mut page = SettingsPage::new(setup);
-    if !ui_state.value.setup_seen {
-        ui_settings::recommended::first_start(&mut page);
-    }
-    if let Some(note) = &ui_state.note {
-        page.log(Level::Warning, ui_state::state_note(note));
-    }
-    page
 }
 
 /// The add-on host on what `parts` found, waking the app when a link or a view has news.

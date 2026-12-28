@@ -23,12 +23,15 @@ use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::codec_test::CodecVerdict;
 use bsp_model::settings::HotkeyAction;
+use bsp_store::json_file::JsonLoad;
 use egui::accesskit::Role;
 use egui::{
     Align, Align2, Color32, Context, FontId, Layout, Rect, Response, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use ui_settings::{CodecTest, SettingsPage, SetupPage, codec_test, quick, recommended};
+use ui_settings::{
+    CodecTest, Level, SettingsPage, Setup, SetupPage, codec_test, quick, recommended,
+};
 use ui_theme::text::wrapped;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
@@ -38,6 +41,7 @@ use ui_widgets::layout::panel;
 
 use super::link::Link;
 use super::nav::{Move, Page};
+use super::ui_state::{self, UiState};
 use super::{App, actions};
 
 /// The codecs the welcome tests, with what each is good for, in short and in full.
@@ -125,6 +129,19 @@ pub enum Asked {
     Skip,
     Back,
     Next,
+}
+
+/// The settings page on `setup`, its activity log naming a UI state file that could not be read;
+/// on a first start it sets itself up for the PC (module doc).
+pub fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage {
+    let mut page = SettingsPage::new(setup);
+    if !ui_state.value.setup_seen {
+        recommended::first_start(&mut page);
+    }
+    if let Some(note) = &ui_state.note {
+        page.log(Level::Warning, ui_state::state_note(note));
+    }
+    page
 }
 
 /// Shows the setup again: it changes nothing on its own.

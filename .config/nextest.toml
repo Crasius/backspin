@@ -13,6 +13,11 @@ final-status-level = "slow"
 failure-output = "immediate-final"
 slow-timeout = { period = "1s", terminate-after = 1800 }
 
+# The GitHub workflow (NEXTEST_PROFILE). No guard suspends its runner, whose slowest test takes six
+# seconds, so a test that hangs ends after two minutes there.
+[profile.ci]
+slow-timeout = { period = "1s", terminate-after = 120 }
+
 # Give the race on one sidecar an early start so other tests can run during its
 # disk operations. The setup test runs the actual installer.
 [[profile.default.overrides]]

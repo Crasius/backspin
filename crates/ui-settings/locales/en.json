@@ -801,6 +801,7 @@
   },
   "setup": {
     "recommended": "Recommended for this PC.",
+    "recommended_codec": "Recommended. Also {others}.",
     "recommends": "Recommended: {value}.",
     "screen": "{width} x {height} at {hz} Hz",
     "screen_only": "{width} x {height}",

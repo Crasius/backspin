@@ -112,7 +112,8 @@
     "clean_up_also": "löschen alter tage",
     "places": "Kopien außerhalb dieses PCs",
     "places_also": "cloud hochladen backup sicherung online netzwerkfreigabe nas s3",
-    "move_also": "umziehen übertragen kopieren speicher ort cloud netzwerkfreigabe nas s3",
+    "move_hint": "Von einem Speicherort auf diesen PC, in einen Ordner oder in einen anderen Speicher.",
+    "move_also": "umziehen übertragen kopieren zurückholen alle herunterladen exportieren export sichern kündigen abo speicher ort cloud netzwerkfreigabe nas s3 usb",
     "start_with_windows": "Mit Windows starten",
     "start_with_windows_hint": "Startet im Infobereich, bereit zur Aufnahme.",
     "start_with_windows_also": "autostart",
@@ -524,7 +525,6 @@
     "open": "Öffnen",
     "edit": "Bearbeiten",
     "done": "Fertig",
-    "start": "Starten",
     "undo": "Rückgängig",
     "redo": "Wiederholen",
     "reset": "Zurücksetzen",
@@ -582,18 +582,6 @@
     "board": "aufgenommene Tasten",
     "none": "Keine",
     "left_hand": "Linke Hand"
-  },
-  "move": {
-    "keep": "Behalten",
-    "delete": "Löschen",
-    "from": "Von",
-    "to": "Nach",
-    "copies": "Kopien in {place}",
-    "checked": "Sobald in {place} eine geprüfte Kopie liegt.",
-    "when": "Nur solange Backspin offen ist und kein Spiel läuft.",
-    "start": "Verschieben der Clips starten",
-    "yes": "Verschieben und löschen",
-    "moved": "Clips verschoben"
   },
   "overlay": {
     "edit": "Overlay-Editor öffnen",
@@ -788,7 +776,8 @@
     "hint": "Versuch ein anderes Wort, etwa Mikrofon, Bitrate oder Ordner.",
     "title": "Suchergebnisse",
     "none": "Keine Einstellung passt zu „{query}“.",
-    "open": "{page} für {row} öffnen"
+    "open": "{page} für {row} öffnen",
+    "open_move": "Clips verschieben öffnen"
   },
   "language": {
     "system": "Sprache von Windows"

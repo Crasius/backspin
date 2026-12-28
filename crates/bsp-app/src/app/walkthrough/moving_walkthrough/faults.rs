@@ -1,28 +1,27 @@
 //! Moves that something disturbs: a copy that is recorded and not there, a place that does not
 //! answer, one that is switched off, the user's own rename and delete, a file that does not read.
 
-use bsp_addon::message::status::Status;
+use std::sync::Arc;
 
-use super::*;
+use bsp_addon::message::FromAddon;
+use bsp_addon::message::action::{
+    CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
+};
+use bsp_addon::message::status::{Activity, Status};
+use bsp_model::addon::AddonId;
+use bsp_model::ids::ClipId;
+
+use super::DELETING;
+use super::yard::*;
 use crate::app::addons::moving::holds;
 use crate::app::addons::moving::writes::MOVING;
-
-fn pick(stage: &mut Stage, field: &str, place: &str) {
-    stage.harness.get_by_role_and_label(Role::ComboBox, field).click();
-    stage.settle();
-    stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, place).click();
-    stage.settle();
-}
+use crate::app::nav::Page;
+use crate::app::walkthrough::Stage;
 
 fn switch(stage: &mut Stage, place: &str, on: bool) {
     let now = stage.harness.ctx.input(|input| input.time);
     stage.harness.state_mut().settings.set_addon(AddonId::new(place).unwrap(), on, now);
     stage.harness.step();
-}
-
-/// The clip `n` is held by the step the yard hangs at.
-fn until_hangs(stage: &mut Stage, yard: &Yard) {
-    stage.until_outside("the step", || yard.held.lock().unwrap().is_some());
 }
 
 /// Regression: the clip's files name a copy in the second place that is not there (its folder,
@@ -38,15 +37,15 @@ fn a_copy_that_is_only_recorded_is_made_before_the_other_one_goes() {
         yard.clip(&world, 1, S3, is_here);
         record(&yard.entry(1), CLOUD, true);
         let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-        pick(&mut stage, "From", S3_NAME);
-        assert!(has(&stage, "1 clip is in Backspin Cloud already. Backspin checks that"));
-        stage.audit("the plan of a move with recorded copies");
+        choose(&mut stage, CLOUD_NAME, deletes);
+        assert!(has(&stage, "1 clip is there already. Backspin checks that"));
+        stage.audit("the window of a move with recorded copies");
+        let (label, _) = main_button(&stage).unwrap();
+        press(&mut stage, &label);
         if deletes {
-            start_and_delete(&mut stage);
-        } else {
-            press(&mut stage, START);
+            press(&mut stage, "Move and delete");
         }
-        until_says(&mut stage, "Every clip is moved.");
+        until_says(&mut stage, if deletes { MOVED } else { COPIED });
         stage.settle();
         let mut steps = vec![at(CLOUD, CHECK_COPY, 1), at(CLOUD, UPLOAD_NOW, 1)];
         if !is_here {
@@ -74,9 +73,8 @@ fn a_place_that_gives_no_answer_is_waited_for() {
     yard.there.lock().unwrap().insert((CLOUD.to_owned(), 1));
     yard.mood().fails.insert(at(CLOUD, CHECK_COPY, 1), "You are offline.");
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    pick(&mut stage, "From", S3_NAME);
-    start_and_delete(&mut stage);
-    let silent = "Backspin Cloud did not say whether it has the clip, so the move waits. You are";
+    begin(&mut stage, CLOUD_NAME, true);
+    let silent = "Backspin Cloud did not say whether it has the clip, so Backspin waits. You are";
     until_says(&mut stage, silent);
     stage.audit("a move that waits for an answer");
     stage.until_outside("it asks again", || yard.log.lock().unwrap().len() >= 3);
@@ -84,41 +82,14 @@ fn a_place_that_gives_no_answer_is_waited_for() {
     // Stop does not wait for the answer.
     until_says(&mut stage, silent);
     press(&mut stage, STOP);
-    until_says(&mut stage, "Stopped. The clips that are left stay where they are.");
+    until_says(&mut stage, STOPPED);
     assert_eq!(yard.state(1).1.len(), 2, "both copies are there");
     yard.asked();
     yard.mood().fails.clear();
     press(&mut stage, GO_ON);
-    until_says(&mut stage, "Every clip is moved.");
+    until_says(&mut stage, MOVED);
     stage.settle();
     assert_eq!(yard.asked(), [at(CLOUD, CHECK_COPY, 1), at(S3, DELETE_REMOTE, 1)]);
-}
-
-/// Regression: the second place's yes was kept while a game ran, and the delete hours later went by
-/// it. The object went in that time: it is asked again, and the clip goes up again.
-#[test]
-fn an_answer_does_not_outlast_a_wait() {
-    let (world, yard) = (world("moving-old-proof", &[S3, CLOUD]), Yard::new());
-    yard.clip(&world, 1, S3, true);
-    yard.mood().hangs = Some(at(CLOUD, CHECK_COPY, 1));
-    let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
-    start_and_delete(&mut stage);
-    until_hangs(&mut stage, &yard);
-    let (job, _) = yard.held.lock().unwrap().take().unwrap();
-    stage.world.recorder.set_status(buffering(), Vec::new());
-    stage.until("the game", |app| {
-        !app.link.status().is_some_and(|status| status.state == RecorderState::WaitingForGame)
-    });
-    dials.of(CLOUD).push(done(job, Outcome::Nothing));
-    until_says(&mut stage, "Waits while a game runs.");
-    yard.mood().hangs = None;
-    yard.there.lock().unwrap().remove(&(CLOUD.to_owned(), 1));
-    yard.asked();
-    stage.world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
-    until_says(&mut stage, "1 clip was not moved.");
-    assert!(has(&stage, "Backspin Cloud has no checked copy of it after the upload."));
-    assert_eq!(yard.asked(), [at(CLOUD, CHECK_COPY, 1)]);
-    assert!(yard.has(S3, 1), "the only copy stays");
 }
 
 /// Regression: a place switched off while its job ran never ended the job for the move, which hung,
@@ -129,14 +100,14 @@ fn a_place_switched_off_during_its_job_does_not_hang_the_move() {
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 1));
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    start_and_delete(&mut stage);
+    begin(&mut stage, CLOUD_NAME, true);
     until_hangs(&mut stage, &yard);
     switch(&mut stage, S3, false);
     until_says(&mut stage, "Private Cloud is switched off. Switch it on to go on.");
     yard.asked();
     yard.mood().hangs = None;
     switch(&mut stage, S3, true);
-    until_says(&mut stage, "Every clip is moved.");
+    until_says(&mut stage, MOVED);
     assert_eq!(yard.asked(), DELETING);
 }
 
@@ -149,7 +120,7 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
     yard.clip(&world, 2, S3, true);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 2));
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    press(&mut stage, START);
+    begin(&mut stage, CLOUD_NAME, false);
     until_hangs(&mut stage, &yard);
     stage.settle();
     assert!(holds(stage.harness.state(), ClipId::from_u128(2)));
@@ -175,13 +146,13 @@ fn a_clip_that_did_not_leave_is_the_first_places_again() {
         yard.clip(&world, 1, S3, true);
         yard.mood().fails.insert(at(S3, DELETE_REMOTE, 1), "The key may not delete.");
         let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-        start_and_delete(&mut stage);
+        begin(&mut stage, CLOUD_NAME, true);
         stage.until_outside("the delete", || {
             yard.log.lock().unwrap().contains(&at(S3, DELETE_REMOTE, 1))
         });
         if stops {
             press(&mut stage, STOP);
-            until_says(&mut stage, "Stopped. The clips that are left stay where they are.");
+            until_says(&mut stage, STOPPED);
         } else {
             until_says(&mut stage, "\u{201c}Round 1\u{201d}: The key may not delete.");
         }
@@ -198,12 +169,12 @@ fn a_stop_needs_only_the_place_that_lets_the_video_go() {
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
-    start_and_delete(&mut stage);
+    begin(&mut stage, CLOUD_NAME, true);
     until_hangs(&mut stage, &yard);
     dials.of(CLOUD).kill();
     until_says(&mut stage, "Backspin Cloud stopped.");
     press(&mut stage, STOP);
-    until_says(&mut stage, "Stopped. The clips that are left stay where they are.");
+    until_says(&mut stage, STOPPED);
     assert_eq!(yard.state(1), (false, vec![S3.to_owned()]));
     assert_eq!(yard.asked().last(), Some(&at(S3, REMOVE_FROM_PC, 1)));
 }
@@ -216,11 +187,11 @@ fn a_video_that_stays_on_this_pc_is_named() {
     yard.clip(&world, 1, S3, false);
     yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
     let (mut stage, dials) = start(world, &yard, &[S3, CLOUD]);
-    start_and_delete(&mut stage);
+    begin(&mut stage, CLOUD_NAME, true);
     until_hangs(&mut stage, &yard);
     dials.of(S3).kill();
     press(&mut stage, STOP);
-    until_says(&mut stage, "Fetched for the move and still on this PC: \u{201c}Round 1\u{201d}.");
+    until_says(&mut stage, "Fetched on the way and still on this PC: \u{201c}Round 1\u{201d}.");
     assert!(has(&stage, "Its video stays on this PC. Private Cloud stopped."));
     stage.audit("a move that left a video");
     assert!(yard.state(1).0);
@@ -234,8 +205,9 @@ fn a_move_that_does_not_read_is_told() {
     std::fs::create_dir_all(world.scratch.paths().local_dir()).unwrap();
     std::fs::write(world.scratch.paths().clip_move_file(), "{").unwrap();
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
-    until_says(&mut stage, "Backspin could not read how far the move of your clips was");
+    until_says(&mut stage, "Backspin could not read how far your clips were");
     assert_eq!(yard.asked(), [""; 0]);
+    stage.audit("the page after a move that does not read");
 }
 
 /// Regression: a first place that may not delete said so only after whole copies of three clips.
@@ -248,9 +220,12 @@ fn a_place_that_may_not_delete_takes_no_move_that_deletes() {
         Status { activity: Activity::Waiting, can_delete: Some(false), ..Status::default() };
     dials.of(S3).push(FromAddon::Status(status));
     stage.settle();
-    assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_some(), "it may copy");
-    delete_copies(&mut stage);
-    until_says(&mut stage, "Backspin may not delete in Private Cloud");
+    choose(&mut stage, CLOUD_NAME, true);
+    until_says(&mut stage, "Backspin may not delete there.");
     stage.audit("a move without the right to delete");
-    assert!(stage.harness.query_by_role_and_label(Role::Button, START).is_none());
+    assert_eq!(main_button(&stage), Some(("Move 1 clip".to_owned(), false)));
+    // The button at the end of the line solves it.
+    press(&mut stage, "Keep");
+    stage.settle();
+    assert_eq!(main_button(&stage), Some(("Copy 1 clip".to_owned(), true)));
 }

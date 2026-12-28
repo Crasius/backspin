@@ -1,76 +1,94 @@
-//! Moving the clips of one storage place to another: the user picks two places that are on, and
-//! the app takes the clips one after another through jobs the add-ons already have, so no add-on
-//! knows the other one and every pair of places works.
+//! Moving the clips of one storage place away: to another storage place, back to this PC, or into a
+//! folder of the user's choice. The app takes the clips one after another through jobs the add-ons
+//! already have, so no add-on knows another one, and does itself what no add-on is there for.
 //!
 //! | Step | Who | What |
 //! |---|---|---|
 //! | Getting the video | the place the clips leave ([`FETCH_VIDEO`]) | only where the video is not on this PC |
-//! | Copying | the place they go to ([`UPLOAD_NOW`]) | done once the clip's sidecar names a checked copy there |
-//! | Checking the copy | the place they go to ([`CHECK_COPY`]) | directly before a delete, and for a copy that was recorded before the move |
+//! | Copying to a place | the place they go to ([`UPLOAD_NOW`]) | done once the clip's sidecar names a checked copy there |
+//! | Copying to a folder | the app (`bsp_store::library::clip_move::folder`) | done once the video was read back and has its name |
+//! | Checking the copy | the place they go to ([`CHECK_COPY`]), the app in a folder | directly before a delete, and for a copy a place had before the move |
 //! | Deleting | the place they leave ([`DELETE_REMOTE`]) | only when the user chose it |
-//! | Removing | the place they go to ([`REMOVE_FROM_PC`]) | only a video the move fetched |
+//! | Removing | the place whose copy stays ([`REMOVE_FROM_PC`]) | only a video the move fetched |
+//! | Leaving the library | the app | a fetched clip that is only in the folder now |
 //!
 //! - **The clips' files decide** (`step`): before every step a worker reads the clip from the disk
 //!   (`run::look`) and picks what comes next, so nothing is done on a remembered success, and a
 //!   move that goes on after a crash repeats nothing. What the files do not tell is on the disk
 //!   before it matters (`run`).
+//! - **To this PC** the video stays and the clip is marked as brought back
+//!   (`Sidecar::brought_back`), one whose video was here already too: the space limits and the age
+//!   limit of Storage pass over such a clip and do not count it (`bsp_store::retention`), so
+//!   hundreds of gigabytes that come back push nothing out, and the place's copy can go without
+//!   the clip going with it later.
+//! - **To a folder** the copy has the same mark for the day the folder is opened as a clips folder.
+//!   A folder that is away or full holds the move.
 //! - **The check** (`check`) asks the second place at that moment, on the folder, bucket or account
 //!   it has now, whether it holds the copy that is recorded. Its yes counts for the step that
 //!   follows at once; whatever holds the move back in between ends it. Its no sends the clip up
 //!   again. No answer is neither: nothing is deleted and nothing goes up again, the card says why,
 //!   and the move asks again after [`check::ASK_AGAIN`] s.
-//! - **One step at a time** ([`Doing`]): the worker's look, an add-on's job or an upload. The end
-//!   of each comes with an event: the task's wake, the job's [`Note`], the add-on's slots. A place
-//!   that is switched off ends its job without one ([`knows_job`](crate::app::addons::Addons::knows_job)).
+//! - **One step at a time** ([`Doing`]): the worker's look or copy (`worker`), an add-on's job or
+//!   an upload (`jobs`). The end of each comes with an event: the worker's wake, the job's note,
+//!   the add-on's slots. A place that is switched off ends its job without one
+//!   ([`knows_job`](crate::app::addons::Addons::knows_job)).
 //! - **An upload** runs on after its job answered. Only slots the add-on pushed after that answer
-//!   count ([`follow_upload`]): a failed one fails the clip, a clip that is done or gone from the
-//!   slots is looked at, and the copy in its sidecar proves it.
+//!   count ([`jobs::follow_upload`]): a failed one fails the clip, a clip that is done or gone from
+//!   the slots is looked at, and the copy in its sidecar proves it.
 //! - **A clip that fails** is put away (a video the move fetched leaves this PC again, and the place
 //!   it did not leave may keep it by its own rules) and noted with its reason; the next one
 //!   follows. [`IN_A_ROW`] failures one after another are the places' trouble, not the clips': the
 //!   move holds until the user goes on.
-//! - **A game** interrupts a fetch and an upload; the step starts again after it. The other jobs
-//!   are short and end by themselves, and nothing new starts (`gate`).
-//! - **Stop** interrupts them too and puts the clip away; a clip past its upload goes to its end.
-//!   Putting a clip away needs only the place on whose word its video leaves this PC
-//!   ([`Way::needs`]), and a clip whose video the move did not fetch needs none.
+//! - **A game** holds nothing back: the user started the move. The workers run below normal
+//!   priority, and the add-ons pace what they read beside a game.
+//! - **Stop** interrupts a fetch, an upload and a copy, and puts the clip away; a clip past them
+//!   goes to its end. Putting a clip away needs only the place on whose word its video leaves this
+//!   PC ([`Way::needs`]), and a clip whose video the move did not fetch needs none.
 //! - **The place the clips left** does not upload them again by itself: the look that decides on
 //!   the delete writes `Sidecar::moved_from` first.
 //! - **A clip on its way** is the move's alone ([`holds`]): no trim and no re-encode starts on it, it
 //!   is not renamed or deleted (`writes`), and the move passes over a clip one of them works on. The
 //!   storage add-ons' own rules leave it alone too (`bsp_store::library::clip_move`), so a video that was
 //!   on this PC before the move stays there.
+//! - **What the user sees**: `view` has the move that runs, `plan` the next one.
 
 mod check;
+mod ends;
 mod gate;
+mod ground;
+mod jobs;
+mod pace;
+pub mod plan;
 mod run;
 mod step;
 pub mod view;
+mod worker;
 pub mod writes;
 
 use std::time::Duration;
 
-use bsp_addon::message::Phase;
 use bsp_addon::message::action::{
-    CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
+    CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
 };
 use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::ids::ClipId;
+use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use egui::Context;
-use ui_base::runtime::{Task, TaskPoll};
 use ui_library::Library;
 use ui_library::logic::words::title;
 use ui_settings::FreeSpace;
 
-use self::gate::{Wait, addon_of, is_ready, place_name, place_of, status_of};
-use self::run::{Failed, Look, Looked, Run, Unable};
-use self::step::{Case, Place, Step};
-use super::link::Note;
+use self::ends::{done, end, fail, hold, record};
+use self::gate::{Wait, is_ready, place_name, place_of, status_of};
+use self::jobs::ask;
+pub use self::jobs::on_note;
+use self::run::{Look, Looked, Run, Unable};
+use self::step::{Case, Goal, Place, Step};
+use self::worker::{Worked, Worker};
 use crate::app::App;
 use crate::app::parts::Parts;
-use crate::app::retention::{Recorder, Seen};
 
 /// Clips that fail one after another before the move holds (our own).
 const IN_A_ROW: u8 = 3;
@@ -84,8 +102,8 @@ pub struct Moves {
     paths: AppPaths,
     /// The clip on its way, for the workers that write next to clips (`writes`).
     held: writes::Held,
-    /// The move the last start left could not be read: a toast says so once, the card until the
-    /// next move starts.
+    /// The move the last start left could not be read: a toast says so once, the add-ons' pages
+    /// until the next move starts.
     is_unread: bool,
     is_told: bool,
     free: FreeSpace,
@@ -95,20 +113,25 @@ pub struct Moves {
     /// What the move knows of the clip on its way beside its files.
     way: Way,
     in_a_row: u8,
-    /// What the gate saw of games.
-    seen: Seen,
     /// The second try of a step waits until this input time.
     again_at: Option<f64>,
     /// The jobs an interruption leaves: their ends are no toasts.
     quiet: Vec<u64>,
-    /// Why nothing starts, for the settings.
+    /// Why nothing starts, for the card.
     waits: Option<Wait>,
-    choice: view::Choice,
+    /// How fast it goes.
+    pace: pace::Pace,
+    /// The window for the next move, while it is open.
+    pub window: Option<plan::Window>,
 }
 
 enum Doing {
     Idle,
-    Working(Task<Worked>),
+    /// The app's own work; `is_cuttable` for a copy that a stop ends.
+    Working {
+        worker: Worker,
+        is_cuttable: bool,
+    },
     /// An add-on's job for `step`; `is_cut` once the move interrupted it.
     Asked {
         job: u64,
@@ -124,18 +147,17 @@ enum Doing {
     },
 }
 
-enum Worked {
-    Looked(Box<Result<Looked, Unable>>),
-    Saved(Result<(), Kept>),
-}
-
 #[derive(Default)]
 #[expect(clippy::struct_excessive_bools, reason = "independent facts of the clip on its way")]
 struct Way {
     /// The step that ended well last: the same again means that it changed nothing.
     ended: Option<Step>,
-    /// The step under way, for the settings' line.
+    /// The step under way, and how much of the clip's way is behind it (0 to 1), for the card.
     step: Option<Step>,
+    part: f32,
+    /// The clip's video went over a line or to a folder.
+    is_carried: bool,
+    is_fetched: bool,
     /// What the second place answered about its copy, and whether the clip went up in this run of
     /// the app (`step::Case`).
     is_proven: bool,
@@ -178,12 +200,20 @@ impl Moves {
             doing: Doing::Idle,
             way: Way::default(),
             in_a_row: 0,
-            seen: Seen::NoGame,
             again_at: None,
             quiet: Vec::new(),
             waits: None,
-            choice: view::Choice::default(),
+            pace: pace::Pace::default(),
+            window: None,
         }
+    }
+
+    /// Whether the app itself does something that ends with a wake: a step of its own, or the
+    /// window's question about the room.
+    #[cfg(test)]
+    pub fn is_working(&self) -> bool {
+        matches!(self.doing, Doing::Working { .. })
+            || self.window.as_ref().is_some_and(plan::Window::is_asking_disk)
     }
 
     /// Names the clips that were not moved again, in the language in use now.
@@ -206,6 +236,14 @@ impl Moves {
 
     fn is_stopping(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.stopping)
+    }
+
+    /// Takes `run` as the move.
+    fn start(&mut self, run: Run) {
+        self.in_a_row = 0;
+        self.is_unread = false;
+        self.unsaved = true;
+        self.run = Some(run);
     }
 
     /// Whether the clip on its way is only put away.
@@ -233,7 +271,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     take_worked(app, ctx);
     go(app, ctx);
     app.moves.held.set(app.moves.clip());
-    save(app);
+    save(app, ctx);
 }
 
 /// The move's part of a pass after the workers' answers.
@@ -241,31 +279,36 @@ fn go(app: &mut App, ctx: &Context) {
     if app.moves.going().is_none() {
         app.moves.waits = None;
         app.moves.way.is_proven = false;
+        app.moves.pace.rests();
         return;
     }
-    if Recorder::of(&app.link) == Recorder::Game || app.moves.is_stopping() {
-        interrupt(app);
+    if app.moves.is_stopping() {
+        jobs::interrupt(app);
     }
-    follow_upload(app);
-    follow_job(app);
+    jobs::follow_upload(app);
+    jobs::follow_job(app);
     if matches!(app.moves.doing, Doing::Idle) && !stop_now(app) {
         advance(app, ctx);
     }
+    let part = view::part_of_way(app);
+    app.moves.way.part = app.moves.way.part.max(part);
 }
 
 /// Starts what comes next, unless something holds the move back (`gate`).
 fn advance(app: &mut App, ctx: &Context) {
     if app.moves.way.gives_up.is_some() && !app.moves.is_fetched() {
-        // Only the clip's own file is left to see to: no place and no game is waited for.
+        // Only the clip's own file is left to see to: no place is waited for.
         app.moves.waits = app.library.is_loading().then(gate::reading);
         if app.moves.waits.is_none() {
             look(app, ctx);
         }
         return;
     }
-    app.moves.waits = gate::waits(app, ctx);
+    let now = ctx.input(|input| input.time);
+    app.moves.waits = gate::waits(app);
     if let Some(wait) = &app.moves.waits {
         app.moves.way.is_proven = false;
+        app.moves.pace.rests();
         // A place that does not run may never come back: a stop does not wait for it.
         if wait.is_place && app.moves.is_stopping() {
             let words = kept!("moves.stays", why = &wait.words);
@@ -274,7 +317,6 @@ fn advance(app: &mut App, ctx: &Context) {
         }
         return;
     }
-    let now = ctx.input(|input| input.time);
     // A stop does not wait for an answer that did not come: the look puts the clip away.
     let is_cut = app.moves.is_stopping() && app.moves.way.unanswered.is_some();
     let left = app.moves.again_at.map(|at| at - now).filter(|left| *left > 0.0 && !is_cut);
@@ -284,6 +326,7 @@ fn advance(app: &mut App, ctx: &Context) {
         return ctx.request_repaint_after(Duration::from_secs_f64(left));
     }
     app.moves.again_at = None;
+    app.moves.pace.runs(now);
     next(app, ctx);
 }
 
@@ -305,14 +348,14 @@ fn stop_now(app: &mut App) -> bool {
 }
 
 /// Writes the move down when it changed and no other task of it runs, so two writes never race.
-fn save(app: &mut App) {
+fn save(app: &mut App, ctx: &Context) {
     if !app.moves.unsaved || !matches!(app.moves.doing, Doing::Idle) {
         return;
     }
     app.moves.unsaved = false;
     let (run, file) = (app.moves.run.clone(), app.moves.paths.clip_move_file());
-    let saved = move || Worked::Saved(run::save(&file, run.as_ref()));
-    app.moves.doing = Doing::Working(app.background.spawn(saved));
+    let worker = Worker::start(ctx, move |_| Worked::Saved(run::save(&file, run.as_ref())));
+    app.moves.doing = Doing::Working { worker, is_cuttable: false };
 }
 
 /// The next clip or the next step of the one on its way: a look at its files.
@@ -346,14 +389,21 @@ fn is_busy(app: &App, clip: ClipId) -> bool {
 fn look(app: &mut App, ctx: &Context) {
     let Some(clip) = app.moves.clip() else { return };
     let Some(video) = app.library.entry(clip).map(|entry| entry.video_path.clone()) else {
+        let mut left = None;
         if let Some(run) = &mut app.moves.run {
             run.fetched.retain(|held| *held != clip);
+            left = run.leaving.take().filter(|(leaving, _)| *leaving == clip);
+        }
+        // The app ended after the clip left for its folder and before that was counted.
+        if let Some((_, size)) = left {
+            return done(app, ctx, ByteSize::from_bytes(size));
         }
         return record(app, ctx, text!("moves.gone").into());
     };
     let Some(run) = app.moves.run.clone() else { return };
     let (way, paths) = (&app.moves.way, &app.moves.paths);
     let case = Case {
+        goal: run.to.goal(),
         fetched: run.fetched.contains(&clip),
         delete: run.delete,
         proven: way.is_proven,
@@ -364,73 +414,124 @@ fn look(app: &mut App, ctx: &Context) {
     let (file, cache) = (paths.clip_move_file(), paths.addon_dir(&run.from));
     let look = Look { run, file, clip, video, case, cache, free: app.moves.free };
     app.moves.unsaved = false;
-    let looked = move || Worked::Looked(Box::new(run::look(look)));
-    app.moves.doing = Doing::Working(app.background.spawn(looked));
+    let worker = Worker::start(ctx, move |_| Worked::Looked(Box::new(run::look(look))));
+    app.moves.doing = Doing::Working { worker, is_cuttable: false };
 }
 
 /// What the worker found, once it is done.
 fn take_worked(app: &mut App, ctx: &Context) {
-    let Doing::Working(task) = &mut app.moves.doing else { return };
-    let worked = match task.poll() {
-        TaskPoll::Pending => return,
-        TaskPoll::Done(worked) => worked,
-        TaskPoll::Lost => {
-            let why = text!("moves.unlooked").into();
-            Worked::Looked(Box::new(Err(Unable::Move(why))))
-        }
-    };
+    let Doing::Working { worker, .. } = &app.moves.doing else { return };
+    let Some(worked) = worker.poll() else { return };
     app.moves.doing = Doing::Idle;
     match worked {
         Worked::Looked(looked) => match *looked {
             Ok(Looked { run: written, step, entry }) => {
                 if let Some(run) = &mut app.moves.run {
-                    run.fetched = written.fetched;
+                    (run.fetched, run.leaving) = (written.fetched, written.leaving);
                 }
                 act(app, ctx, step, entry.as_ref());
             }
-            Err(Unable::Clip(why)) => fail(app, ctx, why),
-            Err(Unable::Move(why)) => hold(app, ctx, why),
+            Err(why) => unable(app, ctx, why),
         },
+        Worked::Copied(Ok(())) => {
+            let way = &mut app.moves.way;
+            (way.ended, way.is_uploaded, way.is_absent) = (Some(Step::Copy), true, false);
+            way.is_carried = true;
+        }
+        Worked::Proven(Ok(is_there)) if is_there || !app.moves.way.is_uploaded => {
+            (app.moves.way.is_proven, app.moves.way.is_absent) = (is_there, !is_there);
+        }
+        Worked::Proven(Ok(_)) => {
+            let name = place_name(app, Place::Y);
+            fail(app, ctx, kept!("moves.unproven", name = name));
+        }
+        Worked::Copied(Err(why)) | Worked::Proven(Err(why)) => unable(app, ctx, why),
+        Worked::Left(left) => has_left(app, ctx, left),
         Worked::Saved(Ok(())) => {}
         // A move that ended has nothing left to lose.
         Worked::Saved(Err(why)) if app.moves.going().is_none() => {
             tracing::warn!("{}", why.source());
         }
         Worked::Saved(Err(why)) => hold(app, ctx, why),
+        Worked::Lost => hold(app, ctx, text!("moves.unlooked").into()),
     }
 }
 
-/// Takes `step` for the clip on its way, which `entry` is.
-fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
-    let is_job = !matches!(step, Step::Done | Step::Nowhere);
-    let is_ready = !is_job || is_ready(app, place_of(step));
+fn unable(app: &mut App, ctx: &Context, why: Unable) {
+    match why {
+        Unable::Clip(why) => fail(app, ctx, why),
+        Unable::Move(why) => hold(app, ctx, why),
+        // The next look puts the clip away.
+        Unable::Stopped => {}
+    }
+}
+
+/// The clip left this PC for its folder, and the library too when it is nowhere else, or why not.
+fn has_left(app: &mut App, ctx: &Context, left: Result<bool, Kept>) {
+    let Some(clip) = app.moves.clip() else { return };
+    let is_whole = match left {
+        Ok(is_whole) => is_whole,
+        Err(why) => {
+            jobs::reopen(app, Step::Leave, false);
+            return jobs::job_failed(app, ctx, Step::Leave, why);
+        }
+    };
+    if is_whole {
+        app.stage.deleted(ctx, &app.library, clip);
+        app.library.remove(clip);
+    } else {
+        app.library.refresh(&app.background);
+        jobs::reopen(app, Step::Leave, true);
+    }
+    let Some(run) = &mut app.moves.run else { return };
+    run.fetched.retain(|held| *held != clip);
+    let size = run.leaving.take().map(|(_, size)| size).unwrap_or_default();
+    done(app, ctx, ByteSize::from_bytes(size));
+}
+
+/// Whether a stop puts the clip away instead of taking `step` for `entry`.
+fn is_given_up(app: &App, step: Step, (goal, is_ready): (Goal, bool), entry: &ClipEntry) -> bool {
     let is_out = match step {
-        Step::Fetch(_) | Step::Upload => true,
+        Step::Fetch(_) | Step::Upload | Step::Copy => true,
+        // The copy the clip came from is still there.
+        Step::Prove if goal == Goal::Folder => {
+            let from = app.moves.run.as_ref().map(|run| &run.from);
+            entry.sidecar.copies.iter().any(|copy| Some(&copy.addon) == from)
+        }
         Step::Prove => !is_ready || app.moves.way.unanswered.is_some(),
         Step::Delete => !is_ready,
         _ => false,
     };
-    if app.moves.is_stopping() && is_out {
+    app.moves.is_stopping() && is_out
+}
+
+/// Takes `step` for the clip on its way, which `entry` is.
+fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
+    let Some(goal) = app.moves.run.as_ref().map(|run| run.to.goal()) else { return };
+    let Some(entry) = entry else { return done(app, ctx, ByteSize::ZERO) };
+    let place = place_of(step, goal);
+    let is_ready = place.is_none_or(|place| is_ready(app, place));
+    if is_given_up(app, step, (goal, is_ready), entry) {
         app.moves.way.gives_up = Some(GivesUp::Stopped);
         return;
     }
     // The gate waits for the place, and the look after it comes to the same step.
-    app.moves.way.needs = (!is_ready).then(|| place_of(step));
-    // So it does for a game that started meanwhile.
-    if !is_ready || (is_job && Recorder::of(&app.link) != Recorder::NoGame) {
+    app.moves.way.needs = place.filter(|_| !is_ready);
+    if !is_ready {
         app.moves.way.is_proven = false;
         return;
     }
     if app.moves.way.ended == Some(step) {
-        let name = place_name(app, place_of(step));
+        let name = place_name(app, place.unwrap_or(Place::Y));
         let why = match step {
-            Step::Upload => kept!("moves.unproven", name = name),
+            Step::Upload | Step::Copy => kept!("moves.unproven", name = name),
             Step::Fetch(_) => kept!("moves.unfetched", name = name),
             _ => kept!("moves.unchanged", name = name),
         };
         return fail(app, ctx, why);
     }
     app.moves.way.step = Some(step);
+    app.moves.way.is_fetched |= matches!(step, Step::Fetch(_));
     match step {
         Step::Fetch(size) => {
             let status = status_of(app, Place::Y);
@@ -440,10 +541,15 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
             }
         }
         Step::Upload => ask(app, ctx, UPLOAD_NOW, step),
-        Step::Prove => ask(app, ctx, CHECK_COPY, step),
+        Step::Prove if goal == Goal::Place => ask(app, ctx, CHECK_COPY, step),
+        Step::Copy | Step::Prove | Step::Leave => own_work(app, ctx, step, entry),
         Step::Delete => ask(app, ctx, DELETE_REMOTE, step),
         Step::Remove(_) => ask(app, ctx, REMOVE_FROM_PC, step),
-        Step::Done => done(app, ctx, entry),
+        Step::Done => done(app, ctx, entry.size),
+        Step::Differs => {
+            let name = place_name(app, Place::X);
+            fail(app, ctx, kept!("moves.differs", name = name));
+        }
         Step::Nowhere => {
             let name = place_name(app, Place::X);
             fail(app, ctx, kept!("moves.nowhere", name = name));
@@ -451,244 +557,14 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
     }
 }
 
-/// Asks the add-on of `step` for `action` on the clip on its way.
-fn ask(app: &mut App, ctx: &Context, action: &str, step: Step) {
-    let Some(run) = &app.moves.run else { return };
-    let addon = addon_of(run, place_of(step)).clone();
-    let Some(clip) = run.current else { return };
-    if matches!(step, Step::Delete | Step::Remove(_)) {
-        // What plays or was loaded ahead holds the file or the copy that goes.
-        app.stage.let_go(clip);
-        app.moves.way.is_released |= app.stage.release(clip);
+/// Starts what the app does itself for `entry` in the folder of the move.
+fn own_work(app: &mut App, ctx: &Context, step: Step, entry: &ClipEntry) {
+    if step == Step::Leave {
+        jobs::let_go(app, entry.id);
     }
-    match app.addons.start(addon.as_str(), action, Some(clip.to_string()), None) {
-        Ok(job) if step == Step::Upload => {
-            app.moves.doing = Doing::Uploading { job, answered: None, looked: 0 };
-        }
-        Ok(job) => app.moves.doing = Doing::Asked { job, step, is_cut: false },
-        Err(why) => {
-            reopen(app, step, false);
-            job_failed(app, ctx, step, why);
-        }
-    }
-}
-
-/// Ends a fetch or an upload under way for a game or a stop: the clip stays on its way, and the
-/// next look starts the step again or puts the clip away.
-fn interrupt(app: &mut App) {
-    let Some(run) = &app.moves.run else { return };
-    match &mut app.moves.doing {
-        Doing::Asked { job, step: Step::Fetch(_), is_cut } if !*is_cut => {
-            *is_cut = true;
-            app.addons.cancel(run.from.as_str(), *job);
-        }
-        Doing::Uploading { job, answered, .. } => {
-            if answered.is_none() {
-                app.moves.quiet.push(*job);
-            }
-            let clip = run.current.map(|clip| clip.to_string());
-            match app.addons.start(run.to.as_str(), STOP_UPLOAD, clip, None) {
-                Ok(job) => app.moves.quiet.push(job),
-                Err(why) => {
-                    tracing::info!("The upload of a moved clip was not stopped: {}", why.source());
-                }
-            }
-            app.moves.doing = Doing::Idle;
-        }
-        _ => {}
-    }
-}
-
-/// Goes on when the add-on's job will never answer: the place was switched off while it ran. The
-/// gate says so, and the look after it decides by the clip's files.
-fn follow_job(app: &mut App) {
-    let Doing::Asked { job, step, .. } = &app.moves.doing else { return };
-    let (job, step) = (*job, *step);
-    let Some(run) = &app.moves.run else { return };
-    if !app.addons.knows_job(addon_of(run, place_of(step)).as_str(), job) {
-        app.moves.doing = Doing::Idle;
-        app.library.refresh(&app.background);
-        reopen(app, step, false);
-    }
-}
-
-/// The upload under way, by the slots its add-on pushed since the job answered (module doc).
-fn follow_upload(app: &mut App) {
-    if matches!(app.moves.doing, Doing::Uploading { .. }) && !is_ready(app, Place::Y) {
-        // The gate says so, and the step starts again once the place is back.
-        app.moves.doing = Doing::Idle;
-    }
-    let Doing::Uploading { answered: Some(answered), looked, .. } = &mut app.moves.doing else {
-        return;
-    };
-    let Some(run) = &app.moves.run else { return };
-    let Some(link) = app.addons.link(run.to.as_str()) else { return };
-    let board = link.board();
-    if board.slots_seen <= *answered || board.slots_seen == *looked {
-        return;
-    }
-    *looked = board.slots_seen;
-    let clip = run.current.map(|clip| clip.to_string());
-    let slot = board.slots.iter().find(|slot| Some(&slot.clip) == clip.as_ref()).cloned();
-    drop(board);
-    match slot.as_ref().and_then(|slot| slot.phase) {
-        Some(Phase::Queued | Phase::Going | Phase::Waiting) => {}
-        Some(Phase::Failed) => {
-            let said = slot.and_then(|slot| slot.line);
-            let why = said.map_or_else(|| text!("upload_failed").into(), |line| line.text.into());
-            app.moves.doing = Doing::Idle;
-            app.moves.way.gives_up = Some(GivesUp::Failed(why));
-        }
-        Some(Phase::Done) | None => {
-            app.moves.doing = Doing::Idle;
-            let way = &mut app.moves.way;
-            (way.ended, way.is_uploaded, way.is_absent) = (Some(Step::Upload), true, false);
-        }
-    }
-}
-
-/// Takes `note` when it ends a job of the move; whether it did.
-pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
-    let Note::Finished { job: number, result, slots, .. } = note else { return false };
-    if let Some(at) = app.moves.quiet.iter().position(|quiet| quiet == number) {
-        app.moves.quiet.swap_remove(at);
-        return true;
-    }
-    match &mut app.moves.doing {
-        Doing::Uploading { job, answered, .. } if job == number => match result {
-            Ok(_) => *answered = Some(*slots),
-            Err(why) => {
-                app.moves.doing = Doing::Idle;
-                job_failed(app, ctx, Step::Upload, why.clone());
-            }
-        },
-        Doing::Asked { job, step: Step::Prove, .. } if job == number => {
-            app.moves.doing = Doing::Idle;
-            check::answered(app, ctx, result);
-        }
-        Doing::Asked { job, step, is_cut } if job == number => {
-            let (step, is_cut) = (*step, *is_cut);
-            app.moves.doing = Doing::Idle;
-            app.library.refresh(&app.background);
-            reopen(app, step, result.is_ok());
-            match result {
-                Ok(_) => {
-                    app.moves.way.ended = Some(step);
-                    app.moves.way.is_second_try = false;
-                }
-                Err(_) if is_cut => {}
-                Err(why) => job_failed(app, ctx, step, why.clone()),
-            }
-        }
-        _ => return false,
-    }
-    true
-}
-
-/// Opens the clip on the stage again, when `ask` took it off for `step`.
-fn reopen(app: &mut App, step: Step, is_ok: bool) {
-    let Some(clip) = app.moves.clip().filter(|_| app.moves.way.is_released) else { return };
-    app.moves.way.is_released = false;
-    let left = is_ok && matches!(step, Step::Remove(_));
-    app.trims.open_again(clip, app.library.is_here(clip) && !left);
-}
-
-/// The job of `step` failed: an add-on that went is the gate's to say, a delete or a removal gets
-/// a second try, and anything else fails the clip.
-fn job_failed(app: &mut App, ctx: &Context, step: Step, why: Kept) {
-    if !is_ready(app, place_of(step)) {
-        return;
-    }
-    let is_short = matches!(step, Step::Delete | Step::Remove(_));
-    if is_short && !std::mem::replace(&mut app.moves.way.is_second_try, true) {
-        let now = ctx.input(|input| input.time);
-        app.moves.again_at = Some(now + AGAIN_AFTER);
-        return;
-    }
-    fail(app, ctx, why);
-}
-
-/// The clip on its way cannot go, for the reason `why`: it is put away first. One that cannot be
-/// put away either keeps both reasons.
-fn fail(app: &mut App, ctx: &Context, why: Kept) {
-    let stays = app.moves.is_fetched();
-    let words = match app.moves.way.gives_up.take() {
-        Some(GivesUp::Failed(first)) if stays => {
-            kept!("moves.failed_stays", first = &first, why = &why)
-        }
-        Some(GivesUp::Failed(first)) => kept!("moves.failed_then", first = &first, why = &why),
-        Some(GivesUp::Stopped) if stays => kept!("moves.stays", why = &why),
-        Some(GivesUp::Stopped) => why,
-        None => {
-            app.moves.way = Way { gives_up: Some(GivesUp::Failed(why)), ..Way::default() };
-            return;
-        }
-    };
-    record(app, ctx, words);
-}
-
-/// Notes the clip on its way as failed, and holds the move after [`IN_A_ROW`].
-fn record(app: &mut App, ctx: &Context, reason: Kept) {
-    let Some(clip) = app.moves.clip() else { return };
-    let entry = app.library.entry(clip);
-    let title = entry.map_or_else(|| t!("a_clip").to_owned(), |entry| title(&entry.sidecar));
-    tracing::info!("Clip {clip} was not moved: {}", reason.source());
-    let Some(run) = &mut app.moves.run else { return };
-    let in_a_row = kept!("moves.in_a_row", count = IN_A_ROW, reason = &reason);
-    run.failed.push(Failed { clip, title, reason });
-    run.current = None;
-    app.moves.way = Way::default();
-    app.moves.unsaved = true;
-    app.moves.in_a_row += 1;
-    if app.moves.in_a_row >= IN_A_ROW && !app.moves.is_stopping() {
-        hold(app, ctx, in_a_row);
-    }
-}
-
-/// Nothing goes on before the user says so, for the reason `why`.
-fn hold(app: &mut App, ctx: &Context, why: Kept) {
-    let now = ctx.input(|input| input.time);
-    app.toasts.warning(now, t!("moves.held", why = &why), None);
-    if let Some(run) = &mut app.moves.run {
-        run.held = Some(why);
-    }
-    app.moves.in_a_row = 0;
-    app.moves.unsaved = true;
-}
-
-/// Nothing is left to do for the clip on its way.
-fn done(app: &mut App, ctx: &Context, entry: Option<&ClipEntry>) {
-    let gives_up = std::mem::take(&mut app.moves.way).gives_up;
-    if let Some(GivesUp::Failed(why)) = gives_up {
-        return record(app, ctx, why);
-    }
-    let Some(run) = &mut app.moves.run else { return };
-    let Some(clip) = run.current.take() else { return };
-    app.moves.unsaved = true;
-    if gives_up.is_some() {
-        run.waiting.push_front(clip);
-        return;
-    }
-    run.count(entry.map(|entry| entry.size).unwrap_or_default());
-    app.moves.in_a_row = 0;
-}
-
-/// Every clip had its turn, or the user stopped the move.
-fn end(app: &mut App, ctx: &Context) {
-    let to = place_name(app, Place::Y);
-    let now = ctx.input(|input| input.time);
-    let Some(run) = &mut app.moves.run else { return };
-    let was_stopped = std::mem::take(&mut run.stopping);
-    run.ended = true;
-    app.moves.unsaved = true;
-    app.moves.waits = None;
-    if was_stopped {
-        return;
-    }
-    let (moved, left) = (run.done, run.failed.len());
-    if left == 0 {
-        app.toasts.success(now, t!("moves.done", moved, to = to), None);
-    } else {
-        app.toasts.warning(now, t!("moves.done_in_part", moved, to = to, left), None);
-    }
+    let Some(run) = app.moves.run.clone() else { return };
+    let (entry, cut) = (entry.clone(), !matches!(step, Step::Leave));
+    let has_copy = entry.sidecar.copies.iter().any(|copy| copy.addon == run.from);
+    let worker = Worker::start(ctx, move |heard| worker::own_work(step, &run, &entry, heard));
+    app.moves.doing = Doing::Working { worker, is_cuttable: cut && has_copy };
 }

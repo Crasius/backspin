@@ -126,8 +126,9 @@
 //!   ([`SettingsPage::set_clips`]), whose frames the overlay page decodes through the
 //!   [`Frames`] of its [`Setup`]; it keeps [`SettingsPage::backdrops`] in its UI state.
 //! - The places off this PC that keep copies of the clips ([`SettingsPage::set_places`]), each with
-//!   its state in words; the shell switches, opens and starts them ([`Action::Place`]). A move of
-//!   clips from one to another ([`SettingsPage::set_moving`]) is the shell's too ([`Action::Move`]).
+//!   its state in words; the shell switches, opens and starts them ([`Action::Place`]). Moving
+//!   the clips of one away is the shell's, on that add-on's page: the search leads there
+//!   ([`SettingsPage::finds_move`], [`Action::MoveClips`]).
 //! - The app's quick settings open a game's page ([`quick::open_game`]) or Add a game
 //!   ([`quick::open_add_game`]) from outside, show a game's picture ([`quick::game_art`]) and
 //!   choose the microphone ([`quick::set_microphone`]).
@@ -163,7 +164,6 @@ pub use link::RecorderLink;
 pub use logic::backdrop::{Backdrops, LibraryClip};
 pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};
 pub use page::{Action, METER_RENEWAL, Page, SCREEN, Section, SettingsPage, Setup, quick};
-pub use page::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use playback::PlaybackProbe;
 pub use save::SAVE_DELAY;

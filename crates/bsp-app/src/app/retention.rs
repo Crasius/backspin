@@ -95,7 +95,7 @@ pub fn game_may_run(link: &Link) -> bool {
     Recorder::of(link) != Recorder::NoGame
 }
 
-/// What the held pass, or a move of clips (`super::addons::moving`), has seen of games.
+/// What the held pass has seen of games.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seen {
     NoGame,

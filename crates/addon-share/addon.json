@@ -17,7 +17,7 @@
   ],
   "own_window": false,
   "views": [
-    { "id": "settings", "kind": "page", "title": "Network share", "icon": "hard_drives", "place": "settings" }
+    { "id": "settings", "kind": "page", "title": "Network (NAS)", "icon": "hard_drives", "place": "settings" }
   ],
   "capabilities": [
     {
@@ -43,7 +43,7 @@
     "de": {
       "name": "Netzwerkfreigabe (NAS)",
       "description": "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.",
-      "titles": { "settings": "Netzwerkfreigabe" },
+      "titles": { "settings": "Netzwerk (NAS)" },
       "labels": { "share": "Netzwerkfreigabe" },
       "rules": {
         "network": "Verbindet sich nur mit dem Ordner, den du einträgst.",
@@ -56,7 +56,7 @@
     "es": {
       "name": "Carpeta de red (NAS)",
       "description": "Guarda copias de tus clips en una carpeta de red o un NAS.",
-      "titles": { "settings": "Carpeta de red" },
+      "titles": { "settings": "Red (NAS)" },
       "labels": { "share": "Carpeta de red" },
       "rules": {
         "network": "Se conecta solo a la carpeta que indicas.",

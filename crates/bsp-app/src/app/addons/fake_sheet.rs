@@ -33,6 +33,7 @@ use egui::{Context, ImageData, RawInput, Rect, RichText, TextureId, Vec2, pos2, 
 use ui_theme::theme::{self, icons, motion, tokens::TypeRole};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field::{secret_field, text_field};
+use ui_widgets::layout::page::{PAD_SIDE, PAD_TOP};
 use ui_widgets::layout::panel::card;
 
 use super::view::platform::Attached;
@@ -238,10 +239,10 @@ impl StandIn {
 }
 
 /// The stand-in's form: a heading, two fields and the two buttons, as the upload sheet lays
-/// them out, its height its content's.
+/// them out, in the padding of an add-on's page, its height its content's.
 fn form(ui: &mut egui::Ui, (title, key): (&mut String, &mut String)) {
     let palette = theme::palette(ui.ctx());
-    egui::Frame::new().inner_margin(24).show(ui, |ui| {
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(PAD_SIDE, PAD_TOP)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let heading = RichText::new("Upload a copy (stand-in)").font(TypeRole::Lead.font());

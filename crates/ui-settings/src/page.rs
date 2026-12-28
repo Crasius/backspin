@@ -14,12 +14,10 @@ pub mod quick;
 mod saved;
 mod wire;
 
-pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
-
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
@@ -29,7 +27,7 @@ use bsp_store::AppPaths;
 use bsp_store::games_file;
 use bsp_store::library::view::GameUsage;
 use egui::{Context, Ui};
-use ui_base::platform::{PickExe, PickFolder, PickPicture};
+use ui_base::platform::{PickExe, PickFolder, PickPicture, PickedFolder};
 
 use crate::activity::{ActivityLog, Level};
 use crate::drive::SsdCheck;
@@ -48,6 +46,7 @@ use crate::texts::{Inputs, Sheet, Texts};
 use crate::ui::View;
 use crate::ui::art::Art;
 use crate::ui::bind::backdrop::Loader;
+use crate::ui::search;
 
 /// How often the Audio page renews the microphone meter's lease, in seconds
 /// (`bsp_ipc::Command::MeterMicrophone`: the recorder's lease is 3 s).
@@ -509,9 +508,18 @@ impl SettingsPage {
         self.places.all = places;
     }
 
-    /// The move of clips as it is now; `None` takes its card away.
-    pub fn set_moving(&mut self, moving: Option<Moving>) {
-        self.places.set_moving(moving);
+    /// Opens Change's folder picker in `start`, for a folder the shell asks the user for.
+    pub fn pick_folder(
+        &self,
+        start: &std::path::Path,
+        ctx: &Context,
+    ) -> std::sync::mpsc::Receiver<PickedFolder> {
+        (self.pick_folder)(start, ctx)
+    }
+
+    /// Whether the search `query` finds "Move clips" ([`Action::MoveClips`]).
+    pub fn finds_move(&self, query: &str) -> bool {
+        search::finds_move(self, query)
     }
 
     /// The microphone's last level the recorder's meter sent, if any came.

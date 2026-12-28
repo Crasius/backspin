@@ -3,7 +3,7 @@
 //! (`<folder>\<game>\<clip>.mp4`), so the folder can be opened as one later.
 //!
 //! - **A clip's name in the folder** is the one it has here, else that name with ` (2)`, ` (3)`,
-//!   ... ([`Slot`]). A name belongs to the clip when the sidecar there has its id. A name with any
+//!   ... (`Slot`). A name belongs to the clip when the sidecar there has its id. A name with any
 //!   other file is someone else's and stays as it is, and so does a video of the clip that is not
 //!   the one that goes there now.
 //! - **Whole or not there.** The video goes to a temp name, is flushed, read back past Windows'
@@ -14,7 +14,7 @@
 //!   replaces a file another program put there meanwhile.
 //! - **There already** ([`find_in_folder`]): the clip's own sidecar with a video of the same length
 //!   and time. The time tells it from a copy another program did not finish, and may be
-//!   [`TIME_SLACK_MS`] off, since a FAT drive keeps two seconds.
+//!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds.
 //! - **Proven** ([`prove_in_folder`]): the video in the folder is read whole and compared with the
 //!   one here at that moment, and what belongs to the clip is made complete.
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the

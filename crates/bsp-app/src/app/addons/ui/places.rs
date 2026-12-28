@@ -40,8 +40,6 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.library.take_news((&app.background, &mut app.toasts), now);
         let places = places(app);
         app.settings.set_places(places);
-        let moving = super::super::moving::view::of(app);
-        app.settings.set_moving(moving);
     }
 }
 
@@ -166,19 +164,40 @@ pub fn size(bytes: u64) -> String {
 pub fn run(app: &mut App, ctx: &Context, asked: PlaceAsked) {
     match asked {
         PlaceAsked::Pick(place) => pick(app, ctx, place),
-        PlaceAsked::Open(id) => open(app, ctx, id.as_str()),
+        PlaceAsked::Open(id) => {
+            open(app, ctx, id.as_str());
+        }
         PlaceAsked::StartAgain(id) => app.addons.restart(id.as_str()),
     }
 }
 
-/// Opens the page the add-on `id` brings into the settings, if it brings one.
-fn open(app: &mut App, ctx: &Context, id: &str) {
+/// Opens the page the add-on `id` brings into the settings; whether it brings one.
+pub fn open(app: &mut App, ctx: &Context, id: &str) -> bool {
     let at = app.addons.listed().iter().position(|found| found.id() == Some(id));
     let pages = settings_pages(&app.addons);
-    if let Some(at) = at.filter(|at| pages.iter().any(|(place, ..)| place == at)) {
-        app.settings_query.clear();
-        navigate(app, ctx, Move::Open(Page::Addon(at)));
-    }
+    let Some(at) = at.filter(|at| pages.iter().any(|(place, ..)| place == at)) else {
+        return false;
+    };
+    app.settings_query.clear();
+    navigate(app, ctx, Move::Open(Page::Addon(at)));
+    true
+}
+
+/// The page with "Move clips" while the settings' search finds it.
+pub fn found_move(app: &App) -> Option<Page> {
+    app.settings.finds_move(&app.settings_query).then(|| page_with_clips(app))
+}
+
+/// The page with "Move clips": that of the add-on that holds the most clips, else the Add-ons
+/// page.
+pub fn page_with_clips(app: &App) -> Page {
+    let id = app.addons_kept.storage.fullest();
+    let is_its = |at: &usize| {
+        app.addons.listed().get(*at).and_then(|found| found.id()) == id.map(AddonId::as_str)
+    };
+    let pages = settings_pages(&app.addons);
+    let at = pages.into_iter().map(|(at, ..)| at).find(|at| id.is_some() && is_its(at));
+    at.map_or(Page::Addons, Page::Addon)
 }
 
 fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {

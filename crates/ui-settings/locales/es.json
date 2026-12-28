@@ -112,7 +112,8 @@
     "clean_up_also": "eliminar antigüedad días",
     "places": "Copias fuera de esta PC",
     "places_also": "nube subir copia de seguridad en línea red compartida nas s3",
-    "move_also": "migrar transferir copiar almacenamiento lugar nube red compartida nas s3",
+    "move_hint": "De un almacenamiento a esta PC, a una carpeta o a otro almacenamiento.",
+    "move_also": "migrar transferir copiar traer descargar todo exportar respaldo cancelar suscripción almacenamiento lugar nube red compartida nas s3 usb",
     "start_with_windows": "Iniciar con Windows",
     "start_with_windows_hint": "Inicia en la bandeja del sistema, listo para grabar.",
     "start_with_windows_also": "inicio",
@@ -524,7 +525,6 @@
     "open": "Abrir",
     "edit": "Editar",
     "done": "Listo",
-    "start": "Iniciar",
     "undo": "Deshacer",
     "redo": "Rehacer",
     "reset": "Restablecer",
@@ -582,18 +582,6 @@
     "board": "teclas que se graban",
     "none": "Ninguna",
     "left_hand": "Mano izquierda"
-  },
-  "move": {
-    "keep": "Conservar",
-    "delete": "Eliminar",
-    "from": "De",
-    "to": "A",
-    "copies": "Copias en {place}",
-    "checked": "Cuando {place} tenga una copia comprobada.",
-    "when": "Solo con Backspin abierto y ningún juego en marcha.",
-    "start": "Empezar a mover los clips",
-    "yes": "Mover y eliminar",
-    "moved": "Clips movidos"
   },
   "overlay": {
     "edit": "Abrir el editor de overlay",
@@ -788,7 +776,8 @@
     "hint": "Prueba con otra palabra, como micrófono, bitrate o carpeta.",
     "title": "Resultados de la búsqueda",
     "none": "Ningún ajuste coincide con “{query}”.",
-    "open": "Abrir {page} para {row}"
+    "open": "Abrir {page} para {row}",
+    "open_move": "Abrir Mover clips"
   },
   "language": {
     "system": "Idioma de Windows"

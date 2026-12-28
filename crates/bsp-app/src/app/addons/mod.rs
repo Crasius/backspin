@@ -18,7 +18,8 @@
 //!   player's byte source over the add-on's data pipes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over an add-on's fetch, the
 //!   editor's save on this PC, the add-on's upload and its removal.
-//! - **Moving clips from one place to another** (`moving`): the app's own job over two add-ons.
+//! - **Moving clips away** (`moving`): from a storage place to another one, to this PC or into
+//!   a folder: the app's own job.
 //! - **Views** (`view`): an add-on's page or sheet drawn in the app's frame. A declared sheet
 //!   opens in the foreground and takes the keyboard (`ui::sheet` hosts it over the app).
 //!

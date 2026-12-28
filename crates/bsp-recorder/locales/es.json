@@ -29,6 +29,7 @@
     "silent": "{game} no envía eventos; reinícialo",
     "hotkey": "Otro programa usa el atajo de {action}",
     "codec": "Esta GPU no tiene encoder {wanted}; se graba en {used}",
+    "codec_broken": "{wanted} no funciona en esta GPU; se graba en {used}",
     "regions": "Esta GPU no da más nitidez a regiones en {codec}; se graba de forma uniforme",
     "chroma": {
       "codec": "Se graba en 4:2:0, no en 4:4:4: {codec} no tiene un 4:4:4 que esta GPU también reproduzca",
@@ -55,6 +56,9 @@
     "own": "{name} es el propio Backspin. Elige el archivo .exe del propio juego en su carpeta de instalación.",
     "unnamed": "Juego",
     "not_written": "No se escribió games.json ({error}); el cambio dura hasta que se cierre el grabador"
+  },
+  "codecs": {
+    "not_run": "la prueba no pudo empezar"
   },
   "programs": {
     "not_started": "no se pudo iniciar el listado ({error})"

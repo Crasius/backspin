@@ -53,6 +53,8 @@ use bsp_model::stats::{FullChromaBlock, HealthIssue};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
+use crate::frame::encode::Fallback;
+
 pub(crate) const STUCK_AFTER: TimeSpan = TimeSpan::from_secs(3);
 /// One colour for this long is a black capture: our own, long enough for a fade, a loading
 /// screen or a cut scene's black between shots.
@@ -101,9 +103,9 @@ pub(crate) struct HealthInputs<'a> {
     pub(crate) exclusive_fullscreen: bool,
     pub(crate) game_elevated: bool,
     pub(crate) encoder_failure: Option<&'a str>,
-    /// (wanted, used) while the session records another codec than the settings ask for
-    /// (`crate::frame::encode`, Codec).
-    pub(crate) codec_fallback: Option<(VideoCodec, VideoCodec)>,
+    /// While the session records another codec than the settings ask for (`crate::frame::encode`,
+    /// Codec).
+    pub(crate) codec_fallback: Option<Fallback>,
     /// The codec of a session that encodes evenly although the settings mark sharper regions.
     pub(crate) regions_off: Option<VideoCodec>,
     /// Why a session asked for 4:4:4 records 4:2:0 (`crate::frame::encode`, 4:4:4).
@@ -150,8 +152,8 @@ impl HealthMonitor {
         if let Some(detail) = inputs.encoder_failure {
             issues.push(HealthIssue::EncoderFailed { detail: detail.to_owned() });
         }
-        if let Some((wanted, used)) = inputs.codec_fallback {
-            issues.push(HealthIssue::CodecFallback { wanted, used });
+        if let Some(Fallback { wanted, used, is_broken: broken }) = inputs.codec_fallback {
+            issues.push(HealthIssue::CodecFallback { wanted, used, broken });
         }
         if let Some(codec) = inputs.regions_off {
             issues.push(HealthIssue::SharpRegionsOff { codec });

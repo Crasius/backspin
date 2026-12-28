@@ -132,6 +132,8 @@ pub(crate) struct LiveStart<'a> {
     pub(crate) hud: Option<Hud<'a>>,
     pub(crate) clock: &'a SharedClock,
     pub(crate) counters: &'a Arc<StageCounters>,
+    /// What the codec test found on each GPU (`crate::devices`).
+    pub(crate) devices: &'a crate::devices::Devices,
     /// The control channel, for the detector's events.
     pub(crate) events: &'a SyncSender<ControlMessage>,
     /// The data folders, for the replay buffer's file in SSD mode (`crate::ring::spill`).
@@ -301,7 +303,7 @@ impl Live {
             encode: None,
             audio: None,
         };
-        let recording = resume::session_recording(&mut live, &device, start.settings);
+        let recording = resume::session_recording(&mut live, &device, start);
         if let Err(error) = live.start_video(&device, start, recording) {
             live.stop(start.counters);
             return Err(error);
@@ -523,7 +525,7 @@ impl Live {
             .map_or_else(|| open_device(AdapterChoice::Luid(self.luid)).map(Arc::new), Err);
         let rebuilt = rebuilt.and_then(|device| {
             // The encoder's health may name a fallback codec now (module doc, Device loss).
-            let recording = resume::session_recording(self, &device, start.settings);
+            let recording = resume::session_recording(self, &device, start);
             self.start_video(&device, start, recording)?;
             Ok(device.luid())
         });

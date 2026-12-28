@@ -148,23 +148,24 @@ fn resume_device(
     }
 }
 
-/// The recording settings the session's stages are built on: the settings' own with the
-/// codec this GPU encodes and 4:4:4 only where it is also played back in hardware
+/// The recording settings the session's stages are built on: the settings' own with a
+/// codec this GPU encodes and that its test did not find broken, and 4:4:4 only where it is also played back in hardware
 /// (`frame::encode`, Codec and 4:4:4), kept as the run's for its resumes (module doc,
 /// Resume). The encoder is asked on this thread, through the GPU vendor's native SDK,
 /// before the encoder thread opens its session: one encoder session at a time.
 pub(super) fn session_recording(
     live: &mut Live,
     device: &GpuDevice,
-    settings: &Settings,
+    LiveStart { settings, devices, .. }: LiveStart<'_>,
 ) -> RecordingSettings {
     let mut recording = settings.recording;
     let support = crate::devices::asked_of(device).unwrap_or_else(|error| {
         tracing::warn!("the encoder did not name its codecs: {error}");
         EncodeSupport::default()
     });
-    recording.codec = live.encoder_health.choose(recording.codec, support);
     let adapter = device.adapter();
+    let support = devices.with_tests(support, adapter);
+    recording.codec = live.encoder_health.choose(recording.codec, support);
     let gpu = ChromaGpu {
         name: &adapter.name,
         driver: adapter.driver,

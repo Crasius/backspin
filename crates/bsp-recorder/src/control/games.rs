@@ -179,6 +179,7 @@ mod tests {
 
     use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer};
     use bsp_model::addon::AddonSettings;
+    use bsp_model::control::codec_test::TestedGpu;
     use bsp_model::control::{DeviceInfo, GpuInfo, Pipeline, PipelineStatus};
     use bsp_model::game::GameStore;
     use bsp_model::settings::{HotkeySettings, Settings};
@@ -209,6 +210,8 @@ mod tests {
     struct ListPipeline(Sender<Vec<DetectedGame>>);
 
     impl Pipeline for ListPipeline {
+        fn set_tested_gpus(&mut self, _tested: &[TestedGpu]) {}
+
         fn apply_settings(&mut self, _settings: &Settings) {}
 
         fn command(&mut self, command: PipelineCommand) {
@@ -269,6 +272,8 @@ mod tests {
                 desktop: Box::new(NoDesktop),
                 start: Box::new(|_| Err("the test starts no pipeline".to_owned())),
                 input: None,
+                codecs: Arc::new(crate::control_tests::NoCard),
+                tested: Vec::new(),
                 programs: Arc::new(Vec::new),
             });
             let (lists_tx, lists) = mpsc::channel();
@@ -293,7 +298,10 @@ mod tests {
         /// The app asks to add `path`: the notices it gets up to the answer, without statuses.
         fn add(&mut self, path: &Path) -> Vec<Notice> {
             self.client.send(&Command::AddGame { path: path.to_path_buf() }).unwrap();
-            let msg = std::iter::repeat_with(|| self.queue.recv(None)).flatten().next();
+            // The codec test's end may come first: a loop that runs would take it.
+            let msg = std::iter::repeat_with(|| self.queue.recv(None))
+                .flatten()
+                .find(|msg| !matches!(msg, ControlMsg::CodecTest(_)));
             let Some(ControlMsg::Ipc { client, command, .. }) = msg else {
                 panic!("expected the app's command, got {msg:?}")
             };

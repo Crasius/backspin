@@ -107,6 +107,12 @@ impl AppPaths {
         self.config.join("games.json")
     }
 
+    /// What the recorder's codec test found per graphics card . The recorder is its only reader and
+    /// writer.
+    pub fn tested_codecs_file(&self) -> PathBuf {
+        self.local.join("codecs.json")
+    }
+
     /// The definitions of the user's collections ([`crate::collections`]): the user's
     /// own work, kept with the settings, apart from the clips folder whose scan reads every
     /// `.json` in it as a sidecar.

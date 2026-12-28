@@ -9,12 +9,16 @@
 //!   for the engine's life. The adapter a session runs on is not asked again (encoder sessions
 //!   are a shared resource the game's stream may need): it reports what the session asked at its
 //!   start ([`EncoderHealth::support`]).
+//! - **The codec test**'s verdicts are the recorder's ([`Devices::set_tested`]); they are laid over
+//!   each answer when it is given, so a new one counts for the list and for the next session.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bsp_gpu::{AdapterChoice, GpuDevice};
+use bsp_gpu::{Adapter, AdapterChoice, AdapterInfo, GpuDevice, GpuError};
+use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{DeviceInfo, EncodeSupport, GpuInfo};
+use bsp_model::settings::GpuChoice;
 
 use crate::frame::encode::EncoderHealth;
 
@@ -23,6 +27,19 @@ pub(crate) struct Devices {
     encode: Mutex<HashMap<u64, EncodeSupport>>,
     /// The adapter of the running session and its encoder's state.
     active: Mutex<Option<(u64, Arc<EncoderHealth>)>>,
+    /// Bounded by the GPUs this PC ever had, one entry each.
+    tested: Mutex<Vec<TestedGpu>>,
+}
+
+/// The name and the driver version of the GPU the recorder records on with the settings' `gpu`,
+/// without opening a device on it.
+///
+/// # Errors
+///
+/// When Windows names no such hardware adapter.
+pub fn recording_gpu(gpu: Option<&GpuChoice>) -> Result<(String, u64), GpuError> {
+    let adapter = Adapter::find(AdapterChoice::of_setting(gpu))?;
+    Ok((adapter.info().name.clone(), adapter.info().driver))
 }
 
 /// The capture endpoints the microphone setting can choose.
@@ -39,7 +56,7 @@ impl Devices {
             tracing::warn!("the GPUs could not be listed: {error}");
             Vec::new()
         });
-        let default = bsp_gpu::Adapter::find(AdapterChoice::of_setting(None))
+        let default = Adapter::find(AdapterChoice::of_setting(None))
             .map(|adapter| adapter.info().luid)
             .map_err(|error| tracing::warn!("the high-performance GPU is not known: {error}"))
             .ok();
@@ -47,10 +64,11 @@ impl Devices {
         adapters
             .into_iter()
             .map(|adapter| {
-                let encode = match &active {
+                let asked = match &active {
                     Some((luid, health)) if *luid == adapter.luid => health.support(),
                     _ => self.probe(adapter.luid),
                 };
+                let encode = self.with_tests(asked, &adapter);
                 GpuInfo {
                     luid: adapter.luid,
                     name: adapter.name,
@@ -66,6 +84,18 @@ impl Devices {
     /// The session on `luid` started (`Some`) or stopped (`None`).
     pub(crate) fn set_active(&self, active: Option<(u64, Arc<EncoderHealth>)>) {
         *self.active.lock().unwrap_or_else(PoisonError::into_inner) = active;
+    }
+
+    /// What the recorder's codec test found so far.
+    pub(crate) fn set_tested(&self, tested: &[TestedGpu]) {
+        tested.clone_into(&mut self.tested.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// `asked`, the answer of `adapter`'s encoder, with what the codec test found there.
+    pub(crate) fn with_tests(&self, asked: EncodeSupport, adapter: &AdapterInfo) -> EncodeSupport {
+        let known = self.tested.lock().unwrap_or_else(PoisonError::into_inner);
+        let tests = TestedGpu::tests_of(&known, &adapter.name, adapter.driver);
+        EncodeSupport { tests, ..asked }
     }
 
     fn probe(&self, luid: u64) -> EncodeSupport {

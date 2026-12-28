@@ -41,7 +41,7 @@
   "row": {
     "codec": "Codec",
     "codec_hint": "AV1 makes the smallest files. H.264 plays everywhere.",
-    "codec_also": "av1 hevc h.265 h.264 encoder",
+    "codec_also": "av1 hevc h.265 h.264 encoder test check driver failed broken graphics card gpu",
     "frame_rate": "Frame rate",
     "frame_rate_also": "fps",
     "resolution": "Resolution",
@@ -792,5 +792,13 @@
   },
   "language": {
     "system": "Windows language"
+  },
+  "codec_test": {
+    "works": "works",
+    "broken": "broken",
+    "running": "being tested",
+    "start": "Test codecs",
+    "broken_now": "{wanted} is broken here, recording in {used}.",
+    "none_works": "No codec works. Update the driver."
   }
 }

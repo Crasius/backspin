@@ -6,6 +6,7 @@
 //!    on without a log.
 //! 3. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
 //!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged). The
+//!    results of earlier codec tests come from `codecs.json` ([`codecs::load`]). The
 //!    language of the settings is in use from here on, before the first word is said.
 //! 4. Process tuning ([`process::tune`]): below-normal priority, the CPU sets of the CCD without
 //!    V-Cache (PL-07).
@@ -25,7 +26,8 @@
 //!    that owns that gate, no depth is read and the app is told that no keyboard was found.
 //! 8. The control loop on the calling thread ([`ControlLoop`]): it starts the pipeline through
 //!    the caller's [`StartPipeline`], lists the running programs through the caller's
-//!    [`ListPrograms`] when an app asks (on a thread of its own per listing), starts the background add-ons that are switched on
+//!    [`ListPrograms`] when an app asks (on a thread of its own per listing), tests a
+//!    graphics card's codecs through [`CheckProcess`], starts the background add-ons that are switched on
 //!    ([`background_addons`]) and runs until `Shutdown`, Quit (the tray's, or a
 //!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
@@ -60,6 +62,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::analog::Analog;
 use crate::autostart::{self, AUTOSTART_ARG, AutostartChange};
+use crate::control::codecs::{self, check::CheckProcess};
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
     longest_replay_buffer,
@@ -122,6 +125,10 @@ pub fn run(
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
     }
+    let (tested, note) = codecs::load(&paths);
+    if let Some(note) = note {
+        warn!("codecs.json: {note:?}");
+    }
     log_tuning(&process::tune());
     let queue = ControlQueue::new();
     let server = start_server(&queue, &clock);
@@ -166,6 +173,8 @@ pub fn run(
         start,
         input,
         programs,
+        codecs: Arc::new(CheckProcess),
+        tested,
     })
     .run();
     drop(server);

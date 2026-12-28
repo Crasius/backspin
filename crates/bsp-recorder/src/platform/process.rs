@@ -1,6 +1,7 @@
 //! Process priority, CPU sets and `EcoQoS` for the recorder's own process (PL-07). The pure
 //! choice is [`crate::process::choose_cpu_sets`]; this file reads the topology and applies it.
-//! It also reads the calling thread's own CPU time ([`thread_cpu`]).
+//! It also reads the calling thread's own CPU time ([`thread_cpu`]) and waits for the end of a
+//! process the recorder started itself ([`process_end`]).
 //!
 //! The two topology calls fill variable-length records. They are read into a `u64` buffer
 //! (aligned for the records) and parsed from its bytes at offsets taken from the `windows`
@@ -9,12 +10,14 @@
 
 use std::io;
 use std::mem::offset_of;
+use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
+use std::process::Child;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 
-use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE};
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::SystemInformation::{
     CACHE_RELATIONSHIP, CacheUnified, GROUP_AFFINITY, GetLogicalProcessorInformationEx,
     GetSystemCpuSetInformation, RelationCache, SYSTEM_CPU_SET_INFORMATION,
@@ -24,12 +27,30 @@ use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread,
     PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
     PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetPriorityClass,
-    SetProcessDefaultCpuSets, SetProcessInformation,
+    SetProcessDefaultCpuSets, SetProcessInformation, WaitForSingleObject,
 };
 use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
 use super::{size_u32, to_io};
 use crate::process::{CpuSet, L3Cache, LogicalProcessor};
+
+/// The end of a child process, waited for apart from its [`Child`], which another thread may
+/// kill meanwhile.
+pub(crate) struct ProcessEnd(std::os::windows::io::OwnedHandle);
+
+/// The end of `child`.
+pub(crate) fn process_end(child: &Child) -> io::Result<ProcessEnd> {
+    child.as_handle().try_clone_to_owned().map(ProcessEnd)
+}
+
+impl ProcessEnd {
+    /// Blocks until the process ended, at most `limit`; whether it did.
+    pub(crate) fn wait(&self, limit: Duration) -> bool {
+        let limit = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: the handle is owned by `self` and open for the call; no pointer is passed.
+        unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), limit) == WAIT_OBJECT_0 }
+    }
+}
 
 /// The pseudo handle of this process; it needs no closing.
 fn current_process() -> HANDLE {

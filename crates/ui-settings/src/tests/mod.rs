@@ -7,6 +7,7 @@ mod audit;
 mod backdrop;
 mod chroma;
 mod codec;
+mod codec_test;
 mod export;
 mod games;
 mod german;

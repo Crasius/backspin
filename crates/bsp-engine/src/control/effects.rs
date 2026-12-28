@@ -295,6 +295,7 @@ fn live_start<'a>(control: &'a Control, run: &'a Run) -> LiveStart<'a> {
             .map(|hud| Hud::chosen(hud, &settings.integrations)),
         clock: &control.clock,
         counters: &control.counters,
+        devices: &control.shared.devices,
         events: &control.sender,
         paths: &control.paths,
         ssd_block: control.scope.ssd_block(),

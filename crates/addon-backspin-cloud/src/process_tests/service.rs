@@ -45,6 +45,17 @@ pub struct Object {
     pub etag: String,
 }
 
+/// Answers the stand-in keeps after it did what was asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Holds {
+    #[default]
+    Nothing,
+    /// To every part the store has whole.
+    Parts,
+    /// To every upload that is completed: its object is there.
+    Completions,
+}
+
 /// What the stand-in holds and answers.
 #[derive(Default)]
 pub struct State {
@@ -87,14 +98,9 @@ pub struct State {
     /// Parts it stalled in so far, and those it stalls in now.
     pub stalled: u32,
     pub stalling: u32,
-    /// The store keeps the answer to every part until this is false again; the parts it has whole
-    /// and kept the answer of so far.
-    pub holds_parts: bool,
+    /// The answers it keeps until this changes again, and how many it kept so far.
+    pub holds: Holds,
     pub held: u32,
-    /// The service keeps the answer to every completed upload until this is false again; the
-    /// objects it stored and kept the answer of so far.
-    pub holds_ends: bool,
-    pub ends_held: u32,
     /// Every call as `METHOD path`, without the query.
     pub calls: Vec<String>,
     /// Connections accepted and still open.
@@ -284,9 +290,8 @@ impl StandIn {
             }
             let reply = self.set(|state| (state.port == port).then(|| answer(state, &call)));
             let Some(reply) = reply else { return };
-            if call.path.ends_with("/complete") && self.now().holds_ends {
-                self.set(|state| state.ends_held += 1);
-                self.until("the completions are let go", |state| !state.holds_ends);
+            if call.path.ends_with("/complete") {
+                self.keep_back(Holds::Completions);
             }
             let is_lost = call.path == "/connect/token"
                 && self.set(|state| {
@@ -309,6 +314,14 @@ impl StandIn {
             if to.write_all(head.as_bytes()).and_then(|()| to.write_all(&reply.body)).is_err() {
                 return;
             }
+        }
+    }
+
+    /// Keeps an answer of the kind `held` back while the test says so.
+    fn keep_back(&self, held: Holds) {
+        if self.now().holds == held {
+            self.set(|state| state.held += 1);
+            self.until("the answers are let go", |state| state.holds != held);
         }
     }
 
@@ -346,9 +359,8 @@ impl StandIn {
             self.set(|state| state.stalling -= 1);
             return None;
         }
-        if method == "PUT" && self.now().holds_parts {
-            self.set(|state| state.held += 1);
-            self.until("the parts are let go", |state| !state.holds_parts);
+        if method == "PUT" {
+            self.keep_back(Holds::Parts);
         }
         (body.len() as u64 == length).then_some(Call { method, path, query, headers, body })
     }

@@ -11,6 +11,7 @@ use bsp_model::time::{Clock as _, utc_offset_minutes};
 use bsp_model::units::Bitrate;
 
 use super::rig::{Rig, Running, clip_id, in_game};
+use super::service::Holds;
 use super::upload_tests::ready;
 use crate::ui::{Ask, Model, Room, Stand};
 
@@ -148,7 +149,7 @@ fn net_the_speed_limit_holds_an_upload_by_hand() {
 fn net_a_plan_that_fills_up_loses_no_upload() {
     let rig = Rig::signed_in(5_000_000);
     let videos = [1, 2, 3, 4].map(|clip| rig.clip(clip, 2_000_000));
-    rig.service.set(|state| state.holds_parts = true);
+    rig.service.set(|state| state.holds = Holds::Parts);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     let full = |page: &Model| matches!(page.stand, Stand::Running { room: Room::Full, .. });
@@ -156,7 +157,7 @@ fn net_a_plan_that_fills_up_loses_no_upload() {
     let page = running.until(|page| full(page) && page.overview.going.len() == 2);
     assert_eq!(page.overview.queued, Some(2), "the refused ones wait");
 
-    rig.service.set(|state| state.holds_parts = false);
+    rig.service.set(|state| state.holds = Holds::Nothing);
     let up = |videos: &[std::path::PathBuf]| {
         videos.iter().filter(|video| Rig::copy(video).is_some_and(|copy| copy.verified)).count()
     };
@@ -183,7 +184,7 @@ fn net_the_speed_test_leaves_nothing_in_the_cloud() {
     let rig = Rig::signed_in(GB);
     rig.limits(|limits| limits.measured = None);
     let _video = rig.clip(1, 100_000);
-    rig.service.set(|state| state.holds_parts = true);
+    rig.service.set(|state| state.holds = Holds::Parts);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     // The test needs no quiet line, and the clock stands still until every part is sent.
     running.open_the_gate();
@@ -196,7 +197,7 @@ fn net_the_speed_test_leaves_nothing_in_the_cloud() {
     assert_eq!(held(&rig.service.now()), [(measure::OBJECT.to_owned(), 128 * MIB)]);
     // The 8 s of the test pass while the store keeps its answers.
     running.pass(9);
-    rig.service.set(|state| state.holds_parts = false);
+    rig.service.set(|state| state.holds = Holds::Nothing);
     let page = running.until(|page| page.speed.done == 1);
     running.quiet_the_line();
     running.changed(1);

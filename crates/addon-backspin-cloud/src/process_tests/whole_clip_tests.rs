@@ -12,7 +12,7 @@ use bsp_store::library::{self, ClipEntry, CopyPatch, update_sidecar};
 
 use super::restore_tests::{library_of, set_up_again};
 use super::rig::{OWN, Rig, Running, clip_id, in_game};
-use super::service::State;
+use super::service::{Holds, State};
 use super::upload_tests::ready;
 use crate::addon::{LABEL, addon_id};
 use crate::ui::Ask;
@@ -169,12 +169,12 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     })
     .expect(OWN);
 
-    rig.service.set(|state| state.holds_ends = true);
+    rig.service.set(|state| state.holds = Holds::Completions);
     let running = sending(&rig);
-    rig.service.until("the sidecar is stored, unanswered", |state| state.ends_held == 1);
+    rig.service.until("the sidecar is stored, unanswered", |state| state.held == 1);
     running.ask(Ask::AddClips);
     running.until(|page| page.added.is_some());
-    rig.service.set(|state| state.holds_ends = false);
+    rig.service.set(|state| state.holds = Holds::Nothing);
     let deleted = |state: &State| state.calls.iter().any(|call| call.starts_with("DELETE "));
     rig.service.until("the upload cleared up", deleted);
     running.stop();

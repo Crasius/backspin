@@ -208,6 +208,11 @@ pub fn open_game(settings: &mut SettingsPage, game: &GameId, tab: Tab) -> Page {
     Page::Games
 }
 
+/// Whether Games shows a game's own page in the gallery's place; [`SettingsPage::back`] leaves it.
+pub const fn is_game_open(settings: &SettingsPage) -> bool {
+    settings.view.game.is_some()
+}
+
 /// Opens Games with its Add a game dialog over it and asks the recorder for the games it has
 /// seen and the programs that run, as the gallery's last tile does; the page the shell opens for
 /// it.

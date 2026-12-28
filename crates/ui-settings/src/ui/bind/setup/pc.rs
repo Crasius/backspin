@@ -95,7 +95,7 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
 }
 
 /// "SSD, 1 TB": in decimal units, as on the drive's box.
-fn disk_words(disk: Disk) -> String {
+pub(crate) fn disk_words(disk: Disk) -> String {
     let gb = (disk.size.as_bytes() + 500_000_000) / 1_000_000_000;
     // A 1 TB drive has a little less for its partition.
     let size = if gb >= 900 {

@@ -57,7 +57,7 @@ const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H
 /// rate row names it as both (`mark.frame_rate`).
 pub(crate) const FRAME_RATE: u32 = 60;
 /// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`PRESETS`].
-const MOST: Bitrate = Bitrate::from_mbps(25);
+pub(crate) const MOST: Bitrate = Bitrate::from_mbps(25);
 /// The buffer goes to RAM where it takes at most this part of it. Ours: with the recommended
 /// picture and two minutes that is from 32 GB of RAM up, and a game needs most of 16 GB.
 const RAM_PART: u64 = 64;
@@ -404,13 +404,18 @@ pub(crate) fn card_words(page: &SettingsPage) -> Option<String> {
     card(page).map(|card| card.name.clone())
 }
 
+/// The recommended picture's height in lines, the screen's own where it is not scaled.
+pub(crate) fn height(page: &SettingsPage) -> u32 {
+    match of(page).resolution {
+        OutputResolution::Native => page.screen().height,
+        OutputResolution::Height(height) => height,
+    }
+}
+
 /// "We recommend HEVC at 1440p, 60 FPS and 25 Mbps, with the replay buffer in RAM."
 pub fn words(page: &SettingsPage) -> String {
     let wanted = of(page);
-    let height = match wanted.resolution {
-        OutputResolution::Native => page.screen().height,
-        OutputResolution::Height(height) => height,
-    };
+    let height = height(page);
     let place = match wanted.storage {
         BufferStorage::Memory => "ram",
         BufferStorage::Ssd => "ssd",

@@ -15,6 +15,7 @@ use super::RowId;
 use crate::logic::export;
 use crate::page::SettingsPage;
 use crate::page::encoder::recommended;
+use crate::ui::about::pc::Pc;
 
 /// The words for `row`; `None` for one that says all of it itself (a language, a button that opens
 /// something, a key that cannot be changed) and for the rows drawn elsewhere (module doc).
@@ -26,7 +27,11 @@ pub(crate) fn words(page: &SettingsPage, row: RowId) -> Option<Cow<'static, str>
         RowId::FrameRate => return and(t!("explain.frame_rate"), t!("explain.marks")),
         RowId::QualityBy => return and(t!("explain.quality"), &recommended::rates(page)),
         RowId::Bitrate => return and(t!("explain.bitrate"), &recommended::rates(page)),
-        RowId::KeepItIn => return Some(Cow::Owned(ram_or_ssd(page))),
+        RowId::KeepItIn | RowId::Pc(Pc::Buffer) => {
+            return Some(Cow::Owned(ram_or_ssd(page)));
+        }
+        RowId::Pc(Pc::Codec) => t!("explain.pc_codec"),
+        RowId::Pc(Pc::Picture) => t!("explain.pc_picture"),
         RowId::FullChroma => t!("explain.full_chroma"),
         RowId::KeepLast => t!("explain.keep_last"),
         RowId::StartWithGame => t!("explain.start_with_game"),

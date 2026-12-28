@@ -7,6 +7,8 @@
 //! - **Your PC**: what suits it is set already (`ui_settings::recommended`), and the presets are one
 //!   press. **Sound, clips and app**, and **the games** with auto clips. The rows are the settings'
 //!   own, each with an info mark, so nobody has to open Settings before the first game.
+//!   A press on a game shows its own page of the settings in the setup's frame ([`show_game`]); the
+//!   foot then leads back to the games, and the setup goes on from there.
 //! - **What you can do** ([`tips`]): the app's features in pictures.
 //! - **When.** On the first start, which has no UI state file yet (`super::parts`), and from
 //!   Settings, General, "Setup". There the values of a user who has chosen stay, and a button takes
@@ -129,6 +131,8 @@ pub enum Asked {
     Skip,
     Back,
     Next,
+    /// From a game's own page back to the games.
+    Games,
 }
 
 /// The settings page on `setup`, its activity log naming a UI state file that could not be read;
@@ -146,7 +150,13 @@ pub fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage
 
 /// Shows the setup again: it changes nothing on its own.
 pub fn again(app: &mut App) {
+    leave_game(&mut app.settings);
     app.setup = Some(Step::Welcome(None));
+}
+
+/// Leaves a game's own page, and the overlay editor over it, for the games.
+fn leave_game(settings: &mut SettingsPage) {
+    while settings.back(ui_settings::Page::Games, "") {}
 }
 
 /// Carries out what was asked at the step that shows.
@@ -156,6 +166,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::Skip => None,
         Asked::Back => step.place().checked_sub(1),
         Asked::Next => Some(step.place() + 1),
+        Asked::Games => return leave_game(&mut app.settings),
     };
     app.setup = place.and_then(|place| Step::ORDER.get(place).copied());
     if app.setup.is_none() {
@@ -179,6 +190,9 @@ pub fn show(
     match &mut app.setup {
         None => (None, None),
         Some(Step::Welcome(since)) => (show_welcome(ui, body, &mut app.settings, since), None),
+        Some(step @ Step::Page(SetupPage::Games)) if quick::is_game_open(&app.settings) => {
+            show_game(ui, body, *step, &mut app.settings, &app.link)
+        }
         Some(step) => {
             let step = *step;
             let has_matches = tips::has_matches(app.addons.listed());
@@ -429,7 +443,7 @@ fn show_page(
     (step, has_matches): (Step, bool),
     (settings, link): (&mut SettingsPage, &Link),
 ) -> (Option<Asked>, Option<ui_settings::Action>) {
-    let (above, asked) = foot(ui, body, step);
+    let (above, asked) = foot(ui, body, step, false);
     let (side, since) = way_in(ui, step);
     let width = (above.width() - 2.0 * WELCOME_PAD).min(PAGE_WIDTH);
     let left = (above.center().x - width / 2.0).round();
@@ -459,6 +473,20 @@ fn show_page(
         });
     });
     (asked, action)
+}
+
+/// The page of the game that is open, as Settings shows it, over the setup's foot.
+fn show_game(
+    ui: &mut Ui,
+    body: Rect,
+    step: Step,
+    settings: &mut SettingsPage,
+    link: &Link,
+) -> (Option<Asked>, Option<ui_settings::Action>) {
+    let (above, asked) = foot(ui, body, step, true);
+    let mut page = ui.new_child(UiBuilder::new().id_salt("setup game").max_rect(above));
+    page.set_clip_rect(above.intersect(ui.clip_rect()));
+    (asked, settings.show(&mut page, ui_settings::Page::Games, "", link))
 }
 
 /// The page's title, what it is for, and for the PC the button that takes what is recommended.
@@ -494,8 +522,9 @@ fn page_head(ui: &mut Ui, step: Step, settings: &mut SettingsPage) {
 }
 
 /// The foot of `step` at the bottom of `body`: a line on its top edge that fills step by step, the
-/// step's number, and the buttons. What is left above it, and what the user pressed.
-fn foot(ui: &mut Ui, body: Rect, step: Step) -> (Rect, Option<Asked>) {
+/// step's number, and the buttons, for a game's page (`is_game`) the one back to the games. What is
+/// left above it, and what the user pressed.
+fn foot(ui: &mut Ui, body: Rect, step: Step, is_game: bool) -> (Rect, Option<Asked>) {
     let palette = theme::palette(ui.ctx());
     let height = LINE + PAD + tokens::ROW_CONTROL + PAD;
     let bar = body.with_min_y(body.bottom() - height);
@@ -518,15 +547,21 @@ fn foot(ui: &mut Ui, body: Rect, step: Step) -> (Rect, Option<Asked>) {
     let layout = Layout::right_to_left(Align::Center);
     let mut child = ui.new_child(UiBuilder::new().max_rect(row).layout(layout));
     child.spacing_mut().item_spacing.x = tokens::SPACE_S;
-    let next = if is_last { t!("setup.done") } else { t!("setup.next") };
-    if Button::primary(next).show(&mut child).clicked() {
-        asked = Some(Asked::Next);
-    }
-    if Button::secondary(t!("setup.back")).show(&mut child).clicked() {
-        asked = Some(Asked::Back);
-    }
-    if !is_last && Button::subtle(t!("setup.skip")).show(&mut child).clicked() {
-        asked = Some(Asked::Skip);
+    if is_game {
+        if Button::primary(t!("setup.to_games")).show(&mut child).clicked() {
+            asked = Some(Asked::Games);
+        }
+    } else {
+        let next = if is_last { t!("setup.done") } else { t!("setup.next") };
+        if Button::primary(next).show(&mut child).clicked() {
+            asked = Some(Asked::Next);
+        }
+        if Button::secondary(t!("setup.back")).show(&mut child).clicked() {
+            asked = Some(Asked::Back);
+        }
+        if !is_last && Button::subtle(t!("setup.skip")).show(&mut child).clicked() {
+            asked = Some(Asked::Skip);
+        }
     }
     let count = t!("setup.step", step = number, count);
     let ink = palette.text_secondary;

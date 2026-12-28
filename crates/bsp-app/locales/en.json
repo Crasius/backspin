@@ -512,7 +512,7 @@
   "setup": {
     "for_pc": "Your PC",
     "games": "Your games",
-    "games_words": "Backspin clips kills, wins and other big moments on its own in these games.",
+    "games_words": "Backspin clips kills, wins and other big moments on its own in these games. Press a game to choose what it clips.",
     "take": "Use recommended",
     "step": "{step} of {count}",
     "next": "Next",
@@ -522,7 +522,8 @@
     "extras": "Sound, clips and app",
     "extras_words": "The small i beside a setting says in plain words what it does. You can change everything later in Settings.",
     "tips": "What you can do",
-    "tips_words": "Press the small i on a card to see how."
+    "tips_words": "Press the small i on a card to see how.",
+    "to_games": "Back to your games"
   },
   "tips": {
     "auto_clips": "Clips that make themselves",

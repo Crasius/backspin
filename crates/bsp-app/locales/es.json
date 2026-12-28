@@ -512,7 +512,7 @@
   "setup": {
     "for_pc": "Tu PC",
     "games": "Tus juegos",
-    "games_words": "Backspin clipea solo tus kills, victorias y otros momentos grandes en estos juegos.",
+    "games_words": "Backspin clipea solo tus kills, victorias y otros momentos grandes en estos juegos. Presiona un juego para elegir qué clipea.",
     "take": "Usar lo recomendado",
     "step": "{step} de {count}",
     "next": "Siguiente",
@@ -522,7 +522,8 @@
     "extras": "Sonido, clips y app",
     "extras_words": "La i pequeña junto a cada ajuste te dice qué hace, en palabras sencillas. Puedes cambiar todo después en Ajustes.",
     "tips": "Lo que puedes hacer",
-    "tips_words": "Presiona la i de una tarjeta para ver cómo se hace."
+    "tips_words": "Presiona la i de una tarjeta para ver cómo se hace.",
+    "to_games": "Volver a tus juegos"
   },
   "tips": {
     "auto_clips": "Clips que se hacen solos",

@@ -512,7 +512,7 @@
   "setup": {
     "for_pc": "Dein PC",
     "games": "Deine Spiele",
-    "games_words": "In diesen Spielen clippt Backspin Kills, Siege und andere große Momente von selbst.",
+    "games_words": "In diesen Spielen clippt Backspin Kills, Siege und andere große Momente von selbst. Drück auf ein Spiel und wähle, was es clippt.",
     "take": "Empfohlenes nutzen",
     "step": "{step} von {count}",
     "next": "Weiter",
@@ -522,7 +522,8 @@
     "extras": "Ton, Clips und App",
     "extras_words": "Das kleine i neben einer Einstellung sagt in einfachen Worten, was sie macht. Du kannst alles später in den Einstellungen ändern.",
     "tips": "Das kannst du machen",
-    "tips_words": "Drück das kleine i auf einer Karte und sieh, wie es geht."
+    "tips_words": "Drück das kleine i auf einer Karte und sieh, wie es geht.",
+    "to_games": "Zurück zu deinen Spielen"
   },
   "tips": {
     "auto_clips": "Clips, die sich selbst machen",

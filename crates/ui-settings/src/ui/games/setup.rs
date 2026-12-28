@@ -1,8 +1,10 @@
 //! The setup's Games page (`crate::ui::bind::setup`): first the games that need one step of the user
-//! before their auto clips work, as the gallery's own tiles with Set up; then every other game with
-//! auto clips, which need nothing, as small pictures.
+//! before their auto clips work, as the gallery's own tiles with Set up; then every other game of the
+//! gallery, which need nothing, as small pictures, and "Add a game" ([`super::add`]).
 //!
-//! Set up does what the gallery's does, and the page stays. A game that also needs a launch option
+//! A press on a game opens its own page, which the shell shows in the setup's frame
+//! (`crate::quick::is_game_open`), so nobody leaves for Settings. Set up does what the gallery's does,
+//! and the page stays. A game that also needs a launch option
 //! says so under the tiles, with a button that copies it.
 
 use bsp_i18n::t;
@@ -15,9 +17,10 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::panel;
 
-use super::{ART_RATIO, CORNER, FOOTER, picture, tile_ui, tile_width};
+use super::{ART_RATIO, CORNER, FOOTER, Pressed, add_tile, picture, tile_ui, tile_width};
 use crate::page::SettingsPage;
 use crate::ui::COLUMN_GAP;
+use crate::ui::game::Tab;
 
 /// The set-up tiles' widest, and the small pictures' least, before a line holds one fewer.
 const TILE_MOST: f32 = 320.0;
@@ -27,7 +30,7 @@ const SMALL_FOOTER: f32 = 32.0;
 
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     let games = |pushes: bool| -> Vec<GameId> {
-        let of = |id: &GameId| page.texts.game(id).is_some_and(|game| game.sends_to_port == pushes);
+        let of = |id: &GameId| page.texts.game(id).is_some_and(|game| game.sends_to_port) == pushes;
         page.texts.tiles.iter().map(|tile| tile.game.id.clone()).filter(of).collect()
     };
     let (steps, ready) = (games(true), games(false));
@@ -40,8 +43,10 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     for (index, game) in steps.iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "0 or 1")]
         let at = pos2(top.x + (index % 2) as f32 * (tile + COLUMN_GAP), top.y);
-        // The page stays: Set up shows on the tile that it is done.
-        let _opens_later = tile_ui(ui, page, game, (Rect::from_min_size(at, size), false), now);
+        // The page stays after Set up, which shows on the tile that it is done.
+        if tile_ui(ui, page, game, Rect::from_min_size(at, size), now) == Some(Pressed::Tile) {
+            page.view.open_game(game, Tab::AutoClips);
+        }
     }
     ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, size.y)));
     for game in &steps {
@@ -56,12 +61,18 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     let size = vec2(tile, (tile - 2.0) * ART_RATIO + 1.0 + SMALL_FOOTER + 2.0);
     let top = ui.cursor().min;
     let mut end = top.y;
-    for (index, game) in ready.iter().enumerate() {
+    for (index, game) in ready.iter().map(Some).chain([None]).enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "a handful of tiles")]
         let (line, column) = ((index / per_line) as f32, (index % per_line) as f32);
         let at = top + vec2(column * (size.x + SMALL_GAP), line * (size.y + SMALL_GAP));
         let place = Rect::from_min_size(at, size);
-        small(ui, page, game, place);
+        match game {
+            Some(game) if small(ui, page, game, place) => {
+                page.view.open_game(game, Tab::AutoClips);
+            }
+            None if add_tile(ui, place) => super::add::open(page, ui.ctx()),
+            _ => {}
+        }
         end = end.max(place.bottom());
     }
     ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, end)));
@@ -86,15 +97,16 @@ fn launch_option(ui: &mut Ui, page: &SettingsPage, game: &GameId) {
     });
 }
 
-/// A game that needs nothing: its picture over its name.
-fn small(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, place: Rect) {
-    let Some(tile) = page.texts.tile(game).cloned() else { return };
+/// A game that needs nothing: its picture over its name; whether it was pressed.
+fn small(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, place: Rect) -> bool {
+    let Some(tile) = page.texts.tile(game).cloned() else { return false };
     let palette = theme::palette(ui.ctx());
     let id = ui.make_persistent_id(("ui-settings setup game", game.as_str()));
-    let response = ui.interact(place, id, Sense::hover());
+    let response = ui.interact(place, id, Sense::click());
     let name = tile.game.name.as_str();
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
-    ui.painter().rect_filled(place, CORNER, palette.panel);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let fill = ui_widgets::layout::row::state_fill(ui, &response, palette.panel);
+    ui.painter().rect_filled(place, CORNER, fill);
     let inside = place.width() - 2.0;
     let art = Rect::from_min_size(place.min + vec2(1.0, 1.0), vec2(inside, inside * ART_RATIO));
     picture(ui, page, &tile, art);
@@ -110,7 +122,7 @@ fn small(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, place: Rect) {
     );
     let edge = Stroke::new(1.0, palette.line);
     ui.painter().rect_stroke(place, CornerRadius::same(CORNER), edge, StrokeKind::Inside);
-    if is_cut {
-        response.on_hover_text(name);
-    }
+    ui_widgets::focus::ring_control(ui, &response, place);
+    let response = if is_cut { response.on_hover_text(name) } else { response };
+    response.clicked()
 }

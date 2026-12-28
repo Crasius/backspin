@@ -520,9 +520,11 @@ pub(crate) const GROUPS: &[GroupDef] = &[
     },
     // About: under the app's own head (`super::about`), which the search finds through the licence
     // row's words.
+    super::about::pc::PARTS,
+    super::about::pc::ADVICE,
     GroupDef {
         page: Page::About,
-        line: 0,
+        line: 1,
         right: false,
         title: text!("group.licences"),
         head: None,
@@ -543,7 +545,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
     },
     GroupDef {
         page: Page::About,
-        line: 0,
+        line: 1,
         right: true,
         title: text!("group.bug_reports"),
         head: None,
@@ -561,7 +563,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
     },
     GroupDef {
         page: Page::About,
-        line: 1,
+        line: 2,
         right: false,
         title: text!("group.translations"),
         head: None,

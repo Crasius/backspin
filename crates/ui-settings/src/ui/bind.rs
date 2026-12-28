@@ -172,10 +172,9 @@ pub(crate) fn control(
     ui: &mut Ui,
     page: &mut SettingsPage,
     id: RowId,
-    (name, label): (&str, Id),
+    labels: (&str, Id),
     wants_focus: bool,
 ) -> Option<When> {
-    let labels = (name, label);
     match id {
         RowId::Codec
         | RowId::FrameRate
@@ -192,7 +191,7 @@ pub(crate) fn control(
         | RowId::Record
         | RowId::Cursor
         | RowId::Gpu => buffer_and_capture(ui, page, id, labels),
-        RowId::SharpRegions => regions::row(ui, page, label),
+        RowId::SharpRegions => regions::row(ui, page, labels.1),
         RowId::Input
         | RowId::InputKeys
         | RowId::InputDepth
@@ -207,10 +206,10 @@ pub(crate) fn control(
         | RowId::MicrophoneDevice
         | RowId::MicTest
         | RowId::AudioBitrate => audio(ui, page, id, labels),
-        RowId::Key(action) => key(ui, page, action, (name, label), wants_focus),
+        RowId::Key(action) => key(ui, page, action, labels, wants_focus),
         RowId::FixedKey(index) => {
             let cap = FIXED_KEYS.get(index).map_or("", |(_, cap)| cap.text());
-            keys::fixed_cap(ui, cap).labelled_by(label);
+            keys::fixed_cap(ui, cap).labelled_by(labels.1);
             None
         }
         RowId::Folder
@@ -241,6 +240,7 @@ pub(crate) fn control(
         // The places' and the move's rows draw themselves (`places`, `moving`); a game page and Export draw their own rows
         // (`super::game`, `super::export`), and the search shows them with Open (`super::search`).
         RowId::Places
+        | RowId::Pc(_)
         | RowId::Move
         | RowId::Targets
         | RowId::Modes

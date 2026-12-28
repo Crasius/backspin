@@ -235,6 +235,10 @@ pub(crate) fn setup(ui: &mut Ui, page: &mut SettingsPage, which: bind::setup::Se
         page.free.want(ui.ctx(), page.paths.clips_dir(), now);
     }
     bind::setup::show(ui, page, which, now);
+    if which == bind::setup::SetupPage::Games {
+        add::take_picked(page, ui.ctx());
+        add::show(ui, page, now);
+    }
 }
 
 /// The page head's row of `which` (module doc): the page's title, the search's, a game page's

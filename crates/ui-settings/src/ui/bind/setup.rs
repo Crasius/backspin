@@ -10,7 +10,7 @@
 //! - **Games** (`crate::ui::games::setup`): the games with auto clips, those that need one step of the
 //!   user first.
 
-mod pc;
+pub(crate) mod pc;
 
 use bsp_i18n::{LANGUAGES, t, text};
 use bsp_model::settings::{HotkeyAction, LanguageChoice};

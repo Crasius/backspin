@@ -8,7 +8,7 @@ use egui::accesskit::Role;
 use egui::{Key, OutputCommand, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_theme::test_support::shots;
+use ui_theme::test_support::{clip_check, shots};
 
 use super::Settle as _;
 use super::{NOTICES, Scratch, State, harness, press, search, show_page, shows};
@@ -57,6 +57,67 @@ fn about_shows_the_build_the_publisher_and_its_rows_and_the_link_opens_the_site(
         copied(&harness).as_deref(),
         Some("Backspin 0.3.0, built 2026-11-20, commit a3f91c2e0")
     );
+}
+
+/// The PC's parts, and beside them what is recommended for it with the part it follows from.
+#[test]
+fn about_shows_the_pc_and_where_the_recommendation_comes_from() {
+    use bsp_ipc::Notice;
+    use bsp_model::control::codec_test::{CodecTests, CodecVerdict};
+    use bsp_model::control::{CodecSupport, EncodeSupport, GpuInfo};
+    use bsp_model::units::ByteSize;
+
+    let scratch = Scratch::new("about-pc");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    show_page(&mut harness, Page::About);
+    assert!(harness.query_by_role_and_label(Role::Label, "Processor").is_none(), "not known");
+    for (gib, buffer) in [(32, "RAM"), (16, "SSD")] {
+        let machine = ui_base::platform::Machine {
+            processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
+            memory: Some(ByteSize::from_gib(gib).as_bytes()),
+            refresh_hz: Some(144),
+        };
+        harness.state_mut().page_mut().advice =
+            crate::page::encoder::recommended::Advice::new(machine);
+        let works = Some(CodecVerdict::Works);
+        let card = GpuInfo {
+            luid: 7,
+            name: "AMD Radeon RX 6800 XT".to_owned(),
+            dedicated_memory: ByteSize::from_gib(16),
+            driver: 7,
+            is_default: true,
+            encode: EncodeSupport {
+                hevc: CodecSupport::TenBit,
+                h264: CodecSupport::EightBit,
+                tests: CodecTests { hevc: works, h264: works, ..Default::default() },
+                ..Default::default()
+            },
+        };
+        harness.state_mut().page_mut().on_notice(&Notice::Gpus(vec![card]));
+        harness.run_settled();
+        for said in ["Your PC", "AMD Ryzen 7 7800X3D", "AMD Radeon RX 6800 XT", "SSD, 1\u{a0}TB"] {
+            assert!(shows(&harness, said), "{said}");
+        }
+        assert!(shows(&harness, &format!("{gib}\u{a0}GB")));
+        assert!(shows(&harness, "Recommended for this PC"));
+        assert!(shows(&harness, "Codec: HEVC"));
+        assert!(shows(&harness, "It passed the test on your graphics card."));
+        assert!(shows(&harness, &format!("Replay buffer: {buffer}")), "{gib} GB");
+        shots::save(&mut harness, &format!("settings-about-pc-{gib}")).unwrap();
+    }
+    for word in ["specs", "ryzen", "6800", "recommended"] {
+        assert!(harness.state().page().finds(word).contains(&Page::About), "{word}");
+    }
+    for tag in ["en", "es", "de"] {
+        bsp_i18n::set_language(bsp_i18n::Language::of_tag(tag).unwrap());
+        for size in [AREA, vec2(508.0, 1700.0)] {
+            harness.set_size(size);
+            harness.run_settled();
+            let found = clip_check::inspect_with_elisions(&mut harness);
+            assert!(found.is_empty(), "{tag} {size}: {found:#?}");
+            shots::save(&mut harness, &format!("settings-about-pc-{tag}-{}", size.x)).unwrap();
+        }
+    }
 }
 
 /// Every contributed language is credited under Community translations by the name its translator

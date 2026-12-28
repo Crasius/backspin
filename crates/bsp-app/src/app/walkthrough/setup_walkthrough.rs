@@ -220,6 +220,73 @@ fn a_game_that_needs_a_step_is_set_up_on_the_page() {
     assert_eq!(installed.len(), 2);
 }
 
+/// A game's own page stands in the setup: nobody leaves for Settings to choose what it clips, and
+/// the way on is where it was.
+#[test]
+fn a_game_is_configured_inside_the_setup_and_the_setup_goes_on() {
+    let mut stage = first_start("setup-game-page");
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    press(&mut stage, "Next");
+    press(&mut stage, "League of Legends");
+    assert!(!shows(&stage, "Your games") && shows(&stage, "4 of 5"), "still the setup");
+    assert!(shots::save(&mut stage.harness, "setup-4-game").is_ok());
+    stage.audit("a game's page in the setup");
+    stage.harness.get_by_role_and_label(Role::Tab, "Recording").click();
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::RadioButton, "30").click();
+    stage.settle();
+    let league = bsp_model::game::GameId::new("league-of-legends");
+    let own = |stage: &Stage| {
+        let settings = stage.harness.state().settings.settings();
+        (settings.for_game(&league).recording.frame_rate, settings.recording.frame_rate)
+    };
+    assert_eq!(own(&stage), (30, 60), "his own value for this game alone");
+    let small = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
+    stage.harness.set_size(small);
+    stage.settle();
+    assert!(shots::save(&mut stage.harness, "setup-small-game").is_ok());
+    press(&mut stage, "Back to your games");
+    assert!(shows(&stage, "Your games"));
+    press(&mut stage, "Next");
+    assert!(shows(&stage, "What you can do"));
+    press(&mut stage, "Done");
+    assert_eq!(stage.page(), Page::Library);
+}
+
+#[test]
+fn a_game_is_added_inside_the_setup() {
+    let mut stage = first_start("setup-add-game");
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    press(&mut stage, "Next");
+    press(&mut stage, "Add a game");
+    assert!(stage.harness.query_by_role_and_label(Role::Heading, "Add a game").is_some());
+    assert!(shots::save(&mut stage.harness, "setup-4-add").is_ok());
+    stage.harness.key_press(egui::Key::Escape);
+    stage.settle();
+    assert!(shows(&stage, "Your games"));
+}
+
+/// Starting the setup again begins at its own list, not at the game Settings showed last.
+#[test]
+fn the_setup_started_again_opens_no_game() {
+    let world = World::new("setup-again-games");
+    world.recorder.serve();
+    let parts = world.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    let league = bsp_model::game::GameId::new("league-of-legends");
+    let settings = &mut stage.harness.state_mut().settings;
+    ui_settings::quick::open_game(settings, &league, ui_settings::GameTab::AutoClips);
+    crate::app::setup::again(stage.harness.state_mut());
+    stage.settle();
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    press(&mut stage, "Next");
+    assert!(shows(&stage, "Your games"));
+}
+
 #[test]
 fn every_step_fits_the_smallest_window() {
     let mut stage = first_start("setup-small");

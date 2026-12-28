@@ -7,7 +7,7 @@
 //!   included, for a bug report on the clipboard. Where the words leave no room beside them,
 //!   Copy version stands under them. The head names no person: the imprint on the publisher's
 //!   site does.
-//! - **The groups** (`super::table`): Licences (Backspin's own, whose View shows its text, and
+//! - **The groups** (`super::table`): Your PC and what is recommended for it ([`pc`]), Licences (Backspin's own, whose View shows its text, and
 //!   the third-party software, whose Open lists it, both in [`licences`]) and For bug reports
 //!   (Log files, Settings file, Activity, the rows General's About card held; Activity opens the
 //!   log, [`activity`]), then Community translations: who contributed a language
@@ -17,6 +17,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod licences;
+pub(crate) mod pc;
 
 use std::sync::Arc;
 

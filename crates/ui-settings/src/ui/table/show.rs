@@ -4,6 +4,7 @@ use super::{GROUPS, GroupDef, RowDef, RowId};
 use crate::logic::games::is_offered;
 use crate::logic::rules;
 use crate::page::{Page, SettingsPage, encoder};
+use crate::ui::about::pc;
 use crate::ui::bind::{moving, places};
 
 /// The groups of `page` the page itself draws (not its per-game ones).
@@ -19,12 +20,17 @@ pub(crate) fn has_rows(page: &SettingsPage, group: &GroupDef) -> bool {
 /// Whether `row` shows. The 4:4:4 row shows nowhere unless this GPU records 4:4:4 and plays it back
 /// in hardware: what is not offered is not there, greyed or otherwise, and the search does not find
 /// it. The places' row shows only while a place can be picked, the move's only while the shell hands
-/// one over. On the pages of all games: every other row but "Keep it in", which shows only on an
+/// one over, a part of this PC only once it is known. On the pages of all games: every other row but "Keep it in", which shows only on an
 /// SSD (`crate::drive`), and "Own look for this game". On a game's page: the rows of the fields a game
 /// can own and the input overlay, so neither "Keep it in" (a choice per drive), the graphics
 /// card (one for every game) nor the rows that set nothing (the game sound, the microphone test).
 pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::FullChroma && !encoder::full_chroma_offer(page).any() {
+        return false;
+    }
+    if let RowId::Pc(row) = row.id
+        && !pc::is_known(page, row)
+    {
         return false;
     }
     if row.id == RowId::Places && !places::any_to_pick(page) {

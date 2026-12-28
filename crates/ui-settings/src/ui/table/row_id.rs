@@ -4,6 +4,7 @@
 use bsp_model::settings::{GameField, HotkeyAction};
 
 use crate::logic::fields::Field;
+use crate::ui::about::pc::Pc;
 
 /// The control of a row (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,8 @@ pub(crate) enum RowId {
     MatchLine,
     /// The wall's tile size.
     TileSize,
+    /// What About tells of this PC (`super::super::about::pc`).
+    Pc(Pc),
     /// About's licence of Backspin itself, whose View shows its text.
     OwnLicence,
     /// About's third-party licences, whose Open shows them in a dialog (`super::super::about`).
@@ -207,6 +210,7 @@ impl RowId {
             | Self::OpenFolder
             | Self::KeptClips
             | Self::Move
+            | Self::Pc(_)
             | Self::OwnLicence
             | Self::ThirdParty
             | Self::SetUp

@@ -36,7 +36,9 @@
     "detection": "Detección",
     "detection_head": "Para todos los juegos",
     "presets": "Presets",
-    "export_done": "Al terminar una exportación"
+    "export_done": "Al terminar una exportación",
+    "pc": "Tu PC",
+    "advice": "Recomendado para tu PC"
   },
   "row": {
     "codec": "Codec",
@@ -844,7 +846,7 @@
     "long_budget": "Lo máximo que pueden ocupar las grabaciones de sesiones completas. Cuando se llena, se borran primero las más viejas.",
     "clean_up": "Borra los clips automáticos y las grabaciones largas cuando cumplen este tiempo, aunque quede espacio. Los que guardas tú nunca se borran.",
     "start_with_windows": "Backspin se abre solo, junto al reloj, cuando enciendes la PC. Así nunca se te olvida grabar.",
-    "marks": "Sugerido cuida tu espacio en cualquier PC: 1080p a 60 FPS. Recomendado es lo que mejor le va a tu pantalla y a tu tarjeta gráfica.",
+    "marks": "Sugerido cuida tu espacio en cualquier PC: 1080p a 60 FPS. Recomendado es lo que mejor le va a tu pantalla y a tu tarjeta gráfica. En Ajustes, Acerca de, ves tu PC y el porqué.",
     "rates": "Sugerido, para cuidar tu espacio: {suggested} a 1080p y 60 FPS. Recomendado para tu PC: {recommended} a {height}p y 60 FPS. Para ponerlo, elige Bitrate personalizado.",
     "full_chroma": "Guarda el color exacto de cada píxel, así el texto pequeño de color se ve más nítido. Los navegadores y casi todos los reproductores no lo abren. Déjalo apagado si compartes tus clips.",
     "start_with_game": "El replay buffer recuerda tus últimos minutos, para que puedas guardar una jugada después de que pasó. Déjalo encendido y arranca solo con cada juego.",
@@ -888,7 +890,9 @@
     "export_sound": "Con una pista mezclada, todos escuchan juntos el juego, tu voz y lo demás. Las pistas separadas sirven para editar el video en otro programa.",
     "export_overlay": "Si el clip muestra tu mouse y tus teclas, quedan dentro del video exportado y ahí ya no se pueden quitar. Apágalo para que no salgan.",
     "export_folder": "Aquí van los videos que creas para compartir. Son copias: tus clips quedan como están, y estas no salen en la biblioteca.",
-    "export_reveal": "Abre la carpeta cuando tus videos están listos, para que los arrastres directo a un chat."
+    "export_reveal": "Abre la carpeta cuando tus videos están listos, para que los arrastres directo a un chat.",
+    "pc_codec": "HEVC va primero: archivos pequeños que se ven en casi todos lados. Si falla la prueba en tu tarjeta gráfica, sigue AV1 y después H.264.",
+    "pc_picture": "Depende de tu pantalla, siempre a 60 FPS. Una imagen más grande pide más bitrate: tus clips ocuparían más y costaría más compartirlos."
   },
   "codec_test": {
     "works": "funciona",
@@ -902,5 +906,19 @@
     "suggested": "Sugerido",
     "recommended": "Recomendado",
     "frame_rate": "60: sugerido y recomendado."
+  },
+  "pc": {
+    "parts_also": "specs especificaciones hardware computadora cpu gpu gráfica memoria monitor disco",
+    "advice_also": "recomendado por qué specs hardware codec bitrate resolución replay buffer",
+    "codec": "Codec: {codec}",
+    "picture": "Imagen: {height}p, {fps} FPS, {bitrate}",
+    "buffer": "Replay buffer: {place}",
+    "why_tested": "Pasó la prueba en tu tarjeta gráfica.",
+    "why_offered": "Tu tarjeta gráfica lo tiene. Aún sin probar.",
+    "why_picture": "La más grande para tu pantalla hasta {most}.",
+    "why_ram": "Ocupa poco de tus {memory} de RAM.",
+    "why_ssd": "Le deja tus {memory} de RAM al juego.",
+    "why_ssd_only": "Le deja la RAM al juego.",
+    "why_no_ssd": "No hay un SSD para eso."
   }
 }

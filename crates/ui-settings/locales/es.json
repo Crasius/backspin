@@ -908,6 +908,11 @@
     "frame_rate": "60: sugerido y recomendado."
   },
   "pc": {
+    "memory": "{memory}, {mhz}\u00a0MHz",
+    "clips": "Espacio de los clips",
+    "clips_use": "{used} usados. {free} {folder}",
+    "clips_free": "{free} {folder}",
+    "open_storage": "Abrir Almacenamiento",
     "parts_also": "specs especificaciones hardware computadora cpu gpu gráfica memoria monitor disco",
     "advice_also": "recomendado por qué specs hardware codec bitrate resolución replay buffer",
     "codec": "Codec: {codec}",

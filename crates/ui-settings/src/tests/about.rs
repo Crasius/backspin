@@ -75,6 +75,7 @@ fn about_shows_the_pc_and_where_the_recommendation_comes_from() {
         let machine = ui_base::platform::Machine {
             processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
             memory: Some(ByteSize::from_gib(gib).as_bytes()),
+            memory_mhz: Some(3600),
             refresh_hz: Some(144),
         };
         harness.state_mut().page_mut().advice =
@@ -98,7 +99,7 @@ fn about_shows_the_pc_and_where_the_recommendation_comes_from() {
         for said in ["Your PC", "AMD Ryzen 7 7800X3D", "AMD Radeon RX 6800 XT", "SSD, 1\u{a0}TB"] {
             assert!(shows(&harness, said), "{said}");
         }
-        assert!(shows(&harness, &format!("{gib}\u{a0}GB")));
+        assert!(shows(&harness, &format!("{gib}\u{a0}GB, 3600\u{a0}MHz")));
         assert!(shows(&harness, "Recommended for this PC"));
         assert!(shows(&harness, "Codec: HEVC"));
         assert!(shows(&harness, "It passed the test on your graphics card."));
@@ -118,6 +119,43 @@ fn about_shows_the_pc_and_where_the_recommendation_comes_from() {
             shots::save(&mut harness, &format!("settings-about-pc-{tag}-{}", size.x)).unwrap();
         }
     }
+}
+
+/// About says what the clips take and leads to Storage, and holds the switch of General's start
+/// with Windows, which the search finds once.
+#[test]
+fn about_leads_to_storage_and_starts_backspin_with_windows() {
+    use bsp_model::units::ByteSize;
+    use bsp_store::library::view::{GameUsage, KindUsage};
+
+    let scratch = Scratch::new("about-app");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let usage = |gib, count| KindUsage { count, bytes: ByteSize::from_gib(gib) };
+    harness.state_mut().page_mut().set_usage(&[GameUsage {
+        game: bsp_model::game::GameId::new("cs2"),
+        manual: usage(30, 40),
+        auto: usage(20, 60),
+        recording: usage(6, 2),
+        export: usage(5, 1),
+    }]);
+    show_page(&mut harness, Page::About);
+    super::writes_end(&harness);
+    harness.run_settled();
+    let folder = scratch.paths().clips_dir().display().to_string();
+    let words = format!("56 GB used. 612 GB free on this drive. {folder}");
+    assert!(shows(&harness, "Clip storage") && shows(&harness, &words), "{words}");
+    press(&mut harness, Role::Button, "Open Storage");
+    harness.run_settled();
+    assert_eq!(harness.state().actions.last(), Some(&Action::Open(Page::Storage)));
+
+    let was = harness.state().page().settings().general.start_with_windows;
+    press(&mut harness, Role::Switch, "Start with Windows");
+    harness.run_settled();
+    assert_eq!(harness.state().page().settings().general.start_with_windows, !was);
+    for word in ["start with windows", "clip storage"] {
+        assert!(!harness.state().page().finds(word).contains(&Page::About), "{word}");
+    }
+    shots::save(&mut harness, "settings-about-app").unwrap();
 }
 
 /// Every contributed language is credited under Community translations by the name its translator

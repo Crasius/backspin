@@ -64,7 +64,7 @@ pub(crate) fn words(page: &SettingsPage, row: RowId) -> Option<Cow<'static, str>
         RowId::LongBudget => t!("explain.long_budget"),
         RowId::KeptClips => t!("explain.kept_clips"),
         RowId::CleanUp => t!("explain.clean_up"),
-        RowId::StartWithWindows => t!("explain.start_with_windows"),
+        RowId::StartWithWindows | RowId::Pc(Pc::Start) => t!("explain.start_with_windows"),
         RowId::Theme => t!("explain.theme"),
         RowId::ClipSound => t!("explain.clip_sound"),
         RowId::BestClipBig => t!("explain.best_clip"),

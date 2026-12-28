@@ -50,7 +50,8 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
 /// of the query, in the language in use or in English. The targets' row is also found by the words of every game's targets, which the
 /// games declare (`rules::search_words`).
 pub(crate) fn matches(page: &SettingsPage, group: &GroupDef, row: &RowDef, query: &str) -> bool {
-    if !shows(page, row) {
+    // Storage's and General's own rows are the ones to find.
+    if !shows(page, row) || matches!(row.id, RowId::Pc(pc::Pc::Clips | pc::Pc::Start)) {
         return false;
     }
     let mut haystack = row.label.text(page).into_owned();

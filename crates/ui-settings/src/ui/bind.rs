@@ -233,14 +233,11 @@ pub(crate) fn control(
         | RowId::Translation(_)
         | RowId::LogFiles
         | RowId::SettingsFile
-        | RowId::Activity => {
-            super::about::row(ui, page, id);
-            None
-        }
+        | RowId::Pc(_)
+        | RowId::Activity => super::about::row(ui, page, id, labels),
         // The places' and the move's rows draw themselves (`places`, `moving`); a game page and Export draw their own rows
         // (`super::game`, `super::export`), and the search shows them with Open (`super::search`).
         RowId::Places
-        | RowId::Pc(_)
         | RowId::Move
         | RowId::Targets
         | RowId::Modes

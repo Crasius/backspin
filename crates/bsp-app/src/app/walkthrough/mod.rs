@@ -223,6 +223,7 @@ impl World {
             machine: ui_base::platform::Machine {
                 processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
                 memory: Some(bsp_model::units::ByteSize::from_gib(32).as_bytes()),
+                memory_mhz: Some(6000),
                 refresh_hz: Some(144),
             },
             buffer_drive: |_| {

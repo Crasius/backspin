@@ -1,7 +1,7 @@
 //! Windows: the integrated title bar ([`caption`] the window procedure, [`title_bar`] the page
 //! head as the caption, [`caption_buttons`] the drawn buttons, [`hit_test`], [`geometry`]),
 //! window placement ([`placement`]), the window's style at start, and the system settings the UI
-//! follows: reduced motion, text scale, the monitor's refresh rate, the time zone and the
+//! follows: reduced motion, text scale, the RAM's speed ([`memory`]), the monitor's refresh rate, the time zone and the
 //! priority of the UI's worker threads.
 #![expect(
     unsafe_code,
@@ -14,10 +14,12 @@ pub mod explorer;
 pub mod file_dialog;
 mod geometry;
 pub mod hit_test;
+mod memory;
 pub mod placement;
 pub mod title_bar;
 
 use egui::ViewportBuilder;
+pub use memory::memory_mhz;
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 
 /// A Win32 struct's size as the `cbSize` field wants it.

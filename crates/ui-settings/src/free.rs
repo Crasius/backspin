@@ -98,6 +98,8 @@ impl FreeSpaceReader {
 pub(crate) struct StorageUse {
     pub auto: KindUsage,
     pub recording: KindUsage,
+    /// Every clip, the saved ones too, without the exports.
+    pub all: ByteSize,
 }
 
 impl StorageUse {
@@ -109,6 +111,9 @@ impl StorageUse {
         games.iter().fold(Self::default(), |sum, game| Self {
             auto: add(sum.auto, game.auto),
             recording: add(sum.recording, game.recording),
+            all: [game.manual, game.auto, game.recording]
+                .iter()
+                .fold(sum.all, |all, kind| all.saturating_add(kind.bytes)),
         })
     }
 }
@@ -133,5 +138,6 @@ mod tests {
         let total = StorageUse::from_games(&[game("cs2"), game("the-finals")]);
         assert_eq!(total.auto, usage(6_000_000_000, 10));
         assert_eq!(total.recording, KindUsage::default());
+        assert_eq!(total.all, ByteSize::from_bytes(8_000_000_000), "no exports");
     }
 }

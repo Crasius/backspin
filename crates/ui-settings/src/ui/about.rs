@@ -7,7 +7,7 @@
 //!   included, for a bug report on the clipboard. Where the words leave no room beside them,
 //!   Copy version stands under them. The head names no person: the imprint on the publisher's
 //!   site does.
-//! - **The groups** (`super::table`): Your PC and what is recommended for it ([`pc`]), Licences (Backspin's own, whose View shows its text, and
+//! - **The groups** (`super::table`): Your PC and what is recommended for it, the clips' place and the start with Windows ([`pc`]), Licences (Backspin's own, whose View shows its text, and
 //!   the third-party software, whose Open lists it, both in [`licences`]) and For bug reports
 //!   (Log files, Settings file, Activity, the rows General's About card held; Activity opens the
 //!   log, [`activity`]), then Community translations: who contributed a language
@@ -24,7 +24,7 @@ use std::sync::Arc;
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use egui::accesskit::Role;
 use egui::{
-    Align, Color32, CursorIcon, Galley, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
+    Align, Color32, CursorIcon, Galley, Id, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
@@ -33,10 +33,12 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::focus;
 
+use self::pc::Pc;
 use super::controls;
 use super::table::RowId;
 use crate::activity::Level;
 use crate::page::{Action, Page, SettingsPage};
+use crate::save::When;
 
 /// The publisher and its site.
 pub(crate) const PUBLISHER: &str = "Northbyte";
@@ -81,9 +83,21 @@ pub(crate) fn translated_by<const PLACE: usize>(_: &SettingsPage) -> String {
     translator.map_or_else(String::new, |by| t!("about.translated_by", name = by.name))
 }
 
-/// The control of one of About's rows (module doc).
-pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
+/// The control of one of About's rows (module doc); when to save the change it made.
+pub(crate) fn row(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    id: RowId,
+    labels: (&str, Id),
+) -> Option<When> {
     match id {
+        RowId::Pc(Pc::Start) => {
+            let is_on = &mut page.draft.general.start_with_windows;
+            return controls::switch(ui, is_on, labels).then_some(When::Now);
+        }
+        RowId::Pc(Pc::Clips) if controls::button(ui, t!("button.open"), t!("pc.open_storage")) => {
+            page.request(Action::Open(Page::Storage));
+        }
         RowId::OwnLicence if controls::button(ui, t!("button.view"), t!("about.view_licence")) => {
             page.view.licences.open_own();
         }
@@ -122,6 +136,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, id: RowId) {
         }
         _ => {}
     }
+    None
 }
 
 /// The head (module doc).

@@ -53,6 +53,8 @@ pub struct Machine {
     pub processor: Option<String>,
     /// The RAM built in, in bytes.
     pub memory: Option<u64>,
+    /// The speed the RAM runs at, in MHz.
+    pub memory_mhz: Option<u32>,
     /// The main monitor's refresh rate.
     pub refresh_hz: Option<u32>,
 }
@@ -63,6 +65,7 @@ impl Machine {
         Self {
             processor: windows::processor_name(),
             memory: windows::installed_memory(),
+            memory_mhz: windows::memory_mhz(),
             refresh_hz: main_refresh_hz(),
         }
     }

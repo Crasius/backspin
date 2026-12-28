@@ -1,14 +1,16 @@
-//! About's two groups on this PC: its parts on the left, and on the right what is recommended for
+//! About's groups on this PC: its parts on the left, and on the right what is recommended for
 //! it, each value with the part it follows from (`crate::page::encoder::recommended`). They answer
 //! where the "Recommended" beside a setting comes from. A part nobody could read has no row, and
 //! nothing is recommended before the recorder named the graphics card.
 //!
-//! The rows only tell: the values themselves are chosen on Recording and in the setup.
+//! Those rows only tell: the values themselves are chosen on Recording and in the setup. Under them
+//! [`APP`] says what the clips take, with a button to Storage, and holds the start with Windows.
 
 use bsp_i18n::{Text, t, text};
 use bsp_model::control::codec_test::CodecVerdict;
 use bsp_model::settings::BufferStorage;
 
+use crate::logic::lists::size_words;
 use crate::page::encoder::{CodecTest, codec_test, recommended};
 use crate::page::{Page, SettingsPage};
 use crate::ui::bind::setup::pc::disk_words;
@@ -25,6 +27,10 @@ pub(crate) enum Pc {
     Codec,
     Picture,
     Buffer,
+    /// What the clips take, and the way to Storage.
+    Clips,
+    /// General's start with Windows once more.
+    Start,
 }
 
 pub(crate) const PARTS: GroupDef = GroupDef {
@@ -62,6 +68,27 @@ pub(crate) const ADVICE: GroupDef = GroupDef {
     ..PARTS
 };
 
+/// The clips' place and the start with Windows, at hand beside the PC they depend on.
+pub(crate) const APP: GroupDef = GroupDef {
+    line: 1,
+    title: text!("group.app"),
+    rows: &[
+        RowDef {
+            id: RowId::Pc(Pc::Clips),
+            label: Words::Fixed(text!("pc.clips")),
+            hint: Some(Words::Of(clips)),
+            also: None,
+        },
+        RowDef {
+            id: RowId::Pc(Pc::Start),
+            label: Words::Fixed(text!("row.start_with_windows")),
+            hint: Some(Words::Fixed(text!("row.start_with_windows_hint"))),
+            also: None,
+        },
+    ],
+    ..PARTS
+};
+
 const fn part(row: Pc, label: Text, value: fn(&SettingsPage) -> String) -> RowDef {
     RowDef {
         id: RowId::Pc(row),
@@ -90,6 +117,7 @@ pub(crate) fn is_known(page: &SettingsPage, row: Pc) -> bool {
     match row {
         Pc::Codec | Pc::Picture => recommended::codec(page).is_some(),
         Pc::Buffer => recommended::codec(page).is_some() && page.ssd.is_known(),
+        Pc::Clips | Pc::Start => true,
         part => known(page, part).is_some(),
     }
 }
@@ -99,10 +127,16 @@ fn known(page: &SettingsPage, part: Pc) -> Option<String> {
     match part {
         Pc::Processor => recommended::machine(page).processor.clone(),
         Pc::Card => recommended::card_words(page),
-        Pc::Memory => memory(page),
+        Pc::Memory => {
+            let memory = memory(page)?;
+            Some(match recommended::machine(page).memory_mhz {
+                Some(mhz) => t!("pc.memory", memory, mhz),
+                None => memory,
+            })
+        }
         Pc::Screen => Some(recommended::screen_words(page)),
         Pc::Disk => page.ssd.disk().map(disk_words),
-        Pc::Codec | Pc::Picture | Pc::Buffer => None,
+        _ => None,
     }
 }
 
@@ -113,6 +147,16 @@ fn value(page: &SettingsPage, part: Pc) -> String {
 /// "32 GB".
 fn memory(page: &SettingsPage) -> Option<String> {
     recommended::machine(page).memory.map(|bytes| t!("setup.memory", gb = bytes >> 30))
+}
+
+/// "56 GB used. 612 GB free on this drive. V:\Backspin": the folder last, as a long one is cut.
+fn clips(page: &SettingsPage) -> String {
+    let folder = page.paths.clips_dir();
+    let (free, shown) = (page.free.words(folder), folder.display().to_string());
+    match page.usage() {
+        Some(usage) => t!("pc.clips_use", folder = shown, used = size_words(usage.all), free),
+        None => t!("pc.clips_free", folder = shown, free),
+    }
 }
 
 fn why_codec(page: &SettingsPage) -> String {

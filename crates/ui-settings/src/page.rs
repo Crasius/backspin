@@ -240,7 +240,7 @@ impl SettingsPage {
         } else {
             self.metered_at = None;
         }
-        if page == Page::Storage {
+        if matches!(page, Page::Storage | Page::About) {
             self.free.want(ui.ctx(), self.paths.clips_dir(), now);
         }
         crate::ui::page(ui, self, page, query, now);
@@ -249,11 +249,9 @@ impl SettingsPage {
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.
     fn take_screen(&mut self, ctx: &Context) {
-        let viewport = ctx.input(|input| input.viewport().clone());
-        let (Some(points), Some(scale)) = (viewport.monitor_size, viewport.native_pixels_per_point)
-        else {
-            return;
-        };
+        let Some(points) = ctx.input(|input| input.viewport().monitor_size) else { return };
+        // The display scale and the app's own zoom: egui divides by both.
+        let scale = ctx.pixels_per_point();
         let screen = FrameSize::new(pixels(points.x * scale), pixels(points.y * scale));
         if screen != self.screen && screen.width > 0 && screen.height > 0 {
             self.screen = screen;

@@ -187,7 +187,7 @@ impl RowId {
             Self::LongBudget => Field::RecordingBudget,
             Self::CleanUp => Field::MaxAge,
             Self::Places => Field::Addons,
-            Self::StartWithWindows => Field::StartWithWindows,
+            Self::StartWithWindows | Self::Pc(Pc::Start) => Field::StartWithWindows,
             Self::Language => Field::Language,
             Self::Theme => Field::Theme,
             Self::ClipSound => Field::ClipSound,

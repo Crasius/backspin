@@ -522,9 +522,10 @@ pub(crate) const GROUPS: &[GroupDef] = &[
     // row's words.
     super::about::pc::PARTS,
     super::about::pc::ADVICE,
+    super::about::pc::APP,
     GroupDef {
         page: Page::About,
-        line: 1,
+        line: 2,
         right: false,
         title: text!("group.licences"),
         head: None,
@@ -564,7 +565,7 @@ pub(crate) const GROUPS: &[GroupDef] = &[
     GroupDef {
         page: Page::About,
         line: 2,
-        right: false,
+        right: true,
         title: text!("group.translations"),
         head: None,
         rows: &[translation::<2>()],

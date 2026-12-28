@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE};
+use bsp_cloud::beside::behind;
 use bsp_model::stats::RecorderState;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{self, ClipEntry, CopyPatch, update_sidecar};
@@ -175,8 +176,8 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     running.ask(Ask::AddClips);
     running.until(|page| page.added.is_some());
     rig.service.set(|state| state.holds = Holds::Nothing);
-    let deleted = |state: &State| state.calls.iter().any(|call| call.starts_with("DELETE "));
-    rig.service.until("the upload cleared up", deleted);
+    // Four while the answer was held: the sidecar of before and the new one.
+    rig.service.until("the upload cleared up", |state| state.objects.len() == 3);
     running.stop();
 
     let copy = Rig::copy(&video).expect("it is still up");
@@ -186,12 +187,8 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     assert_eq!((named.len(), there), (3, Vec::new()), "nothing else holds space");
     assert!(named.iter().all(|object| rig.service.now().objects.contains_key(object)));
     assert_ne!(copy.beside["json"], first.beside["json"]);
-
-    let begun = begun_of(&rig);
-    let running = sending(&rig);
-    running.pass(320);
-    running.stop();
-    assert_eq!(begun_of(&rig), begun, "the copy says what it has");
+    let entry = library::read_entry(&video).expect(OWN);
+    assert_eq!(behind(&entry, &copy, true), [], "the copy says what was sent");
 }
 
 /// Regression: input data the user removed stayed in the cloud, and the next look there brought it

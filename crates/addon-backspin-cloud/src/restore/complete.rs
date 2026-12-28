@@ -5,9 +5,8 @@
 //! **Another PC** with the same clip may have replaced a file there since. The copy here then names
 //! the new object ([`follow`]), or a delete here would miss it and it would hold space for good.
 //! What this PC sent stays noted as it was, so the two never send their files in turns. An object
-//! this run of the add-on uploads is no other PC's: its job records it, deletes what it replaced and
-//! gives it up when it fails (`bsp_addon_kit::beside`), and would take a copy that names it already
-//! for one that was deleted.
+//! this run of the add-on uploads is no other PC's: its job records it and deletes what it replaced
+//! (`bsp_addon_kit::beside`), and would take a copy that names it already for one that was deleted.
 
 use std::collections::HashMap;
 

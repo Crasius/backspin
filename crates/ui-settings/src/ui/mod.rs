@@ -233,6 +233,10 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
 /// A page of the first start's setup (`bind::setup`) at `ui`'s cursor.
 pub(crate) fn setup(ui: &mut Ui, page: &mut SettingsPage, which: bind::setup::SetupPage, now: f64) {
     follow_focus(ui, &mut page.view);
+    bind::take_picked(page, now);
+    if which == bind::setup::SetupPage::Extras {
+        page.free.want(ui.ctx(), page.paths.clips_dir(), now);
+    }
     bind::setup::show(ui, page, which, now);
 }
 

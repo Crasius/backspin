@@ -13,6 +13,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
+use ui_base::platform::PickedFolder;
 use ui_theme::test_support::shots;
 
 use super::{Stage, World};
@@ -267,6 +268,46 @@ fn the_welcome_asks_for_the_language_and_speaks_it_at_once() {
     stage.harness.get_by_role_and_label(Role::RadioButton, "English").click();
     stage.settle();
     assert!(shows(&stage, "Play first. Clip it after."));
+}
+
+#[test]
+fn a_new_clips_folder_and_its_free_space_show_on_the_page_at_once() {
+    let folder = std::path::PathBuf::from(r"C:\New clips");
+    let picked = folder.clone();
+    let mut stage = first_start_on("setup-folder", card(ALL_WORK, None), |parts| {
+        parts.pick_folder = Box::new(move |_, _| {
+            let (answer, answered) = std::sync::mpsc::channel();
+            answer.send(PickedFolder::Chosen(picked.clone())).unwrap();
+            answered
+        });
+        parts.free_space =
+            |folder| Ok(ByteSize::from_gib(if folder.ends_with("New clips") { 100 } else { 612 }));
+    });
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    let free = |stage: &Stage, gb: &str| shows(stage, &format!("{gb} GB free on this drive."));
+    assert!(free(&stage, "612"), "the drive of the folder in use is read");
+    press(&mut stage, "Change the clips folder");
+    stage.settle();
+    assert!(shows(&stage, &folder.display().to_string()), "the row names the new folder");
+    assert!(free(&stage, "100"), "and the head its drive");
+}
+
+#[test]
+fn the_codec_row_names_the_other_codecs_that_work() {
+    let mut stage = first_start("setup-codecs");
+    press(&mut stage, SET_UP);
+    assert!(shows(&stage, "Recommended. Also AV1, H.264."));
+    press(&mut stage, "Back");
+    stage.harness.get_by_role_and_label(Role::RadioButton, "Español").click();
+    stage.settle();
+    press(&mut stage, "Continuar");
+    assert!(shots::save(&mut stage.harness, "setup-2-codecs-es").is_ok());
+    assert!(shows(&stage, "Recomendado. También AV1, H.264."));
+    let failed = [Some(CodecVerdict::RecordingFailed), ALL_WORK[1], ALL_WORK[2]];
+    let mut stage = first_start_on("setup-codecs-one", card(failed, None), |_| ());
+    press(&mut stage, SET_UP);
+    assert!(shows(&stage, "Recommended. Also H.264."), "a broken one is not offered");
 }
 
 #[test]

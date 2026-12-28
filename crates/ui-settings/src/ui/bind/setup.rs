@@ -57,14 +57,7 @@ const fn group(title: bsp_i18n::Text, rows: &'static [RowDef]) -> GroupDef {
 
 const VIDEO: GroupDef = group(text!("group.video"), VIDEO_ROWS);
 const VIDEO_ROWS: &[RowDef] = &[
-    of(
-        RowId::Codec,
-        text!("row.codec"),
-        Some(|page| {
-            let wanted = recommended::of(page).codec;
-            recommended::hint(page.settings().recording.codec == wanted, wanted.label())
-        }),
-    ),
+    of(RowId::Codec, text!("row.codec"), Some(recommended::codec_hint)),
     of(
         RowId::Resolution,
         text!("row.resolution"),

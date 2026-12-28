@@ -18,8 +18,8 @@
 
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::GpuInfo;
 use bsp_model::control::codec_test::CodecVerdict;
+use bsp_model::control::{EncodeSupport, GpuInfo};
 use bsp_model::settings::{BufferStorage, OutputResolution, RateControl, RecordingSettings};
 use bsp_model::units::{Bitrate, ByteSize, FrameSize};
 use ui_base::platform::Machine;
@@ -201,6 +201,22 @@ fn card(page: &SettingsPage) -> Option<&GpuInfo> {
 /// What a row whose value `is_it` says: that it is the recommended one, or which one is.
 pub(crate) fn hint(is_it: bool, value: &str) -> String {
     if is_it { t!("setup.recommended").to_owned() } else { t!("setup.recommends", value) }
+}
+
+/// The Codec row's hint. On the recommended codec it names the others that work too, so nobody takes
+/// it for the only one.
+pub(crate) fn codec_hint(page: &SettingsPage) -> String {
+    let wanted = of(page).codec;
+    let is_it = page.settings().recording.codec == wanted;
+    let encoder = super::encoder(page).unwrap_or_default();
+    let others = EncodeSupport::PREFERENCE.into_iter().filter(|codec| *codec != wanted);
+    let others = others.filter(|codec| encoder.encodes(*codec) && !encoder.tests.is_broken(*codec));
+    let others: Vec<&str> = others.map(VideoCodec::label).collect();
+    if is_it && !others.is_empty() {
+        t!("setup.recommended_codec", others = others.join(", "))
+    } else {
+        hint(is_it, wanted.label())
+    }
 }
 
 /// Puts `wanted` in `value` unless `keeps` a value the user chose, one other than `default`;

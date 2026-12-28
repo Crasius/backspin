@@ -1,0 +1,74 @@
+{
+  "busy": "{name} en curso",
+  "chip": {
+    "copy": "Copiar {what}",
+    "remove_tag": "Quitar etiqueta {tag}"
+  },
+  "date": "{day}/{month}/{year} {hour}:{minute}",
+  "dialog": {
+    "cancel": "Cancelar"
+  },
+  "favourite": {
+    "name": "Favorito",
+    "add": "Agregar a favoritos",
+    "remove": "Quitar de favoritos",
+    "add_key": "Agregar a favoritos (F)",
+    "remove_key": "Quitar de favoritos (F)"
+  },
+  "hotkey": {
+    "listening": "Presiona una tecla…",
+    "unset": "Sin asignar",
+    "change": "Haz clic y presiona la tecla nueva"
+  },
+  "job": {
+    "name": "Exportaciones",
+    "progress": "Progreso",
+    "act": {
+      "show_in_folder": "Mostrar en carpeta",
+      "copy_file": "Copiar archivo",
+      "copy_files": "Copiar archivos",
+      "open_in_trim": "Abrir en Recortar",
+      "edit_preset": "Editar preset",
+      "try_again": "Reintentar",
+      "open_folder": "Abrir carpeta",
+      "change_folder": "Cambiar carpeta",
+      "cancel_all": "Cancelar todo",
+      "cancel": "Cancelar exportación",
+      "close": "Cerrar",
+      "show_queue": "Mostrar la cola",
+      "hide_queue": "Ocultar la cola"
+    },
+    "paused": {
+      "title": "Espera mientras juegas",
+      "until": "Sigue cuando {game} no esté en primer plano"
+    },
+    "done": "Exportado",
+    "failed": "No exportado",
+    "took": "tardó {took}",
+    "running": {
+      "one": "Exportando",
+      "batch": "Exportando {at} de {of}",
+      "left": "{percent}, faltan unos {left}"
+    },
+    "batch": {
+      "done": "{count} clips exportados",
+      "some": "{made} de {count} clips exportados",
+      "total": "{preset}, {total} en total"
+    },
+    "row": {
+      "waiting": "En espera",
+      "failed": "Falló"
+    }
+  },
+  "rate": {
+    "unit": "Unidad de {name}"
+  },
+  "refresh": {
+    "retry": "Reintentar"
+  },
+  "toast": {
+    "copy_details": "Copiar detalles",
+    "dismiss": "Descartar",
+    "failed": "{label} no funcionó: {reason}."
+  }
+}

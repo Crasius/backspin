@@ -31,7 +31,7 @@
 //! [`Event`]: bsp_model::event::Event
 //! [`RoundState`]: bsp_model::event::RoundState
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub mod gsi;
 pub mod gsi_config;

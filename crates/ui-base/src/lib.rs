@@ -39,4 +39,4 @@ pub mod frame_stats;
 pub mod platform;
 pub mod runtime;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");

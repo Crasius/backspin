@@ -90,6 +90,16 @@ const fn hinted(id: RowId, label: Text, hint: fn(&SettingsPage) -> String) -> Ro
     RowDef { id, label: Words::Fixed(label), hint: Some(Words::Of(hint)), also: None }
 }
 
+/// The credit of the language at `PLACE` in `LANGUAGES`, one row for each with a translator.
+const fn translation<const PLACE: usize>() -> RowDef {
+    RowDef {
+        id: RowId::Translation(PLACE),
+        label: Words::Of(super::about::language_name::<PLACE>),
+        hint: Some(Words::Of(super::about::translated_by::<PLACE>)),
+        also: Some(text!("row.translation_also")),
+    }
+}
+
 /// What a fixed key's cap shows: a key that has a word, or arrows and letters, which every
 /// language shows alike.
 #[derive(Clone, Copy)]
@@ -531,6 +541,16 @@ pub(crate) const GROUPS: &[GroupDef] = &[
         ],
         // The Activity row's dialog opens over it (`super::about::activity`).
         section: Some(Section::Activity),
+        per_game: false,
+    },
+    GroupDef {
+        page: Page::About,
+        line: 1,
+        right: false,
+        title: text!("group.translations"),
+        head: None,
+        rows: &[translation::<2>()],
+        section: None,
         per_game: false,
     },
     GroupDef {

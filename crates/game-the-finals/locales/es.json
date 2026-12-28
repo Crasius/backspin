@@ -1,0 +1,42 @@
+{
+  "events": {
+    "multi_kill": {
+      "one": "Multikill",
+      "many": "Multikills",
+      "title": "multikill",
+      "count": "{n}K"
+    },
+    "kill": {
+      "one": "Kill",
+      "many": "Kills",
+      "title": "kill"
+    },
+    "assist": {
+      "one": "Asistencia",
+      "many": "Asistencias",
+      "title": "asistencia"
+    },
+    "revive": {
+      "one": "Revive",
+      "many": "Revives",
+      "title": "revive"
+    }
+  },
+  "sources": {
+    "hud": "Tus kills, asistencias y revives"
+  },
+  "hud": {
+    "event_banner": {
+      "name": "Aviso de evento",
+      "place": "debajo del crosshair"
+    },
+    "kill_marker": {
+      "name": "Marca de kill",
+      "place": "alrededor del crosshair"
+    },
+    "respawn_bar": {
+      "name": "Barra de respawn",
+      "place": "abajo a la derecha"
+    }
+  }
+}

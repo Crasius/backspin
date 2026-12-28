@@ -213,7 +213,7 @@ fn every_state_is_shot_in_both_palettes() {
 /// The German words are longer: every state holds them in each window of the audit.
 #[test]
 fn the_page_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let mut failed = set_up();
     failed.test = Some(Test::Failed(text!("missing.folder").into()));

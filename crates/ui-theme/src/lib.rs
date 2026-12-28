@@ -38,7 +38,7 @@ pub mod theme;
 pub mod toasts;
 pub mod zoom;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 /// An `f64` the UI computed (input time, a delay, a ratio, a coordinate) as the `f32` egui takes.
 /// These values stay far inside `f32`'s range, and the precision lost lies below what a frame

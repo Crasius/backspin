@@ -32,7 +32,7 @@
 
 pub mod events;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_i18n::{Text, text};
 use bsp_integration::language::steam_manifest_language;

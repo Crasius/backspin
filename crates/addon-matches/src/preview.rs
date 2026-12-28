@@ -5,8 +5,9 @@
 //! picture the library keeps beside the clip, which stands for the clip. Both are made when the tab
 //! first shows and go with the page. It asks for frames only while the user plays it.
 
-use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use bsp_i18n::{decimal, t};
 use bsp_model::clip::{AudioTrackKind, Sidecar};
@@ -27,7 +28,7 @@ use crate::told::Known;
 
 /// The width the pictures are made in (our own: a column of the page at 1x).
 const WIDTH: u32 = 560;
-/// How many of the newest clips are asked for a play (our own).
+/// How many of a game's newest clips are asked for a play (our own).
 const TRIES: usize = 12;
 /// The widest the picture shows.
 const SHOWN: f32 = 440.0;
@@ -42,18 +43,28 @@ pub struct Sample {
     pub source: Source,
 }
 
-/// The play of the latest match that has one.
-pub fn sample(clips: &[Clip], known: &Known) -> Option<Sample> {
+/// Each game's play of its latest match that has one, the newest first.
+pub fn samples(clips: &[Clip], known: &Known) -> Vec<Sample> {
     let mut newest: Vec<&Clip> = clips.iter().filter(|clip| !clip.is_edit()).collect();
     newest.sort_by_key(|clip| std::cmp::Reverse(clip.played));
-    newest.into_iter().take(TRIES).find_map(|clip| {
-        match clips::work(clips::PLAY, &clip.id, clips, known) {
-            Ok(Work::Play { source, play, card, .. }) => {
-                Some(Sample { card, play, source: *source })
-            }
-            _ => None,
+    let mut found: Vec<Sample> = Vec::new();
+    let mut asked: HashMap<&str, usize> = HashMap::new();
+    for clip in newest {
+        let game = clip.sidecar.game.as_str();
+        let tries = asked.entry(game).or_default();
+        if *tries == TRIES {
+            continue;
         }
-    })
+        *tries += 1;
+        if let Ok(Work::Play { source, play, card, .. }) =
+            clips::work(clips::PLAY, &clip.id, clips, known)
+        {
+            found.push(Sample { card: *card, play, source: *source });
+            // One is enough.
+            *tries = TRIES;
+        }
+    }
+    found
 }
 
 /// How long the parts of a play are, in seconds.
@@ -86,9 +97,9 @@ impl Times {
 /// The preview's own state.
 #[derive(Default)]
 pub struct Preview {
-    /// The title with the account's name or without it, and the clip's picture.
-    title: Option<(bool, TextureHandle)>,
-    still: OnceCell<Option<TextureHandle>>,
+    /// The title as it was drawn last, and the picture of the clip it is before.
+    title: Option<(Card, TextureHandle)>,
+    still: Option<(PathBuf, Option<TextureHandle>)>,
     /// When the user started it, on the page's clock.
     since: Option<f64>,
 }
@@ -141,22 +152,21 @@ impl Preview {
     ) {
         let of = sample.source.sidecar.video;
         let height = (of.height * WIDTH / of.width.max(1)).clamp(1, WIDTH);
-        if self.title.as_ref().is_none_or(|(named, _)| *named != options.name) {
-            let drawn = options.shown(&sample.card).pixels(WIDTH, height);
+        let card = options.shown(&sample.card);
+        if self.title.as_ref().is_none_or(|(drawn, _)| *drawn != card) {
+            let drawn = card.pixels(WIDTH, height);
             self.title = drawn.map(|pixels| {
                 let image =
                     ColorImage::from_rgba_premultiplied([WIDTH as usize, height as usize], &pixels);
                 let texture = ui.ctx().load_texture("play title", image, TextureOptions::LINEAR);
-                (options.name, texture)
+                (card, texture)
             });
         }
-        let still = self.still.get_or_init(|| {
-            let jpeg = fs::read(picture::picture_path(&sample.source.video)).ok()?;
-            let read = picture::decode(&jpeg, WIDTH).ok()?;
-            let size = [read.width as usize, read.height as usize];
-            let image = ColorImage::from_rgba_unmultiplied(size, &read.pixels);
-            Some(ui.ctx().load_texture("play still", image, TextureOptions::LINEAR))
-        });
+        let video = &sample.source.video;
+        if self.still.as_ref().is_none_or(|(of, _)| of != video) {
+            self.still = Some((video.clone(), still(ui, video)));
+        }
+        let still = self.still.as_ref().and_then(|(_, still)| still.as_ref());
         // The settings above stay in view: a wide column has black beside the picture.
         let width = (ui.available_width() - 2.0 * ROW_PAD_X).min(SHOWN);
         #[expect(clippy::cast_precision_loss, reason = "a small picture's sides")]
@@ -171,7 +181,7 @@ impl Preview {
             let tint = Color32::WHITE.gamma_multiply(kept);
             egui::Image::new(texture).tint(tint).paint_at(ui, rect);
         };
-        if let Some(still) = still.as_ref().filter(|_| title < 1.0) {
+        if let Some(still) = still.filter(|_| title < 1.0) {
             paint(still, 1.0);
         }
         if let Some((_, texture)) = self.title.as_ref().filter(|_| title > 0.0) {
@@ -179,6 +189,15 @@ impl Preview {
         }
         ui.painter().rect_filled(rect, 0, Color32::BLACK.gamma_multiply(black));
     }
+}
+
+/// The picture the library keeps beside `video`.
+fn still(ui: &Ui, video: &Path) -> Option<TextureHandle> {
+    let jpeg = fs::read(picture::picture_path(video)).ok()?;
+    let read = picture::decode(&jpeg, WIDTH).ok()?;
+    let size = [read.width as usize, read.height as usize];
+    let image = ColorImage::from_rgba_unmultiplied(size, &read.pixels);
+    Some(ui.ctx().load_texture("play still", image, TextureOptions::LINEAR))
 }
 
 /// The parts of the play as a bar, its kills in the kills' colour, with the place `at`.

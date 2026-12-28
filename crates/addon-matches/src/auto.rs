@@ -2,8 +2,8 @@
 //! Counter-Strike 2's score, following Deadlock, recording whole matches, and tagging and the videos of a match once
 //! it is over.
 
+use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use bsp_ipc::default_pipe_name;
@@ -83,11 +83,11 @@ impl Desk {
         self.record();
     }
 
-    /// Finds the play the page's preview shows.
+    /// Finds the plays the page's preview shows.
     pub fn show_sample(&mut self) {
         self.clips = clips::scan(&self.paths);
-        let sample = preview::sample(&self.clips, &self.known).map(Arc::new);
-        self.page.lock().unwrap_or_else(PoisonError::into_inner).sample = sample;
+        let samples = preview::samples(&self.clips, &self.known).into();
+        self.page.lock().unwrap_or_else(PoisonError::into_inner).samples = samples;
     }
 
     /// Brings the page's model up to date.

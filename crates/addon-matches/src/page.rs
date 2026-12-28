@@ -23,21 +23,25 @@ use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
-use crate::discord;
 use crate::play::Options;
 use crate::prefs::Prefs;
 use crate::preview::{Preview, Sample};
+use crate::{cs2, deadlock, discord};
 
 /// The view's id in `addon.json`.
 pub const VIEW: &str = "settings";
 /// The narrowest of the page's two columns (the storage add-ons' number).
 const COLUMN_MIN: f32 = 520.0;
 /// The times of a play a row offers, in milliseconds (our own).
-const BEFORE: [u32; 5] = [1_000, 3_000, 5_000, 8_000, 10_000];
-const AFTER: [u32; 4] = [2_000, 4_000, 6_000, 8_000];
+const BEFORE: [u32; 6] = [1_000, 3_000, 5_000, 8_000, 10_000, ALL];
+const AFTER: [u32; 5] = [2_000, 4_000, 6_000, 8_000, ALL];
 const TITLE: [u32; 3] = [1_500, 2_500, 4_000];
 const FADE: [u32; 5] = [0, 400, 700, 1_000, 2_000];
 const ENDING: [u32; 4] = [0, 600, 1_200, 2_000];
+/// As much as the clip holds.
+const ALL: u32 = u32::MAX;
+/// The games a play can be of.
+static GAMES: [&bsp_integration::Game; 3] = [&game_league::GAME, &cs2::GAME, &deadlock::GAME];
 /// How often the page looks at its model (our own).
 const REFRESH: Duration = Duration::from_millis(500);
 
@@ -51,8 +55,9 @@ pub struct Model {
     pub cs2_problem: Option<Kept>,
     /// Why Deadlock's matches are not followed although that is switched on.
     pub deadlock_problem: Option<Kept>,
-    /// The play the preview shows; `None` before the first match with one.
-    pub sample: Option<Arc<Sample>>,
+    /// The plays the preview can show, one of each game with a match that has one, the newest
+    /// first.
+    pub samples: Arc<[Sample]>,
 }
 
 /// What the user asked for.
@@ -67,6 +72,8 @@ struct Page {
     typed: String,
     /// The tab that shows, by its place in the row.
     tab: usize,
+    /// The game whose options show, by its place in [`GAMES`].
+    game: usize,
     preview: Preview,
 }
 
@@ -81,12 +88,24 @@ impl Page {
             if self.tab == 1 {
                 let mut prefs = model.prefs;
                 let preview = &mut self.preview;
-                let left = |ui: &mut Ui, prefs: &mut Prefs| {
-                    shown_part(ui, prefs);
+                let left = |ui: &mut Ui, (prefs, game): &mut (&mut Prefs, &mut usize)| {
+                    shown_part(ui, prefs, game);
                     ui.add_space(tokens::SPACE_L);
-                    preview.show(ui, model.sample.as_deref(), &prefs.options);
+                    let of = chosen(prefs, **game);
+                    let is_shown = |sample: &&Sample| {
+                        of.is_none_or(|game| sample.source.sidecar.game.as_str() == game)
+                    };
+                    let sample = model.samples.iter().find(is_shown);
+                    let game = sample.map(|sample| sample.source.sidecar.game.as_str());
+                    preview.show(ui, sample, &prefs.of(game.unwrap_or_default()));
                 };
-                frame::columns(ui, &mut prefs, COLUMN_MIN, left, Some(title_and_sound));
+                let right = |ui: &mut Ui, (prefs, game): &mut (&mut Prefs, &mut usize)| {
+                    let of = chosen(prefs, **game);
+                    let has_region = of.is_none_or(|game| game == game_league::GAME.id);
+                    change(prefs, **game, |options| title_and_sound(ui, options, has_region));
+                };
+                let mut both = (&mut prefs, &mut self.game);
+                frame::columns(ui, &mut both, COLUMN_MIN, left, Some(right));
                 if prefs != model.prefs {
                     asks.push(Ask::Switch(prefs));
                 }
@@ -176,25 +195,53 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
     });
 }
 
+/// The game whose options show; `None` while every game has the same.
+fn chosen(prefs: &Prefs, game: usize) -> Option<&'static str> {
+    GAMES.get(game).filter(|_| prefs.per_game).map(|game| game.id)
+}
+
+/// Lets `edit` change the options that show. Only a change gives a game options of its own.
+fn change(prefs: &mut Prefs, game: usize, edit: impl FnOnce(&mut Options)) {
+    let game = chosen(prefs, game);
+    let old = game.map_or(prefs.options, |game| prefs.of(game));
+    let mut new = old;
+    edit(&mut new);
+    if new != old {
+        *prefs.of_mut(game) = new;
+    }
+}
+
 /// Whether plays are made, and how much of the match one shows.
-fn shown_part(ui: &mut Ui, prefs: &mut Prefs) {
+fn shown_part(ui: &mut Ui, prefs: &mut Prefs, game: &mut usize) {
     group_title(ui, t!("options.title"));
     card(ui, None, |ui, rows| {
         rows.setting(ui, (t!("page.play"), Some(t!("page.play_hint"))), |ui| {
             switch(ui, &mut prefs.play, t!("page.play"));
             info::mark(ui, t!("page.play"), t!("page.how"));
         });
-        let (options, usual) = (&mut prefs.options, Options::default());
-        let words = [t!("options.before"), t!("options.before_hint"), t!("options.before_how")];
-        time(ui, rows, words, &BEFORE, (&mut options.before, usual.before));
-        let words = [t!("options.after"), t!("options.after_hint"), t!("options.after_how")];
-        time(ui, rows, words, &AFTER, (&mut options.after, usual.after));
+        rows.setting(ui, (t!("options.per_game"), Some(t!("options.per_game_hint"))), |ui| {
+            switch(ui, &mut prefs.per_game, t!("options.per_game"));
+            info::mark(ui, t!("options.per_game"), t!("options.per_game_how"));
+        });
+        if prefs.per_game {
+            rows.setting(ui, (t!("options.of_game"), None), |ui| {
+                let names = GAMES.map(|game| game.name);
+                tabs::segmented_marked(ui, Segments::Row, &names, game, None);
+            });
+        }
+        let usual = Options::default();
+        change(prefs, *game, |options| {
+            let words = [t!("options.before"), t!("options.before_hint"), t!("options.before_how")];
+            time(ui, rows, words, &BEFORE, (&mut options.before, usual.before));
+            let words = [t!("options.after"), t!("options.after_hint"), t!("options.after_how")];
+            time(ui, rows, words, &AFTER, (&mut options.after, usual.after));
+        });
         message(ui, t!("options.from_now"), Tone::Neutral, None);
     });
 }
 
-fn title_and_sound(ui: &mut Ui, prefs: &mut Prefs) {
-    let (options, usual) = (&mut prefs.options, Options::default());
+fn title_and_sound(ui: &mut Ui, options: &mut Options, has_region: bool) {
+    let usual = Options::default();
     group_title(ui, t!("options.cover"));
     card(ui, None, |ui, rows| {
         let words = [t!("options.shown"), t!("options.shown_hint"), t!("options.shown_how")];
@@ -203,10 +250,41 @@ fn title_and_sound(ui: &mut Ui, prefs: &mut Prefs) {
         time(ui, rows, words, &FADE, (&mut options.fade, usual.fade));
         let words = [t!("options.ending"), t!("options.ending_hint"), t!("options.ending_how")];
         time(ui, rows, words, &ENDING, (&mut options.ending, usual.ending));
-        rows.setting(ui, (t!("options.name"), Some(t!("options.name_hint"))), |ui| {
-            switch(ui, &mut options.name, t!("options.name"));
-            info::mark(ui, t!("options.name"), t!("options.name_how"));
+        let label = t!("options.facts");
+        rows.setting(ui, (label, Some(t!("options.facts_hint"))), |ui| {
+            switch(ui, &mut options.facts, label);
+            info::mark(ui, label, t!("options.facts_how"));
         });
+        if !options.facts {
+            return;
+        }
+        let facts = [
+            (
+                t!("options.name"),
+                t!("options.name_hint"),
+                t!("options.name_how"),
+                &mut options.name,
+            ),
+            (
+                t!("options.score"),
+                t!("options.score_hint"),
+                t!("options.score_how"),
+                &mut options.score,
+            ),
+        ];
+        // Only League of Legends tells a server.
+        let region = has_region.then_some((
+            t!("options.region"),
+            t!("options.region_hint"),
+            t!("options.region_how"),
+            &mut options.region,
+        ));
+        for (label, hint, how, on) in facts.into_iter().chain(region) {
+            rows.setting(ui, (label, Some(hint)), |ui| {
+                switch(ui, on, label);
+                info::mark(ui, label, how);
+            });
+        }
     });
     ui.add_space(tokens::SPACE_L);
     group_title(ui, t!("options.sound"));
@@ -254,10 +332,13 @@ fn time(
     });
 }
 
-/// "Off", "0.7 s", "3 s".
+/// "Off", "0.7 s", "3 s", "All".
 fn seconds(millis: u32) -> String {
     if millis == 0 {
         return t!("options.off").to_owned();
+    }
+    if millis == ALL {
+        return t!("options.all").to_owned();
     }
     let places = usize::from(!millis.is_multiple_of(1_000));
     t!("options.seconds", number = decimal(f64::from(millis) / 1_000.0, places))
@@ -295,7 +376,7 @@ mod tests {
     fn harness(model: Model, tone: Theme, width: f32) -> Harness<'static, State> {
         let egui_theme = if tone == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
         Harness::builder()
-            .with_size(vec2(width, 680.0))
+            .with_size(vec2(width, 800.0))
             .with_theme(egui_theme)
             .with_context_setup(move |ctx| {
                 test_support::install_with(ctx, tone);
@@ -377,6 +458,9 @@ mod tests {
         assert_eq!(pick(Role::Switch, "Other apps"), with(Options { system: false, ..all }));
         assert_eq!(pick(Role::Switch, "Microphone"), with(Options { microphone: false, ..all }));
         assert_eq!(pick(Role::Switch, "Account name"), with(Options { name: false, ..all }));
+        assert_eq!(pick(Role::Switch, "KDA and damage"), with(Options { score: false, ..all }));
+        assert_eq!(pick(Role::Switch, "Server"), with(Options { region: false, ..all }));
+        assert_eq!(pick(Role::Switch, "Match details"), with(Options { facts: false, ..all }));
         // Each time is picked by a part no other row has.
         assert_eq!(pick(Role::RadioButton, "10 s"), with(Options { before: 10_000, ..all }));
         assert_eq!(pick(Role::RadioButton, "6 s"), with(Options { after: 6_000, ..all }));
@@ -385,7 +469,40 @@ mod tests {
         assert_eq!(pick(Role::RadioButton, "0.6 s"), with(Options { ending: 600, ..all }));
     }
 
-    fn sample() -> Option<Arc<Sample>> {
+    #[test]
+    fn each_game_can_have_choices_of_its_own() {
+        let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
+        harness.state_mut().0.tab = 1;
+        harness.run();
+        assert!(harness.query_by_label("Deadlock").is_none());
+        let mut click = |role, label: &str| {
+            harness.get_all_by_role_and_label(role, label).next().unwrap().click();
+            harness.run();
+            // The program keeps what was asked, as `draw` does.
+            let (_, model, asks) = harness.state_mut();
+            if let Some(Ask::Switch(prefs)) = asks.first() {
+                model.prefs = *prefs;
+            }
+            asks.clear();
+            let prefs = model.prefs;
+            harness.run();
+            harness.state_mut().2.clear();
+            prefs
+        };
+        let on = click(Role::Switch, "Different settings per game");
+        assert!(on.per_game);
+        // To look at a game changes nothing.
+        assert_eq!(click(Role::RadioButton, "Deadlock"), on);
+        let own = click(Role::Switch, "KDA and damage");
+        let own = [own, click(Role::RadioButton, "All")][1];
+        let before = Options { before: ALL, score: false, ..Options::default() };
+        assert_eq!(own.of("deadlock"), before);
+        assert_eq!((own.options, own.of("cs2")), (Options::default(), Options::default()));
+        shot(&mut harness, "per-game");
+        assert!(harness.query_by_label("Server").is_none(), "Deadlock tells none");
+    }
+
+    fn samples() -> Arc<[Sample]> {
         let source = crate::montage::Source {
             video: std::env::var_os("BSP_STILL").map(Into::into).unwrap_or_default(),
             sidecar: crate::sessions::tests::clip(
@@ -401,8 +518,8 @@ mod tests {
             run: "Double kill".to_owned(),
             ..Default::default()
         };
-        let play = crate::play::pick(std::slice::from_ref(&source), &[])?;
-        Some(Arc::new(Sample { card, play, source }))
+        let play = crate::play::pick(std::slice::from_ref(&source), &[]).unwrap();
+        Arc::new([Sample { card, play, source }])
     }
 
     #[test]
@@ -411,7 +528,7 @@ mod tests {
         harness.state_mut().0.tab = 1;
         harness.run();
         harness.get_by_label_contains("after your first match with a kill");
-        harness.state_mut().1.sample = sample();
+        harness.state_mut().1.samples = samples();
         // `run` ends only once nothing asks for a frame.
         harness.run();
         harness.get_by_label("Lasts 12.2 s");
@@ -439,9 +556,11 @@ mod tests {
         for tag in ["en", "es", "de"] {
             bsp_i18n::set_language(bsp_i18n::Language::of_tag(tag).unwrap());
             for (name, width) in [("wide", 1212.0), ("narrow", 640.0)] {
-                let model = Model { sample: sample(), ..Model::default() };
+                let model = Model { samples: samples(), ..Model::default() };
                 let mut harness = harness(model, Theme::Dark, width);
                 harness.state_mut().0.tab = 1;
+                harness.state_mut().1.prefs.per_game = true;
+                harness.state_mut().0.game = 1;
                 harness.run();
                 shot(&mut harness, &format!("play-{tag}-{name}"));
                 let found = test_support::clip_check::inspect_with_elisions(&mut harness);
@@ -492,7 +611,7 @@ mod tests {
             has_channel: true,
             cs2_problem: Some(bsp_i18n::kept!("cs2.not_found")),
             deadlock_problem: Some(bsp_i18n::kept!("deadlock.no_log")),
-            sample: None,
+            samples: Arc::default(),
         };
         let mut on = harness(model.clone(), Theme::Dark, 640.0);
         on.run();

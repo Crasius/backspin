@@ -28,10 +28,18 @@ pub struct Card {
     pub name: String,
     /// `name` is the player's account, which the user may not want to show.
     pub is_account: bool,
-    /// Where: "LAN, ARAM: Mayhem".
+    /// The server: "LAN".
+    pub region: String,
+    /// Where, or as what: "ARAM: Mayhem", "Mid player".
     pub place: String,
-    /// "Victorious Kog'Maw 22/14/15".
+    /// Whom they played: "Victorious Kog'Maw".
     pub title: String,
+    /// Their kills, deaths and assists: "22/14/15".
+    pub score: String,
+    /// How it ended: "Victory 13-7".
+    pub result: String,
+    /// "32.4k damage".
+    pub damage: String,
     /// Why it was chosen: "Quadra kill", "1 kill and 3 assists".
     pub run: String,
 }
@@ -55,7 +63,22 @@ impl Card {
         Some(pixmap.take())
     }
 
+    /// The server and the place in one line, then the match's: "Victorious Kog'Maw 22/14/15,
+    /// 32.4k damage".
+    fn lines(&self) -> [String; 2] {
+        let joined = |words: &[&str], joint: &str| {
+            let words = words.iter().copied().filter(|word| !word.is_empty());
+            words.collect::<Vec<_>>().join(joint)
+        };
+        let who = joined(&[&self.title, &self.score], " ");
+        [
+            joined(&[&self.region, &self.place], ", "),
+            joined(&[&who, &self.result, &self.damage], ", "),
+        ]
+    }
+
     fn drawing(&self, width: f32) -> String {
+        let [place_line, match_line] = self.lines();
         // Without a name the place starts the line.
         let gap = if self.name.is_empty() { 0 } else { 10 };
         let image = |file: &Option<PathBuf>, kind: &str, place: String| {
@@ -106,9 +129,9 @@ impl Card {
             art = art.unwrap_or_default(),
             emblem = emblem.unwrap_or_default(),
             run = plain(&self.run),
-            title = plain(&self.title),
+            title = plain(&match_line),
             name = plain(&self.name),
-            place = plain(&self.place),
+            place = plain(&place_line),
         )
     }
 }
@@ -141,6 +164,22 @@ mod tests {
         assert_ne!(card("Azir 12/18/32").pixels(640, 360).unwrap(), drawn);
     }
 
+    #[test]
+    fn a_titles_lines_join_what_is_known() {
+        let of = |[region, place, title, score, result, damage]: [&str; 6]| {
+            let [region, place, title] = [region, place, title].map(str::to_owned);
+            let [score, result, damage] = [score, result, damage].map(str::to_owned);
+            Card { region, place, title, score, result, damage, ..Card::default() }.lines()
+        };
+        let league = of(["LAN", "Mid player", "Count Kassadin", "7/4/8", "", "32.4k damage"]);
+        assert_eq!(league, ["LAN, Mid player", "Count Kassadin 7/4/8, 32.4k damage"]);
+        assert_eq!(
+            of(["", "Nuke", "", "3/1/2", "Victory 13-7", ""]),
+            ["Nuke", "3/1/2, Victory 13-7"]
+        );
+        assert_eq!(of([""; 6]), ["", ""]);
+    }
+
     /// Writes the title over a real champion's art, to look at.
     #[test]
     #[ignore = "needs BSP_ART, a champion's art, and BSP_SHOTS, a folder"]
@@ -152,9 +191,12 @@ mod tests {
                 art: Some(path("BSP_ART")),
                 emblem: None,
                 name: "Backspin Player".to_owned(),
-                place: "LAN, ARAM: Mayhem".to_owned(),
-                title: "Victorious Kog'Maw 22/14/15".to_owned(),
+                region: "LAN".to_owned(),
+                place: "ARAM: Mayhem".to_owned(),
+                title: "Victorious Kog'Maw".to_owned(),
+                score: "22/14/15".to_owned(),
                 run: "Quadra kill".to_owned(),
+                ..Card::default()
             };
             let size = tiny_skia::IntSize::from_wh(width, height).unwrap();
             let pixels = card.pixels(width, height).unwrap();

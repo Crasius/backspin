@@ -110,12 +110,16 @@ impl Known {
         if game == deadlock::GAME.id {
             let found = self.deadlock.of_clip(at)?;
             let of = found.summary.as_ref()?;
+            let told = fought(found, &self.deadlock);
+            let hero = told.group.title.strip_suffix(&told.score).unwrap_or(&told.group.title);
             return Some(Card {
                 art: deadlock::art::title(self.deadlock.folder(), of.hero),
                 name: cs2::steam_name().unwrap_or_default(),
                 is_account: true,
                 place: brawl(of).to_owned(),
-                title: fought(found, &self.deadlock).label,
+                title: hero.trim().to_owned(),
+                score: told.score,
+                result: told.group.result.map(|line| line.text).unwrap_or_default(),
                 ..Card::default()
             });
         }
@@ -124,9 +128,9 @@ impl Known {
             let mut card = self.on_map(&found.map, Some(found.mode.as_str()));
             card.emblem = cs2::emblems::of(self.cs2.folder(), found.side);
             card.name = found.player.clone().unwrap_or(card.name);
-            let result = shooter(found, self.cs2.folder()).group.result.map(|line| line.text);
-            let numbers = format!("{}/{}/{}", found.kills, found.deaths, found.assists);
-            card.title = [numbers].into_iter().chain(result).collect::<Vec<_>>().join(", ");
+            let told = shooter(found, self.cs2.folder());
+            card.score = told.score;
+            card.result = told.group.result.map(|line| line.text).unwrap_or_default();
             return Some(card);
         }
         let found = self.league.of_clip(at)?;
@@ -135,15 +139,23 @@ impl Known {
         let champion = looks::champion(folder, found, look.as_ref());
         let look = look.unwrap_or_default();
         let role = look.role.as_deref().and_then(words::role);
-        let place = role.unwrap_or_else(|| words::mode(&found.mode));
-        let place = [look.region.as_str(), place].into_iter().filter(|word| !word.is_empty());
-        let place = place.collect::<Vec<_>>().join(", ");
-        let title = format!("{champion} {}", words::score(found));
+        let place = role.unwrap_or_else(|| words::mode(&found.mode)).to_owned();
         let art = looks::art(folder, found);
         // Without a log nobody is named: the champion stands there.
         let is_named = !look.player.is_empty();
-        let (name, title) = if is_named { (look.player, title) } else { (title, String::new()) };
-        Some(Card { art, name, is_account: is_named, place, title, ..Card::default() })
+        let (name, title) =
+            if is_named { (look.player, champion) } else { (champion, String::new()) };
+        let (region, score) = (look.region, words::score(found));
+        Some(Card {
+            art,
+            name,
+            is_account: is_named,
+            region,
+            place,
+            title,
+            score,
+            ..Card::default()
+        })
     }
 
     /// The title of a play on the Counter-Strike 2 map `map`, as far as the map and the mode tell.

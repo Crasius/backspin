@@ -263,15 +263,13 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
     if play.run < 2 {
         card.run = parts(play.shown(&clip.sidecar));
         let damage = feeds::build_of(clip, known).and_then(|(build, _)| build.damage());
-        let of_match = [std::mem::take(&mut card.title), damage.unwrap_or_default()];
-        card.title =
-            of_match.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
+        card.damage = damage.unwrap_or_default();
     }
     Some(Work::Play {
         title: format!("{}{PLAY_TITLE}", group.title),
         source: Box::new(clip.source()),
         play,
-        card,
+        card: Box::new(card),
     })
 }
 
@@ -737,14 +735,11 @@ mod tests {
             (title.as_str(), video, run),
             ("Ahri 5/1/7, play of the game", folder.join("b"), 3)
         );
-        let sample = crate::preview::sample(&clips, &known).unwrap();
+        let sample = crate::preview::samples(&clips, &known).remove(0);
+        assert_eq!((sample.source.video, sample.card.name), (folder.join("b"), "Ahri".into()));
         assert_eq!(
-            (sample.source.video, sample.card.name),
-            (folder.join("b"), "Ahri 5/1/7".into())
-        );
-        assert_eq!(
-            (card.name.as_str(), card.place.as_str(), card.run.as_str()),
-            ("Ahri 5/1/7", "Arena", ""),
+            (card.name.as_str(), card.score.as_str(), card.place.as_str(), card.run.as_str()),
+            ("Ahri", "5/1/7", "Arena", ""),
             "the client told no kills yet"
         );
         assert_eq!(card.art, Some(own.join("art").join("103000.jpg")));

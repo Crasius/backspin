@@ -9,6 +9,7 @@ use bsp_store::atomic::write_json;
 use serde::{Deserialize, Serialize};
 
 use crate::play::Options;
+use crate::{cs2, deadlock};
 
 const FILE: &str = "switches.json";
 
@@ -30,6 +31,45 @@ pub struct Prefs {
     pub whole: bool,
     /// How a play of the game is made.
     pub options: Options,
+    /// Each game has options of its own ([`Prefs::of`]).
+    pub per_game: bool,
+    pub games: OfGames,
+}
+
+/// The options of the games whose own the user changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfGames {
+    pub league: Option<Options>,
+    pub cs2: Option<Options>,
+    pub deadlock: Option<Options>,
+}
+
+impl OfGames {
+    fn of(&mut self, game: &str) -> Option<&mut Option<Options>> {
+        match game {
+            _ if game == game_league::GAME.id => Some(&mut self.league),
+            _ if game == cs2::GAME.id => Some(&mut self.cs2),
+            _ if game == deadlock::GAME.id => Some(&mut self.deadlock),
+            _ => None,
+        }
+    }
+}
+
+impl Prefs {
+    /// How a play of `game` is made: as every game's, unless it has options of its own.
+    pub fn of(mut self, game: &str) -> Options {
+        *self.of_mut(Some(game))
+    }
+
+    /// The options a change of `game`'s goes to, or of every game's.
+    pub fn of_mut(&mut self, game: Option<&str>) -> &mut Options {
+        let own = game.filter(|_| self.per_game).and_then(|game| self.games.of(game));
+        match own {
+            Some(own) => own.get_or_insert(self.options),
+            None => &mut self.options,
+        }
+    }
 }
 
 /// The switches kept in `folder`; those of a file that does not read are off.
@@ -49,6 +89,25 @@ pub fn write(folder: &Path, prefs: Prefs) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_has_options_of_its_own_once_the_user_changes_them() {
+        let league = game_league::GAME.id;
+        let shared = Options { before: 5_000, ..Options::default() };
+        let mut prefs = Prefs { options: shared, per_game: true, ..Prefs::default() };
+        prefs.of_mut(Some(league)).system = false;
+        let own = Options { system: false, ..shared };
+        assert_eq!((prefs.of(league), prefs.of(cs2::GAME.id)), (own, shared));
+        // The others follow what is chosen for all; no game the add-on knows is every game's.
+        prefs.options.after = 8_000;
+        assert_eq!((prefs.of(league).after, prefs.of(deadlock::GAME.id).after), (4_000, 8_000));
+        assert_eq!(prefs.of("minecraft"), prefs.options);
+        // Switched off it holds nowhere, and is kept for the next time.
+        prefs.per_game = false;
+        assert_eq!(prefs.of(league), prefs.options);
+        prefs.per_game = true;
+        assert_eq!(prefs.of(league), own);
+    }
 
     #[test]
     fn the_switches_are_kept_and_start_off() {

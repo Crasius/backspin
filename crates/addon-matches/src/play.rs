@@ -52,8 +52,15 @@ pub struct Options {
     pub fade: u32,
     /// How long picture and sound fade at the end, at most half of what follows the last kill.
     pub ending: u32,
+    /// The title says more than that it is a play of the game; without it the next three say
+    /// nothing.
+    pub facts: bool,
     /// The title names the player's account.
     pub name: bool,
+    /// It tells their kills, deaths, assists and damage.
+    pub score: bool,
+    /// It tells their server.
+    pub region: bool,
     /// The sound it keeps: the game's, the other apps', the microphone's.
     pub game: bool,
     pub system: bool,
@@ -69,7 +76,10 @@ impl Default for Options {
             title: 2_500,
             fade: 700,
             ending: 1_200,
+            facts: true,
             name: true,
+            score: true,
+            region: true,
             game: true,
             system: true,
             microphone: true,
@@ -89,7 +99,18 @@ impl Options {
 
     /// `card` as far as the user wants it shown.
     pub fn shown(&self, card: &Card) -> Card {
+        if !self.facts {
+            let Card { art, emblem, .. } = card.clone();
+            return Card { art, emblem, ..Card::default() };
+        }
         let mut card = card.clone();
+        if !self.score {
+            card.score.clear();
+            card.damage.clear();
+        }
+        if !self.region {
+            card.region.clear();
+        }
         if card.is_account && !self.name {
             card.name.clear();
         }
@@ -358,6 +379,23 @@ mod tests {
         let card = Card { name: "Mi".to_owned(), is_account: true, ..Card::default() };
         let hidden = Options { name: false, ..all };
         assert_eq!(all.shown(&card), card);
+        let whole = Card {
+            region: "LAN".to_owned(),
+            place: "Mid player".to_owned(),
+            title: "Ahri".to_owned(),
+            score: "5/1/7".to_owned(),
+            damage: "9k damage".to_owned(),
+            run: "Double kill".to_owned(),
+            emblem: Some(PathBuf::from("ct.png")),
+            ..card.clone()
+        };
+        let (score, damage) = (String::new(), String::new());
+        let unscored = Card { score, damage, ..whole.clone() };
+        assert_eq!(Options { score: false, ..all }.shown(&whole), unscored);
+        let nowhere = Card { region: String::new(), ..whole.clone() };
+        assert_eq!(Options { region: false, ..all }.shown(&whole), nowhere);
+        let bare = Card { emblem: whole.emblem.clone(), ..Card::default() };
+        assert_eq!(Options { facts: false, ..all }.shown(&whole), bare);
         assert_eq!(hidden.shown(&card).name, "");
         // A champion's name is nobody's account.
         let champion = Card { name: "Ahri 5/1/7".to_owned(), ..Card::default() };

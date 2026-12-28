@@ -16,7 +16,8 @@ use bsp_store::{AppPaths, settings_file};
 
 use crate::card::Card;
 use crate::montage::{self, Source};
-use crate::play::{self, Options, Play};
+use crate::play::{self, Play};
+use crate::prefs::Prefs;
 use crate::{Desk, Mail, clips, discord, voice};
 
 /// How often an app hears how far a job is.
@@ -27,7 +28,7 @@ pub enum Work {
     /// The video `title` of `sources`, chosen for the length `longest`.
     Highlights { title: String, sources: Vec<Source>, longest: TimeSpan },
     /// The clip `title` of the play `play` of `source` behind `card`.
-    Play { title: String, source: Box<Source>, play: Play, card: Card },
+    Play { title: String, source: Box<Source>, play: Play, card: Box<Card> },
     /// A copy of a clip without the microphone's noise.
     CleanVoice { source: Box<Source>, title: String },
     /// A clip to the user's Discord channel, with the message `words`.
@@ -45,7 +46,7 @@ impl Work {
         self,
         paths: &AppPaths,
         folder: &std::path::Path,
-        options: &Options,
+        prefs: Prefs,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Ended {
         match self {
@@ -55,8 +56,9 @@ impl Work {
                     .map_err(|error| t!("jobs.highlights", error = error.to_string()))
             }
             Self::Play { title, source, play, card } => {
+                let options = prefs.of(source.sidecar.game.as_str());
                 let made =
-                    play::make(paths, folder, &source, (play, title, &card), options, progress);
+                    play::make(paths, folder, &source, (play, title, &card), &options, progress);
                 if let Ok((id, _)) = &made
                     && let Err(error) = crate::tagging::note_play(folder, &id.to_string())
                 {
@@ -120,7 +122,7 @@ impl Desk {
         let storage = settings_file::load(&self.paths).settings.storage;
         let (paths, folder) = (self.paths.clone().with_storage(&storage), self.folder.clone());
         let notices = self.server.as_ref().map(|server| server.notices().clone());
-        let (post, options) = (self.post.clone(), self.prefs.options);
+        let (post, prefs) = (self.post.clone(), self.prefs);
         let run = move || {
             if let Err(error) = threads::lower_thread_priority() {
                 tracing::warn!("The thread keeps normal priority: {error}");
@@ -143,7 +145,7 @@ impl Desk {
                     });
                 }
             };
-            let ended = work.run(&paths, &folder, &options, &mut progress);
+            let ended = work.run(&paths, &folder, prefs, &mut progress);
             // Nobody reads it once the program ends.
             drop(post.send(Mail::Ended(asker, ended)));
         };
@@ -267,13 +269,16 @@ mod tests {
         let made = AppPaths::new(out.join("config"), out.join("local"), out.join("clips"));
         let ids = value("BSP_CLIP_ID");
         // The page's choices as its file has them, else the suggested ones.
-        let options = std::env::var("BSP_OPTIONS")
-            .map_or_else(|_| Options::default(), |text| serde_json::from_str(&text).unwrap());
+        let options = std::env::var("BSP_OPTIONS").map_or_else(
+            |_| crate::play::Options::default(),
+            |text| serde_json::from_str(&text).unwrap(),
+        );
+        let prefs = Prefs { options, ..Prefs::default() };
         let plays = ids.split(',').map(|id| (clips::PLAY, id));
         for (action, id) in plays.chain(ids.split(',').take(1).map(|id| (clips::DAY, id))) {
             match clips::work(action, id, &clips, &known) {
                 Ok(work) => {
-                    println!("{:?}", work.run(&made, &out, &options, &mut |_, _| {}).unwrap().1);
+                    println!("{:?}", work.run(&made, &out, prefs, &mut |_, _| {}).unwrap().1);
                 }
                 Err(error) => println!("{action}: {error}"),
             }

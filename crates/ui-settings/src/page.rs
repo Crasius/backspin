@@ -148,6 +148,7 @@ impl SettingsPage {
             steam,
             about,
             free_space,
+            buffer_drive,
             playback,
             frames,
             backdrops,
@@ -159,7 +160,7 @@ impl SettingsPage {
             activity.push(Level::Warning, crate::activity::load_note(note, &paths));
         }
         let detected_games = games_file::read(&paths);
-        let inputs = Inputs {
+        let texts = Texts::build(&Inputs {
             settings: &draft,
             devices: None,
             gpus: None,
@@ -168,8 +169,7 @@ impl SettingsPage {
             paths: &paths,
             running: None,
             detected: &detected_games,
-        };
-        let texts = Texts::build(&inputs);
+        });
         let mut messages = Messages::default();
         messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
@@ -200,7 +200,7 @@ impl SettingsPage {
             game_settings,
             backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
-            ssd: SsdCheck::new(AppPaths::check_replay_buffer_drive, spawner.clone()),
+            ssd: SsdCheck::new(buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
             saver: Saver::new(spawner),
             revision: 0,

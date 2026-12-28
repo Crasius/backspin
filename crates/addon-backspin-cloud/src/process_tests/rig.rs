@@ -388,6 +388,7 @@ impl Rig {
         let name = format!(r"\\.\pipe\Backspin.test.backspin-cloud.{}.{run}", self.unique);
         let recorder_pipe = format!("{name}.recorder");
         let recorder = state.map(|state| FakeRecorder::start(&recorder_pipe, state, 0));
+        let (held, let_go) = mpsc::channel();
         let setup = Setup {
             paths: self.paths.clone(),
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
@@ -415,6 +416,7 @@ impl Rig {
             },
             exporter: Arc::clone(&self.worker) as Arc<dyn Exporter>,
             film_strip: |_file, _size| Some(STRIP.to_vec()),
+            held,
         };
         let ((end, ended), (give, ends)) = (mpsc::channel(), mpsc::channel());
         std::thread::spawn(move || {
@@ -444,6 +446,7 @@ impl Rig {
             app,
             events,
             ended,
+            let_go,
             jobs,
         }
     }
@@ -470,6 +473,8 @@ pub struct Running<'a> {
     app: AddonClient,
     events: Receiver<AddonEvent>,
     ended: Receiver<std::io::Result<Ended>>,
+    /// Closes with the last thread that can use the sign-in ([`World::held`]).
+    let_go: Receiver<()>,
     jobs: AtomicU64,
 }
 
@@ -663,10 +668,14 @@ impl Running<'_> {
         self.recorder_says(state);
     }
 
-    /// Ends the program and waits for its end.
+    /// Ends the program and waits for its end, and for its threads that can use the sign-in, which
+    /// the end of its process rules out for the real one: a late one wrote down the clips it knew
+    /// after the test had set the PC up again, or spent the refresh token of what came next.
     pub fn stop(self) {
         self.send(&ToAddon::Shutdown);
         let ended = self.ended.recv().expect("the program ends");
         assert_eq!(ended.expect(OWN), Ended::Stopped);
+        waits_for("the run's last thread");
+        assert!(self.let_go.recv().is_err(), "nobody sends on it");
     }
 }

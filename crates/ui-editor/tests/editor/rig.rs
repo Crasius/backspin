@@ -263,6 +263,12 @@ impl Rig {
         }
     }
 
+    /// Draws frames until none is asked for. A worker that ends asks for one more whenever that is, so
+    /// `Harness::run`, which allows a fixed number, failed on a slow PC.
+    pub fn rest(&mut self) {
+        while self.harness.try_run().is_err() {}
+    }
+
     /// Waits until the clock of a play runs: a play, a new speed or a turn back to the start
     /// holds it until its first picture is queued (`ui_player`, The first picture), and the
     /// tests' clock moves only when they move it.

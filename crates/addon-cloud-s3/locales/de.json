@@ -77,7 +77,7 @@
     "busy": "Dieser PC nutzt die Verbindung: {other} neben den Uploads, als frei gilt sie bis {quiet}. {until}",
     "hours": "Außerhalb der Upload-Zeiten; die nächste beginnt um {start} (bis {end}). {until}",
     "measuring_badge": "Wartet: Leitung wird gemessen",
-    "measuring": "Die Verbindung wird für das Tempolimit der Uploads gemessen; der Upload startet direkt danach, innerhalb einer Minute.",
+    "measuring": "Die Verbindung wird für das Geschwindigkeitslimit der Uploads gemessen; der Upload startet direkt danach, innerhalb einer Minute.",
     "sweep_badge": "Wartet: räumt auf",
     "sweep": "Unfertige Uploads werden aus dem Bucket entfernt; der Upload startet direkt danach.",
     "behind_badge": "Wartet: anderer Upload",
@@ -153,7 +153,7 @@
     "to": "zu deinem Bucket",
     "from": "aus deinem Bucket",
     "at": "im Bucket",
-    "line": "Aus dem Tempotest, wohl zu niedrig: Gib deins ein. Für Uploads müssen {free} % davon frei sein.",
+    "line": "Aus dem Test, wohl zu niedrig: Gib deine ein. Für Uploads müssen {free} % davon frei sein.",
     "typed": "Uploads laufen nur, wenn {free} % davon frei sind."
   }
 }

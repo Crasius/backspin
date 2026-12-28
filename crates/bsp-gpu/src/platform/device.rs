@@ -43,7 +43,7 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{HRESULT, Interface};
 
-use super::adapter_type::is_indirect_display;
+use super::adapter_type::is_display_only;
 use super::byte_size_of;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
@@ -276,8 +276,8 @@ impl std::fmt::Display for DeviceRemoval {
     }
 }
 
-/// The graphics cards, for the GPU choice in the settings. Software adapters and virtual displays
-/// (`adapter_type`) are left out.
+/// The graphics cards, for the GPU choice in the settings. Software adapters and those that only
+/// show a display (`adapter_type`) are left out.
 pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     // SAFETY: no preconditions; the factory is released when it drops.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
@@ -294,7 +294,7 @@ fn hardware_adapters(
         if software {
             continue;
         }
-        match is_indirect_display(luid_from_u64(info.luid)) {
+        match is_display_only(luid_from_u64(info.luid)) {
             Ok(true) => {}
             Ok(false) => adapters.push((adapter, info)),
             // A card listed twice is better than one that is missing.

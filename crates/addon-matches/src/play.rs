@@ -8,9 +8,12 @@
 //!   of the play runs unseen. The play ends [`TAIL`] later than a highlight and fades out.
 //! - **How** ([`make`]): the recorder's export worker draws the title and encodes the part again,
 //!   into a new clip of the library. The clip it is from does not change.
+//! - **Its picture** in the library is the title ([`keep_picture`]), so the card stands out among
+//!   the match's other clips.
 
 use bsp_i18n::{inside, t};
 use std::cmp::Reverse;
+use std::io;
 use std::path::Path;
 
 use bsp_ipc::{Cover, ExportJob, SoundAsk, VideoAsk};
@@ -20,6 +23,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
+use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 
 use crate::card::Card;
 use crate::montage::{self, Moment, Source};
@@ -134,6 +138,7 @@ pub fn make(
     });
     // Where the clip starts in the new file.
     let waits = cover.as_ref().map_or(TimeSpan::ZERO, |cover| cover.shown);
+    let is_titled = cover.is_some();
     let job = ExportJob {
         source: source.video.clone(),
         destination: video.clone(),
@@ -156,6 +161,11 @@ pub fn make(
     let held =
         held.map(|marker| ClipMarker { at: marker.at - play.start + waits, ..marker.clone() });
     sidecar.keep_markers(held.collect());
+    if is_titled {
+        // Before the clip is in the library, which makes a picture where it finds none.
+        keep_picture(card, &sidecar, &video)
+            .unwrap_or_else(|error| tracing::warn!("The title is not the clip's picture: {error}"));
+    }
     montage::keep(&sidecar, &video).map_err(|error| format!("{error}."))?;
     let name = sidecar.title.as_deref().unwrap_or_default();
     let said = match card.run.as_str() {
@@ -163,6 +173,17 @@ pub fn make(
         why => t!("made.play_for", title = name, why = inside(why)),
     };
     Ok((sidecar.id, said))
+}
+
+/// Stores the title as the picture of the clip `sidecar`, whose video is `video`.
+fn keep_picture(card: &Card, sidecar: &Sidecar, video: &Path) -> io::Result<()> {
+    let of = sidecar.video;
+    let width = of.width.min(PICTURE_WIDTH);
+    let height = (of.height * width / of.width.max(1)).max(1);
+    let drawn = card.pixels(width, height).ok_or_else(|| io::Error::other("it was not drawn"))?;
+    let video_bytes = std::fs::metadata(video)?.len();
+    let stamp = Stamp { moment: picture::moment(sidecar), video_bytes };
+    picture::write_picture(video, &picture::encode(width, height, &drawn, stamp)?).map(drop)
 }
 
 #[cfg(test)]
@@ -232,6 +253,28 @@ mod tests {
         assert_eq!(pick(&[fight, double], &runs).unwrap().source, 1);
         // A match of assists alone has its play too.
         assert_eq!(pick(&[of(1_000, &[("assist", 10)])], &[]).unwrap().run, 0);
+    }
+
+    #[test]
+    fn the_library_takes_the_title_as_the_clips_picture() {
+        let dir = bsp_media::test_support::TempDir::new("play-picture");
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        let mut sidecar = source(1_000, &[5]).sidecar;
+        (sidecar.video.width, sidecar.video.height) = (2560, 1440);
+        let video = montage::path_of(&paths, &sidecar).unwrap();
+        std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+        std::fs::write(&video, b"video").unwrap();
+        let card = Card { run: "Quadra kill".to_owned(), ..Card::default() };
+        keep_picture(&card, &sidecar, &video).unwrap();
+        montage::keep(&sidecar, &video).unwrap();
+        // The stamp the library asks for: it makes no other picture.
+        let scan = bsp_store::library::scan(&paths);
+        let entry = &scan.entries[0];
+        let jpeg = picture::read_stored(&entry.video_path, Stamp::of(entry)).unwrap();
+        let shown = picture::decode(&jpeg, PICTURE_WIDTH).unwrap();
+        assert_eq!((shown.width, shown.height), (816, 459));
+        let light = shown.pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[1] > 200).count();
+        assert!(light > 2_000, "the title's words: {light}");
     }
 
     #[test]

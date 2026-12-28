@@ -227,7 +227,7 @@
   },
   "ended": {
     "deleting": "Tu plan terminó. Tus clips en Backspin Cloud se están eliminando.",
-    "until": "Tu plan terminó. Tus clips se pueden reproducir hasta {until}; después se eliminan de Backspin Cloud.",
+    "until": "Tu plan terminó. Tus clips se pueden reproducir hasta {until}; después se eliminan de Backspin Cloud. Para conservarlos, usa “Mover clips…” arriba.",
     "none_left": "Tu plan terminó. No quedan clips en Backspin Cloud."
   },
   "plays": {

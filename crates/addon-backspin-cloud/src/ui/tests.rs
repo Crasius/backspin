@@ -238,14 +238,14 @@ fn what_is_wrong_is_said_once_with_what_helps() {
     assert_eq!(asked(&mut page, "Check payment"), [Ask::AccountPage]);
 }
 
-/// An ended plan names the day until which the clips play, and signing out asks first when clips
+/// An ended plan names the day until which the clips play and the way to keep them, and signing out asks first when clips
 /// are only in the cloud.
 #[test]
 fn an_ended_plan_names_the_day_and_signing_out_asks() {
     let mut page = shown(&state("plan-ended"));
     page.get_by_label(
         "Your plan ended. Your clips play until Jan 18, 2027, then they are deleted from Backspin \
-         Cloud.",
+         Cloud. To keep them, use \u{201c}Move clips\u{2026}\u{201d} above.",
     );
     assert_eq!(asked(&mut page, "Open account page"), [Ask::AccountPage]);
     assert!(page.query_by_label("What uploads").is_none());

@@ -6,7 +6,7 @@
 
 ## Generated files
 - `.claude/skills` and `.claude/rules` are pointer stubs to `.agents/`. Edits go to the source in `.agents/`, never to a stub. The toolkit update („Baukasten aktualisieren“) regenerates them; `sh .agents/hooks/check-claude.sh` finds stale ones.
-- Tier to model and effort: `{"small":{"model":"haiku","effort":"medium"},"mid":{"model":"sonnet","effort":"medium"},"large":{"model":"opus","effort":"medium"},"advisor":{"model":"fable","effort":"high"}}`. Every spawned agent and workflow `agent()` call sets `model` and `effort` from it.
+- Tier to model and effort: `{"small":{"model":"haiku","effort":"medium"},"mid":{"model":"sonnet","effort":"medium"},"large":{"model":"opus","effort":"medium"},"advisor":{"model":"opus","effort":"xhigh"}}`. Every spawned agent and workflow `agent()` call sets `model` and `effort` from it.
 - Give builders independent sibling worktrees to avoid nested checkouts. See `.agents/guides/workspace.md`.
 
 ## Tools

@@ -41,7 +41,7 @@ mod platform;
 pub use catalog::{Catalog, Text};
 pub use kept::Kept;
 pub use language::{
-    LANGUAGES, Language, in_english, inside, language, set_language, system_language,
+    LANGUAGES, Language, Translator, in_english, inside, language, set_language, system_language,
 };
 pub use message::Value;
 pub use number::{decimal, integer};

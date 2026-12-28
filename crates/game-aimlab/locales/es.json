@@ -1,0 +1,12 @@
+{
+  "events": {
+    "highscore": {
+      "one": "Récord",
+      "many": "Récords",
+      "title": "récord"
+    }
+  },
+  "sources": {
+    "runs": "Tus nuevos récords"
+  }
+}

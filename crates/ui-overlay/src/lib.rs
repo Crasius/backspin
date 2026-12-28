@@ -40,7 +40,7 @@ pub mod tray;
 pub mod view;
 pub mod whose;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 #[cfg(test)]
 mod language_tests;

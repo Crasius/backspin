@@ -1,0 +1,251 @@
+{
+  "call": {
+    "failed": "{what}: {why}",
+    "begin": "Iniciar la subida",
+    "resume": "Reanudar la subida",
+    "part": "Enviar una parte",
+    "object": "Enviar el objeto",
+    "file": "Enviar el archivo",
+    "parts": "Consultar las partes de la subida",
+    "ask": "Consultar el objeto",
+    "read": "Leer el objeto",
+    "finish": "Finalizar la subida",
+    "abort": "Cancelar la subida",
+    "sweep": "Cancelar las subidas sin terminar",
+    "unfinished": "Listar las subidas sin terminar",
+    "objects": "Listar los objetos del bucket",
+    "versions": "Listar las versiones del objeto",
+    "delete": "Eliminar el objeto",
+    "read_test": "Leer el objeto de prueba",
+    "ask_test": "Consultar el objeto de prueba"
+  },
+  "why": {
+    "stopped": "detenido",
+    "timeout": "tiempo de espera agotado ({phase})",
+    "no_name": "el nombre del endpoint no se resuelve",
+    "no_connection": "sin conexión con el endpoint",
+    "tls": "TLS falló: {error}",
+    "not_http": "la respuesta no era HTTP",
+    "no_call": "no se puede llamar al endpoint",
+    "no_request": "no se pudo crear la solicitud",
+    "request_failed": "la solicitud falló",
+    "answer_broke_off": "la respuesta se interrumpió"
+  },
+  "line": {
+    "timed_out": "tiempo de espera agotado",
+    "refused": "conexión rechazada",
+    "reset": "conexión restablecida",
+    "aborted": "conexión anulada",
+    "not_connected": "sin conexión",
+    "host_unreachable": "host inaccesible",
+    "network_unreachable": "red inaccesible",
+    "network_down": "red caída",
+    "broken_pipe": "pipe roto",
+    "ended": "fin de archivo inesperado"
+  },
+  "s3": {
+    "answered": "{what}: {why} (HTTP {code})",
+    "says": "{named}. El almacenamiento dice: {said}",
+    "busy": "el destino está ocupado o tuvo un fallo interno",
+    "damaged": "los bytes llegaron dañados",
+    "keys_refused": "el destino rechaza las claves o les falta el permiso",
+    "no_bucket": "el bucket no existe o está en un lugar distinto del que dicen los ajustes",
+    "missing": "el objeto o la subida no existe",
+    "replaced": "el objeto se reemplazó después de guardarse",
+    "lacks_call": "el destino no tiene esa llamada",
+    "rejected": "el destino no acepta la solicitud",
+    "past_end": "la lectura empieza después del final del objeto",
+    "failed": "la llamada falló",
+    "no_ranges": "el destino no lee rangos",
+    "too_many_parts": "una subida tiene como máximo 10,000 partes"
+  },
+  "odd": {
+    "answer": "no se entendió la respuesta ({why})",
+    "other_bytes": "la lectura de un rango devolvió otros bytes",
+    "not_written": "su tamaño o ETag no es el que se escribió",
+    "no_version_list": "no es una lista de versiones",
+    "no_part_list": "no es una lista de partes",
+    "no_upload_list": "no es una lista de subidas",
+    "no_object_list": "no es una lista de objetos",
+    "no_etag": "sin ETag",
+    "no_length": "sin longitud o ETag",
+    "no_upload_id": "sin id de subida"
+  },
+  "place": {
+    "no_url": "el endpoint no es una URL",
+    "no_host": "el endpoint no tiene host",
+    "too_much": "el endpoint contiene más que un host y un puerto",
+    "plain_http": "el endpoint debe ser https; http sin cifrar solo se acepta para una dirección de loopback",
+    "no_https": "el endpoint debe empezar con https://",
+    "no_bucket": "el bucket no tiene nombre",
+    "no_address": "el endpoint y el nombre del bucket no forman una URL con este direccionamiento",
+    "unresolved": "no se pudo resolver el nombre del destino",
+    "no_object_name": "el nombre del archivo no puede dar nombre a un objeto"
+  },
+  "share": {
+    "full": "la carpeta de red está llena",
+    "other_user": "Windows ya está conectado a este servidor con otro usuario; desconecta esa conexión o usa el acceso propio de Windows",
+    "wrong_login": "el nombre de usuario o la contraseña no son correctos",
+    "no_path": "la carpeta debe ser una ruta de red como \\\\servidor\\recurso\\carpeta o una carpeta de una unidad como Z:\\clips",
+    "connecting": "Conectar {share}",
+    "free_space": "Leer el espacio libre",
+    "unreachable": "no se puede acceder a la carpeta {folder}",
+    "gone": "no se puede acceder a la carpeta {folder} o ya no existe",
+    "no_file_name": "{name} no es un nombre de archivo",
+    "no_folder": "{folder} no es una carpeta",
+    "not_found": "No se encontró la carpeta {folder}",
+    "opening": "Abrir {folder}",
+    "writing_test": "Escribir un archivo de prueba en {folder}",
+    "reading_test": "Leer el archivo de prueba en {folder}",
+    "may_not_write": "Windows no tiene permiso para escribir en {folder}: {error}",
+    "test_differs": "El archivo de prueba leído de {folder} es distinto del que se escribió",
+    "not_begun": "la subida no se inició en este destino",
+    "no_cut": "la división de la subida no es válida",
+    "unfinished_gone": "la copia sin terminar ya no existe",
+    "damaged": "llegó dañado",
+    "other_size": "la carpeta de red tiene {held} bytes; las partes, {sent}",
+    "past_end": "la lectura empieza después del final de la copia",
+    "writing_part": "Escribir la parte {part}",
+    "make_folder": "Crear la carpeta del clip",
+    "start": "Iniciar la copia",
+    "finish": "Finalizar la copia",
+    "name": "Dar nombre a la copia",
+    "remove": "Quitar la copia",
+    "list_folder": "Listar la carpeta",
+    "list_unfinished": "Listar las copias sin terminar",
+    "read_unfinished": "Leer la copia sin terminar",
+    "open": "Abrir la copia",
+    "read": "Leer la copia",
+    "read_back": "Releer la copia",
+    "delete": "Eliminar la copia"
+  },
+  "file": {
+    "open": "abrir el archivo",
+    "stamp": "leer la longitud y la hora del archivo",
+    "read": "leer el archivo",
+    "name": "dar nombre al archivo",
+    "make_folder": "crear la carpeta del clip",
+    "place": "poner el archivo en su lugar",
+    "create": "crear el archivo",
+    "write": "escribir el archivo",
+    "finish": "finalizar el archivo",
+    "pace": "regular la descarga",
+    "write_journal": "escribir el diario",
+    "remove_journal": "quitar el diario",
+    "start_thread": "iniciar el hilo de una parte"
+  },
+  "transfer": {
+    "file_changed": "el archivo cambió mientras se subía",
+    "wrong_copy": "la copia en el destino no es el archivo: {why}",
+    "stopped": "se detuvo la transferencia",
+    "no_object_name": "el archivo del clip no tiene una carpeta y un nombre que puedan dar nombre a un objeto"
+  },
+  "copy": {
+    "size": "su tamaño es distinto del tamaño del archivo",
+    "etag": "su ETag es distinto del de los bytes enviados",
+    "checksum": "su CRC64NVME es distinto del de los bytes enviados",
+    "ends_early": "el objeto termina antes de tiempo"
+  },
+  "keep": {
+    "no_proof": "el destino no puede demostrar que la copia está intacta",
+    "set_so": "el destino está configurado para conservar el archivo en esta PC",
+    "not_verified": "la copia en la nube no está verificada",
+    "file_changed": "el archivo cambió después de subirse",
+    "target_changed": "el destino ya no tiene la copia tal como se subió"
+  },
+  "fetch": {
+    "stopped": "se detuvo",
+    "not_written": "no se pudo escribir el archivo ({error})",
+    "other_bytes": "los bytes en el almacenamiento en la nube no son los del clip"
+  },
+  "measure": {
+    "stopped": "se detuvo la medición",
+    "no_counters": "No se pueden leer los contadores del adaptador de red: {error}.",
+    "nothing_sent": "La subida al destino no transfirió ningún byte.",
+    "nothing_read": "La lectura desde el destino no transfirió ningún byte."
+  },
+  "stream": {
+    "buffering": "Cargando",
+    "lost": "No se puede conectar con el almacenamiento en la nube. Revisa la conexión e inténtalo de nuevo.",
+    "replaced": "Este clip se reemplazó en el almacenamiento en la nube y no se puede reproducir desde ahí.",
+    "gone": "Este clip ya no está en el almacenamiento en la nube.",
+    "refused": "El almacenamiento en la nube rechazó el acceso. Prueba la conexión en los ajustes de la nube.",
+    "cache_failed": "No se pudo escribir en la carpeta de caché de los clips en la nube. Revisa la unidad."
+  },
+  "age": {
+    "days": "Días",
+    "weeks": "Semanas",
+    "months": "Meses"
+  },
+  "wait": {
+    "off": {
+      "text": "Las subidas a la nube están desactivadas.",
+      "badge": "En espera: subidas desactivadas",
+      "until": "Activa las subidas a la nube para subir."
+    },
+    "no_target": {
+      "text": "No hay ningún destino en la nube configurado.",
+      "badge": "En espera: sin destino",
+      "until": "Configura un destino en la nube para subir."
+    },
+    "no_keys": {
+      "text": "Faltan las claves del destino.",
+      "badge": "En espera: faltan claves",
+      "until": "Escribe las claves del destino en sus ajustes para subir."
+    },
+    "not_tested": {
+      "text": "La prueba de conexión aún no ha pasado.",
+      "badge": "En espera: prueba de conexión",
+      "until": "La subida empieza cuando pase la prueba, que se ejecuta mientras no haya ningún juego abierto."
+    },
+    "no_recorder": {
+      "text": "El grabador no está en ejecución.",
+      "badge": "En espera: grabador",
+      "until": "Las subidas automáticas necesitan que el grabador indique que no hay ningún juego abierto; inicia Backspin Recorder. “Subir ahora” no espera a eso."
+    },
+    "game": {
+      "text": "Hay un juego abierto.",
+      "badge": "En espera: juego abierto",
+      "until": "Las subidas automáticas empiezan un minuto después de cerrar el juego; “Subir ahora” no espera a eso."
+    },
+    "after_game": {
+      "text": "Esperando un minuto sin juegos.",
+      "badge": "En espera: juego recién cerrado",
+      "until": "Las subidas automáticas empiezan tras un minuto sin juegos; “Subir ahora” no espera a eso."
+    },
+    "offline": {
+      "text": "Sin conexión a internet.",
+      "badge": "En espera: sin conexión",
+      "until": "La subida empieza cuando vuelva la conexión."
+    },
+    "metered": {
+      "text": "La conexión es de uso medido.",
+      "badge": "En espera: conexión de uso medido",
+      "until": "La subida empieza con una conexión que no sea de uso medido, o cuando permitas las de uso medido."
+    },
+    "hours": {
+      "text": "Fuera del horario de subida.",
+      "badge": "En espera: horario de subida",
+      "until": "Las subidas automáticas empiezan cuando comience el horario; “Subir ahora” no espera a eso."
+    },
+    "checking_line": {
+      "text": "Comprobando que la conexión esté libre.",
+      "badge": "En espera: comprobando conexión"
+    },
+    "line_busy": {
+      "text": "Esta PC está usando la conexión.",
+      "badge": "En espera: conexión ocupada",
+      "until": "Las subidas automáticas empiezan tras 30 s con la conexión libre; “Subir ahora” no espera a eso."
+    },
+    "line_unreadable": {
+      "text": "No se pueden leer los contadores del adaptador de red.",
+      "badge": "En espera: conexión ilegible",
+      "until": "Las subidas automáticas empiezan cuando los contadores se puedan leer de nuevo; “Subir ahora” no espera."
+    },
+    "paused": {
+      "text": "Las subidas están en pausa.",
+      "badge": "En espera: en pausa",
+      "until": "Reanuda las subidas para iniciarla."
+    }
+  }
+}

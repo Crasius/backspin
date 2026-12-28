@@ -1,6 +1,6 @@
 # Languages
 
-Backspin speaks English and German. Each crate that shows words keeps them in its own folder, one JSON file per language: `crates/<crate>/locales/en.json` and `de.json`. An add-on and a game do the same, so they bring their languages with them. The language changes at once, without a restart. The code behind it is `crates/bsp-i18n`.
+Backspin speaks English, German and Spanish. Each crate that shows words keeps them in its own folder, one JSON file per language: `crates/<crate>/locales/en.json`, `de.json` and `es.json`. An add-on and a game do the same, so they bring their languages with them. The language changes at once, without a restart. The code behind it is `crates/bsp-i18n`.
 
 ## The files
 Keys are nested by the place that shows the words. English is the source; every other file has the same keys.
@@ -34,13 +34,13 @@ A message is written in the ICU message format, which Angular, React (FormatJS) 
 | `{state, select, on {is on} other {is off}}` | the form for a word |
 | `'{'` | a brace as itself |
 
-- A language needs the plural forms Unicode gives it: `one` and `other` in English and German, `one`, `few`, `many` and `other` in Polish. The check names a missing one.
+- A language needs the plural forms Unicode gives it: `one` and `other` in English and German, `one`, `many` and `other` in Spanish, `one`, `few`, `many` and `other` in Polish. The check names a missing one.
 - Write whole sentences. A sentence put together from parts cannot be translated.
 - Every value of the English message appears in the translation, in any order.
 
 ## In the code
 ```rust
-bsp_i18n::catalog!("en", "de");          // once, in the crate root
+bsp_i18n::catalog!("en", "de", "es");          // once, in the crate root
 
 ui.label(t!("delete.title"));            // &'static str, no allocation
 t!("delete.done", count, folder = name)  // String
@@ -65,7 +65,7 @@ The app shows an add-on's name before its program runs, so `addon.json` holds th
 ```
 
 ## A new language
-1. Add its row to `LANGUAGES` in `crates/bsp-i18n/src/language.rs`.
+1. Add its row to `LANGUAGES` in `crates/bsp-i18n/src/language.rs`, with your name and page as its `translator`, and its `translation` row in `crates/ui-settings/src/ui/table.rs`: Settings, About then credits you.
 2. Copy each `en.json` to `<tag>.json` and translate it.
 3. Add the tag to each crate's `catalog!` line and to each `addon.json`.
 
@@ -85,3 +85,20 @@ The embedded font, Inter, covers Latin, Greek and Cyrillic scripts.
 | tray | Infobereich |
 
 The app says "du". Buttons are infinitives: "Speichern", "Erneut versuchen". Sentences stay as short as the English ones, because the same room holds them.
+
+## Spanish words
+Neutral Latin American Spanish that reads as players talk: what they say in English stays English.
+
+| English | Spanish |
+|---|---|
+| clip, library, replay buffer | clip, biblioteca, replay buffer |
+| recorder, recording | grabador, grabación |
+| settings, add-on, storage | ajustes, add-on, almacenamiento |
+| kill, headshot, assist, death | kill, headshot, asistencia, muerte |
+| multi-kill, ace, clutch, knock | multikill, ace, clutch, knock |
+| bitrate, frame rate, hotkey | bitrate, FPS, atajo |
+| preset, overlay, encoder, driver | preset, overlay, encoder, driver |
+| trim, export, upload | recortar, exportar, subir |
+| tray | bandeja del sistema |
+
+The app says "tú". Buttons are infinitives: "Guardar", "Reintentar". Translated by [Nolardz](https://github.com/Nolardz).

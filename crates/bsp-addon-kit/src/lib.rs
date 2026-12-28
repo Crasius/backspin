@@ -54,7 +54,7 @@ pub mod stream;
 pub mod uploads;
 pub mod view;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 /// The placement of an add-on's work threads (PL-07): [`NetworkThreads`](threads::NetworkThreads)
 /// for a thread that talks to the remote side, [`lower_thread_priority`](threads::lower_thread_priority)

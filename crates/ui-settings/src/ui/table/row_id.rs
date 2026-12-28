@@ -74,6 +74,9 @@ pub(crate) enum RowId {
     OwnLicence,
     /// About's third-party licences, whose Open shows them in a dialog (`super::super::about`).
     ThirdParty,
+    /// About's credit for the language at this place in `LANGUAGES`, whose button opens the
+    /// translator's page.
+    Translation(usize),
     LogFiles,
     SettingsFile,
     /// About's row that opens the activity log (`super::super::about::activity`).
@@ -199,6 +202,7 @@ impl RowId {
             | Self::Move
             | Self::OwnLicence
             | Self::ThirdParty
+            | Self::Translation(_)
             | Self::LogFiles
             | Self::SettingsFile
             | Self::Activity

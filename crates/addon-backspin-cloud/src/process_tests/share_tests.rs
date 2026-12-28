@@ -163,12 +163,11 @@ fn net_a_link_never_names_the_input_and_keeps_its_picture() {
     fs::write(video.with_extension("jpg"), b"another picture").expect(OWN);
     let running = started(&rig);
     running.pass(130);
-    rig.service.until("the picture is up", |state| {
-        state.objects.values().any(|object| object.bytes == b"another picture")
-    });
+    // Not only in the cloud: an upload that is stopped before it hears so keeps the old picture.
+    let picture = || Rig::copy(&video).expect("it is still up").beside["jpg"].clone();
+    running.until(|_page| picture() != poster);
     running.stop();
-    let copy = Rig::copy(&video).expect("it is still up");
-    assert_ne!(copy.beside["jpg"], poster);
+    assert_eq!(rig.service.now().objects[&picture()].bytes, b"another picture");
     assert_eq!(object(&rig, &held(&rig).1, "posterId"), b"a picture");
 
     let running = started(&rig);

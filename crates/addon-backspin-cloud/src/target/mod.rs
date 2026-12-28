@@ -98,7 +98,8 @@ pub(crate) struct Ways {
     pub(crate) speed_test: PathBuf,
     /// Held while ended uploads are cleared (module doc, Ended uploads).
     pub(crate) clearing: Arc<Mutex<()>>,
-    /// The clips this PC has known (`crate::restore`); an upload that ends here is one.
+    /// The clips this PC has known (`crate::restore`); an upload that ends here is one, and each
+    /// that begins is noted.
     pub(crate) known: Arc<Known>,
     pub(crate) tell: Tell,
 }
@@ -340,6 +341,8 @@ impl Target for CloudTarget {
             }
             (id_of(&begun.id)?.to_owned(), begun.part_count, Vec::new())
         };
+        // Before a byte goes: no list of the cloud can have the object yet.
+        self.ways.known.began(&upload);
         self.parts.open(&upload, count);
         Ok(Session { object: upload.clone(), upload_id: Some(upload), held, checksum: false })
     }

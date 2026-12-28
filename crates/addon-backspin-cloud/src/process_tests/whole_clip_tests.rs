@@ -6,15 +6,17 @@ use std::fs;
 use std::path::Path;
 
 use bsp_addon::message::action::{BRING_BACK, DELETE_REMOTE};
+use bsp_cloud::beside::behind;
 use bsp_model::stats::RecorderState;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{self, ClipEntry, CopyPatch, update_sidecar};
 
 use super::restore_tests::{library_of, set_up_again};
 use super::rig::{OWN, Rig, Running, clip_id, in_game};
-use super::service::State;
+use super::service::{Holds, State};
 use super::upload_tests::ready;
 use crate::addon::{LABEL, addon_id};
+use crate::ui::Ask;
 
 const GB: u64 = 1_000_000_000;
 
@@ -150,6 +152,43 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     running.done(running.invoke(DELETE_REMOTE, 2)).expect("the copy goes");
     assert_eq!(rig.service.now().objects.len(), 0);
     running.stop();
+}
+
+/// Regression: a look for clips recorded what an upload here had just sent, before the upload did.
+/// That took its copy for a deleted one and deleted the file the copy named by then. The upload
+/// records it, the file before goes, and nothing goes twice.
+#[test]
+fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
+    let rig = Rig::signed_in(GB);
+    let video = rig.clip(1, 300_000);
+    let running = sending(&rig);
+    running.changed(1);
+    running.stop();
+    let first = Rig::copy(&video).expect("it is up");
+    update_sidecar(&library::read_entry(&video).expect(OWN), |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .expect(OWN);
+
+    rig.service.set(|state| state.holds = Holds::Completions);
+    let running = sending(&rig);
+    rig.service.until("the sidecar is stored, unanswered", |state| state.held == 1);
+    running.ask(Ask::AddClips);
+    running.until(|page| page.added.is_some());
+    rig.service.set(|state| state.holds = Holds::Nothing);
+    // Four while the answer was held: the sidecar of before and the new one.
+    rig.service.until("the upload cleared up", |state| state.objects.len() == 3);
+    running.stop();
+
+    let copy = Rig::copy(&video).expect("it is still up");
+    let named: Vec<_> = copy.beside.values().chain([&copy.object]).cloned().collect();
+    let mut there: Vec<_> = rig.service.now().objects.keys().cloned().collect();
+    there.retain(|object| !named.contains(object));
+    assert_eq!((named.len(), there), (3, Vec::new()), "nothing else holds space");
+    assert!(named.iter().all(|object| rig.service.now().objects.contains_key(object)));
+    assert_ne!(copy.beside["json"], first.beside["json"]);
+    let entry = library::read_entry(&video).expect(OWN);
+    assert_eq!(behind(&entry, &copy, true), [], "the copy says what was sent");
 }
 
 /// Regression: input data the user removed stayed in the cloud, and the next look there brought it

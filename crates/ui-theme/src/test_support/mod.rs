@@ -20,7 +20,7 @@
 pub mod a11y_check;
 pub mod clip_audit;
 pub mod clip_check;
-mod painted;
+pub mod painted;
 pub mod shots;
 pub mod wait;
 

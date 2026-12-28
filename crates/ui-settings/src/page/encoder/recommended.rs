@@ -53,7 +53,8 @@ impl Advice {
 
 /// The codecs, the one to recommend first.
 const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H264];
-/// The frame rate recommended: what a shared clip is played at.
+/// The frame rate recommended: what a shared clip is played at. [`SUGGESTED`] has it too, so the Frame
+/// rate row names it as both (`mark.frame_rate`).
 const FRAME_RATE: u32 = 60;
 /// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`PRESETS`].
 const MOST: Bitrate = Bitrate::from_mbps(25);
@@ -84,6 +85,9 @@ const PRESETS: [Preset; 6] = [
     preset(1440, 120, 40, 50),
     preset(2160, 60, 45, 60),
 ];
+/// The picture suggested to everybody, for small files: the same whatever the PC could record,
+/// where the recommended one follows its screen and its graphics card.
+const SUGGESTED: Preset = PRESETS[1];
 /// The height every screen is taken to have at least, so a small one has a preset too.
 const LEAST_HEIGHT: u32 = 1080;
 
@@ -151,8 +155,7 @@ fn best(screen: FrameSize, codec: VideoCodec) -> Preset {
     let is_small = |preset: &Preset| {
         preset.fits(screen) && preset.frame_rate == FRAME_RATE && preset.bitrate(codec) <= MOST
     };
-    let [_, smallest, ..] = PRESETS;
-    PRESETS.into_iter().rfind(is_small).unwrap_or(smallest)
+    PRESETS.into_iter().rfind(is_small).unwrap_or(SUGGESTED)
 }
 
 /// Where a buffer of `takes` bytes waits on a PC with `memory` bytes of RAM (module doc).
@@ -171,8 +174,8 @@ pub(crate) fn storage(page: &SettingsPage, recording: &RecordingSettings) -> Buf
     place(takes, page.advice.machine.memory, page.ssd.is_ssd())
 }
 
-/// The recommended values (module doc).
-pub(crate) fn of(page: &SettingsPage) -> Recommended {
+/// The recommended codec (module doc); `None` while nothing is known to work on this PC.
+pub(crate) fn codec(page: &SettingsPage) -> Option<VideoCodec> {
     let worked =
         |codec: &VideoCodec| codec_test(page, *codec) == CodecTest::Found(CodecVerdict::Works);
     let offered = || {
@@ -180,8 +183,12 @@ pub(crate) fn of(page: &SettingsPage) -> Recommended {
         let is_good = |codec| encoder.encodes(codec) && !encoder.tests.is_broken(codec);
         ORDER.into_iter().find(|codec| is_good(*codec))
     };
-    let codec = ORDER.into_iter().find(worked).or_else(offered);
-    let codec = codec.unwrap_or(RecordingSettings::default().codec);
+    ORDER.into_iter().find(worked).or_else(offered)
+}
+
+/// The recommended values (module doc).
+pub(crate) fn of(page: &SettingsPage) -> Recommended {
+    let codec = codec(page).unwrap_or(RecordingSettings::default().codec);
     let preset = best(page.screen(), codec);
     let rate_control = RateControl::Bitrate(preset.bitrate(codec));
     let recording = RecordingSettings { rate_control, ..page.settings().recording };
@@ -201,6 +208,37 @@ fn card(page: &SettingsPage) -> Option<&GpuInfo> {
 /// What a row whose value `is_it` says: that it is the recommended one, or which one is.
 pub(crate) fn hint(is_it: bool, value: &str) -> String {
     if is_it { t!("setup.recommended").to_owned() } else { t!("setup.recommends", value) }
+}
+
+/// [`hint`] of where the replay buffer waits.
+pub(crate) fn storage_hint(page: &SettingsPage) -> String {
+    let recording = &page.settings().recording;
+    let wanted = storage(page, recording);
+    let words = if wanted == BufferStorage::Memory { "RAM" } else { "SSD" };
+    hint(recording.buffer_storage == wanted, words)
+}
+
+/// The mark of `resolution` in its list. The two never meet: the recommended picture is the screen's
+/// own size, or a scaled one above the suggested.
+pub(crate) fn mark(page: &SettingsPage, resolution: OutputResolution) -> &'static str {
+    if resolution == OutputResolution::Height(SUGGESTED.height) {
+        t!("mark.suggested")
+    } else if resolution == of(page).resolution {
+        t!("mark.recommended")
+    } else {
+        ""
+    }
+}
+
+/// The suggested and the recommended bitrate, each with its picture.
+pub(crate) fn rates(page: &SettingsPage) -> String {
+    let (wanted, suggested) = (of(page), SUGGESTED.bitrate(page.recording().codec));
+    t!(
+        "explain.rates",
+        suggested = suggested.to_string(),
+        recommended = wanted.bitrate().to_string(),
+        height = wanted.preset.height
+    )
 }
 
 /// The Codec row's hint. On the recommended codec it names the others that work too, so nobody takes

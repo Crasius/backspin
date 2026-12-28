@@ -10,7 +10,9 @@
 //!   (`labelled_by`). A game's own value wears the accent dot in the row's left inset
 //!   ([`Words::is_own`]), so the label stays where it is, and a note of what a change does takes
 //!   the hint's place in its own ink ([`Ink`]). A row that cannot act now reads muted: its label in
-//!   the hints' ink, its hint saying why ([`Words::is_muted`]).
+//!   the hints' ink, its hint saying why ([`Words::is_muted`]). A row whose setting is explained
+//!   has an info mark right after its label ([`Words::info`], `ui_widgets::controls::info`), so the
+//!   controls and the hint keep their places.
 //! - **The column** (`ui_widgets::layout::column`): the card's dropdowns share the widest one's
 //!   width, so their left edges line up as their right edges do.
 //! - **A message** ([`Card::message`]): a value the page refused, a failed save or a health issue
@@ -22,13 +24,13 @@
 
 use egui::accesskit::Role;
 use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Layout, Rect, Sense, Stroke, Ui, UiBuilder,
-    WidgetInfo, pos2, vec2,
+    Align, Color32, CornerRadius, Frame, Id, Layout, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
+    Vec2, WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
-use ui_widgets::controls::chips;
+use ui_widgets::controls::{chips, info};
 use ui_widgets::layout::{column, panel};
 
 use crate::logic::fields::{FieldMessage, Tone};
@@ -37,6 +39,8 @@ const CORNER: u8 = tokens::RADIUS_MEDIUM;
 const PAD_X: f32 = tokens::SPACE_L;
 const HINT_GAP: f32 = 3.0;
 const CONTROL_GAP: f32 = tokens::SPACE_M;
+/// Between a label and its info mark, whose target has room of its own around the glyph. Ours.
+const MARK_GAP: f32 = 2.0;
 /// A card's head (`.ch`): 36 high with the line under it, on every page.
 pub(crate) const HEAD: f32 = 36.0;
 
@@ -62,6 +66,8 @@ pub(crate) enum Ink {
 pub(crate) struct Words<'a> {
     pub label: &'a str,
     pub hint: Option<&'a str>,
+    /// What the setting does, in the words of the info mark after the label.
+    pub info: Option<&'a str>,
     pub role: TypeRole,
     /// The hint's ink.
     pub ink: Ink,
@@ -81,12 +87,18 @@ impl<'a> Words<'a> {
         Self {
             label,
             hint,
+            info: None,
             role: TypeRole::Label,
             ink: Ink::Hint,
             is_own: false,
             is_muted: false,
             foot: 0.0,
         }
+    }
+
+    /// The same words with an info mark that says `info`.
+    pub(crate) const fn about(self, info: &'a str) -> Self {
+        Self { info: Some(info), ..self }
     }
 }
 
@@ -191,8 +203,18 @@ impl Card {
         let label = words.label;
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
         let middle = inner.center().y - words.foot / 2.0;
-        let cut = paint_words(ui, (inner.left(), middle), words, (room, response.id));
-        if let Some(full) = cut {
+        let (cut, end) = paint_words(ui, (inner.left(), middle), words, (room, response.id));
+        let mark = words.info.map(|says| {
+            let at = Rect::from_center_size(
+                pos2(end.x + MARK_GAP + info::TARGET / 2.0, end.y),
+                Vec2::splat(info::TARGET),
+            );
+            info::mark(&mut ui.new_child(UiBuilder::new().max_rect(at)), label, says)
+        });
+        // The mark's own words stand under the pointer there.
+        if let Some(full) = cut
+            && !mark.is_some_and(|mark| mark.hovered())
+        {
             response.on_hover_text(full);
         }
         answer
@@ -226,16 +248,19 @@ impl Card {
 }
 
 /// Paints a row's label over its hint, centred on `middle`, the hint a label node of its own
-/// under the row's `id` (the label's node is the row's); the full label when it was cut.
+/// under the row's `id` (the label's node is the row's); the full label when it was cut, and where
+/// the label's line ends.
 fn paint_words(
     ui: &Ui,
     (left, middle): (f32, f32),
     words: Words<'_>,
     (room, id): (f32, Id),
-) -> Option<String> {
+) -> (Option<String>, Pos2) {
     let palette = theme::palette(ui.ctx());
     let label_ink = if words.is_muted { palette.text_secondary } else { palette.text_primary };
-    let title = text::line(ui, words.label, words.role.font(), label_ink, room);
+    let mark = if words.info.is_some() { MARK_GAP + info::TARGET } else { 0.0 };
+    let title_room = (room - mark).max(0.0);
+    let title = text::line(ui, words.label, words.role.font(), label_ink, title_room);
     let ink = match words.ink {
         Ink::Hint => palette.text_secondary,
         Ink::Note => palette.text_strong,
@@ -246,6 +271,7 @@ fn paint_words(
     let top = middle - height / 2.0;
     let below = top + title.size().y + HINT_GAP;
     let cut = title.elided || hint.as_ref().is_some_and(|hint| hint.elided);
+    let end = pos2(left + title.size().x, top + title.size().y / 2.0);
     if words.is_own {
         dot(ui, pos2(left - PAD_X / 2.0, top + title.size().y / 2.0), palette.accent);
     }
@@ -256,10 +282,11 @@ fn paint_words(
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
         ui.painter().galley(rect.min, galley, ink);
     }
-    cut.then(|| match words.hint {
+    let full = cut.then(|| match words.hint {
         Some(hint) => format!("{}\n{hint}", words.label),
         None => words.label.to_owned(),
-    })
+    });
+    (full, end)
 }
 
 /// A status dot of `color` (`STATUS_DOT`, 7 across).

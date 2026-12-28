@@ -1,7 +1,7 @@
 //! The setup of a first start: everything a new user may want to choose, on pages the shell frames
 //! (its title, its foot with the way on). The rows are the settings pages' own (`super::group`), so
 //! they save, warn and read as they do there. Beside each stands an info mark that says in plain
-//! words what it does ([`explain`]), and some say what is recommended for this PC
+//! words what it does (`crate::ui::table::explain`), and some say what is recommended for this PC
 //! (`crate::page::encoder::recommended`) in the hint's place.
 //!
 //! - **Recording**: the PC and the presets ([`pc`]); under them the video on the left and the replay
@@ -10,11 +10,10 @@
 //! - **Games** (`crate::ui::games::setup`): the games with auto clips, those that need one step of the
 //!   user first.
 
-pub(crate) mod explain;
 mod pc;
 
 use bsp_i18n::{LANGUAGES, t, text};
-use bsp_model::settings::{BufferStorage, HotkeyAction, LanguageChoice};
+use bsp_model::settings::{HotkeyAction, LanguageChoice};
 use egui::{Rect, Ui, UiBuilder, pos2, vec2};
 use ui_theme::theme::tokens;
 
@@ -97,16 +96,7 @@ const REPLAY_ROWS: &[RowDef] = &[
     of(RowId::Key(HotkeyAction::SaveClip), text!("action.save_clip"), None),
     of(RowId::ClipLength, text!("row.clip_length"), None),
     of(RowId::KeepLast, text!("row.keep_last"), None),
-    of(
-        RowId::KeepItIn,
-        text!("row.keep_it_in"),
-        Some(|page| {
-            let recording = &page.settings().recording;
-            let wanted = recommended::storage(page, recording);
-            let words = if wanted == BufferStorage::Memory { "RAM" } else { "SSD" };
-            recommended::hint(recording.buffer_storage == wanted, words)
-        }),
-    ),
+    of(RowId::KeepItIn, text!("row.keep_it_in"), Some(recommended::storage_hint)),
 ];
 const SOUND: GroupDef = group(text!("setup.sound"), SOUND_ROWS);
 const SOUND_ROWS: &[RowDef] = &[
@@ -177,14 +167,13 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, which: SetupPage, now: 
     }
 }
 
-/// `groups` side by side, or under each other where the page is narrow, with their info marks.
+/// `groups` side by side, or under each other where the page is narrow.
 fn columns(ui: &mut Ui, page: &mut SettingsPage, groups: [&[&GroupDef]; 2], now: f64) {
     let top = ui.cursor().min;
     let width = ui.available_width();
     let is_wide = width >= TWO_COLUMNS;
     let column = if is_wide { (width - COLUMN_GAP) / 2.0 } else { width };
     let (mut at, mut bottom) = (top, top.y);
-    page.view.explains = true;
     for (salt, groups) in groups.into_iter().enumerate() {
         let place = Rect::from_min_size(at, vec2(column, f32::INFINITY));
         let mut child = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(place));
@@ -203,6 +192,5 @@ fn columns(ui: &mut Ui, page: &mut SettingsPage, groups: [&[&GroupDef]; 2], now:
             pos2(top.x, end + tokens::SPACE_XL)
         };
     }
-    page.view.explains = false;
     ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, bottom)));
 }

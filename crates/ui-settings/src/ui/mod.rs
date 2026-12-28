@@ -94,8 +94,6 @@ pub(crate) struct View {
     pub port: String,
     /// The clip folder's field while it shows (a picker that did not open).
     pub folder: Option<FolderEdit>,
-    /// Rows show their info mark (the setup, `bind::setup::explain`).
-    pub explains: bool,
     /// Where the folder picker's answer arrives while it stands open (Change).
     pub picking: Option<Receiver<PickedFolder>>,
     /// The value of the rate mode not in use, to switch back to it.
@@ -140,7 +138,6 @@ impl View {
             focused: None,
             port: settings.integrations.gsi_port.to_string(),
             folder: None,
-            explains: false,
             picking: None,
             bitrate,
             quality,

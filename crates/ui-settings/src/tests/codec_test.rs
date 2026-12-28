@@ -96,7 +96,7 @@ fn the_list_tests_and_shows_each_result_without_moving_anything() {
         let first = places(&harness);
         press(&mut harness, Role::ComboBox, "Codec");
         harness.run_settled();
-        assert_eq!(states(&harness), said([None; 3]));
+        assert_eq!(states(&harness), said([None, Some("Recommended"), None]));
         let list = |harness: &Harness<'_, State>| -> [Rect; 2] {
             [(Role::MenuItemCheckBox, "AV1"), (Role::MenuItem, START)]
                 .map(|(role, label)| rect_of(harness, role, label))
@@ -116,7 +116,8 @@ fn the_list_tests_and_shows_each_result_without_moving_anything() {
         assert_eq!(asked(&harness).len(), 1);
 
         hears(&mut harness, tests([Some(RecordingFailed), Some(Works), Some(Works)], None));
-        assert_eq!(states(&harness), said([Some("broken"), Some("works"), Some("works")]));
+        let wanted = [Some("broken"), Some("Recommended"), Some("works")];
+        assert_eq!(states(&harness), said(wanted));
         assert_eq!((places(&harness), list(&harness)), (first, open), "with the results, {name}");
         assert!(shows(&harness, BROKEN), "{name}");
         shot(&mut harness, &format!("codec-test-broken-{name}"));
@@ -191,6 +192,7 @@ fn without_a_recorder_the_test_cannot_be_started() {
     harness.run_settled();
     let start = harness.get_by_role_and_label(Role::MenuItem, START);
     assert!(start.accesskit_node().is_disabled());
+    assert!(states(&harness).iter().all(|(_, word)| word.is_none()), "no card to recommend for");
 }
 
 /// German is the longest: its line and its states fit beside the list.

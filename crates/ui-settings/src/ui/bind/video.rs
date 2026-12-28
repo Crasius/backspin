@@ -13,6 +13,7 @@ use ui_widgets::controls::{dropdown, toggles};
 use super::{FRAME_RATES, rate, switch};
 use crate::logic::lists::quality::{QUALITIES, Quality};
 use crate::logic::lists::{self, Choices};
+use crate::page::encoder::recommended;
 use crate::page::{SettingsPage, encoder};
 use crate::save::When;
 use crate::ui::controls;
@@ -57,6 +58,17 @@ pub(super) fn video(
         recording.full_chroma &= offer.has(used);
         return now;
     }
+    if id == RowId::Resolution {
+        let current = page.recording().resolution;
+        let words = |resolution: &_| lists::resolution_words(*resolution);
+        let mut choices = Choices::of(&lists::RESOLUTIONS, &current, words);
+        for ((_, mark), resolution) in choices.entries.iter_mut().zip(lists::RESOLUTIONS) {
+            *mark = recommended::mark(page, resolution);
+        }
+        let picked = controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
+        page.recording_mut().resolution = *lists::RESOLUTIONS.get(picked)?;
+        return now;
+    }
     let recording = page.recording_mut();
     match id {
         RowId::FullChroma if is_chroma_blocked => {
@@ -69,15 +81,6 @@ pub(super) fn video(
             recording.frame_rate = *lists::FRAME_RATES.get(picked)?;
             now
         }
-        RowId::Resolution => {
-            let choices = Choices::of(&lists::RESOLUTIONS, &recording.resolution, |resolution| {
-                lists::resolution_words(*resolution)
-            });
-            let picked =
-                controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
-            recording.resolution = *lists::RESOLUTIONS.get(picked)?;
-            now
-        }
         RowId::Bitrate => rate(ui, page, (name, label)),
         RowId::FullChroma => switch(ui, &mut recording.full_chroma, (name, label)),
         _ => None,
@@ -87,7 +90,8 @@ pub(super) fn video(
 /// The Codec row's list: each codec with what the codec test found on this card, and under them the
 /// test itself, for after a driver update. The list stays open while the test runs, and the spinner
 /// moves from codec to codec, so the results come in where the user looks and nothing on the page
-/// moves. Without a recorder there is nobody to test. The codec the user picked.
+/// moves. The recommended codec says so, but not while a test may still change which it is. Without a
+/// recorder there is nobody to test and nothing to recommend. The codec the user picked.
 fn codec_list(
     ui: &mut Ui,
     page: &mut SettingsPage,
@@ -105,6 +109,7 @@ fn codec_list(
     }
     let encoder = encoder::encoder(page);
     let tests = encoder.map(|encoder| encoder.tests).unwrap_or_default();
+    let wanted = recommended::codec(page).filter(|_| tests.running.is_none());
     let mut entries: Vec<Entry<'_>> = codecs
         .iter()
         .map(|codec| {
@@ -112,13 +117,15 @@ fn codec_list(
             let state = if tests.running == Some(*codec) {
                 Some(State::Busy(t!("codec_test.running")))
             } else {
-                tests.of(*codec).map(|verdict| {
-                    if verdict.is_broken() {
-                        State::Warning(t!("codec_test.broken"))
-                    } else {
-                        State::Word(t!("codec_test.works"))
+                // Never a broken one, so the word says that it works too.
+                match tests.of(*codec) {
+                    _ if wanted == Some(*codec) => Some(State::Word(t!("mark.recommended"))),
+                    Some(verdict) if verdict.is_broken() => {
+                        Some(State::Warning(t!("codec_test.broken")))
                     }
-                })
+                    Some(_) => Some(State::Word(t!("codec_test.works"))),
+                    None => None,
+                }
             };
             state.map_or(entry, |state| entry.state(state))
         })

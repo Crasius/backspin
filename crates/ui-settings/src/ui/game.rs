@@ -499,22 +499,35 @@ fn fight(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
         // The shipped fight span is not stored, so the settings do not cut it to a shorter
         // replay buffer as they cut a stored one; the row shows what the buffer leaves of it.
         let fight_span = rules.fight_span.min(page.draft.recording.replay_buffer);
-        let rows: [(&str, Field, Choices); 4] = [
-            (t!("row.join"), Field::FightSpan, lists::span_choices(&join, fight_span)),
-            (t!("row.wait"), Field::Watch, lists::span_choices(&lists::WAIT_SECS, rules.watch)),
+        let rows: [(&str, &str, Field, Choices); 4] = [
+            (
+                t!("row.join"),
+                t!("explain.join"),
+                Field::FightSpan,
+                lists::span_choices(&join, fight_span),
+            ),
+            (
+                t!("row.wait"),
+                t!("explain.wait"),
+                Field::Watch,
+                lists::span_choices(&lists::WAIT_SECS, rules.watch),
+            ),
             (
                 t!("row.pause"),
+                t!("explain.pause"),
                 Field::Cooldown,
                 lists::span_choices(&lists::PAUSE_SECS, rules.cooldown),
             ),
             (
                 t!("row.per_day"),
+                t!("explain.per_day"),
                 Field::DailyLimit,
                 lists::size_choices(&lists::DAILY_GB, rules.daily_budget),
             ),
         ];
-        for (label, field, choices) in rows {
-            let picked = card.row(ui, list_words(label, None), tokens::SETTINGS_ROW, |ui, id| {
+        for (label, info, field, choices) in rows {
+            let words = list_words(label, None).about(info);
+            let picked = card.row(ui, words, tokens::SETTINGS_ROW, |ui, id| {
                 controls::dropdown(ui, &choices, (label, id), tokens::PANEL_DROPDOWN_WIDTH)
             });
             if let Some(at) = picked {

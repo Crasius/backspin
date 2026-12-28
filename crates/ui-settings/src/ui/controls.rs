@@ -15,7 +15,7 @@ use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::menu::{self, Entry};
+use ui_widgets::controls::menu::{self, Entry, State};
 use ui_widgets::controls::{dropdown, number, slider, tabs, toggles};
 use ui_widgets::focus;
 use ui_widgets::layout::column;
@@ -53,7 +53,7 @@ fn list(ui: &Ui, owner: &Response, choices: &Choices) -> Option<usize> {
         .enumerate()
         .map(|(index, (words, mark))| {
             let entry = Entry::check(words, choices.selected == Some(index));
-            if mark.is_empty() { entry } else { entry.shortcut(mark) }
+            if mark.is_empty() { entry } else { entry.state(State::Word(mark)) }
         })
         .collect();
     menu::context_menu(ui, owner, &entries).filter(|index| choices.selected != Some(*index))

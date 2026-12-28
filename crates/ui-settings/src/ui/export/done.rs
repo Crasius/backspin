@@ -49,7 +49,8 @@ pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
             page.view.export.asking = Some(true);
         }
         let path = folder.display().to_string();
-        let row = Words::new(t!("row.export_folder"), Some(&path));
+        let row =
+            Words::new(t!("row.export_folder"), Some(&path)).about(t!("explain.export_folder"));
         let (change, open) = card.row(ui, row, tokens::SETTINGS_ROW, |ui, _| {
             // Right to left: Open at the end.
             let open = controls::button(ui, t!("button.open"), t!("export.open_folder"));
@@ -72,7 +73,8 @@ pub(super) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
             }
         }
         message(ui, page, Field::ExportFolder, now);
-        let words = Words::new(t!("row.export_reveal"), Some(t!("row.export_reveal_hint")));
+        let words = Words::new(t!("row.export_reveal"), Some(t!("row.export_reveal_hint")))
+            .about(t!("explain.export_reveal"));
         let mut reveal = page.draft.export.reveal;
         if card.row(ui, words, tokens::SETTINGS_ROW, |ui, label| {
             controls::switch(ui, &mut reveal, (t!("row.export_reveal"), label))

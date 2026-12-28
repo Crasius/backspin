@@ -8,6 +8,7 @@ mod backdrop;
 mod chroma;
 mod codec;
 mod codec_test;
+mod explain;
 mod export;
 mod games;
 mod german;

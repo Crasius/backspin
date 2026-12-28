@@ -27,6 +27,8 @@ bsp-i18n.workspace = true
 bsp-engine.workspace = true
 # The input log the window thread writes and the engine reads (src/input.rs).
 bsp-input.workspace = true
+# The chosen graphics card on a codec check's command line (src/control/codecs/check.rs).
+serde_json.workspace = true
 tracing.workspace = true
 # The hidden window with hotkeys, Raw Input, the tray icon and the session's lock notifications;
 # the clip sound; process priority, CPU sets and EcoQoS; the per-user Run value; the version

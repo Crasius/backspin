@@ -74,7 +74,7 @@ fn the_codec_list_holds_what_the_gpu_encodes_and_a_missing_codec_is_said_under_t
     let mut harness = harness(&scratch, Settings::default(), AREA);
     harness.run_settled();
     // Before a recorder named the GPU, no choice is locked away.
-    assert_eq!(open_list(&mut harness), ["AV1", "HEVC", "H.264"]);
+    assert_eq!(open_list(&mut harness), ["AV1", "HEVC", "H.264", "Test codecs"]);
     pick(&mut harness, "AV1");
     assert!(!shows(&harness, FALLBACK));
 
@@ -84,7 +84,11 @@ fn the_codec_list_holds_what_the_gpu_encodes_and_a_missing_codec_is_said_under_t
     assert!(shows(&harness, FALLBACK), "the note under the Codec row");
     assert_eq!(harness.state().page().settings().recording.codec, VideoCodec::Av1);
     shot(&mut harness, "codec-fallback");
-    assert_eq!(open_list(&mut harness), ["HEVC", "H.264"], "only what the GPU encodes");
+    assert_eq!(
+        open_list(&mut harness),
+        ["HEVC", "H.264", "Test codecs"],
+        "only what the GPU encodes"
+    );
     shot(&mut harness, "codec-list");
 
     // A codec from the list ends the note and is saved.
@@ -99,7 +103,11 @@ fn a_fallback_the_recorder_reports_is_logged_once_and_stands_under_the_row() {
     let scratch = Scratch::new("codec-health");
     let mut harness = harness(&scratch, Settings::default(), AREA);
     harness.run_settled();
-    let issue = HealthIssue::CodecFallback { wanted: VideoCodec::Av1, used: VideoCodec::Hevc };
+    let issue = HealthIssue::CodecFallback {
+        wanted: VideoCodec::Av1,
+        used: VideoCodec::Hevc,
+        broken: false,
+    };
     let status = Notice::Status {
         state: RecorderState::WaitingForGame,
         stats: PipelineStats::default(),

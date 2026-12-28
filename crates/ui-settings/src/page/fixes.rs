@@ -1,6 +1,6 @@
 //! The fixes a message beside a control offers (`crate::logic::fields::Fix`), carried out.
 
-use super::{Action, SettingsPage, encoder};
+use super::{Action, SettingsPage};
 use crate::logic::fields::{Field, Fix};
 use crate::logic::hotkeys;
 use crate::save::When;
@@ -40,12 +40,6 @@ pub(super) fn apply(page: &mut SettingsPage, field: Field, now: f64) {
         }
         Fix::DefaultGpu => {
             page.draft.general.gpu = None;
-            page.commit(field, When::Now, now);
-        }
-        Fix::UseCodec(codec) => {
-            page.draft.recording.codec = codec;
-            // As picking it from the list does (`crate::ui::bind::video`).
-            page.draft.recording.full_chroma &= encoder::full_chroma_offer(page).has(codec);
             page.commit(field, When::Now, now);
         }
         Fix::OpenClipsFolder => {

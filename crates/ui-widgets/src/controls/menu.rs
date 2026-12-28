@@ -26,6 +26,10 @@
 //! keyboard (the sub menu while one is open). A [`Menu`] can have a head line (what is taken, left
 //! and right) and a note line under its entries. The geometry is plain arithmetic in `layout`.
 //!
+//! **States** (the codec list): an item can say at its right end how it stands ([`Entry::state`]): a
+//! word, a word in the warning colour or a spinner while that is being found out. An item with
+//! [`Entry::stays_open`] is picked without closing the menu, so what it starts shows in place.
+//!
 //! The look: at least 232 wide, the control fill with the 1 px edge, 10 px corners and 4 px inside
 //! the edge (the items stand 5 from the outer edge, 222 wide in a 232 menu); 32 px items with 6 px
 //! corners, the words in 13 px, the shortcut right-aligned in 12 px faint words (secondary on the
@@ -76,10 +80,41 @@ pub struct Item<'a> {
     /// 1 to 9: the digit that picks the item, drawn as a key cap.
     pub digit: Option<u8>,
     /// The menu that opens beside the item; the item itself is then no choice, unless
-    /// `is_choice`.
+    /// `on_pick` makes it one.
     pub sub: Option<&'a Menu<'a>>,
-    /// The item with a sub menu is a choice itself ([`Entry::variants`]).
-    pub is_choice: bool,
+    /// How the item stands, at its right end.
+    pub state: Option<State<'a>>,
+    pub on_pick: OnPick,
+}
+
+/// What a pick of an item does besides being reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OnPick {
+    /// It closes the menu; one with a sub menu opens that and is no choice.
+    #[default]
+    Close,
+    /// It closes the menu, also for an item with a sub menu ([`Entry::variants`]).
+    CloseAsVariant,
+    /// It leaves the menu open ([`Entry::stays_open`]).
+    Stay,
+}
+
+/// How an item stands (`Entry::state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State<'a> {
+    Word(&'a str),
+    /// A word that warns.
+    Warning(&'a str),
+    /// A spinner; the words are for screen readers.
+    Busy(&'a str),
+}
+
+impl<'a> State<'a> {
+    pub(super) const fn words(self) -> &'a str {
+        match self {
+            Self::Word(words) | Self::Warning(words) | Self::Busy(words) => words,
+        }
+    }
 }
 
 /// A menu with its optional head line (left and right words) and note line.
@@ -115,10 +150,17 @@ impl<'a> Menu<'a> {
         }
     }
 
+    /// Whether the menu closes with `pick`.
+    fn closes(&self, pick: Pick) -> bool {
+        let item = self.entries.get(pick.entry);
+        pick.sub.is_some()
+            || !matches!(item, Some(Entry::Item(item)) if item.on_pick == OnPick::Stay)
+    }
+
     /// Whether a pick of `entry` itself chooses it: one without a sub menu, or one whose sub
     /// menu holds its variants.
     fn chooses(&self, entry: usize) -> bool {
-        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none() || item.is_choice)
+        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none() || item.on_pick == OnPick::CloseAsVariant)
     }
 }
 
@@ -143,7 +185,8 @@ impl<'a> Entry<'a> {
             columns: None,
             digit: None,
             sub: None,
-            is_choice: false,
+            state: None,
+            on_pick: OnPick::Close,
         })
     }
 
@@ -218,7 +261,19 @@ impl<'a> Entry<'a> {
     /// itself (module doc, Sub menus).
     #[must_use]
     pub fn variants(self, menu: &'a Menu<'a>) -> Self {
-        self.map(|item| Item { sub: Some(menu), is_choice: true, ..item })
+        self.map(|item| Item { sub: Some(menu), on_pick: OnPick::CloseAsVariant, ..item })
+    }
+
+    /// How the item stands, at its right end, in the place of a shortcut.
+    #[must_use]
+    pub fn state(self, state: State<'a>) -> Self {
+        self.map(|item| Item { state: Some(state), ..item })
+    }
+
+    /// Picking the item leaves the menu open.
+    #[must_use]
+    pub fn stays_open(self) -> Self {
+        self.map(|item| Item { on_pick: OnPick::Stay, ..item })
     }
 
     fn map(self, change: impl FnOnce(Item<'a>) -> Item<'a>) -> Self {
@@ -406,8 +461,8 @@ fn draw(
     if closed_outside {
         ctx.request_repaint();
     }
-    if chosen.is_none() && !closed_outside && !escaped {
-        return (None, Some(next));
+    if chosen.is_none_or(|pick| !menu.closes(pick)) && !closed_outside && !escaped {
+        return (chosen, Some(next));
     }
     motion::hide(ctx, id.with("reveal"));
     // Back to the owner after a keyboard close, so Tab goes on from where the menu opened.

@@ -149,7 +149,7 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
 }
 
 /// What a screen reader hears of the card of round `n`.
-fn spoken(stage: &Stage, n: u128) -> String {
+pub(super) fn spoken(stage: &Stage, n: u128) -> String {
     let label = format!("Round {n},");
     let card = stage.harness.get_by_label_contains(&label);
     card.accesskit_node().label().unwrap_or_default().to_lowercase()
@@ -173,7 +173,7 @@ fn open_menu(stage: &mut Stage, n: u128) {
 }
 
 /// The clips the add-on was asked to run `action` on, sorted.
-fn invoked(dial: &FakeDial, action: &str) -> Vec<u128> {
+pub(super) fn invoked(dial: &FakeDial, action: &str) -> Vec<u128> {
     let asked = dial.sent().into_iter().filter_map(|sent| match sent {
         ToAddon::Invoke { action: sent, clip, .. } if sent == action => clip,
         _ => None,
@@ -184,7 +184,7 @@ fn invoked(dial: &FakeDial, action: &str) -> Vec<u128> {
     clips
 }
 
-fn toasts(stage: &Stage) -> Vec<String> {
+pub(super) fn toasts(stage: &Stage) -> Vec<String> {
     stage.harness.state().toasts.standing().map(|toast| toast.text().to_owned()).collect()
 }
 

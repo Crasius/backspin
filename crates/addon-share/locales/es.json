@@ -1,0 +1,79 @@
+{
+  "menu": {
+    "send": "Mover a {place}",
+    "stop": "Detener copia"
+  },
+  "card": {
+    "going": "Copiando a {place}",
+    "went": "Movido a {place}"
+  },
+  "words": {
+    "addon": "El add-on de carpeta de red",
+    "place": "la carpeta de red",
+    "place_first": "La carpeta de red",
+    "at": "en la carpeta de red",
+    "no_delete": "Los archivos de esta carpeta de red no se pueden eliminar."
+  },
+  "uploads": {
+    "title": "Estado",
+    "switch": "Mover clips",
+    "stored": "En la carpeta"
+  },
+  "waits": {
+    "no_place": "Configura a dónde van los clips para empezar.",
+    "no_password": "Falta la contraseña de la carpeta de red.",
+    "not_tested": "La carpeta aún no ha pasado su prueba.",
+    "no_recorder": "Esperando a que el grabador indique que no hay ningún juego abierto.",
+    "paused": "El traslado está en pausa."
+  },
+  "test": {
+    "saved": "Guardado. La prueba empieza ahora.",
+    "testing": "Probando la carpeta…",
+    "failed": "La prueba falló: {why}",
+    "again": "Probar de nuevo",
+    "save": "Guardar y probar",
+    "first": "No se mueve nada hasta que pase la prueba.",
+    "passed": "Accesible y con permiso de escritura.",
+    "passed_free": "Accesible y con permiso de escritura. {free} libres.",
+    "passed_no_delete": "Accesible y con permiso de escritura. Los archivos de ahí no se pueden eliminar, así que los clips se eliminan solo en esta PC.",
+    "passed_free_no_delete": "Accesible y con permiso de escritura. {free} libres. Los archivos de ahí no se pueden eliminar, así que los clips se eliminan solo en esta PC."
+  },
+  "size": {
+    "bytes": "{count} bytes"
+  },
+  "place": {
+    "title": "A dónde van los clips",
+    "folder": "Carpeta",
+    "folder_note": "En un NAS u otra PC.",
+    "sign_in": "Iniciar sesión con",
+    "windows": "Sesión de Windows",
+    "login": "Usuario y contraseña",
+    "user": "Nombre de usuario",
+    "password": "Contraseña",
+    "password_kept": "Se guarda en el Administrador de credenciales de Windows.",
+    "password_stored": "Guardada. Escríbela para reemplazarla.",
+    "connection": "Conexión"
+  },
+  "missing": {
+    "folder": "Completa la carpeta.",
+    "no_path": "Escribe una carpeta como \\\\servidor\\recurso\\carpeta o D:\\carpeta.",
+    "user": "Completa el nombre de usuario.",
+    "password": "Completa la contraseña."
+  },
+  "rules": {
+    "what": "Qué se mueve",
+    "age": "Mover clips con más de",
+    "after": "Después de copiar",
+    "kept": "El video se queda en esta PC; la carpeta de red guarda una copia.",
+    "remove_explained": "Tras una copia verificada, el video se elimina de esta PC para liberar el disco; la copia de la carpeta de red es el respaldo. El clip sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde la carpeta de red.",
+    "question": "¿Quitar los videos tras una copia verificada?",
+    "confirm": "Quitar después de copiar"
+  },
+  "problem": {
+    "not_stored": "El Administrador de credenciales de Windows no la aceptó: {error}.",
+    "not_saved": "Los ajustes no se guardaron: {error}.",
+    "no_place": "La carpeta de red ya no está en los ajustes.",
+    "not_returned": "Windows no devolvió la contraseña de la carpeta de red: {error}.",
+    "no_password": "Falta la contraseña de la carpeta de red. Escríbela en los ajustes."
+  }
+}

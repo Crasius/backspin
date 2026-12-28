@@ -60,6 +60,11 @@ pub enum HealthIssue {
     CodecFallback {
         wanted: VideoCodec,
         used: VideoCodec,
+        /// The GPU offers `wanted`, but the codec test found it broken (`crate::control::codec_test`):
+        /// nothing to choose, a driver that fixes it brings it back. An older recorder knows no
+        /// such test.
+        #[serde(default)]
+        broken: bool,
     },
     /// The settings mark sharper regions, but the session's encoder takes no QP delta map for
     /// `codec` on this GPU, so the picture is encoded evenly. A note, not a failure:

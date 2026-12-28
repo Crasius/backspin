@@ -13,6 +13,7 @@
     "abort": "Aborting the upload",
     "sweep": "Aborting unfinished uploads",
     "unfinished": "Listing the unfinished uploads",
+    "objects": "Listing the objects in the bucket",
     "versions": "Listing the object's versions",
     "delete": "Deleting the object",
     "read_test": "Reading the test object",
@@ -65,6 +66,7 @@
     "no_version_list": "not a list of versions",
     "no_part_list": "not a part list",
     "no_upload_list": "not a list of uploads",
+    "no_object_list": "not a list of objects",
     "no_etag": "no ETag",
     "no_length": "no length or ETag",
     "no_upload_id": "no upload id"
@@ -142,8 +144,7 @@
     "size": "its size differs from the file's",
     "etag": "its ETag differs from the one of the bytes that were sent",
     "checksum": "its CRC64NVME differs from the one of the bytes that were sent",
-    "ends_early": "the object ends before the length its copy records",
-    "layout_ends_early": "the layout object ends early"
+    "ends_early": "the object ends early"
   },
   "keep": {
     "no_proof": "the target cannot prove an unchanged copy",

@@ -3,8 +3,8 @@
 //! add-on's page is (`addon_cloud_s3`'s `ui`). Sparse and function-first (rule `ui`): three
 //! groups and nothing about the line.
 //!
-//! - **Status** (`page`): one line with what the moves do or why they wait, the switch that
-//!   pauses them, the last problem.
+//! - **Status** (the kit's card, `bsp_addon_kit::view::uploads`): the switch that pauses the moves,
+//!   what they do or why they wait, how many wait and are there, how far it is, what failed.
 //! - **Where clips go** (`place`): the folder, how Windows reaches it, a user name and password
 //!   when the user gives one, and "Save and test" with the test's outcome under it: whether the
 //!   folder answers, takes files and lets them be deleted, and its free space.
@@ -25,11 +25,14 @@ mod place;
 mod words;
 
 #[cfg(test)]
+#[path = "../../../bsp-addon-kit/tests/overviews/mod.rs"]
+mod overviews;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use page::page;
 
-use bsp_addon::message::Status;
+use bsp_addon_kit::uploads::overview::Overview;
 use bsp_cloud::target::share::ShareLogin;
 use bsp_i18n::Kept;
 use bsp_model::units::ByteSize;
@@ -63,7 +66,7 @@ pub(crate) struct Model {
     pub(crate) settings: ShareSettings,
     /// The user a stored login is for; `None` when none is stored.
     pub(crate) stored_user: Option<String>,
-    pub(crate) status: Status,
+    pub(crate) overview: Overview,
     pub(crate) paused: bool,
     /// The last save's or test's outcome, while the program runs.
     pub(crate) test: Option<Test>,
@@ -79,6 +82,8 @@ impl Model {
 
 /// What the user asked for on the page (module doc).
 pub(crate) enum Ask {
+    /// The page opened: its figures are wanted now.
+    Opened,
     /// Save `place`, with a new login when the user typed one, and test it.
     Save { place: Box<SharePlace>, login: Option<ShareLogin> },
     /// Test the saved place again.
@@ -87,16 +92,20 @@ pub(crate) enum Ask {
     Rules(Box<ShareSettings>),
     /// Moves stop (`true`) or go on.
     Pause(bool),
+    /// Try again now what failed.
+    TryAgain,
 }
 
 impl std::fmt::Debug for Ask {
     /// Names the ask only: a password never reaches a log line.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Opened => "Opened",
             Self::Save { .. } => "Save",
             Self::Test => "Test",
             Self::Rules(_) => "Rules",
             Self::Pause(_) => "Pause",
+            Self::TryAgain => "TryAgain",
         })
     }
 }

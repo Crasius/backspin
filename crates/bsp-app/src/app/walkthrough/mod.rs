@@ -40,6 +40,7 @@ mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
 mod copy_trim_walkthrough;
+mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
@@ -219,11 +220,14 @@ impl World {
             steam: None,
             about: crate::app::parts::about(),
             free_space: |_| Ok(bsp_model::units::ByteSize::from_gib(612)),
-            check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
             machine: ui_base::platform::Machine {
                 processor: Some("AMD Ryzen 7 7800X3D".to_owned()),
                 memory: Some(bsp_model::units::ByteSize::from_gib(32).as_bytes()),
                 refresh_hz: Some(144),
+            },
+            buffer_drive: |_| {
+                let size = bsp_model::units::ByteSize::from_bytes(999_300_000_000);
+                Ok(bsp_store::Disk { kind: Some(bsp_store::DiskKind::Ssd), size })
             },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,

@@ -25,14 +25,10 @@ use std::num::NonZeroIsize;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use std::io::{self, Read};
+use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
-
-use bsp_ipc::CodecVerdict;
-use bsp_model::clip::VideoCodec;
 
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
@@ -77,47 +73,6 @@ pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-}
-
-/// How long one codec's test may take. Ours: it takes a third of a second; a driver that hangs
-/// must not hold the test for ever.
-const CODEC_CHECK_TIME: Duration = Duration::from_secs(15);
-
-/// Tries `codec` in a process of the recorder's program (`bsp_ipc::protocol::codec_check`) and
-/// waits for it; `None` when the process did not start. One that crashes or takes longer than
-/// [`CODEC_CHECK_TIME`] is a codec that does not record.
-pub fn check_codec(codec: VideoCodec) -> Option<CodecVerdict> {
-    let started = recorder_path().and_then(|exe| {
-        Command::new(exe)
-            .arg(bsp_ipc::CODEC_CHECK_ARG)
-            .arg(bsp_ipc::codec_word(codec))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-    });
-    let mut check = match started {
-        Ok(check) => check,
-        Err(error) => {
-            tracing::warn!(%error, "codec test: the recorder's program did not start");
-            return None;
-        }
-    };
-    let is_over = event::wait(&check, Some(CODEC_CHECK_TIME));
-    if !is_over {
-        let _ended = check.kill();
-    }
-    let code = check.wait().ok().filter(|_| is_over).and_then(|status| status.code());
-    let verdict = CodecVerdict::of_exit(code);
-    if verdict != CodecVerdict::Works {
-        let mut why = String::new();
-        if let Some(mut out) = check.stdout.take() {
-            let _unread = out.read_to_string(&mut why);
-        }
-        tracing::warn!(codec = codec.label(), ?verdict, ?code, "codec test: {}", why.trim());
-    }
-    Some(verdict)
 }
 
 /// The app window's `HWND`, for the clipboard's owner; `None` without a Win32 window (the

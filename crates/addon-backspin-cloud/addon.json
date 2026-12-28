@@ -10,7 +10,7 @@
   "hosts": {
     "kind": "list",
     "hosts": [
-      "cloud.backspin.northbyte.sh",
+      "cloud.backspin-clips.com",
       "s3.eu-central-003.backblazeb2.com",
       "*.s3.eu-central-003.backblazeb2.com",
       "fsn1.your-objectstorage.com",
@@ -21,8 +21,8 @@
       "*.hel1.your-objectstorage.com",
       "3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
       "*.3cb3298304803a2f049fc2786d531a04.eu.r2.cloudflarestorage.com",
-      "clips.backspin.northbyte.sh",
-      "*.clips.backspin.northbyte.sh"
+      "media.backspin-clips.com",
+      "*.media.backspin-clips.com"
     ]
   },
   "permissions": [
@@ -69,6 +69,18 @@
         "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft.",
         "browser": "Öffnet die Anmeldung und dein Konto im Browser, wenn du darauf klickst.",
         "graphics_card": "Wandelt einen geteilten Clip um, wenn Browser ihn nicht abspielen oder du eine kleinere Qualität wählst."
+      }
+    },
+    "es": {
+      "description": "Guarda tus clips en Backspin Cloud y los reproduce desde ahí.",
+      "rules": {
+        "network": "Se conecta solo a los servidores de Backspin Cloud.",
+        "clips": "Sube los clips que eligen tus reglas y los que eliges tú. Un clip recibe un enlace solo cuando lo compartes.",
+        "remove_videos": "Solo tras una subida verificada, y solo si lo configuras o lo pides.",
+        "credentials": "Guarda tu inicio de sesión en el Administrador de credenciales de Windows.",
+        "background": "Sigue subiendo con la ventana de Backspin cerrada. Las subidas automáticas esperan mientras hay un juego abierto.",
+        "browser": "Abre el inicio de sesión y tu cuenta en el navegador cuando haces clic en ellos.",
+        "graphics_card": "Convierte un clip que compartes si los navegadores no lo reproducen o si eliges una calidad menor."
       }
     }
   }

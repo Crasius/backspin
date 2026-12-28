@@ -20,7 +20,7 @@ pub mod markers;
 pub mod picture;
 pub mod time_text;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 #[cfg(test)]
 mod gallery;

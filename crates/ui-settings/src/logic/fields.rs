@@ -24,7 +24,6 @@ use std::fmt;
 use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, t, text};
-use bsp_ipc::CodecVerdict;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::control::{
     DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
@@ -141,8 +140,6 @@ pub enum Fix {
     ClearKey(HotkeyAction),
     DefaultMicrophone,
     DefaultGpu,
-    /// Record in this codec instead: the one in use failed the test.
-    UseCodec(VideoCodec),
     OpenClipsFolder,
     /// Start the recorder, which the shell does (Add a game without one).
     StartRecorder,
@@ -279,13 +276,13 @@ impl Messages {
         }
     }
 
-    /// Rebuilds the messages that follow from the settings, the recorder's lists (`None`: not
-    /// received yet) and what the codec test found.
+    /// Rebuilds the messages that follow from the settings and the recorder's lists (`None`:
+    /// not received yet).
     pub fn derive(
         &mut self,
         settings: &Settings,
-        (devices, gpus): (Option<&[DeviceInfo]>, Option<&[GpuInfo]>),
-        tried: &[(VideoCodec, CodecVerdict)],
+        devices: Option<&[DeviceInfo]>,
+        gpus: Option<&[GpuInfo]>,
     ) {
         self.derived.clear();
         for (action, other) in hotkeys::conflicts(&settings.hotkeys) {
@@ -315,13 +312,12 @@ impl Messages {
             }
         }
         let wanted = settings.recording.codec;
-        let used = gpus.and_then(|gpus| encoder_of(settings, gpus)).and_then(|e| e.resolve(wanted));
-        let message = failed_codec(used.unwrap_or(wanted), tried).or_else(|| {
-            let used = used.filter(|used| *used != wanted)?;
-            Some(FieldMessage::warning(fallback_words(wanted, used).said()))
-        });
-        if let Some(message) = message {
-            self.derived.insert(Field::Codec, message);
+        // A codec the GPU has but fails is said in the row itself (`page::encoder::broken_codec`).
+        let encoder = gpus.and_then(|gpus| encoder_of(settings, gpus));
+        let used = encoder.filter(|e| !e.encodes(wanted)).and_then(|e| e.resolve(wanted));
+        if let Some(used) = used {
+            let words = fallback_words(wanted, used, false).said();
+            self.derived.insert(Field::Codec, FieldMessage::warning(words));
         }
     }
 
@@ -400,9 +396,11 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
             };
             Some((Field::Gpu, message))
         }
-        // A note: the recording runs, in the next codec the GPU has.
-        HealthIssue::CodecFallback { wanted, used } => {
-            Some((Field::Codec, FieldMessage::warning(fallback_words(*wanted, *used).said())))
+        // A note: the recording runs, in the next codec the GPU has. The row itself says it of a
+        // broken one.
+        HealthIssue::CodecFallback { wanted, used, broken: false } => {
+            let words = fallback_words(*wanted, *used, false).said();
+            Some((Field::Codec, FieldMessage::warning(words)))
         }
         // A note: the recording runs, evenly.
         HealthIssue::SharpRegionsOff { codec } => {
@@ -531,23 +529,14 @@ pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
     if offered.is_empty() { EncodeSupport::PREFERENCE.to_vec() } else { offered }
 }
 
-/// The Codec row on the codec `used` that failed its test, with the best one that worked.
-fn failed_codec(used: VideoCodec, tried: &[(VideoCodec, CodecVerdict)]) -> Option<FieldMessage> {
-    let failed = [CodecVerdict::RecordingFailed, CodecVerdict::PlaybackFailed];
-    tried.iter().find(|(codec, verdict)| *codec == used && failed.contains(verdict))?;
-    let message = FieldMessage::warning(t!("codec_check.in_use", codec = used.label()));
-    let works = tried.iter().find(|(_, verdict)| *verdict == CodecVerdict::Works);
-    Some(match works {
-        Some((codec, _)) => {
-            message.with(t!("codec_check.use", codec = codec.label()), Fix::UseCodec(*codec))
-        }
-        None => message,
-    })
-}
-
-/// The Codec row and the activity log on a codec the GPU lacks.
-fn fallback_words(wanted: VideoCodec, used: VideoCodec) -> Kept {
-    kept!("gpu.codec_fallback", wanted = wanted.label(), used = used.label())
+/// The Codec row and the activity log on a codec the GPU lacks, or has and fails.
+fn fallback_words(wanted: VideoCodec, used: VideoCodec, is_broken: bool) -> Kept {
+    let (wanted, used) = (wanted.label(), used.label());
+    if is_broken {
+        kept!("codec_test.broken_now", wanted, used)
+    } else {
+        kept!("gpu.codec_fallback", wanted, used)
+    }
 }
 
 /// The Sharper regions row and the activity log on an encoder that takes no regions.
@@ -586,7 +575,9 @@ fn issue_words(issue: &HealthIssue) -> Kept {
             kept!("issue.port_in_use", port = port.to_string())
         }
         HealthIssue::IntegrationSilent { game } => silent_words(game),
-        HealthIssue::CodecFallback { wanted, used } => fallback_words(*wanted, *used),
+        HealthIssue::CodecFallback { wanted, used, broken } => {
+            fallback_words(*wanted, *used, *broken)
+        }
         HealthIssue::SharpRegionsOff { codec } => regions_off_words(*codec),
         HealthIssue::FullChromaOff { why } => full_chroma_off_words(*why),
         HealthIssue::HotkeyTaken { action } => kept!("issue.key_held", action = action.text()),
@@ -699,12 +690,12 @@ mod tests {
             .insert(HotkeyAction::Bookmark, Some(Hotkey::key(Modifiers::NONE, 0x77)));
         settings.audio.microphone_device = Some("{gone}".to_owned());
         let mut messages = Messages::default();
-        messages.derive(&settings, (None, None), &[]);
+        messages.derive(&settings, None, None);
         assert!(messages.get(Field::Hotkey(HotkeyAction::Bookmark)).is_some());
         assert!(messages.get(Field::MicrophoneDevice).is_none(), "no list, no verdict");
         let devices =
             [DeviceInfo { id: "{usb}".to_owned(), name: "USB".to_owned(), is_default: true }];
-        messages.derive(&settings, (Some(&devices), None), &[]);
+        messages.derive(&settings, Some(&devices), None);
         assert_eq!(
             messages.get(Field::MicrophoneDevice).unwrap().remedy.as_ref().unwrap().fix,
             Fix::DefaultMicrophone
@@ -724,7 +715,7 @@ mod tests {
             is_default: false,
         }];
         let mut messages = Messages::default();
-        messages.derive(&settings, (None, Some(&gpus)), &[]);
+        messages.derive(&settings, None, Some(&gpus));
         let message = messages.get(Field::Gpu).unwrap();
         assert!(message.text.contains("no encoder"));
         assert_eq!(message.remedy.as_ref().unwrap().fix, Fix::DefaultGpu);
@@ -781,15 +772,15 @@ mod tests {
         settings.general.gpu = Some(3.into());
         assert_eq!(encoder_of(&settings, &gpus), Some(newest));
         let mut messages = Messages::default();
-        messages.derive(&settings, (None, Some(&gpus)), &[]);
+        messages.derive(&settings, None, Some(&gpus));
         assert_eq!(messages.get(Field::Codec), None, "the chosen GPU records AV1");
         settings.general.gpu = Some(2.into());
-        messages.derive(&settings, (None, Some(&gpus)), &[]);
+        messages.derive(&settings, None, Some(&gpus));
         let note = messages.get(Field::Codec).unwrap();
         assert!(note.text.starts_with("This GPU has no AV1 encoder, so Backspin records HEVC."));
         assert!(note.remedy.is_none(), "the list is the way out");
         settings.recording.codec = H264;
-        messages.derive(&settings, (None, Some(&gpus)), &[]);
+        messages.derive(&settings, None, Some(&gpus));
         assert_eq!(messages.get(Field::Codec), None);
     }
 

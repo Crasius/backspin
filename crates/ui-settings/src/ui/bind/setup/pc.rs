@@ -43,7 +43,7 @@ pub(super) fn parts(ui: &mut Ui, page: &SettingsPage) {
     let width = ui.available_width();
     let per_line = if width < ONE_LINE { 2 } else { parts.len() };
     if parts.len() % per_line != 0
-        && let Some(disk) = page.ssd.disk
+        && let Some(disk) = page.ssd.disk()
     {
         parts.push((icons::HARD_DRIVES, t!("setup.disk"), disk_words(disk)));
     }

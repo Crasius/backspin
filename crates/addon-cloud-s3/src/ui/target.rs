@@ -9,6 +9,7 @@
 //! revision); the key fields start empty every time and say whether keys are stored. A save
 //! sends the keys only when both halves were typed.
 
+use bsp_addon_kit::view::progress::progress;
 use bsp_cloud::TargetId;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{CloudTarget, S3Provider, S3Target, TargetKind};
@@ -20,7 +21,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::field::{row_secret_field, row_text_field};
-use ui_widgets::layout::panel::{card, group_title, message};
+use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
 use super::preset::{self, PROVIDERS, Place};
 use super::{Ask, Model, Test, words};
@@ -180,6 +181,7 @@ impl Form {
             } else if model.target().is_none() {
                 message(ui, t!("test.first"), Tone::Neutral, None);
             }
+            clips_in_bucket(ui, rows, model, asks);
         });
     }
 
@@ -201,6 +203,28 @@ impl Form {
         let keys =
             S3Keys::new(std::mem::take(&mut self.access_key), std::mem::take(&mut self.secret_key));
         Ask::Save { target: Box::new(self.target(model)), keys }
+    }
+}
+
+/// "Add to library" and what it came to. It reads the saved target, whatever the form holds.
+fn clips_in_bucket(ui: &mut Ui, rows: &mut Rows, model: &Model, asks: &mut Vec<Ask>) {
+    if !model.keys_stored || model.target().is_none_or(|saved| saved.last_check.is_none()) {
+        return;
+    }
+    let running = model.restore.as_ref().and_then(words::restoring);
+    let busy = running.is_some();
+    let hint = running.as_ref().map_or(t!("restore.hint"), |(far, _)| far);
+    rows.setting(ui, (t!("restore.title"), Some(hint)), |ui| {
+        let button = Button::secondary(t!("restore.add")).with_icon(icons::PLUS).busy(busy);
+        if ui.add_enabled_ui(!busy, |ui| button.show(ui)).inner.clicked() {
+            asks.push(Ask::AddClips);
+        }
+    });
+    if let Some((far, steps)) = &running {
+        progress(ui, *steps, far);
+    }
+    if let Some((line, tone)) = model.restore.as_ref().and_then(words::restored) {
+        message(ui, &line, tone, None);
     }
 }
 

@@ -213,6 +213,7 @@ mod tests {
         target.fail_next(Call::Read, 64, &refused);
         let copy = CloudCopy {
             beside: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
             target: TargetId::new("main").unwrap(),
             object: "clip.mp4".to_owned(),
             size: ByteSize::from_bytes(4096),

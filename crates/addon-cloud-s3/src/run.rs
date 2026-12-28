@@ -26,7 +26,10 @@ use std::sync::Arc;
 use bsp_addon_kit::language;
 use bsp_addon_kit::pacing::Pacing;
 use bsp_addon_kit::program::{self, Program};
+use bsp_addon_kit::recorder::Heard;
 use bsp_addon_kit::threads;
+use bsp_addon_kit::uploads::gates::Gates;
+use bsp_addon_kit::uploads::recorder::GameLink;
 use bsp_cloud::KeyStore;
 use bsp_cloud::files;
 use bsp_i18n::Language;
@@ -35,9 +38,7 @@ use bsp_store::{AppPaths, settings_file};
 use tracing::{info, warn};
 
 use crate::front::Front;
-use crate::mailbox::Mailbox;
-use crate::recorder::RecorderLink;
-use crate::upload::gates::Gates;
+use crate::mailbox::{Mail, Mailbox};
 use crate::upload::status::Board;
 use crate::upload::{Control, ControlSetup};
 
@@ -153,7 +154,15 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
         front.connect(server.notices().clone());
     }
     let shown = Arc::clone(&front);
-    let recorder = RecorderLink::new(recorder_pipe, post.clone());
+    let (heard, resolved) = (post.clone(), post.clone());
+    let on = move |said| {
+        heard.send(match said {
+            Heard::State { state, .. } => Mail::Recorder(state),
+            Heard::Lost => Mail::RecorderLost,
+        });
+    };
+    let recorder = GameLink::new(recorder_pipe, Arc::new(on));
+    let told = Arc::new(move |round, address| resolved.send(Mail::Resolved { round, address }));
     Control::new(ControlSetup {
         paths,
         clock: Arc::clone(&clock),
@@ -162,8 +171,8 @@ pub fn serve(setup: Setup) -> io::Result<Ended> {
         settings: loaded.settings,
         cloud: own.settings,
         mailbox,
-        post: post.clone(),
-        gates: Gates::new(clock, post, recorder),
+        post,
+        gates: Gates::new(clock, recorder, bsp_cloud::connection, told),
         board: Board::new(server.as_ref().map(|server| server.notices().clone())),
         facts: front.facts(),
         draw_again: Box::new(move || shown.draw_again()),

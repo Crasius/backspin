@@ -2,7 +2,6 @@
 //! app shell calls (crate doc).
 
 mod addons;
-pub(crate) use encoder::codec_check;
 pub(crate) mod encoder;
 mod fixes;
 mod held;
@@ -17,17 +16,22 @@ mod wire;
 
 pub use self::addons::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
+use self::encoder::recommended;
 pub use self::kinds::{Action, Page, Section, Setup};
 use self::wire::Wire;
 use bsp_i18n::Kept;
+
+use std::sync::Arc;
 
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
+use bsp_model::time::Clock;
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
+use bsp_store::json_file::LoadNote;
 use bsp_store::library::view::GameUsage;
 use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture};
@@ -127,13 +131,28 @@ pub struct SettingsPage {
     /// What the player's hardware decoder plays in 4:4:4, for the 4:4:4 row
     /// (`crate::playback`).
     playback: PlaybackCheck,
-    codec_check: codec_check::CodecCheck,
+    /// The PC, for what the setup recommends (`encoder::recommended`).
+    pub(crate) advice: recommended::Advice,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
+}
+
+/// A new page's activity log, which names a settings file that did not load as it is.
+fn first_activity(
+    clock: Arc<dyn Clock>,
+    utc_offset_minutes: i32,
+    note: Option<&LoadNote>,
+    paths: &AppPaths,
+) -> ActivityLog {
+    let mut activity = ActivityLog::new(clock, utc_offset_minutes);
+    if let Some(note) = note {
+        activity.push(Level::Warning, crate::activity::load_note(note, paths));
+    }
+    activity
 }
 
 impl SettingsPage {
@@ -150,22 +169,28 @@ impl SettingsPage {
             steam,
             about,
             free_space,
+            buffer_drive,
             playback,
-            check_codec,
             machine,
             frames,
             backdrops,
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
-        let mut activity = ActivityLog::new(clock, utc_offset_minutes);
-        if let Some(note) = &load.note {
-            activity.push(Level::Warning, crate::activity::load_note(note, &paths));
-        }
+        let activity = first_activity(clock, utc_offset_minutes, load.note.as_ref(), &paths);
         let detected_games = games_file::read(&paths);
-        let texts = Texts::of_start(&draft, &paths, &detected_games);
+        let texts = Texts::build(&Inputs {
+            settings: &draft,
+            devices: None,
+            gpus: None,
+            screen: SCREEN,
+            integrations: None,
+            paths: &paths,
+            running: None,
+            detected: &detected_games,
+        });
         let mut messages = Messages::default();
-        messages.derive(&draft, (None, None), &[]);
+        messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
         let art = Art::new(steam, paths.clone(), spawner.clone());
         Self {
@@ -194,9 +219,9 @@ impl SettingsPage {
             game_settings,
             backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
-            ssd: SsdCheck::new(AppPaths::check_replay_buffer_drive, spawner.clone()),
+            ssd: SsdCheck::new(buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
-            codec_check: codec_check::CodecCheck::new(check_codec, machine, spawner.clone()),
+            advice: recommended::Advice::new(machine),
             saver: Saver::new(spawner),
             revision: 0,
             last_field: None,
@@ -317,7 +342,7 @@ impl SettingsPage {
             self.live.changed(&self.draft);
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
         }
-        codec_check::poll(self, ctx.input(|input| input.time));
+        recommended::poll(self, ctx.input(|input| input.time));
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }
@@ -656,7 +681,6 @@ impl SettingsPage {
             || self.free.is_reading()
             || self.ssd.is_checking()
             || self.playback.is_asking()
-            || self.codec_check.is_running()
             || self.view.export.folder.is_busy()
     }
 
@@ -676,8 +700,7 @@ impl SettingsPage {
             detected: &self.detected_games,
         };
         self.texts = Texts::build(&inputs);
-        let (devices, gpus) = (self.devices.as_deref(), self.gpus.as_deref());
-        self.messages.derive(&self.draft, (devices, gpus), self.codec_check.tried());
+        self.messages.derive(&self.draft, self.devices.as_deref(), self.gpus.as_deref());
         // The open game page's sheet follows the draft; a page that closed lets it go.
         self.sheet = self.view.game.as_ref().map(|game| self.sheet_of(game));
     }

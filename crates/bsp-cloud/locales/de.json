@@ -13,6 +13,7 @@
     "abort": "Upload abbrechen",
     "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
+    "objects": "Objekte im Bucket auflisten",
     "versions": "Versionen des Objekts auflisten",
     "delete": "Objekt löschen",
     "read_test": "Testobjekt lesen",
@@ -65,6 +66,7 @@
     "no_version_list": "keine Liste von Versionen",
     "no_part_list": "keine Liste von Teilen",
     "no_upload_list": "keine Liste von Uploads",
+    "no_object_list": "keine Liste von Objekten",
     "no_etag": "kein ETag",
     "no_length": "keine Länge oder kein ETag",
     "no_upload_id": "keine Upload-ID"
@@ -142,8 +144,7 @@
     "size": "ihre Größe weicht von der Datei ab",
     "etag": "ihr ETag weicht von dem der gesendeten Daten ab",
     "checksum": "ihre CRC64NVME weicht von der der gesendeten Daten ab",
-    "ends_early": "das Objekt ist kürzer, als die Kopie verzeichnet",
-    "layout_ends_early": "das Layout-Objekt endet zu früh"
+    "ends_early": "das Objekt endet zu früh"
   },
   "keep": {
     "no_proof": "das Ziel kann nicht belegen, dass die Kopie unverändert ist",

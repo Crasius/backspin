@@ -7,7 +7,7 @@ mod audit;
 mod backdrop;
 mod chroma;
 mod codec;
-mod codec_check;
+mod codec_test;
 mod export;
 mod games;
 mod german;
@@ -141,9 +141,6 @@ pub(crate) struct State {
     /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
     /// test's frame says otherwise before the first one.
     pub playback: crate::PlaybackProbe,
-    /// What a codec's test finds (`crate::page::encoder::codec_check`): every codec works, unless a test says
-    /// otherwise before the page is drawn.
-    pub check_codec: crate::CodecProbe,
     /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
     /// (`backdrop::frames`).
     pub frames: crate::Frames,
@@ -239,17 +236,15 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             steam: state.steam.clone(),
             about: about(),
             free_space: |_| Ok(FREE),
+            buffer_drive: state.drive,
             playback: state.playback,
-            check_codec: state.check_codec,
             machine: ui_base::platform::Machine { refresh_hz: Some(240), ..Default::default() },
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };
         let mut page = SettingsPage::new(setup);
-        if state.drive_on_worker {
-            page.ssd.check_with(state.drive);
-        } else {
-            page.ssd.answered((state.drive)(&state.paths).is_ok());
+        if !state.drive_on_worker {
+            page.ssd.answered((state.drive)(&state.paths).ok());
         }
         state.page = Some(page);
     }
@@ -307,10 +302,12 @@ pub(crate) fn build(
         picker: Rc::default(),
         programs: Rc::default(),
         pictures: Rc::default(),
-        drive: |_| Ok(()),
+        drive: |_| {
+            let size = bsp_model::units::ByteSize::from_bytes(999_300_000_000);
+            Ok(bsp_store::Disk { kind: Some(bsp_store::DiskKind::Ssd), size })
+        },
         drive_on_worker: false,
         playback: || Err("no hardware decoder in this test".to_owned()),
-        check_codec: |_| Some(bsp_ipc::CodecVerdict::Works),
         frames: backdrop::frames(),
         start: Some(settings),
     };

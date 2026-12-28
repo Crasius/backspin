@@ -12,7 +12,8 @@
 //! the app can see that and restart it. An old recorder answers [`Command::MeterMicrophone`] with
 //! a failure and sends no level, so the Audio page's bar stays empty until it restarts; it
 //! answers [`Command::AddGame`], [`Command::ListAnalogKeyboards`],
-//! [`Command::ListRunningPrograms`] and [`Command::SetGameRecording`] with a failure as well. Its
+//! [`Command::ListRunningPrograms`], [`Command::SetGameRecording`] and
+//! [`Command::TestCodecs`] with a failure as well. Its
 //! [`Notice::Integrations`] still lists event kinds per source, which the app reads over: a
 //! game's kinds are its declarations (`bsp-games`), not part of the status. Its
 //! [`Notice::Status`] lists no running games and names no switched-off game; the fields read as
@@ -21,7 +22,6 @@
 //! - [`export`]: what the app and an export worker tell each other, over the worker's standard
 //!   streams, not this pipe.
 
-pub mod codec_check;
 pub mod export;
 
 use std::fmt;
@@ -33,7 +33,7 @@ use bsp_model::control::{
 };
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::ids::ClipId;
-use bsp_model::settings::HotkeyAction;
+use bsp_model::settings::{GpuChoice, HotkeyAction};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
 use serde::de::DeserializeOwned;
@@ -124,6 +124,15 @@ pub enum Command {
         game: GameId,
         record: bool,
     },
+    /// Test every codec again on the graphics card `gpu` (as the settings name it; `None` is the
+    /// one that runs the games), also while a game runs: the user asked. The card comes with the
+    /// command, because the settings file keeps the old one while a running game holds a change
+    /// back. Every app gets [`Notice::Gpus`] with each step
+    /// (`bsp_model::control::EncodeSupport::tests`); a test that cannot run answers
+    /// [`Notice::CommandFailed`] to the asking app.
+    TestCodecs {
+        gpu: Option<GpuChoice>,
+    },
 }
 
 impl Command {
@@ -159,6 +168,7 @@ impl Command {
             Self::ListAnalogKeyboards => text!("command.keyboards"),
             Self::ListRunningPrograms => text!("command.programs"),
             Self::SetGameRecording { .. } => text!("command.record_game"),
+            Self::TestCodecs { .. } => text!("command.test_codecs"),
         }
     }
 }
@@ -192,6 +202,8 @@ pub enum Notice {
         video_path: PathBuf,
     },
     AudioDevices(Vec<DeviceInfo>),
+    /// The GPUs with their codecs: the answer to [`Command::ListGpus`], and sent to every app with
+    /// each step of a codec test.
     Gpus(Vec<GpuInfo>),
     /// The detected games the recorder remembers, with the user's switches from the tray: the
     /// answer to [`Command::ListDetectedGames`], and sent to every app whenever the list changes,

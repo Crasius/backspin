@@ -160,7 +160,7 @@
 //! match's facts stay for the match report (design in `control::log_tail` and
 //! `control::run::facts`).
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod audio;
 mod clips;
@@ -195,6 +195,7 @@ mod e2e_multi_tests;
 mod e2e_tests;
 
 pub use bsp_capture::programs::{RunningProgram, running_programs};
+pub use devices::recording_gpu;
 pub use engine::{Engine, EngineError};
 
 // The allocation-free tests (RS-ENG-02) count through this allocator; it never ships.

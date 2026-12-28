@@ -23,27 +23,42 @@
 //! uploads back, the control thread tests the target once on a thread of its own (`cloud-s3-check`); the result comes back as mail. A passing test
 //! writes its time and the key's rights into the target entry and the settings file; a failing
 //! one is shown on the page and is not tried again until the target entry changes.
+//!
+//! # The page's figures
+//! The page that opens, and one whose rules or target the user changes, reads the library in the
+//! next round whatever holds the uploads (`bsp_addon_kit::uploads::overview`). "Try again" on what
+//! failed asks for those clips as "Upload now" does, so they go at once, also while a game runs.
+//!
+//! # Clips from the bucket
+//! The page's "Add to library" reads the bucket on a thread of its own (`crate::restore`), one at a
+//! time, at once also while a game runs or the uploads are paused. Another target ends it, and what
+//! the page showed of it goes.
 
 use std::sync::Arc;
 
-use bsp_addon::message::status::{Activity, InFlight};
+use bsp_addon::message::status::Activity;
 use bsp_addon::message::{self, FromAddon, ToAddon};
+use bsp_addon_kit::uploads::jobs::Which;
+use bsp_addon_kit::uploads::measure::MEASURING;
+use bsp_addon_kit::uploads::overview::{Look, Overview};
 use bsp_cloud::files;
+use bsp_cloud::gate::WaitReason;
+use bsp_cloud::plan::Plan;
 use bsp_cloud::target::{Probe, Target};
+use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, kept, language, t, text};
+use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::ClientId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::utc_offset_minutes;
 use bsp_store::json_file::LoadNote;
 use bsp_store::library::read_entry;
 use bsp_store::settings_file;
 
 use super::Control;
-use super::measure::MEASURING;
 use crate::addon::{self, Asked};
 use crate::mailbox::Mail;
-use crate::ui::{Ask, Model, Speed, Test};
+use crate::restore::{self, Step};
+use crate::ui::{Ask, Model, PLACE, Restore, Test};
 
 /// One of the contract's messages on the control thread (module doc).
 pub(super) fn on_command(control: &mut Control, client: ClientId, command: &ToAddon) {
@@ -110,7 +125,7 @@ fn invoked(control: &mut Control, asked: Asked) -> Result<(), Kept> {
         Asked::StopUpload(clip) => {
             tracing::info!("The user stops the upload of clip {clip}.");
             control.due.stop(clip);
-            super::jobs::stop(control, super::jobs::Which::Clip(clip));
+            control.row.stop(Which::Clip(clip));
             Ok(())
         }
         Asked::MeasureLine => {
@@ -163,7 +178,17 @@ fn reload(control: &mut Control) -> Result<(), Kept> {
 
 /// One ask of the settings page (module doc, Saving the target).
 pub(super) fn on_view(control: &mut Control, ask: Ask) {
+    if matches!(ask, Ask::Opened | Ask::Save { .. } | Ask::Rules(_)) {
+        control.counting.want();
+    }
     match ask {
+        Ask::Opened => {}
+        Ask::TryAgain => {
+            tracing::info!("The settings page asks to try again.");
+            control.board.owe_slots();
+            control.due.try_again();
+            control.counting.tried();
+        }
         Ask::Save { target, keys } => {
             tracing::info!("The settings page saves target {}.", target.id);
             if let Some(keys) = keys
@@ -198,7 +223,78 @@ pub(super) fn on_view(control: &mut Control, ask: Ask) {
             control.measuring.ask();
         }
         Ask::Pause(paused) => pause(control, paused),
+        Ask::AddClips => add_clips(control),
     }
+}
+
+/// Starts to bring the clips of the bucket into the library (module doc, Clips from the bucket).
+fn add_clips(control: &mut Control) {
+    let Some(live) = control.live.as_ref().filter(|_| control.restoring.is_none()) else { return };
+    let target = match super::target::another(live, &control.keys) {
+        Ok(target) => Arc::new(target),
+        Err(why) => {
+            control.restore = Some(Restore::Ended { added: 0, why: Some(why) });
+            return;
+        }
+    };
+    let stop = Arc::new(StopSignal::new());
+    let connections = Arc::clone(&target);
+    stop.on_stop(move || connections.hang_up());
+    let (paths, config, now) =
+        (control.paths.clone(), live.config.clone(), control.clock.wall_now());
+    let (stopped, post) = (Arc::clone(&stop), control.post.clone());
+    let spawned =
+        std::thread::Builder::new().name("cloud-s3-restore".to_owned()).spawn(move || {
+            let restore = restore::Restore {
+                paths: &paths,
+                config: &config,
+                target: &target,
+                stop: &stopped,
+                now,
+            };
+            restore.run(&|step| post.send(Mail::Restore(step)));
+        });
+    match spawned {
+        Ok(_detached) => {
+            tracing::info!("The settings page asks for the clips in the bucket.");
+            control.restoring = Some(stop);
+            control.restore = Some(Restore::Reading);
+        }
+        Err(error) => tracing::error!("The bucket is not read: {error}"),
+    }
+}
+
+/// One step of the clips from the bucket; the app hears of each batch that came.
+pub(super) fn on_restore(control: &mut Control, step: Step) {
+    let shown = match step {
+        Step::Clips { done, total, added } => {
+            if let Some(clip) = added {
+                control.board.broadcast(&FromAddon::ClipChanged { clip: clip.to_string() });
+            }
+            Restore::Clips { done, total }
+        }
+        Step::Ended { added, why } => {
+            let end = why.as_ref().map_or("the end".to_owned(), Kept::source);
+            tracing::info!("{added} clips of the bucket joined the library, up to: {end}.");
+            if control.restoring.take().is_some_and(|stop| stop.stopped()) {
+                return;
+            }
+            // They count in the page's figures.
+            control.counting.want();
+            Restore::Ended { added, why }
+        }
+    };
+    if control.restoring.as_ref().is_none_or(|stop| !stop.stopped()) {
+        control.restore = Some(shown);
+    }
+}
+
+/// Another target: what still comes from the old one ends (module doc, Clips from the bucket).
+pub(super) fn end_restore(control: &mut Control) {
+    if let Some(stop) = &control.restoring {
+        stop.stop();
+    }
+    control.restore = None;
 }
 
 /// The page's rules (`crate::ui::Ask::Rules`): the age, the kinds, the network limits and what
@@ -283,51 +379,53 @@ pub(super) fn checked(control: &mut Control, id: &TargetId, result: Result<Probe
     }
 }
 
-/// Hands the settings page what it shows (`crate::ui::Model`); `flights` are the clips in
-/// flight.
-pub(super) fn show_page(control: &Control, flights: Vec<InFlight>) {
-    let (now, offset) = (control.clock.now(), utc_offset_minutes());
-    let job = control.running.iter().find(|running| running.measures && !running.stopping);
-    let job = job.map(|running| (running.steps.now(), running.progress.sent()));
-    let speed = Speed {
-        local_now: control.clock.wall_now().with_offset_minutes(offset),
-        offset_minutes: offset,
-        ..control.measuring.shown(job, held(control), now)
-    };
+/// The uploads as the page shows them; `reason` is the closed gate.
+fn overview(control: &mut Control, reason: Option<WaitReason>) -> Overview {
+    let nothing = Plan::default();
+    let (due, failed) = (&control.due, control.due.failed());
+    let halted = control.halted.as_ref().and(control.board.cause());
+    control.counting.overview(&Look {
+        now: control.clock.now(),
+        target: control.live.as_ref().map(|live| &live.config.id),
+        row: &control.row,
+        entries: due.clips().0,
+        plan: due.plan().unwrap_or(&nothing),
+        behind: &due.behind,
+        failed: (failed.len(), failed.first().map(|failed| failed.reason.said())),
+        halted: halted.map(Kept::said),
+        is_paused: control.paused,
+        reason: reason.map(|reason| (reason, reason.text().to_owned())),
+    })
+}
+
+/// Hands the settings page what it shows (`crate::ui::Model`); `reason` is the closed gate. Whether
+/// it shows another thing than before.
+pub(super) fn show_page(control: &mut Control, reason: Option<WaitReason>) -> bool {
+    let overview = overview(control, reason);
+    let page = (&control.row, &PLACE);
+    let speed = control.measuring.page(page, held(control).as_deref(), &*control.clock);
     let model = Model {
         cloud: control.cloud.clone(),
         keys_stored: control.live.as_ref().is_some_and(|live| live.keys_stored),
-        status: control.board.shown().clone(),
-        flights,
+        overview,
         paused: control.paused,
         test: control.test.clone(),
+        restore: control.restore.clone(),
         speed,
         revision: control.revision,
     };
     let mut page = control.facts.page();
-    if *page != model {
-        *page = model;
-    }
+    let is_new = *page != model;
+    *page = model;
+    is_new
 }
 
-/// What holds an asked measurement back while none runs, in the user's words
-/// (`crate::ui::speed`, While it runs): the job that runs first, or the status's reason.
+/// What holds an asked measurement back while no job does, in the user's words
+/// (`bsp_addon_kit::view::speed`, While it runs): the status's reason.
 fn held(control: &Control) -> Option<String> {
-    match control.running.as_slice() {
-        [] => {}
-        [alone] if alone.alone() => {
-            return Some(t!("speed.after_sweep").to_owned());
-        }
-        [_] => return Some(t!("speed.after_clip").to_owned()),
-        _ => return Some(t!("speed.after_clips").to_owned()),
+    match control.board.shown().activity {
+        Activity::Paused => Some(WaitReason::Paused.text().to_owned()),
+        Activity::Stopped => control.board.cause().map(Kept::said),
+        _ => control.waits_for.filter(|why| *why != MEASURING).map(|why| why.get().to_owned()),
     }
-    let why = match control.board.shown().activity {
-        Activity::Paused => text!("speed.paused").get().to_owned(),
-        Activity::Stopped => control.board.cause()?.said(),
-        _ => control.waits_for.filter(|why| *why != MEASURING)?.get().to_owned(),
-    };
-    let mut chars = why.chars();
-    let first = chars.next().filter(|_| !language().capital_nouns);
-    let why = first.map_or(why.clone(), |first| first.to_lowercase().chain(chars).collect());
-    Some(t!("speed.waits", why))
 }

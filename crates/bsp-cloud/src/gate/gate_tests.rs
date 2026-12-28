@@ -29,11 +29,9 @@ fn target() -> CloudTarget {
 }
 
 /// Every gate open.
-fn open<'a>(target: &'a CloudTarget, limits: &'a NetworkLimits) -> Facts<'a> {
+fn open(limits: &NetworkLimits) -> Facts<'_> {
     Facts {
-        enabled: true,
-        target: Some(target),
-        keys_stored: true,
+        module: None,
         limits,
         recorder: Recorder::NoGame { since: NOW - NO_GAME_FOR },
         connection: Connection { internet: true, metered: false },
@@ -56,22 +54,15 @@ fn at(day: i64, hour: i64, minute: i64) -> WallTime {
 
 #[test]
 fn every_row_of_the_gate_table_closes_with_its_own_reason() {
-    let (target, limits) = (target(), NetworkLimits::default());
-    let open = open(&target, &limits);
+    let limits = NetworkLimits::default();
+    let open = open(&limits);
     assert_eq!(check(&open), Ok(()), "all gates open");
-
-    let no_endpoint = CloudTarget { kind: TargetKind::S3(S3Target::default()), ..target.clone() };
-    let untested = CloudTarget { last_check: None, ..target.clone() };
     let hours = NetworkLimits {
         hours: vec![TimeWindow { days: Weekdays::ALL, start: 0, end: minutes(6, 0) }],
         ..NetworkLimits::default()
     };
-    let rows: [(&str, Facts<'_>, WaitReason); 14] = [
-        ("module: off", Facts { enabled: false, ..open }, WaitReason::ModuleOff),
-        ("module: no target", Facts { target: None, ..open }, WaitReason::NoTarget),
-        ("module: empty", Facts { target: Some(&no_endpoint), ..open }, WaitReason::NoTarget),
-        ("module: keys", Facts { keys_stored: false, ..open }, WaitReason::KeysMissing),
-        ("module: check", Facts { target: Some(&untested), ..open }, WaitReason::NotTested),
+    let rows: [(&str, Facts<'_>, WaitReason); 10] = [
+        ("module", Facts { module: Some(WaitReason::NotTested), ..open }, WaitReason::NotTested),
         ("game: no answer", Facts { recorder: Recorder::NoAnswer, ..open }, WaitReason::NoRecorder),
         ("game: a game", Facts { recorder: Recorder::Game, ..open }, WaitReason::Game),
         (
@@ -109,24 +100,37 @@ fn every_row_of_the_gate_table_closes_with_its_own_reason() {
 }
 
 #[test]
+fn the_s3_module_gate_names_what_is_missing_first() {
+    let set_up = target();
+    let no_endpoint = CloudTarget { kind: TargetKind::S3(S3Target::default()), ..set_up.clone() };
+    let untested = CloudTarget { last_check: None, ..set_up.clone() };
+    assert_eq!(s3_module(true, Some(&set_up), true), None);
+    assert_eq!(s3_module(false, None, false), Some(WaitReason::ModuleOff));
+    assert_eq!(s3_module(true, None, false), Some(WaitReason::NoTarget));
+    assert_eq!(s3_module(true, Some(&no_endpoint), false), Some(WaitReason::NoTarget));
+    assert_eq!(s3_module(true, Some(&untested), false), Some(WaitReason::KeysMissing));
+    assert_eq!(s3_module(true, Some(&untested), true), Some(WaitReason::NotTested));
+}
+
+#[test]
 fn the_first_closed_gate_in_the_tables_order_is_the_reason() {
-    let (target, limits) = (target(), NetworkLimits::default());
+    let limits = NetworkLimits::default();
     let hours = NetworkLimits {
         hours: vec![TimeWindow { days: Weekdays::ALL, start: 0, end: 1 }],
         ..NetworkLimits::default()
     };
     // Every gate closed; then they open one by one, from the top of the table.
     let mut facts = Facts {
-        enabled: false,
+        module: Some(WaitReason::ModuleOff),
         recorder: Recorder::Game,
         connection: Connection { internet: false, metered: true },
         limits: &hours,
         line: Line::Busy,
         paused: true,
-        ..open(&target, &limits)
+        ..open(&limits)
     };
     assert_eq!(check(&facts), Err(WaitReason::ModuleOff));
-    facts.enabled = true;
+    facts.module = None;
     assert_eq!(check(&facts), Err(WaitReason::Game));
     facts.recorder = Recorder::NoGame { since: NOW - NO_GAME_FOR };
     assert_eq!(check(&facts), Err(WaitReason::Offline));
@@ -148,7 +152,7 @@ fn the_first_closed_gate_in_the_tables_order_is_the_reason() {
 /// waits as before.
 #[test]
 fn an_upload_by_hand_waits_for_the_module_the_connection_and_the_pause_alone() {
-    let (target, limits) = (target(), NetworkLimits::default());
+    let limits = NetworkLimits::default();
     let hours = NetworkLimits {
         hours: vec![TimeWindow { days: Weekdays::ALL, start: 0, end: 1 }],
         ..NetworkLimits::default()
@@ -159,7 +163,7 @@ fn an_upload_by_hand_waits_for_the_module_the_connection_and_the_pause_alone() {
         (just_ended, WaitReason::AfterGame),
         (Recorder::NoAnswer, WaitReason::NoRecorder),
     ] {
-        let automatic = Facts { recorder, ..open(&target, &limits) };
+        let automatic = Facts { recorder, ..open(&limits) };
         assert_eq!(check(&automatic), Err(reason), "an automatic upload waits");
         let by_hand = Facts { by_hand: true, ..automatic };
         assert_eq!(check(&by_hand), Ok(()), "{recorder:?}: the user's own upload goes");
@@ -169,11 +173,11 @@ fn an_upload_by_hand_waits_for_the_module_the_connection_and_the_pause_alone() {
         limits: &hours,
         line: Line::Busy,
         by_hand: true,
-        ..open(&target, &limits)
+        ..open(&limits)
     };
     assert_eq!(check(&closed), Ok(()), "nor the hours, nor the quiet line");
-    let untested = CloudTarget { last_check: None, ..target.clone() };
-    assert_eq!(check(&Facts { target: Some(&untested), ..closed }), Err(WaitReason::NotTested));
+    let untested = Some(WaitReason::NotTested);
+    assert_eq!(check(&Facts { module: untested, ..closed }), Err(WaitReason::NotTested));
     let offline = Connection { internet: false, metered: false };
     assert_eq!(check(&Facts { connection: offline, ..closed }), Err(WaitReason::Offline));
     let metered = Connection { internet: true, metered: true };
@@ -187,16 +191,15 @@ fn an_upload_by_hand_waits_for_the_module_the_connection_and_the_pause_alone() {
 
 #[test]
 fn a_metered_connection_is_open_when_the_owner_allowed_it_and_the_rate_closes_nothing() {
-    let target = target();
     let allowed = NetworkLimits {
         metered: true,
         rate_limit: Some(Bitrate::from_mbps(1)),
         ..NetworkLimits::default()
     };
     let metered = Connection { internet: true, metered: true };
-    assert_eq!(check(&Facts { connection: metered, ..open(&target, &allowed) }), Ok(()));
+    assert_eq!(check(&Facts { connection: metered, ..open(&allowed) }), Ok(()));
     let offline = Connection { internet: false, metered: true };
-    let facts = Facts { connection: offline, ..open(&target, &allowed) };
+    let facts = Facts { connection: offline, ..open(&allowed) };
     assert_eq!(check(&facts), Err(WaitReason::Offline), "allowed metered is still no internet");
 }
 
@@ -237,11 +240,11 @@ fn the_hours_follow_the_local_weekday_and_minute() {
 
 #[test]
 fn the_game_gate_opens_after_a_minute_of_no_game_reports_without_a_break() {
-    let (target, limits) = (target(), NetworkLimits::default());
+    let limits = NetworkLimits::default();
     let second = TimeSpan::from_secs(1);
     let game = RecorderState::Buffering { game: GameId::new("cs2") };
     let reason = |watch: &GameWatch, now: Timestamp| {
-        let facts = Facts { recorder: watch.recorder(now), now, ..open(&target, &limits) };
+        let facts = Facts { recorder: watch.recorder(now), now, ..open(&limits) };
         check(&facts).err()
     };
     let mut watch = GameWatch::new();

@@ -577,6 +577,7 @@ fn gives_up(error: &TransferError) -> bool {
 fn object_plan(upload: &FileUpload<'_>, plan: &PartPlan) -> ObjectPlan {
     ObjectPlan {
         name: upload.name.to_owned(),
+        is_full_name: false,
         size: plan.size(),
         part_size: plan.part_size(),
         checksum: upload.checksum,

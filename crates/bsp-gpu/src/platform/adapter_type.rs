@@ -3,6 +3,10 @@
 //! the memory of the card that renders for it: one RTX 5090 with two of them listed as three
 //! \[measured\]. DXGI's own flags do not tell them apart, the kernel's do. The query opens the
 //! adapter, no process (rule `anticheat`, AC-01).
+//!
+//! Windows' own display driver, on a PC without a card's driver or a virtual machine, is one too:
+//! DXGI calls it "Microsoft Basic Render Driver" without the software flag, the kernel says that it
+//! does not render (0x10a) \[measured\].
 #![expect(unsafe_code, reason = "the D3DKMT thunks that read an adapter's type")]
 
 use windows::Wdk::Graphics::Direct3D::{
@@ -14,12 +18,19 @@ use windows::Win32::Foundation::LUID;
 use super::byte_size_of;
 use crate::error::{CallContext, GpuError};
 
+/// `D3DKMT_ADAPTERTYPE::RenderSupported`, the first bit.
+const RENDERS: u32 = 1;
 /// `D3DKMT_ADAPTERTYPE::IndirectDisplayDevice`, the seventh bit.
 const INDIRECT_DISPLAY: u32 = 1 << 6;
 
-/// Whether the adapter only shows a display another card renders for (module doc).
-pub(super) fn is_indirect_display(luid: LUID) -> Result<bool, GpuError> {
-    Ok(adapter_type(luid)? & INDIRECT_DISPLAY != 0)
+/// Whether the adapter only shows a display and is no card that renders (module doc).
+pub(super) fn is_display_only(luid: LUID) -> Result<bool, GpuError> {
+    adapter_type(luid).map(only_shows)
+}
+
+/// The decision of [`is_display_only`] from the adapter's type.
+const fn only_shows(kind: u32) -> bool {
+    kind & RENDERS == 0 || kind & INDIRECT_DISPLAY != 0
 }
 
 /// The bits of the adapter's `D3DKMT_ADAPTERTYPE`.
@@ -45,4 +56,18 @@ pub(super) fn adapter_type(luid: LUID) -> Result<u32, GpuError> {
     closed.ok().context("D3DKMTCloseAdapter")?;
     // SAFETY: every bit pattern is a valid `u32`, and the union is as large as one.
     Ok(unsafe { kind.Anonymous.Value })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: a PC without a card's driver listed Windows' own display driver as a card.
+    #[test]
+    fn a_display_driver_that_does_not_render_is_no_card() {
+        assert!(only_shows(0x10a), "Windows' own display driver");
+        assert!(only_shows(RENDERS | INDIRECT_DISPLAY), "a virtual display");
+        assert!(!only_shows(RENDERS), "a card without a display");
+        assert!(!only_shows(0x10a | RENDERS), "a card with one");
+    }
 }

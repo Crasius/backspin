@@ -12,9 +12,9 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::Spawner;
 
 use super::addons::{MoveAsked, PlaceAsked};
+use crate::drive::DriveCheck;
 use crate::free::FreeSpace;
 use crate::logic::backdrop::Backdrops;
-use crate::page::codec_check::CodecProbe;
 use crate::playback::PlaybackProbe;
 use crate::ui::bind::backdrop::Frames;
 
@@ -45,11 +45,12 @@ pub struct Setup {
     pub about: crate::About,
     /// Reads the free space of the clips folder's drive (`bsp_store::free_space` in the app).
     pub free_space: FreeSpace,
+    /// Asks whether the replay buffer's drive is an SSD (`AppPaths::check_replay_buffer_drive` in
+    /// the app).
+    pub buffer_drive: DriveCheck,
     /// Asks the player's hardware decoder what it plays in 4:4:4
     /// (`ui_player::hardware::full_chroma` in the app, a fake in tests; `crate::playback`).
     pub playback: PlaybackProbe,
-    /// Tries one codec on the graphics card (`crate::page::encoder::codec_check`).
-    pub check_codec: CodecProbe,
     /// The PC (`ui_base::platform::Machine::read`), for what is recommended to a new user.
     pub machine: ui_base::platform::Machine,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):

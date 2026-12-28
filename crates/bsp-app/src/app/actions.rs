@@ -18,7 +18,7 @@
 //! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
 //! the clipboard with its end, and its toast opens it), opens the add-on's sheet over the app
 //! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
-//! dialog deletes the clip here only once the add-on reports the copy gone (`addons::ui::Kept`). A
+//! dialog deletes the clip here only once the add-on reports the copy gone (`addons::deletes`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
 //! nothing ahead.
 //!
@@ -31,7 +31,7 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
 use bsp_addon::message::Outcome;
-use bsp_addon::message::action::{DELETE_REMOTE, Does, UPLOAD_NOW};
+use bsp_addon::message::action::{Does, UPLOAD_NOW};
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use ui_editor::EditorAction;
@@ -43,7 +43,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 use super::App;
 use super::addons::link::Note;
 use super::addons::ui::places;
-use super::addons::{moving, trim};
+use super::addons::{deletes, moving, trim};
 use super::drag_out;
 use super::exports;
 use super::frame::sidebar::{Asked, SUPPORT_URL};
@@ -202,8 +202,8 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         app.addons_kept.stopped.extend(app.addons.stop_job(&clip));
         return;
     }
-    if ask.action == DELETE_REMOTE && moving::holds(app, ask.clip) {
-        return app.toasts.info(now, moving::writes::MOVING.get());
+    if ask.then_delete {
+        return deletes::add(app, ctx, ask);
     }
     let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);
@@ -226,11 +226,7 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
             Ok(())
         }
         _ if runs => Ok(()),
-        _ => app.addons.start(&ask.addon, &ask.action, Some(clip), ask.choice).map(|job| {
-            if ask.then_delete {
-                app.addons_kept.deletes_after.push((job, ask.clip));
-            }
-        }),
+        _ => app.addons.start(&ask.addon, &ask.action, Some(clip), ask.choice).map(|_job| ()),
     };
     if let Err(sentence) = started {
         let sentence = sentence.said();
@@ -269,15 +265,8 @@ pub fn on_addons_page(app: &mut App, ctx: &egui::Context, asked: super::addons::
 /// dialog asked for deletes the clip here too, and only a delete that went well.
 pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
     let now = ctx.input(|input| input.time);
-    if let Note::Finished { job, result, .. } = &note
-        && let Some(at) =
-            app.addons_kept.deletes_after.iter().position(|(waiting, _)| waiting == job)
-    {
-        let (_, clip) = app.addons_kept.deletes_after.swap_remove(at);
-        if result.is_ok() {
-            app.library.delete_here(clip);
-        }
-    }
+    // Of a delete of several clips one toast says how many went (`ui_library`), not one a copy.
+    let is_one_of_many = deletes::on_note(app, ctx, &note);
     // A job the user stopped ends as asked; its sentence is no error (`addons::ui::STOP`).
     let mut stopped = false;
     if let Note::Finished { job, .. } = &note {
@@ -318,8 +307,8 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
                 }
-                Some(sentence) => app.toasts.success(now, sentence, open),
-                None => {}
+                Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, open),
+                _ => {}
             }
         }
         Note::Finished { result: Err(sentence), .. } if stopped => {

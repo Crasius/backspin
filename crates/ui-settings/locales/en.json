@@ -26,6 +26,7 @@
     "library": "Library",
     "licences": "Licences",
     "bug_reports": "For bug reports",
+    "translations": "Community translations",
     "each_game": "Each game",
     "targets": "Clip targets",
     "targets_head": "What makes a clip",
@@ -40,9 +41,7 @@
   "row": {
     "codec": "Codec",
     "codec_hint": "AV1 makes the smallest files. H.264 plays everywhere.",
-    "codec_also": "av1 hevc h.265 h.264 encoder",
-    "codec_check": "Test the codecs",
-    "codec_check_also": "test check driver failed broken encoder graphics card gpu",
+    "codec_also": "av1 hevc h.265 h.264 encoder test check driver failed broken graphics card gpu",
     "frame_rate": "Frame rate",
     "frame_rate_also": "fps",
     "resolution": "Resolution",
@@ -142,6 +141,7 @@
     "activity": "Activity",
     "activity_hint": "What happened in the background.",
     "activity_also": "log events errors",
+    "translation_also": "translation translator language credits thanks",
     "own_values": "Recording and audio per game",
     "own_values_hint": "A game's own values over the defaults, on its page.",
     "own_values_also": "own settings override",
@@ -216,6 +216,8 @@
     "packages": "{count} packages Backspin is built with.",
     "view_licence": "View the licence of Backspin",
     "open_third_party": "Open the third-party licences",
+    "translated_by": "Translated by {name}",
+    "open_page": "Open {name} on {site}",
     "open_logs": "Open the log files",
     "show_settings_file": "Show the settings file",
     "open_activity": "Open the activity log",
@@ -794,16 +796,6 @@
   "language": {
     "system": "Windows language"
   },
-  "codec_check": {
-    "hint": "Records a short test in each codec and plays it back.",
-    "test": "Test",
-    "not_run": "The test could not start.",
-    "failed": "Failed: {codecs}.",
-    "works": "Works: {codecs}.",
-    "missing": "Not on this graphics card: {codecs}.",
-    "in_use": "{codec} failed the test on this graphics card. Update its driver and test again.",
-    "use": "Use {codec}"
-  },
   "setup": {
     "recommended": "Recommended for this PC.",
     "recommends": "Recommended: {value}.",
@@ -845,5 +837,13 @@
     "long_budget": "The most space recordings of a whole session may take. When it is full, the oldest go first.",
     "clean_up": "Deletes automatic clips and long recordings once they are this old, even if there is space left. The clips you save yourself always stay.",
     "start_with_windows": "Backspin opens by itself next to the clock when you turn on the PC, so you never forget to record."
+  },
+  "codec_test": {
+    "works": "works",
+    "broken": "broken",
+    "running": "being tested",
+    "start": "Test codecs",
+    "broken_now": "{wanted} is broken here, recording in {used}.",
+    "none_works": "No codec works. Update the driver."
   }
 }

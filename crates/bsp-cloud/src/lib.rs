@@ -7,11 +7,14 @@
 //!   `https` unless loopback, our own timeouts and failure words.
 //! - [`settings`]: the add-on's settings ([`CloudSettings`]) and a target's id ([`TargetId`]).
 //! - [`copy`]: a clip's copy on a target, the typed view of a sidecar's generic copy.
+//! - [`beside`]: the files that belong to a clip beside its video, and which of them changed since
+//!   they were sent.
 //! - [`files`]: the add-on's data folder: its settings file, the journals and the cache.
 //! - [`target`]: the contract a target fulfils ([`Target`]) and [`target::s3`], the S3 target
 //!   for any S3-compatible service. The transfers, the journal and the checks know only the
 //!   contract.
-//! - [`transfer`]: the upload of one file and of one clip (video, picture, sidecar), safe
+//! - [`transfer`]: the upload of one file and of one clip (video, picture, input track,
+//!   sidecar) and of what changed beside a video that is up, safe
 //!   against a crash through the [`journal`]; the download of a clip back to this PC; the retry
 //!   rule; the sweep of unfinished uploads no journal names; taking a video off this PC.
 //! - [`journal`]: the state of a running upload on disk, one file per clip.
@@ -49,6 +52,7 @@
 //! [`Target::delete`] exists for the user's own delete in the app. No transfer calls it; the
 //! connection test removes only its own probe object.
 
+pub mod beside;
 pub mod copy;
 pub mod files;
 pub mod gate;
@@ -66,7 +70,7 @@ pub mod transfer;
 pub mod verify;
 pub mod wait;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 pub use copy::CloudCopy;
 pub use platform::KeyStore;

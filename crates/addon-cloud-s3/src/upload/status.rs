@@ -16,7 +16,7 @@
 //!
 //! **The status has room for one clip in flight** (`bsp_addon::message::status::InFlight`): it
 //! names the one that started first. The settings page and the clips' menus read every clip
-//! in flight from the page's model (`crate::ui::Model::flights`).
+//! in flight from the page's model (`bsp_addon_kit::uploads::overview`).
 //!
 //! The control thread builds the status at the end of every round and hands it to the
 //! [`Board`], which sends it to every app only when it differs from the one sent before. A
@@ -29,94 +29,29 @@
 //! so after a switch of the language the status and the slots differ and go out in the new one
 //! (`bsp_addon_kit::language`). No status holds a key; the texts come from `bsp_cloud`'s errors, which hold none.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use bsp_addon::message::slot::{ClipSlot, MAX_SLOTS, Phase, Tone};
-use bsp_addon::message::status::{Activity, FailedClip, InFlight, Problem};
+use bsp_addon::message::status::{Activity, FailedClip, InFlight, MAX_FAILED_LISTED, Problem};
 use bsp_addon::message::{FromAddon, Progress, Status};
+use bsp_addon_kit::uploads::jobs::What;
+use bsp_addon_kit::uploads::measure::MEASURING;
+use bsp_addon_kit::uploads::overview::SETTLING;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::plan::FailedUpload;
-use bsp_i18n::{Kept, Text, t, text};
+use bsp_i18n::{Kept, Text, t};
 use bsp_ipc::{AddonPipe, ClientId, PipeSender};
 use bsp_model::ids::ClipId;
-use bsp_model::time::{TimeSpan, Timestamp, WallTime, utc_offset_minutes};
+use bsp_model::time::{WallTime, utc_offset_minutes};
 use bsp_model::units::ByteSize;
 
 use super::due::Due;
-use super::measure::MEASURING;
 use super::wait::{Detail, Wait, WaitLog, Words, words};
 use super::{Control, asks};
-
-/// What the status says while only clips wait that the user asked for and that still change.
-const HELD_BACK: Text = text!("status.held_back");
 
 /// The clips that went up since the start whose slots say so (our own bound: the last ones the
 /// user may still look at).
 pub(crate) const DONE_KEPT: usize = 32;
-
-/// The rate's newest sample weighs this much against the ones before (our own: steady over a
-/// few one-second rounds, quick enough to follow a changed line).
-const RATE_WEIGHT: f64 = 0.3;
-/// A sample spans at least this (our own): two rounds close together say nothing of the line.
-const RATE_SPAN: TimeSpan = TimeSpan::from_millis(500);
-
-/// The upload rate of the clip in flight (module doc, Slots): bytes a second, smoothed.
-#[derive(Default)]
-pub(crate) struct Rate {
-    /// The clip, the time and the bytes of the last sample.
-    last: Option<(ClipId, Timestamp, u64)>,
-    smoothed: Option<f64>,
-}
-
-impl Rate {
-    /// Takes `sent` bytes of `clip` at `now`; the rate so far, once two samples span enough.
-    pub(crate) fn sample(&mut self, clip: ClipId, now: Timestamp, sent: u64) -> Option<u64> {
-        match self.last {
-            Some((held, at, before)) if held == clip && sent >= before => {
-                let span = now.since(at);
-                if span >= RATE_SPAN {
-                    #[expect(clippy::cast_precision_loss, reason = "a rate for the user's eyes")]
-                    let fresh = (sent - before) as f64 / span.as_secs_f64();
-                    let mixed = self
-                        .smoothed
-                        .map_or(fresh, |old| old.mul_add(1.0 - RATE_WEIGHT, fresh * RATE_WEIGHT));
-                    self.smoothed = Some(mixed);
-                    self.last = Some((clip, now, sent));
-                }
-            }
-            _ => {
-                self.last = Some((clip, now, sent));
-                self.smoothed = None;
-            }
-        }
-        self.smoothed.and_then(whole)
-    }
-}
-
-/// The upload rate of every clip in flight, each from its own bytes (module doc, Slots).
-#[derive(Default)]
-pub(crate) struct Rates(HashMap<ClipId, Rate>);
-
-impl Rates {
-    /// Takes `sent` bytes of `clip` at `now`; its rate so far.
-    pub(crate) fn sample(&mut self, clip: ClipId, now: Timestamp, sent: u64) -> Option<u64> {
-        self.0.entry(clip).or_default().sample(clip, now, sent)
-    }
-
-    /// Forgets every clip but those in `flying`.
-    pub(crate) fn keep(&mut self, flying: &[ClipId]) {
-        self.0.retain(|clip, _| flying.contains(clip));
-    }
-}
-
-/// `rate` as whole bytes a second; `None` for a rate no `u64` holds.
-fn whole(rate: f64) -> Option<u64> {
-    let rounded = rate.round();
-    #[expect(clippy::cast_precision_loss, reason = "the bound of a check")]
-    let fits = (0.0..u64::MAX as f64).contains(&rounded);
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "checked above")]
-    fits.then_some(rounded as u64)
-}
 
 /// The status as the apps last got it (module doc).
 pub(crate) struct Board {
@@ -247,10 +182,11 @@ impl Board {
     }
 }
 
-/// The plan's skipped clips as the status lists them.
+/// The plan's skipped clips as the status lists them, the newest first.
 pub(crate) fn failed_clips(failed: &[FailedUpload]) -> Vec<FailedClip> {
     failed
         .iter()
+        .take(MAX_FAILED_LISTED)
         .map(|failed| FailedClip {
             clip: failed.clip.to_string(),
             reason: failed.reason.said(),
@@ -265,9 +201,9 @@ type Flight = (ClipId, InFlight, Option<u64>);
 /// The clips in flight in the order they started, each with its own bytes and rate.
 fn flights(control: &mut Control) -> Vec<Flight> {
     let now = control.clock.now();
-    let going = control.running.iter().filter_map(|running| {
+    let going = control.row.jobs().iter().filter_map(|running| {
         let (clip, size) = running.going()?;
-        let (sent, total) = running.progress.bytes();
+        let (sent, total) = running.progress().bytes();
         let total = if total == 0 { size } else { ByteSize::from_bytes(total) };
         Some((clip, InFlight { clip: clip.to_string(), done: sent, total: total.as_bytes() }))
     });
@@ -284,19 +220,18 @@ fn flights(control: &mut Control) -> Vec<Flight> {
 }
 
 /// Step 5 of a round (module doc of `crate::upload`): builds the status and hands it to the
-/// board, then the settings page's model.
-pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
+/// board, then the settings page's model; whether the page shows another thing than before.
+pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) -> bool {
     let wall = control.clock.wall_now();
-    if let Some(problem) = control.running.iter().find_map(|running| running.progress.problem()) {
+    if let Some(problem) = control.row.jobs().iter().find_map(|job| job.progress().problem()) {
         control.board.problem(wall, problem);
     }
     let flights = flights(control);
     let flying: Vec<ClipId> = flights.iter().map(|(clip, _, _)| *clip).collect();
     // The status names one clip (module doc): the one that started first.
     let in_flight = flights.first().map(|(_, flight, _)| flight.clone());
-    let going = || control.running.iter().filter(|running| !running.stopping);
-    let measuring = going().any(|running| running.measures);
-    let sweeping = going().any(|running| running.alone() && !running.measures);
+    let runs = |what| control.row.jobs().iter().any(|job| job.what() == what && !job.is_stopping());
+    let (measuring, sweeping) = (runs(What::Measure), runs(What::Sweep));
     let activity = match () {
         () if control.halted.is_some() => Activity::Stopped,
         () if control.paused => Activity::Paused,
@@ -307,7 +242,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
         _ if in_flight.is_some() || control.halted.is_some() => None,
         Some(reason) => Some(reason.message()),
         None if measuring => Some(MEASURING),
-        None if control.due.next().is_none() && control.due.holds_back() => Some(HELD_BACK),
+        None if control.due.next().is_none() && control.due.holds_back() => Some(SETTLING),
         None => None,
     };
     control.waits_for = waits_for;
@@ -347,7 +282,7 @@ pub(super) fn publish(control: &mut Control, reason: Option<WaitReason>) {
             .and_then(|live| live.config.last_check)
             .map(|check| check.can_delete),
     });
-    asks::show_page(control, flights.into_iter().map(|(_, flight, _)| flight).collect());
+    asks::show_page(control, reason)
 }
 
 /// Logs a wait once (`super::wait::WaitLog`): the asked clips that wait, or the next one that
@@ -446,40 +381,8 @@ pub(super) fn uploaded(kept: &mut Vec<ClipId>, clip: ClipId) {
 #[cfg(test)]
 mod tests {
     use bsp_model::ids::ClipId;
-    use bsp_model::time::Timestamp;
 
-    use super::{DONE_KEPT, Rate, Rates, uploaded};
-
-    /// The rate follows the bytes over the rounds' spans, starts anew with another clip and
-    /// says nothing before two samples span enough.
-    #[test]
-    fn the_rate_is_the_smoothed_bytes_per_second_of_the_clip_in_flight() {
-        let (a, b) = (ClipId::from_u128(1), ClipId::from_u128(2));
-        let at = |millis: i64| Timestamp::from_hns(10_000 * (1_000 + millis));
-        let mut rate = Rate::default();
-        assert_eq!(rate.sample(a, at(0), 0), None);
-        assert_eq!(rate.sample(a, at(100), 9_000), None, "too short a span");
-        assert_eq!(rate.sample(a, at(1_000), 2_000_000), Some(2_000_000));
-        let next = rate.sample(a, at(2_000), 3_000_000);
-        assert_eq!(next, Some(1_700_000), "0.7 of the old and 0.3 of the new");
-        assert_eq!(rate.sample(b, at(3_000), 10), None, "another clip starts anew");
-    }
-
-    /// Several clips in flight: each has the rate of its own bytes; a clip that ended is
-    /// forgotten.
-    #[test]
-    fn every_clip_in_flight_has_its_own_rate() {
-        let (a, b) = (ClipId::from_u128(1), ClipId::from_u128(2));
-        let at = |millis: i64| Timestamp::from_hns(10_000 * (1_000 + millis));
-        let mut rates = Rates::default();
-        assert_eq!((rates.sample(a, at(0), 0), rates.sample(b, at(0), 500)), (None, None));
-        let second =
-            (rates.sample(a, at(1_000), 90_000_000), rates.sample(b, at(1_000), 35_000_500));
-        assert_eq!(second, (Some(90_000_000), Some(35_000_000)));
-        rates.keep(&[b]);
-        assert_eq!(rates.sample(a, at(2_000), 180_000_000), None, "a clip that left starts anew");
-        assert_eq!(rates.sample(b, at(2_000), 70_000_500), Some(35_000_000));
-    }
+    use super::{DONE_KEPT, uploaded};
 
     #[test]
     fn the_clips_up_since_the_start_keep_the_newest_first_and_stay_bounded() {

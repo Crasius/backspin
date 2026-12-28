@@ -22,8 +22,6 @@
 //! - **The graphics card** is the one the settings name, read once from `settings.json`; its
 //!   vendor's native SDK encodes.
 
-pub mod codec_check;
-
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};

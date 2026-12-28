@@ -194,7 +194,7 @@ fn a_start_from_apps_and_features_opens_on_the_uninstall_question_and_cancel_clo
 /// In German every page fits its words into the window, whose size is fixed.
 #[test]
 fn every_page_holds_its_german_words() {
-    let [english, german] = &LANGUAGES;
+    let [english, german, ..] = &LANGUAGES;
     set_language(german);
     let existing = |version: &str| Existing {
         dir: PathBuf::from(r"C:\Users\you\AppData\Local\Programs\Backspin"),

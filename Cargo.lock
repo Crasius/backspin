@@ -977,6 +977,7 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "bsp-testkit",
+ "serde_json",
  "tracing",
  "windows",
  "winresource",

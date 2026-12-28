@@ -9,7 +9,7 @@
 //! How long it sleeps without mail is the clock's [`Pacing`]: real time in the product, a
 //! clock the test steps in the process tests, whose every step is a [`Mail::Tick`] and whose
 //! round barrier the mailbox feeds when it is about to sleep with nothing in it, and with every
-//! answer of the resolver, a job or a connection test it hands out (`bsp_addon_kit::pacing`).
+//! answer of the resolver, a job, a connection test or a restore it hands out (`bsp_addon_kit::pacing`).
 
 use std::cell::Cell;
 use std::net::IpAddr;
@@ -22,6 +22,7 @@ use bsp_ipc::ClientId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
 
+use crate::restore::Step;
 use crate::ui::Ask;
 use crate::upload::work::Outcome;
 
@@ -40,7 +41,7 @@ pub(crate) enum Mail {
     Recorder(RecorderState),
     /// The pipe to the recorder closed.
     RecorderLost,
-    /// The resolver's answer to the request `round` (`crate::line`).
+    /// The resolver's answer to the request `round` (`bsp_addon_kit::uploads::line`).
     Resolved { round: u64, address: Option<IpAddr> },
     /// The worker's job `job` ended (`crate::upload::jobs`).
     Done { job: u64, outcome: Outcome },
@@ -51,6 +52,8 @@ pub(crate) enum Mail {
         target: bsp_cloud::TargetId,
         result: Result<bsp_cloud::target::Probe, bsp_i18n::Kept>,
     },
+    /// How the clips from the bucket come into the library (`crate::restore`).
+    Restore(Step),
 }
 
 /// The sending side, one clone per thread that reports to the control thread.
@@ -117,7 +120,7 @@ impl Mailbox {
             Mail::Tick => self.ticks.set(self.ticks.get() + 1),
             // The answers of the threads the control thread started (`bsp_addon_kit::pacing`,
             // Answers of the add-on's own threads).
-            Mail::Resolved { .. } | Mail::Done { .. } | Mail::Checked { .. } => {
+            Mail::Resolved { .. } | Mail::Done { .. } | Mail::Checked { .. } | Mail::Restore(_) => {
                 if let Some(steps) = self.pacing.steps() {
                     steps.answered();
                 }

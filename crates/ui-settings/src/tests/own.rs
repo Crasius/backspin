@@ -72,7 +72,7 @@ fn games(scratch: &Scratch, settings: Settings) -> Harness<'static, State> {
 }
 
 /// The recorder's status: `game` runs, or none does.
-fn status(harness: &mut Harness<'_, State>, game: Option<&GameId>) {
+pub(super) fn status(harness: &mut Harness<'_, State>, game: Option<&GameId>) {
     let state = game.map_or(RecorderState::WaitingForGame, |game| RecorderState::Buffering {
         game: game.clone(),
     });

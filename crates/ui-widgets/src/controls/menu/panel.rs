@@ -4,7 +4,7 @@
 
 use egui::accesskit::Role;
 use egui::{
-    Align, Area, EventFilter, Id, Order, Rect, Response, Sense, Stroke, Ui, WidgetInfo, pos2,
+    Align, Area, EventFilter, Id, Order, Rect, Response, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use ui_theme::keys::said;
 use ui_theme::text;
@@ -17,8 +17,8 @@ use super::layout::{
     self, CARET, HEAD_HEIGHT, HEAD_TOP, ICON_GAP, ITEM_HEIGHT, ITEM_PADDING, MENU_PADDING,
     NOTE_HEIGHT, Needs, Row, SEPARATOR_HEIGHT, Shape, Slots,
 };
-use super::{DIGITS, Entry, Item, Menu, item_id};
-use crate::controls::chips;
+use super::{DIGITS, Entry, Item, Menu, State, item_id};
+use crate::controls::{buttons, chips};
 use crate::elide;
 
 /// One drawn menu panel: its items (focus id, enabled, entry), the row of each, what was
@@ -132,7 +132,7 @@ pub(super) fn measure(ui: &Ui, menu: &Menu<'_>) -> Shape {
             Entry::Item(item) => Row::Item(Needs {
                 label: elide::width(ui, item.label, TypeRole::Body.font()),
                 columns: item.columns.map(|[first, second]| [small(first), small(second)]),
-                shortcut: item.shortcut.map(|keys| small(&said(keys))),
+                shortcut: trailing_width(ui, item),
                 digit: item
                     .digit
                     .and_then(digit_cap)
@@ -146,6 +146,16 @@ pub(super) fn measure(ui: &Ui, menu: &Menu<'_>) -> Shape {
         rows,
         note: menu.note.map(small),
         has_icons: has_icons(menu.entries),
+    }
+}
+
+/// The width of the shortcut's place: the shortcut or the item's state.
+fn trailing_width(ui: &Ui, item: &Item<'_>) -> Option<f32> {
+    let small = |words: &str| elide::width(ui, words, TypeRole::Small.font());
+    match item.state {
+        Some(State::Busy(_)) => Some(icons::SIZE),
+        Some(state) => Some(small(state.words())),
+        None => item.shortcut.map(|keys| small(&said(keys))),
     }
 }
 
@@ -165,6 +175,8 @@ fn item_row(
     if let Some(why) = item.why {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(why));
         response = response.on_hover_text(why);
+    } else if let Some(state) = item.state {
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(state.words()));
     } else if let Some(values) = item.columns {
         // Screen readers hear the values with the label; built only while accesskit runs.
         ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -209,17 +221,17 @@ fn item_row(
     }
     let label = text::line(ui, item.label, TypeRole::Body.font(), color, f32::INFINITY);
     ui.painter().galley(pos2(label_left, row.center().y - label.size().y / 2.0), label, color);
-    trailing_parts(ui, row, item, slots, lit);
+    trailing_parts(ui, (id, row), item, slots, lit);
     crate::focus::ring_inside(ui, &response, row, tokens::RADIUS_SMALL);
     response
 }
 
 /// The values, shortcut, digit and caret at the places `layout::trailing` gives them.
-fn trailing_parts(ui: &Ui, row: Rect, item: &Item<'_>, slots: &Slots, lit: bool) {
+fn trailing_parts(ui: &Ui, (id, row): (Id, Rect), item: &Item<'_>, slots: &Slots, lit: bool) {
     let palette = theme::palette(ui.ctx());
     let needs = Needs {
         columns: item.columns.map(|_| [0.0; 2]),
-        shortcut: item.shortcut.map(|keys| elide::width(ui, &said(keys), TypeRole::Small.font())),
+        shortcut: trailing_width(ui, item),
         digit: item.digit.map(|_| 0.0),
         has_sub: item.sub.is_some(),
         ..Needs::default()
@@ -235,7 +247,17 @@ fn trailing_parts(ui: &Ui, row: Rect, item: &Item<'_>, slots: &Slots, lit: bool)
         small(first, end - first_at, palette.text_secondary);
         small(second, end - second_at, palette.text_secondary);
     }
-    if let (Some(key), Some(right)) = (item.shortcut, at.shortcut) {
+    if let (Some(state), Some(right)) = (item.state, at.shortcut) {
+        match state {
+            State::Word(words) => small(words, end - right, palette.text_secondary),
+            State::Warning(words) => small(words, end - right, palette.warning),
+            State::Busy(_) => {
+                let center = pos2(end - right - icons::SIZE / 2.0, row.center().y);
+                let slot = Rect::from_center_size(center, vec2(icons::SIZE, icons::SIZE));
+                buttons::spinner(ui, id.with("busy"), slot, palette.text_secondary);
+            }
+        }
+    } else if let (Some(key), Some(right)) = (item.shortcut, at.shortcut) {
         // The faint shortcut reads on the menu's fill, not on the lit item's (palette doc).
         let ink = if lit { palette.text_secondary } else { palette.text_faint };
         small(&said(key), end - right, ink);

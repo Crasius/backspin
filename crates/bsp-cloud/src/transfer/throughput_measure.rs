@@ -153,6 +153,7 @@ fn upload_all(bench: &Bench, clips: &[Clip], lanes: usize, at_once: usize) -> Ti
                         target: &target,
                         video,
                         picture: None,
+                        input: None,
                         sidecar: &video.with_extension("json"),
                         recording: false,
                         journal: &bench.path(&format!("journals/{id}.json")),

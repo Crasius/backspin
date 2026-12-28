@@ -243,6 +243,18 @@ fn remove(target: &S3Target, objects: &[String]) {
     }
 }
 
+/// The listing names the objects `stored` and no other, and `copy`'s with its size and `ETag`.
+fn lists(target: &S3Target, stored: &[String], copy: &CloudCopy) {
+    let listed = target.objects().expect("the test server lists its bucket");
+    let mut names: Vec<_> = listed.iter().map(|listed| listed.object.clone()).collect();
+    names.sort();
+    assert_eq!(names, stored);
+    let found =
+        listed.iter().find(|listed| listed.object == copy.object).expect("the copy is listed");
+    assert_eq!((found.size, bare_etag(&found.etag)), (copy.size, bare_etag(&copy.etag)));
+    assert!(found.modified.ends_with('Z'), "{}", found.modified);
+}
+
 fn ids(uploads: &[Session]) -> BTreeSet<String> {
     uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
 }
@@ -273,6 +285,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
                     target: &id,
                     video: &video,
                     picture: Some(&picture),
+                    input: None,
                     sidecar: &sidecar,
                     recording: false,
                     journal: &journal,
@@ -321,6 +334,9 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
         stored.push(copy.object.clone());
         copies.push(copy);
     }
+
+    stored.sort();
+    lists(&target, &stored, &copies[0]);
 
     // The small video is replaced in the bucket: a read with the copy's ETag fails.
     let old = copies.first().unwrap();
@@ -406,6 +422,7 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     let target = rig.target();
     let plan = |name: &str| ObjectPlan {
         name: format!("cs2/{name}.mp4"),
+        is_full_name: false,
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,

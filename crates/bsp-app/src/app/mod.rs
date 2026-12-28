@@ -211,8 +211,8 @@ impl App {
             steam: parts.steam,
             about: parts.about,
             free_space: parts.free_space,
+            buffer_drive: parts.buffer_drive,
             playback: ui_player::hardware::full_chroma,
-            check_codec: parts.check_codec,
             machine: parts.machine,
             frames: backdrop_frames(&sources.pictures),
             backdrops: ui_state.value.overlay_backdrops.clone(),
@@ -338,6 +338,7 @@ impl App {
         for note in self.addons.poll(ctx) {
             actions::on_addon(self, ctx, note);
         }
+        addons::deletes::follow(self, ctx);
         addons::trim::follow(self, ctx);
         addons::moving::follow(self, ctx);
         addons::ui::places::follow(self, ctx);
@@ -480,7 +481,11 @@ impl App {
     /// ahead of the Viewer.
     fn show_library_over(&mut self, ui: &mut Ui, out: &mut PageOut) {
         let settings = self.settings.settings();
-        let copies = addons::ui::HostCopies { addons: &self.addons, trims: &self.trims };
+        let copies = addons::ui::HostCopies {
+            addons: &self.addons,
+            trims: &self.trims,
+            deletes: &self.addons_kept.deletes,
+        };
         let recordings = |game: &GameId| settings.recording_for(game);
         let mut view =
             View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
@@ -498,7 +503,11 @@ impl App {
     fn show_library(&mut self, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         let alerts: &[Alert] = if self.words.hidden.is_some() { &[] } else { &self.words.alerts };
         let settings = self.settings.settings();
-        let copies = addons::ui::HostCopies { addons: &self.addons, trims: &self.trims };
+        let copies = addons::ui::HostCopies {
+            addons: &self.addons,
+            trims: &self.trims,
+            deletes: &self.addons_kept.deletes,
+        };
         let recordings = |game: &GameId| settings.recording_for(game);
         let mut view =
             View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)

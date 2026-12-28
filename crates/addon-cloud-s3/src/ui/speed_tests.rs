@@ -1,8 +1,10 @@
-//! Walkthrough of the speed test's row (`super::speed`) at a 1280 px window in both palettes,
+//! Walkthrough of the speed test's row (`bsp_addon_kit::view::speed`) at a 1280 px window in both palettes,
 //! each state shot as `s3-speed-<state>-<palette>` with `BSP_SHOTS` set.
 
 use std::time::Duration;
 
+use bsp_addon_kit::uploads::measure::Run;
+use bsp_addon_kit::view::speed::{TESTED, TESTING, TICK, TRY_AGAIN};
 use bsp_cloud::settings::LineMeasurement;
 use bsp_model::settings::Theme;
 use bsp_model::time::WallTime;
@@ -12,9 +14,8 @@ use egui::{ViewportId, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::speed::{Run, TESTED, TESTING, TICK, TRY_AGAIN};
+use super::Ask;
 use super::tests::{State, click, harness_sized, set_up, shot};
-use super::{Ask, words};
 
 /// The test's result: 12 Nov 2026, 21:30 UTC.
 const AT: WallTime = WallTime::from_unix_millis(1_794_519_000_000);
@@ -33,7 +34,7 @@ fn asks(harness: &mut Harness<'_, State>) -> Vec<Ask> {
 }
 
 /// Some painted words of the page hold `part` (the row's hint is painted, not a node).
-fn painted(harness: &Harness<'_, State>, part: &str) -> bool {
+pub(super) fn painted(harness: &Harness<'_, State>, part: &str) -> bool {
     harness.output().shapes.iter().any(|clipped| {
         matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text().contains(part))
     })
@@ -114,14 +115,4 @@ fn the_speed_test_reads_from_the_click_to_its_result() {
         assert!(matches!(asks(&mut harness).as_slice(), [Ask::Measure]), "{name}");
         assert!(harness.get_by_label(TESTING.get()).accesskit_node().is_disabled());
     }
-}
-
-#[test]
-fn the_result_of_a_test_reads_with_its_date_in_local_time() {
-    let speed = super::Speed { local_now: AT, offset_minutes: 60, ..super::Speed::default() };
-    let found =
-        LineMeasurement { at: AT, interface: 7, upload: Bitrate::from_mbps(121), download: None };
-    let earlier = LineMeasurement { at: WallTime::from_unix_millis(1_794_000_000_000), ..found };
-    let line = words::measured(Some(earlier), &speed);
-    assert!(line.ends_with("; tested 6 Nov 22:20."), "another day, local time: {line}");
 }

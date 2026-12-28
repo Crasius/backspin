@@ -12,11 +12,14 @@
 //! pipeline queues the work on its own threads and reports the result as an event through the
 //! [`PipelineSink`] it got at start. A command never blocks on a disk write or a GPU wait.
 
+pub mod codec_test;
+
 use std::path::PathBuf;
 
 use bsp_i18n::{Text, t, text};
 use serde::{Deserialize, Serialize};
 
+use self::codec_test::{CodecTests, TestedGpu};
 use crate::clip::{ClipKind, VideoCodec};
 use crate::game::{DetectedGame, GameId, GameIntegration};
 use crate::ids::ClipId;
@@ -369,6 +372,10 @@ pub struct EncodeSupport {
     /// from before the backends existed is NVENC's, which takes them.
     #[serde(default = "regions_by_default")]
     pub regions: bool,
+    /// What the recorder's codec test found on this GPU with this driver; the encoder itself
+    /// answers without one, and so does an older recorder.
+    #[serde(default)]
+    pub tests: CodecTests,
 }
 
 /// The `regions` of an answer that does not name them: an older recorder's, which is NVENC.
@@ -476,9 +483,20 @@ impl EncodeSupport {
     }
 
     /// The codec a session records when the settings ask for `wanted`: `wanted` where the
-    /// encoder offers it, else the first it offers; `None` when it offers none.
+    /// encoder offers it and the codec test did not find it broken, else the first such one.
+    /// Where every offered codec is broken nothing is better than the setting: `wanted` where it
+    /// is offered, else the first offered; `None` when none is.
     pub fn resolve(self, wanted: VideoCodec) -> Option<VideoCodec> {
-        if self.encodes(wanted) { Some(wanted) } else { self.offered().next() }
+        let first = |is_wanted: &dyn Fn(VideoCodec) -> bool| {
+            let codecs = [wanted].into_iter().chain(Self::PREFERENCE);
+            codecs.into_iter().find(|codec| self.encodes(*codec) && is_wanted(*codec))
+        };
+        first(&|codec| !self.tests.is_broken(codec)).or_else(|| first(&|_| true))
+    }
+
+    /// Whether the codec test found every codec the encoder offers broken.
+    pub fn is_all_broken(self) -> bool {
+        self.offered().next().is_some() && self.offered().all(|codec| self.tests.is_broken(codec))
     }
 }
 
@@ -504,6 +522,10 @@ pub trait Pipeline: Send {
     /// The GPUs the settings can offer.
     fn gpus(&self) -> Vec<GpuInfo>;
 
+    /// What the codec test found so far, on every GPU it ran on: [`Self::gpus`] names it from now
+    /// on, and the next session records no codec that is broken there.
+    fn set_tested_gpus(&mut self, tested: &[TestedGpu]);
+
     /// Stops capture, finishes a running recording and the clip writes in flight, and joins the
     /// pipeline's threads.
     fn shutdown(self: Box<Self>);
@@ -511,6 +533,7 @@ pub trait Pipeline: Send {
 
 #[cfg(test)]
 mod tests {
+    use super::codec_test::CodecVerdict;
     use super::*;
 
     #[test]
@@ -556,6 +579,27 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_codec_falls_back_as_a_missing_one_until_nothing_works() {
+        use CodecSupport::{EightBit, TenBit};
+        use CodecVerdict::{PlaybackFailed, RecordingFailed, Works};
+        use VideoCodec::{Av1, H264, Hevc};
+        let mut card =
+            EncodeSupport { av1: TenBit, hevc: TenBit, h264: EightBit, ..Default::default() };
+        let picks = |card: EncodeSupport| [Av1, Hevc, H264].map(|c| card.resolve(c).unwrap());
+        card.tests.set(Av1, RecordingFailed);
+        assert_eq!(picks(card), [Hevc, Hevc, H264], "HEVC was not tried, which blames nothing");
+        card.tests.set(Hevc, PlaybackFailed);
+        assert_eq!(picks(card), [H264; 3]);
+        assert_eq!(card.offered().count(), 3, "the list still names them");
+        card.tests.set(H264, RecordingFailed);
+        assert_eq!(picks(card), [Av1, Hevc, H264], "nothing works: the setting stays");
+        assert!(card.is_all_broken());
+        card.tests.set(Av1, Works);
+        assert_eq!(picks(card), [Av1; 3], "a later test brings it back");
+        assert!(!card.is_all_broken() && !EncodeSupport::default().is_all_broken());
+    }
+
+    #[test]
     fn encode_support_keeps_its_wire_names() {
         let support = EncodeSupport {
             av1: CodecSupport::TenBit,
@@ -565,12 +609,14 @@ mod tests {
             backend: EncoderBackend::Vpl,
             native: NativeRuntime::Missing,
             regions: false,
+            tests: CodecTests::default(),
         };
         let json = serde_json::to_string(&support).unwrap();
         let old = r#"{"av1":"ten_bit","hevc":"eight_bit","h264":"no""#;
         let chroma = r#""full_chroma":{"av1":"no","hevc":"eight_bit","h264":"no"}"#;
         let backend = r#""backend":"vpl","native":"missing","regions":false"#;
-        assert_eq!(json, format!("{old},{chroma},{backend}}}"));
+        let tests = r#""tests":{"av1":null,"hevc":null,"h264":null}"#;
+        assert_eq!(json, format!("{old},{chroma},{backend},{tests}}}"));
         assert_eq!(serde_json::from_str::<EncodeSupport>(&json).unwrap(), support);
         // An answer from before the backends is NVENC's, with regions.
         let nvenc: EncodeSupport = serde_json::from_str(&format!("{old},{chroma}}}")).unwrap();

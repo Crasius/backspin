@@ -32,7 +32,7 @@
 //! word on its pipe, and Windows tells which window is in front. The program connects to the hosts its manifest names and to no other. While a
 //! game runs only the uploads it starts by itself wait.
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 mod addon;
 mod desk;
@@ -40,6 +40,7 @@ pub mod hosts;
 mod place;
 mod platform;
 mod purge;
+mod restore;
 mod run;
 mod seen;
 mod service;

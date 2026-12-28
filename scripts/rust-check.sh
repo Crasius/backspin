@@ -1,6 +1,6 @@
 #!/bin/sh
 # rust-check.sh: scoped Rust checks (rule rust-build, The check).
-#   rust-check.sh --all | --files <list file> [--dependents]
+#   rust-check.sh --all | --files <list file> [--dependents] [--only clippy|test-build|tests]
 # --files reads the changed paths, one per line, deleted ones included. Its scope is the packages that own a changed
 # file (the nearest package folder above it, from `cargo metadata`), the packages whose sources name a changed file
 # outside every package by a relative `../` literal (include_str!/include_bytes!, a folder literal, a build.rs path: the
@@ -12,16 +12,19 @@
 # feature set of `--workspace`, so no dependency is built a second time for a subset's features. The scope decides
 # which tests run and which files are format-checked. The tests run under the pinned cargo-nextest (scripts/windows-tool.sh,
 # .config/nextest.toml), one process per test. Cargo runs the doc tests with the same workspace features.
+# --only runs one step alone, for the jobs of .github/workflows/pull-request.yml: they run beside each other, and the
+# test build is kept before the tests run. `tests` takes the build that is there or makes it.
 # Every step runs after one failed (the tests only once their build passed); the summary names each failed step. With
 # CI=true every cargo call is --locked. Exit 0 passed or nothing to check, 1 a step failed, 2 usage.
 set -u
-usage() { echo 'usage: rust-check.sh --all | --files <list file> [--dependents]' >&2; exit 2; }
-All= List=
+usage() { echo 'usage: rust-check.sh --all | --files <list file> [--dependents] [--only clippy|test-build|tests]' >&2; exit 2; }
+All= List= Only=
 while [ $# -gt 0 ]; do
     case $1 in
     --all) All=1 ;;
     --files) [ $# -ge 2 ] || usage; List=$2; shift ;;
     --dependents) ;;
+    --only) case ${2:-} in clippy | test-build | tests) Only=$2 ;; *) usage ;; esac; shift ;;
     *) usage ;;
     esac
     shift
@@ -146,22 +149,27 @@ run_tests() {
     return $t_code
 }
 
+wants() { [ -z "$Only" ] || [ "$Only" = "$1" ]; }
+
 if [ "$plan" = ALL ]; then
     echo 'rust-check: tests: the whole workspace'
     filter='all()'
-    step format cargo fmt --all --check
+    [ -n "$Only" ] || step format cargo fmt --all --check
 else
     pkgs=$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "PKG" { print $2 }' | sort)
     nfmt=$(printf '%s\n' "$plan" | awk -F'\t' '$1 == "FMT"' | awk 'END { print NR }')
     if [ -z "$pkgs" ]; then echo 'rust-check: no package owns or embeds a changed file; nothing to check'; exit 0; fi
     echo "rust-check: tests of: $(printf '%s\n' "$pkgs" | tr '\n' ' ')"
     filter=$(printf '%s\n' "$pkgs" | awk 'NF { printf "%spackage(=%s)", (n++ ? " | " : ""), $1 }')
-    if [ "$nfmt" -gt 0 ]; then step format fmt_files; else printf '\n== rust: format: no changed .rs file\n'; fi
+    if [ -n "$Only" ]; then :
+    elif [ "$nfmt" -gt 0 ]; then step format fmt_files
+    else printf '\n== rust: format: no changed .rs file\n'; fi
 fi
-step clippy cargo clippy $locked --keep-going --workspace --all-targets -- -D warnings
+if wants clippy; then step clippy cargo clippy $locked --keep-going --workspace --all-targets -- -D warnings; fi
 before=$failed
-step 'test build' cargo build $locked --tests --keep-going --workspace
-if [ "$failed" = "$before" ]; then
+if wants test-build; then step 'test build' cargo build $locked --tests --keep-going --workspace; fi
+if ! wants tests; then :
+elif [ "$failed" = "$before" ]; then
     # Cargo runs rustdoc per library. Start it beside nextest once the build is complete.
     cargo test $locked --workspace --doc --no-fail-fast &
     docs=$!

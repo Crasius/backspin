@@ -1,0 +1,88 @@
+use std::collections::BTreeMap;
+use std::fs;
+
+use bsp_model::units::Bitrate;
+
+use super::*;
+use crate::beside::{INPUT, PICTURE, SIDECAR};
+use crate::target::fake::{Call, FakeTarget};
+use crate::transfer::test_support::Bench;
+
+/// A clip on the target and what of it changed since: a new picture and an input track.
+fn clip(bench: &Bench, target: &FakeTarget) -> (CloudCopy, Vec<(&'static str, PathBuf)>) {
+    let copy = bench.upload_to(target, &bench.file("cs2/clip.mp4", 1500));
+    // The user renamed the clip here since.
+    let sidecar = bench.path("cs2/Ace.json");
+    fs::write(&sidecar, Bench::SIDECAR.replace("\"kind\"", "\"title\":\"Ace\",\"kind\"")).unwrap();
+    let files = vec![
+        (PICTURE, bench.file("cs2/Ace.jpg", 30)),
+        (INPUT, bench.file("cs2/Ace.bspinput", 2500)),
+        (SIDECAR, sidecar),
+    ];
+    (copy, files)
+}
+
+/// The changed files take the names of the video's object, whatever the clip is called here and
+/// wherever new clips go, in parts where they are longer than one, at the user's rate; the video
+/// stays as it is.
+#[test]
+fn changed_files_follow_under_the_name_of_the_video() {
+    let bench = Bench::new("later-names");
+    let target = FakeTarget::new();
+    let (mut copy, files) = clip(&bench, &target);
+    // The settings name another folder by now.
+    for object in target.objects() {
+        let moved = object.replace("fake-root", "old folder");
+        target.put_object(&moved, &target.object(&object).unwrap());
+    }
+    copy.object = "old folder/cs2/clip.mp4".to_owned();
+    let before = (target.sent_parts().len(), target.object(&copy.object));
+    let video = bench.path("cs2/Ace.mp4");
+    let upload = BesideUpload { copy: &copy, video: &video, files: &files, checksum: true };
+    let sent = bench.progress.sent();
+    let rate = Some(Bitrate::from_kbps(8));
+    let (now, ended) = bench.with(&target, rate, |transfer| transfer.upload_beside(&upload));
+    ended.unwrap();
+    assert_eq!(target.sent_parts().len(), before.0 + 1 + 3 + 1, "the track in three parts");
+    assert_eq!(target.object(&copy.object), before.1);
+    for (extension, path) in &files {
+        let there = target.object(&format!("old folder/cs2/clip.{extension}"));
+        assert_eq!(there, Some(fs::read(path).unwrap()), "{extension}");
+    }
+    let all: u64 = files.iter().map(|(_, path)| fs::metadata(path).unwrap().len()).sum();
+    assert_eq!(bench.progress.sent() - sent, all, "the quiet line knows them as our own bytes");
+    assert_eq!(bench.progress.bytes(), (all, all));
+    assert_eq!((now.sent[PICTURE], now.sent[INPUT]), (30, 2500));
+    assert_ne!(now.sent[SIDECAR], copy.sent[SIDECAR]);
+    assert_eq!(CloudCopy { sent: copy.sent.clone(), ..now }, copy, "nothing else changed");
+}
+
+/// Where the target names objects, each becomes a new one under a label that names its video, and
+/// what did not go after a failure is as it was; a file that went meanwhile is passed over.
+#[test]
+fn a_target_with_names_of_its_own_gets_new_objects() {
+    let bench = Bench::new("later-labels");
+    let target = FakeTarget::new();
+    let (copy, mut files) = clip(&bench, &target);
+    let beside = BTreeMap::from([(SIDECAR.to_owned(), "id-2".to_owned())]);
+    let copy = CloudCopy { object: "id-1".to_owned(), beside, ..copy };
+    fs::remove_file(&files[0].1).unwrap();
+    let video = bench.path("cs2/Ace.mp4");
+    let refused = TargetError::new(Problem::Rejected, "no");
+    // The track's begin passes, the sidecar's does not.
+    let send = |files: &[(&'static str, PathBuf)]| {
+        let upload = BesideUpload { copy: &copy, video: &video, files, checksum: false };
+        bench.with(&target, None, |transfer| transfer.upload_beside(&upload))
+    };
+    let (now, ended) = send(&files[..2]);
+    ended.unwrap();
+    let track = "fake-root/cs2/Ace.id-1.bspinput".to_owned();
+    assert_eq!(now.beside[INPUT], track);
+    assert_eq!((&now.beside[SIDECAR], now.sent.get(PICTURE)), (&"id-2".to_owned(), None));
+    files.remove(0);
+    files.remove(0);
+    target.fail_next(Call::Begin, 1, &refused);
+    let (now, ended) = send(&files);
+    assert!(matches!(ended, Err(TransferError::Target(error)) if error.is(Problem::Rejected)));
+    assert_eq!(now, copy);
+}

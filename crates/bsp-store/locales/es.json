@@ -1,0 +1,14 @@
+{
+  "folder": {
+    "onedrive": "Esta carpeta está dentro de OneDrive, que puede dejar un archivo solo en línea y quitar su copia de esta PC, así que los clips podrían dañarse o desaparecer. Elige una carpeta fuera de OneDrive.",
+    "fallback": "{reason}; la carpeta alternativa: {error}"
+  },
+  "clip": {
+    "locked": "otro programa está modificando este clip",
+    "changed": "el video del clip cambió mientras se creaba el reemplazo",
+    "title": "el título no tiene caracteres utilizables"
+  },
+  "picture": {
+    "no_picture": "el archivo no es JPEG ni PNG"
+  }
+}

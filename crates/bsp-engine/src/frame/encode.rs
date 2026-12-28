@@ -24,7 +24,8 @@
 //! - **Codec**. The control thread asks NVENC which codecs the session's GPU encodes
 //!   before it starts this thread ([`EncoderHealth::choose`]): the settings' codec where the GPU
 //!   has it, else the next in the order AV1, HEVC, H.264, which health reports as
-//!   `CodecFallback`. A GPU whose answer names no codec keeps the settings' codec, and the open
+//!   `CodecFallback`. A codec the recorder's test found broken on this GPU with this driver
+//!   (`bsp_model::control::codec_test`) counts as one the GPU lacks. A GPU whose answer names no codec keeps the settings' codec, and the open
 //!   then fails as it would for any codec.
 //! - **4:4:4**. The settings' 4:4:4 is a wish. The control thread decides it with the
 //!   codec, before the stages start ([`EncoderHealth::choose_chroma`]): the session records
@@ -155,10 +156,18 @@ pub(crate) struct EncoderHealth {
 #[derive(Clone, Copy, Debug, Default)]
 struct Codecs {
     support: EncodeSupport,
-    /// (wanted, used) when the GPU lacks the settings' codec.
-    fallback: Option<(VideoCodec, VideoCodec)>,
+    fallback: Option<Fallback>,
     /// Why the session records 4:2:0 although the settings ask for 4:4:4 (module doc, 4:4:4).
     chroma_block: Option<FullChromaBlock>,
+}
+
+/// The session records another codec than the settings ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fallback {
+    pub(crate) wanted: VideoCodec,
+    pub(crate) used: VideoCodec,
+    /// The GPU offers `wanted`, but the codec test found it broken; else the GPU lacks it.
+    pub(crate) is_broken: bool,
 }
 
 impl EncoderHealth {
@@ -170,10 +179,12 @@ impl EncoderHealth {
     /// the settings' `wanted`, given what its GPU encodes (module doc, Codec).
     pub(crate) fn choose(&self, wanted: VideoCodec, support: EncodeSupport) -> VideoCodec {
         let used = support.resolve(wanted).unwrap_or(wanted);
-        let fallback = (used != wanted).then_some((wanted, used));
-        if let Some((wanted, used)) = fallback {
+        let is_broken = support.encodes(wanted);
+        let fallback = (used != wanted).then_some(Fallback { wanted, used, is_broken });
+        if fallback.is_some() {
             tracing::warn!(
-                "this GPU does not encode {}; the session records {}",
+                "this GPU {} {}; the session records {}",
+                if is_broken { "failed the test of" } else { "does not encode" },
                 wanted.label(),
                 used.label()
             );
@@ -213,8 +224,8 @@ impl EncoderHealth {
         self.support().backend
     }
 
-    /// (wanted, used) while the session records another codec than the settings ask for.
-    pub(crate) fn fallback(&self) -> Option<(VideoCodec, VideoCodec)> {
+    /// The fallback the session records in, if it does.
+    pub(crate) fn fallback(&self) -> Option<Fallback> {
         self.codecs.lock().unwrap_or_else(PoisonError::into_inner).fallback
     }
 

@@ -52,7 +52,7 @@ mod poll;
 mod report;
 mod stats_files;
 
-bsp_i18n::catalog!("en", "de");
+bsp_i18n::catalog!("en", "de", "es");
 
 use bsp_model::event::{self, EventDef};
 use bsp_model::game::{GameId, GameProfile, GameSource, ModeDef};

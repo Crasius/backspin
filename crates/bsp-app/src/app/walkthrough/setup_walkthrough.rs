@@ -5,10 +5,11 @@
 //! sees it, and General shows it again without changing what he chose.
 
 use bsp_i18n::Language;
-use bsp_ipc::CodecVerdict;
 use bsp_model::clip::VideoCodec;
+use bsp_model::control::codec_test::{CodecTests, CodecVerdict};
+use bsp_model::control::{CodecSupport, EncodeSupport, GpuInfo};
 use bsp_model::settings::{BufferStorage, LanguageChoice, OutputResolution, RateControl};
-use bsp_model::units::Bitrate;
+use bsp_model::units::{Bitrate, ByteSize};
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
@@ -23,16 +24,44 @@ use crate::app::ui_state::UiState;
 /// The welcome's way on.
 const SET_UP: &str = "Continue";
 
-/// The app on its first start, on a PC as `pc` makes it.
-fn first_start(name: &str, pc: impl FnOnce(&mut Parts)) -> Stage {
+const ALL_WORK: [Option<CodecVerdict>; 3] = [Some(CodecVerdict::Works); 3];
+
+/// The recorder's list with one card that offers every codec, as its test left them (AV1, HEVC,
+/// H.264); `running` is under test now.
+fn card([av1, hevc, h264]: [Option<CodecVerdict>; 3], running: Option<VideoCodec>) -> Vec<GpuInfo> {
+    vec![GpuInfo {
+        luid: 7,
+        name: "NVIDIA GeForce RTX 5070".to_owned(),
+        dedicated_memory: ByteSize::from_gib(12),
+        driver: 7,
+        is_default: true,
+        encode: EncodeSupport {
+            av1: CodecSupport::TenBit,
+            hevc: CodecSupport::TenBit,
+            h264: CodecSupport::EightBit,
+            tests: CodecTests { av1, hevc, h264, running },
+            ..EncodeSupport::default()
+        },
+    }]
+}
+
+/// The app on its first start, on a PC as `pc` makes it, whose recorder knows `gpus`.
+fn first_start_on(name: &str, gpus: Vec<GpuInfo>, pc: impl FnOnce(&mut Parts)) -> Stage {
     let world = World::new(name);
+    world.recorder.set_gpus(gpus);
     world.recorder.serve();
     let mut parts = world.parts();
     parts.ui_state.value.setup_seen = false;
     pc(&mut parts);
     let mut stage = world.start_with(parts);
+    stage.until("the recorder's GPUs", |app| app.settings.gpus().is_some());
     stage.settle();
     stage
+}
+
+/// The app on its first start, on a card that records every codec.
+fn first_start(name: &str) -> Stage {
+    first_start_on(name, card(ALL_WORK, None), |_| ())
 }
 
 fn press(stage: &mut Stage, label: &str) {
@@ -46,7 +75,7 @@ fn shows(stage: &Stage, label: &str) -> bool {
 
 #[test]
 fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
-    let mut stage = first_start("setup-first", |_| ());
+    let mut stage = first_start("setup-first");
     assert_eq!(stage.harness.query_all_by_label("Works").count(), 3, "the codec test ran");
     assert!(shots::save(&mut stage.harness, "setup-1-welcome").is_ok());
     press(&mut stage, SET_UP);
@@ -92,7 +121,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
 
 #[test]
 fn skipping_ends_it_for_good() {
-    let mut stage = first_start("setup-skip", |_| ());
+    let mut stage = first_start("setup-skip");
     press(&mut stage, "Skip");
     assert!(!shows(&stage, SET_UP));
     let mut again = stage.into_world().start();
@@ -102,20 +131,48 @@ fn skipping_ends_it_for_good() {
 
 #[test]
 fn a_driver_that_fails_a_codec_and_a_slow_monitor_get_other_settings_on_their_own() {
-    let mut stage = first_start("setup-pc", |parts| {
-        parts.machine.refresh_hz = Some(60);
-        parts.check_codec = |codec| {
-            Some(match codec {
-                VideoCodec::Av1 => CodecVerdict::Missing,
-                VideoCodec::Hevc => CodecVerdict::RecordingFailed,
-                VideoCodec::H264 => CodecVerdict::Works,
-            })
-        };
-    });
+    use CodecVerdict::{Missing, RecordingFailed, Works};
+    let gpus = card([Missing, RecordingFailed, Works].map(Some), None);
+    let mut stage = first_start_on("setup-pc", gpus, |parts| parts.machine.refresh_hz = Some(60));
     assert!(shows(&stage, "Failed") && shows(&stage, "Not on this card"));
     assert!(shots::save(&mut stage.harness, "setup-1-failed").is_ok());
     let recording = &stage.harness.state().settings.settings().recording;
     assert_eq!((recording.codec, recording.frame_rate), (VideoCodec::H264, 60));
+}
+
+/// The recorder tests by itself, codec by codec; the values follow once the last one is in.
+#[test]
+fn the_welcome_shows_the_recorders_test_live_and_the_values_wait_for_its_end() {
+    let testing = card([None; 3], Some(VideoCodec::Av1));
+    let mut stage = first_start_on("setup-live", testing, |_| ());
+    let codec = |stage: &Stage| stage.harness.state().settings.settings().recording.codec;
+    assert_eq!(stage.harness.query_all_by_label("Testing").count(), 3);
+    assert_eq!(codec(&stage), VideoCodec::Av1, "nothing is taken yet");
+    let hears = |stage: &mut Stage, gpus: Vec<GpuInfo>| {
+        stage.world.recorder.set_gpus(gpus.clone());
+        stage.until("the step", move |app| app.settings.gpus() == Some(gpus.as_slice()));
+        stage.settle();
+    };
+    let broken = Some(CodecVerdict::RecordingFailed);
+    hears(&mut stage, card([broken, None, None], Some(VideoCodec::Hevc)));
+    assert!(shows(&stage, "Failed"));
+    assert_eq!(stage.harness.query_all_by_label("Testing").count(), 2);
+    assert_eq!(codec(&stage), VideoCodec::Av1);
+    let works = Some(CodecVerdict::Works);
+    hears(&mut stage, card([broken, works, works], None));
+    assert_eq!(codec(&stage), VideoCodec::Hevc);
+}
+
+/// The recorder tests nothing beside a game: a first start then takes what the card offers when the
+/// setup ends.
+#[test]
+fn a_first_start_without_a_test_takes_what_the_card_offers_at_its_end() {
+    let mut stage = first_start_on("setup-untested", card([None; 3], None), |_| ());
+    let codec = |stage: &Stage| stage.harness.state().settings.settings().recording.codec;
+    assert_eq!(stage.harness.query_all_by_label("Not tested").count(), 3);
+    assert_eq!(codec(&stage), VideoCodec::Av1);
+    press(&mut stage, "Skip");
+    assert_eq!(codec(&stage), VideoCodec::Hevc);
 }
 
 #[test]
@@ -143,7 +200,7 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
 
 #[test]
 fn a_game_that_needs_a_step_is_set_up_on_the_page() {
-    let mut stage = first_start("setup-games", |_| ());
+    let mut stage = first_start("setup-games");
     press(&mut stage, SET_UP);
     press(&mut stage, "Next");
     press(&mut stage, "Next");
@@ -164,7 +221,7 @@ fn a_game_that_needs_a_step_is_set_up_on_the_page() {
 
 #[test]
 fn every_step_fits_the_smallest_window() {
-    let mut stage = first_start("setup-small", |_| ());
+    let mut stage = first_start("setup-small");
     let small = vec2(MINIMUM_WINDOW[0], MINIMUM_WINDOW[1]);
     let steps = [
         ("welcome", SET_UP),
@@ -184,7 +241,7 @@ fn every_step_fits_the_smallest_window() {
 
 #[test]
 fn a_preset_sets_the_picture_and_its_rate_in_one_press() {
-    let mut stage = first_start("setup-preset", |_| ());
+    let mut stage = first_start("setup-preset");
     press(&mut stage, SET_UP);
     stage.harness.get_by_role_and_label(Role::RadioButton, "720p, 30 FPS, 5\u{a0}Mbps").click();
     stage.settle();
@@ -201,7 +258,7 @@ fn a_preset_sets_the_picture_and_its_rate_in_one_press() {
 
 #[test]
 fn the_welcome_asks_for_the_language_and_speaks_it_at_once() {
-    let mut stage = first_start("setup-language", |_| ());
+    let mut stage = first_start("setup-language");
     stage.harness.get_by_role_and_label(Role::RadioButton, "Deutsch").click();
     stage.settle();
     assert!(shows(&stage, "Erst spielen. Dann clippen."));
@@ -214,7 +271,7 @@ fn the_welcome_asks_for_the_language_and_speaks_it_at_once() {
 
 #[test]
 fn an_info_mark_explains_a_setting_after_a_click() {
-    let mut stage = first_start("setup-info", |_| ());
+    let mut stage = first_start("setup-info");
     press(&mut stage, SET_UP);
     press(&mut stage, "What is this: Codec");
     assert!(shots::save(&mut stage.harness, "setup-2-info").is_ok());
@@ -227,7 +284,9 @@ fn an_info_mark_explains_a_setting_after_a_click() {
 
 #[test]
 fn the_disk_fills_the_place_two_columns_leave_empty() {
-    let mut stage = first_start("setup-disk", |_| ());
+    // Windows did not name the RAM: three parts.
+    let mut stage =
+        first_start_on("setup-disk", card(ALL_WORK, None), |parts| parts.machine.memory = None);
     press(&mut stage, SET_UP);
     stage.harness.set_size(egui::vec2(720.0, 480.0));
     stage.settle();
@@ -236,7 +295,7 @@ fn the_disk_fills_the_place_two_columns_leave_empty() {
 
 #[test]
 fn the_ram_says_when_the_buffer_is_better_in_it_and_when_on_the_ssd() {
-    let mut stage = first_start("setup-ram", |_| ());
+    let mut stage = first_start("setup-ram");
     press(&mut stage, SET_UP);
     press(&mut stage, "What is this: RAM");
     assert!(shots::save(&mut stage.harness, "setup-2-ram").is_ok());

@@ -26,6 +26,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::clip::copy::read_copies;
 use bsp_model::ids::ClipId;
+use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
 use super::lock::{self, ClipLock};
@@ -39,6 +40,9 @@ const COPIES_VERSION: u32 = 5;
 pub enum CopyPatch {
     /// Records the copy, in place of the entry of the same add-on and target.
     Record(ClipCopy),
+    /// Records `now` in the place of `was`, and only while the file still names that one: work on
+    /// an existing copy never brings back one the user deleted meanwhile.
+    Renew { was: ClipCopy, now: ClipCopy },
     /// Removes the entry of `addon` on `target`.
     Remove { addon: AddonId, target: String },
 }
@@ -46,7 +50,9 @@ pub enum CopyPatch {
 impl CopyPatch {
     fn names(&self) -> (&str, &str) {
         match self {
-            Self::Record(copy) => (copy.addon.as_str(), &copy.target),
+            Self::Record(copy) | Self::Renew { was: copy, .. } => {
+                (copy.addon.as_str(), &copy.target)
+            }
             Self::Remove { addon, target } => (addon.as_str(), target),
         }
     }
@@ -92,6 +98,15 @@ pub(super) fn patch_file(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -
     };
     let before = list.len();
     let (addon, target) = patch.names();
+    if let CopyPatch::Renew { was, now } = patch {
+        let holds = |entry: &Value| ClipCopy::deserialize(entry).is_ok_and(|held| held == *was);
+        let Some(entry) = list.iter_mut().find(|entry| holds(entry)) else { return Ok(false) };
+        *entry = serde_json::to_value(now).map_err(|e| bad(e.to_string()))?;
+        file.insert("copies".to_owned(), Value::Array(list));
+        raise_version(&mut file);
+        atomic::write_json(sidecar_path, &Value::Object(file))?;
+        return Ok(true);
+    }
     list.retain(|entry| !is_entry_of(entry, addon, target));
     let mut changed = converted || list.len() != before;
     if let CopyPatch::Record(copy) = patch {
@@ -135,7 +150,7 @@ pub fn patch_brought_back(
 }
 
 /// The sidecar field [`patch_brought_back`] writes.
-const BROUGHT_BACK: &str = "brought_back";
+pub(super) const BROUGHT_BACK: &str = "brought_back";
 
 /// The sidecar of `clip` at `sidecar_path` as the JSON object it is now; the caller holds the
 /// clip's lock.
@@ -157,7 +172,7 @@ fn read_object(sidecar_path: &Path, clip: ClipId) -> io::Result<Map<String, Valu
 const MOVED_FROM: &str = "moved_from";
 
 /// Takes `addon` out of the add-ons the clip was moved away from (module doc, A clip moved away).
-fn came_back(file: &mut Map<String, Value>, addon: &str) {
+pub(super) fn came_back(file: &mut Map<String, Value>, addon: &str) {
     if let Some(Value::Array(away)) = file.get_mut(MOVED_FROM) {
         away.retain(|held| held.as_str() != Some(addon));
         if away.is_empty() {
@@ -173,7 +188,7 @@ fn is_entry_of(entry: &Value, addon: &str, target: &str) -> bool {
 }
 
 /// A file older than the version with `copies` takes that version (module doc, The version).
-fn raise_version(file: &mut Map<String, Value>) {
+pub(super) fn raise_version(file: &mut Map<String, Value>) {
     let version = file.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version < u64::from(COPIES_VERSION) {
         file.insert("version".to_owned(), Value::from(COPIES_VERSION));

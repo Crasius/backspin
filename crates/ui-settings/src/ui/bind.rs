@@ -186,7 +186,6 @@ pub(crate) fn control(
         | RowId::QualityBy
         | RowId::Bitrate
         | RowId::FullChroma => video::video(ui, page, id, labels),
-        RowId::CodecCheck => video::codec_check(ui, page, name),
         RowId::SetUp => setup::row(ui, page),
         RowId::KeepLast
         | RowId::StartWithGame
@@ -233,6 +232,7 @@ pub(crate) fn control(
         | RowId::TileSize => general(ui, page, id, labels),
         RowId::OwnLicence
         | RowId::ThirdParty
+        | RowId::Translation(_)
         | RowId::LogFiles
         | RowId::SettingsFile
         | RowId::Activity => {

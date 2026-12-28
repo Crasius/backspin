@@ -1,0 +1,18 @@
+{
+  "fail": {
+    "missing": "Falta el archivo del clip. Devuélvelo a su carpeta para reproducirlo.",
+    "locked": "Otro programa tiene abierto el archivo del clip. Ciérralo e inténtalo de nuevo.",
+    "unreadable": "Windows no pudo leer el archivo del clip. Revisa la unidad e inténtalo de nuevo.",
+    "damaged": "El archivo del clip está dañado y no se puede reproducir.",
+    "unsupported": "Este clip usa un formato de video que Backspin no puede reproducir.",
+    "no_video": "El archivo del clip no tiene video.",
+    "decoder": "No se pudo decodificar el sonido de este clip."
+  },
+  "speed": {
+    "quarter": "0.25×",
+    "half": "0.5×",
+    "three_quarters": "0.75×",
+    "five_quarters": "1.25×",
+    "one_and_a_half": "1.5×"
+  }
+}

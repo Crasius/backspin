@@ -164,16 +164,35 @@ pub(crate) struct HeldParts {
 
 /// A stored object.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Stored {
     pub(crate) id: String,
+    /// What the upload called it, such as `Game/clip.mp4`; a label, not unique.
+    pub(crate) name: String,
     pub(crate) size: u64,
     pub(crate) etag: String,
+    #[serde(default, deserialize_with = "moment")]
+    pub(crate) created_at: Option<WallTime>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct StoredPage {
     pub(crate) objects: Vec<Stored>,
     pub(crate) next: Option<String>,
+}
+
+/// Where a small object is read from, one of many. The address is signed, so it is a secret: this
+/// type has no `Debug`.
+#[derive(Deserialize)]
+pub(crate) struct ObjectAddress {
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) size: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ObjectAddresses {
+    pub(crate) objects: Vec<ObjectAddress>,
 }
 
 /// Where an object is read from. The address is signed, so it is a secret: this type has no

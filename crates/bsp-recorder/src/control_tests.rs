@@ -13,6 +13,7 @@ use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram
 use bsp_model::addon::{AddonId, AddonSettings};
 use bsp_model::clip::ClipKind;
 use bsp_model::clip::overlay::KeySet;
+use bsp_model::control::codec_test::{CodecVerdict, TestedGpu};
 use bsp_model::control::{
     AnalogKeyboard, AnalogState, DeviceInfo, GpuInfo, MicLevel, Pipeline, PipelineCommand,
     PipelineEvent, PipelineSink, PipelineStatus,
@@ -22,11 +23,14 @@ use bsp_model::game::{
     SourceStatus,
 };
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{GameField, HotkeyAction, HotkeySettings, RecordingSettings, Settings};
+use bsp_model::settings::{
+    GameField, GpuChoice, HotkeyAction, HotkeySettings, RecordingSettings, Settings,
+};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::settings_file;
 
+use crate::control::codecs::check::{CodecCheck, Stop, TestCodecs};
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, PipelineStart, PresenceEvent, StartPipeline, VERSION,
 };
@@ -35,7 +39,9 @@ use crate::scratch::Scratch;
 use crate::tray::{MenuEntry, TrayIcon, TrayView};
 
 #[derive(Debug, PartialEq)]
-enum Call {
+pub(crate) enum Call {
+    /// The results of the codec test, sent when they are not empty.
+    Tested(Vec<TestedGpu>),
     Apply(Box<Settings>),
     Command(PipelineCommand),
     Shutdown,
@@ -87,9 +93,28 @@ impl Pipeline for FakePipeline {
         Vec::new()
     }
 
+    fn set_tested_gpus(&mut self, tested: &[TestedGpu]) {
+        if !tested.is_empty() {
+            self.record(Call::Tested(tested.to_vec()));
+        }
+    }
+
     fn shutdown(self: Box<Self>) {
         self.down.store(true, Ordering::SeqCst);
         self.record(Call::Shutdown);
+    }
+}
+
+/// A PC whose recorder finds no graphics card to test.
+pub(crate) struct NoCard;
+
+impl TestCodecs for NoCard {
+    fn card(&self, _gpu: Option<&GpuChoice>) -> Option<(String, u64)> {
+        None
+    }
+
+    fn test(&self, _check: &CodecCheck, _stop: &Stop) -> Option<CodecVerdict> {
+        None
     }
 }
 
@@ -170,7 +195,7 @@ fn saved_path() -> PathBuf {
     PathBuf::from(r"C:\clips\cs2\Counter-Strike 2 2026-11-06 21-30-15 Clip.mp4")
 }
 
-fn buffering() -> PipelineStatus {
+pub(crate) fn buffering() -> PipelineStatus {
     PipelineStatus {
         state: RecorderState::Buffering { game: GameId::new("cs2") },
         stats: PipelineStats { frames_captured: 42, ..PipelineStats::default() },
@@ -187,17 +212,17 @@ const GAME_PID: u32 = 4242;
 static NEXT_PIPE: AtomicU32 = AtomicU32::new(0);
 
 /// A running control loop with one connected app.
-struct Harness {
+pub(crate) struct Harness {
     clock: ManualClock,
     queue: ControlQueue,
-    calls: Receiver<Call>,
+    pub(crate) calls: Receiver<Call>,
     desktop: Receiver<DesktopCall>,
     events: Receiver<ClientEvent>,
     client: IpcClient,
     control: Option<JoinHandle<()>>,
-    scratch: Scratch,
+    pub(crate) scratch: Scratch,
     /// What every fake pipeline reports as its status.
-    status: Arc<Mutex<PipelineStatus>>,
+    pub(crate) status: Arc<Mutex<PipelineStatus>>,
     /// Whether the last pipeline start got the input log's reader.
     input_handed: Arc<AtomicBool>,
     /// Ends the running-programs listing that waits, with this list.
@@ -215,6 +240,18 @@ impl Harness {
 
     /// [`Self::start`] with `detected` as the games `games.json` held at start.
     fn start_with(tag: &str, failing_starts: u32, detected: Vec<DetectedGame>) -> Self {
+        Self::start_on(tag, failing_starts, detected, (Arc::new(NoCard), Vec::new()), buffering())
+    }
+
+    /// The loop with the codec tester and the earlier results `codecs`, whose pipeline reports
+    /// `status` from its start.
+    pub(crate) fn start_on(
+        tag: &str,
+        failing_starts: u32,
+        detected: Vec<DetectedGame>,
+        (codecs, tested): (Arc<dyn TestCodecs>, Vec<TestedGpu>),
+        status: PipelineStatus,
+    ) -> Self {
         let scratch = Scratch::new(tag);
         let clock = ManualClock::new(
             Timestamp::from_hns(10_000_000),
@@ -229,7 +266,7 @@ impl Harness {
             IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(&shared_clock))).unwrap();
         let (calls_tx, calls) = mpsc::channel();
         let (desktop_tx, desktop) = mpsc::channel();
-        let status = Arc::new(Mutex::new(buffering()));
+        let status = Arc::new(Mutex::new(status));
         let reported = Arc::clone(&status);
         let down = Arc::new(AtomicBool::new(false));
         let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down: Arc::clone(&down) };
@@ -264,6 +301,8 @@ impl Harness {
             notices: Some(server.notices().clone()),
             desktop: Box::new(fake_desktop),
             start,
+            codecs,
+            tested,
             input: Some(InputLog::start(shared_now, TimeSpan::from_secs(120)).1),
             programs: Arc::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
@@ -295,7 +334,7 @@ impl Harness {
     }
 
     /// The next notice that matches, skipping status broadcasts and others in between.
-    fn notice(&self, wanted: impl Fn(&Notice) -> bool) -> Notice {
+    pub(crate) fn notice(&self, wanted: impl Fn(&Notice) -> bool) -> Notice {
         loop {
             match self.events.recv().unwrap() {
                 ClientEvent::Notice(notice) if wanted(&notice) => return notice,
@@ -309,11 +348,11 @@ impl Harness {
         self.notice(|n| matches!(n, Notice::Status { .. }))
     }
 
-    fn send(&self, command: &Command) {
+    pub(crate) fn send(&self, command: &Command) {
         self.client.send(command).unwrap();
     }
 
-    fn push(&self, msg: ControlMsg) {
+    pub(crate) fn push(&self, msg: ControlMsg) {
         self.queue.push(msg).unwrap();
     }
 
@@ -361,6 +400,11 @@ impl Harness {
             Call::Command(PipelineCommand::RememberedGames(games)) => games,
             other => panic!("expected the remembered games, got {other:?}"),
         }
+    }
+
+    /// Waits for the end of a loop that was told to stop.
+    pub(crate) fn gone(mut self) {
+        self.control.take().unwrap().join().unwrap();
     }
 
     /// Asks the loop to stop and checks that the pipeline was shut down exactly once, before the

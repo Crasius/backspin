@@ -7,9 +7,11 @@
 //!
 //! - [`upload`]: [`Transfer::upload_file`] sends one file through the journal, resumes it and
 //!   verifies it.
-//! - [`clip`]: [`Transfer::upload_clip`] sends a clip's video, then its picture, then its sidecar,
-//!   and returns the copy the caller records in the sidecar. The sidecar goes last, so a sidecar
-//!   in the bucket means the clip beside it is whole.
+//! - [`clip`]: [`Transfer::upload_clip`] sends a clip's video, then its picture, its input track
+//!   and its sidecar, and returns the copy the caller records in the sidecar. The sidecar goes
+//!   last, so a sidecar in the bucket means the clip beside it is whole.
+//! - [`later`]: [`Transfer::upload_beside`] sends what changed beside a video that is up.
+//! - `small`: how the files beside a video go.
 //! - [`download`]: [`Transfer::download`] brings a clip's video back: ranged reads into a temp
 //!   file beside the target path, checked against the copy's size and `ETag`, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
@@ -31,10 +33,12 @@ mod book;
 pub mod clip;
 pub mod download;
 pub mod lanes;
+pub mod later;
 pub mod leftovers;
 pub mod parts;
 pub mod release;
 pub mod retry;
+mod small;
 pub mod upload;
 
 use std::fmt;
@@ -50,6 +54,7 @@ use bsp_model::units::ByteSize;
 pub use clip::ClipUpload;
 pub use download::Downloaded;
 pub use lanes::{CONNECTIONS, Lane, Lanes};
+pub use later::BesideUpload;
 pub use leftovers::{abort_leftovers, sweep_leftovers};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, release_video, still_holds};
@@ -144,10 +149,19 @@ impl<'a> Transfer<'a> {
         upload::Uploading(self).upload_file(upload)
     }
 
-    /// Uploads a clip: its video, then its picture, then its sidecar ([`clip`]).
+    /// Uploads a clip: its video, then its picture, its input track and its sidecar ([`clip`]).
     /// The copy is the caller's to record in the sidecar; the journal goes after that.
     pub fn upload_clip(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
         clip::UploadingClip(upload::Uploading(self)).upload_clip(clip)
+    }
+
+    /// Uploads what changed beside a video that is up ([`later`]): the copy with the files that
+    /// went, and why the others did not.
+    pub fn upload_beside(
+        &self,
+        upload: &BesideUpload<'_>,
+    ) -> (CloudCopy, Result<(), TransferError>) {
+        later::upload_beside(self, upload)
     }
 
     /// Downloads the video of `copy` to `dest` ([`download`]). On any failure `dest` is as it
@@ -262,7 +276,7 @@ mod tests {
     /// its log line stays English.
     #[test]
     fn a_kept_cause_follows_a_switch_of_the_language() {
-        let [english, german] = &LANGUAGES;
+        let [english, german, ..] = &LANGUAGES;
         let (what, why) = (text!("call.part"), text!("why.no_connection"));
         let cause = TransferError::from(TargetError::of_call(Problem::Unreachable, what, why));
         let kept = cause.words();

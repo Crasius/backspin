@@ -2,7 +2,7 @@
 //!
 //! - **The welcome** asks for the language and fills the window: the mark draws itself, one line says what Backspin does with
 //!   the key that does it, a strip shows it (the last stretch of a session, and the clip the key
-//!   takes out of it, back from now), and beside the words the codec test runs live, so a driver
+//!   takes out of it, back from now), and beside the words stands the recorder's codec test, live, so a driver
 //!   that fails a codec shows before the first game instead of as a lost clip.
 //! - **Your PC**: what suits it is set already (`ui_settings::recommended`), and the presets are one
 //!   press. **Sound, clips and app**, and **the games** with auto clips. The rows are the settings'
@@ -20,15 +20,15 @@
 mod tips;
 
 use bsp_i18n::{Text, t, text};
-use bsp_ipc::CodecVerdict;
 use bsp_model::clip::VideoCodec;
+use bsp_model::control::codec_test::CodecVerdict;
 use bsp_model::settings::HotkeyAction;
 use egui::accesskit::Role;
 use egui::{
     Align, Align2, Color32, Context, FontId, Layout, Rect, Response, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use ui_settings::{CodecTest, SettingsPage, SetupPage, codec_check, quick, recommended};
+use ui_settings::{CodecTest, SettingsPage, SetupPage, codec_test, quick, recommended};
 use ui_theme::text::wrapped;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
@@ -127,9 +127,8 @@ pub enum Asked {
     Next,
 }
 
-/// Shows the setup again: it tests the codecs and changes nothing on its own.
+/// Shows the setup again: it changes nothing on its own.
 pub fn again(app: &mut App) {
-    codec_check::start(&mut app.settings);
     app.setup = Some(Step::Welcome(None));
 }
 
@@ -145,6 +144,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     if app.setup.is_none() {
         app.ui_state.setup_seen = true;
         tips::forget(ctx);
+        recommended::setup_ended(&mut app.settings);
         // The setup has no Apply: its last button is it.
         if quick::is_held(&app.settings) {
             quick::apply_held(&mut app.settings, ctx.input(|input| input.time));
@@ -289,7 +289,7 @@ fn codecs(ui: &mut Ui, settings: &SettingsPage) {
     let palette = theme::palette(ui.ctx());
     panel::card(ui, Some(t!("welcome.card")), |ui, rows| {
         for (codec, good_for, how) in CODECS {
-            let (word, icon, ink) = match codec_check::result(settings, codec) {
+            let (word, icon, ink) = match codec_test(settings, codec) {
                 CodecTest::Running => (t!("welcome.testing"), None, palette.text_secondary),
                 CodecTest::NotTested => {
                     (t!("welcome.not_tested"), Some(icons::CIRCLE), palette.text_secondary)

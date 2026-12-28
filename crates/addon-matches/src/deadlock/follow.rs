@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bsp_i18n::{Kept, kept, language};
 
+use super::shop::{self, Items};
 use super::summary::{self, Heroes, Summary};
 use super::{GAME, NO_MATCH, Played, accounts, art, folder, is_silent};
+use crate::build::Build;
 use crate::feeds::Feed;
 use crate::{Desk, Mail, now};
 
@@ -33,6 +35,8 @@ impl State {
 pub struct Brought {
     /// The heroes by the tag of their language, where they were missing.
     heroes: Vec<(&'static str, Heroes)>,
+    /// The items in the app's language, where the match had one that was not known.
+    items: Option<(&'static str, Items)>,
     of_match: Option<(i64, (Summary, Feed, i64))>,
 }
 
@@ -41,6 +45,8 @@ struct Wanted {
     of_match: Option<Played>,
     /// The heroes known already, in any language.
     heroes: Heroes,
+    /// The items known already in the app's language.
+    items: Items,
     /// The languages to bring them in, the app's last.
     names: Vec<&'static str>,
     /// The switch is still on.
@@ -61,12 +67,16 @@ impl Wanted {
             return brought;
         }
         let accounts: Vec<i64> = accounts(&self.game).into_iter().map(|(_, id)| id).collect();
-        let read = |text: &[u8], heroes: &Heroes| {
-            let told = summary::read(text, &accounts, Some(of.ended - of.started), heroes);
+        let read = |text: &[u8], known: (&Heroes, &Items)| {
+            let told = summary::read(text, &accounts, Some(of.ended - of.started), known);
             told.ok_or_else(|| "it does not read".to_owned())
         };
         let told = summary::ask(&summary::path(of.id)).and_then(|text| {
-            let told = read(&text, &self.heroes)?;
+            let mut told = read(&text, (&self.heroes, &self.items))?;
+            if !told.0.has_items {
+                self.ask_items(&mut brought);
+                told = read(&text, (&self.heroes, &self.items))?;
+            }
             // A match kept without a name would stay so: a hero may be newer than the list.
             if shown(&told.0, &told.1).all(|id| self.heroes.contains_key(&id)) {
                 return Ok(told);
@@ -78,7 +88,7 @@ impl Wanted {
             if self.heroes.is_empty() {
                 return Err("no heroes".to_owned());
             }
-            read(&text, &self.heroes)
+            read(&text, (&self.heroes, &self.items))
         });
         match told {
             Ok(told) => {
@@ -88,11 +98,30 @@ impl Wanted {
                 if let Err(error) = art::fetch(&self.folder, &self.game, heroes, told.0.hero) {
                     tracing::warn!("The heroes' pictures were not copied: {error}");
                 }
+                let had = told.1.build.iter().flat_map(Build::items);
+                let had = had.filter_map(|id| Some((id, self.items.get(&id)?.as_ref()?)));
+                if let Err(error) = art::fetch_items(&self.folder, &self.game, had) {
+                    tracing::warn!("The items' pictures were not copied: {error}");
+                }
                 brought.of_match = Some((of.id, told));
             }
             Err(error) => tracing::info!("Deadlock's match {} is not told yet: {error}", of.id),
         }
         brought
+    }
+
+    fn ask_items(&mut self, brought: &mut Brought) {
+        if !self.is_on.load(Ordering::Relaxed) {
+            return;
+        }
+        let tag = language().tag;
+        match shop::items(&summary::ask, tag) {
+            Ok(list) => {
+                self.items.clone_from(&list);
+                brought.items = Some((tag, list));
+            }
+            Err(error) => tracing::info!("Deadlock's items were not told: {error}"),
+        }
     }
 
     fn ask_heroes(&mut self, tag: &'static str, brought: &mut Brought) {
@@ -152,9 +181,10 @@ impl Desk {
             games.asked(id, now());
         }
         let heroes = games.heroes().cloned().unwrap_or_default();
+        let items = games.shop();
         let folder = games.folder().to_owned();
         let is_on = Arc::clone(&self.deadlock.is_on);
-        let wanted = Wanted { of_match, heroes, names, is_on, game, folder };
+        let wanted = Wanted { of_match, heroes, items, names, is_on, game, folder };
         let post = self.post.clone();
         // Fails only once the program ends.
         let bring = move || drop(post.send(Mail::Deadlock(Box::new(wanted.bring()))));
@@ -172,6 +202,9 @@ impl Desk {
         let is_new = !brought.heroes.is_empty() || brought.of_match.is_some();
         for (tag, heroes) in brought.heroes {
             self.keep(|known| known.deadlock.name(tag, heroes));
+        }
+        if let Some((tag, items)) = brought.items {
+            self.keep(|known| known.deadlock.sell(tag, items));
         }
         if let Some((id, told)) = brought.of_match {
             tracing::info!("Deadlock's match {id} is told.");
@@ -253,11 +286,15 @@ mod tests {
         let folder = known.deadlock.folder().to_owned();
         let names = known.deadlock.lacks_names(now());
         let heroes = known.deadlock.heroes().cloned().unwrap_or_default();
+        let items = known.deadlock.shop();
         println!("{of_match:?} in {}, names {names:?}", language().tag);
-        let brought =
-            Wanted { of_match, heroes, names, is_on: Arc::new(true.into()), game, folder }.bring();
+        let is_on = Arc::new(true.into());
+        let brought = Wanted { of_match, heroes, items, names, is_on, game, folder }.bring();
         for (tag, heroes) in brought.heroes {
             known.deadlock.name(tag, heroes).unwrap();
+        }
+        if let Some((tag, items)) = brought.items {
+            known.deadlock.sell(tag, items).unwrap();
         }
         if let Some((id, told)) = brought.of_match {
             known.deadlock.take(id, told).unwrap();

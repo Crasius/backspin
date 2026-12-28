@@ -332,6 +332,18 @@ impl Library {
         self
     }
 
+    /// How the user arranged the page: the app keeps it across starts.
+    pub fn panes(&self) -> ui::Panes {
+        self.state.panes
+    }
+
+    /// The page arranged as the app kept it.
+    #[must_use]
+    pub fn with_panes(mut self, panes: ui::Panes) -> Self {
+        self.state.panes = panes;
+        self
+    }
+
     /// Draws what the page shows over another view (the quick-add popover over the Viewer):
     /// the app calls it after that view, in each frame the page itself is not drawn.
     pub fn show_over(&mut self, ui: &mut Ui, view: &mut View<'_>) {

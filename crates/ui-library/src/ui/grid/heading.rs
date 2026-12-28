@@ -4,8 +4,6 @@
 //! A match's small pictures (what was built in it) stand after its facts, each naming itself under
 //! the pointer. Where the room ends, whole sets are left out: half of one would read as all of it.
 
-use std::path::PathBuf;
-
 use egui::{Color32, Id, Rect, Role, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme;
@@ -24,10 +22,6 @@ const HEADING_GAP: f32 = tokens::GAP_10;
 const BASELINE_SHARE: f32 = 0.8;
 /// The least room after a match's words for the rule to show (our own number).
 const LEAST_RULE: f32 = 24.0;
-/// A small picture's side, the room between two and the room between sets (our own numbers).
-const PIECE: f32 = 24.0;
-const PIECES_GAP: f32 = 2.0;
-const SETS_GAP: f32 = tokens::GAP_10;
 
 /// A day's heading: its name in 15/600 and its count in 13 px secondary, on one baseline 10
 /// apart; a screen reader moves through the wall by its days.
@@ -81,7 +75,7 @@ fn day_line(ui: &Ui, rect: Rect, id: Id, section: &Section) {
     }
     let (count_at, count) = words(&section.count, TypeRole::Body, palette.text_secondary);
     if let Some(group) = group {
-        left = pieces(ui, rect, (id, left), &group.pictures);
+        left = card::portrait::sets(ui, rect, (id, left), &group.pictures);
     }
     if group.is_some() && rect.right() - left >= LEAST_RULE {
         let rule = Stroke::new(1.0, palette.line);
@@ -91,39 +85,6 @@ fn day_line(ui: &Ui, rect: Rect, id: Id, section: &Section) {
     let down = (name.size().y - count.size().y) * BASELINE_SHARE;
     ui.painter().galley(pos2(name_at, top), name, palette.text_primary);
     ui.painter().galley(pos2(count_at, top + down), count, palette.text_secondary);
-}
-
-/// Paints the sets of small pictures from `left` on in `rect`, as many as fit whole; where they end.
-/// They stand on a dark ground of their own: augments are drawn white for one.
-fn pieces(ui: &Ui, rect: Rect, (id, mut left): (Id, f32), sets: &[Vec<(PathBuf, String)>]) -> f32 {
-    let mut number = 0_usize;
-    for set in sets {
-        let set: Vec<_> = set
-            .iter()
-            .filter_map(|(file, name)| Some((card::portrait::texture(ui.ctx(), file)?, name)))
-            .collect();
-        #[expect(clippy::cast_precision_loss, reason = "a match has a few pictures")]
-        let width = set.len() as f32 * (PIECE + PIECES_GAP);
-        if left + width > rect.right() {
-            break;
-        }
-        for (picture, name) in &set {
-            let at = pos2(left, rect.center().y - PIECE / 2.0);
-            let at = Rect::from_min_size(at, Vec2::splat(PIECE));
-            let response = ui.interact(at, id.with(("piece", number)), Sense::hover());
-            response.widget_info(|| WidgetInfo::labeled(Role::Image, true, name.as_str()));
-            response.on_hover_text(name.as_str());
-            let ground = Color32::from_black_alpha(card::PILL_ALPHA);
-            ui.painter().rect_filled(at, tokens::RADIUS_TILE, ground);
-            egui::Image::new(picture).corner_radius(tokens::RADIUS_TILE).paint_at(ui, at);
-            left = at.right() + PIECES_GAP;
-            number += 1;
-        }
-        if !set.is_empty() {
-            left += SETS_GAP - PIECES_GAP;
-        }
-    }
-    left
 }
 
 /// The sticky day line over the wall's top while scrolled down, naming day `day`.

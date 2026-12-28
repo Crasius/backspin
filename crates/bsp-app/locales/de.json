@@ -331,6 +331,7 @@
     "tip": "Einstellungen (Strg+,)"
   },
   "sidebar": {
+    "width": "Breite der Seitenleiste",
     "back": "Zurück zu den Clips",
     "none_found": "Kein Bereich passt",
     "addons": "Add-ons",

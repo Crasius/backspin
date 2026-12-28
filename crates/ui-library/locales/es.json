@@ -241,6 +241,7 @@
     "lies_in": "En {folder}"
   },
   "collections": {
+    "width": "Ancho de las colecciones",
     "title": "Colecciones",
     "all": "Todos los clips",
     "all_count": "Todos los clips, {count}",
@@ -297,6 +298,7 @@
     "loading": "Cargando clips…"
   },
   "details": {
+    "width": "Ancho de los detalles del clip",
     "title": "Detalles del clip",
     "close": "Cerrar detalles",
     "name_label": "Nombre",
@@ -358,6 +360,8 @@
     "line": "Partidas en una línea"
   },
   "history": {
+    "play": "Abrir la jugada de la partida",
+    "by_game": "Separar por juego",
     "title": "Historial de partidas",
     "count": "Historial de partidas, {count, plural, one {1 partida} many {{count} partidas} other {{count} partidas}}",
     "search": "Buscar partidas",

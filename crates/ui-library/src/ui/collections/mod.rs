@@ -26,6 +26,7 @@ mod drag_out;
 mod drop;
 mod head;
 pub(super) mod history;
+pub(super) mod panes;
 mod quick;
 mod rail;
 pub(super) mod rows;
@@ -36,7 +37,7 @@ use std::collections::HashSet;
 use bsp_i18n::t;
 use bsp_model::collection::{CollectionId, Collections};
 use bsp_model::ids::ClipId;
-use egui::{Key, Modifiers, Rect, Ui};
+use egui::{Key, Modifiers, Rangef, Rect, Ui};
 use ui_theme::keys;
 use ui_theme::theme::tokens;
 
@@ -48,11 +49,13 @@ pub(super) use drag_out::hand_over;
 pub(super) use head::{HEAD_HEIGHT, empty_state, show as show_head};
 pub(super) use quick::place;
 
-/// The rail's width with its line (248).
+/// The rail's width with its line (248), until the user drags its edge.
 pub const RAIL_WIDTH: f32 = 248.0;
 /// The least width the wall keeps beside the rail (our own number: two tiles of the smallest
 /// column rule); a window narrower than that leaves the rail out until there is room.
-const WALL_LEAST: f32 = 440.0;
+pub(super) const WALL_LEAST: f32 = 440.0;
+/// The narrowest and the widest the user may drag the rail (our own numbers).
+pub(super) const RAIL_RANGE: Rangef = Rangef { min: 180.0, max: 480.0 };
 
 /// What the collections' view keeps between frames.
 #[derive(Default)]
@@ -92,19 +95,21 @@ pub(crate) enum Dragged {
 }
 
 /// The rail's rect at the left of `full` and the rest, while it is open and the wall keeps its
-/// least width beside it (and beside the details panel, `panel` wide).
-pub(super) fn split(full: Rect, state: &State, panel: f32) -> (Option<Rect>, Rect) {
-    let fits = full.width() - panel - RAIL_WIDTH >= WALL_LEAST;
-    if state.is_closed || !fits {
+/// least width beside it (and beside the details panel, `panel` wide). A rail dragged `width` wide
+/// gives up what is more than its first width before it goes.
+pub(super) fn split(full: Rect, state: &State, (width, panel): (f32, f32)) -> (Option<Rect>, Rect) {
+    if state.is_closed || !has_room(full, (width, panel)) {
         return (None, full);
     }
-    let (rail, rest) = full.split_left_right_at_x(full.left() + RAIL_WIDTH);
+    let (rail, rest) = full.split_left_right_at_x(
+        full.left() + RAIL_RANGE.clamp(width).min(full.width() - panel - WALL_LEAST),
+    );
     (Some(rail), rest)
 }
 
 /// Whether the rail would show if it were open: the head offers its button while it does not.
-pub(super) fn has_room(full: Rect, panel: f32) -> bool {
-    full.width() - panel - RAIL_WIDTH >= WALL_LEAST
+pub(super) fn has_room(full: Rect, (width, panel): (f32, f32)) -> bool {
+    full.width() - panel - RAIL_RANGE.clamp(width).min(RAIL_WIDTH) >= WALL_LEAST
 }
 
 /// Draws the rail into `rect`.

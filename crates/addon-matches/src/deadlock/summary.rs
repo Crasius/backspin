@@ -1,7 +1,7 @@
 //! What a Deadlock match was, from Valve's summary of it. The game keeps none on this PC, so it
 //! comes from deadlock-api.com, a service of the community, by the match's number alone: no
-//! account, no name of the user and no clip leave this PC. The list of the heroes is asked for in
-//! the languages it is shown in. Which of the players is the user is found here, by
+//! account, no name of the user and no clip leave this PC. The lists of the heroes and of the items
+//! ([`super::shop`]) are asked for in the languages they are shown in. Which of the players is the user is found here, by
 //! the accounts the game keeps files of.
 
 use std::collections::BTreeMap;
@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use bsp_cloud::http;
 use serde::{Deserialize, Serialize};
 
+use super::shop::Items;
 use crate::build::Build;
 use crate::feeds::{Feed, Fight};
 
@@ -39,6 +40,9 @@ pub struct Summary {
     pub rounds: Option<(usize, usize)>,
     /// The best player of the match.
     pub is_mvp: bool,
+    /// Whether the user's items are told by name; not in a file from before they were kept.
+    #[serde(default)]
+    pub has_items: bool,
 }
 
 /// A hero, as the service lists them.
@@ -74,15 +78,20 @@ pub fn path(id: i64) -> String {
     format!("/matches/{id}/metadata")
 }
 
-type Get<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
+pub type Get<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
-/// The heroes in the language `tag`.
-pub fn heroes(get: Get<'_>, tag: &str) -> Result<Heroes, String> {
-    let spoken = match tag {
+/// The service's word for the language `tag`.
+pub fn spoken(tag: &str) -> &'static str {
+    match tag {
         "de" => "german",
         "es" => "latam",
         _ => "english",
-    };
+    }
+}
+
+/// The heroes in the language `tag`.
+pub fn heroes(get: Get<'_>, tag: &str) -> Result<Heroes, String> {
+    let spoken = spoken(tag);
     let list = get(&format!("/assets/heroes?only_active=true&language={spoken}"))?;
     let list: Vec<Listed> = serde_json::from_slice(&list).map_err(|error| error.to_string())?;
     // ".../heroes/archer_sm.png" is "archer_sm" in the package.
@@ -127,7 +136,7 @@ pub fn read(
     text: &[u8],
     accounts: &[i64],
     length: Option<i64>,
-    heroes: &Heroes,
+    (heroes, items): (&Heroes, &Items),
 ) -> Option<(Summary, Feed, i64)> {
     let told: Told = serde_json::from_slice(text).ok()?;
     let of = told.match_info;
@@ -149,6 +158,7 @@ pub fn read(
         won: is_scored.then_some(of.winning_team == me.team),
         rounds: (!rounds.is_empty()).then(|| (own, rounds.len() - own)),
         is_mvp: me.mvp_rank == Some(1),
+        has_items: me.items.iter().all(|one| items.contains_key(&one.item_id)),
     };
     let hero = |slot: i64| {
         of.players.iter().find(|player| player.slot == slot).map(|player| player.hero_id)
@@ -175,8 +185,12 @@ pub fn read(
     fights.sort_by_key(|fight| fight.at);
     let ids = fights.iter().flat_map(|fight| fight.killer.into_iter().chain([fight.victim]));
     let names = ids.filter_map(|id| Some((id, heroes.get(&id)?.name.clone()))).collect();
+    let had = me.items.iter().filter(|one| one.sold_time_s == 0).filter_map(|one| {
+        let item = items.get(&one.item_id)?.as_ref()?;
+        Some((one.item_id, item.name.clone()))
+    });
     let damage = me.stats.last().map_or(0, |last| last.player_damage);
-    let feed = Feed { names, fights, build: Some(Build::of_damage(damage)) };
+    let feed = Feed { names, fights, build: Some(Build::of(damage, had)) };
     Some((summary, feed, of.start_time * 1000))
 }
 
@@ -254,6 +268,16 @@ struct Player {
     death_details: Vec<Death>,
     #[serde(default)]
     stats: Vec<Stats>,
+    #[serde(default)]
+    items: Vec<Bought>,
+}
+
+/// An item or an ability; one that was sold, or that went into a better one, has the time of it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Bought {
+    item_id: i64,
+    sold_time_s: i64,
 }
 
 #[derive(Default, Deserialize)]
@@ -278,6 +302,7 @@ struct Round {
 
 #[cfg(test)]
 pub mod tests {
+    use super::super::shop::tests::shop;
     use super::*;
 
     /// A real match of Street Brawl, with made-up accounts and only what is read.
@@ -291,7 +316,9 @@ pub mod tests {
         "players": [
             {"account_id": 11, "player_slot": 1, "team": 0, "hero_id": 17, "kills": 5,
              "deaths": 0, "assists": 7, "mvp_rank": 1,
-             "stats": [{"player_damage": 900}, {"player_damage": 11608}]},
+             "stats": [{"player_damage": 900}, {"player_damage": 11608}],
+             "items": [{"item_id": 8, "sold_time_s": 386}, {"item_id": 7, "sold_time_s": 0},
+                       {"item_id": 9, "sold_time_s": 0}, {"item_id": 8, "game_time_s": 400}]},
             {"account_id": 12, "player_slot": 5, "team": 1, "hero_id": 52, "mvp_rank": null,
              "death_details": [
                 {"game_time_s": 354, "killer_player_slot": 1},
@@ -316,7 +343,7 @@ pub mod tests {
 
     #[test]
     fn a_match_is_told_for_the_user_alone() {
-        let read = |accounts: &[i64]| read(MATCH.as_bytes(), accounts, None, &heroes());
+        let read = |accounts: &[i64]| read(MATCH.as_bytes(), accounts, None, (&heroes(), &shop()));
         let (summary, feed, start) = read(&[99, 11]).unwrap();
         let expected = Summary {
             hero: 17,
@@ -328,15 +355,21 @@ pub mod tests {
             won: Some(true),
             rounds: Some((3, 0)),
             is_mvp: true,
+            has_items: true,
         };
         assert_eq!((summary, start), (expected, 1_798_314_295_000));
-        assert_eq!(feed.build.unwrap().damage().as_deref(), Some("11.6k damage"));
+        let build = feed.build.unwrap();
+        assert_eq!(build.damage().as_deref(), Some("11.6k damage"));
+        assert_eq!(build.items().collect::<Vec<_>>(), [7, 8], "neither the sold nor the ability");
+        let nothing = Items::new();
+        let bare = super::read(MATCH.as_bytes(), &[11], None, (&heroes(), &nothing)).unwrap();
+        assert!(!bare.0.has_items, "they are asked for");
         assert_eq!(feed.names.into_values().collect::<Vec<_>>(), ["Talon", "Mirage"]);
         let (other, feed, _) = read(&[12]).unwrap();
         assert_eq!((other.won, other.rounds), (Some(false), Some((0, 3))));
         assert!(feed.fights.iter().all(|fight| fight.kind == "death"));
         assert!(read(&[99]).is_none(), "no account of this PC played it");
-        assert!(super::read(b"<html>", &[11], None, &heroes()).is_none());
+        assert!(super::read(b"<html>", &[11], None, (&heroes(), &shop())).is_none());
     }
 
     /// The times Backspin saw the same five kills on the screen, in milliseconds after the start
@@ -345,7 +378,7 @@ pub mod tests {
     fn each_kill_lies_where_the_screen_showed_it() {
         let seen = [188_221, 219_720, 340_816, 359_616, 482_321];
         for length in [Some(559_000), None, Some(9_000_000)] {
-            let (_, feed, _) = read(MATCH.as_bytes(), &[11], length, &heroes()).unwrap();
+            let (_, feed, _) = read(MATCH.as_bytes(), &[11], length, (&heroes(), &shop())).unwrap();
             let kills: Vec<i64> = feed.fights.iter().map(|fight| fight.at).collect();
             assert_eq!(kills, [187_000, 219_000, 340_000, 359_000, 481_000]);
             for (seen, at) in seen.iter().zip(kills) {
@@ -357,7 +390,7 @@ pub mod tests {
     #[test]
     fn a_match_that_was_not_scored_has_no_result() {
         let text = MATCH.replace(r#""not_scored": false"#, r#""not_scored": true"#);
-        let (summary, ..) = read(text.as_bytes(), &[11], None, &heroes()).unwrap();
+        let (summary, ..) = read(text.as_bytes(), &[11], None, (&heroes(), &shop())).unwrap();
         assert_eq!(summary.won, None);
     }
 
@@ -367,7 +400,7 @@ pub mod tests {
         for part in ["\"duration_s\": 549", "\"round_duration_s\": 184", "\"game_time_s\": 187"] {
             let (name, _) = part.split_once(": ").unwrap();
             let text = MATCH.replace(part, &format!("{name}: {huge}"));
-            assert!(read(text.as_bytes(), &[11], None, &heroes()).is_none(), "{name}");
+            assert!(read(text.as_bytes(), &[11], None, (&heroes(), &shop())).is_none(), "{name}");
         }
     }
 

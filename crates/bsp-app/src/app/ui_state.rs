@@ -23,8 +23,9 @@ use ui_base::platform::{PlacedWindow, WindowPlacement};
 use ui_base::runtime::Spawner;
 use ui_editor::{Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
-use ui_library::{Library, Sources};
+use ui_library::{Library, Panes, Sources};
 use ui_settings::Backdrops;
+use ui_theme::theme::tokens;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +44,10 @@ pub struct UiState {
     pub details_open: bool,
     /// The library's collections rail stands open (Ctrl+B).
     pub collections_rail: bool,
+    /// The widths of the library's side panels and how its match history stands.
+    pub panes: Panes,
+    /// The width of the Settings page's sidebar.
+    pub sidebar: f32,
     /// The collections whose wall leaves out their sub-collections' clips.
     pub without_sub_collections: Vec<CollectionId>,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
@@ -64,6 +69,8 @@ impl Default for UiState {
             playback: Playback::default(),
             details_open: false,
             collections_rail: true,
+            panes: Panes::default(),
+            sidebar: tokens::SIDEBAR_WIDTH,
             without_sub_collections: Vec::new(),
             overlay_backdrops: Backdrops::default(),
             setup_seen: true,
@@ -81,6 +88,8 @@ impl UiState {
             || !self.library.same_kept(&other.library)
             || self.details_open != other.details_open
             || self.collections_rail != other.collections_rail
+            || self.panes != other.panes
+            || self.sidebar.to_bits() != other.sidebar.to_bits()
             || self.without_sub_collections != other.without_sub_collections
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
@@ -111,6 +120,7 @@ impl UiState {
         Library::new(sources, self.library.clone())
             .with_details_open(self.details_open)
             .with_rail(self.collections_rail, self.without_sub_collections.clone())
+            .with_panes(self.panes)
     }
 }
 
@@ -376,6 +386,7 @@ mod tests {
                 speed: Speed::ALL[5],
                 snap: false,
                 loops: true,
+                ..Playback::default()
             },
             details_open: true,
             ..UiState::default()
@@ -409,16 +420,35 @@ mod tests {
     {
         let saved = UiState::default();
         let mut state = saved.clone();
-        state.playback =
-            Playback { volume: 0.4, muted: true, speed: Speed::ALL[5], snap: false, loops: true };
+        state.playback = Playback {
+            volume: 0.4,
+            muted: true,
+            speed: Speed::ALL[5],
+            snap: false,
+            loops: true,
+            ..Playback::default()
+        };
         assert!(saved.differs(&state), "a changed level, speed, snap or loop is written");
         let looping =
             UiState { playback: Playback { loops: true, ..saved.playback }, ..saved.clone() };
         assert!(saved.differs(&looping), "Trim's Loop is written");
+        let mut wider = saved.clone();
+        wider.panes.rail = 300.0;
+        assert!(
+            saved.differs(&wider) && saved.differs(&UiState { sidebar: 300.0, ..saved.clone() })
+        );
+        let kept: UiState = serde_json::from_str(&serde_json::to_string(&wider).unwrap()).unwrap();
+        assert_eq!(kept, wider, "the widths come back");
         let json = r#"{"playback":{"volume":3,"speed":110}}"#;
         let odd: UiState = serde_json::from_str(json).unwrap();
-        let expected =
-            Playback { volume: 1.0, muted: false, speed: Speed::NORMAL, snap: true, loops: false };
+        let expected = Playback {
+            volume: 1.0,
+            muted: false,
+            speed: Speed::NORMAL,
+            snap: true,
+            loops: false,
+            ..Playback::default()
+        };
         assert_eq!(odd.playback, expected, "the nearest ends and speed, snap on, loop off");
     }
 

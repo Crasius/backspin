@@ -81,8 +81,19 @@ pub(crate) fn switch(ui: &mut Ui, on: &mut bool, (name, label): (&str, Id)) -> b
 /// One of `labels` as the row's segments; `selected` past the end selects none. The index the user
 /// chose.
 pub(crate) fn segments(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    segments_marked(ui, labels, selected, None)
+}
+
+/// [`segments`] with a dot on the part to take, and why (`tabs::segmented_marked`).
+pub(crate) fn segments_marked(
+    ui: &mut Ui,
+    labels: &[&str],
+    selected: usize,
+    marked: Option<(usize, &str)>,
+) -> Option<usize> {
     let mut index = selected;
-    (tabs::segmented(ui, tabs::Segments::Row, labels, &mut index) && index != selected)
+    let look = tabs::Segments::Row;
+    (tabs::segmented_marked(ui, look, labels, &mut index, marked) && index != selected)
         .then_some(index)
 }
 

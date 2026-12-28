@@ -41,6 +41,7 @@ mod feeds;
 mod history;
 mod jobs;
 mod league;
+mod logos;
 mod looks;
 mod matches;
 mod montage;
@@ -170,6 +171,7 @@ fn run() -> io::Result<()> {
     let folder = paths.addon_dir(&id);
     let mut desk = Desk { server, ..Desk::new(manifest, paths, folder, made) };
     phone::clean(&desk.folder);
+    logos::fetch(&desk.folder);
     desk.apply();
     desk.show_page();
     let mut next_look = QpcClock.now();

@@ -1,5 +1,6 @@
-//! The heroes' pictures, copied once from the user's own Deadlock: none ships with the add-on and
-//! none is fetched. The game keeps them in its package `pak01` as plain pixels behind a header.
+//! The heroes' and the items' pictures, copied once from the user's own Deadlock: none ships with
+//! the add-on and none is fetched. The game keeps them in its package `pak01` behind a header, as
+//! plain pixels or in blocks of four by four ([`unpacked`]).
 
 use std::fs::File;
 use std::io;
@@ -8,16 +9,24 @@ use std::path::{Path, PathBuf};
 use bsp_store::atomic;
 use resvg::tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
 
+use super::shop::Item;
 use super::summary::Hero;
+use crate::build::item_file;
+use crate::logos::half;
 use crate::portraits;
 use crate::vpk::{find, index};
 
+const IMAGES: &str = "panorama/images";
 const HEROES: &str = "panorama/images/heroes";
 const GROUNDS: &str = "panorama/images/heroes/backgrounds";
 /// The most bytes read of a picture (our own; a ground has 38 MB).
 const MOST: u32 = 96 << 20;
 /// Plain pixels of blue, green, red and alpha, as the game numbers its formats.
 const PLAIN: u8 = 28;
+/// Blocks of four by four pixels in 16 bytes (DXT5).
+const PACKED: u8 = 2;
+/// An item's picture is halved while it stays at least this wide (our own: it is shown 24 wide).
+const ITEM: u32 = 48;
 /// How high the hero stands on the title's ground, as a part of its height.
 const STANDS: f32 = 0.86;
 /// The part of the hero's picture that fades in from its left edge, where it is cut straight.
@@ -65,11 +74,42 @@ pub fn fetch<'a>(
     Ok(())
 }
 
+/// Copies the pictures of `items` that are not in `folder` yet, from the package in the `game`
+/// folder.
+pub fn fetch_items<'a>(
+    folder: &Path,
+    game: &Path,
+    items: impl Iterator<Item = (i64, &'a Item)>,
+) -> io::Result<()> {
+    let missing: Vec<_> = items.filter(|(id, _)| !item_file(folder, *id).is_file()).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let index = index(&mut File::open(game.join("pak01_dir.vpk"))?)?;
+    for (id, item) in missing {
+        let Some((place, name)) = item.picture.rsplit_once('/') else { continue };
+        let entry = find(&index, "vtex_c", &format!("{IMAGES}/{place}"), &format!("{name}_psd"));
+        let picture = entry.and_then(|entry| pixels(&entry.read(game, MOST).ok()?));
+        if let Some(small) = picture.and_then(small) {
+            write(&item_file(folder, id), &small)?;
+        }
+    }
+    Ok(())
+}
+
+/// `picture` halved while it is large for an item.
+fn small(mut picture: Pixmap) -> Option<Pixmap> {
+    while picture.width() / 2 >= ITEM {
+        picture = half(&picture)?;
+    }
+    Some(picture)
+}
+
 fn write(file: &Path, picture: &Pixmap) -> io::Result<()> {
     atomic::write(file, &picture.encode_png().map_err(io::Error::other)?)
 }
 
-/// The largest picture in `packed`, a compiled texture whose pixels are plain.
+/// The largest picture in `packed`, a compiled texture in one of the two formats read.
 fn pixels(packed: &[u8]) -> Option<Pixmap> {
     let number = |at: usize| Some(u32::from_le_bytes(*packed.get(at..)?.first_chunk()?));
     let place = |at| usize::try_from(number(at)?).ok();
@@ -80,20 +120,82 @@ fn pixels(packed: &[u8]) -> Option<Pixmap> {
     let data = data + place(data)?;
     let side = |at: usize| Some(u16::from_le_bytes(*packed.get(at..)?.first_chunk()?));
     let (width, height) = (side(data + 20)?.into(), side(data + 22)?.into());
-    if packed.get(data + 26) != Some(&PLAIN) {
-        return None;
-    }
+    let (wide, high) = (u64::from(width), u64::from(height));
+    let is_plain = match *packed.get(data + 26)? {
+        PLAIN => true,
+        PACKED => false,
+        _ => return None,
+    };
+    let bytes = if is_plain { wide * high * 4 } else { wide.div_ceil(4) * high.div_ceil(4) * 16 };
     // The smaller sizes stand before the largest.
-    let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4).ok()?;
-    let from = packed.len().checked_sub(bytes)?;
+    let from = packed.len().checked_sub(usize::try_from(bytes).ok()?)?;
     let mut picture = Pixmap::new(width, height)?;
-    let (rows, _) = packed.get(from..)?.as_chunks::<4>();
+    let rows = packed.get(from..)?;
+    let whole = if is_plain { None } else { Some(unpacked(rows, width)?) };
+    let (rows, _) = whole.as_deref().unwrap_or(rows).as_chunks::<4>();
     for (to, [blue, green, red, alpha]) in picture.pixels_mut().iter_mut().zip(rows) {
         let by = |part: &u8| u8::try_from(u16::from(*part) * u16::from(*alpha) / 255);
         let (red, green, blue) = (by(red).ok()?, by(green).ok()?, by(blue).ok()?);
         *to = PremultipliedColorU8::from_rgba(red, green, blue, *alpha)?;
     }
     Some(picture)
+}
+
+/// The pixels of a picture `width` wide in `packed`, blocks of 16 bytes: two alphas and the place of
+/// each pixel's between them in 3 bits, two colours and the same in 2 bits. Rows up to a whole block.
+fn unpacked(packed: &[u8], width: u32) -> Option<Vec<u8>> {
+    let width = usize::try_from(width).ok()?;
+    let across = width.div_ceil(4);
+    let (blocks, _) = packed.as_chunks::<16>();
+    let mut rows = vec![0; width * blocks.len().div_ceil(across) * 4 * 4];
+    for (at, block) in blocks.iter().enumerate() {
+        let [a0, a1, a2, a3, a4, a5, a6, a7, c0, c1, c2, c3, p0, p1, p2, p3] = *block;
+        let alphas = between_alphas(a0, a1);
+        let colours = between_colours(u16::from_le_bytes([c0, c1]), u16::from_le_bytes([c2, c3]));
+        let mut alpha_at = u64::from_le_bytes([a2, a3, a4, a5, a6, a7, 0, 0]);
+        let mut colour_at = u32::from_le_bytes([p0, p1, p2, p3]);
+        for pixel in 0..16 {
+            let alpha = *alphas.get(usize::try_from(alpha_at & 7).ok()?)?;
+            let [red, green, blue] = *colours.get(usize::try_from(colour_at & 3).ok()?)?;
+            (alpha_at, colour_at) = (alpha_at >> 3, colour_at >> 2);
+            let (x, y) = (at % across * 4 + pixel % 4, at / across * 4 + pixel / 4);
+            if x < width {
+                let place = (y * width + x) * 4;
+                rows.get_mut(place..place + 4)?.copy_from_slice(&[blue, green, red, alpha]);
+            }
+        }
+    }
+    Some(rows)
+}
+
+/// The eight alphas a block chooses from.
+fn between_alphas(first: u8, last: u8) -> [u8; 8] {
+    let (one, other) = (u16::from(first), u16::from(last));
+    let mix = |part: u16, of: u16| u8::try_from((one * (of - part) + other * part) / of);
+    let mix = |part, of| mix(part, of).unwrap_or(u8::MAX);
+    if first > last {
+        [first, last, mix(1, 7), mix(2, 7), mix(3, 7), mix(4, 7), mix(5, 7), mix(6, 7)]
+    } else {
+        [first, last, mix(1, 5), mix(2, 5), mix(3, 5), mix(4, 5), 0, u8::MAX]
+    }
+}
+
+/// The four colours a block chooses from, each of the two told in 5, 6 and 5 bits.
+fn between_colours(first: u16, last: u16) -> [[u8; 3]; 4] {
+    let whole = |of: u16| {
+        let part = |bits: u16, most: u16| u8::try_from(bits * 255 / most).unwrap_or(u8::MAX);
+        [part(of >> 11, 31), part((of >> 5) & 63, 63), part(of & 31, 31)]
+    };
+    let (one, other) = (whole(first), whole(last));
+    let nearer = |near: [u8; 3], far: [u8; 3]| {
+        let mix = |near: u8, far: u8| (u16::from(near) * 2 + u16::from(far)) / 3;
+        let mut mixed = near;
+        for (to, from) in mixed.iter_mut().zip(far) {
+            *to = u8::try_from(mix(*to, from)).unwrap_or(u8::MAX);
+        }
+        mixed
+    };
+    [one, other, nearer(one, other), nearer(other, one)]
 }
 
 /// `card` in front of `ground` at its right edge, at half the ground's size: that is still wider than a video needs.
@@ -167,6 +269,27 @@ mod tests {
         for end in 0..48 {
             assert!(pixels(&whole[..end]).is_none(), "cut at {end}");
         }
+    }
+
+    #[test]
+    fn a_picture_in_blocks_is_unpacked() {
+        // Red and blue; the first pixel the first colour, the next the second, then between.
+        let mut block = vec![255, 0, 0b1000, 0, 0, 0, 0, 0];
+        block.extend([0x00, 0xF8, 0x1F, 0x00, 0b1110_0100, 0, 0, 0]);
+        let picture = pixels(&packed(4, 4, PACKED, &block)).unwrap();
+        let read = |x, y| {
+            let of = picture.pixel(x, y).unwrap();
+            [of.red(), of.green(), of.blue(), of.alpha()]
+        };
+        assert_eq!(read(0, 0), [255, 0, 0, 255]);
+        assert_eq!(read(1, 0), [0, 0, 0, 0], "the second alpha is none");
+        assert_eq!((read(2, 0), read(3, 0)), ([170, 0, 85, 255], [85, 0, 170, 255]));
+        assert_eq!(read(3, 3), [255, 0, 0, 255]);
+        let narrow = pixels(&packed(3, 2, PACKED, &block)).unwrap();
+        assert_eq!((narrow.width(), narrow.pixel(2, 0).unwrap().red()), (3, 170));
+        let whole = packed(4, 4, PACKED, &block);
+        assert!(pixels(&whole[..40]).is_none(), "cut");
+        assert_eq!(small(Pixmap::new(200, 200).unwrap()).unwrap().width(), 50);
     }
 
     #[test]

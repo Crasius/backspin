@@ -515,6 +515,7 @@ impl Addons {
                 },
                 game: found.game.clone(),
                 score: found.score.clone(),
+                logo: found.logo.clone(),
             }));
         }
         history

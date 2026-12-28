@@ -77,7 +77,10 @@ pub(super) fn video(
         }
         RowId::FrameRate => {
             let at = lists::FRAME_RATES.iter().position(|rate| *rate == recording.frame_rate);
-            let picked = controls::segments(ui, &FRAME_RATES, at.unwrap_or(usize::MAX))?;
+            let best = lists::FRAME_RATES.iter().position(|of| *of == recommended::FRAME_RATE);
+            let marked = best.map(|at| (at, t!("mark.recommended")));
+            let selected = at.unwrap_or(usize::MAX);
+            let picked = controls::segments_marked(ui, &FRAME_RATES, selected, marked)?;
             recording.frame_rate = *lists::FRAME_RATES.get(picked)?;
             now
         }

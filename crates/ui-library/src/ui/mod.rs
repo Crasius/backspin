@@ -75,7 +75,6 @@ use bsp_model::time::{Clock, TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
 use egui::{Rect, Ui};
 use ui_base::runtime::Background;
-use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
 
 use crate::logic::derived::Derived;
@@ -92,6 +91,7 @@ pub use self::card::{
     Answer, Confirm, Copies, DELETE_REMOTE, Group, Live, Offer, Played, SharedClip, Upload,
     Variant, icon_of as upload_icon,
 };
+pub use self::collections::panes::Panes;
 pub use self::grid::DrawnCard;
 pub use self::head::HEAD_DRAG_ROOM;
 pub use self::rail::RailDrawn;
@@ -319,6 +319,8 @@ pub(crate) struct ViewState {
     pub tagging: Option<select::tagging::Open>,
     /// The match history in the wall's place (`collections::history`).
     pub history: collections::history::State,
+    /// How the user arranged the page ([`Panes`]).
+    pub panes: Panes,
     /// The wall's choices as the last frame had them, for the head's View button (`head::look`), and what
     /// the user chose there since.
     library: LibrarySettings,
@@ -466,9 +468,10 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     page.state.selection.keep_shown(&order);
     select::keys(ui, page, &order);
     collections::keys(ui, page, view, &order);
-    let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let (rail, rest) = collections::split(full, &page.state.collections, panel_width);
-    let (wall, panel) = details::split(rest, page.state.details.is_open());
+    let details = page.state.details.is_open().then(|| page.state.panes.details_in(full.width()));
+    let widths = (page.state.panes.rail, details.unwrap_or_default());
+    let (rail, rest) = collections::split(full, &page.state.collections, widths);
+    let (wall, panel) = details::split(rest, details);
     if let Some(rail) = rail {
         collections::show_rail(ui, rail, page, view);
     }
@@ -482,6 +485,10 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let hovered = ui_widgets::within(ui, wall, |ui| grid::show(ui, page, view));
     if let Some(panel) = panel {
         details::show(ui, panel, page);
+        page.state.panes.drag_details(ui, panel);
+    }
+    if let Some(rail) = rail {
+        page.state.panes.drag_rail(ui, rail);
     }
     // Also when no tile shows, so a preview that played lets go.
     let rested = hovered.filter(|_| view.has_pointer_come);
@@ -504,11 +511,15 @@ fn show_history(ui: &mut Ui, full: Rect, page: &mut Page<'_>, view: &mut View<'_
     page.state.overlay.close();
     page.state.grid.drawn.clear();
     collections::keys(ui, page, view, &[]);
-    let (rail, rest) = collections::split(full, &page.state.collections, 0.0);
+    let (rail, rest) =
+        collections::split(full, &page.state.collections, (page.state.panes.rail, 0.0));
     if let Some(rail) = rail {
         collections::show_rail(ui, rail, page, view);
     }
-    collections::history::show(ui, rest, page);
+    collections::history::show(ui, rest, page, view);
+    if let Some(rail) = rail {
+        page.state.panes.drag_rail(ui, rail);
+    }
     // A preview that played lets go.
     hover::rest::update(ui.ctx(), &mut page.state.rest, None, view);
     dialog::show(ui, page, view);
@@ -522,6 +533,7 @@ fn show_history(ui: &mut Ui, full: Rect, page: &mut Page<'_>, view: &mut View<'_
 /// Whether the rail stands closed or has no room: the head shows its button then.
 pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
-    let panel = if state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    state.collections.is_closed || !collections::has_room(full, panel)
+    let details = state.details.is_open().then(|| state.panes.details_in(full.width()));
+    let widths = (state.panes.rail, details.unwrap_or_default());
+    state.collections.is_closed || !collections::has_room(full, widths)
 }

@@ -343,6 +343,7 @@
     "limit_clip": "Höchstens {most} Tags pro Clip"
   },
   "viewer": {
+    "width": "Breite des Bereichs",
     "export": "Export",
     "mix": "Wiedergabe-Mix",
     "keep": "Im gespeicherten Clip behalten",

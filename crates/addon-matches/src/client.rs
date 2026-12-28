@@ -35,7 +35,7 @@ pub fn game_logs() -> Option<PathBuf> {
 }
 
 /// The League folder.
-fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     let settings = Path::new(&env::var_os("ProgramData")?).join(SETTINGS);
     let text = read_short(&settings)?;
     Some(PathBuf::from(install_folder(&text)?))

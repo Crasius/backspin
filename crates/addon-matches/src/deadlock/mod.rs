@@ -12,6 +12,7 @@
 pub mod art;
 pub mod follow;
 mod log;
+pub mod shop;
 pub mod summary;
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +28,7 @@ use bsp_store::steam;
 use serde::{Deserialize, Serialize};
 
 use self::log::Log;
+use self::shop::Items;
 use self::summary::{Heroes, Summary};
 use crate::cs2::NoTracker;
 use crate::feeds::Feed;
@@ -52,6 +54,9 @@ const STALE: i64 = 10 * 60_000;
 /// The heroes' names among the matches asked for.
 const NO_MATCH: i64 = 0;
 const NAMES: &str = "heroes.ledger";
+const SHOP: &str = "items.ledger";
+/// How often a match that is told is asked for again while its items are missing (our own).
+const AGAIN: u32 = 4;
 
 /// Where Deadlock keeps its files. It posts nothing: the definition only finds the folder.
 pub static GAME: Game = Game {
@@ -131,6 +136,8 @@ pub struct Games {
     log: Log,
     /// The heroes by language.
     names: BTreeMap<String, Heroes>,
+    /// The items, and the language they are in.
+    shop: (String, Items),
     /// How often the summary of a match was asked for, and when the last time.
     tries: HashMap<i64, (u32, i64)>,
 }
@@ -153,7 +160,9 @@ impl Games {
         list.sort_by_key(|played| played.started);
         let names = fs::read(folder.join(NAMES)).ok();
         let names = names.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-        Self { folder, list, log: Log::default(), names, tries: HashMap::new() }
+        let shop = fs::read(folder.join(SHOP)).ok();
+        let shop = shop.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        Self { folder, list, log: Log::default(), names, shop, tries: HashMap::new() }
     }
 
     /// Where the matches are kept.
@@ -189,6 +198,12 @@ impl Games {
     /// The heroes in the app's language, else in another one.
     pub fn heroes(&self) -> Option<&Heroes> {
         self.names.get(language().tag).or_else(|| self.names.values().next())
+    }
+
+    /// The items in the app's language; none while they are in another one.
+    fn shop(&self) -> Items {
+        let (tag, items) = &self.shop;
+        if tag == language().tag { items.clone() } else { Items::new() }
     }
 
     /// The languages the heroes' names are to be asked for in at `now`: the app's, and English for
@@ -248,10 +263,17 @@ impl Games {
         write_json(&self.folder.join(format!("{}.json", played.id)), played)
     }
 
-    /// The newest match whose summary is to be asked for at `now`.
+    /// The newest match whose summary is to be asked for at `now`: it is still to come, or it was
+    /// told before the items were kept.
     fn due(&self, now: i64) -> Option<&Played> {
-        let is_due =
-            |played: &&Played| played.is_waiting(now) && self.is_time(played.id, now, played.ended);
+        let lacks_items = |played: &Played| {
+            let tries = self.tries.get(&played.id).map_or(0, |(tries, _)| *tries);
+            tries < AGAIN && played.summary.as_ref().is_some_and(|of| !of.has_items)
+        };
+        let is_due = |played: &&Played| {
+            (played.is_waiting(now) || lacks_items(played))
+                && self.is_time(played.id, now, played.ended)
+        };
         self.list.iter().rev().find(is_due)
     }
 
@@ -284,6 +306,12 @@ impl Games {
         crate::feeds::keep(&self.folder, id, &feed)?;
         played.summary = Some(summary);
         self.keep(&played)
+    }
+
+    /// Takes the items in the language `tag`.
+    fn sell(&mut self, tag: &str, items: Items) -> io::Result<()> {
+        self.shop = (tag.to_owned(), items);
+        write_json(&self.folder.join(SHOP), &self.shop)
     }
 
     /// Takes the heroes in the language `tag`.
@@ -324,7 +352,12 @@ pub mod tests {
         let heroes = summary::tests::heroes();
         let text = summary::tests::MATCH.as_bytes();
         games.name("en", heroes.clone()).unwrap();
-        games.take(161, summary::read(text, &[11], Some(559_000), &heroes).unwrap()).unwrap();
+        games
+            .take(
+                161,
+                summary::read(text, &[11], Some(559_000), (&heroes, &shop::tests::shop())).unwrap(),
+            )
+            .unwrap();
         games
     }
 
@@ -378,6 +411,29 @@ pub mod tests {
     }
 
     #[test]
+    fn a_match_told_without_its_items_is_asked_for_again_a_few_times() {
+        let root = std::env::temp_dir().join(format!("bsp-dl-{}-items", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let mut games = told(root.clone());
+        let now = START + OLD * 9;
+        assert!(games.due(now).is_none(), "it has them");
+        let mut old = games.list[0].clone();
+        old.summary.as_mut().unwrap().has_items = false;
+        games.keep(&old).unwrap();
+        for at in 0..AGAIN {
+            let now = now + i64::from(at) * SELDOM;
+            assert!(games.due(now).is_some(), "however old it is");
+            games.asked(161, now);
+        }
+        assert!(games.due(now + OLD).is_none());
+        games.sell(language().tag, shop::tests::shop()).unwrap();
+        assert_eq!(Games::open(root.clone()).shop(), shop::tests::shop(), "they are kept");
+        games.sell("xx", shop::tests::shop()).unwrap();
+        assert_eq!(games.shop(), Items::new(), "of another language");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_match_the_user_came_back_to_began_earlier_than_the_log_says() {
         let root = std::env::temp_dir().join(format!("bsp-dl-{}-back", std::process::id()));
         drop(fs::remove_dir_all(&root));
@@ -388,7 +444,9 @@ pub mod tests {
         games.keep(&late).unwrap();
         let heroes = summary::tests::heroes();
         let text = summary::tests::MATCH.as_bytes();
-        games.take(161, summary::read(text, &[11], None, &heroes).unwrap()).unwrap();
+        games
+            .take(161, summary::read(text, &[11], None, (&heroes, &shop::tests::shop())).unwrap())
+            .unwrap();
         assert_eq!(games.list[0].started, START);
         fs::remove_dir_all(root).unwrap();
     }

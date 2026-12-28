@@ -1,5 +1,6 @@
 //! What the player had at the end of a League match: the augments, the items and the damage dealt to
 //! champions. The names and pictures come from the client's own lists on this PC, in its language.
+//! A Deadlock match has the same without augments, from other sources ([`crate::deadlock`]).
 
 use bsp_i18n::{language, t};
 use std::collections::HashMap;
@@ -14,6 +15,9 @@ const AUGMENTS: &str = "/lol-game-data/assets/v1/cherry-augments.json";
 const ITEMS: &str = "/lol-game-data/assets/v1/items.json";
 /// Where every picture of the client's lists lies.
 const PICTURES: &str = "/lol-game-data/assets/";
+
+/// The folder of the items' pictures.
+const ITEM_SET: &str = "items";
 
 /// A match's build (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,14 +85,20 @@ pub fn read(stats: &serde_json::Value, shelf: &Shelf) -> Build {
 }
 
 impl Build {
-    /// Of a game that tells the damage alone.
-    pub fn of_damage(damage: u64) -> Self {
-        Self { damage, ..Self::default() }
+    /// Of a game without augments: the items by id and name.
+    pub fn of(damage: u64, items: impl Iterator<Item = (i64, String)>) -> Self {
+        let items = items.map(|(id, name)| Piece { id, name }).collect();
+        Self { items, damage, ..Self::default() }
+    }
+
+    /// The ids of its items.
+    pub fn items(&self) -> impl Iterator<Item = i64> {
+        self.items.iter().map(|piece| piece.id)
     }
 
     /// Its pieces by the folder of their pictures.
     fn sets(&self) -> [(&'static str, &[Piece]); 2] {
-        [("augments", &self.augments), ("items", &self.items)]
+        [("augments", &self.augments), (ITEM_SET, &self.items)]
     }
 
     /// Copies its pictures that are not in the add-on's `folder` yet.
@@ -105,14 +115,12 @@ impl Build {
 
     /// The pictures that are in the add-on's `folder`, the augments and then the items.
     pub fn pictures(&self, folder: &Path) -> Vec<Vec<Portrait>> {
-        let picture = |set, piece: &Piece| {
-            let file = Some(file(folder, set, piece.id)).filter(|file| file.is_file())?;
-            Some(Portrait { file, words: piece.name.clone() })
-        };
-        let set = |(set, pieces): (_, &[Piece])| {
-            pieces.iter().filter_map(|piece| picture(set, piece)).collect()
-        };
-        self.sets().map(set).into_iter().filter(|set: &Vec<_>| !set.is_empty()).collect()
+        shown(folder, &self.sets())
+    }
+
+    /// [`Self::pictures`] of the items alone: a row of the match history.
+    pub fn item_pictures(&self, folder: &Path) -> Vec<Vec<Portrait>> {
+        shown(folder, &[(ITEM_SET, &self.items)])
     }
 
     /// "32.4k damage"; `None` where the client told none.
@@ -127,6 +135,23 @@ impl Build {
             }
         }
     }
+}
+
+/// The pictures of `sets` that are in the add-on's `folder`.
+fn shown(folder: &Path, sets: &[(&str, &[Piece])]) -> Vec<Vec<Portrait>> {
+    let picture = |set: &str, piece: &Piece| {
+        let file = Some(file(folder, set, piece.id)).filter(|file| file.is_file())?;
+        Some(Portrait { file, words: piece.name.clone() })
+    };
+    let set = |(set, pieces): &(&str, &[Piece])| -> Vec<Portrait> {
+        pieces.iter().filter_map(|piece| picture(set, piece)).collect()
+    };
+    sets.iter().map(set).filter(|set| !set.is_empty()).collect()
+}
+
+/// Where the picture of the item `id` is once it was copied.
+pub fn item_file(folder: &Path, id: i64) -> PathBuf {
+    file(folder, ITEM_SET, id)
 }
 
 fn file(folder: &Path, set: &str, id: i64) -> PathBuf {
@@ -197,7 +222,13 @@ pub mod tests {
         };
         let angel = one("items", "3026.png", "Guardian Angel");
         let augment = one("augments", "1141.png", "Todo para ti");
-        assert_eq!(build.pictures(&folder), [vec![augment], vec![angel.clone(), angel]]);
+        let items = vec![angel.clone(), angel];
+        assert_eq!(
+            build.item_pictures(&folder),
+            std::slice::from_ref(&items),
+            "without the augments"
+        );
+        assert_eq!(build.pictures(&folder), [vec![augment], items]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

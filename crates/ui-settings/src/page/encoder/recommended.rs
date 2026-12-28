@@ -55,7 +55,7 @@ impl Advice {
 const ORDER: [VideoCodec; 3] = [VideoCodec::Hevc, VideoCodec::Av1, VideoCodec::H264];
 /// The frame rate recommended: what a shared clip is played at. [`SUGGESTED`] has it too, so the Frame
 /// rate row names it as both (`mark.frame_rate`).
-const FRAME_RATE: u32 = 60;
+pub(crate) const FRAME_RATE: u32 = 60;
 /// The highest bitrate recommended, about 11 GB an hour. Ours, as the others of [`PRESETS`].
 const MOST: Bitrate = Bitrate::from_mbps(25);
 /// The buffer goes to RAM where it takes at most this part of it. Ours: with the recommended

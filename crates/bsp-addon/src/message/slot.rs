@@ -171,7 +171,8 @@ pub const MAX_MATCHES: usize = 2048;
 /// A match the user played, whether a clip of it is here or not: a row of the match history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Match {
-    /// As the slots of its clips name it, without the small pictures.
+    /// As the slots of its clips name it; its small pictures are the items alone, and none where
+    /// the message has no room left.
     pub group: Group,
     /// The game's name.
     pub game: String,
@@ -181,6 +182,9 @@ pub struct Match {
     /// A PNG of the add-on's own on this PC that stands for what was played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<PathBuf>,
+    /// The game's logo as a PNG of the add-on's own; one match of a game carries it for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<PathBuf>,
 }
 
 /// A picture that stands for what a clip shows (who was played), and a few words beside it.

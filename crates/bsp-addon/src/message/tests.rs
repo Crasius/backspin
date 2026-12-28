@@ -138,6 +138,7 @@ fn every_from_addon() -> Vec<FromAddon> {
             game: "League of Legends".to_owned(),
             score: "5/1/7".to_owned(),
             picture: Some("103.png".into()),
+            logo: Some("league.png".into()),
         }]),
         FromAddon::Links(Links {
             can_share: true,

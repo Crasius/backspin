@@ -331,6 +331,7 @@
     "tip": "Settings (Ctrl+,)"
   },
   "sidebar": {
+    "width": "Width of the sidebar",
     "back": "Back to clips",
     "none_found": "No section matches",
     "addons": "Add-ons",

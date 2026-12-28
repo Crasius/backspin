@@ -14,16 +14,17 @@
 
 use bsp_i18n::t;
 use egui::accesskit::Role;
-use egui::{Popup, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Id, Popup, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::fonts::TextWeight;
 use ui_theme::theme::tokens::{self, TypeRole, viewer};
 use ui_theme::theme::{self, icons, style};
 use ui_widgets::controls::chips;
+use ui_widgets::controls::splitter::{Bounds, Edge, on_edge};
 
 use super::super::Stage;
 use super::super::act::Intent;
-use super::super::layout::Places;
+use super::super::layout::{PANEL_RANGE, Places};
 use crate::logic::keys::Command;
 use crate::logic::words::Step;
 
@@ -186,4 +187,20 @@ fn key_cap(ui: &Ui, key: &str, left_center: egui::Pos2, width: f32) {
     ui.painter().rect_stroke(rect, tokens::RADIUS_TILE, edge, StrokeKind::Inside);
     let font = egui::FontId::new(TypeRole::Key.size(), theme::fonts::family(TextWeight::Regular));
     ui_widgets::controls::key_face::paint(ui, key, &font, ink, rect.center());
+}
+
+/// The edge of the panel towards the player, which the user drags to make the panel `width` wide; the
+/// compact Viewer keeps its narrow one. Focused, it keeps the arrow keys as the `sliders` do.
+pub(in super::super) fn drag_panel(
+    ui: &mut Ui,
+    places: &Places,
+    width: &mut f32,
+    sliders: &mut Vec<Id>,
+) {
+    if places.around.is_wide {
+        let bounds = Bounds { range: PANEL_RANGE, default: viewer::PANEL };
+        // Between the round corners: its line would stand out past them.
+        let edge = (places.aside.shrink2(vec2(0.0, tokens::SPACE_L)), Edge::Left);
+        sliders.push(on_edge(ui, edge, width, bounds, t!("viewer.width")).id);
+    }
 }

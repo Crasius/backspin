@@ -49,7 +49,7 @@ const DAY_ENDS: i64 = 5 * 3_600_000;
 /// The bytes of a feed's name in its slot.
 const FEED_KEY: usize = r#""feed":"#.len();
 /// The bytes of a group's pictures' name.
-const PICTURES_KEY: usize = r#""pictures":"#.len();
+pub const PICTURES_KEY: usize = r#""pictures":"#.len();
 
 const MONTHS: [&str; 12] =
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -262,7 +262,7 @@ pub fn play(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
     let mut card = Card { run: run.trim_end_matches('!').to_owned(), ..of_match };
     if play.run < 2 {
         card.run = parts(play.shown(&clip.sidecar));
-        let damage = feeds::build_of(clip, known).and_then(|build| build.damage());
+        let damage = feeds::build_of(clip, known).and_then(|(build, _)| build.damage());
         let of_match = [std::mem::take(&mut card.title), damage.unwrap_or_default()];
         card.title =
             of_match.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", ");
@@ -412,11 +412,11 @@ fn action(id: &str, label: String, disabled: Option<String>, does: Does) -> Acti
 pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
     let mut feeds = feeds::of_clips(clips, known);
     // By the match's group; a match without clips here is not read.
-    let mut builds: HashMap<String, Option<Build>> = HashMap::new();
+    let mut builds: HashMap<String, Option<(Build, &std::path::Path)>> = HashMap::new();
     let slot = |clip: &Clip| {
         let mut group = group(clip, known)?;
         let build = builds.entry(group.id.clone()).or_insert_with(|| feeds::build_of(clip, known));
-        if let Some(damage) = build.as_ref().and_then(Build::damage) {
+        if let Some(damage) = build.as_ref().and_then(|(build, _)| build.damage()) {
             group.details = format!("{}, {damage}", group.details);
         }
         let told = clip.told(known);
@@ -448,9 +448,8 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
         .collect();
     // One clip carries its match's pictures for all.
     for group in slots.iter_mut().filter_map(|slot| slot.group.as_mut()) {
-        let Some(build) = builds.remove(&group.id).flatten() else { continue };
-        // Only League tells pictures.
-        let pictures = build.pictures(known.league.folder());
+        let Some((build, folder)) = builds.remove(&group.id).flatten() else { continue };
+        let pictures = build.pictures(folder);
         if fits(size(&pictures) + PICTURES_KEY) {
             group.pictures = pictures;
         }

@@ -371,7 +371,8 @@ impl App {
             let (rail, without_subs) = self.library.rail_state();
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
-                .with_rail(rail, without_subs);
+                .with_rail(rail, without_subs)
+                .with_panes(self.library.panes());
             self.usage_of = None;
         }
     }
@@ -548,7 +549,7 @@ impl App {
     /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
     /// sidebar's search finds on every page; the Add-ons page; or an add-on's page.
     fn show_settings(&mut self, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
-        let (bar, content) = frame::sidebar::split(rect);
+        let (bar, content) = frame::sidebar::split(rect, self.ui_state.sidebar);
         let found = self.settings.finds(&self.settings_query);
         let addon_pages: Vec<(usize, String)> = addons::ui::settings_pages(&self.addons)
             .into_iter()
@@ -579,6 +580,7 @@ impl App {
             }
             Page::Library => {}
         }
+        frame::sidebar::drag(ui, bar, &mut self.ui_state.sidebar);
     }
 }
 
@@ -640,6 +642,7 @@ impl eframe::App for App {
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();
         self.ui_state.keep_rail(&self.library);
+        self.ui_state.panes = self.library.panes();
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {

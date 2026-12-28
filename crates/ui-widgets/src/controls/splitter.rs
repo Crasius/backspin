@@ -90,6 +90,48 @@ pub fn splitter(ui: &mut Ui, size: &mut f32, bounds: Bounds, axis: Axis, name: &
     Splitter { response, committed }
 }
 
+/// Which edge of a pane the user drags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    /// Of a pane at the right.
+    Left,
+    /// Of a pane at the left.
+    Right,
+}
+
+/// The splitter of a pane drawn at `pane` already, over the line on its `edge`: it keeps the pane
+/// `size` wide within `bounds`, named `name`.
+pub fn on_edge(
+    ui: &mut Ui,
+    (pane, edge): (Rect, Edge),
+    size: &mut f32,
+    bounds: Bounds,
+    name: &str,
+) -> Response {
+    let Bounds { range, default } = bounds;
+    // The splitter sizes what is left of it: a pane at the right is as wide as that falls short.
+    let turned = |of: f32| match edge {
+        Edge::Left => range.min + range.max - of,
+        Edge::Right => of,
+    };
+    let line = match edge {
+        Edge::Left => pane.left() + 0.5,
+        Edge::Right => pane.right() - 0.5,
+    };
+    let place = Rect::from_x_y_ranges(
+        Rangef::new(line - HIT_WIDTH / 2.0, line + HIT_WIDTH / 2.0),
+        pane.y_range(),
+    );
+    let mut left = turned(range.clamp(*size));
+    let bounds = Bounds { range, default: turned(default) };
+    let splitter =
+        crate::within(ui, place, |ui| splitter(ui, &mut left, bounds, Axis::Vertical, name));
+    *size = turned(left);
+    let shown = f64::from(*size);
+    ui.ctx().accesskit_node_builder(splitter.response.id, |node| node.set_numeric_value(shown));
+    splitter.response
+}
+
 /// Follows a drag from where it began; true when the drag ended this frame.
 fn drag(ui: &Ui, response: &Response, id: Id, axis: Axis, size: &mut f32) -> bool {
     let start_id = id.with("drag start");

@@ -1,4 +1,4 @@
-//! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
+//! The details panel: 360 wide (until the user drags its edge) at the wall's right, the wall reflowing beside it. "Clip details"
 //! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
 //! close button, the clip's picture, its Name (Rename and F2 focus it), its Tags as chips with a
 //! field to add one and the most used tags it lacks as suggestions, Game, Recorded, Length and
@@ -26,15 +26,13 @@ use ui_widgets::layout::panel;
 use super::{Page, picture};
 use crate::logic::{Change, words};
 
-/// The panel's width, its left line, its padding and the gap between its blocks (`width: 360px;
+/// The panel's left line, its padding and the gap between its blocks (`width: 360px;
 /// border-left: 1px; padding: 20px; gap: 16px`, `border-box`: the content starts 21 in).
-pub const WIDTH: f32 = tokens::DETAILS_WIDTH;
 const BORDER: f32 = 1.0;
 const PAD: f32 = 20.0;
 const GAP: f32 = 16.0;
-/// The head row (a head's controls), the picture (320 by 180, 8 px corners).
+/// The head row (a head's controls), the picture (as wide as the content, 8 px corners).
 const HEAD: f32 = tokens::HEAD_CONTROL;
-const PICTURE: Vec2 = vec2(320.0, 180.0);
 const PICTURE_RADIUS: u8 = 8;
 /// A label above its control (`.lb`: 16 high, 8 above the control).
 const LABEL: f32 = 16.0;
@@ -109,12 +107,10 @@ impl Details {
     }
 }
 
-/// The wall's rect and the panel's in `full` (the panel at the right while open).
-pub(super) fn split(full: Rect, is_open: bool) -> (Rect, Option<Rect>) {
-    if !is_open {
-        return (full, None);
-    }
-    let left = (full.right() - WIDTH).max(full.left());
+/// The wall's rect and the panel's in `full` (the panel at the right, while it is open `width` wide).
+pub(super) fn split(full: Rect, width: Option<f32>) -> (Rect, Option<Rect>) {
+    let Some(width) = width else { return (full, None) };
+    let left = (full.right() - width).max(full.left());
     (full.with_max_x(left), Some(full.with_min_x(left)))
 }
 
@@ -185,15 +181,17 @@ fn head(ui: &mut Ui, row: Rect, page: &mut Page<'_>, entry: Option<&ClipEntry>) 
     }
 }
 
-/// The clip's picture, 320 by 180 with a 1 px ring. It is 1 wider than the panel's 319 of content
-/// (`width: 320px`), so it takes only the content's width: the controls below keep theirs.
+/// The clip's picture, 16 by 9 (320 by 180 in the panel's first width) with a 1 px ring. It is 1
+/// wider than the content, so it takes only the content's width: the controls below keep theirs.
 fn picture_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
-    let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICTURE.y), Sense::hover());
-    let rect = Rect::from_min_size(slot.min, PICTURE);
+    let wide = ui.available_width() + 1.0;
+    let size = vec2(wide, (wide * 9.0 / 16.0).round());
+    let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
+    let rect = Rect::from_min_size(slot.min, size);
     let ctx = ui.ctx().clone();
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
     let here = page.model.is_here(entry.id);
-    let thumb = page.thumbs.thumb(entry, here, PICTURE.x * ctx.pixels_per_point(), pass, now);
+    let thumb = page.thumbs.thumb(entry, here, size.x * ctx.pixels_per_point(), pass, now);
     let palette = theme::palette(ui.ctx());
     if let crate::thumbs::Thumb::Ready { texture, size, .. } = thumb {
         egui::Image::from_texture(egui::load::SizedTexture::new(texture, size))

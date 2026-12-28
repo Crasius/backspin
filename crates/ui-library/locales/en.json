@@ -241,6 +241,7 @@
     "lies_in": "In {folder}"
   },
   "collections": {
+    "width": "Width of the collections",
     "title": "Collections",
     "all": "All clips",
     "all_count": "All clips, {count}",
@@ -297,6 +298,7 @@
     "loading": "Loading clips…"
   },
   "details": {
+    "width": "Width of the clip details",
     "title": "Clip details",
     "close": "Close details",
     "name_label": "Name",
@@ -358,6 +360,8 @@
     "line": "Matches in one line"
   },
   "history": {
+    "play": "Open the play of the game",
+    "by_game": "Separate by game",
     "title": "Match history",
     "count": "Match history, {count, plural, one {1 match} other {{count} matches}}",
     "search": "Search matches",

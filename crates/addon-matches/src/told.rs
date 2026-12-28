@@ -12,7 +12,7 @@ use crate::card::Card;
 use crate::cs2::{self, Games, Played};
 use crate::deadlock::{self, summary::Summary};
 use crate::matches::{Match, Matches};
-use crate::{clips, looks, portraits, words};
+use crate::{clips, feeds, logos, looks, portraits, words};
 
 /// The matches of every game the add-on reads.
 pub struct Known {
@@ -60,28 +60,48 @@ impl Known {
     }
 
     /// Every match of every game, the newest first, as many as a message holds.
+    ///
+    /// The items stand in the rows from the newest on while there is room: no match is left out for
+    /// them.
     pub fn history(&self) -> Vec<slot::Match> {
-        let row = |game: &str, told: Told| slot::Match {
-            group: told.group,
-            game: game.to_owned(),
-            score: told.score,
-            picture: told.picture,
-        };
         let lol = self.league.all().iter();
-        let lol = lol.map(|found| row(game_league::GAME.name, league(found, self.league.folder())));
+        let lol = lol.map(|found| {
+            let folder = self.league.folder();
+            let kept = found.game.map(|game| (folder, game.0));
+            row(game_league::GAME.name, league(found, folder), kept)
+        });
         let cs2 = self.cs2.all().iter();
-        let cs2 = cs2.map(|found| row(cs2::GAME.name, shooter(found, self.cs2.folder())));
+        let cs2 = cs2.map(|found| row(cs2::GAME.name, shooter(found, self.cs2.folder()), None));
         let deadlock = self.deadlock.all().iter();
-        let deadlock =
-            deadlock.map(|found| row(deadlock::GAME.name, fought(found, &self.deadlock)));
-        let mut all: Vec<slot::Match> = lol.chain(cs2).chain(deadlock).collect();
-        all.sort_by_key(|found| Reverse(found.group.at));
+        let deadlock = deadlock.map(|found| {
+            let kept = Some((self.deadlock.folder(), found.id));
+            row(deadlock::GAME.name, fought(found, &self.deadlock), kept)
+        });
+        let mut all: Vec<Listed<'_>> = lol.chain(cs2).chain(deadlock).collect();
+        all.sort_by_key(|(found, _)| Reverse(found.group.at));
         all.truncate(slot::MAX_MATCHES);
+        for game in [&game_league::GAME, &cs2::GAME, &deadlock::GAME] {
+            if let Some((first, _)) = all.iter_mut().find(|(found, _)| found.game == game.name) {
+                first.logo = logos::of(self.league.folder(), game.id);
+            }
+        }
         let mut left = clips::LARGEST;
         let mut fits = |part: usize| left.checked_sub(part).map(|rest| left = rest).is_some();
-        let kept = all.iter().take_while(|found| fits(clips::size(found))).count();
+        let kept = all.iter().take_while(|(found, _)| fits(clips::size(found))).count();
         all.truncate(kept);
-        all
+        for (found, build) in &mut all {
+            let Some((folder, game)) = *build else { continue };
+            let build = feeds::of(folder, game).and_then(|feed| feed.build);
+            let pictures = build.map(|build| build.item_pictures(folder)).unwrap_or_default();
+            if pictures.is_empty() {
+                continue;
+            }
+            if !fits(clips::size(&pictures) + clips::PICTURES_KEY) {
+                break;
+            }
+            found.group.pictures = pictures;
+        }
+        all.into_iter().map(|(found, _)| found).collect()
     }
 
     /// The title of a play in the match of `game` that ran at `at`, without its run: the player,
@@ -276,6 +296,14 @@ pub fn best_run(sidecar: &Sidecar) -> Option<&'static str> {
     runs.max_by_key(|run| run.kills).map(|run| run.name.trim_end_matches('!'))
 }
 
+/// A row of the history, with the folder and the game's number its items may be kept by.
+type Listed<'a> = (slot::Match, Option<(&'a Path, i64)>);
+
+fn row<'a>(game: &str, told: Told, build: Option<(&'a Path, i64)>) -> Listed<'a> {
+    let Told { group, score, picture, .. } = told;
+    (slot::Match { group, game: game.to_owned(), score, picture, logo: None }, build)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +355,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bsp-history-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&root));
         drop(deadlock::tests::told(root.join("deadlock")));
+        // The picture of one of its two items is here.
+        let item = crate::build::item_file(&root.join("deadlock"), 8);
+        std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+        std::fs::write(&item, "").unwrap();
+        std::fs::create_dir_all(root.join("logos")).unwrap();
+        std::fs::write(root.join("logos").join("deadlock.png"), "").unwrap();
         let mut known = Known::open(&root);
         let found = serde_json::json!({
             "started": 0, "ended": 600_000, "champion": "Kha'Zix", "kills": 8, "deaths": 3,
@@ -341,6 +375,10 @@ mod tests {
         let league = ("League of Legends", "Kha'Zix 8/3/12", "8/3/12");
         assert_eq!(rows, [("Deadlock", "Talon 5/0/7", "5/0/7"), league]);
         assert_eq!(history[1].group.result.as_ref().unwrap().tone, Tone::Bad);
+        let logos: Vec<bool> = history.iter().map(|row| row.logo.is_some()).collect();
+        assert_eq!(logos, [true, false], "of a game whose logo is here");
+        let items = vec![slot::Portrait { file: item, words: "Ricochet".to_owned() }];
+        assert_eq!(history[0].group.pictures, [items]);
         assert_eq!(history[1].group.id, "0", "as the slots of its clips name it");
         std::fs::remove_dir_all(root).unwrap();
     }

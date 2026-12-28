@@ -9,7 +9,7 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::{Group, Played};
+use ui_library::{Action, Group, Played};
 use ui_theme::test_support::shots;
 
 use crate::collections::{is_picked, rail, row};
@@ -34,7 +34,7 @@ fn played(
         picture: None,
         pictures: Vec::new(),
     };
-    Played { group, game: game.to_owned(), score: score.to_owned() }
+    Played { group, game: game.to_owned(), score: score.to_owned(), logo: None }
 }
 
 /// Clips 1 to 3 of the newest match, 3 its play of the game, and four matches without a clip.
@@ -96,11 +96,12 @@ fn the_history_lists_every_match_and_leads_to_its_clips() {
     assert!(is_picked(&harness, "Match history") && !is_picked(&harness, "All clips"));
     assert!(wall(&harness).is_empty(), "the matches stand in the wall's place");
     let shown = lines(&harness);
-    assert_eq!(shown.len(), 7, "{shown:#?}");
+    assert_eq!(shown.len(), 11, "{shown:#?}");
     assert_eq!(shown[0], "Today, 3 matches, 2 wins");
     let newest =
         "Yunara 23/14/13, Victory, League of Legends, ARAM: Mayhem, 19 min, 20:30, 3 clips";
-    assert_eq!(shown[1], newest);
+    assert_eq!(shown[1], "League of Legends, 2 matches, 1 win");
+    assert_eq!(shown[2], newest);
     shots::save(&mut harness, "library-match-history").unwrap();
     harness.get_by_label(LEAGUE).click();
     settle(&mut harness);
@@ -118,7 +119,7 @@ fn the_history_lists_every_match_and_leads_to_its_clips() {
     harness.key_press(Key::Escape);
     settle(&mut harness);
     // The match with clips leads to them.
-    harness.get_by_label_contains("Yunara 23/14/13").click();
+    harness.get_by_label_contains("Yunara 23/14/13, Victory").click();
     settle(&mut harness);
     assert!(is_picked(&harness, "All clips"));
     assert_eq!(wall(&harness), [3, 1, 2], "the play first");
@@ -130,7 +131,7 @@ fn the_history_in_the_light_palette() {
     let mut harness = harness(&scratch, Theme::Light);
     row(&harness, "Match history").click();
     settle(&mut harness);
-    assert_eq!(lines(&harness).len(), 7);
+    assert_eq!(lines(&harness).len(), 11);
     shots::save(&mut harness, "library-match-history-light").unwrap();
 }
 
@@ -147,7 +148,7 @@ fn the_view_button_opens_the_history() {
     shots::save(&mut harness, "library-view-history").unwrap();
     harness.get_by_label("Match history").click();
     settle(&mut harness);
-    assert_eq!(lines(&harness).len(), 7);
+    assert_eq!(lines(&harness).len(), 11);
     harness.key_press(Key::Escape);
     settle(&mut harness);
     row(&harness, "All clips").click();
@@ -197,7 +198,8 @@ fn the_keyboard_reaches_the_last_match() {
     assert!(harness.query_by_label_contains("Hero39 ").is_none(), "far below");
     harness.get_by_label_contains("Hero0 ").focus();
     harness.run();
-    for _ in 0..39 {
+    // The 39 matches after it and yesterday's own line.
+    for _ in 0..40 {
         harness.key_press(Key::Tab);
         settle(&mut harness);
     }
@@ -240,4 +242,76 @@ fn a_collection_picked_from_the_plays_drops_their_tag() {
     row(&harness, "Clutches").click();
     settle(&mut harness);
     assert_eq!(wall(&harness), [9, 10]);
+}
+
+/// The games of a day run together once the bar's box is off, and the choice stays.
+#[test]
+fn a_days_games_run_together_when_the_user_wants_it() {
+    let scratch = Scratch::new("history-together");
+    let mut harness = harness(&scratch, Theme::Dark);
+    row(&harness, "Match history").click();
+    settle(&mut harness);
+    harness.get_by_label("Separate by game").click();
+    settle(&mut harness);
+    let shown = lines(&harness);
+    assert_eq!(shown.len(), 7, "{shown:#?}");
+    assert!(shown[2].starts_with("Talon 5/0/7"), "as they were played: {shown:#?}");
+    assert!(!harness.state().library.panes().history_by_game);
+}
+
+/// The picture in a match's row opens its play of the game.
+#[test]
+fn the_picture_of_a_play_opens_it() {
+    let scratch = Scratch::new("history-play");
+    let mut harness = harness(&scratch, Theme::Dark);
+    row(&harness, "Match history").click();
+    settle(&mut harness);
+    harness.get_by_label("Open the play of the game, Yunara 23/14/13").click();
+    settle(&mut harness);
+    let opened = ClipId::from_u128(3);
+    let has_opened = |action: &Action| matches!(action, Action::Open(clip) if *clip == opened);
+    assert!(harness.state().actions.iter().any(has_opened), "{:?}", harness.state().actions);
+    assert!(is_picked(&harness, "Match history"), "the history stays under it");
+}
+
+/// The rail and the details panel are as wide as the user drags them.
+#[test]
+fn the_side_panels_take_the_width_the_user_gives_them() {
+    let scratch = Scratch::new("panes");
+    let mut harness = harness(&scratch, Theme::Dark);
+    let first = harness.state().library.panes();
+    harness.get_by_label("Width of the collections").focus();
+    harness.run();
+    harness.key_press(Key::ArrowRight);
+    settle(&mut harness);
+    let wider = harness.state().library.panes();
+    assert!((wider.rail - first.rail - 16.0).abs() < 0.1, "{wider:?}");
+    harness.get_by_label_contains("Round 1,").focus();
+    harness.run();
+    harness.key_press(Key::I);
+    settle(&mut harness);
+    harness.get_by_label("Width of the clip details").focus();
+    harness.run();
+    harness.key_press(Key::ArrowLeft);
+    settle(&mut harness);
+    let wider = harness.state().library.panes();
+    assert!((wider.details - first.details - 16.0).abs() < 0.1, "to the left is wider: {wider:?}");
+    shots::save(&mut harness, "library-panes").unwrap();
+}
+
+/// A click on a day folds its matches away, and another brings them back.
+#[test]
+fn a_day_folds_to_its_line() {
+    let scratch = Scratch::new("history-fold");
+    let mut harness = harness(&scratch, Theme::Dark);
+    row(&harness, "Match history").click();
+    settle(&mut harness);
+    harness.get_by_label("Today, 3 matches, 2 wins").click();
+    settle(&mut harness);
+    let shown = lines(&harness);
+    assert_eq!(shown[..2], ["Today, 3 matches, 2 wins", "Yesterday, 2 matches, 1 win"]);
+    assert_eq!(shown.len(), 6, "{shown:#?}");
+    harness.get_by_label("Today, 3 matches, 2 wins").click();
+    settle(&mut harness);
+    assert_eq!(lines(&harness).len(), 11);
 }

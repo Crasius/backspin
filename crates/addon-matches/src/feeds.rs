@@ -172,10 +172,10 @@ pub fn is_due(clip: &Clip, known: &Known) -> bool {
     game(clip, known).is_some_and(|of| self::of(of.folder, of.id).is_none())
 }
 
-/// What the player built in `clip`'s match, once it was copied.
-pub fn build_of(clip: &Clip, known: &Known) -> Option<Build> {
+/// What the player built in `clip`'s match, once it was copied, and the folder of its pictures.
+pub fn build_of<'a>(clip: &Clip, known: &'a Known) -> Option<(Build, &'a Path)> {
     let game = game(clip, known)?;
-    of(game.folder, game.id)?.build
+    Some((of(game.folder, game.id)?.build?, game.folder))
 }
 
 /// A match whose kills are kept or to come.

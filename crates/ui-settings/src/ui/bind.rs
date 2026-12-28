@@ -68,6 +68,7 @@ use crate::activity::Level;
 use crate::logic::fields::{self, Field, FieldMessage};
 use crate::logic::lists::{self, CAPTURE_NAMES, CAPTURES, Choices, quality};
 use crate::logic::{hotkeys, limits};
+use crate::page::encoder::recommended;
 use crate::page::{Action, SettingsPage};
 use crate::save::When;
 
@@ -265,6 +266,7 @@ fn buffer_and_capture(
     id: RowId,
     (name, label): (&str, Id),
 ) -> Option<When> {
+    let best_place = recommended::storage(page, page.recording());
     let recording = page.recording_mut();
     let now = Some(When::Now);
     match id {
@@ -290,14 +292,20 @@ fn buffer_and_capture(
         }
         RowId::KeepItIn => {
             let at = STORAGES.iter().position(|storage| *storage == recording.buffer_storage);
-            let picked = controls::segments(ui, &STORAGE_NAMES, at.unwrap_or(usize::MAX))?;
+            let best = STORAGES.iter().position(|storage| *storage == best_place);
+            let marked = best.map(|at| (at, t!("mark.recommended")));
+            let selected = at.unwrap_or(usize::MAX);
+            let picked = controls::segments_marked(ui, &STORAGE_NAMES, selected, marked)?;
             recording.buffer_storage = *STORAGES.get(picked)?;
             now
         }
         RowId::Record => {
             let at = CAPTURES.iter().position(|capture| *capture == recording.capture);
-            let picked =
-                controls::segments(ui, &CAPTURE_NAMES.map(Text::get), at.unwrap_or(usize::MAX))?;
+            let usual = bsp_model::settings::RecordingSettings::default().capture;
+            let usual = CAPTURES.iter().position(|capture| *capture == usual);
+            let marked = usual.map(|at| (at, t!("mark.suggested")));
+            let (names, selected) = (CAPTURE_NAMES.map(Text::get), at.unwrap_or(usize::MAX));
+            let picked = controls::segments_marked(ui, &names, selected, marked)?;
             recording.capture = *CAPTURES.get(picked)?;
             now
         }
@@ -370,7 +378,11 @@ fn audio(
         RowId::AudioBitrate => {
             let kbps = limits::kbps(page.audio().bitrate);
             let at = limits::AUDIO_KBPS.iter().position(|rate| *rate == kbps);
-            let picked = controls::segments(ui, &AUDIO_RATES, at.unwrap_or(usize::MAX))?;
+            let usual = limits::kbps(bsp_model::settings::AudioSettings::default().bitrate);
+            let usual = limits::AUDIO_KBPS.iter().position(|rate| *rate == usual);
+            let marked = usual.map(|at| (at, t!("mark.suggested")));
+            let selected = at.unwrap_or(usize::MAX);
+            let picked = controls::segments_marked(ui, &AUDIO_RATES, selected, marked)?;
             page.audio_mut().bitrate = Bitrate::from_kbps(*limits::AUDIO_KBPS.get(picked)?);
             now
         }

@@ -551,7 +551,7 @@ fn a_default_says_what_it_does_to_the_running_game_that_follows_it() {
     assert!(start_hint.ends_with(" Applies from the next use."), "{start_hint}");
     // The game has its own frame rate: the default's is no change for it.
     set(&mut harness, Role::RadioButton, "60");
-    let hint = "Suggested and recommended: 60.";
+    let hint = "60: suggested and recommended.";
     assert_eq!(second(&harness, "Frame rate").as_deref(), Some(hint));
     assert!(!has_button(&harness, hold::APPLY.get()));
     settle(&mut harness);

@@ -901,6 +901,6 @@
   "mark": {
     "suggested": "Sugerido",
     "recommended": "Recomendado",
-    "frame_rate": "Sugerido y recomendado: 60."
+    "frame_rate": "60: sugerido y recomendado."
   }
 }

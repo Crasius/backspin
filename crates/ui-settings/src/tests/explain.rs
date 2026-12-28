@@ -118,7 +118,7 @@ fn the_suggested_picture_is_the_same_on_every_screen_and_the_recommended_one_fol
         shots::save(&mut harness, &format!("explain-list-{}", screen.y)).unwrap();
         press(&mut harness, Role::ComboBox, "Resolution");
         harness.run_settled();
-        assert!(shows(&harness, "Suggested and recommended: 60."));
+        assert!(shows(&harness, "60: suggested and recommended."));
     }
     settle(&mut harness);
     assert_eq!(harness.state().page().settings(), &Settings::default(), "looking changes nothing");

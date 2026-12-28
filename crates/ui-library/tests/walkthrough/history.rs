@@ -139,7 +139,10 @@ fn the_history_in_the_light_palette() {
 fn the_view_button_opens_the_history() {
     let scratch = Scratch::new("history-view");
     let mut harness = harness(&scratch, Theme::Dark);
-    harness.get_by_role_and_label(Role::Button, "View").click();
+    // From the keyboard, as with a click.
+    harness.get_by_role_and_label(Role::Button, "View").focus();
+    harness.run();
+    harness.key_press(Key::Enter);
     settle(&mut harness);
     shots::save(&mut harness, "library-view-history").unwrap();
     harness.get_by_label("Match history").click();

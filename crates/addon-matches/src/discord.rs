@@ -3,13 +3,14 @@
 //!
 //! - **The address is a key**: whoever has it can post. It is kept in Windows' Credential Manager
 //!   and never logged, written to a file or said back.
-//! - **The size.** Discord takes files up to [`LARGEST`]. A larger clip is first made smaller by
+//! - **The size.** The user says how large a file the server takes ([`Sending`]). A larger clip is first made smaller by
 //!   the recorder's own export worker, as the app's Discord preset does, into a file that is
 //!   removed after the upload.
 //! - Nothing but the clip and its match's words is sent, and to no other host.
 
 use bsp_i18n::t;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use bsp_cloud::{KeyStore, http, secret::Secret};
@@ -17,23 +18,23 @@ use bsp_ipc::VideoAsk;
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::units::ByteSize;
-use ureq::Agent;
+use ureq::{Agent, SendBody};
 
 use crate::export;
+use crate::prefs::Sending;
 
 /// The name of the key in the store.
 const KEY: &str = "matches-discord";
-/// The most bytes a server without boosts takes in one file.
-const LARGEST: u64 = 10 * 1024 * 1024;
-/// What a smaller copy is made for, with room for the container.
-const FITTED: ByteSize = ByteSize::from_bytes(9_800_000);
-/// The smaller copy's picture.
-pub const SMALLER: VideoAsk = VideoAsk::Preset {
-    codec: VideoCodec::H264,
-    limit: Limit::Size(FITTED),
-    picture: Picture::AsItFits,
-    frame_rate: RateCap::AsItFits,
-};
+
+/// The copy made of a clip for a server that takes `largest` MiB: with room for the container.
+pub fn smaller(largest: u32) -> VideoAsk {
+    VideoAsk::Preset {
+        codec: VideoCodec::H264,
+        limit: Limit::Size(ByteSize::from_bytes(u64::from(largest.max(1)) * 980_000)),
+        picture: Picture::AsItFits,
+        frame_rate: RateCap::AsItFits,
+    }
+}
 /// The hosts a webhook's address may name.
 const HOSTS: [&str; 4] = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"];
 
@@ -68,11 +69,11 @@ pub fn is_set() -> bool {
     kept().is_some()
 }
 
-/// Sends the clip at `video` with the message `words`; the sentence for the user, or why not.
+/// Sends the clip at `video`, with the message `words` if the user wants one; the sentence for the user, or why not.
 /// `folder` takes the job and the smaller copy while it works.
 pub fn send(
-    video: &Path,
-    words: &str,
+    (video, words): (&Path, &str),
+    how: Sending,
     folder: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
@@ -80,16 +81,21 @@ pub fn send(
     let size = std::fs::metadata(video)
         .map_err(|error| t!("discord.clip", error = error.to_string()))?
         .len();
-    let smaller = (size > LARGEST).then(|| folder.join("discord.mp4"));
+    let smaller = (size > ByteSize::from_mib(how.largest.max(1).into()).as_bytes())
+        .then(|| folder.join("discord.mp4"));
     let sent = smaller
         .as_ref()
         .map_or(Ok(()), |smaller| {
-            export::copy((video, smaller), SMALLER, "discord", progress, &|| true)
+            export::copy((video, smaller), self::smaller(how.largest), "discord", progress, &|| {
+                true
+            })
         })
         .and_then(|()| {
-            let bytes = std::fs::read(smaller.as_deref().unwrap_or(video));
-            let bytes = bytes.map_err(|error| t!("discord.clip", error = error.to_string()))?;
-            post(&http::agent(true), address.expose(), words, &bytes)
+            let file = File::open(smaller.as_deref().unwrap_or(video));
+            let file = file.and_then(|file| Ok((file.metadata()?.len(), file)));
+            let file = file.map_err(|error| t!("discord.clip", error = error.to_string()))?;
+            let words = if how.words { words } else { "" };
+            post(&http::agent(true), address.expose(), words, file)
         });
     if let Some(smaller) = smaller {
         export::remove(&smaller);
@@ -97,23 +103,31 @@ pub fn send(
     sent.map(|()| t!("discord.sent").to_owned())
 }
 
-/// Posts the video `bytes` with the message `words` to `address`.
-fn post(agent: &Agent, address: &str, words: &str, bytes: &[u8]) -> Result<(), String> {
+/// Posts the video, its bytes and their number, with the message `words` to `address`. It is read
+/// as it goes: a file for a boosted server never lies in memory as a whole.
+fn post(
+    agent: &Agent,
+    address: &str,
+    words: &str,
+    (length, video): (u64, impl Read),
+) -> Result<(), String> {
     // A line no video holds by chance; what it separates ends with the video.
     let line = format!("backspin-{}", bsp_model::ids::ClipId::new(&bsp_model::time::QpcClock));
     // Nobody is notified by a name in a title.
     let message = serde_json::json!({ "content": words, "allowed_mentions": { "parse": [] } });
-    let mut body = format!(
+    let head = format!(
         "--{line}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\n\
          Content-Type: application/json\r\n\r\n{message}\r\n--{line}\r\n\
          Content-Disposition: form-data; name=\"files[0]\"; filename=\"clip.mp4\"\r\n\
          Content-Type: video/mp4\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(bytes);
-    body.extend_from_slice(format!("\r\n--{line}--\r\n").as_bytes());
+    );
+    let tail = format!("\r\n--{line}--\r\n");
+    let whole = head.len() as u64 + length + tail.len() as u64;
+    let mut body = head.as_bytes().chain(video.take(length)).chain(tail.as_bytes());
     let kind = format!("multipart/form-data; boundary={line}");
-    let answer = agent.post(address).header("Content-Type", kind).send(&body);
+    let request = agent.post(address).header("Content-Type", kind);
+    let request = request.header("Content-Length", whole.to_string());
+    let answer = request.send(SendBody::from_reader(&mut body));
     // The client's own error text could hold the address.
     let answer = answer.map_err(|_| t!("discord.unreachable").to_owned())?;
     match answer.status().as_u16() {
@@ -127,7 +141,7 @@ fn post(agent: &Agent, address: &str, words: &str, bytes: &[u8]) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::net::TcpListener;
 
     use super::*;
@@ -164,7 +178,8 @@ mod tests {
             write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
             all
         });
-        let result = post(&http::agent(false), &address, "Ahri 5/1/7 \"@everyone\"", b"VIDEO");
+        let result =
+            post(&http::agent(false), &address, "Ahri 5/1/7 \"@everyone\"", (5, &b"VIDEO"[..]));
         (received.join().unwrap(), result)
     }
 
@@ -173,6 +188,10 @@ mod tests {
         let (request, result) = posted("200 OK");
         assert_eq!(result, Ok(()));
         let text = String::from_utf8(request).unwrap();
+        // The length it says is the length of what came: the video is streamed.
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let length = head.to_lowercase().split_once("content-length: ").unwrap().1.to_owned();
+        assert_eq!(length.lines().next().unwrap(), body.len().to_string());
         assert!(text.starts_with("POST /api/webhooks/1/hush "));
         assert!(text.contains(r#""content":"Ahri 5/1/7 \"@everyone\"""#), "{text}");
         assert!(text.contains(r#""allowed_mentions":{"parse":[]}"#));
@@ -187,7 +206,18 @@ mod tests {
             let sentence = posted(status).1.unwrap_err();
             assert!(!sentence.contains("hush"), "{sentence}");
         }
-        let gone = post(&http::agent(false), "http://127.0.0.1:1/hush", "", b"").unwrap_err();
+        let gone =
+            post(&http::agent(false), "http://127.0.0.1:1/hush", "", (0, &b""[..])).unwrap_err();
         assert_eq!(gone, "Discord could not be reached.");
+    }
+
+    #[test]
+    fn a_boosted_server_takes_a_larger_copy() {
+        let size = |largest| match smaller(largest) {
+            VideoAsk::Preset { limit: Limit::Size(size), .. } => size.as_bytes(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((size(10), size(50)), (9_800_000, 49_000_000));
+        assert!(size(0) > 0, "a file edited by hand");
     }
 }

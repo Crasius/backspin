@@ -1,6 +1,6 @@
-//! What the user chose in the add-on's page, one JSON file in the add-on's folder. Every switch
-//! starts off: each one writes into the user's clips, the disk or a game's folder, or asks
-//! a service.
+//! What the user chose in the add-on's page, one JSON file in the add-on's folder. What writes into
+//! the user's clips, the disk or a game's folder, or asks a service starts off; what only shows,
+//! and the finer choices behind a switch, start as the add-on worked before they could be chosen.
 
 use std::path::Path;
 use std::{fs, io};
@@ -8,32 +8,152 @@ use std::{fs, io};
 use bsp_store::atomic::write_json;
 use serde::{Deserialize, Serialize};
 
+use crate::montage::Cut;
 use crate::play::Options;
 use crate::{cs2, deadlock};
 
 const FILE: &str = "switches.json";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "one switch of the page each")]
 pub struct Prefs {
+    /// Read the matches of League of Legends ([`crate::league`]).
+    pub league: bool,
     /// Read the score of Counter-Strike 2 ([`crate::cs2`]).
     pub cs2: bool,
     /// Follow Deadlock's matches, which asks a public service about each ([`crate::deadlock`]).
     pub deadlock: bool,
     /// Tag the clips of a match ([`crate::tagging`]).
     pub tags: bool,
+    /// Which tags those are.
+    pub tag: Picked,
     /// Make the highlights video when a match ends.
     pub highlights: bool,
+    /// The fewest kills of a match that gets one by itself.
+    pub fewest: u32,
+    /// How a highlights video is cut, also one made from a clip's menu.
+    pub cut: Cut,
     /// Make the play of the game when a match ends ([`crate::play`]).
     pub play: bool,
     /// Record whole matches ([`crate::whole`]).
     pub whole: bool,
+    /// Of these games.
+    pub whole_league: bool,
+    pub whole_cs2: bool,
+    /// What the library shows of a match.
+    pub library: Library,
+    /// What a clip's menu offers.
+    pub menu: Menu,
+    /// How a clip is sent to the user's channel ([`crate::discord`]).
+    pub discord: Sending,
     /// How a play of the game is made.
     pub options: Options,
     /// Each game has options of its own ([`Prefs::of`]).
     pub per_game: bool,
     pub games: OfGames,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            league: true,
+            cs2: false,
+            deadlock: false,
+            tags: false,
+            tag: Picked::default(),
+            highlights: false,
+            fewest: 1,
+            cut: Cut::default(),
+            play: false,
+            whole: false,
+            whole_league: true,
+            whole_cs2: true,
+            library: Library::default(),
+            menu: Menu::default(),
+            discord: Sending::default(),
+            options: Options::default(),
+            per_game: false,
+            games: OfGames::default(),
+        }
+    }
+}
+
+/// The kinds of tags a clip gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch of the page each")]
+pub struct Picked {
+    /// The champion, the hero or the map.
+    pub who: bool,
+    pub mode: bool,
+    pub result: bool,
+    /// The best run of kills.
+    pub run: bool,
+}
+
+impl Default for Picked {
+    fn default() -> Self {
+        Self { who: true, mode: true, result: true, run: true }
+    }
+}
+
+/// What the library shows of a match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch of the page each")]
+pub struct Library {
+    /// The match under each clip, with the champion's picture.
+    pub line: bool,
+    /// The clips of a match together under its heading.
+    pub group: bool,
+    /// The items and augments in the heading.
+    pub items: bool,
+    /// The damage in the heading.
+    pub damage: bool,
+    /// Whom each kill hit.
+    pub kills: bool,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self { line: true, group: true, items: true, damage: true, kills: true }
+    }
+}
+
+/// The entries of a clip's menu. The way to Discord is there once a channel is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch of the page each")]
+pub struct Menu {
+    pub copy: bool,
+    pub highlights: bool,
+    pub play: bool,
+    pub day: bool,
+    pub clean: bool,
+    pub phone: bool,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self { copy: true, highlights: true, play: true, day: true, clean: true, phone: true }
+    }
+}
+
+/// How a clip is sent to Discord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sending {
+    /// The match's words go with it.
+    pub words: bool,
+    /// The largest file the server takes, in MiB.
+    pub largest: u32,
+}
+
+impl Default for Sending {
+    fn default() -> Self {
+        Self { words: true, largest: 10 }
+    }
 }
 
 /// The options of the games whose own the user changed.
@@ -57,6 +177,12 @@ impl OfGames {
 }
 
 impl Prefs {
+    /// Whether a whole match is to be recorded while one of League of Legends or of
+    /// Counter-Strike 2 runs, as said.
+    pub fn records(&self, league: bool, cs2: bool) -> bool {
+        self.whole && ((self.whole_league && league) || (self.whole_cs2 && cs2))
+    }
+
     /// How a play of `game` is made: as every game's, unless it has options of its own.
     pub fn of(mut self, game: &str) -> Options {
         *self.of_mut(Some(game))
@@ -127,5 +253,22 @@ mod tests {
         fs::write(folder.join(FILE), "{").unwrap();
         assert_eq!(read(&folder), Prefs::default());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_before_the_choices_works_as_it_did() {
+        let kept: Prefs = serde_json::from_str(r#"{"tags":true,"whole":true}"#).unwrap();
+        assert_eq!(kept, Prefs { tags: true, whole: true, ..Prefs::default() });
+        assert!(kept.league && kept.library.group && kept.menu.phone && kept.tag.who);
+        assert_eq!((kept.cut, kept.discord.largest), (Cut::default(), 10));
+    }
+
+    #[test]
+    fn only_the_games_picked_are_recorded_whole() {
+        let prefs = Prefs { whole: true, whole_cs2: false, ..Prefs::default() };
+        assert!(prefs.records(true, false));
+        assert!(!prefs.records(false, true), "that game is off");
+        assert!(!prefs.records(false, false), "no match runs");
+        assert!(!Prefs { whole: false, ..prefs }.records(true, true));
     }
 }

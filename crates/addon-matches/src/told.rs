@@ -12,6 +12,7 @@ use crate::card::Card;
 use crate::cs2::{self, Games, Played};
 use crate::deadlock::{self, summary::Summary};
 use crate::matches::{Match, Matches};
+use crate::prefs::Picked;
 use crate::{clips, feeds, logos, looks, portraits, words};
 
 /// The matches of every game the add-on reads.
@@ -33,8 +34,26 @@ pub struct Told {
     pub beside_picture: String,
     /// "8/3/12"; empty while it is not known.
     pub score: String,
-    /// Its words as tags: who or where, the mode, how it ended.
-    pub tags: Vec<String>,
+    pub words: Words,
+}
+
+/// A match's words as tags.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    /// Who or where.
+    who: Option<String>,
+    mode: Option<String>,
+    /// How it ended.
+    result: Option<String>,
+}
+
+impl Words {
+    /// Those of the kinds in `picked`.
+    pub fn picked(self, picked: Picked) -> Vec<String> {
+        let Self { who, mode, result } = self;
+        let kinds = [(who, picked.who), (mode, picked.mode), (result, picked.result)];
+        kinds.into_iter().filter_map(|(word, is_wanted)| word.filter(|_| is_wanted)).collect()
+    }
 }
 
 impl Known {
@@ -187,7 +206,11 @@ fn league(found: &Match, folder: &Path) -> Told {
         picture: found.champion_id.and_then(|id| portraits::of(folder, id)),
         beside_picture: words::beside_portrait(found),
         score: words::score(found),
-        tags: [found.champion.clone(), mode].into_iter().chain(result.clone()).collect(),
+        words: Words {
+            who: Some(found.champion.clone()),
+            mode: Some(mode),
+            result: result.clone(),
+        },
         group: Group {
             id: found.started.to_string(),
             at: found.started,
@@ -227,7 +250,7 @@ fn shooter(found: &Played, folder: &Path) -> Told {
         picture: cs2::emblems::of(folder, found.side),
         beside_picture: with(&numbers, " "),
         score: numbers,
-        tags: [map.to_owned(), mode.to_owned()].into_iter().chain(word).collect(),
+        words: Words { who: Some(map.to_owned()), mode: Some(mode.to_owned()), result: word },
         group: Group {
             id: format!("cs2 {}", found.started),
             at: found.started,
@@ -261,7 +284,7 @@ fn fought(found: &deadlock::Played, games: &deadlock::Games) -> Told {
             label,
             picture: None,
             score: String::new(),
-            tags: vec![],
+            words: Words::default(),
             group,
         };
     };
@@ -289,11 +312,11 @@ fn fought(found: &deadlock::Played, games: &deadlock::Games) -> Told {
         picture: portraits::of(games.folder(), of.hero),
         beside_picture: with(&numbers, " "),
         score: numbers,
-        tags: hero
-            .into_iter()
-            .chain([brawl(of).to_owned()])
-            .chain(word.map(str::to_owned))
-            .collect(),
+        words: Words {
+            who: hero,
+            mode: Some(brawl(of).to_owned()),
+            result: word.map(str::to_owned),
+        },
         group: Group {
             title,
             details: about.into_iter().flatten().collect::<Vec<_>>().join(", "),
@@ -354,7 +377,7 @@ mod tests {
         assert_eq!(told.beside_picture, "5/0/7 Victory 3-0");
         assert_eq!(told.group.details, "Street Brawl, MVP, 9 min");
         assert_eq!(told.group.result.unwrap().tone, Tone::Good);
-        assert_eq!(told.tags, ["Talon", "Street Brawl", "Victory"]);
+        assert_eq!(told.words.picked(Picked::default()), ["Talon", "Street Brawl", "Victory"]);
         let untold = deadlock::Played { summary: None, ..found.clone() };
         let told = fought(&untold, &games);
         assert_eq!((told.label.as_str(), &told.group.result), ("Deadlock match", &None));
@@ -412,7 +435,7 @@ mod tests {
         assert_eq!(result((13, 9)).unwrap().tone, Tone::Good);
         assert_eq!(result((4, 13)), Some(SlotLine { text: "Defeat 4-13".into(), tone: Tone::Bad }));
         assert_eq!(result((12, 12)).unwrap().text, "Draw 12-12");
-        assert_eq!(told.tags, ["de_nuke", "Competitive", "Victory"]);
+        assert_eq!(told.words.picked(Picked::default()), ["de_nuke", "Competitive", "Victory"]);
         // The file keeps the mode in English; it is said in the app's language.
         bsp_i18n::set_language(bsp_i18n::Language::of_tag("es").unwrap());
         let told = shooter(&played(Some((13, 9)), true), Path::new("nowhere"));

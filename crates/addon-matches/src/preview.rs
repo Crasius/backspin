@@ -22,7 +22,7 @@ use ui_widgets::layout::panel::{ROW_PAD_X, card, group_title, message};
 use crate::card::Card;
 use crate::clips::{self, Clip};
 use crate::jobs::Work;
-use crate::montage::Source;
+use crate::montage::{Cut, Source};
 use crate::play::{Options, Play};
 use crate::told::Known;
 
@@ -57,7 +57,7 @@ pub fn samples(clips: &[Clip], known: &Known) -> Vec<Sample> {
         }
         *tries += 1;
         if let Ok(Work::Play { source, play, card, .. }) =
-            clips::work(clips::PLAY, &clip.id, clips, known)
+            clips::work(clips::PLAY, &clip.id, clips, known, &Cut::default())
         {
             found.push(Sample { card: *card, play, source: *source });
             // One is enough.

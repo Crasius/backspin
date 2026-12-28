@@ -224,6 +224,8 @@ mod tests {
     use super::*;
     use crate::clips::{self, Clip, PLAY};
     use crate::jobs::Work;
+    use crate::montage::Cut;
+    use crate::prefs::Library;
     use crate::sessions;
     use crate::told::Known;
 
@@ -257,7 +259,7 @@ mod tests {
             clip("one", 495, &[("kill", 17), ("assist", 20)]),
             clip("after", 700, &[("kill", 5)]),
         ];
-        let slots = clips::slots(&clips, &known);
+        let slots = clips::slots(&clips, &known, Library::default());
         let [one, two] = slots.as_slice() else { panic!("{} slots", slots.len()) };
         assert_eq!(one.clip, "one", "the newest first; the other is of no match");
         assert_eq!(two.line.as_ref().unwrap().text, "Talon 5/0/7, Victory 3-0");
@@ -302,11 +304,12 @@ mod tests {
         let clips = clips::scan(&AppPaths::for_user().unwrap());
         let clips: Vec<Clip> =
             clips.into_iter().filter(|of| of.sidecar.game.as_str() == GAME.id).collect();
-        for slot in clips::slots(&clips, &known) {
+        for slot in clips::slots(&clips, &known, Library::default()) {
             println!("{slot:#?}");
         }
         for clip in &clips {
-            if let Ok(Work::Play { title, card, .. }) = clips::work(PLAY, &clip.id, &clips, &known)
+            if let Ok(Work::Play { title, card, .. }) =
+                clips::work(PLAY, &clip.id, &clips, &known, &Cut::default())
             {
                 println!("{title}: {card:?}");
                 std::fs::write(root.join("card.rgba"), card.pixels(1280, 720).unwrap()).unwrap();

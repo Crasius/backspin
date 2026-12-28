@@ -15,7 +15,7 @@ use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_store::{AppPaths, settings_file};
 
 use crate::card::Card;
-use crate::montage::{self, Source};
+use crate::montage::{self, Cut, Source};
 use crate::play::{self, Play};
 use crate::prefs::Prefs;
 use crate::{Desk, Mail, clips, discord, voice};
@@ -25,8 +25,8 @@ const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(250);
 
 /// What a job does.
 pub enum Work {
-    /// The video `title` of `sources`, chosen for the length `longest`.
-    Highlights { title: String, sources: Vec<Source>, longest: TimeSpan },
+    /// The video `title` of `sources`, cut as `cut` says.
+    Highlights { title: String, sources: Vec<Source>, cut: Cut },
     /// The clip `title` of the play `play` of `source` behind `card`.
     Play { title: String, source: Box<Source>, play: Play, card: Box<Card> },
     /// A copy of a clip without the microphone's noise.
@@ -50,8 +50,8 @@ impl Work {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Ended {
         match self {
-            Self::Highlights { title, sources, longest } => {
-                let made = montage::make(paths, (&sources, longest), &title, progress);
+            Self::Highlights { title, sources, cut } => {
+                let made = montage::make(paths, (&sources, &cut), &title, progress);
                 made.map(|(id, said)| (Some(id), said))
                     .map_err(|error| t!("jobs.highlights", error = error.to_string()))
             }
@@ -72,7 +72,8 @@ impl Work {
                     .map_err(|error| t!("jobs.clean_failed", error = error.to_string()))
             }
             Self::Discord { video, words } => {
-                discord::send(&video, &words, folder, progress).map(|said| (None, said))
+                discord::send((&video, &words), prefs.discord, folder, progress)
+                    .map(|said| (None, said))
             }
         }
     }
@@ -111,7 +112,7 @@ impl Desk {
         (action, clip): (&str, &str),
     ) -> Result<(), String> {
         self.clips = clips::scan(&self.paths);
-        let work = clips::work(action, clip, &self.clips, &self.known)?;
+        let work = clips::work(action, clip, &self.clips, &self.known, &self.prefs.cut)?;
         self.start(Some((client, job)), work)
     }
 
@@ -247,7 +248,7 @@ mod tests {
         let mut told = std::collections::BTreeSet::new();
         for clip in &clips {
             if let Ok(Work::Play { title, play, card, .. }) =
-                clips::work(clips::PLAY, &clip.id, &clips, &known)
+                clips::work(clips::PLAY, &clip.id, &clips, &known, &Cut::default())
                 && told.insert(title)
             {
                 println!("{} | {} | {:?} | {card:?}", clip.id, play.run, play.end - play.start);
@@ -276,7 +277,7 @@ mod tests {
         let prefs = Prefs { options, ..Prefs::default() };
         let plays = ids.split(',').map(|id| (clips::PLAY, id));
         for (action, id) in plays.chain(ids.split(',').take(1).map(|id| (clips::DAY, id))) {
-            match clips::work(action, id, &clips, &known) {
+            match clips::work(action, id, &clips, &known, &Cut::default()) {
                 Ok(work) => {
                     println!("{:?}", work.run(&made, &out, prefs, &mut |_, _| {}).unwrap().1);
                 }

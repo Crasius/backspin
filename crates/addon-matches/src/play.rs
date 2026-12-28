@@ -30,7 +30,7 @@ use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use serde::{Deserialize, Serialize};
 
 use crate::card::Card;
-use crate::montage::{self, Moment, Source};
+use crate::montage::{self, Cut, Moment, Source};
 use crate::preview::Times;
 use crate::{export, sessions};
 
@@ -199,14 +199,16 @@ fn begin(of_clip: &[Run], last: Run) -> TimeSpan {
 
 /// The best of the parts that show markers `counts` picks.
 fn best(sources: &[Source], runs: &[Vec<Run>], counts: fn(&Sidecar, &str) -> bool) -> Option<Play> {
-    let plays = montage::moments_of(sources, counts).into_iter().filter_map(|moment| {
+    let usual = Cut::default();
+    let lead = TimeSpan::from_millis(usual.before.into());
+    let plays = montage::moments_of(sources, counts, &usual).into_iter().filter_map(|moment| {
         let sidecar = &sources.get(moment.source)?.sidecar;
         let is_in = |at: TimeSpan| at >= moment.start && at < moment.end;
         let of_clip = runs.get(moment.source).map_or(&[][..], Vec::as_slice);
         let run = of_clip.iter().filter(|(at, _)| is_in(*at)).max_by_key(|(_, kills)| *kills);
         // The game leaves a run more time between two kills than a part holds.
         let first = run.map_or(moment.first, |run| begin(of_clip, *run).min(moment.first));
-        let start = (first - montage::BEFORE).max(TimeSpan::ZERO).min(moment.start);
+        let start = (first - lead).max(TimeSpan::ZERO).min(moment.start);
         let moment = Moment { start, first, ..moment };
         let Moment { source, end, last, .. } = moment;
         let play = Play { source, start, end, first, last, run: 0 };

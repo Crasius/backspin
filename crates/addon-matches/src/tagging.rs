@@ -17,6 +17,7 @@ use bsp_store::library::{read_entry, update_sidecar};
 
 use crate::clips::Clip;
 use crate::feeds;
+use crate::prefs::Picked;
 use crate::told::{self, Known};
 
 const FILE: &str = "tagged.ledger";
@@ -44,8 +45,13 @@ pub fn note_play(folder: &Path, clip: &str) -> io::Result<()> {
     write_json(&folder.join(FILE), &given)
 }
 
-/// Tags the clips of `clips` whose match is known; the ids of those that changed.
-pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<String>> {
+/// Gives the clips of `clips` whose match is known the tags of the kinds in `picked`; the ids of those that changed.
+pub fn tag(
+    folder: &Path,
+    clips: &[Clip],
+    known: &Known,
+    picked: Picked,
+) -> io::Result<Vec<String>> {
     let _one = LEDGER.lock().unwrap_or_else(PoisonError::into_inner);
     let mut given = read(folder)?;
     let mut due = Vec::new();
@@ -59,10 +65,13 @@ pub fn tag(folder: &Path, clips: &[Clip], known: &Known) -> io::Result<Vec<Strin
             None if feeds::is_due(clip, known) => None,
             None => in_english(|| told::best_run(&clip.sidecar)),
         };
-        let run = run.map(str::to_owned);
+        let run = run.filter(|_| picked.run).map(str::to_owned);
         let play = clip.is_play().then(|| PLAY.to_owned());
-        let tags =
-            play.into_iter().chain(told.tags).chain(run).filter_map(|tag| normalize_tag(&tag));
+        let tags = play
+            .into_iter()
+            .chain(told.words.picked(picked))
+            .chain(run)
+            .filter_map(|tag| normalize_tag(&tag));
         // New here, or a play noted when it was made.
         if given.get(&clip.id).is_none_or(|had| *had == [PLAY]) {
             let off = taken_off(clip, clips, &given);
@@ -148,7 +157,9 @@ mod tests {
         .unwrap();
         known.league.join(vec![found.clone()]).unwrap();
         let tags = || read_entry(&video).unwrap().sidecar.tags;
-        let run = |known: &Known| tag(&own, &clips::scan(&paths), known).unwrap().len();
+        let run = |known: &Known| {
+            tag(&own, &clips::scan(&paths), known, Picked::default()).unwrap().len()
+        };
         assert_eq!(run(&known), 1);
         let given = tags();
         assert_eq!(given.len(), 4, "{given:?}");
@@ -196,7 +207,38 @@ mod tests {
         assert!(!tags.contains(&PLAY.to_owned()), "{tags:?}");
         assert_eq!(tags, ["victory"], "and what was taken off its source stays off too");
         fs::write(own.join(FILE), "{").unwrap();
-        assert!(tag(&own, &clips::scan(&paths), &known).is_err());
+        assert!(tag(&own, &clips::scan(&paths), &known, Picked::default()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_the_tags_picked_are_given_and_one_picked_later_follows() {
+        let root = std::env::temp_dir().join(format!("bsp-tagging-pick-{}", std::process::id()));
+        drop(fs::remove_dir_all(&root));
+        let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+        let video: PathBuf = root.join("clips").join("lol").join("one.mp4");
+        fs::create_dir_all(video.parent().unwrap()).unwrap();
+        fs::write(&video, "").unwrap();
+        let kills = [("kill", 9), ("kill", 14)];
+        let sidecar = sessions::tests::clip("league-of-legends", None, 100, &kills);
+        bsp_store::library::write_new(&sidecar, &video).unwrap();
+        let own = root.join("matches");
+        let mut known = Known::open(&own);
+        let found: Match = serde_json::from_value(serde_json::json!({
+            "started": 0, "ended": 600_000, "champion": "Ahri", "kills": 5, "deaths": 1,
+            "assists": 7, "mode": "ARAM", "won": true
+        }))
+        .unwrap();
+        known.league.join(vec![found]).unwrap();
+        let give = |picked| {
+            tag(&own, &clips::scan(&paths), &known, picked).unwrap();
+            read_entry(&video).unwrap().sidecar.tags
+        };
+        let picked = Picked { mode: false, run: false, ..Picked::default() };
+        assert_eq!(give(picked), ["ahri", "victory"]);
+        let picked = Picked { mode: true, ..picked };
+        assert_eq!(give(picked), ["ahri", "victory", "aram"]);
+        assert_eq!(give(Picked { who: false, ..picked }).len(), 3, "none is taken back");
         fs::remove_dir_all(root).unwrap();
     }
 }

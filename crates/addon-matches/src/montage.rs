@@ -1,8 +1,8 @@
 //! A match's highlights as one video: the best kills of its clips one after another.
 //!
-//! - **Which moments** ([`plan`]): each kill from [`BEFORE`] before it to [`AFTER`] after it;
+//! - **Which moments** ([`plan`]): each kill with what the user's [`Cut`] keeps before and after it;
 //!   kills close enough that their parts would touch play as one part. The parts with the most
-//!   kills go in first until [`LONGEST`] is reached, and play in the order they happened.
+//!   kills go in first until the cut's length is reached, and play in the order they happened.
 //! - **Once each.** Clips may overlap: a kill an earlier clip already shows is left out.
 //! - **How** ([`make`]): `bsp_media::join` copies the pictures and the sound as they are, into a
 //!   new clip of the library made from the first clip it shows. No clip it is made of changes.
@@ -18,17 +18,32 @@ use bsp_model::clip::{ClipKind, ClipMarker, PartMark, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, QpcClock, TimeSpan, WallTime, utc_offset_minutes};
 use bsp_store::{AppPaths, library};
+use serde::{Deserialize, Serialize};
 
 use crate::sessions;
 
-/// What a part shows before its first kill.
-pub const BEFORE: TimeSpan = TimeSpan::from_secs(3);
-const AFTER: TimeSpan = TimeSpan::from_secs(2);
 /// A part starts up to a second early, at a whole picture (`bsp_media::join`), so parts closer
 /// than this would show the same second twice.
 const KEYFRAMES: TimeSpan = TimeSpan::from_secs(1);
-/// The length the parts are chosen for (our own: what a short video holds).
-pub const LONGEST: TimeSpan = TimeSpan::from_secs(60);
+
+/// How a video is cut, in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cut {
+    /// What a part shows before its first kill.
+    pub before: u32,
+    /// What it shows after its last one.
+    pub after: u32,
+    /// The length the parts are chosen for.
+    pub longest: u32,
+}
+
+impl Default for Cut {
+    fn default() -> Self {
+        // Our own: a minute is what a short video holds.
+        Self { before: 3_000, after: 2_000, longest: 60_000 }
+    }
+}
 
 /// A clip the video is made of.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,12 +65,22 @@ pub struct Moment {
 }
 
 /// Every part of `sources` that shows kills, in the order they happened (module doc).
-pub fn moments(sources: &[Source]) -> Vec<Moment> {
-    moments_of(sources, is_kill)
+pub fn moments(sources: &[Source], cut: &Cut) -> Vec<Moment> {
+    moments_of(sources, is_kill, cut)
+}
+
+/// How many kills `sources` show, each once.
+pub fn kills(sources: &[Source]) -> usize {
+    moments(sources, &Cut::default()).iter().map(|moment| moment.kills).sum()
 }
 
 /// [`moments`] of the markers `counts` picks, which stand in the place of the kills.
-pub fn moments_of(sources: &[Source], counts: fn(&Sidecar, &str) -> bool) -> Vec<Moment> {
+pub fn moments_of(
+    sources: &[Source],
+    counts: fn(&Sidecar, &str) -> bool,
+    cut: &Cut,
+) -> Vec<Moment> {
+    let [before, after] = [cut.before, cut.after].map(|time| TimeSpan::from_millis(time.into()));
     let mut order: Vec<usize> = (0..sources.len()).collect();
     order.sort_by_key(|at| sources.get(*at).map(|source| sessions::span(&source.sidecar)));
     // The time up to which the clips before show the match.
@@ -71,24 +96,25 @@ pub fn moments_of(sources: &[Source], counts: fn(&Sidecar, &str) -> bool) -> Vec
         shown = shown.max(end);
         let mut last = None;
         for kill in kills {
-            let end = (kill + AFTER).min(sidecar.duration);
-            let joins = last.is_some_and(|last| kill - last <= BEFORE + AFTER + KEYFRAMES);
+            let end = (kill + after).min(sidecar.duration);
+            let joins = last.is_some_and(|last| kill - last <= before + after + KEYFRAMES);
             last = Some(kill);
             if let Some(moment) = moments.last_mut().filter(|_| joins) {
                 (moment.end, moment.last, moment.kills) = (end, kill, moment.kills + 1);
                 continue;
             }
-            let start = (kill - BEFORE).max(TimeSpan::ZERO);
+            let start = (kill - before).max(TimeSpan::ZERO);
             moments.push(Moment { source: at, start, end, first: kill, last: kill, kills: 1 });
         }
     }
     moments
 }
 
-/// The parts of a video of `sources`, chosen for the length `longest`, in the order they play
+/// The parts of a video of `sources`, cut as `cut` says, in the order they play
 /// (module doc).
-pub fn plan(sources: &[Source], longest: TimeSpan) -> Vec<Moment> {
-    let moments = moments(sources);
+pub fn plan(sources: &[Source], cut: &Cut) -> Vec<Moment> {
+    let moments = moments(sources, cut);
+    let longest = TimeSpan::from_millis(cut.longest.into());
     let mut best: Vec<usize> = (0..moments.len()).collect();
     best.sort_by_key(|at| moments.get(*at).map(|moment| Reverse(moment.kills)));
     let mut length = TimeSpan::ZERO;
@@ -156,11 +182,11 @@ pub fn take_back(video: &Path) {
 /// the user. `progress` hears the bytes read and their total.
 pub fn make(
     paths: &AppPaths,
-    (sources, longest): (&[Source], TimeSpan),
+    (sources, cut): (&[Source], &Cut),
     title: &str,
     progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<(ClipId, String)> {
-    let moments = plan(sources, longest);
+    let moments = plan(sources, cut);
     let of = |moment: &Moment| sources.get(moment.source);
     let first = moments.first().and_then(of);
     let first = &first.ok_or_else(|| io::Error::other("there is no kill to show"))?.sidecar;
@@ -211,7 +237,7 @@ mod tests {
 
     fn parts(sources: &[Source]) -> Vec<(usize, i64, i64, usize)> {
         let part = |m: &Moment| (m.source, m.start.as_millis(), m.end.as_millis(), m.kills);
-        plan(sources, LONGEST).iter().map(part).collect()
+        plan(sources, &Cut::default()).iter().map(part).collect()
     }
 
     #[test]
@@ -272,11 +298,15 @@ mod tests {
         let bytes = |path: &Path| std::fs::read(path).unwrap();
         let before = bytes(&sources[0].video);
         let mut heard = (0, 0);
-        let (id, sentence) =
-            make(&paths, (&sources, LONGEST), "Nuke 31/12/22 highlights", &mut |done, of| {
+        let (id, sentence) = make(
+            &paths,
+            (&sources, &Cut::default()),
+            "Nuke 31/12/22 highlights",
+            &mut |done, of| {
                 heard = (done, of);
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert!(heard.0 > 0 && heard.0 == heard.1);
         assert_eq!(sentence, "Made Nuke 31/12/22 highlights: 2 kills in 0:06.");
         let scan = library::scan(&paths);
@@ -309,10 +339,27 @@ mod tests {
     fn a_video_that_cannot_be_made_leaves_nothing() {
         let (dir, paths, mut sources) = library("montage-broken");
         std::fs::write(&sources[1].video, "no video").unwrap();
-        assert!(make(&paths, (&sources, LONGEST), "Broken", &mut |_, _| {}).is_err());
+        assert!(make(&paths, (&sources, &Cut::default()), "Broken", &mut |_, _| {}).is_err());
         let left = std::fs::read_dir(dir.join("clips").join("cs2")).unwrap().count();
         assert_eq!(left, 4, "two videos and their files");
         sources.clear();
-        assert!(make(&paths, (&sources, LONGEST), "Empty", &mut |_, _| {}).is_err());
+        assert!(make(&paths, (&sources, &Cut::default()), "Empty", &mut |_, _| {}).is_err());
+    }
+
+    #[test]
+    fn a_video_is_cut_as_the_user_chose() {
+        let sources = [source(1_000, &[5, 10, 25])];
+        let parts = |cut: Cut| -> Vec<_> {
+            let part = |m: &Moment| (m.start.as_millis(), m.end.as_millis());
+            plan(&sources, &cut).iter().map(part).collect()
+        };
+        let short = Cut { before: 1_000, after: 1_000, ..Cut::default() };
+        assert_eq!(parts(short), [(4_000, 6_000), (9_000, 11_000), (24_000, 26_000)]);
+        // Longer parts touch and play as one.
+        let long = Cut { before: 5_000, after: 4_000, ..Cut::default() };
+        assert_eq!(parts(long), [(0, 14_000), (20_000, 29_000)]);
+        assert_eq!(parts(Cut { longest: 4_000, ..short }).len(), 2);
+        assert_eq!(parts(Cut { longest: u32::MAX, ..short }).len(), 3);
+        assert_eq!(kills(&sources), 3);
     }
 }

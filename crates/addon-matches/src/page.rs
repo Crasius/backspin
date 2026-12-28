@@ -1,5 +1,7 @@
-//! The add-on's settings page in two tabs: a switch per thing it does by itself with the Discord
-//! channel a clip can be sent to, and how a play of the game is made ([`crate::play::Options`]). Drawn on the app's theme and widgets by the kit's view runner; it reads
+//! The add-on's settings page in four tabs: which games are read and what clips get, with the
+//! Discord channel one can be sent to; how a highlights video is cut ([`crate::montage::Cut`]); how
+//! a play of the game is made ([`crate::play::Options`]); and what the library and a clip's menu
+//! show. The finer choices of a switch show while it is on. Drawn on the app's theme and widgets by the kit's view runner; it reads
 //! [`Model`] and says what the user asked for as an [`Ask`], and touches no file itself.
 //!
 //! The channel's address is typed into a masked field and leaves it with the save; the page says
@@ -23,8 +25,9 @@ use ui_widgets::controls::toggles::switch;
 use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{Rows, card, group_title, message};
 
+use crate::montage::Cut;
 use crate::play::Options;
-use crate::prefs::Prefs;
+use crate::prefs::{Library, Menu, Picked, Prefs, Sending};
 use crate::preview::{Preview, Sample};
 use crate::{cs2, deadlock, discord};
 
@@ -38,6 +41,13 @@ const AFTER: [u32; 5] = [2_000, 4_000, 6_000, 8_000, ALL];
 const TITLE: [u32; 3] = [1_500, 2_500, 4_000];
 const FADE: [u32; 5] = [0, 400, 700, 1_000, 2_000];
 const ENDING: [u32; 4] = [0, 600, 1_200, 2_000];
+/// What a highlights video's rows offer, in milliseconds and in kills (our own).
+const LONGEST: [u32; 4] = [30_000, 60_000, 120_000, ALL];
+const LEAD: [u32; 4] = [1_000, 3_000, 5_000, 8_000];
+const REST: [u32; 4] = [1_000, 2_000, 4_000, 6_000];
+const FEWEST: [u32; 4] = [1, 3, 5, 10];
+/// The files Discord takes, in MiB: from any server, and from one of boost level 2 and 3.
+const LARGEST: [u32; 3] = [10, 50, 100];
 /// As much as the clip holds.
 const ALL: u32 = u32::MAX;
 /// The games a play can be of.
@@ -77,52 +87,68 @@ struct Page {
     preview: Preview,
 }
 
+/// A row's name, hint and tip.
+type Words<'a> = [&'a str; 3];
+
+/// The columns' contents: the page and what the user changes.
+type Both<'a> = (&'a mut Page, &'a mut Prefs, &'a mut Vec<Ask>);
+
 impl Page {
     fn show(&mut self, ui: &mut Ui, model: &Model) -> Vec<Ask> {
         let mut asks = Vec::new();
+        let mut prefs = model.prefs;
         frame::area("matches page").show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let names = [t!("page.title"), t!("options.title")];
+            let names = [t!("page.title"), t!("page.cut"), t!("options.title"), t!("page.library")];
             tabs::tabs(ui, ui.scope_id().with("matches tabs"), &names, &mut self.tab);
             ui.add_space(tokens::SPACE_L);
-            if self.tab == 1 {
-                let mut prefs = model.prefs;
-                let preview = &mut self.preview;
-                let left = |ui: &mut Ui, (prefs, game): &mut (&mut Prefs, &mut usize)| {
-                    shown_part(ui, prefs, game);
+            let tab = self.tab;
+            let mut both: Both<'_> = (self, &mut prefs, &mut asks);
+            let left = |ui: &mut Ui, (page, prefs, _): &mut Both<'_>| match tab {
+                1 => highlights(ui, prefs),
+                2 => page.play(ui, model, prefs),
+                3 => library(ui, &mut prefs.library),
+                _ => {
+                    games(ui, model, prefs);
                     ui.add_space(tokens::SPACE_L);
-                    let of = chosen(prefs, **game);
-                    let is_shown = |sample: &&Sample| {
-                        of.is_none_or(|game| sample.source.sidecar.game.as_str() == game)
-                    };
-                    let sample = model.samples.iter().find(is_shown);
-                    let game = sample.map(|sample| sample.source.sidecar.game.as_str());
-                    preview.show(ui, sample, &prefs.of(game.unwrap_or_default()));
-                };
-                let right = |ui: &mut Ui, (prefs, game): &mut (&mut Prefs, &mut usize)| {
-                    let of = chosen(prefs, **game);
-                    let has_region = of.is_none_or(|game| game == game_league::GAME.id);
-                    change(prefs, **game, |options| title_and_sound(ui, options, has_region));
-                };
-                let mut both = (&mut prefs, &mut self.game);
-                frame::columns(ui, &mut both, COLUMN_MIN, left, Some(right));
-                if prefs != model.prefs {
-                    asks.push(Ask::Switch(prefs));
+                    whole(ui, prefs);
                 }
-                return;
-            }
-            let right = |ui: &mut Ui, (page, asks): &mut (&mut Self, &mut Vec<Ask>)| {
-                page.channel(ui, model, asks);
             };
-            let left = |ui: &mut Ui, (_, asks): &mut (&mut Self, &mut Vec<Ask>)| {
-                switches(ui, model, asks);
+            let right = |ui: &mut Ui, (page, prefs, asks): &mut Both<'_>| match tab {
+                1 => each_moment(ui, &mut prefs.cut),
+                2 => {
+                    let of = chosen(prefs, page.game);
+                    let has_region = of.is_none_or(|game| game == game_league::GAME.id);
+                    change(prefs, page.game, |options| title_and_sound(ui, options, has_region));
+                }
+                3 => menu(ui, &mut prefs.menu),
+                _ => {
+                    tags(ui, prefs);
+                    ui.add_space(tokens::SPACE_L);
+                    page.channel(ui, model, prefs, asks);
+                }
             };
-            frame::columns(ui, &mut (self, &mut asks), COLUMN_MIN, left, Some(right));
+            frame::columns(ui, &mut both, COLUMN_MIN, left, Some(right));
         });
+        if prefs != model.prefs {
+            asks.push(Ask::Switch(prefs));
+        }
         asks
     }
 
-    fn channel(&mut self, ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
+    /// How a play is made and what it will look like.
+    fn play(&mut self, ui: &mut Ui, model: &Model, prefs: &mut Prefs) {
+        shown_part(ui, prefs, &mut self.game);
+        ui.add_space(tokens::SPACE_L);
+        let of = chosen(prefs, self.game);
+        let is_shown =
+            |sample: &&Sample| of.is_none_or(|game| sample.source.sidecar.game.as_str() == game);
+        let sample = model.samples.iter().find(is_shown);
+        let game = sample.map(|sample| sample.source.sidecar.game.as_str());
+        self.preview.show(ui, sample, &prefs.of(game.unwrap_or_default()));
+    }
+
+    fn channel(&mut self, ui: &mut Ui, model: &Model, prefs: &mut Prefs, asks: &mut Vec<Ask>) {
         group_title(ui, "Discord");
         card(ui, None, |ui, rows| {
             let hint = if model.has_channel { t!("page.stored") } else { t!("page.from") };
@@ -147,6 +173,14 @@ impl Page {
                     asks.push(Ask::Channel(address));
                 }
             });
+            if model.has_channel {
+                let how = &mut prefs.discord;
+                let words = [t!("page.words"), t!("page.words_hint"), t!("page.words_how")];
+                toggle(ui, rows, words, &mut how.words);
+                let words = [t!("page.largest"), t!("page.largest_hint"), t!("page.largest_how")];
+                let largest = (&mut how.largest, Sending::default().largest);
+                pick(ui, rows, words, &LARGEST, largest, |size| format!("{size} MB"));
+            }
             let (words, tone) = if is_wrong {
                 (t!("page.wrong"), Tone::Warning)
             } else if model.has_channel {
@@ -159,29 +193,24 @@ impl Page {
     }
 }
 
-fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
-    group_title(ui, t!("page.title"));
+/// A row with a switch and its tip.
+fn toggle(ui: &mut Ui, rows: &mut Rows, [label, hint, how]: Words<'_>, on: &mut bool) {
+    rows.setting(ui, (label, Some(hint)), |ui| {
+        switch(ui, on, label);
+        info::mark(ui, label, how);
+    });
+}
+
+/// The games whose matches are read.
+fn games(ui: &mut Ui, model: &Model, prefs: &mut Prefs) {
+    group_title(ui, t!("page.games"));
     card(ui, None, |ui, rows| {
-        let mut prefs = model.prefs;
-        let Prefs { cs2, deadlock, tags, highlights, whole, .. } = &mut prefs;
-        let all: [(&str, &str, &str, &mut bool); 5] = [
-            (t!("page.cs2"), t!("page.cs2_hint"), t!("page.cs2_how"), cs2),
-            (t!("page.deadlock"), t!("page.deadlock_hint"), t!("page.deadlock_how"), deadlock),
-            (t!("page.tags"), t!("page.tags_hint"), t!("page.tags_how"), tags),
-            (
-                t!("page.highlights"),
-                t!("page.highlights_hint"),
-                t!("page.highlights_how"),
-                highlights,
-            ),
-            (t!("page.whole"), t!("page.whole_hint"), t!("page.whole_how"), whole),
-        ];
-        for (label, hint, how, on) in all {
-            rows.setting(ui, (label, Some(hint)), |ui| {
-                switch(ui, on, label);
-                info::mark(ui, label, how);
-            });
-        }
+        let words = [t!("page.league"), t!("page.league_hint"), t!("page.league_how")];
+        toggle(ui, rows, words, &mut prefs.league);
+        let words = [t!("page.cs2"), t!("page.cs2_hint"), t!("page.cs2_how")];
+        toggle(ui, rows, words, &mut prefs.cs2);
+        let words = [t!("page.deadlock"), t!("page.deadlock_hint"), t!("page.deadlock_how")];
+        toggle(ui, rows, words, &mut prefs.deadlock);
         let problems = [
             model.cs2_problem.as_ref().filter(|_| model.prefs.cs2),
             model.deadlock_problem.as_ref().filter(|_| model.prefs.deadlock),
@@ -189,8 +218,106 @@ fn switches(ui: &mut Ui, model: &Model, asks: &mut Vec<Ask>) {
         for problem in problems.into_iter().flatten() {
             message(ui, &problem.said(), Tone::Warning, None);
         }
-        if prefs != model.prefs {
-            asks.push(Ask::Switch(prefs));
+    });
+}
+
+/// Whether whole matches are recorded, and of which games.
+fn whole(ui: &mut Ui, prefs: &mut Prefs) {
+    group_title(ui, t!("page.whole"));
+    card(ui, None, |ui, rows| {
+        let how = t!("page.whole_how");
+        toggle(ui, rows, [t!("page.whole"), t!("page.whole_hint"), how], &mut prefs.whole);
+        if prefs.whole {
+            let hint = t!("page.whole_game_hint");
+            toggle(ui, rows, [game_league::GAME.name, hint, how], &mut prefs.whole_league);
+            toggle(ui, rows, [cs2::GAME.name, hint, how], &mut prefs.whole_cs2);
+        }
+    });
+}
+
+/// Whether clips get tags, and which.
+fn tags(ui: &mut Ui, prefs: &mut Prefs) {
+    group_title(ui, t!("page.tags"));
+    card(ui, None, |ui, rows| {
+        let words = [t!("page.tags"), t!("page.tags_hint"), t!("page.tags_how")];
+        toggle(ui, rows, words, &mut prefs.tags);
+        if !prefs.tags {
+            return;
+        }
+        let Picked { who, mode, result, run } = &mut prefs.tag;
+        for (label, hint, on) in [
+            (t!("page.tag_who"), t!("page.tag_who_hint"), who),
+            (t!("page.tag_mode"), t!("page.tag_mode_hint"), mode),
+            (t!("page.tag_result"), t!("page.tag_result_hint"), result),
+            (t!("page.tag_run"), t!("page.tag_run_hint"), run),
+        ] {
+            toggle(ui, rows, [label, hint, t!("page.tag_how")], on);
+        }
+    });
+}
+
+/// When a highlights video is made, and how long it is.
+fn highlights(ui: &mut Ui, prefs: &mut Prefs) {
+    let usual = Prefs::default();
+    group_title(ui, t!("page.cut"));
+    card(ui, None, |ui, rows| {
+        let words = [t!("page.highlights"), t!("page.highlights_hint"), t!("page.highlights_how")];
+        toggle(ui, rows, words, &mut prefs.highlights);
+        if prefs.highlights {
+            let words = [t!("page.fewest"), t!("page.fewest_hint"), t!("page.fewest_how")];
+            let fewest = (&mut prefs.fewest, usual.fewest);
+            pick(ui, rows, words, &FEWEST, fewest, |kills| kills.to_string());
+        }
+        let words = [t!("page.longest"), t!("page.longest_hint"), t!("page.longest_how")];
+        time(ui, rows, words, &LONGEST, (&mut prefs.cut.longest, usual.cut.longest));
+        message(ui, t!("page.cut_from_now"), Tone::Neutral, None);
+    });
+}
+
+/// How much of the match each part of a highlights video shows.
+fn each_moment(ui: &mut Ui, cut: &mut Cut) {
+    let usual = Cut::default();
+    group_title(ui, t!("page.each"));
+    card(ui, None, |ui, rows| {
+        let words = [t!("page.before"), t!("page.before_hint"), t!("page.each_how")];
+        time(ui, rows, words, &LEAD, (&mut cut.before, usual.before));
+        let words = [t!("page.after"), t!("page.after_hint"), t!("page.each_how")];
+        time(ui, rows, words, &REST, (&mut cut.after, usual.after));
+    });
+}
+
+/// What the library shows of a match.
+fn library(ui: &mut Ui, shown: &mut Library) {
+    group_title(ui, t!("page.library"));
+    card(ui, None, |ui, rows| {
+        let how = t!("page.library_how");
+        toggle(ui, rows, [t!("page.line"), t!("page.line_hint"), how], &mut shown.line);
+        toggle(ui, rows, [t!("page.kills"), t!("page.kills_hint"), how], &mut shown.kills);
+        toggle(ui, rows, [t!("page.group"), t!("page.group_hint"), how], &mut shown.group);
+        if shown.group {
+            toggle(ui, rows, [t!("page.items"), t!("page.items_hint"), how], &mut shown.items);
+            toggle(ui, rows, [t!("page.damage"), t!("page.damage_hint"), how], &mut shown.damage);
+        }
+    });
+}
+
+/// The entries of a clip's menu.
+fn menu(ui: &mut Ui, wanted: &mut Menu) {
+    group_title(ui, t!("page.menu"));
+    card(ui, None, |ui, rows| {
+        let Menu { copy, highlights, play, day, clean, phone } = wanted;
+        for (label, on) in [
+            (t!("page.menu_copy"), copy),
+            (t!("page.menu_highlights"), highlights),
+            (t!("options.title"), play),
+            (t!("page.menu_day"), day),
+            (t!("page.menu_clean"), clean),
+            (t!("page.menu_phone"), phone),
+        ] {
+            rows.setting(ui, (label, None), |ui| {
+                switch(ui, on, label);
+                info::mark(ui, label, t!("page.menu_how"));
+            });
         }
     });
 }
@@ -280,10 +407,7 @@ fn title_and_sound(ui: &mut Ui, options: &mut Options, has_region: bool) {
             &mut options.region,
         ));
         for (label, hint, how, on) in facts.into_iter().chain(region) {
-            rows.setting(ui, (label, Some(hint)), |ui| {
-                switch(ui, on, label);
-                info::mark(ui, label, how);
-            });
+            toggle(ui, rows, [label, hint, how], on);
         }
     });
     ui.add_space(tokens::SPACE_L);
@@ -295,50 +419,55 @@ fn title_and_sound(ui: &mut Ui, options: &mut Options, has_region: bool) {
             (AudioTrackKind::Microphone, t!("options.microphone_hint"), &mut options.microphone),
         ];
         for (kind, hint, on) in tracks {
-            rows.setting(ui, (kind.label(), Some(hint)), |ui| {
-                switch(ui, on, kind.label());
-                info::mark(ui, kind.label(), t!("options.sound_how"));
-            });
+            toggle(ui, rows, [kind.label(), hint, t!("options.sound_how")], on);
         }
     });
 }
 
-/// A row named by `words` (its name, hint and tip) that picks one of `times`, in milliseconds;
-/// the `usual` one has the dot.
-fn time(
+/// [`pick`] of a time, in milliseconds.
+fn time(ui: &mut Ui, rows: &mut Rows, words: Words<'_>, times: &[u32], chosen: (&mut u32, u32)) {
+    pick(ui, rows, words, times, chosen, seconds);
+}
+
+/// A row that picks one of `values`, each called as `name` says; the `usual` one has the dot.
+fn pick(
     ui: &mut Ui,
     rows: &mut Rows,
-    [label, hint, how]: [&str; 3],
-    times: &[u32],
+    [label, hint, how]: Words<'_>,
+    values: &[u32],
     (chosen, usual): (&mut u32, u32),
+    name: impl Fn(u32) -> String,
 ) {
-    let names: Vec<String> = times.iter().map(|time| seconds(*time)).collect();
+    let names: Vec<String> = values.iter().map(|value| name(*value)).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let place = |of: u32| times.iter().position(|time| *time == of);
+    let place = |of: u32| values.iter().position(|value| *value == of);
     rows.setting(ui, (label, Some(hint)), |ui| {
-        // Past the end chooses none: a time only the file has.
-        let mut at = place(*chosen).unwrap_or(times.len());
+        // Past the end chooses none: a value only the file has.
+        let mut at = place(*chosen).unwrap_or(values.len());
         let marked = place(usual).map(|at| (at, t!("options.suggested")));
-        // Two rows may offer the same time at the same place.
+        // Two rows may offer the same value at the same place.
         let picked = ui.push_id(label, |ui| {
             tabs::segmented_marked(ui, Segments::Row, &names, &mut at, marked)
         });
         if picked.inner
-            && let Some(time) = times.get(at)
+            && let Some(value) = values.get(at)
         {
-            *chosen = *time;
+            *chosen = *value;
         }
         info::mark(ui, label, how);
     });
 }
 
-/// "Off", "0.7 s", "3 s", "All".
+/// "Off", "0.7 s", "3 s", "2 min", "All".
 fn seconds(millis: u32) -> String {
     if millis == 0 {
         return t!("options.off").to_owned();
     }
     if millis == ALL {
         return t!("options.all").to_owned();
+    }
+    if millis >= 60_000 && millis.is_multiple_of(60_000) {
+        return format!("{} min", millis / 60_000);
     }
     let places = usize::from(!millis.is_multiple_of(1_000));
     t!("options.seconds", number = decimal(f64::from(millis) / 1_000.0, places))
@@ -414,10 +543,10 @@ mod tests {
         let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
         harness.run();
         let rows = [
+            ("League of Legends matches", t!("page.league_how")),
             ("Counter-Strike 2 score", t!("page.cs2_how")),
             ("Deadlock matches", t!("page.deadlock_how")),
             ("Tag clips", t!("page.tags_how")),
-            ("Highlights after every match", t!("page.highlights_how")),
             ("Record whole matches", t!("page.whole_how")),
             ("Channel webhook", t!("page.webhook_how")),
         ];
@@ -472,7 +601,7 @@ mod tests {
     #[test]
     fn each_game_can_have_choices_of_its_own() {
         let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
-        harness.state_mut().0.tab = 1;
+        harness.state_mut().0.tab = 2;
         harness.run();
         assert!(harness.query_by_label("Deadlock").is_none());
         let mut click = |role, label: &str| {
@@ -525,7 +654,7 @@ mod tests {
     #[test]
     fn the_preview_follows_the_choices_and_rests_unless_it_plays() {
         let mut harness = harness(Model::default(), Theme::Dark, 1212.0);
-        harness.state_mut().0.tab = 1;
+        harness.state_mut().0.tab = 2;
         harness.run();
         harness.get_by_label_contains("after your first match with a kill");
         harness.state_mut().1.samples = samples();
@@ -552,20 +681,70 @@ mod tests {
     }
 
     #[test]
-    fn the_plays_tab_fits_in_every_language() {
+    fn every_tab_fits_in_every_language() {
+        let mut cut_off = Vec::new();
         for tag in ["en", "es", "de"] {
             bsp_i18n::set_language(bsp_i18n::Language::of_tag(tag).unwrap());
             for (name, width) in [("wide", 1212.0), ("narrow", 640.0)] {
-                let model = Model { samples: samples(), ..Model::default() };
-                let mut harness = harness(model, Theme::Dark, width);
-                harness.state_mut().0.tab = 1;
-                harness.state_mut().1.prefs.per_game = true;
-                harness.state_mut().0.game = 1;
-                harness.run();
-                shot(&mut harness, &format!("play-{tag}-{name}"));
-                let found = test_support::clip_check::inspect_with_elisions(&mut harness);
-                assert_eq!(found, Vec::<String>::new(), "{tag}, {name}");
+                for tab in 0..4 {
+                    let prefs = Prefs {
+                        tags: true,
+                        highlights: true,
+                        whole: true,
+                        per_game: true,
+                        ..Prefs::default()
+                    };
+                    let model =
+                        Model { prefs, has_channel: true, samples: samples(), ..Model::default() };
+                    let mut harness = harness(model, Theme::Dark, width);
+                    harness.state_mut().0.tab = tab;
+                    harness.state_mut().0.game = 1;
+                    harness.run();
+                    shot(&mut harness, &format!("tab{tab}-{tag}-{name}"));
+                    let found = test_support::clip_check::inspect_with_elisions(&mut harness);
+                    cut_off.extend(found.iter().map(|one| format!("{tag} {name} {tab}: {one}")));
+                }
             }
+        }
+        assert_eq!(cut_off, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_switchs_finer_choices_show_while_it_is_on_and_change_alone() {
+        let prefs = Prefs { tags: true, highlights: true, whole: true, ..Prefs::default() };
+        let model = Model { prefs, has_channel: true, ..Model::default() };
+        let mut harness = harness(model, Theme::Dark, 1212.0);
+        harness.run();
+        let mut pick = |tab, role, label: &str| {
+            harness.state_mut().0.tab = tab;
+            harness.run();
+            harness.get_all_by_role_and_label(role, label).next().unwrap().click();
+            harness.run();
+            let asks = std::mem::take(&mut harness.state_mut().2);
+            let [Ask::Switch(prefs)] = asks.as_slice() else { panic!("{label}: {}", asks.len()) };
+            *prefs
+        };
+        let (switch, choice) = (Role::Switch, Role::RadioButton);
+        let tag = Picked { result: false, ..prefs.tag };
+        assert_eq!(pick(0, switch, "Result"), Prefs { tag, ..prefs });
+        let league = pick(0, switch, "League of Legends");
+        assert_eq!(league, Prefs { whole_league: false, ..prefs });
+        let discord = Sending { largest: 50, ..prefs.discord };
+        assert_eq!(pick(0, choice, "50 MB"), Prefs { discord, ..prefs });
+        assert_eq!(pick(1, choice, "5"), Prefs { fewest: 5, ..prefs });
+        let cut = |cut| Prefs { cut, ..prefs };
+        assert_eq!(pick(1, choice, "2 min"), cut(Cut { longest: 120_000, ..prefs.cut }));
+        assert_eq!(pick(1, choice, "8 s"), cut(Cut { before: 8_000, ..prefs.cut }));
+        assert_eq!(pick(1, choice, "6 s"), cut(Cut { after: 6_000, ..prefs.cut }));
+        let shown = Library { group: false, ..prefs.library };
+        assert_eq!(pick(3, switch, "Clips together by match"), Prefs { library: shown, ..prefs });
+        let menu = Menu { phone: false, ..prefs.menu };
+        assert_eq!(pick(3, switch, "Send to phone"), Prefs { menu, ..prefs });
+        harness.state_mut().1 = Model::default();
+        harness.state_mut().0.tab = 0;
+        harness.run();
+        for label in ["Result", "League of Legends", "50 MB"] {
+            assert!(harness.query_by_label(label).is_none(), "{label}: its switch is off");
         }
     }
 
@@ -618,6 +797,8 @@ mod tests {
         on.get_by_label_contains("was not found");
         on.get_by_label_contains("wrote no log");
         shot(&mut on, "on-narrow");
+        on.get_by_label("Remove").scroll_to_me();
+        on.run();
         on.get_by_label("Remove").click();
         on.run();
         assert!(matches!(on.state().2.as_slice(), [Ask::ForgetChannel]));

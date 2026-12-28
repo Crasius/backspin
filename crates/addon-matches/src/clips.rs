@@ -20,7 +20,8 @@ use serde::Serialize;
 use crate::build::Build;
 use crate::card::Card;
 use crate::jobs::Work;
-use crate::montage::Source;
+use crate::montage::{Cut, Source};
+use crate::prefs::{Library, Menu};
 use crate::sessions::Session;
 use crate::told::{Known, Told};
 use crate::{cs2, feeds, montage, play, sessions, sheet};
@@ -41,8 +42,6 @@ pub const DISCORD: &str = "discord";
 pub const PHONE: &str = "phone";
 /// The most bytes of slots handed over at once (our own bound, under the pipe's 1 MiB a message).
 pub const LARGEST: usize = 960 * 1024;
-/// The length the video of a day is chosen for (our own: twice a match's).
-const DAY_LONGEST: TimeSpan = TimeSpan::from_secs(120);
 /// When a day of play ends, in milliseconds after midnight (our own): a night counts to the
 /// evening before.
 const DAY_ENDS: i64 = 5 * 3_600_000;
@@ -212,13 +211,12 @@ fn of_matches<'a>(
 }
 
 /// A highlights video of the match `id`; `None` when its clips hold fewer than two parts to join.
-pub fn highlights(id: &str, clips: &[Clip], known: &Known) -> Option<Work> {
+pub fn highlights(id: &str, clips: &[Clip], known: &Known, cut: &Cut) -> Option<Work> {
     let here = of_matches(clips, known, |_, group| group.id == id);
     let title = format!("{} highlights", here.first()?.1.title);
     let sources: Vec<Source> = here.iter().map(|(clip, _)| clip.source()).collect();
-    let longest = montage::LONGEST;
-    let is_video = montage::plan(&sources, longest).len() > 1;
-    is_video.then_some(Work::Highlights { title, sources, longest })
+    let is_video = montage::plan(&sources, cut).len() > 1;
+    is_video.then_some(Work::Highlights { title, sources, cut: *cut })
 }
 
 /// The play of the game of the match `id`; `None` when its clips hold no kill.
@@ -286,7 +284,9 @@ fn day(group: &Group) -> i64 {
 
 /// A video of the best of every match of the game of `clip` on its day; `None` with only one
 /// match to show.
-fn best_of_day(clip: &Clip, clips: &[Clip], known: &Known) -> Option<Work> {
+fn best_of_day(clip: &Clip, clips: &[Clip], known: &Known, cut: &Cut) -> Option<Work> {
+    // Twice as long as a match's (our own).
+    let cut = Cut { longest: cut.longest.saturating_mul(2), ..*cut };
     let of_day = day(&group(clip, known)?);
     let game = &clip.sidecar.game;
     let mut here =
@@ -299,7 +299,7 @@ fn best_of_day(clip: &Clip, clips: &[Clip], known: &Known) -> Option<Work> {
     let video = here.iter().map(|(clip, _)| clip.sidecar.video).max_by_key(kills)?;
     here.retain(|(clip, _)| clip.sidecar.video == video);
     let sources: Vec<Source> = here.iter().map(|(clip, _)| clip.source()).collect();
-    let moments = montage::plan(&sources, DAY_LONGEST);
+    let moments = montage::plan(&sources, &cut);
     let shown = moments.iter().filter_map(|moment| Some(here.get(moment.source)?.1.id.as_str()));
     if shown.collect::<HashSet<_>>().len() < 2 {
         return None;
@@ -307,22 +307,28 @@ fn best_of_day(clip: &Clip, clips: &[Clip], known: &Known) -> Option<Work> {
     let date = WallTime::from_unix_millis(of_day * 86_400_000).to_civil();
     let month = MONTHS.get(usize::from(date.month) - 1)?;
     let title = format!("{}, best of {} {month}", clip.sidecar.game_name, date.day);
-    Some(Work::Highlights { title, sources, longest: DAY_LONGEST })
+    Some(Work::Highlights { title, sources, cut })
 }
 
 /// What the menu entry `action` on the clip `id` does; why it cannot, in the user's words.
-pub fn work(action: &str, id: &str, clips: &[Clip], known: &Known) -> Result<Work, String> {
+pub fn work(
+    action: &str,
+    id: &str,
+    clips: &[Clip],
+    known: &Known,
+    cut: &Cut,
+) -> Result<Work, String> {
     let clip = clips.iter().find(|clip| clip.id == id).ok_or(t!("clips.gone"))?;
     match action {
         MONTAGE => {
-            let video = group(clip, known).and_then(|of| highlights(&of.id, clips, known));
+            let video = group(clip, known).and_then(|of| highlights(&of.id, clips, known, cut));
             Ok(video.ok_or(t!("clips.few_kills"))?)
         }
         PLAY => {
             let video = group(clip, known).and_then(|of| play(&of.id, clips, known));
             Ok(video.ok_or(t!("clips.no_kill"))?)
         }
-        DAY => Ok(best_of_day(clip, clips, known).ok_or(t!("clips.one_match"))?),
+        DAY => Ok(best_of_day(clip, clips, known, cut).ok_or(t!("clips.one_match"))?),
         CLEAN_VOICE => {
             let name = clip.sidecar.title.clone().unwrap_or_else(|| clip.name(known));
             Ok(Work::CleanVoice {
@@ -348,6 +354,10 @@ pub struct Desktop {
     pub is_working: bool,
     /// The user set a Discord channel.
     pub has_channel: bool,
+    /// The entries the user wants.
+    pub menu: Menu,
+    /// How a video would be cut.
+    pub cut: Cut,
 }
 
 /// The entries in the menu of the clip `id`: its match, the videos of it and its day, a copy with
@@ -355,7 +365,8 @@ pub struct Desktop {
 pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipOffer {
     let nothing = || ClipOffer { clip: id.to_owned(), actions: Vec::new() };
     let Some(clip) = clips.iter().find(|clip| clip.id == id) else { return nothing() };
-    let copies = clip.told(known).map(|told| {
+    let Desktop { menu, cut, .. } = desktop;
+    let copies = clip.told(known).filter(|_| menu.copy).map(|told| {
         let of = |other: &&Clip| other.told(known).is_some_and(|of| of.group.id == told.group.id);
         let count = clips.iter().filter(of).filter(|clip| clip.video.exists()).count();
         let details = &told.group.details;
@@ -366,7 +377,8 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
     let busy = || desktop.is_working.then(|| t!("clips.busy").to_owned());
     let of = group(clip, known);
     let runs = |id: &str, label: &str| action(id, label.to_owned(), busy(), Does::Runs);
-    let video = of.as_ref().and_then(|of| highlights(&of.id, clips, known));
+    let video = of.as_ref().filter(|_| menu.highlights);
+    let video = video.and_then(|of| highlights(&of.id, clips, known, &cut));
     let video = video.map(|_| runs(MONTAGE, t!("menu.highlights")));
     let is_shown = |of: &Group| {
         let here = of_matches(clips, known, |_, group| group.id == of.id);
@@ -374,10 +386,11 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
             clip.sidecar.markers.iter().any(|mark| sessions::is_part(&clip.sidecar, &mark.kind))
         })
     };
-    let play = of.filter(is_shown).map(|_| runs(PLAY, t!("menu.play")));
-    let day = best_of_day(clip, clips, known).map(|_| runs(DAY, t!("menu.day")));
+    let play = of.filter(|of| menu.play && is_shown(of)).map(|_| runs(PLAY, t!("menu.play")));
+    let day = menu.day.then(|| best_of_day(clip, clips, known, &cut)).flatten();
+    let day = day.map(|_| runs(DAY, t!("menu.day")));
     let is_here = clip.video.exists();
-    let clean = (is_here && clip.has_microphone())
+    let clean = (menu.clean && is_here && clip.has_microphone())
         .then(|| action(CLEAN_VOICE, t!("menu.clean").to_owned(), busy(), Does::Runs));
     let discord = (is_here && desktop.has_channel).then(|| {
         let send = Choice {
@@ -394,7 +407,7 @@ pub fn offer(id: &str, clips: &[Clip], known: &Known, desktop: Desktop) -> ClipO
         };
         action(DISCORD, t!("menu.discord").to_owned(), busy(), asks)
     });
-    let phone = is_here.then(|| {
+    let phone = (menu.phone && is_here).then(|| {
         let opens = Does::OpensSheet { view: sheet::VIEW.to_owned() };
         action(PHONE, t!("menu.phone").to_owned(), None, opens)
     });
@@ -406,18 +419,21 @@ fn action(id: &str, label: String, disabled: Option<String>, does: Does) -> Acti
     Action { id: id.to_owned(), label, icon: None, disabled, does }
 }
 
-/// The match of every clip that has one, and what is known of it, the newest clips first.
-pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
-    let mut feeds = feeds::of_clips(clips, known);
+/// The match of every clip that has one, and what is known of it that `shown` wants, the newest
+/// clips first.
+pub fn slots(clips: &[Clip], known: &Known, shown: Library) -> Vec<ClipSlot> {
+    let mut feeds = if shown.kills { feeds::of_clips(clips, known) } else { HashMap::new() };
     // By the match's group; a match without clips here is not read.
     let mut builds: HashMap<String, Option<(Build, &std::path::Path)>> = HashMap::new();
     let slot = |clip: &Clip| {
         let mut group = group(clip, known)?;
         let build = builds.entry(group.id.clone()).or_insert_with(|| feeds::build_of(clip, known));
-        if let Some(damage) = build.as_ref().and_then(|(build, _)| build.damage()) {
+        if let Some(damage) =
+            build.as_ref().filter(|_| shown.damage).and_then(|(build, _)| build.damage())
+        {
             group.details = format!("{}, {damage}", group.details);
         }
-        let told = clip.told(known);
+        let told = clip.told(known).filter(|_| shown.line);
         let line =
             told.as_ref().map(|told| SlotLine { text: told.label.clone(), tone: Tone::Neutral });
         let portrait = told
@@ -430,7 +446,7 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
             phase: None,
             rate: None,
             portrait,
-            group: Some(group),
+            group: shown.group.then_some(group),
             feed: None,
         })
     };
@@ -445,7 +461,7 @@ pub fn slots(clips: &[Clip], known: &Known) -> Vec<ClipSlot> {
         .take_while(|slot| fits(size(slot)))
         .collect();
     // One clip carries its match's pictures for all.
-    for group in slots.iter_mut().filter_map(|slot| slot.group.as_mut()) {
+    for group in slots.iter_mut().filter(|_| shown.items).filter_map(|slot| slot.group.as_mut()) {
         let Some((build, folder)) = builds.remove(&group.id).flatten() else { continue };
         let pictures = build.pictures(folder);
         if fits(size(&pictures) + PICTURES_KEY) {
@@ -537,7 +553,7 @@ mod tests {
     #[test]
     fn every_clip_with_a_match_has_its_line() {
         let (folder, clips, known) = library("slots");
-        let slots = slots(&clips, &known);
+        let slots = slots(&clips, &known, Library::default());
         assert_eq!(slots.len(), 3);
         assert!(slots.iter().all(|slot| slot.phase.is_none() && slot.badge.is_none()));
         assert_eq!(slots[0].line.as_ref().unwrap().text, "Ahri 5/1/7, 2nd place");
@@ -549,7 +565,8 @@ mod tests {
         let portraits = folder.join("matches").join("portraits");
         std::fs::create_dir_all(&portraits).unwrap();
         std::fs::write(portraits.join("103.png"), "").unwrap();
-        let portrait = super::slots(&clips, &known)[0].portrait.clone().unwrap();
+        let portrait =
+            super::slots(&clips, &known, Library::default())[0].portrait.clone().unwrap();
         assert_eq!(
             (portrait.file, portrait.words.as_str()),
             (portraits.join("103.png"), "5/1/7 2nd place")
@@ -608,7 +625,7 @@ mod tests {
                 _ => {}
             }
         }
-        let slots = slots(&clips, &known);
+        let slots = slots(&clips, &known, Library::default());
         let told = |id: &str| {
             let feed = slots.iter().find(|slot| slot.clip == id)?.feed.clone()?;
             let name = |place: u8| feed.people[usize::from(place)].words.clone();
@@ -656,7 +673,7 @@ mod tests {
             session: None,
             sidecar: sidecar.clone(),
         }));
-        let many = super::slots(&clips, &known);
+        let many = super::slots(&clips, &known, Library::default());
         assert_eq!(many.len(), slots.len() + 1_500);
         let told = many.iter().filter(|slot| slot.feed.is_some()).count();
         assert!((100..many.len()).contains(&told), "{told}");
@@ -675,7 +692,7 @@ mod tests {
         std::fs::create_dir_all(own.join("feeds")).unwrap();
         std::fs::write(own.join("feeds").join("7.json"), serde_json::to_vec(&feed).unwrap())
             .unwrap();
-        let slots = slots(&clips, &known);
+        let slots = slots(&clips, &known, Library::default());
         let groups: Vec<&Group> = slots.iter().filter_map(|slot| slot.group.as_ref()).collect();
         assert_eq!(groups.len(), 3);
         assert!(groups.iter().all(|group| group.details == "Arena, 10 min, 32.4k damage"));
@@ -693,16 +710,17 @@ mod tests {
             clip.sidecar = kills(saved * 100);
         }
         let entry = |is_working| {
-            let desktop = Desktop { is_working, has_channel: false };
+            let desktop = Desktop { is_working, ..Desktop::default() };
             let actions = offer("a", &clips, &known, desktop).actions;
             actions.into_iter().find(|action| action.id == MONTAGE).unwrap()
         };
         assert_eq!((entry(false).id.as_str(), entry(false).disabled), (MONTAGE, None));
         assert!(entry(true).disabled.is_some());
-        let made = |id: &str, clips: &[Clip]| match work(MONTAGE, id, clips, &known) {
-            Ok(Work::Highlights { title, sources, .. }) => Some((title, sources)),
-            _ => None,
-        };
+        let made =
+            |id: &str, clips: &[Clip]| match work(MONTAGE, id, clips, &known, &Cut::default()) {
+                Ok(Work::Highlights { title, sources, .. }) => Some((title, sources)),
+                _ => None,
+            };
         let (title, sources) = made("a", &clips).unwrap();
         assert_eq!(title, "Ahri 5/1/7 highlights");
         assert_eq!(sources.len(), 2, "neither the deleted video nor another match's");
@@ -720,13 +738,13 @@ mod tests {
             let kills: Vec<_> = at.iter().map(|at| ("kill", *at)).collect();
             sessions::tests::clip(LEAGUE, None, saved, &kills)
         };
-        assert!(work(PLAY, "a", &clips, &known).is_err(), "no kill");
+        assert!(work(PLAY, "a", &clips, &known, &Cut::default()).is_err(), "no kill");
         clips.iter_mut().find(|clip| clip.id == "a").unwrap().sidecar = kills(100, &[9]);
         clips.iter_mut().find(|clip| clip.id == "b").unwrap().sidecar = kills(200, &[9, 12, 15]);
         let own = folder.join("matches");
         std::fs::create_dir_all(own.join("art")).unwrap();
         std::fs::write(own.join("art").join("103000.jpg"), "").unwrap();
-        let made = || match work(PLAY, "a", &clips, &known) {
+        let made = || match work(PLAY, "a", &clips, &known, &Cut::default()) {
             Ok(Work::Play { title, source, play, card }) => (title, source.video, play.run, card),
             _ => panic!("no play"),
         };
@@ -787,7 +805,7 @@ mod tests {
             let played = Some((at + 100) * 1_000);
             clips.push(Clip { id: id.to_owned(), video, played, session: None, sidecar });
         }
-        let made = |id: &str, clips: &[Clip]| match work(DAY, id, clips, &known) {
+        let made = |id: &str, clips: &[Clip]| match work(DAY, id, clips, &known, &Cut::default()) {
             Ok(Work::Highlights { title, sources, .. }) => Some((title, sources.len())),
             _ => None,
         };
@@ -829,21 +847,21 @@ mod tests {
         let track = serde_json::from_value(track).unwrap();
         clips.iter_mut().find(|clip| clip.id == "a").unwrap().sidecar.audio = vec![track];
         let ids = |id: &str, has_channel| {
-            let desktop = Desktop { is_working: false, has_channel };
+            let desktop = Desktop { has_channel, ..Desktop::default() };
             let actions = offer(id, &clips, &known, desktop).actions;
             actions.into_iter().map(|action| action.id).collect::<Vec<_>>()
         };
         assert_eq!(ids("a", false), ["copy_match", CLEAN_VOICE, PHONE]);
         assert_eq!(ids("other game", true), [PHONE, DISCORD], "a clip without a match goes too");
         assert_eq!(ids("deleted", true), ["copy_match"]);
-        let sends = |id: &str| match work(DISCORD, id, &clips, &known) {
+        let sends = |id: &str| match work(DISCORD, id, &clips, &known, &Cut::default()) {
             Ok(Work::Discord { words, .. }) => words,
             _ => panic!("no way to Discord"),
         };
         assert_eq!(sends("a"), "Ahri 5/1/7, 2nd place");
         assert_eq!(for_phone("a", &clips, &known).unwrap().1, "Ahri 5/1/7, 2nd place");
         assert_eq!(for_phone("deleted", &clips, &known), None);
-        assert!(work("other", "a", &clips, &known).is_err());
+        assert!(work("other", "a", &clips, &known, &Cut::default()).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -866,7 +884,7 @@ mod tests {
         (edit.kind, edit.source_clip) = (ClipKind::Export, Some(played[1].id));
         save(&edit);
         let (clips, known) = (scan(&paths), Known::open(&root.join("matches")));
-        let slots = slots(&clips, &known);
+        let slots = slots(&clips, &known, Library::default());
         assert_eq!(slots.len(), 3);
         for slot in &slots {
             let group = slot.group.as_ref().unwrap();
@@ -876,7 +894,9 @@ mod tests {
         }
         assert_eq!(slots[0].group, slots[2].group);
         let id = &slots[0].group.as_ref().unwrap().id;
-        let Some(Work::Highlights { title, sources, .. }) = highlights(id, &clips, &known) else {
+        let Some(Work::Highlights { title, sources, .. }) =
+            highlights(id, &clips, &known, &Cut::default())
+        else {
             panic!("no video");
         };
         assert_eq!((title.as_str(), sources.len()), ("Deathmatch, de_nuke highlights", 2));
@@ -921,9 +941,28 @@ mod tests {
             session: None,
             sidecar: sidecar.clone(),
         }));
-        let slots = super::slots(&clips, &known);
+        let slots = super::slots(&clips, &known, Library::default());
         assert!(serde_json::to_vec(&slots).unwrap().len() < LARGEST, "the pipe takes 1 MiB");
         assert!(slots.len() > 100);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_menu_and_the_library_show_only_what_is_wanted() {
+        let (folder, clips, known) = library("wanted");
+        let menu = |menu| {
+            let desktop = Desktop { menu, ..Desktop::default() };
+            let actions = offer("a", &clips, &known, desktop).actions;
+            actions.into_iter().map(|action| action.id).collect::<Vec<_>>()
+        };
+        assert_eq!(menu(Menu::default()), ["copy_match", PHONE]);
+        assert_eq!(menu(Menu { copy: false, ..Menu::default() }), [PHONE]);
+        assert_eq!(menu(Menu { phone: false, ..Menu::default() }), ["copy_match"]);
+        let first = |shown| slots(&clips, &known, shown).into_iter().next();
+        let slot = first(Library { line: false, ..Library::default() }).unwrap();
+        assert!(slot.line.is_none() && slot.portrait.is_none() && slot.group.is_some());
+        let slot = first(Library { group: false, ..Library::default() }).unwrap();
+        assert!(slot.line.is_some() && slot.group.is_none());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

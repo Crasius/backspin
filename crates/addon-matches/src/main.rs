@@ -340,8 +340,12 @@ impl Desk {
                 if clips.iter().any(|id| self.clips.iter().all(|clip| clip.id != *id)) {
                     self.clips = clips::scan(&self.paths);
                 }
-                let desktop =
-                    Desktop { is_working: self.working.is_some(), has_channel: discord::is_set() };
+                let desktop = Desktop {
+                    is_working: self.working.is_some(),
+                    has_channel: discord::is_set(),
+                    menu: self.prefs.menu,
+                    cut: self.prefs.cut,
+                };
                 let offer = |id: &String| clips::offer(id, &self.clips, &self.known, desktop);
                 for answer in menu::answers(*ask, clips.iter().map(offer).collect()) {
                     self.send(client, &answer);
@@ -429,12 +433,19 @@ impl Desk {
     }
 
     fn on_game(&mut self, update: &PollUpdate) {
-        match update {
-            PollUpdate::Answering(_) => {
-                let was_playing = std::mem::replace(&mut self.in_match, true);
-                self.turned(game_league::GAME.id, was_playing, true);
+        if !self.prefs.league {
+            if self.in_match {
+                self.pause();
+                // Half a match gets no video.
+                self.over.retain(|(game, _)| *game != game_league::GAME.id);
             }
+            return;
+        }
+        match update {
+            PollUpdate::Answering(_) => self.play_on(),
             PollUpdate::Snapshot(_, snapshot) => {
+                // It was switched on while the match runs.
+                self.play_on();
                 if let Some(seen) = snapshot.get::<Seen>() {
                     self.keep(|known| known.league.see(seen, now()));
                 }
@@ -448,6 +459,12 @@ impl Desk {
         }
     }
 
+    /// The game's API answers: a match runs.
+    fn play_on(&mut self) {
+        let was_playing = std::mem::replace(&mut self.in_match, true);
+        self.turned(game_league::GAME.id, was_playing, true);
+    }
+
     /// The game's API does not answer: the match is over, or goes on with the next round.
     fn pause(&mut self) {
         let was_playing = std::mem::replace(&mut self.in_match, false);
@@ -457,7 +474,7 @@ impl Desk {
 
     /// Reads the League client's list when there is something to learn from it (module doc).
     fn look(&mut self) {
-        if self.in_match {
+        if self.in_match || !self.prefs.league {
             return;
         }
         // No lockfile: the client does not run.
@@ -586,7 +603,7 @@ impl Desk {
             return;
         }
         self.clips = clips::scan(&self.paths);
-        let slots = FromAddon::Slots(clips::slots(&self.clips, &self.known));
+        let slots = FromAddon::Slots(clips::slots(&self.clips, &self.known, self.prefs.library));
         let matches = FromAddon::Matches(self.known.history());
         for client in &self.watching {
             self.send(*client, &slots);
@@ -660,5 +677,21 @@ mod tests {
         settings_file::save(&desk.paths, &settings).unwrap();
         assert!(desk.is_off());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn league_of_legends_is_followed_only_while_it_is_wanted() {
+        let (root, mut desk) = desk("league");
+        let answering = || PollUpdate::Answering(GameId::new(game_league::GAME.id));
+        desk.on_game(&answering());
+        assert!(desk.in_match);
+        desk.prefs.league = false;
+        desk.on_game(&answering());
+        assert!(!desk.in_match, "switched off while it runs");
+        assert!(desk.over.is_empty(), "half a match gets no video");
+        desk.prefs.league = true;
+        desk.on_game(&answering());
+        assert!(desk.in_match);
+        drop(fs::remove_dir_all(root));
     }
 }

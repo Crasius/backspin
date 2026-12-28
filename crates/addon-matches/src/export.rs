@@ -154,7 +154,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("bsp-export-{}", std::process::id()));
         let clip = path("BSP_CLIP");
         let size = |file: &Path| file.metadata().unwrap().len();
-        for (ask, name) in [(discord::SMALLER, "discord.mp4"), (phone::FITTED, "phone.mp4")] {
+        for (ask, name) in [(discord::smaller(10), "discord.mp4"), (phone::FITTED, "phone.mp4")] {
             let copy = folder.join(name);
             let made = copy_with(
                 &path("BSP_RECORDER"),

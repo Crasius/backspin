@@ -11,11 +11,12 @@ use bsp_model::time::{Clock, QpcClock, TimeSpan};
 
 use crate::cs2::{self, Report};
 use crate::deadlock;
+use crate::jobs::Work;
 use crate::page::Ask;
 use crate::prefs::{self, Prefs};
 use crate::preview;
 use crate::told::Known;
-use crate::{Desk, Mail, clips, discord, now, tagging};
+use crate::{Desk, Mail, clips, discord, montage, now, tagging};
 
 /// How long after a match its last clips may still be written, in milliseconds (our own).
 const SETTLES: i64 = 60_000;
@@ -37,9 +38,12 @@ impl Desk {
     pub fn on_ask(&mut self, ask: Ask) {
         let done = match ask {
             Ask::Switch(prefs) => {
-                self.is_untagged |= prefs.tags && !self.prefs.tags;
-                self.prefs = prefs;
+                let old = std::mem::replace(&mut self.prefs, prefs);
+                self.is_untagged |= prefs.tags && (!old.tags || prefs.tag != old.tag);
                 self.apply();
+                if prefs.library != old.library {
+                    self.push();
+                }
                 prefs::write(&self.folder, prefs)
             }
             Ask::Channel(address) => discord::keep(&address),
@@ -134,7 +138,7 @@ impl Desk {
 
     /// Records while a match runs and the user wants it.
     fn record(&mut self) {
-        let is_wanted = self.prefs.whole && self.is_playing();
+        let is_wanted = self.prefs.records(self.in_match, self.known.cs2.is_running());
         let post = self.post.clone();
         match default_pipe_name() {
             Ok(pipe) => self.whole.want(is_wanted, &pipe, move |heard| {
@@ -180,10 +184,10 @@ impl Desk {
         if self.is_playing() || !is_settled {
             return;
         }
-        let Prefs { tags, highlights, play, .. } = self.prefs;
+        let Prefs { tags, tag, highlights, fewest, cut, play, .. } = self.prefs;
         if std::mem::take(&mut self.is_untagged) && tags {
             self.clips = clips::scan(&self.paths);
-            match tagging::tag(&self.folder, &self.clips, &self.known) {
+            match tagging::tag(&self.folder, &self.clips, &self.known, tag) {
                 Ok(tagged) => self.changed(&tagged, None),
                 Err(error) => tracing::warn!("The clips were not tagged: {error}"),
             }
@@ -202,7 +206,12 @@ impl Desk {
             let (clips, known) = (&self.clips, &self.known);
             // The last one is made first.
             let play = play.then(|| clips::play(&id, clips, known)).flatten();
-            let highlights = highlights.then(|| clips::highlights(&id, clips, known)).flatten();
+            let highlights = highlights.then(|| clips::highlights(&id, clips, known, &cut));
+            let is_worth = |work: &Work| match work {
+                Work::Highlights { sources, .. } => montage::kills(sources) >= fewest as usize,
+                _ => true,
+            };
+            let highlights = highlights.flatten().filter(is_worth);
             self.waiting.extend([highlights, play].into_iter().flatten());
         }
         if let Some(work) = self.waiting.pop()

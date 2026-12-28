@@ -47,6 +47,7 @@ fn read(game: serde_json::Value, names: &HashMap<i64, String>) -> Option<Match> 
         confirmed: true,
         champion_id: Some(player.champion_id),
         game: game.id.zip(player.number),
+        queue: game.queue,
     })
 }
 
@@ -75,6 +76,8 @@ struct Game {
     creation: i64,
     #[serde(rename = "gameDuration")]
     seconds: i64,
+    #[serde(rename = "queueId")]
+    queue: Option<i64>,
     #[serde(rename = "gameMode")]
     mode: String,
     participants: Vec<Participant>,
@@ -109,7 +112,7 @@ mod tests {
 
     fn game(mode: &str, created: i64, stats: &str) -> String {
         format!(
-            r#"{{"gameId":1,"gameCreation":{created},"gameDuration":600,"gameMode":"{mode}",
+            r#"{{"gameId":1,"gameCreation":{created},"gameDuration":600,"queueId":420,"gameMode":"{mode}",
                 "participants":[{{"participantId":4,"championId":121,"stats":{{"kills":8,"deaths":3,"assists":12,{stats}}}}}]}}"#
         )
     }
@@ -129,7 +132,7 @@ mod tests {
         let first = &list[0];
         assert_eq!((first.champion.as_str(), first.champion_id), ("Kha'Zix", Some(121)));
         assert_eq!((first.kills, first.deaths, first.assists, first.seconds), (8, 3, 12, 600));
-        assert_eq!(first.game, Some((1, 4)));
+        assert_eq!((first.game, first.queue), (Some((1, 4)), Some(420)));
         assert_eq!((first.started, first.place), (1_000_000, None));
         assert!(first.holds(1_000_000 + 600_000 + 90_000), "the loading screen comes on top");
     }

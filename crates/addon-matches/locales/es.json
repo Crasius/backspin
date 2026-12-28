@@ -136,6 +136,16 @@
     "brawl": "Pelea callejera",
     "standard": "Estándar"
   },
+  "queue": {
+    "solo": "SoloQ",
+    "flex": "Flex",
+    "normal": "Normal",
+    "swiftplay": "Partida Casual",
+    "quickplay": "Partida Rápida",
+    "clash": "Clash",
+    "custom": "Personalizada",
+    "bots": "Cooperativo contra IA"
+  },
   "role": {
     "top": "Top player",
     "jungle": "Jungle player",

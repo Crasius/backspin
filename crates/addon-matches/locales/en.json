@@ -136,6 +136,16 @@
     "brawl": "Street Brawl",
     "standard": "Standard"
   },
+  "queue": {
+    "solo": "SoloQ",
+    "flex": "Flex",
+    "normal": "Normal",
+    "swiftplay": "Swiftplay",
+    "quickplay": "Quickplay",
+    "clash": "Clash",
+    "custom": "Custom",
+    "bots": "Co-op vs. AI"
+  },
   "role": {
     "top": "Top player",
     "jungle": "Jungle player",

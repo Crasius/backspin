@@ -514,6 +514,7 @@ mod tests {
             confirmed: true,
             champion_id: Some(103),
             game: Some((7, 1)),
+            queue: None,
         };
         known.league.join(vec![found]).unwrap();
         (folder, clips, known)
@@ -775,6 +776,7 @@ mod tests {
             confirmed: true,
             champion_id: Some(103),
             game: None,
+            queue: None,
         });
         known.league.join(matches.to_vec()).unwrap();
         clips.clear();

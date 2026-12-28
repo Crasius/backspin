@@ -218,7 +218,11 @@ fn shooter(found: &Played, folder: &Path) -> Told {
             id: format!("cs2 {}", found.started),
             at: found.started,
             title,
-            details: format!("{}{}, {minutes} min", found.mode, so_far.unwrap_or_default()),
+            details: format!(
+                "{}{}, {minutes} min",
+                words::cs2_mode(&found.mode),
+                so_far.unwrap_or_default()
+            ),
             pictures: Vec::new(),
             result,
         },
@@ -395,6 +399,10 @@ mod tests {
         assert_eq!(result((4, 13)), Some(SlotLine { text: "Defeat 4-13".into(), tone: Tone::Bad }));
         assert_eq!(result((12, 12)).unwrap().text, "Draw 12-12");
         assert_eq!(told.tags, ["de_nuke", "Competitive", "Victory"]);
+        // The file keeps the mode in English; it is said in the app's language.
+        bsp_i18n::set_language(bsp_i18n::Language::of_tag("es").unwrap());
+        let told = shooter(&played(Some((13, 9)), true), Path::new("nowhere"));
+        assert_eq!(told.group.details, "Competitivo y Premier, 38 min");
     }
 
     #[test]

@@ -48,6 +48,9 @@ pub struct Match {
     /// ([`crate::feeds`]); the history tells them.
     #[serde(default)]
     pub game: Option<(i64, i64)>,
+    /// The queue it was played in, by Riot's number ([`crate::words::queue`]); the history tells it.
+    #[serde(default)]
+    pub queue: Option<i64>,
 }
 
 /// The matches, in the order they were played.
@@ -102,6 +105,7 @@ impl Matches {
             confirmed: false,
             champion_id: None,
             game: None,
+            queue: None,
         };
         let last = self.list.pop_if(|last| {
             // The game's time stands still in a pause, which moves the start it gives.
@@ -285,6 +289,7 @@ mod tests {
             confirmed: true,
             champion_id: Some(121),
             game: None,
+            queue: None,
         }
     }
 
@@ -305,6 +310,12 @@ mod tests {
         let clip = again.of_clip(65 * MIN).unwrap();
         assert_eq!((clip.started, clip.kills, clip.place), (60 * MIN, 5, Some(3)));
         assert_eq!(again.of_clip(25 * MIN).unwrap().place, Some(1));
+        // A file from before the queue was kept gets it the next time the history tells the match.
+        let mut told = finished(20 * MIN, 9, Some(1));
+        told.queue = Some(420);
+        matches.join(vec![told]).unwrap();
+        let again = Matches::open(folder.clone());
+        assert_eq!(again.of_clip(25 * MIN).unwrap().queue, Some(420));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

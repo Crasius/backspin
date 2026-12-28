@@ -34,15 +34,45 @@ pub fn result(found: &Match) -> Option<String> {
     }
 }
 
-/// "ARAM: Mayhem, 18 min"
+/// "ARAM: Mayhem, 18 min"; on Summoner's Rift with its queue, "Summoner's Rift, Flex, 18 min".
 pub fn about(found: &Match) -> String {
-    format!("{}, {} min", mode(&found.mode), found.seconds / 60)
+    let queue = found.queue.filter(|_| is_rift(&found.mode)).and_then(queue);
+    let parts = [mode(&found.mode)].into_iter().chain(queue);
+    format!("{}, {} min", parts.collect::<Vec<_>>().join(", "), found.seconds / 60)
+}
+
+/// Whether the mode `id` is played on Summoner's Rift, where only the queue tells the kinds of
+/// match apart: every other mode says it itself.
+fn is_rift(id: &str) -> bool {
+    matches!(id, "CLASSIC" | "SWIFTPLAY")
+}
+
+/// The queue `id` as players call it, by Riot's list
+/// (<https://static.developer.riotgames.com/docs/lol/queues.json>); `None` for one we do not know.
+fn queue(id: i64) -> Option<&'static str> {
+    Some(match id {
+        0 => t!("queue.custom"),
+        400 | 430 => t!("queue.normal"),
+        420 => t!("queue.solo"),
+        440 => t!("queue.flex"),
+        480 => t!("queue.swiftplay"),
+        490 => t!("queue.quickplay"),
+        700 => t!("queue.clash"),
+        830..=850 | 870..=890 => t!("queue.bots"),
+        _ => return None,
+    })
+}
+
+/// A Counter-Strike 2 mode, which a match's file keeps in English, in the app's language.
+pub fn cs2_mode(kept: &str) -> &str {
+    let known = game_cs2::MODES.iter().find(|mode| mode.label.source() == kept);
+    known.map_or(kept, |mode| mode.label.get())
 }
 
 /// A mode as players call it; one we do not know as the game does.
 pub fn mode(id: &str) -> &str {
     match id {
-        "CLASSIC" => t!("mode.rift"),
+        id if is_rift(id) => t!("mode.rift"),
         "ARAM" => "ARAM",
         "KIWI" => t!("mode.mayhem"),
         "CHERRY" => t!("mode.arena"),
@@ -102,6 +132,7 @@ mod tests {
             confirmed: true,
             champion_id: None,
             game: None,
+            queue: None,
         }
     }
 
@@ -125,5 +156,46 @@ mod tests {
         assert_eq!(about("KIWI"), "ARAM: Mayhem, 18 min");
         assert_eq!(about("CLASSIC"), "Summoner's Rift, 18 min");
         assert_eq!(about("NEWMODE"), "NEWMODE, 18 min");
+    }
+
+    /// On Summoner's Rift the queue stands beside the map, in the language the app speaks now.
+    #[test]
+    fn a_match_on_the_rift_says_its_queue_in_the_apps_language() {
+        let said = |mode: &str, queue| about(&Match { queue, ..found(mode, None, None) });
+        let rift = |queue| said("CLASSIC", Some(queue));
+        for (queue, word) in [
+            (420, "SoloQ"),
+            (440, "Flex"),
+            (400, "Normal"),
+            (430, "Normal"),
+            (490, "Quickplay"),
+            (700, "Clash"),
+            (0, "Custom"),
+            (890, "Co-op vs. AI"),
+        ] {
+            assert_eq!(rift(queue), format!("Summoner's Rift, {word}, 18 min"));
+        }
+        assert_eq!(said("SWIFTPLAY", Some(480)), "Summoner's Rift, Swiftplay, 18 min");
+        assert_eq!(rift(9999), "Summoner's Rift, 18 min", "one we do not know");
+        assert_eq!(said("KIWI", Some(2400)), "ARAM: Mayhem, 18 min", "the mode says it");
+        for (tag, words) in [
+            (
+                "es",
+                [
+                    "Grieta del Invocador, SoloQ, 18 min",
+                    "Grieta del Invocador, Personalizada, 18 min",
+                ],
+            ),
+            (
+                "de",
+                [
+                    "Kluft der Beschwörer, SoloQ, 18 min",
+                    "Kluft der Beschwörer, Freies Spiel, 18 min",
+                ],
+            ),
+        ] {
+            bsp_i18n::set_language(bsp_i18n::Language::of_tag(tag).unwrap());
+            assert_eq!([rift(420), rift(0)], words);
+        }
     }
 }

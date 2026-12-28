@@ -208,7 +208,7 @@ fn card_head(ui: &mut Ui, head: &str, palette: &Palette) {
 
 impl Rows {
     /// A settings row named `label` with an optional `hint` under it; `controls` lays out the
-    /// controls from the right end leftwards.
+    /// controls from the right end leftwards. Words that are cut are the row's tooltip.
     pub fn setting<R>(
         &mut self,
         ui: &mut Ui,
@@ -228,7 +228,14 @@ impl Rows {
         let used = child.min_rect().width();
         let room = (inner.width() - used - CONTROL_GAP).max(0.0);
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
-        paint_label(ui, (inner.left(), inner.center().y), (label, hint), room, &palette);
+        if let Some(hint) = hint {
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(hint));
+        }
+        let at = (inner.left(), inner.center().y);
+        if paint_label(ui, at, (label, hint), room, &palette) {
+            response
+                .on_hover_text(hint.map_or(label.to_owned(), |hint| format!("{label}\n{hint}")));
+        }
         answer
     }
 
@@ -287,23 +294,27 @@ pub fn row_inner(rect: Rect, has_line: bool) -> Rect {
     )
 }
 
+/// Draws a row's words; whether one is cut.
 fn paint_label(
     ui: &Ui,
     (left, middle): (f32, f32),
     (label, hint): (&str, Option<&str>),
     room: f32,
     palette: &Palette,
-) {
+) -> bool {
     let title = text::line(ui, label, TypeRole::Label.font(), palette.text_primary, room);
     let hint =
         hint.map(|hint| text::line(ui, hint, TypeRole::Small.font(), palette.text_secondary, room));
     let height = title.size().y + hint.as_ref().map_or(0.0, |hint| HINT_GAP + hint.size().y);
     let top = middle - height / 2.0;
     let below = top + title.size().y + HINT_GAP;
+    let title_cut = title.elided;
     ui.painter().galley(pos2(left, top), title, palette.text_primary);
+    let is_cut = title_cut || hint.as_ref().is_some_and(|hint| hint.elided);
     if let Some(hint) = hint {
         ui.painter().galley(pos2(left, below), hint, palette.text_secondary);
     }
+    is_cut
 }
 
 /// A details row: `name` at the left, `value` at the right, 32 high.

@@ -54,7 +54,7 @@ impl Running {
             let folder = folder.join(SHIPPED_FOLDER).join(&id);
             package = Some(write_package(&folder, &id, &module, setup.clone()));
             std::fs::write(folder.join(COMPILED_FILE), &code).unwrap();
-            choices.addons.insert(id, Choice { is_on: true, ..Choice::default() });
+            choices.addons.insert(id, Choice { is_on: Some(true), ..Choice::default() });
         }
         choices.save(&AppPaths::for_user().unwrap()).unwrap();
         let began = Instant::now();

@@ -637,6 +637,7 @@ impl<R> Drop for Ask<R> {
     fn drop(&mut self) {
         let Some(own) = self.runtime.upgrade() else { return };
         own.waiting.borrow_mut().remove(&self.ticket);
+        own.watched.borrow_mut().remove(&self.ticket);
         if self.waiting.borrow().result.is_none() {
             own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
         }

@@ -561,6 +561,12 @@ impl<T: 'static> Setup<T> {
         self.says.works_in_background = true;
     }
 
+    /// Is on until the user says otherwise, for an add-on that ships with Backspin and brings
+    /// something Backspin did before; for any other it says nothing.
+    pub fn on_at_first(&mut self) {
+        self.says.on_at_first = true;
+    }
+
     /// Asks for a permission, with the reason the user reads. Asked for twice, by the add-on and a
     /// library it uses, it stands there once with the first reason.
     pub fn may(&mut self, permission: Permission, reason: &str) {
@@ -575,12 +581,11 @@ impl<T: 'static> Setup<T> {
         self.may(Permission::Internet(host.to_owned()), reason);
     }
 
-    /// Brings a game: what `bsp-integration` knows of it.
+    /// Brings a game: what `bsp-integration` knows of it. Backspin's own games are on until the
+    /// user says otherwise.
     pub fn brings_game(&mut self, game: String) {
         self.says.games.push(game);
-        if !self.says.listens.iter().any(|own| own == topic::FED) {
-            self.says.listens.push(topic::FED.to_owned());
-        }
+        self.on_at_first();
     }
 }
 

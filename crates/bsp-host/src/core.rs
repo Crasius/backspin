@@ -20,9 +20,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
+    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
 };
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId, topic,
@@ -218,7 +218,8 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     due: BinaryHeap<Due>,
     then: HashMap<u64, Then>,
-    game: Option<GameRun>,
+    /// Every game that runs, the one in front first.
+    games: Vec<GameRun>,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     is_told_addons: bool,
@@ -242,7 +243,7 @@ impl Core {
             orders: HashMap::new(),
             due: BinaryHeap::new(),
             then: HashMap::new(),
-            game: None,
+            games: Vec::new(),
             number: 0,
             is_told_addons: true,
             is_told_jobs: true,
@@ -627,7 +628,7 @@ impl Core {
             ToHost::Install { path } => self.install(client, Path::new(&path)),
             ToHost::Remove { addon } => self.remove(&addon),
             ToHost::Reload { addon } => self.reload(&addon),
-            ToHost::Running(run) => self.game_changed(run),
+            ToHost::Running(runs) => self.games_changed(runs),
             ToHost::Heard { ask, game, data } => self.heard(client, ask, &game, data),
             ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
             ToHost::Began(order) => {
@@ -724,7 +725,7 @@ impl Core {
         for key in keys {
             self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
         }
-        self.game_changed(None);
+        self.games_changed(Vec::new());
     }
 
     fn leave_later(&mut self) {
@@ -880,9 +881,15 @@ impl Core {
                 FromAddon::Returned { call, result } => {
                     let is_its = self.calls.get(&call).is_some_and(|own| own.provider == id);
                     if let Some(own) = is_its.then(|| self.calls.remove(&call)).flatten() {
-                        // What it said in this step the recorder has before the answer.
-                        self.step(id, &mut recorder);
-                        self.returned(own.caller, result);
+                        if let Caller::Recorder(client, ask) = own.caller {
+                            // What it said in this step and the answer are one.
+                            let (addon, ops) = (id.to_owned(), std::mem::take(&mut recorder));
+                            let answer = Some(Answered { ask, result });
+                            self.send(client, &FromHost::Step { addon, ops, answer });
+                        } else {
+                            self.step(id, &mut recorder);
+                            self.returned(own.caller, result);
+                        }
                     }
                 }
                 FromAddon::Failed { what, text, detail } => {
@@ -900,7 +907,7 @@ impl Core {
     fn step(&self, id: &str, ops: &mut Vec<RecorderOp>) {
         if !ops.is_empty() {
             let (addon, ops) = (id.to_owned(), std::mem::take(ops));
-            self.to_recorder(&FromHost::Step { addon, ops });
+            self.to_recorder(&FromHost::Step { addon, ops, answer: None });
         }
     }
 
@@ -908,7 +915,10 @@ impl Core {
     fn returned(&mut self, caller: Caller, result: Result<Blob, Fault>) {
         match caller {
             Caller::Addon(key) => self.finish(&key, result),
-            Caller::Recorder(client, ask) => self.send(client, &FromHost::Read { ask, result }),
+            Caller::Recorder(client, ask) => {
+                let (addon, answer) = (String::new(), Some(Answered { ask, result }));
+                self.send(client, &FromHost::Step { addon, ops: Vec::new(), answer });
+            }
         }
     }
 
@@ -1245,23 +1255,31 @@ impl Core {
         }
     }
 
-    fn game_changed(&mut self, run: Option<GameRun>) {
-        let is_same = match (&self.game, &run) {
-            (Some(own), Some(new)) => own.game == new.game,
-            (None, None) => true,
-            _ => false,
-        };
-        if is_same {
+    /// A run is over when it leaves the list; what the recorder tells of one that goes on changes
+    /// nothing but who is in front.
+    fn games_changed(&mut self, runs: Vec<GameRun>) {
+        let is_in = |runs: &[GameRun], own: &GameRun| runs.iter().any(|run| run.id == own.id);
+        let before = std::mem::replace(&mut self.games, runs);
+        if before == self.games {
             return;
         }
-        let running = run.as_ref().map(|run| run.game.clone());
         let shared = &self.parts.shared.running;
-        *shared.write().unwrap_or_else(PoisonError::into_inner) = running;
-        if let Some(mut over) = std::mem::replace(&mut self.game, run) {
-            over.ended = crate::runner::now();
-            self.publish(topic::GAME_ENDED, &Blob(encode(&over)));
+        shared.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
+        let over = before.iter().filter(|run| !is_in(&self.games, run)).cloned();
+        let ended: Vec<GameRun> = over
+            .map(|mut run| {
+                if run.ended == Time::default() {
+                    run.ended = crate::runner::now();
+                }
+                run
+            })
+            .collect();
+        let started: Vec<GameRun> =
+            self.games.iter().filter(|run| !is_in(&before, run)).cloned().collect();
+        for run in ended {
+            self.publish(topic::GAME_ENDED, &Blob(encode(&run)));
         }
-        if let Some(run) = self.game.clone() {
+        for run in started {
             self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
         }
         self.everybody_hears(&ToAddon::Changed(Changed::Running));

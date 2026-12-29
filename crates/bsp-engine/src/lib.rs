@@ -195,7 +195,7 @@ mod e2e_multi_tests;
 mod e2e_tests;
 
 pub use bsp_capture::programs::{RunningProgram, running_programs};
-pub use control::{AddonDoor, TellHost};
+pub use control::{AddonDoor, RunBook, TellHost};
 pub use devices::recording_gpu;
 pub use engine::{Engine, EngineError, GameCodes, HostSide};
 

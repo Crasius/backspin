@@ -121,9 +121,17 @@ pub mod topic {
     pub const GAME_ENDED: &str = "backspin/game-ended";
 }
 
+/// Names a run of a game ([`GameRun`]).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct RunId(pub u64);
+
 /// A run of a game, from its start to its end.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GameRun {
+    /// This run and no other; the same game started again has another one.
+    pub id: RunId,
     pub game: String,
     pub game_name: String,
     pub started: crate::clip::Time,

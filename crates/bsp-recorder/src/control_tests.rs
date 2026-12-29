@@ -22,7 +22,7 @@ use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
     SourceStatus,
 };
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::settings::{
     GameField, GpuChoice, HotkeyAction, HotkeySettings, RecordingSettings, Settings,
 };
@@ -613,24 +613,28 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
     harness.stop(|h| h.push(ControlMsg::Quit));
 }
 
-/// The app's switch and the tray's entry show that something is recorded, so there the user means
-/// "stop"; the key is pressed blind. The pipeline needs to know which it was: the recording may be
-/// an add-on's (`bsp_engine`, module `control::addons`).
+/// The app's switch and the tray's entry say what they showed: start one, or stop that one. Only the
+/// key, which is pressed blind, toggles (`bsp_engine`, module `control::addons`).
 #[test]
-fn a_stop_from_the_app_or_the_tray_is_told_from_the_key() {
+fn the_app_and_the_tray_name_the_recording_they_stop() {
     let harness = Harness::start("who-records", 0);
     let _started = harness.started();
-    let sees_it = || match harness.calls.recv().unwrap() {
-        Call::Command(PipelineCommand::ToggleRecording { sees_it, .. }) => sees_it,
-        other => panic!("expected the recording's toggle, got {other:?}"),
+    let (id, at) = (RecordingId(7), harness.clock.now());
+    let command = || match harness.calls.recv().unwrap() {
+        Call::Command(command) => command,
+        other => panic!("expected a command, got {other:?}"),
     };
-    for (source, sees) in [(ActionSource::Hotkey, false), (ActionSource::Tray, true)] {
-        let (action, at) = (HotkeyAction::ToggleRecording, harness.clock.now());
-        harness.push(ControlMsg::Action { action, at, source });
-        assert_eq!(sees_it(), sees, "{source:?}");
-    }
-    harness.send(&Command::ToggleRecording);
-    assert!(sees_it(), "the app");
+    let action = HotkeyAction::ToggleRecording;
+    harness.push(ControlMsg::Action { action, at, source: ActionSource::Hotkey });
+    assert_eq!(command(), PipelineCommand::ToggleRecording { at });
+    harness.push(ControlMsg::Record { stop: None, at });
+    assert_eq!(command(), PipelineCommand::StartRecording { at });
+    harness.push(ControlMsg::Record { stop: Some(id), at });
+    assert_eq!(command(), PipelineCommand::StopRecording { id, at });
+    harness.send(&Command::StartRecording);
+    assert_eq!(command(), PipelineCommand::StartRecording { at });
+    harness.send(&Command::StopRecording { id });
+    assert_eq!(command(), PipelineCommand::StopRecording { id, at });
     harness.stop(|h| h.push(ControlMsg::Quit));
 }
 
@@ -826,7 +830,8 @@ fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ra
     let _started = harness.started();
     let cs2 = GameId::new("cs2");
     let elapsed = TimeSpan::from_secs(5);
-    let recording = RecorderState::Recording { game: cs2.clone(), buffering: true, elapsed };
+    let id = RecordingId(1);
+    let recording = RecorderState::Recording { game: cs2.clone(), id, buffering: true, elapsed };
     harness.status.lock().unwrap().state = recording;
     harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
     harness.push(ControlMsg::Presence(PresenceEvent::Lock));
@@ -847,7 +852,7 @@ fn a_lock_stops_the_pipeline_and_the_unlock_starts_it_with_the_recording_that_ra
     let back = harness.clock.now();
     harness.push(ControlMsg::Presence(PresenceEvent::Unlock));
     let _started = harness.started();
-    let resumed = Call::Command(PipelineCommand::ToggleRecording { at: back, sees_it: false });
+    let resumed = Call::Command(PipelineCommand::StartRecording { at: back });
     assert_eq!(harness.calls.recv().unwrap(), resumed);
     harness.stop(|h| h.send(&Command::Shutdown));
 }
@@ -862,7 +867,12 @@ fn only_the_users_own_recording_comes_back_after_a_lock() {
         let cs2 = GameId::new("cs2");
         let elapsed = TimeSpan::from_secs(5);
         let recording = |is_recording_lent| PipelineStatus {
-            state: RecorderState::Recording { game: cs2.clone(), buffering: true, elapsed },
+            state: RecorderState::Recording {
+                game: cs2.clone(),
+                id: RecordingId(1),
+                buffering: true,
+                elapsed,
+            },
             is_recording_lent,
             ..buffering()
         };
@@ -882,7 +892,7 @@ fn only_the_users_own_recording_comes_back_after_a_lock() {
         let (action, at) = (HotkeyAction::Bookmark, harness.clock.now());
         harness.push(ControlMsg::Action { action, at, source: ActionSource::Hotkey });
         let first = harness.calls.recv().unwrap();
-        let is_recording = matches!(first, Call::Command(PipelineCommand::ToggleRecording { .. }));
+        let is_recording = matches!(first, Call::Command(PipelineCommand::StartRecording { .. }));
         assert_eq!(is_recording, !is_recording_lent, "{name}: {first:?}");
         harness.stop(|h| h.push(ControlMsg::Quit));
     }
@@ -914,8 +924,12 @@ fn the_window_thread_hears_what_the_running_session_records_of_the_input() {
     harness.status.lock().unwrap().state = RecorderState::Idle { game: cs2.clone() };
     harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
     assert_eq!(harness.recorded_input(), Capture::OFF);
-    let recording =
-        RecorderState::Recording { game: cs2, buffering: false, elapsed: TimeSpan::ZERO };
+    let recording = RecorderState::Recording {
+        game: cs2,
+        id: RecordingId(1),
+        buffering: false,
+        elapsed: TimeSpan::ZERO,
+    };
     harness.status.lock().unwrap().state = recording;
     harness.push(ControlMsg::Pipeline(PipelineEvent::StatusChanged));
     assert_eq!(harness.recorded_input(), recorded, "a long recording without the buffer");

@@ -160,7 +160,7 @@ pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<Str
     let (choices, _) = Choices::load(paths, false);
     let mut found = packages::find(paths, programs);
     found.retain(|own| own.problem.is_none());
-    let is_on = |own: &Found| choices.is_on(&own.package.id);
+    let is_on = |own: &Found| choices.is_on(own);
     let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
     let mut brought = Vec::new();
     for (own, folder) in found.iter().zip(&folders) {

@@ -3,9 +3,10 @@
 //!
 //! - **Asking a game's code** ([`HostLink::code`]). The threads that hear a game stay in this
 //!   process, so nothing the game says is lost while the host starts or after it died. A thread
-//!   that has something asks and waits for the answer. What the add-on said in that step went to
-//!   the engine before the thread goes on, so facts and events keep their order. Without an answer
-//!   it hears [`GameAnswer::Gone`]: the source starts over with a baseline.
+//!   that has something asks and waits for the answer. The answer comes with what the add-on said
+//!   in that step, which goes to the engine first; the answer names the step
+//!   (`bsp_integration::Said::step`), so its events and those facts stay together. Without an
+//!   answer it hears [`GameAnswer::Gone`]: the source starts over with a baseline.
 //! - **One thread** (`bsp-host-link`) finds the host, starts it when none answers and sends;
 //!   nobody else waits for it but the threads that asked.
 //! - **When there is a line.** Only while an add-on with code is on ([`HostLink::needs`]): from the
@@ -23,7 +24,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use backspin_contract::link::{FromHost, ToHost, Who};
+use backspin_contract::link::{Answered, FromHost, ToHost, Who};
 use backspin_contract::message::GameRun;
 use backspin_contract::{Blob, CONTRACT, decode, encode};
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
@@ -45,8 +46,8 @@ const MAX_PAUSE: Duration = Duration::from_secs(1);
 
 /// Starts the host's program.
 pub type StartHost = Box<dyn Fn() -> io::Result<()> + Send>;
-/// Takes what add-ons say and want.
-type Heard = Box<dyn Fn(FromHost) + Send + Sync>;
+/// Takes what add-ons say and want, and numbers it.
+type Heard = Box<dyn Fn(FromHost) -> u64 + Send + Sync>;
 
 /// The line (module doc); cheap to clone.
 #[derive(Clone)]
@@ -96,8 +97,8 @@ impl HostLink {
         Ok(Self(line))
     }
 
-    /// What add-ons say goes to `heard` from now on.
-    pub fn listen(&self, heard: impl Fn(FromHost) + Send + Sync + 'static) {
+    /// What add-ons say goes to `heard` from now on, which gives the number of the newest message.
+    pub fn listen(&self, heard: impl Fn(FromHost) -> u64 + Send + Sync + 'static) {
         *self.0.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(heard));
     }
 
@@ -136,27 +137,30 @@ impl Line {
         }
     }
 
-    fn hear(&self, said: FromHost) {
-        if let Some(heard) = &*self.heard.lock().unwrap_or_else(PoisonError::into_inner) {
-            heard(said);
-        }
+    fn hear(&self, said: FromHost) -> Option<u64> {
+        let heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.as_ref().map(|heard| heard(said))
     }
 
     /// One message of the host, on the connection's thread.
     fn notice(&self, said: FromHost) {
         match said {
-            FromHost::Read { ask, result } => {
-                let answer = match result {
+            FromHost::Step { addon, ops, answer } => {
+                let step = self.hear(FromHost::Step { addon, ops, answer: None });
+                let Some(Answered { ask, result }) = answer else { return };
+                let mut answer = match result {
                     Ok(answer) => decode(&answer.0)
                         .unwrap_or_else(|error| GameAnswer::Gone(format!("{error}"))),
                     Err(fault) => GameAnswer::Gone(fault.text),
                 };
+                if let GameAnswer::Said(said) = &mut answer {
+                    said.step = step;
+                }
                 self.answer(ask, answer);
             }
-            FromHost::Step { .. }
-            | FromHost::Order { .. }
-            | FromHost::Release(_)
-            | FromHost::Silent(_) => self.hear(said),
+            FromHost::Order { .. } | FromHost::Release(_) | FromHost::Silent(_) => {
+                self.hear(said);
+            }
             _ => {}
         }
     }

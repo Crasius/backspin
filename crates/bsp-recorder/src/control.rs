@@ -74,6 +74,7 @@ use bsp_model::clip::ClipKind;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{AnalogKeyboard, Pipeline, PipelineCommand, PipelineEvent, PipelineSink};
 use bsp_model::game::{DetectedGame, GameIntegration};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{HotkeyAction, HotkeySettings, RecordingSettings, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -192,9 +193,9 @@ pub fn input_log_covers(reader: &LogReader, settings: &Settings) -> bool {
     reader.span() >= longest_replay_buffer(settings) + slack
 }
 
-/// The pipeline command for a hotkey or tray action of `source` pressed at `at`.
+/// The pipeline command for a hotkey or tray action pressed at `at`.
 pub fn action_command(
-    (action, source): (HotkeyAction, ActionSource),
+    action: HotkeyAction,
     recording: &RecordingSettings,
     at: Timestamp,
 ) -> PipelineCommand {
@@ -204,11 +205,17 @@ pub fn action_command(
             PipelineCommand::SaveClip { length: Some(recording.short_clip_length), at }
         }
         HotkeyAction::ToggleReplayBuffer => PipelineCommand::ToggleReplayBuffer,
-        // The key says "record this"; the tray's entry shows that something is recorded.
-        HotkeyAction::ToggleRecording => {
-            PipelineCommand::ToggleRecording { at, sees_it: source == ActionSource::Tray }
-        }
+        HotkeyAction::ToggleRecording => PipelineCommand::ToggleRecording { at },
         HotkeyAction::Bookmark => PipelineCommand::Bookmark { at },
+    }
+}
+
+/// What the app's switch and the tray's entry mean: start a recording, or `stop` the one they
+/// showed. Only the key toggles.
+const fn record_command(stop: Option<RecordingId>, at: Timestamp) -> PipelineCommand {
+    match stop {
+        Some(id) => PipelineCommand::StopRecording { id, at },
+        None => PipelineCommand::StartRecording { at },
     }
 }
 
@@ -334,8 +341,12 @@ impl ControlLoop {
             }
             ControlMsg::Action { action, at, source } => {
                 info!("{} ({source:?})", action.text().source());
-                let command = action_command((action, source), &self.recording_in_force(), at);
+                let command = action_command(action, &self.recording_in_force(), at);
                 self.run_command(command, None);
+            }
+            ControlMsg::Record { stop, at } => {
+                info!("{} recording (Tray)", if stop.is_some() { "stop" } else { "start" });
+                self.run_command(record_command(stop, at), None);
             }
             ControlMsg::SetGameRecording { game, record } => {
                 let verb = if record { "Record" } else { "Don't record" };
@@ -420,10 +431,9 @@ impl ControlLoop {
             Command::ToggleReplayBuffer => {
                 self.run_command(PipelineCommand::ToggleReplayBuffer, Some(client));
             }
-            Command::ToggleRecording => {
-                // The app's switch shows that something is recorded.
-                let command = PipelineCommand::ToggleRecording { at, sees_it: true };
-                self.run_command(command, Some(client));
+            Command::StartRecording => self.run_command(record_command(None, at), Some(client)),
+            Command::StopRecording { id } => {
+                self.run_command(record_command(Some(id), at), Some(client));
             }
             Command::Bookmark => self.run_command(PipelineCommand::Bookmark { at }, Some(client)),
             Command::ReloadSettings => {
@@ -582,7 +592,7 @@ impl ControlLoop {
     /// apps up to date with the pipeline's status.
     fn refresh_status(&mut self, broadcast: bool) {
         let status = self.pipeline.as_ref().map(|pipeline| pipeline.status());
-        let state = status.as_ref().map(|status| status.state.clone());
+        let now_is = status.clone();
         let changes = self.report.refresh(status, &self.settings, &self.detected, self.clock.now());
         if let Some(on) = changes.efficiency {
             self.desktop.set_efficiency_mode(on);
@@ -600,8 +610,8 @@ impl ControlLoop {
         if broadcast {
             self.broadcast(&self.report.notice());
         }
-        if let Some(state) = state {
-            presence::resume_recording(self, &state);
+        if let Some(status) = now_is {
+            presence::resume_recording(self, &status);
         }
         codecs::follow(self);
     }
@@ -680,16 +690,16 @@ mod tests {
         let recording = RecordingSettings::default();
         let at = Timestamp::from_hns(123);
         assert_eq!(
-            action_command((HotkeyAction::SaveShortClip, ActionSource::Hotkey), &recording, at),
+            action_command(HotkeyAction::SaveShortClip, &recording, at),
             PipelineCommand::SaveClip { length: Some(TimeSpan::from_secs(30)), at }
         );
         assert_eq!(
-            action_command((HotkeyAction::SaveClip, ActionSource::Hotkey), &recording, at),
+            action_command(HotkeyAction::SaveClip, &recording, at),
             PipelineCommand::SaveClip { length: None, at }
         );
         assert_eq!(
-            action_command((HotkeyAction::ToggleRecording, ActionSource::Hotkey), &recording, at),
-            PipelineCommand::ToggleRecording { at, sees_it: false }
+            action_command(HotkeyAction::ToggleRecording, &recording, at),
+            PipelineCommand::ToggleRecording { at }
         );
     }
 }

@@ -320,11 +320,31 @@ pub fn addons() -> Vec<AddonState> {
         ..Setup::default()
     };
     let mut all = vec![
-        addon("matches", ("Matches", "trophy"), "Sorts your clips by match, with the result.", matches),
-        addon("highlights", ("Highlights", "film-strip"), "Cuts your best moments into one film.", highlights),
+        addon(
+            "matches",
+            ("Matches", "trophy"),
+            "Sorts your clips by match, with the result.",
+            matches,
+        ),
+        addon(
+            "highlights",
+            ("Highlights", "film-strip"),
+            "Cuts your best moments into one film.",
+            highlights,
+        ),
         addon("discord", ("Discord", "export"), "Posts a clip in your Discord channel.", discord),
-        addon("aim", ("Aim trainers", "crosshair"), "Shows your scores beside the clip of the run.", aim),
-        addon("cloud-s3", ("Your own storage", "cloud"), "Keeps older clips in a storage you rent yourself.", bucket),
+        addon(
+            "aim",
+            ("Aim trainers", "crosshair"),
+            "Shows your scores beside the clip of the run.",
+            aim,
+        ),
+        addon(
+            "cloud-s3",
+            ("Your own storage", "cloud"),
+            "Keeps older clips in a storage you rent yourself.",
+            bucket,
+        ),
         game("league", "League of Legends", "Clips your kills and knows every match."),
         game("cs2", "Counter-Strike 2", "Clips your kills, aces and clutches."),
         game("valorant", "VALORANT", "Clips your kills and multi-kills."),

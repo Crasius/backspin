@@ -51,7 +51,8 @@ fn wanted(game: &str) -> What {
 impl RecordMatches {
     async fn match_started(&self, own: MatchStarted) -> Result {
         if wanted(&own.game) == What::Matches {
-            self.record("Whole match".to_owned()).await?;
+            let Some(run) = app::run_of(&own.game) else { return Ok(()) };
+            self.record(&run, "Whole match").await?;
         }
         Ok(())
     }
@@ -65,7 +66,7 @@ impl RecordMatches {
 
     async fn game_started(&self, GameStarted(run): GameStarted) -> Result {
         if wanted(&run.game) == What::Game {
-            self.record(run.game_name).await?;
+            self.record(&run, &run.game_name).await?;
         }
         Ok(())
     }
@@ -75,9 +76,9 @@ impl RecordMatches {
         self.stop();
     }
 
-    async fn record(&self, title: String) -> Result {
+    async fn record(&self, run: &GameRun, title: &str) -> Result {
         self.is_wanted.set(true);
-        match recorder::record(title).await {
+        match recorder::record(run, title).await {
             // It can be over before the recorder has started.
             Ok(recording) if self.is_wanted.get() => self.recording.set(Some(recording)),
             Ok(_) => {}

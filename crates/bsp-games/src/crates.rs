@@ -83,7 +83,11 @@ mod tests {
                 description: (*description).to_owned(),
                 author: "Northbyte".to_owned(),
                 has_code: false,
-                setup: Setup { games: vec![game.to_json().unwrap()], ..Setup::default() },
+                setup: Setup {
+                    games: vec![game.to_json().unwrap()],
+                    on_at_first: true,
+                    ..Setup::default()
+                },
                 ..Package::default()
             };
             let file = folder(game.id).join("../addon.json");

@@ -5,10 +5,9 @@
 //!
 //! **The recorder** is on the same pipe. It hears the games itself (their logs, their local
 //! interfaces), so nothing is lost when the host is late, and asks the game's add-on what it
-//! heard means ([`ToHost::Heard`]). Whatever the add-on said in that step comes first
-//! ([`FromHost::Step`]), its answer after it ([`FromHost::Read`]). What an add-on wants recorded is
-//! an order with a name of its own ([`FromHost::Order`]); every later word about it names it, and
-//! nothing toggles.
+//! heard means ([`ToHost::Heard`]). Whatever the add-on said in that step and its answer come back as
+//! one message ([`FromHost::Step`]). What an add-on wants recorded is an order with a name of its own
+//! ([`FromHost::Order`]); every later word about it names it, and nothing toggles.
 
 use serde::{Deserialize, Serialize};
 
@@ -141,11 +140,13 @@ pub enum ToHost {
     },
     /// The user's language, `en`.
     Language(String),
-    /// From the recorder, whenever it changes: every game that runs, the one in front first. A run
-    /// is over when it leaves the list; one the user only switched away from stays in it.
+    /// From the recorder, whenever it changes: every game that runs, the one in front first; one the
+    /// user only switched away from stays in it. A game that was closed stays with its
+    /// [`GameRun::ended`] set until its last clips are told of ([`ToHost::Saved`]) or have failed. So
+    /// a run is over, and its clips are written, when it leaves the list.
     Running(Vec<GameRun>),
     /// From the recorder: something a source of `game` brought, for the add-on that reads it (an
-    /// encoded `bsp_integration::GameAsk`). Answered with [`FromHost::Read`].
+    /// encoded `bsp_integration::GameAsk`). Answered with [`FromHost::Step`].
     Heard {
         ask: u64,
         game: String,
@@ -213,16 +214,13 @@ pub enum FromHost {
         level: crate::message::Level,
         text: String,
     },
-    /// To the recorder: the answer to a [`ToHost::Heard`] (an encoded
-    /// `bsp_integration::GameAnswer`), after everything the add-on said in that step.
-    Read {
-        ask: u64,
-        result: Result<Blob, Fault>,
-    },
-    /// To the recorder: what one step of an add-on said, in its order. It is applied as one.
+    /// To the recorder: what one step of an add-on said, in its order, and its answer when the step
+    /// was a [`ToHost::Heard`]. It is applied as one. Every question gets exactly one; when nobody
+    /// answers, it says nothing but the fault.
     Step {
         addon: String,
         ops: Vec<RecorderOp>,
+        answer: Option<Answered>,
     },
     /// To the recorder: save a clip, or record until the [`FromHost::Release`] of this order. The
     /// recorder answers with [`ToHost::Ended`], a recording that runs with [`ToHost::Began`] first.
@@ -236,6 +234,13 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
+}
+
+/// The answer to a [`ToHost::Heard`]: an encoded `bsp_integration::GameAnswer`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    pub ask: u64,
+    pub result: Result<Blob, Fault>,
 }
 
 /// An add-on as the user knows it.

@@ -26,7 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::link::{About, FromHost};
-use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
+use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, FaultKind, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
@@ -64,7 +64,7 @@ pub(crate) struct Shared {
     pub(crate) views: Views,
     pub(crate) app: PipeSender<HostPipe>,
     /// The game that runs, by its id.
-    pub(crate) running: RwLock<Option<String>>,
+    pub(crate) running: RwLock<Vec<GameRun>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,

@@ -8,6 +8,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::time::{Clock, Timestamp, WallTime};
 
+/// One long recording, while it runs: a stop names the one it means, so a late one never ends or
+/// starts another. It stays the same when the recording goes on in a new file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RecordingId(pub u64);
+
 /// The id of a clip or recording, written into its sidecar when it is saved. The library keys
 /// its index, caches and the user's labels by it, so renaming or moving the file keeps them.
 /// 128 bits: the wall time in ms, the QPC time and a process-wide counter, mixed.

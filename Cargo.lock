@@ -753,6 +753,7 @@ dependencies = [
  "backspin-contract",
  "bsp-addon",
  "bsp-decode",
+ "bsp-draw",
  "bsp-games",
  "bsp-i18n",
  "bsp-ipc",
@@ -870,6 +871,7 @@ dependencies = [
  "harfrust",
  "image",
  "resvg",
+ "serde",
  "skrifa",
  "tracing",
 ]
@@ -902,6 +904,7 @@ dependencies = [
  "bsp-capture",
  "bsp-decode",
  "bsp-detect",
+ "bsp-draw",
  "bsp-encode",
  "bsp-events",
  "bsp-games",
@@ -990,7 +993,6 @@ dependencies = [
  "bsp-events",
  "bsp-input",
  "bsp-ipc",
- "bsp-media",
  "bsp-model",
  "bsp-store",
  "bsp-studio",
@@ -1735,6 +1737,8 @@ name = "cs2"
 version = "0.1.0"
 dependencies = [
  "backspin",
+ "game-cs2",
+ "kit-game",
  "kit-matches",
  "serde",
  "serde_json",
@@ -3227,6 +3231,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kit-game"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "bsp-integration",
+ "bsp-model",
+]
+
+[[package]]
 name = "kit-matches"
 version = "0.1.0"
 dependencies = [
@@ -3287,6 +3300,8 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "base64 0.22.1",
+ "game-league",
+ "kit-game",
  "kit-matches",
  "serde",
  "serde_json",

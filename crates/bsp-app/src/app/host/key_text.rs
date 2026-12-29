@@ -23,11 +23,8 @@ pub fn read(text: &str) -> Option<KeyboardShortcut> {
 pub fn hotkey(text: &str) -> Option<Hotkey> {
     let shortcut = read(text)?;
     let held = shortcut.modifiers;
-    let bits = [
-        (held.command || held.ctrl, Bits::CTRL),
-        (held.alt, Bits::ALT),
-        (held.shift, Bits::SHIFT),
-    ];
+    let bits =
+        [(held.command || held.ctrl, Bits::CTRL), (held.alt, Bits::ALT), (held.shift, Bits::SHIFT)];
     let bits = bits.into_iter().filter(|(is_held, _)| *is_held);
     let bits = bits.fold(Bits::NONE, |all, (_, bit)| all.union(bit));
     Some(Hotkey::key(bits, virtual_key(shortcut.logical_key)?))

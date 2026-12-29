@@ -65,7 +65,7 @@ fn e2e_a_device_loss_at_each_stage_is_rebuilt_and_the_files_over_the_gaps_decode
     let mut seen = Vec::new();
     buffering_own_game(&engine, &events, &mut seen);
     let at = seam::await_packets(frames(2));
-    engine.command(PipelineCommand::ToggleRecording { at, sees_it: false });
+    engine.command(PipelineCommand::ToggleRecording { at });
     let start = seam::await_recorded(1);
     seam::await_recorded(frames(2));
 
@@ -89,7 +89,7 @@ fn e2e_a_device_loss_at_each_stage_is_rebuilt_and_the_files_over_the_gaps_decode
     // The clip begins with the recording, before the first gap.
     let at = seam::last_pts();
     engine.command(PipelineCommand::SaveClip { length: Some(at.since(start)), at });
-    engine.command(PipelineCommand::ToggleRecording { at, sees_it: false });
+    engine.command(PipelineCommand::ToggleRecording { at });
     let saved_both = |s: &PipelineStatus| s.stats.clips_saved >= 2;
     let status = await_status(&engine, &events, &mut seen, saved_both);
     print_placement_at_the_end(placement.as_ref());

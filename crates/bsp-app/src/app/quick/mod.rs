@@ -18,7 +18,7 @@
 //!   one button, "Start recording" with the record knob and "Click to start" while no long
 //!   recording runs, "Stop recording" with the stop knob, the red edge and "12:34 · click to stop"
 //!   after the red dot while one runs (the status's `RecorderState::Recording` and its time), sent
-//!   as `Command::ToggleRecording`. It follows the recorder as the switch does, through the same
+//!   as `Command::StartRecording` or `Command::StopRecording` of the one shown. It follows the recorder as the switch does, through the same
 //!   [`Pending`], [`ANSWER_BOUND`] and refusal toast; one toggle waits at a time, so the other card
 //!   rests disabled meanwhile. It is enabled exactly when the recorder would take the toggle: while
 //!   its status names a game in front (the engine refuses a toggle without a game), else "Records
@@ -129,7 +129,7 @@ impl Switch {
     /// The commands the switches send, which name a refusal of one of them.
     fn commands() -> [Command; 3] {
         let game = Command::SetGameRecording { game: GameId::new(""), record: true };
-        [Command::ToggleReplayBuffer, Command::ToggleRecording, game]
+        [Command::ToggleReplayBuffer, Command::StartRecording, game]
     }
 
     /// The toast's sentence when it did not follow the user's `wanted` state for `why`.
@@ -405,9 +405,8 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     }
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
-    let about = facts.game.as_ref().map_or(About::None, |(game, _)| {
-        About::Game(game.as_str().to_owned())
-    });
+    let about =
+        facts.game.as_ref().map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()));
     let places = &app.host.places;
     let mut parts = AppParts::new(&app.library, &app.pictures);
     let pictures = &mut app.pictures;
@@ -491,7 +490,14 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             return toggle(app, (Switch::Game, command), true, now);
         }
         Asked::Record(wanted) => {
-            return toggle(app, (Switch::Recording, Command::ToggleRecording), wanted, now);
+            // The one the card showed; when it is over meanwhile, the recorder does nothing.
+            let shown = app.link.status().and_then(|status| status.state.recording());
+            let command = match shown.filter(|_| !wanted) {
+                Some(id) => Command::StopRecording { id },
+                None if wanted => Command::StartRecording,
+                None => return,
+            };
+            return toggle(app, (Switch::Recording, command), wanted, now);
         }
         Asked::Pick(game) => {
             app.quick.picked = Some(game);

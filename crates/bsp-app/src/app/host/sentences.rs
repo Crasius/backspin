@@ -70,9 +70,7 @@ pub fn permission(permission: &Permission) -> String {
 /// An add-on's own reason as a line: its first letter large, as every line here begins.
 pub fn reason(reason: &str) -> String {
     let mut letters = reason.trim().chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
 /// What went wrong with an add-on that is on.

@@ -4,12 +4,15 @@
 use std::sync::atomic::AtomicUsize;
 
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
+use bsp_integration::Said;
 use bsp_ipc::{ClientId, HostServer};
-use bsp_model::game::{GameId, GameSource};
+use bsp_model::game::GameId;
 use bsp_model::time::QpcClock;
 
 use super::*;
 
+/// The number of the first message the engine takes.
+const FIRST: u64 = 41;
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// A host that is started by the line, and what it heard.
@@ -37,8 +40,10 @@ impl Stage {
         });
         let link = HostLink::new(name.clone(), start, Arc::new(QpcClock)).unwrap();
         let (heard, engine) = mpsc::channel();
+        let numbers = AtomicU64::new(FIRST);
         link.listen(move |said| {
             let _over = heard.send(said);
+            numbers.fetch_add(1, Ordering::Relaxed)
         });
         Self { name, starts, link, engine }
     }
@@ -79,19 +84,20 @@ fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
     assert_eq!(next(&heard).1, runs(), "said once, although it was the first word too");
 
     let code = stage.link.code(kovaaks());
-    let asked = thread::spawn(move || code.ask(GameAsk::Start(GameSource::StatsFiles)));
+    let round = GameAsk::Round { got: Vec::new(), at: Timestamp::default() };
+    let asked = thread::spawn(move || code.ask(round));
     let (_, question) = next(&heard);
     let ToHost::Heard { ask, game, data } = question else { panic!("{question:?}") };
     assert_eq!(game, "kovaaks");
-    assert!(decode::<GameAsk>(&data.0).unwrap() == GameAsk::Start(GameSource::StatsFiles));
+    assert!(matches!(decode::<GameAsk>(&data.0).unwrap(), GameAsk::Round { .. }));
     let ops = vec![RecorderOp::Now { name: "run".to_owned(), value: Blob(vec![1]) }];
-    let step = FromHost::Step { addon: "kovaaks".to_owned(), ops };
-    host.send(client, &step).unwrap();
-    let result = Ok(Blob(encode(&GameAnswer::Nothing)));
-    host.send(client, &FromHost::Read { ask, result }).unwrap();
+    let result = Ok(Blob(encode(&GameAnswer::Said(Said::default()))));
+    let step = |answer| FromHost::Step { addon: "kovaaks".to_owned(), ops: ops.clone(), answer };
+    host.send(client, &step(Some(Answered { ask, result }))).unwrap();
 
-    assert!(asked.join().unwrap() == GameAnswer::Nothing);
-    assert_eq!(stage.engine.try_recv().unwrap(), step, "it was there before the answer");
+    let said = Said { step: Some(FIRST), ..Said::default() };
+    assert!(asked.join().unwrap() == GameAnswer::Said(said), "the answer names its step");
+    assert_eq!(stage.engine.try_recv().unwrap(), step(None), "which was there before the answer");
 }
 
 /// A host that dies answers nobody: whoever waits hears so, the engine hears that every add-on is
@@ -130,7 +136,9 @@ fn a_fault_of_the_add_on_is_no_answer() {
         }
     };
     let fault = Fault { kind: FaultKind::Failed, text: "it stopped".to_owned() };
-    host.send(client, &FromHost::Read { ask, result: Err(fault) }).unwrap();
+    let answer = Some(Answered { ask, result: Err(fault) });
+    let step = FromHost::Step { addon: String::new(), ops: Vec::new(), answer };
+    host.send(client, &step).unwrap();
     let answer = asked.join().unwrap();
     assert!(matches!(answer, GameAnswer::Gone(why) if why == "it stopped"));
 }

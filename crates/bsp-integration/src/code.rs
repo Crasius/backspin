@@ -136,6 +136,10 @@ pub struct Said {
     /// What holds from now on for the library to file clips under.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facets: Vec<(FacetKind, String)>,
+    /// The step of the add-on it came in, as the engine numbers what add-ons say: a clip of these
+    /// events says what was true in it, however late they are taken. `None` without an add-on.
+    #[serde(skip)]
+    pub step: Option<u64>,
 }
 
 impl Said {

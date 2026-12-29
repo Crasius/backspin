@@ -14,6 +14,8 @@
     "size_keyboard": "Size the keyboard overlay",
     "pad": "Mouse overlay. The arrows move it, Shift and the arrows size it.",
     "size_pad": "Size the mouse overlay",
+    "layer": "{title}. The arrows move it, Shift and the arrows size it.",
+    "size_layer": "Size {title}",
     "corner": "{handle} from its {corner, select, top_left {top left} top_right {top right} bottom_left {bottom left} other {bottom right}} corner",
     "mouse": "Mouse",
     "keys": "Keys"

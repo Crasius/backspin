@@ -80,6 +80,10 @@ bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic Wooting report of the bsp-analog tests.
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
+# A real host with the games' packages at the other end of the line (tests/games.rs).
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-host = { path = "../bsp-host" }
+bsp-wasm = { workspace = true, features = ["compile"] }
 # The export worker as the host's studio uses it, on generated clips (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-studio.workspace = true

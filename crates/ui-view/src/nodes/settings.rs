@@ -14,8 +14,8 @@ use crate::{controls, layout, look};
 
 /// A section's title and the gap below it.
 pub(crate) const SECTION_HEAD: f32 = 26.0;
-/// The card's edge.
-const EDGE: f32 = 1.0;
+/// The card's edge: its line and the point inside it (`panel::card`).
+const EDGE: f32 = 2.0;
 /// The part of a row its controls may always take. They take more where a short name leaves it.
 const CONTROL_SHARE: f32 = 0.62;
 

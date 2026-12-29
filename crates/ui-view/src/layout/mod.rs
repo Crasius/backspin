@@ -117,9 +117,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         | Kind::ShownCount
         | Kind::Icon(_)
         | Kind::Picture(_)
-        | Kind::Chip { .. } => {
-            words::draw(d, ui, node, inner, owner.as_ref());
-        }
+        | Kind::Chip { .. } => words::draw(d, ui, node, inner, owner.as_ref()),
         Kind::Stat { .. }
         | Kind::Progress(_)
         | Kind::Skeleton

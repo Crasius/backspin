@@ -60,7 +60,7 @@ function Invoke-Build([string]$folder, [string[]]$command) {
             Where-Object { $_ -match 'WAIT|PAUSE|KILL' } | ForEach-Object { Write-Host "  $_" }
         $code = $LASTEXITCODE
         # A package says in a few lines what it is; of a build only a failure is worth reading.
-        $lines = Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\S.* \d+\.\d+\.\d+  \(|  (adds|may ) )' }
+        $lines = Get-Content $log | Where-Object { $code -ne 0 -or $_ -match '^(\S.* \d+\.\d+\.\d+  \(|  (adds|may ) |The library )' }
         $lines | Select-Object -Last 200 | ForEach-Object { Write-Host $_ }
     } else {
         Push-Location $folder
@@ -123,8 +123,8 @@ if ($NewLibrary) {
            (Join-Path $env:APPDATA 'Backspin-v2')
     $own | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
 }
-& (Join-Path $built 'demo-library.exe') (Join-Path $built 'sample-clips.exe') $dist
-if ($LASTEXITCODE -ne 0) { Fail 'The library was not made; the reason stands above.' }
+$library = ("$built\demo-library.exe", "$built\sample-clips.exe", $dist) -replace '\\', '/'
+if (-not (Invoke-Build $repo $library)) { Fail 'The library was not made; the reason stands above.' }
 
 if ($NoStart) {
     Step "Ready in $dist"

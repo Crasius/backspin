@@ -11,6 +11,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Fault, FaultKind, MediaOp};
 use backspin_contract::view::Picture;
 use backspin_contract::{Blob, answer};
+use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
 use bsp_store::library::{self, ClipEntry};
@@ -74,7 +75,15 @@ impl MediaWork for StudioWork {
         work.on_cancel(move || own.cancel());
         let told = |part: f32| work.progress(answer::PART, &part);
         let asked = bsp_studio::Work { addon: work.addon(), cancel: &cancel, told: &told };
-        Ok(match self.studio()?.run(op, asked)? {
+        let drawn = match &op {
+            MediaOp::Draw { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        let made = self.studio()?.run(op, asked)?;
+        if let Some(name) = drawn {
+            work.picture_kept(name);
+        }
+        Ok(match made {
             Made::Nothing => answer::nothing(),
             Made::Clip(clip) => answer::CLIP.write(&clip),
             Made::File(file) => answer::MEDIA.write(&file),
@@ -96,11 +105,11 @@ impl MediaWork for StudioWork {
 
 impl bsp_studio::Library for Parts {
     fn clip(&self, clip: ClipId) -> Result<ClipEntry, Fault> {
-        let gone = || fault(FaultKind::Missing, "The clip is gone");
+        let gone = || fault(FaultKind::Missing, t!("clip.gone"));
         let video = self.library.get(clip).ok_or_else(gone)?.video.clone();
         library::read_entry(&video).map_err(|error| {
             tracing::info!("A clip is not here: {error}");
-            fault(FaultKind::Missing, "The clip's video is not on this PC")
+            fault(FaultKind::Missing, t!("clip.not_here"))
         })
     }
 

@@ -10,7 +10,7 @@
     "tracks_head": "Each one is its own track, so you can mute it later.",
     "audio_quality_head": "Applies to every track.",
     "clips": "Clips",
-    "clips_head": "Click a key, then press the new one. Esc removes it.",
+    "clips_head": "Click a key, then press the new one. Backspace removes it.",
     "recording_head": "Work while the game runs.",
     "in_app": "In the app",
     "in_app_head": "Fixed keys for the clip viewer and trim.",

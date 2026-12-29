@@ -1,7 +1,7 @@
 //! What a bad add-on can do to the host and to the others: nothing. Each test runs a module of a
 //! few lines that shows a view and, at a click, does the one thing it is there for.
 
-#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+#![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 
 mod support;
 
@@ -115,11 +115,14 @@ fn a_package_is_not_made_when_one_of_its_views_stops_or_writes() {
     let engine = Engine::new().unwrap();
     let made = |code: &str, answer: Vec<FromAddon>| {
         let module = Module::new(page()).on("Show", code, answer).made();
-        engine.try_out(&module).map_err(|error| error.to_string())
+        engine.try_out(&module, &[]).map(|(setup, _)| setup).map_err(|error| error.to_string())
     };
     assert_eq!(made("", Vec::new()), Ok(page()));
     let stops = made("unreachable", Vec::new()).unwrap_err();
     assert!(stops.contains("`page`: it stopped"), "{stops}");
     let line = FromAddon::Log { level: Level::Error, text: "a view only reads".to_owned() };
     assert_eq!(made("", vec![line]), Err("`page`: a view only reads".to_owned()));
+    let named = "`page` changed a `Saved` while it was being drawn.".to_owned();
+    let line = FromAddon::Log { level: Level::Error, text: named.clone() };
+    assert_eq!(made("", vec![line]), Err(named), "the place is named once");
 }

@@ -7,31 +7,28 @@ struct SendToPhone;
 
 #[derive(Settings)]
 struct Prefs {
-    /// Quality
     #[setting(default = Quality::Full)]
     quality: Quality,
 }
 
 #[derive(Choices, Clone, Copy, PartialEq)]
 enum Quality {
-    /// 1080p
     Full,
-    /// 720p, faster to send
     Small,
 }
 
 impl Addon for SendToPhone {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.clip_menu("Send to phone", Self::open).icon(Icon::BROADCAST).needs_video();
-        app.may(Permission::HomeNetwork, "to hand the clip to your phone while its code is open");
+        app.clip_menu(t!("addon.name"), Self::open).icon(Icon::BROADCAST).needs_video();
+        app.may(Permission::HomeNetwork, t!("may.home_network"));
     }
 }
 
 impl SendToPhone {
     fn open(&self, clip: Clip) {
         sheet::open(
-            "Send to phone",
+            t!("addon.name"),
             Phone { clip, step: State::default(), made: State::default() },
         );
     }
@@ -57,19 +54,14 @@ enum Step {
 impl Sheet for Phone {
     fn view(&self) -> View {
         let step = match self.step.get() {
-            Step::Copying => column((
-                text("Making a copy your phone can play"),
-                progress(self.made.get()).width(240.0),
-            )),
-            Step::Offered(address) => column((
-                qr(address).size(240.0),
-                text("Scan this with your phone's camera."),
-                small("Your phone has to be in the same network as this PC.").muted(),
-            )),
+            Step::Copying => column((text(t!("copying")), progress(self.made.get()).width(240.0))),
+            Step::Offered(address) => {
+                column((qr(address).size(240.0), text(t!("scan")), small(t!("network")).muted()))
+            }
             Step::Fetched => column((
                 icon(Icon::CHECK_CIRCLE).size(48.0).tone(Tone::Good),
-                text("The video is on your phone."),
-                button("Close").primary().on_click(Self::close),
+                text(t!("fetched")),
+                button(t!("close")).primary().on_click(Self::close),
             )),
         };
         step.align(Align::Center).gap(Space::Large).pad(Space::Large)

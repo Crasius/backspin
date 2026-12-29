@@ -1,6 +1,5 @@
 [package]
 name = "keyboard-overlay"
-description = "Shows the keys you pressed over the clip."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +7,6 @@ license-file.workspace = true
 publish.workspace = true
 
 [package.metadata.backspin]
-name = "Key overlay"
 icon = "keyboard"
 
 [lib]

@@ -20,9 +20,9 @@
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, File};
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -35,7 +35,7 @@ use backspin_contract::link::About;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
 };
-use backspin_contract::op::{Answer, Op, Question};
+use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
@@ -59,6 +59,8 @@ const OWN_BITS: u32 = 32;
 
 /// The recorded input of a clip, open to read.
 type Input = Recorded<BufReader<File>>;
+/// The largest language file that is read; ours have a few KB, and it lies in the add-on's memory.
+const WORDS: u64 = 1 << 20;
 /// Clips whose input stays open for an add-on: the one that plays, and the one before it.
 const INPUTS: usize = 2;
 
@@ -218,18 +220,19 @@ impl Run {
         permission::may_ask(&self.package, &refused, &self.keep, question)
     }
 
-    /// Its own words in the user's language (`words/de.json`), else the English ones.
-    fn words(&self) -> Option<Blob> {
-        let language = self.shared.language.read().unwrap_or_else(PoisonError::into_inner);
+    /// Its words in the user's language (`locales/de.json`); `None` in English, which stands in
+    /// its code. A language it does not have is still named: numbers and dates follow it.
+    fn words(&self) -> Option<Box<Words>> {
+        let language = self.shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let is_tag = language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
-        let read = |tag: &str| {
-            let file = self.folder.join("words").join(format!("{tag}.json"));
-            let words: serde_json::Map<String, serde_json::Value> =
-                serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-            Some(Blob(encode(&words)))
-        };
-        let own = if is_tag { read(&language) } else { None };
-        own.or_else(|| read("en"))
+        if language == "en" || !is_tag {
+            return None;
+        }
+        let file = self.folder.join("locales").join(format!("{language}.json"));
+        let mut read = Vec::new();
+        let file = File::open(file).and_then(|file| file.take(WORDS).read_to_end(&mut read));
+        let messages = file.ok().and_then(|_| serde_json::from_slice(&read).ok());
+        Some(Box::new(Words { language, messages: messages.unwrap_or_default() }))
     }
 }
 
@@ -316,7 +319,7 @@ impl Runner {
     fn opened(&mut self, letter: Letter) -> Option<ToAddon> {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
-                let clips = self.run.shared.library.clips();
+                let clips = clips_for(&about, &self.run.shared.library);
                 let own = Asked {
                     contribution: contribution.clone(),
                     about: identity(&about, &clips),
@@ -341,7 +344,8 @@ impl Runner {
                 Some(ToAddon::Show { view, contribution, subject })
             }
             Letter::Run { contribution, about, .. } => {
-                let subject = subject(about, &self.run.shared.library.clips())?;
+                let clips = clips_for(&about, &self.run.shared.library);
+                let subject = subject(about, &clips)?;
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
@@ -436,7 +440,10 @@ impl Runner {
                     self.kept(ticket, &name, |keep| keep.save(&name, &value));
                 }
                 FromAddon::Do { ticket, op: Op::KeepPicture { name, data } } => {
-                    self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data));
+                    if self.kept(ticket, &name, |keep| keep.keep_picture(&name, &data)) {
+                        let addon = self.run.package.id.clone();
+                        self.run.send(Event::PictureKept { addon, name });
+                    }
                 }
                 FromAddon::Log { level, text } => {
                     self.log(level, &text);
@@ -462,13 +469,23 @@ impl Runner {
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
     }
 
-    fn kept(&self, ticket: Ticket, name: &str, write: impl FnOnce(&Keep) -> std::io::Result<()>) {
-        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
+    /// Writes something the add-on keeps, and answers the operation; whether it is written.
+    fn kept(
+        &self,
+        ticket: Ticket,
+        name: &str,
+        write: impl FnOnce(&Keep) -> std::io::Result<()>,
+    ) -> bool {
+        let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else {
+            return false;
+        };
+        let is_written = written.is_ok();
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
             keep::fault_of(&format!("`{name}`"), &error)
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
+        is_written
     }
 
     fn log(&self, level: Level, text: &str) {
@@ -494,6 +511,21 @@ fn identity(about: &About, clips: &Clips) -> u64 {
         About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {}
     }
     hasher.finish()
+}
+
+/// The library, for what is about clips. Anything else is shown while the first scan after the
+/// start still reads it, which takes a while for a large one.
+fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
+    match about {
+        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
+            Arc::default()
+        }
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Wall { .. }
+        | About::Library(_)
+        | About::Frames { .. } => library.clips(),
+    }
 }
 
 /// The clips of a list, by their versions; none for anything else.
@@ -574,6 +606,15 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::*;
+
+    #[test]
+    fn what_is_about_no_clip_does_not_wait_for_the_library() {
+        // Nothing ever reads this one.
+        let library = Library::default();
+        for about in [About::None, About::Game("cs2".to_owned()), About::Own(Blob::default())] {
+            assert!(clips_for(&about, &library).get(ClipId(1)).is_none());
+        }
+    }
 
     #[test]
     fn a_start_that_is_over_writes_nothing_and_its_end_waits_for_what_it_writes() {

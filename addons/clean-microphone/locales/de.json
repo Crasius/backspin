@@ -1,0 +1,21 @@
+{
+  "addon": {
+    "name": "Sauberes Mikrofon",
+    "description": "Nimmt Lüfter, Tasten und Brummen aus deiner Stimme."
+  },
+  "settings": {
+    "strength": {
+      "name": "Stärke",
+      "hint": "Weniger lässt etwas vom Raum um dich herum hören."
+    }
+  },
+  "clean": "Mikrofon in einer Kopie säubern",
+  "silent": "Das Mikrofon ist in diesem Clip stumm",
+  "cleaning": "Mikrofon wird gesäubert",
+  "copy_title": "{title} (sauberes Mikrofon)",
+  "ready": "Die Kopie ist fertig",
+  "may": {
+    "sound": "um das Rauschen aus deiner Stimme zu nehmen, auf diesem PC",
+    "make_clips": "um die Kopie neben den Clip zu legen"
+  }
+}

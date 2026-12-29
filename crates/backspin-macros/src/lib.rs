@@ -4,6 +4,7 @@
 mod event;
 mod interface;
 mod settings;
+mod words;
 
 use proc_macro::TokenStream;
 
@@ -48,6 +49,20 @@ pub fn event(topic: TokenStream, input: TokenStream) -> TokenStream {
 pub fn interface(name: TokenStream, input: TokenStream) -> TokenStream {
     let parsed = syn::parse(name).and_then(|name| Ok((name, syn::parse(input)?)));
     done(parsed.and_then(|(name, input)| interface::write(&name, &input)))
+}
+
+/// The words of a message in the user's language: `t!("save")`, `t!("sent", count, place = name)`.
+/// The key and the values are compared with `locales/en.json` while it compiles; see
+/// `backspin::words`.
+#[proc_macro]
+pub fn t(input: TokenStream) -> TokenStream {
+    done(syn::parse(input).and_then(|call| words::t(&call)))
+}
+
+/// A message without values by its name, for a table: `const TITLE: Text = text!("title");`.
+#[proc_macro]
+pub fn text(input: TokenStream) -> TokenStream {
+    done(syn::parse(input).and_then(|key| words::text(&key)))
 }
 
 fn done(result: syn::Result<proc_macro2::TokenStream>) -> TokenStream {

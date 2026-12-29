@@ -20,12 +20,12 @@
 //!   fact of the add-on ([`CLIP_SETTINGS`]); until its file is read again the stage holds them
 //!   ([`Looks`]). The layer is painted anew by itself.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::AddonState;
-use backspin_contract::package::{CLIP_SETTINGS, SettingValue, SettingValues};
+use backspin_contract::package::{CLIP_SETTINGS, Setting, SettingValue, SettingValues};
 use backspin_contract::place::Place;
 use backspin_contract::{decode, encode};
 use base64::Engine as _;
@@ -34,7 +34,7 @@ use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::clip::layers::Whose;
 use bsp_model::clip::overlay::of_addon;
-use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Align, Id, Layout, Rect, Sense, Ui, Vec2, pos2, vec2};
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_view::form::{self, Drafts};
@@ -149,44 +149,10 @@ fn rows(ui: &mut Ui, stage: &mut Stage<'_>, addon: &AddonState) {
     for setting in shown {
         if setting.group != group {
             group = &setting.group;
-            let ink = theme::palette(ui.ctx()).text_secondary;
-            ui.add_space(tokens::SPACE_S);
-            let (line, _) = ui.allocate_exact_size(
-                vec2(ui.available_width(), tokens::CONTROL_HEIGHT_SMALL),
-                Sense::hover(),
-            );
-            ui_widgets::within(ui, line.shrink2(vec2(SIDE_PAD, 0.0)), |ui| {
-                parts::words(ui, group, (TypeRole::Small.font(), ink), line.width());
-            });
+            heading(ui, group);
         }
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), DETAIL_ROW), Sense::hover());
-        let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
-        let ink = theme::palette(ui.ctx()).text_primary;
         let drafts = &mut stage.session.looks.drafts;
-        let value = ui_widgets::within(ui, inner, |ui| {
-            let layout = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(layout, |ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                let value = values.get(&setting.key);
-                let changed = form::control(ui, drafts, (&owner, setting), value, CONTROL);
-                let room =
-                    Rect::from_min_max(inner.min, pos2(ui.min_rect().left(), inner.bottom()));
-                ui_widgets::within(ui, room, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        let font = TypeRole::Body.font();
-                        let words =
-                            parts::words(ui, &setting.label, (font, ink), room.width() - GAP);
-                        if !setting.hint.is_empty() {
-                            let id = egui::Id::unique(("layer look hint", &setting.key));
-                            ui.interact(words, id, Sense::hover()).on_hover_text(&setting.hint);
-                        }
-                    });
-                });
-                changed
-            })
-            .inner
-        });
+        let value = line(ui, drafts, (&owner, setting), values.get(&setting.key));
         changed.extend(value.map(|value| (setting.key.clone(), Some(value))));
     }
     if changed.is_empty() {
@@ -202,9 +168,53 @@ fn rows(ui: &mut Ui, stage: &mut Stage<'_>, addon: &AddonState) {
         }
         let sent = all.iter().map(|(key, value)| (key.clone(), Some(value.clone()))).collect();
         stage.session.looks.own.insert(id.to_owned(), all);
-        save(stage, id, whom, sent);
+        save(stage, id, whom, &sent);
     } else {
-        save(stage, id, whom, changed.into_iter().collect());
+        save(stage, id, whom, &changed.into_iter().collect());
+    }
+}
+
+/// The name of a group over its rows.
+fn heading(ui: &mut Ui, group: &str) {
+    let ink = theme::palette(ui.ctx()).text_secondary;
+    ui.add_space(tokens::SPACE_S);
+    let size = vec2(ui.available_width(), tokens::CONTROL_HEIGHT_SMALL);
+    let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui_widgets::within(ui, line.shrink2(vec2(SIDE_PAD, 0.0)), |ui| {
+        parts::words(ui, group, (TypeRole::Small.font(), ink), line.width());
+    });
+}
+
+/// One setting: its name, with the hint under the pointer, and its control at the right end; the
+/// value the user gave it.
+fn line(
+    ui: &mut Ui,
+    drafts: &mut Drafts,
+    (owner, setting): (&str, &Setting),
+    value: Option<&SettingValue>,
+) -> Option<SettingValue> {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), DETAIL_ROW), Sense::hover());
+    let inner = rect.shrink2(vec2(SIDE_PAD, 0.0));
+    let (given, left) = ui_widgets::within(ui, inner, |ui| {
+        let layout = Layout::right_to_left(Align::Center);
+        ui.with_layout(layout, |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let given = form::control(ui, drafts, (owner, setting), value, CONTROL);
+            (given, ui.min_rect().left())
+        })
+        .inner
+    });
+    let room = Rect::from_min_max(inner.min, pos2(left, inner.bottom()));
+    ui_widgets::within(ui, room, |ui| ui.horizontal_centered(|ui| name(ui, setting, room.width())));
+    given
+}
+
+fn name(ui: &mut Ui, setting: &Setting, width: f32) {
+    let ink = theme::palette(ui.ctx()).text_primary;
+    let words = parts::words(ui, &setting.label, (TypeRole::Body.font(), ink), width - GAP);
+    if !setting.hint.is_empty() {
+        let id = Id::unique(("layer look hint", &setting.key));
+        ui.interact(words, id, Sense::hover()).on_hover_text(&setting.hint);
     }
 }
 
@@ -212,10 +222,10 @@ fn save(
     stage: &Stage<'_>,
     addon: &str,
     whom: For<'_>,
-    values: std::collections::BTreeMap<String, Option<SettingValue>>,
+    values: &BTreeMap<String, Option<SettingValue>>,
 ) {
     if let Some(painter) = stage.painter.as_ref() {
-        painter.places.save_settings(addon, whom, &values);
+        painter.places.save_settings(addon, whom, values);
     }
 }
 

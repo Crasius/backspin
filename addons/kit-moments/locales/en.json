@@ -1,0 +1,9 @@
+{
+  "run": {
+    "double": "Double kill",
+    "triple": "Triple kill",
+    "quadra": "Quadra kill",
+    "penta": "Penta kill",
+    "ace": "Ace"
+  }
+}

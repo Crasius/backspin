@@ -11,6 +11,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::view::Picture;
+use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_store::AppPaths;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
@@ -77,7 +78,7 @@ impl Pictures {
     /// video, so nothing makes another in its place.
     pub(crate) fn set(&self, addon: &str, clip: ClipId, own: &Picture) -> Result<(), Fault> {
         let missing = |text: &str| fault(FaultKind::Missing, text.to_owned());
-        let held = self.library.get(clip).ok_or_else(|| missing("The clip is gone"))?;
+        let held = self.library.get(clip).ok_or_else(|| missing(t!("clip.gone")))?;
         let bytes = self.read(addon, own).ok_or_else(|| missing("There is no such picture"))?;
         let failed = |error: std::io::Error| {
             fault(FaultKind::Failed, format!("The clip's picture stays: {error}"))

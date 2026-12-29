@@ -585,9 +585,7 @@ fn draw(
                 is_blurred: super::picture::is_blurred(thumb, rect),
                 is_opened: tile.is_opened,
             });
-            if out.is_hovered {
-                hovered = Some(entry.id);
-            }
+            hovered = out.is_hovered.then_some(entry.id).or(hovered);
             if is_long && !out.is_menu_open {
                 overlay_tile = Some((place, rect, thumb));
             }

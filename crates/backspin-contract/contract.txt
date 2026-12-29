@@ -151,7 +151,7 @@ FromHost
   | Shown view: ViewId revision: u64 content: Blob
   | Resting (ViewId)
   | Ask ask: u64 addon: String op: Op
-  | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String
+  | AskToSend ask: u64 addon: String clips: Vec<ClipId> bytes: u64 to: String knows_user?: bool
   | CancelAsk (u64)
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
@@ -264,10 +264,14 @@ Answer
   | Saved (Option<Blob>)
   | HasSecret (bool)
   | Running (Vec<GameRun>)
-  | Words (Option<Blob>)
+  | Words (Option<Box<Words>>)
   | Storage (Option<Box<StorageState>>)
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
+Words
+  language?: String
+  messages?: Messages
+Messages = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>
 Query
   game?: Option<String>
   from?: Option<Time>
@@ -408,6 +412,7 @@ Package
   icon?: Option<Icon>
   has_code?: bool
   setup?: Setup (its fields stand here)
+  translations?: BTreeMap<String, BTreeMap<String, String>>
 Setup
   contributions?: Vec<Contribution>
   permissions?: Vec<Wish>

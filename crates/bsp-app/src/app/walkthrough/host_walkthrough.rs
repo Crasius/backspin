@@ -90,6 +90,34 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
     assert_eq!(stage.page(), Page::Library, "the way back to its page leads home");
 }
 
+/// "Uploads" among Backspin's own pages says nobody's.
+#[test]
+fn the_settings_sidebar_names_the_add_on_whose_page_it_is() {
+    let mut addons = fake::addons();
+    let page = |id: &str, title: &str| Contribution::new(id, Place::Settings, title);
+    for (id, pages) in [
+        ("discord", vec![page("sent", "Sent")]),
+        ("aim", vec![page("goals", "Goals"), page("runs", "Runs")]),
+    ] {
+        let own = addons.iter_mut().find(|addon| addon.package.id == id).unwrap();
+        own.package.setup.contributions.extend(pages);
+    }
+    let host = FakeHost::new(addons)
+        .with_view("discord/sent", words("Nothing sent yet"))
+        .with_view("aim/goals", words("No goal yet"))
+        .with_view("aim/runs", words("No run yet"));
+    let mut stage = start("host-sidebar", &host, &UiState::default());
+    stage.open(Page::Settings(Section::General));
+    for several in ["Aim trainers: Goals", "Aim trainers: Runs"] {
+        assert!(stage.harness.query_by_label(several).is_some(), "{several}");
+    }
+    assert!(stage.harness.query_by_label("Sent").is_none());
+    stage.harness.get_by_label("Discord").click();
+    stage.settle();
+    assert!(matches!(stage.page(), Page::OwnSettings(_)));
+    assert!(stage.harness.query_by_label("Sent").is_some(), "the page keeps its title");
+}
+
 #[test]
 fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     let host = host();
@@ -145,6 +173,7 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
         clips: vec![host::contract_id(ClipId::from_u128(1))],
         bytes: 48 << 20,
         to: "discord.com".to_owned(),
+        knows_user: false,
     });
     stage.settle();
     assert!(stage.harness.query_by_label("Send to discord.com?").is_some());
@@ -152,13 +181,15 @@ fn a_question_names_who_asks_and_the_answer_goes_back() {
     click(&mut stage, Role::Button, "Send");
     assert_eq!(answers(&host, 7), Some(true));
 
-    // Without a clip: a storage before its first one, and an add-on that knows too much.
-    for (ask, addon, why) in [
-        (10, "cloud-s3", "Clips go there as you set it up."),
-        (11, "discord", "It has heard your clips or seen your keys, and may send some of that."),
-    ] {
+    // Without a clip: a storage before its first one, and who knows something, a storage or not.
+    let knows = "It has heard your clips or seen your keys, and may send some of that.";
+    let set_up = "Clips go there as you set it up.";
+    for (ask, addon, why) in
+        [(10, "cloud-s3", set_up), (11, "discord", knows), (12, "cloud-s3", knows)]
+    {
         let (addon, to) = (addon.to_owned(), "example.org".to_owned());
-        host.say(FromHost::AskToSend { ask, addon, clips: Vec::new(), bytes: 0, to });
+        let (clips, knows_user) = (Vec::new(), why == knows);
+        host.say(FromHost::AskToSend { ask, addon, clips, bytes: 0, to, knows_user });
         stage.settle();
         assert!(stage.harness.query_by_label_contains(why).is_some(), "{why}");
         press(&mut stage, Modifiers::NONE, Key::Escape);
@@ -663,6 +694,7 @@ fn the_add_ons_render() {
         clips: vec![host::contract_id(ClipId::from_u128(1))],
         bytes: 48 << 20,
         to: "discord.com".to_owned(),
+        knows_user: false,
     });
     stage.settle();
     shoot(&mut stage, "host-send");

@@ -38,7 +38,7 @@ use backspin_contract::message::{
 };
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
-    Query, Question, RecorderOp, Samples, Target, Track,
+    Query, Question, RecorderOp, Samples, Target, Track, Words,
 };
 use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{
@@ -80,6 +80,8 @@ struct World {
     /// How many videos were made.
     made: Cell<u128>,
     running: RefCell<Vec<GameRun>>,
+    /// Empty for English.
+    language: RefCell<String>,
     /// The interfaces the add-ons in it provide.
     provided: RefCell<BTreeSet<String>>,
 }
@@ -139,7 +141,12 @@ impl Library {
             Question::Saved(name) => Answer::Saved(self.saved.borrow().get(&name).cloned()),
             Question::HasSecret(name) => Answer::HasSecret(self.secrets.borrow().contains(&name)),
             Question::Running => Answer::Running(self.world.running.borrow().clone()),
-            Question::Words => Answer::Words(None),
+            Question::Words => {
+                let language = self.world.language.borrow().clone();
+                // The messages are read where they are written (`backspin::words`).
+                let words = Words { language, ..Words::default() };
+                Answer::Words((!words.language.is_empty()).then(|| Box::new(words)))
+            }
             Question::Storage => Answer::Storage(self.storage.borrow().clone()),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
@@ -469,6 +476,14 @@ impl<T: Addon> TestApp<T> {
         own.library.world.provided.borrow_mut().extend(own.setup.provides.iter().cloned());
         own.tell(ToAddon::Changed(Changed::Language));
         own
+    }
+
+    /// The user reads another language from now on: `app.speaks("de")`. Every view says its words
+    /// anew, from the files in `locales`.
+    pub fn speaks(&mut self, language: &str) {
+        let language = if language == "en" { "" } else { language };
+        self.library.world.language.replace(language.to_owned());
+        self.tell(ToAddon::Changed(Changed::Language));
     }
 
     /// What `setup` says.

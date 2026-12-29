@@ -8,7 +8,7 @@ pub struct Dota2;
 impl Addon for Dota2 {
     fn setup(app: &mut Setup<Self>) {
         kit_game::install(app, &game_dota2::GAME).done();
-        app.may(Permission::Game, "to notice kills and other moments");
+        app.may(Permission::Game, t!("may.game"));
     }
 }
 

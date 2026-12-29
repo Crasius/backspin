@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "VALORANT",
+    "description": "Auto-Clips deiner Kills, Clutches und Messer-Kills."
+  },
+  "may": {
+    "game": "um Kills und andere Momente zu bemerken"
+  }
+}

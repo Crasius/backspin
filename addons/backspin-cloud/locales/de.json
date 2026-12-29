@@ -1,0 +1,111 @@
+{
+  "addon": {
+    "name": "Backspin Cloud",
+    "description": "Speichert deine Clips in der Cloud und spielt sie von dort."
+  },
+  "settings": {
+    "frees_space": {
+      "hint": "Das Video eines Clips verlässt diesen PC, sobald seine Kopie geprüft ist. Es spielt aus Backspin Cloud, solange dein Plan läuft, und du kannst es zurückholen.",
+      "name": "Platz auf diesem PC frei machen"
+    },
+    "after_days": {
+      "name": "Clips gehen nach",
+      "unit": "Tagen"
+    },
+    "auto_clips": "Clips, die Backspin gemacht hat",
+    "own_clips": "Deine eigenen Clips",
+    "recordings": "Lange Aufnahmen",
+    "is_limited": "Upload begrenzen",
+    "most": "Höchstens",
+    "has_hours": "Nur zu bestimmten Zeiten",
+    "from": {
+      "name": "Von",
+      "unit": "Uhr"
+    },
+    "until": {
+      "name": "Bis",
+      "unit": "Uhr"
+    },
+    "metered": "Auch über eine getaktete Verbindung",
+    "speed": {
+      "name": "Dein Upload-Tempo",
+      "hint": "0: was die Messung ergibt.",
+      "unit": "Mbit/s"
+    }
+  },
+  "page": {
+    "title": "Dein Konto",
+    "way": "Der Weg zu Backspin Cloud",
+    "account": "Dein Konto",
+    "sign_out": "Abmelden",
+    "used": "{used} von {limit} belegt"
+  },
+  "welcome": {
+    "title": "Melde dich an, um deine Clips in Backspin Cloud aufzubewahren",
+    "how": "Deine Clips kommen von selbst dorthin und spielen von dort.",
+    "sign_in": "Anmelden"
+  },
+  "leave": {
+    "title": "Von Backspin Cloud abmelden?",
+    "detail": "Deine Clips bleiben dort. Sie spielen wieder, sobald du dich anmeldest."
+  },
+  "plan": {
+    "size": "{gigabytes} GB in Backspin Cloud",
+    "unpaid": "{gigabytes} GB. Die letzte Zahlung ist fehlgeschlagen.",
+    "none": "Noch kein Plan",
+    "ended": "Dein Plan ist zu Ende. Deine Clips spielen bis {until}, dann werden sie gelöscht."
+  },
+  "closed": {
+    "sign_in": "Melde dich zuerst bei Backspin Cloud an",
+    "plan": "Wähle zuerst einen Plan",
+    "other_account": "Ein anderes Konto ist angemeldet"
+  },
+  "refused": {
+    "full": "Dein Speicher ist voll",
+    "no_plan": "Es läuft kein Plan",
+    "upload_gone": "Den Upload gibt es nicht mehr",
+    "store": "Der Speicher hat es abgelehnt",
+    "busy": "Backspin Cloud ist ausgelastet",
+    "sign_in": "Melde dich erneut bei Backspin Cloud an",
+    "missing": "Das liegt nicht in Backspin Cloud",
+    "other": "Backspin Cloud hat es abgelehnt",
+    "no_clip": "Diesen Clip gibt es nicht",
+    "unread": "Backspin Cloud hat etwas anderes als erwartet geantwortet",
+    "no_links": "Dein Plan enthält keine Links zum Teilen",
+    "foreign_link": "Backspin Cloud hat mit einem fremden Link geantwortet"
+  },
+  "may": {
+    "storage": "Lädt deine Clips in dein Konto hoch",
+    "send_clips": "um sie hochzuladen",
+    "service": "um dich anzumelden und deine Clips aufzubewahren",
+    "stores": "wo deine Clips liegen, in der EU"
+  },
+  "groups": {
+    "clips": "Welche Clips",
+    "line": "Deine Leitung"
+  },
+  "link": {
+    "menu": "Links",
+    "share": "Link teilen",
+    "again": "Neu teilen",
+    "copy": "Link kopieren",
+    "stop": "Teilen beenden",
+    "blocked": "Dieser Link wurde gesperrt und spielt nicht",
+    "badge": "Jeder mit dem Link kann ihn ansehen",
+    "badge_blocked": "Sein Link wurde gesperrt",
+    "is_made": "Ein Link zu diesem Clip entsteht gerade",
+    "job": "Link zu {title}",
+    "made": "Link kopiert. Jeder mit ihm kann den Clip ansehen.",
+    "copied": "Link kopiert",
+    "earlier": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}",
+    "ended": "Der Link funktioniert nicht mehr. Dein Clip bleibt.",
+    "still": "Der Link funktioniert noch",
+    "gone": "Den Clip gibt es nicht mehr"
+  },
+  "quality": {
+    "original": "Originalqualität",
+    "high": "Hoch",
+    "balanced": "Ausgewogen",
+    "small": "Klein"
+  }
+}

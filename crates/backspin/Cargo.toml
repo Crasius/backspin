@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 backspin-contract.workspace = true
 backspin-macros.workspace = true
+backspin-words.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -19,6 +19,7 @@ path = "src/main.rs"
 # What a test hands over to be drawn.
 backspin.workspace = true
 backspin-contract.workspace = true
+backspin-words.workspace = true
 # The pipe to the running add-on host, for `dev`.
 bsp-ipc.workspace = true
 bsp-model.workspace = true

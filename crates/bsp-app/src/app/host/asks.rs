@@ -137,15 +137,6 @@ fn name_of(app: &App, id: &str) -> String {
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
 }
 
-/// Whether an add-on brings a place for clips, which is what it asks about then.
-fn is_storage(app: &App, id: &str) -> bool {
-    let addons = app.host.places.addons();
-    let own = addons.iter().find(|addon| addon.package.id == id);
-    own.is_some_and(|own| {
-        own.package.setup.contributions.iter().any(|piece| matches!(piece.place, Place::Storage))
-    })
-}
-
 fn done(app: &App, ask: u64) {
     app.host.places.answer(ask, Ok(Vec::new()));
 }
@@ -317,18 +308,16 @@ pub fn show(app: &mut App, ctx: &Context) {
     };
     let is_new = app.host.asks.stood.replace(question.ask) != Some(question.ask);
     let answer = match &question.what {
-        Wanted::ToSend { clips, bytes, to } => {
+        Wanted::ToSend { clips, bytes, to, knows_user } => {
             let first = clips.first().and_then(|clip| library_id(*clip));
             let entry = first.and_then(|clip| app.library.entry(clip));
             let clip = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
             let name = name_of(app, &question.addon);
             let size = ByteSize::from_bytes(*bytes).to_string();
             let what = match clip.as_deref() {
-                _ if clips.is_empty() && is_storage(app, &question.addon) => {
-                    // Before the first clip is picked.
-                    t!("ask.send.as_set_up").to_owned()
-                }
-                _ if clips.is_empty() => t!("ask.send.knows").to_owned(),
+                _ if clips.is_empty() && *knows_user => t!("ask.send.knows").to_owned(),
+                // A storage, before the first clip is picked.
+                _ if clips.is_empty() => t!("ask.send.as_set_up").to_owned(),
                 Some(clip) if clips.len() == 1 => t!("ask.send.clip", clip, size),
                 _ => t!("ask.send.clips", count = clips.len(), size),
             };

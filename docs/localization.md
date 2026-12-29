@@ -1,6 +1,6 @@
 # Languages
 
-Backspin speaks English, German and Spanish. Each crate that shows words keeps them in its own folder, one JSON file per language: `crates/<crate>/locales/en.json`, `de.json` and `es.json`. An add-on and a game do the same, so they bring their languages with them. The language changes at once, without a restart. The code behind it is `crates/bsp-i18n`.
+Backspin speaks English, German and Spanish. Each crate that shows words keeps them in its own folder, one JSON file per language: `crates/<crate>/locales/en.json`, `de.json` and `es.json`. An add-on and a game do the same, so they bring their languages with them ([addons/languages.md](addons/languages.md)). The language changes at once, without a restart. The code behind it is `crates/bsp-i18n`; `crates/backspin-words` reads the messages for the app and for add-ons.
 
 ## The files
 Keys are nested by the place that shows the words. English is the source; every other file has the same keys.
@@ -66,8 +66,9 @@ The app shows an add-on's name before its program runs, so `addon.json` holds th
 
 ## A new language
 1. Add its row to `LANGUAGES` in `crates/bsp-i18n/src/language.rs`, with your name and page as its `translator`, and its `translation` row in `crates/ui-settings/src/ui/table.rs`: Settings, About then credits you.
-2. Copy each `en.json` to `<tag>.json` and translate it.
-3. Add the tag to each crate's `catalog!` line and to each `addon.json`.
+2. Add its plural forms and number signs to `crates/backspin-words/src/rules.rs`: add-ons take them from there, because Unicode's tables are too large for each of them.
+3. Copy each `en.json` to `<tag>.json` and translate it.
+4. Add the tag to each crate's `catalog!` line and to each `addon.json`.
 
 The embedded font, Inter, covers Latin, Greek and Cyrillic scripts.
 

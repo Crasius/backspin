@@ -106,6 +106,8 @@ pub enum Wanted {
         clips: Vec<ClipId>,
         bytes: u64,
         to: String,
+        /// Whether the add-on heard the user's sound or saw their keys by now.
+        knows_user: bool,
     },
 }
 
@@ -251,9 +253,9 @@ impl Places {
                 self.waiting.borrow_mut().insert(ask);
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
             }
-            FromHost::AskToSend { ask, addon, clips, bytes, to } => {
+            FromHost::AskToSend { ask, addon, clips, bytes, to, knows_user } => {
                 self.waiting.borrow_mut().insert(ask);
-                let what = Wanted::ToSend { clips, bytes, to };
+                let what = Wanted::ToSend { clips, bytes, to, knows_user };
                 self.asked.borrow_mut().push(Asked { ask, addon, what });
             }
             FromHost::ClipsChanged(clips) => {
@@ -988,7 +990,8 @@ mod tests {
 
         places.switch("matches", false);
         let (addon, text) = ("matches".to_owned(), "It would not stop".to_owned());
-        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
+        let failed =
+            FromHost::Failed { addon, what: "switch".to_owned(), text, detail: String::new() };
         host.next.borrow_mut().push_back(failed);
         assert!(says(true));
     }

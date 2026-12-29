@@ -71,7 +71,7 @@ fn what_led_to_an_error_is_there_for_the_developer() {
     let mut app = TestApp::<Songs>::new();
     app.answer_http(200, r#"{"name": "Aria"}"#);
     app.page("song").click("Ask");
-    assert_eq!(app.failed(), ["The answer has another form than expected"]);
+    assert_eq!(app.failed(), ["The server answered something unexpected"]);
     assert!(app.details()[0].contains("missing field `title`"), "{:?}", app.details());
 }
 

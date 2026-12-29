@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
-use backspin_contract::op::Op;
+use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode};
@@ -24,6 +24,7 @@ struct Counter {
 impl Addon for Counter {
     fn setup(app: &mut Setup<Self>) {
         app.page("count", "Count", Self::page);
+        app.page("day", "Day", |_| text(t!("month.may")));
         app.command("Wait", Self::wait);
     }
 }
@@ -99,6 +100,35 @@ fn a_view_is_drawn_again_only_for_what_it_read_the_last_time() {
     own.other.set(4);
     run::go_on();
     assert_eq!(own.drawn.get(), before, "it does not look at it any more");
+}
+
+#[test]
+fn a_view_that_said_a_word_is_drawn_again_in_the_new_language_and_asks_for_it_once() {
+    let language = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let asked = std::rc::Rc::new(Cell::new(0));
+    let (speaks, asks) = (language.clone(), asked.clone());
+    let host = move |question: Question| {
+        if question != Question::Words {
+            return question.unanswered();
+        }
+        asks.set(asks.get() + 1);
+        let language = speaks.borrow().clone();
+        let words = Words { language, ..Words::default() };
+        Answer::Words((!words.language.is_empty()).then(|| Box::new(words)))
+    };
+    program::begin::<Counter>("counter", std::rc::Rc::new(host));
+    let day = |view| ToAddon::Show { view, contribution: "day".into(), subject: Subject::None };
+    assert_eq!(shown(&run::handle(day(VIEW))), [(1, vec!["May".into()])]);
+    show(ViewId(2));
+    let drawn = counter().drawn.get();
+    language.replace("de".to_owned());
+    let changed = || run::handle(ToAddon::Changed(Changed::Language));
+    assert_eq!(shown(&changed()), [(2, vec!["Mai".into()])]);
+    assert_eq!(counter().drawn.get(), drawn, "the other page says no word of a file");
+    run::handle(day(ViewId(3)));
+    assert_eq!(asked.get(), 2, "once for each language");
+    language.replace(String::new());
+    assert_eq!(shown(&changed()).len(), 2);
 }
 
 #[test]

@@ -225,7 +225,12 @@ fn the_input_recorded_with_a_clip_goes_from_its_menu_and_the_video_stays() {
     let video = shown(harness.state(), 2).video_path;
     let track = bsp_store::library::input::input_path(&video);
     std::fs::write(&track, b"mouse and keys").unwrap();
+    // On the picture that grows under a pointer at rest, whose menu is the tile's.
     let is_offered = |harness: &mut Harness<'_, App>, clip: u128| {
+        harness.remove_cursor();
+        settle(harness);
+        harness.get_by_label_contains(&format!("Round {clip},")).hover();
+        settle(harness);
         harness.get_by_label_contains(&format!("Round {clip},")).click_secondary();
         settle(harness);
         let entry = harness.query_by_role_and_label(Role::MenuItem, "Remove input data");

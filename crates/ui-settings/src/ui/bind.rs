@@ -7,7 +7,7 @@
 //! - **Sliders** (Bitrate, Quality level): every step shows, the file is written when the drag
 //!   ends or [`crate::SAVE_DELAY`] after the last arrow key.
 //! - **Keys**: a key the page refuses (another action holds it, a typing key alone) shows its
-//!   message with the way to take it or choose another (`logic::hotkeys`); Esc removes a key.
+//!   message with the way to take it or choose another (`logic::hotkeys`); Backspace and Delete remove a key, Esc cancels.
 //! - **The clips folder**: Change opens the shell's picker in the folder in use; a folder goes
 //!   through `limits::parse_folder` (a full path outside `OneDrive`), Cancel keeps the folder, and
 //!   a picker that did not open turns the row into a field for the full path (checked when the user

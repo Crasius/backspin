@@ -44,63 +44,48 @@ struct Known {
 
 #[derive(Settings)]
 struct Prefs {
-    /// Clips go after
-    #[setting(range = 0..=3650, default = 30, unit = "days", group = "Which clips")]
+    #[setting(range = 0..=3650, default = 30, group = "clips")]
     after_days: u32,
-    /// Clips Backspin made
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     auto_clips: bool,
-    /// Your own clips
-    #[setting(default = true, group = "Which clips")]
+    #[setting(default = true, group = "clips")]
     own_clips: bool,
-    /// Long recordings
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     recordings: bool,
-    /// Free the space on this PC
-    /// A clip's video leaves this PC once its copy is checked. It plays from Backspin Cloud while
-    /// your plan runs, and you can bring it back.
-    #[setting(group = "Which clips")]
+    #[setting(group = "clips")]
     frees_space: bool,
 
-    /// Limit the upload
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     is_limited: bool,
-    /// At most
-    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "Your line", needs = "is_limited")]
+    #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "line", needs = "is_limited")]
     most: u32,
-    /// Your upload speed
-    /// 0: what the speed test finds.
-    #[setting(range = 0..=4000, unit = "Mbit/s", group = "Your line")]
+    #[setting(range = 0..=4000, group = "line")]
     speed: u32,
-    /// Only at certain hours
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     has_hours: bool,
-    /// From
-    #[setting(range = 0..=23, default = 1, unit = "o'clock", group = "Your line", needs = "has_hours")]
+    #[setting(range = 0..=23, default = 1, group = "line", needs = "has_hours")]
     from: u32,
-    /// Until
-    #[setting(range = 0..=23, default = 8, unit = "o'clock", group = "Your line", needs = "has_hours")]
+    #[setting(range = 0..=23, default = 8, group = "line", needs = "has_hours")]
     until: u32,
-    /// Also over a metered connection
-    #[setting(group = "Your line")]
+    #[setting(group = "line")]
     metered: bool,
 }
 
 impl Addon for Cloud {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page("Your account", Self::page);
-        app.storage("Backspin Cloud", Self::storage).icon(Icon::CLOUD);
-        app.quick("Backspin Cloud", Self::room);
-        app.clip_entries("Links", Self::link_entries);
+        app.settings_page(t!("page.title"), Self::page);
+        app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
+        app.quick(t!("addon.name"), Self::room);
+        app.clip_entries(t!("link.menu"), Self::link_entries);
         app.card(Self::link_badge);
         app.provide::<Signs>();
-        app.may(Permission::Storage, "Uploads your clips to your account");
-        app.may(Permission::SendClips, "to upload them");
-        app.may_reach(HOST, "to sign you in and to keep your clips");
+        app.may(Permission::Storage, t!("may.storage"));
+        app.may(Permission::SendClips, t!("may.send_clips"));
+        app.may_reach(HOST, t!("may.service"));
         for store in STORES {
-            app.may_reach(store, "where your clips lie, in the EU");
-            app.may_reach(&format!("*.{store}"), "where your clips lie, in the EU");
+            app.may_reach(store, t!("may.stores"));
+            app.may_reach(&format!("*.{store}"), t!("may.stores"));
         }
     }
 
@@ -158,9 +143,9 @@ impl Cloud {
             return None;
         }
         let closed = if !token().is_set() {
-            Some("Sign in to Backspin Cloud first")
+            Some(t!("closed.sign_in"))
         } else if known.gigabytes.is_none() {
-            Some("Choose a plan first")
+            Some(t!("closed.plan"))
         } else {
             None
         };
@@ -187,17 +172,16 @@ impl Cloud {
             line: Some(line),
             closed: closed.map(str::to_owned),
             space: (known.limit > 0).then_some(space),
-            ..Storage::new("Backspin Cloud", Signed { account })
+            ..Storage::new(t!("addon.name"), Signed { account })
         })
     }
 
     fn page(&self) -> View {
         let known = self.known.get();
         if !token().is_set() {
-            let more = "Your clips move there by themselves and play from there.";
             return column((
-                empty(Icon::CLOUD, "Sign in to keep your clips in Backspin Cloud", more),
-                button("Sign in").primary().on_click(Self::sign_in),
+                empty(Icon::CLOUD, t!("welcome.title"), t!("welcome.how")),
+                button(t!("welcome.sign_in")).primary().on_click(Self::sign_in),
             ))
             .align(Align::Center);
         }
@@ -206,12 +190,12 @@ impl Cloud {
                 row((
                     column((heading(&known.email), plan(&known))),
                     spacer(),
-                    button("Your account").on_click(Self::open_account),
-                    button("Sign out").quiet().on_click(Self::sign_out),
+                    button(t!("page.account")).on_click(Self::open_account),
+                    button(t!("page.sign_out")).quiet().on_click(Self::sign_out),
                 )),
                 (known.limit > 0).then(|| space(&known)),
             )),
-            known.gigabytes.map(|_| kit_storage::status::<Self>("Backspin Cloud", true)),
+            known.gigabytes.map(|_| kit_storage::status::<Self>(t!("page.way"), true)),
         ))
     }
 
@@ -227,12 +211,7 @@ impl Cloud {
     }
 
     async fn sign_out(&self) -> Result {
-        app::confirm(
-            "Sign out of Backspin Cloud?",
-            "Your clips stay there. They play again once you sign in.",
-            "Sign out",
-        )
-        .await?;
+        app::confirm(t!("leave.title"), t!("leave.detail"), t!("page.sign_out")).await?;
         token().sign_out().await
     }
 
@@ -248,22 +227,18 @@ impl Cloud {
 fn plan(known: &Known) -> View {
     match known.gigabytes {
         Some(gigabytes) if known.has_failed_payment => {
-            small(format!("{gigabytes} GB. The last payment failed.")).tone(Tone::Warning)
+            small(t!("plan.unpaid", gigabytes)).tone(Tone::Warning)
         }
-        Some(gigabytes) => small(format!("{gigabytes} GB in Backspin Cloud")),
-        None if known.ends.is_empty() => small("No plan yet"),
-        None => {
-            let until = &known.ends;
-            small(format!("Your plan ended. Your clips play until {until}, then they are deleted."))
-                .tone(Tone::Warning)
-        }
+        Some(gigabytes) => small(t!("plan.size", gigabytes)),
+        None if known.ends.is_empty() => small(t!("plan.none")),
+        None => small(t!("plan.ended", until = &known.ends)).tone(Tone::Warning),
     }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a bar on the screen")]
 fn space(known: &Known) -> View {
     let (used, limit) = (known.used, known.limit);
-    let words = format!("{} of {} used", kit_storage::size(used), kit_storage::size(limit));
+    let words = t!("page.used", used = kit_storage::size(used), limit = kit_storage::size(limit));
     column((progress((used as f32 / limit as f32).min(1.0)), small(words).number()))
 }
 
@@ -310,7 +285,7 @@ impl ProvideSigns for Cloud {
         let stored = service::list().await?;
         // Asked after the list: that of another account, signed in meanwhile, judges no clip here.
         if service::account().await?.email != self.known.get().email {
-            return Err(Error::of(FaultKind::Busy, "Another account is signed in"));
+            return Err(Error::of(FaultKind::Busy, t!("closed.other_account")));
         }
         Ok(stored)
     }

@@ -33,7 +33,7 @@ pub(super) fn across<'d>(
     let offset = match align {
         Align::Center => ((room - width) / 2.0).floor(),
         Align::End => room - width,
-        Align::Auto | Align::Start | Align::Stretch => 0.0,
+        Align::Auto | Align::Start | Align::Stretch | Align::Baseline => 0.0,
     };
     (offset, width)
 }

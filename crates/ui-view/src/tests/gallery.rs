@@ -300,7 +300,7 @@ impl Gallery {
             heading("Add to collections"),
             picker("Search or type a new name", rows)
                 .on_pick(Self::picked)
-                .on_create("Create", Self::named),
+                .on_create(|name| format!("Create “{name}”"), Self::named),
             row((spacer(), button("Done").primary().on_click(Self::nothing))),
         ))
         .max_width(420.0)
@@ -340,7 +340,7 @@ impl Gallery {
                 .shows(name, name, [])
                 .drags(name)
                 .renamed(Self::named)
-                .takes_clips(format!("Add to {name}"), Self::dropped)
+                .takes_clips(|count| format!("Add {count} to {name}"), Self::dropped)
                 .takes_items(format!("Move into {name}"), Self::carried)
                 .takes_beside("Move here")
                 .menu([
@@ -489,7 +489,8 @@ impl Gallery {
             section("Collections", self.rail()),
             section(
                 "Add to",
-                picker("Search or type a new name", rows).on_create("Create", Self::named),
+                picker("Search or type a new name", rows)
+                    .on_create(|name| format!("Create “{name}”"), Self::named),
             ),
             section(
                 "Highlights",

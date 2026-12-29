@@ -9,8 +9,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    BoardPart, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Reaction, Shows, Sizing,
-    Spot, Takes, TextStyle, Tone, Value, Weight,
+    BoardPart, Counted, Create, Drop, Icon, Kind, MenuEntry, Node, On, PickRow, Picture, Reaction,
+    Refuses, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -385,9 +385,15 @@ fn line(name: &str, action: u32, children: Vec<Node>) -> Node {
     line.look.takes = Some(Takes {
         items: format!("Move into {name}"),
         beside: "Move here".into(),
-        clips: format!("Add to {name}"),
-        refuses: vec!["aces".into()],
-        because: "It cannot go into itself".into(),
+        clips: Counted {
+            one: format!("Add 1 clip to {name}"),
+            many: format!("Add {{count}} clips to {name}"),
+        },
+        refuses: vec![Refuses {
+            items: vec!["aces".into()],
+            because: "It cannot go into itself".into(),
+            beside: None,
+        }],
         ..Takes::default()
     });
     let on = [On::Click, On::Rename, On::Drop].into_iter().zip(action..);
@@ -477,7 +483,8 @@ fn a_dragged_line_says_what_a_drop_does_and_does_it() {
     drag(&mut harness, "Aces", mirage.center());
     harness.drop_at(mirage.center());
     harness.run();
-    assert!(done(&harness).is_empty(), "a refused one is not dropped");
+    let refused = Drop { item: Some("aces".into()), ..Drop::default() };
+    assert_eq!(done(&harness), [(22, Value::Drop(refused))], "a refused one is told as well");
 }
 
 #[test]
@@ -532,7 +539,8 @@ fn picker() -> Node {
         ..PickRow::default()
     };
     let rows = vec![row("Aces", Some(true)), row("Best of", None), row("Clutches", Some(false))];
-    let kind = Kind::Picker { rows, placeholder: "Search".into(), create: Some("Create".into()) };
+    let create = Some(Create { label: "Create “{name}”".into(), ..Create::default() });
+    let kind = Kind::Picker { rows, placeholder: "Search".into(), create, most: 0, is_one: false };
     on(on(node(kind, Vec::new()), On::Pick, 1), On::Create, 2)
 }
 
@@ -566,8 +574,12 @@ fn a_picker_switches_the_best_row_makes_a_new_one_and_never_moves_what_is_below(
 fn a_click_that_shows_clips_needs_no_answer_and_stays_lit() {
     let mut line = line("Aces", 1, Vec::new());
     line.on.clear();
-    line.look.shows =
-        Some(Shows { title: "Aces".into(), clips: vec![ClipId(1)], key: "aces".into() });
+    line.look.shows = Some(Shows {
+        title: "Aces".into(),
+        clips: vec![ClipId(1)],
+        key: "aces".into(),
+        empty: None,
+    });
     let mut harness = bench(node(Kind::Column, vec![line]));
     harness.get_by_label("Aces").click();
     harness.run();

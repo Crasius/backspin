@@ -16,6 +16,7 @@
 //! - What takes a network, a video or a recorder is refused: those have tests of their own.
 
 #![forbid(unsafe_code)]
+#![expect(clippy::panic, reason = "an add-on that logs an error ends the test with its words")]
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
@@ -288,14 +289,13 @@ impl Stage {
         let own = Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
         views.insert(view, own);
         drop(views);
-        match subject {
-            Some(subject) => self.tell(&id, ToAddon::Show { view, contribution, subject }),
-            // Its clip is gone.
-            None => {
-                let content = Blob(encode(&Content::Nothing));
-                self.say(FromHost::Shown { view, revision: 0, content });
-            }
+        if let Some(subject) = subject {
+            self.tell(&id, ToAddon::Show { view, contribution, subject });
+            return;
         }
+        // Its clip is gone.
+        let content = Blob(encode(&Content::Nothing));
+        self.say(FromHost::Shown { view, revision: 0, content });
     }
 
     /// Every view about clips is shown again with the clips as they are now, and everybody hears

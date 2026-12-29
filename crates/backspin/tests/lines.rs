@@ -46,15 +46,17 @@ impl Shelves {
             .drags("best")
             .shows("best", "Best", [])
             .renamed(Self::rename.with(7))
-            .takes_clips("Add to Best", Self::add.with(7))
-            .moves_clips("Move to Best", Self::move_here.with(7))
+            .takes_clips(|count| format!("Add {count} to Best"), Self::add.with(7))
+            .moves_clips(|count| format!("Move {count} to Best"), Self::move_here.with(7))
             .takes_items("Move into Best", Self::put.with(7))
             .takes_beside("Move here")
-            .refuses(["best"], "It cannot go into itself");
+            .refuses(["best"], None, "It cannot go into itself")
+            .refuses(["twin"], true, "There is one already");
         let other = item("Other", ()).drags("other");
+        let twin = item("Twin", ()).drags("twin");
         let menu = [entry("Tag it", Self::tag_it), separator()];
         let search = field(&self.search).icon(Icon::MAGNIFYING_GLASS).on_change(Self::typed);
-        column((line, other.menu(menu), search))
+        column((line, other.menu(menu), search, twin))
     }
 
     fn head(&self, key: &str) -> Option<View> {
@@ -121,11 +123,26 @@ fn a_handler_gets_its_own_value_first_and_then_what_the_user_did() {
     rail.does("Best", On::Drop, Value::Drop(moved));
     assert_eq!(rail.drag("Other", Spot::Before, "Best"), Ok(()));
     assert_eq!(rail.drag("Best", Spot::On, "Best"), Err("It cannot go into itself".to_owned()));
+    assert_eq!(rail.drag("Twin", Spot::After, "Best"), Err("There is one already".to_owned()));
+    assert_eq!(rail.drag("Twin", Spot::On, "Best"), Ok(()), "refused beside it only");
+    let takes = rail.node("Best").look.takes.clone().expect("it takes clips");
+    assert_eq!(
+        (takes.clips.of(1), takes.clips.of(12)),
+        ("Add 1 to Best".into(), "Add 12 to Best".into())
+    );
 
     assert_eq!(
         heard(),
-        ["7 is Finest", "7 gets 1", "7 gets 1 of aces", "other goes Before 7"],
-        "each kind of drop reaches its own handler only"
+        [
+            "7 is Finest",
+            "7 gets 1",
+            "7 gets 1 of aces",
+            "other goes Before 7",
+            "best goes On 7",
+            "twin goes After 7",
+            "twin goes On 7",
+        ],
+        "each kind of drop reaches its own handler only, a refused one too"
     );
 }
 
@@ -140,7 +157,7 @@ fn a_field_that_follows_a_value_still_tells_its_handler() {
 fn a_search_has_its_icon_and_a_menu_a_line_that_nobody_can_pick() {
     let mut app = TestApp::<Shelves>::new();
     let rail = app.place(&Place::Rail, Subject::None);
-    let [_, other, search] = rail.tree().children.as_slice() else { panic!("three nodes") };
+    let [_, other, search, _] = rail.tree().children.as_slice() else { panic!("three nodes") };
     assert!(
         matches!(&search.kind, Kind::Field { icon: Some(icon), .. } if *icon == Icon::MAGNIFYING_GLASS)
     );

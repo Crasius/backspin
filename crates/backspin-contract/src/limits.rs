@@ -141,6 +141,14 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             size.nodes += rows.len();
             true
         }
+        Kind::Tokens { tokens, .. } => {
+            size.nodes += tokens.len();
+            true
+        }
+        Kind::Sentence { phrases, .. } => {
+            size.nodes += phrases.len();
+            true
+        }
         Kind::Menu { entries: all, .. } => {
             entries(all, level, size);
             true

@@ -5,14 +5,12 @@
 //!   clip shown, Escape clears the selection. While a tile's menu is open Escape closes that
 //!   menu and the selection stays: the menu of a selected clip acts on the selection.
 //! - **The bar** takes the head's row: the count ("3 clips selected") at the left where the title
-//!   stood, and at the right Add to collection (C), the favourite star, Delete and Clear selection
+//!   stood, and at the right the favourite star, Delete and Clear selection
 //!   (the star is the one toggle every favourite shows, lit while every clip selected is a
 //!   favourite; a click on a lit star takes them all out, else gives it to all; Delete is the
 //!   danger button without an icon). Each action's name for a screen reader says how many clips it
 //!   acts on ("Delete the 3 clips selected"). The menu of a selected clip acts on the selection
 //!   too, and its keys with it (`super::menu`).
-
-pub(super) mod tagging;
 
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
@@ -30,10 +28,7 @@ use crate::logic::Change;
 
 /// The keys that act on the whole grid (module doc).
 pub(super) fn keys(ui: &Ui, page: &mut Page<'_>, order: &[ClipId]) {
-    // A collections popover or question takes Escape and the keys first.
-    let is_busy = page.state.confirming.is_some()
-        || page.state.collections.is_asking()
-        || page.state.tagging.is_some();
+    let is_busy = page.state.confirming.is_some();
     // A disabled page lies under the Viewer: its keys are the Viewer's.
     if is_busy || !ui.is_enabled() || keys::is_typing(ui.ctx()) {
         return;
@@ -78,7 +73,6 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
     } else {
         t!("select.star_name", count)
     };
-    let collect_name = t!("select.collect_name", count);
     let delete_name = t!("select.delete_name", count);
     let asked = ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -87,16 +81,12 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
             let clear = clear.named(t!("select.clear")).show(ui);
             let delete = Button::danger(t!("select.delete")).head().named(&delete_name).show(ui);
             let star = buttons::favourite(is_all_starred).head().named(&star_name).show(ui);
-            let collect = Button::secondary(t!("select.collect")).with_icon(icons::STACK);
-            let collect = collect.tooltip(t!("select.collect_tip")).head().named(&collect_name);
-            let collect = collect.show(ui);
             let left = ui.min_rect().left();
-            let collect = collect.clicked().then_some((collect.rect, collect.id));
-            ((star.clicked(), delete.clicked(), clear.clicked()), collect, left)
+            ((star.clicked(), delete.clicked(), clear.clicked()), left)
         })
         .inner
     });
-    let ((star, delete, clear), collect, left) = asked;
+    let ((star, delete, clear), left) = asked;
     let room = Rect::from_min_max(
         row.min,
         egui::pos2((left - row.height() / 2.0).max(row.left()), row.bottom()),
@@ -111,9 +101,6 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
     });
     if star {
         favourite(page, &chosen, !is_all_starred);
-    }
-    if let Some((anchor, from)) = collect {
-        super::collections::open_quick_with(page, chosen.clone(), anchor, Some(from));
     }
     if delete && !chosen.is_empty() {
         page.state.confirming = Some(Confirming::new(chosen));

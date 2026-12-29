@@ -416,16 +416,6 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
-            EditorAction::Membership { clip, edit } => {
-                if let Err(why) = app.library.collect_clip(clip, edit) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
-            EditorAction::CreateCollection { clip, path } => {
-                if let Err(why) = app.library.collect_new(clip, &path) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }

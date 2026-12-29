@@ -1227,7 +1227,11 @@ impl Core {
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None | About::Game(_) | About::Shown(_) | About::Own(_) => false,
+            About::None
+            | About::Whether
+            | About::Game(_)
+            | About::Shown(_)
+            | About::Own(_) => false,
         };
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.

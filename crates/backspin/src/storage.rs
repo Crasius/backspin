@@ -23,11 +23,11 @@
 //! and names its place with [`Signed`]. The app asks it for addresses and sends the bytes itself.
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::op::{Answer, Media, Op, Question};
+use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::storage::StorageOp;
 
 pub use backspin_contract::storage::{
-    Begin, Begun, Check, Doing, Folder, Found, HeldPart, Line, PartAddress, ReadAddress, Rules, S3,
+    Begin, Begun, Check, Doing, Folder, HeldPart, Line, PartAddress, ReadAddress, Rules, S3,
     SignIn, Signed, Space, Storage, StorageState, Stored, Upload, WhichParts,
 };
 
@@ -67,21 +67,6 @@ pub fn measure() {
 /// Sends clips now, however old they are.
 pub fn send(clips: impl IntoIterator<Item = ClipId>) {
     run::order(Op::Storage(StorageOp::Send(clips.into_iter().collect())));
-}
-
-/// Brings the clips into the library that lie there and are missing here.
-pub fn find() {
-    run::order(Op::Storage(StorageOp::Find));
-}
-
-/// Sends one more file there, beside no clip: what [`crate::media`] made. Its name there.
-pub async fn put(name: impl Into<String>, file: Media) -> Result<String> {
-    run::work(Op::Storage(StorageOp::Put { name: name.into(), file })).await
-}
-
-/// Deletes what [`put`] made.
-pub async fn remove(object: impl Into<String>) -> Result {
-    run::work_only(Op::Storage(StorageOp::Remove(object.into()))).await
 }
 
 /// What an add-on with a [`Signed`] place does for the app: `app.provide::<Signs>()`. An error's

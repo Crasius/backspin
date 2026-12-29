@@ -129,11 +129,7 @@ impl Run {
     fn answer(&self, question: Question) -> Answer {
         let clips = || self.shared.library.clips();
         if !self.may_ask(&question) {
-            // The answer of a clip nobody recorded anything for.
-            return match question {
-                Question::Input { .. } => Answer::Input(None),
-                _ => Answer::AboutInput(None),
-            };
+            return question.unanswered();
         }
         match question {
             Question::Now => Answer::Now(now()),
@@ -366,6 +362,7 @@ fn subject(about: About, library: &Library) -> Option<Subject> {
     };
     Some(match about {
         About::None => Subject::None,
+        About::Whether => Subject::Whether,
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
         About::Clips(ids) => Subject::Clips(held(&ids)),

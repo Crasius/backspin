@@ -63,7 +63,7 @@ use super::moves::RESCAN;
 use super::sends::Sends;
 use super::status::{self, Board};
 use super::work::{Job, Outcome};
-use super::{Desk, Files, Network, Words};
+use super::{Desk, Files, Network, Shows, Words};
 use crate::beside::Behind;
 use crate::language::Said;
 use crate::recorder::RECONNECT;
@@ -94,8 +94,9 @@ pub(super) struct ControlSetup<D: Desk> {
     pub(super) recorder: GameLink,
     pub(super) notices: Option<PipeSender<AddonPipe>>,
     pub(super) facts: Arc<Facts>,
-    /// Has the open views drawn again (`crate::language`).
-    pub(super) draw_again: Box<dyn Fn()>,
+    /// The add-on's switch in the base's settings ends the program too.
+    pub(super) has_switch: bool,
+    pub(super) shows: Arc<dyn Shows>,
 }
 
 /// The loop (module doc).
@@ -109,7 +110,7 @@ pub(super) struct Control<D: Desk> {
     /// The gate the last round found closed for what it wanted to start.
     held: Option<WaitReason>,
     said: Said,
-    draw_again: Box<dyn Fn()>,
+    shows: Arc<dyn Shows>,
     drawn: Drawn,
     quit: bool,
 }
@@ -129,6 +130,7 @@ impl<D: Desk> Control<D> {
             clock: setup.clock,
             timing: setup.timing,
             addon: setup.addon,
+            has_switch: setup.has_switch,
             words: setup.words,
             post: setup.post,
             facts: setup.facts,
@@ -159,7 +161,7 @@ impl<D: Desk> Control<D> {
             gates,
             held: None,
             said: Said::now(),
-            draw_again: setup.draw_again,
+            shows: setup.shows,
             drawn: Drawn::default(),
             quit: !setup.enabled,
         }
@@ -219,6 +221,7 @@ impl<D: Desk> Control<D> {
             }
             Mail::Unsend(clip) => self.ask_for(Asked::StopUpload(clip)),
             Mail::Own(mail) => self.desk.on(mail, &mut self.moves),
+            Mail::Stop => self.quit = true,
         }
     }
 
@@ -303,7 +306,7 @@ impl<D: Desk> Control<D> {
         // While a job runs the next round comes by itself.
         let at_once = another_language || self.moves.row.is_empty();
         if self.drawn.is_due(now, is_new, at_once) {
-            (self.draw_again)();
+            self.shows.draw_again();
         }
     }
 
@@ -354,7 +357,7 @@ impl<D: Desk> Control<D> {
         let job = if test {
             self.desk.network().map(|network| Job::Measure(network.address))
         } else {
-            sweep.then_some(Job::Sweep(D::SWEEP))
+            sweep.then(|| Job::Sweep(self.desk.sweep()))
         };
         match job {
             Some(job) if self.moves.row.is_empty() => self.moves.start(&self.desk, job, false),

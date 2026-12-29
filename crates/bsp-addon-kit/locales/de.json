@@ -180,5 +180,80 @@
     "failed_details": "Eingabedaten, Titel oder Bilder von {count, plural, one {# Clip} other {# Clips}} wurden nicht gesendet: {why}",
     "try_again": "Erneut versuchen",
     "try_again_name": "Clips erneut versuchen"
+  },
+  "storage": {
+    "no_place": "Sag zuerst, wohin deine Clips sollen.",
+    "no_secret": "Der Schlüssel oder das Passwort fehlt.",
+    "not_returned": "Windows hat den Schlüssel nicht herausgegeben: {error}.",
+    "testing": "Es wird geprüft, ob sich der Ort nutzen lässt…",
+    "no_recorder": "Wartet auf den Recorder, der sagt, dass kein Spiel läuft.",
+    "no_address": "das Netzwerk kennt den Namen des Ortes nicht",
+    "no_line": "Dieser Ort liegt bei dir zu Hause, da gibt es keine Leitung zu testen.",
+    "move_to": "Nach {name} verschieben",
+    "upload_to": "Zu {name} hochladen",
+    "stop_copy": "Kopieren stoppen",
+    "stop_upload": "Hochladen stoppen",
+    "copying_to": "Wird nach {name} kopiert",
+    "uploading_to": "Wird zu {name} hochgeladen",
+    "moved_to": "Nach {name} verschoben",
+    "folder": {
+      "addon": "Das Add-on für die Netzwerkfreigabe",
+      "place": "der Netzwerkfreigabe",
+      "place_first": "Die Netzwerkfreigabe",
+      "at": "auf der Netzwerkfreigabe",
+      "no_delete": "Auf dieser Netzwerkfreigabe lassen sich keine Dateien löschen."
+    },
+    "bucket": {
+      "addon": "Das Speicher-Add-on",
+      "place": "deinem Bucket",
+      "place_first": "Dein Bucket",
+      "at": "in deinem Bucket",
+      "no_delete": "Der Schlüssel darf in deinem Bucket nichts löschen."
+    },
+    "service": {
+      "addon": "Das Cloud-Add-on",
+      "place": "der Cloud",
+      "place_first": "Die Cloud",
+      "at": "in der Cloud",
+      "no_delete": "In der Cloud lassen sich keine Dateien löschen."
+    },
+    "line": {
+      "to": "zu deinem Speicher",
+      "from": "aus deinem Speicher",
+      "at": "in deinem Speicher",
+      "tested": "Zum Hochladen müssen {free} % davon frei sein.",
+      "typed": "Zum Hochladen müssen {free} % davon frei sein."
+    },
+    "call": {
+      "begin": "Beginn des Uploads",
+      "resume": "Fortsetzen des Uploads",
+      "where": "Frage nach dem Ziel eines Teils",
+      "part": "Senden eines Teils",
+      "finish": "Abschluss des Uploads",
+      "give_up": "Aufgeben eines Uploads",
+      "unfinished": "Frage nach offenen Uploads",
+      "read": "Lesen des Clips",
+      "delete": "Löschen der Datei"
+    },
+    "signed": {
+      "no_answer": "das Add-on gab keine brauchbare Antwort",
+      "foreign": "Das Add-on nannte eine Adresse, die es nicht erreichen darf.",
+      "finished_before": "Der Upload war schon abgeschlossen.",
+      "not_open": "Der Upload ist nicht mehr offen.",
+      "no_address": "Das Add-on nannte keine Adresse für diesen Teil.",
+      "other_length": "die Adresse gilt für einen Teil anderer Länge",
+      "not_by_name": "Uploads lassen sich dort nicht nach dem Namen eines Clips finden."
+    },
+    "store": {
+      "answered": "{why} ({status})",
+      "not_taken": "die Daten wurden nicht angenommen",
+      "address_over": "die Adresse gilt nicht mehr",
+      "missing": "es ist nicht da",
+      "replaced": "es wurde ersetzt",
+      "ends_before": "es endet vorher",
+      "busy": "der Speicher ist überlastet",
+      "refused": "der Speicher hat abgelehnt",
+      "whole_file": "der Speicher schickte die ganze Datei"
+    }
   }
 }

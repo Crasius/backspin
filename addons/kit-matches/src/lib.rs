@@ -84,7 +84,9 @@ pub fn install<G: MatchGame>(app: &mut Setup<G>) {
     app.wall_head(move |_, _| own().head()).id("last-match").game(G::GAME);
     app.card(move |_, clip| own().card(clip)).id("match-line").game(G::GAME);
     app.moments(move |_, clip| own().marks(clip)).id("kills").game(G::GAME);
-    app.page(PAGE_ID, G::PAGE, move |_| own().page()).icon(Icon::TROPHY);
+    app.page(PAGE_ID, G::PAGE, move |_| own().page())
+        .icon(Icon::TROPHY)
+        .when(move |_| own().has_matches());
     app.clip_entries("Match", move |_, clips| own().clip_entries(clips)).game(G::GAME);
 
     app.may(Permission::Game, "to write the match on the clips you save");

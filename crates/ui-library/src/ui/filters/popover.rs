@@ -1,10 +1,9 @@
 //! The filter's popover (module doc of `super`): two panes in the context menu's look.
 //!
 //! - **Left, the fields**: one row per list the library offers now (Game, the chosen game's
-//!   sub-filters, Tag) with the field's value at its right end; then Favourites, which is on or
-//!   off, and at the bottom Save as collection (the filter as a new collection's rules) and Clear
-//!   all. A click or Enter on a field opens its values at the right; the open field stays lit. The
-//!   Collection field stands first once the user has a collection.
+//!   sub-filters, the places) with the field's value at its right end; then Favourites, which is on
+//!   or off, and at the bottom Clear all. A click or Enter on a field opens its values at the
+//!   right; the open field stays lit.
 //! - **Right, the values** of the open field: first the row that stops narrowing by it ("All
 //!   maps"), then each value with its clip count, the most used first; the chosen one carries
 //!   the check, and a click on it takes it back. A list longer than [`MAX_ROWS`] scrolls and gets
@@ -37,8 +36,6 @@ use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::{focus, glyph};
 
 use crate::logic::choices::{Choices, Options};
-use crate::logic::collections::saved;
-
 use crate::logic::derived::Chip;
 use crate::logic::filter::{Field, Filter, Pick};
 use crate::logic::words;
@@ -94,7 +91,6 @@ enum Act {
     Drop(Field),
     Favourites,
     Clear,
-    SaveAsCollection,
 }
 
 impl Open {
@@ -143,8 +139,6 @@ struct Shown<'a> {
     filter: &'a Filter,
     palette: Palette,
     has_search: bool,
-    /// Whether the filter can become a collection now (`crate::logic::collections::saved`).
-    can_save: bool,
 }
 
 /// What one frame of the popover drew: the rows the keyboard walks, and what the user asked.
@@ -210,7 +204,6 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         filter: page.filter,
         palette: theme::palette(ctx),
         has_search,
-        can_save: page.shelf.can_change() && saved::can_save(page.filter),
     };
     let frame = place(owner.rect, size(&shown, &open), ctx.content_rect());
     let mut drawn = Drawn::default();
@@ -248,11 +241,6 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         Some(Act::Drop(field)) => page.filter.drop_field(field),
         Some(Act::Favourites) => page.filter.favourites = !page.filter.favourites,
         Some(Act::Clear) => page.filter.clear(),
-        Some(Act::SaveAsCollection) => {
-            page.state.collections.save_filter = true;
-            hide(ctx);
-            return;
-        }
         None => {}
     }
     page.state.filters.open = Some(open);
@@ -262,7 +250,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
 
 /// The popover's size from this frame's lists (module doc).
 fn size(shown: &Shown<'_>, open: &Open) -> Vec2 {
-    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + 2.0 * ROW;
+    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + ROW;
     let values = if shown.has_search {
         tokens::HEAD_CONTROL + SEARCH_GAP + layout::float(MAX_ROWS) * ROW
     } else {
@@ -316,28 +304,9 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         drawn.act = Some(Act::Favourites);
     }
     let bottom = frame.bottom() - PAD - ROW;
-    let save = bottom - ROW;
     let line = Stroke::new(1.0, shown.palette.line);
-    ui.painter().hline(left..=right, save - RULE / 2.0, line);
+    ui.painter().hline(left..=right, bottom - RULE / 2.0, line);
     ui.painter().vline(right + RULE / 2.0, frame.top() + PAD..=frame.bottom() - PAD, line);
-    let words = t!("filters.save");
-    let save_look = Look { label: words, tail: Tail::Check(false), is_lit: false };
-    if shown.can_save {
-        let response = row(ui, (id().with("save"), row_at(save)), &save_look, shown);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
-        drawn.stop(open, &response, true);
-        if response.clicked() {
-            drawn.act = Some(Act::SaveAsCollection);
-        }
-    } else {
-        let response = ui.interact(row_at(save), id().with("save"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, false, words));
-        let ink = shown.palette.text_control.gamma_multiply(tokens::DISABLED_ALPHA);
-        let words = text::line(ui, words, TypeRole::Body.font(), ink, f32::INFINITY);
-        let at =
-            pos2(row_at(save).left() + ROW_PAD, row_at(save).center().y - words.size().y / 2.0);
-        ui.painter().galley(at, words, ink);
-    }
     clear_all(ui, row_at(bottom), shown, open, drawn);
 }
 

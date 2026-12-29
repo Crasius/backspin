@@ -2,7 +2,7 @@
 //! zoom, whether the frame statistics show, the library's filter with its game's sub-filters (its
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
-//! the library's collections rail and the collections whose wall leaves out their sub-collections,
+//! the library's rail and how each game's clips are grouped,
 //! the player's listening volume, mute and speed, and the overlay page's backdrop per scope (never
 //! the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read once at start
 //! through `bsp_store::json_file` (a damaged file gives the defaults and a line in the activity
@@ -17,15 +17,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
 use bsp_model::clip::overlay::Place;
-use bsp_model::collection::CollectionId;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 use ui_base::platform::{PlacedWindow, WindowPlacement};
 use ui_base::runtime::Spawner;
 use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
-use ui_library::ui::Choices;
-use ui_library::{Library, Sources};
+use ui_library::{Choices, Library, Sources};
 use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
 use ui_view::looks::Chosen;
@@ -43,11 +41,9 @@ pub struct UiState {
     pub playback: Playback,
     /// The library's details panel stays open across starts.
     pub details_open: bool,
-    /// The library's collections rail stands open (Ctrl+B).
-    pub collections_rail: bool,
-    /// The collections whose wall leaves out their sub-collections' clips.
-    pub without_sub_collections: Vec<CollectionId>,
-    /// How the user wants each game's clips grouped on the wall.
+    /// The library's rail with the add-ons' sections stands open (Ctrl+B).
+    pub library_rail: bool,
+    /// How the user wants each game's clips grouped, where they chose.
     pub grouping: Choices,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
@@ -75,8 +71,7 @@ impl Default for UiState {
             levels: Vec::new(),
             playback: Playback::default(),
             details_open: false,
-            collections_rail: true,
-            without_sub_collections: Vec::new(),
+            library_rail: true,
             grouping: Choices::default(),
             overlay_backdrops: Backdrops::default(),
             hidden_pieces: Vec::new(),
@@ -97,8 +92,7 @@ impl UiState {
             || self.frame_stats != other.frame_stats
             || !self.library.same_kept(&other.library)
             || self.details_open != other.details_open
-            || self.collections_rail != other.collections_rail
-            || self.without_sub_collections != other.without_sub_collections
+            || self.library_rail != other.library_rail
             || self.grouping != other.grouping
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
@@ -129,26 +123,21 @@ impl UiState {
         }
     }
 
-    /// Takes the library's collections rail (open, and the collections whose wall leaves out their
-    /// sub-collections) and how each game is grouped when the user changed it; allocates nothing to
-    /// keep otherwise.
-    pub fn keep_rail(&mut self, library: &Library) {
-        let (is_open, without_subs) = library.rail_state();
-        self.collections_rail = is_open;
-        if self.without_sub_collections != without_subs {
-            self.without_sub_collections = without_subs;
-        }
+    /// Takes the library's rail and the grouping of its games when the user changed them; allocates
+    /// nothing otherwise.
+    pub fn keep_library(&mut self, library: &Library) {
+        self.library_rail = library.is_rail_open();
         if self.grouping != *library.grouping() {
             self.grouping.clone_from(library.grouping());
         }
     }
 
     /// The library on `sources` as this state left it: its filter, its details panel, its
-    /// collections rail and how each game is grouped.
+    /// rail and the grouping of its games.
     pub fn library(&self, sources: Sources) -> Library {
         Library::new(sources, self.library.clone())
             .with_details_open(self.details_open)
-            .with_rail(self.collections_rail, self.without_sub_collections.clone())
+            .with_rail(self.library_rail)
             .with_grouping(self.grouping.clone())
     }
 }

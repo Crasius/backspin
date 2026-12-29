@@ -202,7 +202,6 @@ impl App {
             utc_offset_minutes,
             pictures,
             writes: parts.writes,
-            collections: parts.collections,
         };
         let labels = settings.settings.auto_clips.verdict_labels;
         let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
@@ -381,10 +380,9 @@ impl App {
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
             self.sources.paths = paths;
-            let (rail, without_subs) = self.library.rail_state();
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
-                .with_rail(rail, without_subs)
+                .with_rail(self.library.is_rail_open())
                 .with_grouping(self.library.grouping().clone());
             self.usage_of = None;
         }
@@ -474,9 +472,7 @@ impl App {
                         addons::ui::copy_line(ui.ctx(), &self.addons, entry, is_here)
                     });
                     self.stage.set_copy_lines(line, job);
-                    self.stage.set_collections(&self.library);
-                    // Before the stage, so the quick add over it takes its keys (Escape) first.
-                    self.show_library_over(ui, &mut out);
+                    self.poll_library(ui.ctx(), &mut out);
                     let (stage, notes) = (&mut self.stage, (&mut self.toasts, &mut self.exports));
                     let mut parts = host::parts::AppParts::new(&self.library, &self.pictures);
                     let view = frame::View { t: reveal, is_over };
@@ -503,28 +499,12 @@ impl App {
             .inner
     }
 
-    /// The library's popovers over the stage: the quick add the Viewer's C opened. Under the Viewer
-    /// the library draws in a disabled `Ui` that leaves its popovers out (UL-10); here they stand
-    /// in a foreground layer and, drawn before the stage, take the pointer and their keys (Escape)
-    /// ahead of the Viewer.
-    fn show_library_over(&mut self, ui: &mut Ui, out: &mut PageOut) {
+    /// The library's writes go on while the stage stands in its place.
+    fn poll_library(&mut self, ctx: &egui::Context, out: &mut PageOut) {
         let settings = self.settings.settings();
-        let copies = addons::ui::HostCopies {
-            addons: &self.addons,
-            trims: &self.trims,
-            deletes: &self.addons_kept.deletes,
-        };
-        let recordings = |game: &GameId| settings.recording_for(game);
-        let mut view =
-            View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
-                .with_library(settings.library)
-                .with_exports(&settings.export.presets)
-                .with_recordings(&recordings)
-                .with_preview(&mut self.preview)
-                .with_copies(&copies)
-                .with_places(&self.host.places, &mut self.pictures)
-                .with_pointer(self.pointer.has_come() && ui.is_enabled());
-        self.library.show_over(ui, &mut view);
+        let (hotkeys, recording) = (&settings.hotkeys, &settings.recording);
+        let mut view = View::new(&self.background, &mut self.toasts, hotkeys, recording);
+        self.library.poll(ctx, &mut view);
         out.library.append(&mut view.actions);
     }
 
@@ -532,7 +512,6 @@ impl App {
     fn show_library(&mut self, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         let alerts: &[Alert] = if self.words.hidden.is_some() { &[] } else { &self.words.alerts };
         let pages = host::pages::tabs(&mut self.host, &Place::Page);
-        let mut pictures = self.pictures.clone();
         let settings = self.settings.settings();
         let copies = addons::ui::HostCopies {
             addons: &self.addons,
@@ -540,14 +519,13 @@ impl App {
             deletes: &self.addons_kept.deletes,
         };
         let recordings = |game: &GameId| settings.recording_for(game);
-        let mut view =
+        let view =
             View::new(&self.background, &mut self.toasts, &settings.hotkeys, &settings.recording)
                 .with_library(settings.library)
                 .with_exports(&settings.export.presets)
                 .with_recordings(&recordings)
                 .with_preview(&mut self.preview)
                 .with_copies(&copies)
-                .with_places(&self.host.places, &mut pictures)
                 .with_pointer(self.pointer.has_come() && ui.is_enabled());
         let state = quick::state_line(&self.words.state, &self.settings);
         let (library, state) = (&mut self.library, state.as_ref());
@@ -576,6 +554,7 @@ impl App {
             notice::show(ui, alerts)
         });
         let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
+        let mut view = view.with_places(&self.host.places, &mut self.pictures);
         ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
         out.library = view.actions;
     }
@@ -767,7 +746,7 @@ impl eframe::App for App {
         self.zoom.show_overlay(&ctx, &mut self.ui_state.ui_scale);
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();
-        self.ui_state.keep_rail(&self.library);
+        self.ui_state.keep_library(&self.library);
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_player(self.stage.editor());

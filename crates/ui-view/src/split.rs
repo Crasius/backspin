@@ -82,6 +82,11 @@ pub(crate) fn draw<'d>(
     }
     let left = Rect::from_min_size(rect.min, vec2(before, rect.height()));
     let right = rect.with_min_x(rect.left() + before + BETWEEN);
-    layout::draw(d, ui, one.0, one.1, left);
-    layout::draw(d, ui, two.0, two.1, right);
+    for ((node, id), rect) in [(one, left), (two, right)] {
+        // What has no room in its part does not run into the other.
+        ui.scope(|ui| {
+            ui.shrink_clip_rect(rect);
+            layout::draw(d, ui, node, id, rect);
+        });
+    }
 }

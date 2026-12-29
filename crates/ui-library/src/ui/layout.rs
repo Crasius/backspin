@@ -245,7 +245,7 @@ impl Layout {
     }
 
     /// The heading of the group `index`, at `origin`: as wide as its tiles and what is free after
-    /// them.
+    /// them, with a gap to what stands beside it.
     pub fn group_rect(&self, index: usize, origin: Pos2) -> Option<Rect> {
         let part = self.parts.get(index)?;
         if matches!(part.kind, Kind::Day { .. } | Kind::Loose) {
@@ -257,7 +257,7 @@ impl Layout {
         let next = self.runs.get(at + 1).filter(|next| next.band == run.band);
         let pitch = self.tile.x + GAP;
         let left = float(run.column) * pitch;
-        let right = next.map_or(self.width, |next| float(next.column) * pitch - GAP);
+        let right = next.map_or(self.width, |next| float(next.column) * pitch - GAP - GROUP_GAP);
         let size = vec2(right - left, band.heading);
         Some(Rect::from_min_size(origin + vec2(left, band.heading_top), size))
     }
@@ -825,7 +825,8 @@ mod tests {
         assert!((group.top() - day.bottom() - BLOCK_GAP).abs() < 0.01);
         assert!((cells[0].0 - group.bottom() - GROUP_GAP).abs() < 0.01);
         let tile = layout.tile_size();
-        assert!((group.width() - 3.0 * tile.x - 2.0 * GAP).abs() < 0.01, "only over its tiles");
+        let room = 3.0 * tile.x + 2.0 * GAP - GROUP_GAP;
+        assert!((group.width() - room).abs() < 0.01, "only over its tiles, apart from the next");
         assert_eq!(layout.group_rect(1, Pos2::ZERO), None, "loose clips have no heading");
         assert!((cells[21].0 - cells[15].0 - tile.y - GAP).abs() < 0.01, "loose rows are one grid");
         assert!(cells[15].0 - cells[14].0 - tile.y > 2.0 * GAP, "apart from the group above");

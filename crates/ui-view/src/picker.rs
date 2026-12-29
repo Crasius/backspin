@@ -298,7 +298,7 @@ mod tests {
         let names = ["Best aces", "Aces", "Clutches", "Ace of the day"];
         assert_eq!(fitting("ace", names.into_iter()), [1, 3, 0]);
         assert_eq!(fitting("  ", names.into_iter()), [0, 1, 2, 3], "all while nothing is typed");
-        assert!(fitting("montage", names.into_iter()).is_empty());
+        assert_eq!(fitting("montage", names.into_iter()), [0_usize; 0]);
     }
 
     #[test]

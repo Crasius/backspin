@@ -51,6 +51,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::HoverPreview as Mode;
 use bsp_model::settings::{LibrarySettings, TileSize};
 use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipEntry;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
     Context, Id, Margin, Pos2, Rect, Response, Role, ScrollArea, Sense, Stroke, Ui, UiBuilder,
@@ -69,7 +70,8 @@ use super::layout::{self, Layout};
 use super::menu;
 use super::tile::{self, Chosen, Tile};
 use super::{PAGE_PADDING, Page, View, added, rail, states};
-use crate::logic::derived::{Hold, Section};
+use crate::logic::Model;
+use crate::logic::derived::{ClipTexts, Derived, Hold, Section};
 use crate::logic::filter::Filter;
 use crate::logic::groups::{Group, Over};
 use crate::logic::words::{self, Day};
@@ -214,16 +216,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
         return None;
     }
     if page.derived.order().is_empty() {
-        page.state.rail.set_shown(false);
-        page.state.overlay.close();
-        let top = Rect::from_min_size(
-            area.min + vec2(PAGE_PADDING, WALL_TOP),
-            vec2((area.width() - 2.0 * PAGE_PADDING).max(1.0), 0.0),
-        );
-        let heads = added::views::show_heads(ui, top, page, view);
-        page.state.added.heads = heads;
-        ui.add_space(heads);
-        states::show(ui, page, view);
+        nothing(ui, page, view, area);
         return None;
     }
     tile_size::resize(ui, page, view, (area, has_focus));
@@ -249,30 +242,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Opt
         scroll.show_viewport(ui, |ui, viewport| {
             offset = viewport.top().max(0.0);
             ui.set_min_height(tiles_height);
-            // The tiles are one grid a screen reader knows several can be selected in.
-            ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-                node.set_role(Role::Grid);
-                node.set_label(t!("wall.name"));
-                node.set_multiselectable();
-            });
-            // Under the sticky day line nothing takes the pointer: the tiles are cut off there,
-            // and only their pictures are painted under it (module doc).
-            let band = (viewport.top() > 0.0).then(|| {
-                let full = ui.clip_rect();
-                let band = full.with_max_y(full.top() + BAND_HEIGHT);
-                ui.set_clip_rect(full.with_min_y(band.bottom()));
-                band
-            });
-            let origin = ui.max_rect().min;
-            let top = Rect::from_min_size(origin, vec2(ui.max_rect().width(), 0.0));
-            let heads = added::views::show_heads(ui, top, page, view);
-            if (heads - page.state.added.heads).abs() > 0.5 {
-                page.state.added.heads = heads;
-                ui.ctx().request_repaint();
-            }
-            hovered = draw(ui, page, view, &layout, (origin, viewport, band));
-            let held = hovered.or(focused);
-            page.state.grid.anchor = anchor(page, &layout, viewport.top(), held);
+            hovered = inside(ui, page, view, &layout, (viewport, focused));
         })
     });
     let has_scrolled = (offset - page.state.grid.offset).abs() >= SCROLL_STILL;
@@ -474,6 +444,72 @@ fn visible_wall(ui: &Ui) -> Rect {
     )
 }
 
+/// The wall without a clip to show: the add-ons' heads and why it is empty.
+fn nothing(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, area: Rect) {
+    page.state.rail.set_shown(false);
+    page.state.overlay.close();
+    let top = Rect::from_min_size(
+        area.min + vec2(PAGE_PADDING, WALL_TOP),
+        vec2((area.width() - 2.0 * PAGE_PADDING).max(1.0), 0.0),
+    );
+    let heads = added::views::show_heads(ui, top, page, view);
+    page.state.added.heads = heads;
+    ui.add_space(heads);
+    states::show(ui, page, view);
+}
+
+/// The scroll area's inside: the add-ons' heads, then the wall as far as `viewport` shows it; the
+/// tile under the pointer.
+fn inside(
+    ui: &mut Ui,
+    page: &mut Page<'_>,
+    view: &mut View<'_>,
+    layout: &Layout,
+    (viewport, focused): (Rect, Option<ClipId>),
+) -> Option<ClipId> {
+    // The tiles are one grid a screen reader knows several can be selected in.
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(Role::Grid);
+        node.set_label(t!("wall.name"));
+        node.set_multiselectable();
+    });
+    // Under the sticky day line nothing takes the pointer: the tiles are cut off there,
+    // and only their pictures are painted under it (module doc).
+    let band = (viewport.top() > 0.0).then(|| {
+        let full = ui.clip_rect();
+        let band = full.with_max_y(full.top() + BAND_HEIGHT);
+        ui.set_clip_rect(full.with_min_y(band.bottom()));
+        band
+    });
+    let origin = ui.max_rect().min;
+    let top = Rect::from_min_size(origin, vec2(ui.max_rect().width(), 0.0));
+    let heads = added::views::show_heads(ui, top, page, view);
+    if (heads - page.state.added.heads).abs() > 0.5 {
+        page.state.added.heads = heads;
+        ui.ctx().request_repaint();
+    }
+    let hovered = draw(ui, page, view, layout, (origin, viewport, band));
+    let held = hovered.or(focused);
+    page.state.grid.anchor = anchor(page, layout, viewport.top(), held);
+    hovered
+}
+
+/// The clip at `place` of the wall: its index in the shown clips, itself and its words.
+fn at_place<'a>(
+    (model, derived): (&'a Model, &'a Derived),
+    place: usize,
+) -> Option<(usize, &'a ClipEntry, &'a ClipTexts)> {
+    let index = *derived.order().get(place)?;
+    Some((index, model.shown().get(index)?, derived.texts(index)?))
+}
+
+/// What the group of the single `clip` at `index` says on its card.
+fn single(page: &Page<'_>, index: usize, clip: ClipId) -> Option<Said> {
+    let clips = || vec![backspin_contract::clip::ClipId(clip.as_u128())];
+    let group = page.derived.single(index)?;
+    Some(Said::over(page.places, group, clips, 1))
+}
+
 /// Draws the headings and tiles in `viewport`, the pictures under the sticky day line `band`,
 /// and asks for the next row's pictures; the tile under the pointer.
 fn draw(
@@ -489,8 +525,6 @@ fn draw(
     let loading = Loading { id: Id::unique("library pictures"), generation: page.model.version() };
     let (wall, mut hovered, mut overlay_tile) = (visible_wall(ui), None, None);
     let mut in_view = HashSet::new();
-    let has_panel = page.state.details.is_open();
-    let overlay_clip = page.state.overlay.clip();
     // The overlay stays only while the pointer is still on its tile or on it this frame.
     let pointer = ctx.pointer_hover_pos();
     let overlay_pointed = page.state.overlay.pointed(pointer);
@@ -500,25 +534,16 @@ fn draw(
     for section in layout.sections_in(viewport.y_range()) {
         in_view.extend(page.derived.sections().get(section).map(|section| section.day));
         own_heading(ui, page, view, (section, layout, origin));
-        let has_menu = headings_of(ui, page, view, (section, layout, origin));
-        page.state.grid.has_menu |= has_menu;
+        page.state.grid.has_menu |= headings_of(ui, page, view, (section, layout, origin));
         let over = over(page, section);
-        let over = over.as_deref();
         // Clips in one line are cut off at the wall's sides, their rings' width past the tiles.
         let whole = ui.clip_rect();
         let line = layout.line_rect(section, origin).map(|(rect, _)| rect.expand(RING_ROOM));
         ui.set_clip_rect(line.map_or(whole, |line| line.intersect(whole)));
         while let Some(place) = places.next_if(|&place| layout.section_of(place) == Some(section)) {
-            let (Some((rect, is_hero)), Some(&index)) =
-                (layout.tile_rect(place, origin), page.derived.order().get(place))
-            else {
-                continue;
-            };
-            let (Some(entry), Some(texts)) =
-                (page.model.shown().get(index), page.derived.texts(index))
-            else {
-                continue;
-            };
+            let Some((rect, is_hero)) = layout.tile_rect(place, origin) else { continue };
+            let Some(own) = at_place((page.model, page.derived), place) else { continue };
+            let (index, entry, texts) = own;
             let pixels_wide = rect.width() * ppp;
             let thumb =
                 page.thumbs.thumb(entry, page.model.is_here(entry.id), pixels_wide, pass, now);
@@ -528,9 +553,7 @@ fn draw(
             let mark = card::mark(page.model, entry, view.copies, now);
             let is_long =
                 rests_long(page, view, (entry.id, &mark), (pointer, overlay_pointed, rect));
-            let clip = || vec![backspin_contract::clip::ClipId(entry.id.as_u128())];
-            let single = page.derived.single(index);
-            let single = single.map(|group| Said::over(page.places, group, clip, 1));
+            let single = single(page, index, entry.id);
             let tile = Tile {
                 entry,
                 texts,
@@ -541,8 +564,8 @@ fn draw(
                 is_pending: page.model.is_pending(entry.id),
                 is_opened: page.state.opened == Some(entry.id),
                 is_shown: page.state.details.shown() == Some(entry.id),
-                has_panel,
-                has_overlay: is_long && overlay_clip == Some(entry.id),
+                has_panel: page.state.details.is_open(),
+                has_overlay: is_long && page.state.overlay.clip() == Some(entry.id),
                 chosen: chosen(page, entry.id),
                 mark: &mark,
                 copies: view.copies,
@@ -550,7 +573,7 @@ fn draw(
                 joined: card::answer::joined(page, entry.id, &selected),
                 offered: (view.exports, view.recordings),
                 added: page.places.map(|places| menu::Added { places, model: page.model }),
-                face: page.state.added.cards.face(entry, over),
+                face: page.state.added.cards.face(entry, over.as_deref()),
                 single: single.as_ref(),
             };
             let out = tile::show(ui, &tile, view.pictures.as_deref_mut());
@@ -749,8 +772,7 @@ fn headings_of(
     let id = Id::unique(("library group", added::walls::name_of(group), section.day));
     let shown = added::heading::show(ui, (id, rect), &words, view.pictures.as_deref_mut());
     if let Some(more) = shown.1.filter(Response::clicked) {
-        let mut below = shown.0.clone();
-        below.rect = more.rect;
+        let below = Response { rect: more.rect, ..shown.0.clone() };
         ui_widgets::controls::menu::toggle_below(ui, &below);
     }
     is_open | (words.has_menu && heading_menu(ui, page, &shown.0, (section, Some(&said))))

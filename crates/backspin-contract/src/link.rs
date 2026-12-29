@@ -201,6 +201,13 @@ pub enum FromHost {
     /// These clips were changed, made or deleted for an add-on; an empty list means any may have.
     /// The app reads them again.
     ClipsChanged(Vec<ClipId>),
+    /// An add-on kept a picture anew under this name, or dropped it
+    /// ([`crate::view::Picture::Kept`]). The view that names it stays as it is, so nothing else
+    /// says so.
+    PictureKept {
+        addon: String,
+        name: String,
+    },
     Jobs(Vec<JobState>),
     /// Something the user started in an add-on did not work.
     Failed {

@@ -218,7 +218,8 @@ impl Bench {
     pub fn beside(&mut self, name: &str, node: Node) {
         let addon = |id: &str, own: Contribution| {
             let setup = Setup { contributions: vec![own], ..Setup::default() };
-            let package = Package { id: id.into(), setup, ..Package::default() };
+            let name = if id == "other" { "Other" } else { "Sample" };
+            let package = Package { id: id.into(), name: name.into(), setup, ..Package::default() };
             AddonState { package, is_on: true, ..AddonState::default() }
         };
         let beside = Contribution::new("beside", Place::Region(name.into()), "Beside");

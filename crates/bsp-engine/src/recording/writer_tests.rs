@@ -254,6 +254,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     };
     recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 500));
     recording.mark(event(&bsp_model::event::BOOKMARK, 750));
+    recording.label(first + TimeSpan::from_millis(750), "Ward down".to_owned());
     recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 5_000));
     drop((video, audio));
     let outcome = outcome.recv().unwrap();
@@ -262,6 +263,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     let marked: Vec<_> =
         sidecar.markers.iter().map(|m| (m.kind.as_str(), m.at.as_millis())).collect();
     assert_eq!(marked, [("kill", 500), ("bookmark", 750)]);
+    assert_eq!(sidecar.markers[1].label.as_deref(), Some("Ward down"));
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,24 +1,17 @@
-//! Pure views of the library for the UI: newest first, the storage per game and kind, what the
-//! copies use per add-on target ([`storage_by_target`]), and the tag index ([`tag_index`]). The
-//! caller computes them once per scan, not per frame (RS-PERF-01).
+//! Pure views of the library for the UI: newest first, the storage per game and kind, and what
+//! the copies use per add-on target ([`storage_by_target`]). The caller computes them once per
+//! scan, not per frame (RS-PERF-01).
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipKind;
-use bsp_model::clip::tags::TagIndex;
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::ClipEntry;
-
-/// Every tag of the library with its number of clips, most used first: the "All tags" filter and
-/// the details panel's suggestions (`bsp_model::clip::tags`).
-pub fn tag_index(entries: &[ClipEntry]) -> TagIndex {
-    TagIndex::new(entries.iter().map(|entry| entry.sidecar.tags.as_slice()))
-}
 
 /// Newest first by creation time; the id breaks ties, so the order is stable across scans.
 pub fn sort_newest_first(entries: &mut [ClipEntry]) {

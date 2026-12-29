@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "collections": [
+    {
+      "id": "0190f3c2a1b04c5e9d7a000000000001",
+      "name": "Best",
+      "used": 5
+    },
+    {
+      "id": "0190f3c2a1b04c5e9d7a000000000002",
+      "name": "By every rule",
+      "parent": "0190f3c2a1b04c5e9d7a000000000001",
+      "filter": {
+        "games": [
+          "cs2"
+        ],
+        "events": [
+          {
+            "kind": "kill",
+            "at_least": 2
+          }
+        ],
+        "tags": {
+          "all_of": [
+            "mirage"
+          ]
+        },
+        "saved_as": [
+          "auto"
+        ],
+        "favourite": false,
+        "facets": [
+          {
+            "kind": "map",
+            "value": "de_mirage"
+          }
+        ],
+        "created": {
+          "between": {
+            "from": 1794000000000,
+            "until": 1794001000000
+          }
+        },
+        "duration": {
+          "min": 300000000,
+          "max": 310000000
+        },
+        "places": [
+          "also_copied"
+        ]
+      }
+    },
+    {
+      "id": "0190f3c2a1b04c5e9d7a000000000003",
+      "name": "By its title",
+      "filter": {
+        "created": {
+          "last_days": 36500
+        },
+        "title": "ace on"
+      }
+    }
+  ]
+}

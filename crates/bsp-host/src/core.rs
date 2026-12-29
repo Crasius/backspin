@@ -1043,7 +1043,7 @@ impl Core {
         let ours: HashSet<String> = ours.map(|(id, _)| id.clone()).collect();
         let (path, paths) = (path.to_owned(), self.parts.paths.clone());
         let events = self.parts.events.clone();
-        self.pool.run(move || {
+        self.lanes.quick.run(move || {
             let result = files::install(&path, &paths, |id| ours.contains(id));
             let _ending = events.send(Event::Installed { client, result });
         });

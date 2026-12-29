@@ -126,33 +126,12 @@ impl ClipPlace {
     pub const fn video_here(&self) -> bool {
         matches!(self, Self::ThisPc | Self::ThisPcAnd { .. })
     }
-
-    /// The place without its label: what a saved filter keeps (`crate::collection::filter`).
-    pub const fn kind(&self) -> PlaceKind {
-        match self {
-            Self::ThisPc => PlaceKind::ThisPcOnly,
-            Self::ThisPcAnd { .. } => PlaceKind::AlsoCopied,
-            Self::Only { .. } => PlaceKind::OnlyCopy,
-        }
-    }
 }
 
 /// A place's `label` in the language in use: a name of its own, or the words of an entry that
 /// stored none ([`LEGACY_LABEL`]).
 fn said(label: &str) -> &str {
     if label == LEGACY_LABEL { t!("place.unnamed") } else { label }
-}
-
-/// Where a clip is, without the label of its copy's place ([`ClipPlace::kind`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlaceKind {
-    /// The video is here and no copy stands for it.
-    ThisPcOnly,
-    /// The video is here and a copy stands for it.
-    AlsoCopied,
-    /// Only the copy: the video left this PC.
-    OnlyCopy,
 }
 
 /// A copy as version 3 and 4 wrote it under `cloud` (module doc, Copies of version 3 and 4).

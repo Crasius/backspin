@@ -60,7 +60,7 @@
 //! - [`facets`]: the facts of a clip's game session the library filters by.
 //! - [`overlay`]: the input overlay's switch, places and looks; the movement and the keys are in
 //!   the companion file `<stem>.bspinput` (`bsp-input`).
-//! - [`tags`]: the one spelling of a tag, a clip's tag list and the library's tag index.
+//! - [`tags`]: the one spelling of a tag, and a clip's tag list.
 //! - [`preview`]: the pieces the library's hover preview plays.
 
 pub mod copy;
@@ -85,7 +85,7 @@ use std::path::Path;
 use bsp_i18n::{Text, text};
 use serde::{Deserialize, Serialize};
 
-pub use copy::{ClipCopy, ClipPlace, PlaceKind};
+pub use copy::{ClipCopy, ClipPlace};
 pub use course::{MatchMark, RoundMark};
 pub use facets::{Facet, FacetKind};
 pub use kinds::MarkerKind;
@@ -333,8 +333,8 @@ pub struct Sidecar {
     /// those that were true at the clip's cut.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ext: BTreeMap<String, String>,
-    /// The collections the user put the clip in by hand (`crate::collection::member`); only the
-    /// app writes them. An id no collection has is ignored on read.
+    /// The collections the user put the clip in by hand before an add-on kept them
+    /// (`crate::collection`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collections: Vec<CollectionId>,
     /// The round states the game reported while the recording ran ([`course`]); the recorder

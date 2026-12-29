@@ -34,8 +34,8 @@ impl Layers {
     pub(crate) fn paint(&mut self, at: TimeSpan, picture: &mut Nv12) -> Result<(), ExportError> {
         let at_us = u64::try_from(at.as_hns() / 10).unwrap_or(0);
         let whole = self.reader.reel().size;
-        let side = |side: usize| u32::try_from(side).unwrap_or(u32::MAX);
-        let frame = [side(picture.width()), side(picture.height())];
+        let narrow = |side: usize| u32::try_from(side).unwrap_or(u32::MAX);
+        let frame = [narrow(picture.width()), narrow(picture.height())];
         let shown = self.reader.at(at_us).map_err(ExportError::Layers)?;
         for (painter, shown) in self.painters.iter_mut().zip(shown) {
             let layer = shown.and_then(|shown| painter.paint(shown, whole, frame));

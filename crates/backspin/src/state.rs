@@ -1,8 +1,12 @@
 //! What an add-on remembers: [`State`] while it runs, [`Saved`] for good, [`SavedMap`] for many of
 //! one kind.
 //!
-//! Both are read with `get` and changed with `set`, and every view that read one is drawn again
-//! when it changes. An add-on is one thread, so there is no lock and nothing to wait for.
+//! Both are read with `get` and changed with `set` or `update`, and every view that read one is
+//! drawn again when it changes. An add-on is one thread, so there is no lock.
+//!
+//! **While a handler waits at an `await`, others run.** What it read before is old after it: never
+//! `get`, `await` and `set` what you had. `update` changes the value as it is now, and `try_update`
+//! does so where the change can be refused.
 
 use std::borrow::Borrow;
 use std::cell::{OnceCell, RefCell};
@@ -75,13 +79,24 @@ impl<T: 'static> State<T> {
         self.update(|own| *own = value);
     }
 
-    /// Changes the value in place.
+    /// Changes the value as it is now, whatever other handlers did to it meanwhile.
     pub fn update(&self, change: impl FnOnce(&mut T)) {
         if run::only_reads("changed a `State`") {
             return;
         }
         change(&mut self.0.value.borrow_mut());
         self.0.readers.tell();
+    }
+
+    /// [`State::update`] with a change that can be refused: after an error the value is as it was.
+    pub fn try_update<R, E>(&self, change: impl FnOnce(&mut T) -> Result<R, E>) -> Result<R, E>
+    where
+        T: Clone,
+    {
+        let mut changed = self.0.value.borrow().clone();
+        let result = change(&mut changed)?;
+        self.set(changed);
+        Ok(result)
     }
 
     /// Takes the value out and leaves the default.
@@ -157,6 +172,7 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
         self.update(|own| *own = value);
     }
 
+    /// Changes the value as it is now, whatever other handlers did to it meanwhile, and saves it.
     pub fn update(&self, change: impl FnOnce(&mut T)) {
         if run::only_reads("changed a `Saved`") {
             return;
@@ -166,6 +182,22 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
             run::save(self.0.name.clone(), value);
         }
         self.0.readers.tell();
+    }
+
+    /// [`Saved::update`] with a change that can be refused: after an error the value is as it was,
+    /// here and on the disk.
+    ///
+    /// ```ignore
+    /// self.shelf.try_update(|shelf| shelf.rename(id, &name))?;
+    /// ```
+    pub fn try_update<R, E>(&self, change: impl FnOnce(&mut T) -> Result<R, E>) -> Result<R, E>
+    where
+        T: Clone,
+    {
+        let mut changed = self.value().borrow().clone();
+        let result = change(&mut changed)?;
+        self.set(changed);
+        Ok(result)
     }
 }
 

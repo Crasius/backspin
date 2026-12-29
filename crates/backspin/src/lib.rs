@@ -34,7 +34,7 @@
 //! impl Discord {
 //!     async fn send(&self, clip: Clip) -> Result {
 //!         let webhook = settings::<Prefs>().webhook;
-//!         webhook.ask_once().await?;
+//!         webhook.ask_if_missing().await?;
 //!         let job = jobs::start("Sending to Discord");
 //!         http::post(&webhook).file("file", "clip.mp4", clip.video()).progress(&job).await?;
 //!         clip.set_fact(&Sent { at: app::now() });

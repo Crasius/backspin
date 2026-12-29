@@ -67,6 +67,20 @@ struct Prism {
 }
 
 impl Prism {
+    async fn load(&self) -> Result {
+        let new: Vec<Match> = http::get("https://api.example.com/matches").await?.json()?;
+        self.matches.update(|matches| matches.extend(new));
+        Ok(())
+    }
+
+    fn take_note(&self, id: Id, note: String) -> Result {
+        self.matches.try_update(|matches| {
+            let own = matches.iter_mut().find(|own| own.id == id).context("This match is gone")?;
+            own.note = Some(note);
+            Ok(())
+        })
+    }
+
     fn line(&self, own: &Match) -> View {
         text(&own.champion).into_view()
     }

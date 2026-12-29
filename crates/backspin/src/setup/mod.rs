@@ -526,8 +526,8 @@ impl<T: 'static> Setup<T> {
 
     /// Is on until the user says otherwise, for an add-on that ships with Backspin and brings
     /// something Backspin did before; for any other it says nothing.
-    pub fn on_at_first(&mut self) {
-        self.says.on_at_first = true;
+    pub fn enabled_by_default(&mut self) {
+        self.says.enabled_by_default = true;
     }
 
     /// Asks for a permission, with the reason the user reads. Asked for twice, by the add-on and a
@@ -558,7 +558,7 @@ impl<T: 'static> Setup<T> {
     /// user says otherwise.
     pub fn brings_game(&mut self, game: String) {
         self.says.games.push(game);
-        self.on_at_first();
+        self.enabled_by_default();
     }
 }
 

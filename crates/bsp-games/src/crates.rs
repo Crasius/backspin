@@ -85,7 +85,7 @@ mod tests {
                 has_code: false,
                 setup: Setup {
                     games: vec![game.to_json().unwrap()],
-                    on_at_first: true,
+                    enabled_by_default: true,
                     ..Setup::default()
                 },
                 ..kept.clone()

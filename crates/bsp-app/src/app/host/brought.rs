@@ -6,7 +6,7 @@
 //!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
-//! the settings again.
+//! the settings again; that word waits for one that is not there.
 
 use std::path::PathBuf;
 
@@ -16,6 +16,7 @@ use egui::Context;
 use ui_settings::RecorderLink;
 
 use super::super::App;
+use super::super::link::LinkState;
 
 /// What the app knows of the games it was made with.
 #[derive(Default)]
@@ -26,12 +27,14 @@ pub struct Brought {
     /// The add-ons with a game that are on, each with its version, and what the recorder needs of
     /// the host for all that are, as the host said last.
     on: Option<(Vec<(String, String)>, Needs)>,
+    /// The recorder has yet to hear that this changed.
+    is_untold: bool,
     generation: u64,
 }
 
 impl Brought {
     pub fn new(programs: Option<PathBuf>) -> Self {
-        Self { programs, on: None, generation: bsp_games::generation() }
+        Self { programs, on: None, is_untold: false, generation: bsp_games::generation() }
     }
 }
 
@@ -44,12 +47,13 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         let is_on = addons.iter().filter(|own| own.is_on);
         let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
-            let has_changed = app.host.brought.on.replace(on).is_some();
+            app.host.brought.is_untold |= app.host.brought.on.replace(on).is_some();
             read(app, ctx);
-            if has_changed && let Err(error) = app.link.send(&Command::ReloadSettings) {
-                tracing::debug!("the recorder reads the games when it starts: {error}");
-            }
         }
+    }
+    // A recorder that comes back brings a pass with it.
+    if app.host.brought.is_untold && *app.link.state() == LinkState::Connected {
+        app.host.brought.is_untold = app.link.send(&Command::ReloadSettings).is_err();
     }
     let generation = bsp_games::generation();
     if app.host.brought.generation != generation {

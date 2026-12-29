@@ -19,9 +19,10 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 use ui_view::{Pictures, Shown};
 
-use super::{Clip, Stage, World, shots_on};
+use super::{Clip, FakeRecorder, Stage, World, shots_on};
 use crate::app::exports::layers::NoLayers;
 use crate::app::host::fake::{self, FakeHost};
+use crate::app::link::LinkState;
 use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
 use crate::app::{App, MINIMUM_WINDOW, host};
@@ -282,28 +283,53 @@ fn a_new_host_begins_with_an_empty_screen() {
     assert_eq!(answers(&host, 3), None, "and the new host is not told one");
 }
 
-/// Regression: only games counted, so the first add-on that works in the background left the
-/// recorder without its host until the settings were saved.
-#[test]
-fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
+/// An add-on that is off, brings no game and works in the background.
+fn working_alone() -> AddonState {
     let mut works = fake::addons().remove(0);
     works.package.id = "works".to_owned();
     works.package.has_code = true;
     works.package.setup.games.clear();
     works.package.setup.works_in_background = true;
     works.is_on = false;
-    let host = FakeHost::new(vec![works]);
+    works
+}
+
+/// How often the recorder was told to look at the settings and the add-ons again.
+fn looks(recorder: &FakeRecorder) -> usize {
+    recorder.commands().iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count()
+}
+
+/// Regression: only games counted, so the first add-on that works in the background left the
+/// recorder without its host until the settings were saved.
+#[test]
+fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
+    let host = FakeHost::new(vec![working_alone()]);
     let mut stage = start("host-needs", &host, &UiState::default());
     stage.until("the recorder", |app| app.link.status().is_some());
     stage.open(Page::Addons);
     for times in [1, 2] {
         // On, then off.
         switch(&mut stage, "Matches");
-        stage.until_recorder("the recorder looks again", |recorder| {
-            let commands = recorder.commands();
-            commands.iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count() == times
-        });
+        stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == times);
     }
+}
+
+/// Regression: the word went out once, so a recorder that was away in that moment never heard it.
+#[test]
+fn a_recorder_that_was_away_looks_again_once_it_is_back() {
+    let host = FakeHost::new(vec![working_alone()]);
+    let mut stage = start("host-needs-later", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.world.recorder.stop();
+    stage.until("it to be gone", |app| *app.link.state() == LinkState::Offline);
+    stage.open(Page::Addons);
+    switch(&mut stage, "Matches");
+    stage.until("the add-on to be on", |app| app.host.places.addons()[0].is_on);
+    assert_eq!(looks(&stage.world.recorder), 0);
+    stage.harness.state_mut().link.start_recorder();
+    stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
+    stage.settle();
+    assert_eq!(looks(&stage.world.recorder), 1, "it is told once");
 }
 
 /// Regression: each name an add-on made up stayed for good, and so did each game it once drew.

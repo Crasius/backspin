@@ -34,6 +34,14 @@ pub(crate) enum RowId {
     InputKeys,
     /// "Record press depth".
     InputDepth,
+    /// The input overlay of the clips without a look of their own: "Own look for this game" (on
+    /// a game's page only), the overlay's switch, the look and the switch of the layer at this
+    /// place among those add-ons draw, and "Overlay editor" (`super::super::bind::overlay`). While
+    /// no add-on draws one, none of them shows.
+    OverlayOwn,
+    OverlayOn,
+    OverlayLayer(usize),
+    OverlayEdit,
     GameSound,
     OtherApps,
     Microphone,
@@ -96,6 +104,15 @@ pub(crate) enum RowId {
 }
 
 impl RowId {
+    /// A row of the input overlay's default, which a game can have as a whole
+    /// (`OverlaySettings::games`), not field by field.
+    pub(crate) const fn is_overlay(self) -> bool {
+        matches!(
+            self,
+            Self::OverlayOwn | Self::OverlayOn | Self::OverlayLayer(_) | Self::OverlayEdit
+        )
+    }
+
     /// The recording or audio field the row sets, which a game can have its own value of. "Quality
     /// by" and the rate under it are the two halves of one field.
     pub(crate) const fn game_field(self) -> Option<GameField> {
@@ -145,6 +162,9 @@ impl RowId {
             Self::Input => Field::Input,
             Self::InputKeys => Field::InputKeys,
             Self::InputDepth => Field::InputDepth,
+            Self::OverlayOwn | Self::OverlayOn | Self::OverlayLayer(_) | Self::OverlayEdit => {
+                Field::Overlay
+            }
             Self::OtherApps => Field::SystemAudio,
             Self::Microphone => Field::Microphone,
             Self::MicrophoneDevice => Field::MicrophoneDevice,

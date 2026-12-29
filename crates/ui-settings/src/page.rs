@@ -22,7 +22,7 @@ use bsp_i18n::Kept;
 use bsp_ipc::{Command, IpcError, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
-use bsp_model::settings::{AudioSettings, GameField, RecordingSettings, Settings};
+use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
@@ -35,7 +35,7 @@ use crate::drive::SsdCheck;
 use crate::free::{FreeSpaceReader, StorageUse};
 use crate::game_settings::GameSettings;
 use crate::link::RecorderLink;
-use crate::logic::clips::LibraryClip;
+use crate::logic::backdrop::{Backdrops, LibraryClip};
 use crate::logic::fields::{Field, FieldMessage, Messages};
 use crate::logic::games::is_offered;
 use crate::logic::integrations::ModeOffNews;
@@ -46,7 +46,10 @@ use crate::save::{Saver, When};
 use crate::texts::{Inputs, Sheet, Texts};
 use crate::ui::View;
 use crate::ui::art::Art;
+use crate::ui::bind::backdrop::Loader;
 use crate::ui::search;
+use ui_overlay::layers::Layers;
+use ui_view::Painter;
 
 /// How often the Audio page renews the microphone meter's lease, in seconds
 /// (`bsp_ipc::Command::MeterMicrophone`: the recorder's lease is 3 s).
@@ -116,6 +119,8 @@ pub struct SettingsPage {
     pub(crate) art: Art,
     /// What each HUD game is set to, for the line under its banner (`crate::game_settings`).
     pub(crate) game_settings: GameSettings,
+    /// The library's clips and the overlay page's backdrops (`crate::ui::bind::backdrop`).
+    pub(crate) backdrop: Loader,
     /// The clips folder's drive's free space, for Storage.
     pub(crate) free: FreeSpaceReader,
     /// Whether the replay buffer's drive is an SSD, for its "Keep it in" row (`crate::drive`).
@@ -125,11 +130,29 @@ pub struct SettingsPage {
     playback: PlaybackCheck,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
+    pub(crate) utc_offset_minutes: i32,
     pub(crate) keyboards: input::Keyboards,
     /// The places off this PC that keep copies of the clips (`addons`).
     pub(crate) places: addons::Places,
     /// What add-ons bring into the settings.
     pub(crate) added: Added,
+    /// What add-ons draw over the clips of the shown game, or of every one: the rows and the page
+    /// of the input overlay show it (`crate::ui::bind::overlay`).
+    pub(crate) layers: Layers,
+}
+
+/// The page's texts before anything was asked of Windows or the recorder.
+fn first_texts(settings: &Settings, paths: &AppPaths, detected: &[DetectedGame]) -> Texts {
+    Texts::build(&Inputs {
+        settings,
+        devices: None,
+        gpus: None,
+        screen: SCREEN,
+        integrations: None,
+        paths,
+        running: None,
+        detected,
+    })
 }
 
 impl SettingsPage {
@@ -148,6 +171,8 @@ impl SettingsPage {
             free_space,
             buffer_drive,
             playback,
+            frames,
+            backdrops,
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
@@ -156,16 +181,7 @@ impl SettingsPage {
             activity.push(Level::Warning, crate::activity::load_note(note, &paths));
         }
         let detected_games = games_file::read(&paths);
-        let texts = Texts::build(&Inputs {
-            settings: &draft,
-            devices: None,
-            gpus: None,
-            screen: SCREEN,
-            integrations: None,
-            paths: &paths,
-            running: None,
-            detected: &detected_games,
-        });
+        let texts = first_texts(&draft, &paths, &detected_games);
         let mut messages = Messages::default();
         messages.derive(&draft, None, None);
         let game_settings = GameSettings::new(paths.local_dir(), steam.clone(), spawner.clone());
@@ -194,6 +210,7 @@ impl SettingsPage {
             mode_off_news: ModeOffNews::default(),
             art,
             game_settings,
+            backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(buffer_drive, spawner.clone()),
             playback: PlaybackCheck::new(playback, spawner.clone()),
@@ -207,23 +224,27 @@ impl SettingsPage {
             metered_at: None,
             action: None,
             about,
+            utc_offset_minutes,
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
             added: Added::default(),
+            layers: Layers::default(),
         }
     }
 
     /// Draws `page` into `ui` (the area beside the sidebar), or what the sidebar's search `query`
     /// finds on every page while it holds a word, and runs [`Self::poll`]. While Audio shows, it
-    /// renews the microphone meter's lease every [`METER_RENEWAL`] seconds. The action the user
-    /// asked of the shell this frame, if any.
+    /// renews the microphone meter's lease every [`METER_RENEWAL`] seconds. `painter` draws what
+    /// add-ons draw over a clip. The action the user asked of the shell this frame, if any.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         page: Page,
         query: &str,
         link: &dyn RecorderLink,
+        painter: &mut Painter<'_>,
     ) -> Option<Action> {
+        crate::ui::bind::overlay::follow(self, page, query, painter.places);
         input::ask_keyboards(self, page);
         self.take_screen(ui.ctx());
         self.poll(ui.ctx(), link);
@@ -236,7 +257,7 @@ impl SettingsPage {
         if page == Page::Storage {
             self.free.want(ui.ctx(), self.paths.clips_dir(), now);
         }
-        crate::ui::page(ui, self, page, query, now);
+        crate::ui::page(ui, self, (page, query), painter, now);
         self.action.take()
     }
 
@@ -484,9 +505,9 @@ impl SettingsPage {
         held::undo(self);
     }
 
-    /// The Viewer changed which layers stand over the clips of a game or of all games.
-    pub fn set_layers(&mut self, layers: bsp_model::settings::LayerSettings, now: f64) {
-        input::set_layers(self, layers, now);
+    /// The editor's "Applies to" changed the input overlay of a game or of all games.
+    pub fn set_overlay(&mut self, overlay: OverlaySettings, now: f64) {
+        input::set_overlay(self, overlay, now);
     }
 
     /// The wall's Ctrl+wheel or Ctrl+Plus/Minus chose its tile size: saved at once.
@@ -530,8 +551,14 @@ impl SettingsPage {
     }
 
     /// The library's clips, whenever they changed (`library`).
-    pub fn set_clips(&mut self, clips: &[LibraryClip]) {
+    pub fn set_clips(&mut self, clips: Vec<LibraryClip>) {
         library::set(self, clips);
+    }
+
+    /// The overlay page's backdrop of each scope, for the app to keep in its UI state
+    /// (`crate::logic::backdrop`, The choice).
+    pub fn backdrops(&self) -> &Backdrops {
+        &self.backdrop.chosen
     }
 
     /// Adds a background event to the activity log.
@@ -654,6 +681,7 @@ impl SettingsPage {
     pub fn is_loading(&self) -> bool {
         self.art.is_loading()
             || self.game_settings.is_reading()
+            || self.backdrop.is_loading()
             || self.free.is_reading()
             || self.ssd.is_checking()
             || self.playback.is_asking()

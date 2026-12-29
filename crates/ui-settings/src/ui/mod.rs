@@ -28,6 +28,8 @@
 //! - **Sharper regions**: the board the row's Edit opens over the page (`bind::regions`).
 //! - **Keys to record**: the drawing of the board its row's Edit opens (`bind::input`).
 //! - **Export**: the export presets and the Exports folder, a page of its own layout ([`export`]).
+//! - **Overlay editor**: a page of its own in the area's place while it is open, with its way back
+//!   to the page it opened from (`bind::overlay`).
 //!
 //! Each page has a scroll offset of its own while another shows (UI-09). `SettingsPage::open`
 //! scrolls the group that holds a section to the top, and the keyboard focus scrolls into view
@@ -56,6 +58,7 @@ use egui::{Align, Id, Rect, Ui, UiBuilder, pos2, vec2};
 use ui_base::platform::PickedFolder;
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
+use ui_view::Painter;
 use ui_widgets::focus;
 use ui_widgets::layout::panel;
 
@@ -117,6 +120,8 @@ pub(crate) struct View {
     pub regions: bind::regions::Board,
     /// The board of the keys to record.
     pub input_keys: bind::input::KeysBoard,
+    /// The overlay editor page.
+    pub overlay: bind::overlay::Board,
     /// The Export section's chosen preset, its Undo and the Exports folder's use ([`export`]).
     pub export: export::ExportView,
 }
@@ -147,6 +152,7 @@ impl View {
             picture: game::picture::Choosing::default(),
             regions: bind::regions::Board::default(),
             input_keys: bind::input::KeysBoard::default(),
+            overlay: bind::overlay::Board::default(),
             export: export::ExportView::new(spawner),
         }
     }
@@ -166,24 +172,57 @@ pub(crate) struct FolderEdit {
     pub focus: bool,
 }
 
-/// Draws `which` (or the search's results for `query`) into the space left in `ui`.
-pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &str, now: f64) {
+/// Draws `which` (or the search's results for `query`) into the space left in `ui`; `painter` draws
+/// what add-ons draw over a clip.
+pub(crate) fn page(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    (which, query): (Page, &str),
+    painter: &mut Painter<'_>,
+    now: f64,
+) {
     bind::take_picked(page, now);
     add::take_picked(page, ui.ctx());
     game::picture::take_picked(page, ui.ctx());
-    let salt = match table::normalized(query) {
-        Some(_) => "ui-settings search".to_owned(),
-        None => format!("ui-settings {which:?}"),
-    };
     // The bar of a restart that waits takes the area's foot; the page above it keeps its place
     // and its scroll offset.
     let room = ui.available_rect_before_wrap();
     let bar = page.live.is_held().then(|| hold::rect(room));
     let above = bar.map_or(room, |bar| Rect::from_min_max(room.min, pos2(room.right(), bar.top())));
     let mut body = ui.new_child(UiBuilder::new().max_rect(above));
-    // The page head over the scrolling page (module doc).
+    page.added.part_at = None;
+    // The overlay page takes the page's place while it is open (`bind::overlay`).
+    if !bind::overlay::show(&mut body, page, (which, query), painter, now) {
+        scrolling(&mut body, page, (which, query), above, now);
+    }
+    if let Some(bar) = bar {
+        hold::show(ui, page, bar, now);
+    }
+    ui.advance_cursor_after_rect(room);
+    about::activity::show(ui, page);
+    about::licences::show(ui, page);
+    add::show(ui, page, now);
+    bind::regions::show(ui, page, which, now);
+    bind::input::show(ui, page, which, now);
+    if !ui.ctx().will_discard() && page.view.target.is_some_and(|target| target.page() == which) {
+        page.view.target = None;
+    }
+}
+
+/// The page head over the scrolling page, in `above` (module doc).
+fn scrolling(
+    body: &mut Ui,
+    page: &mut SettingsPage,
+    (which, query): (Page, &str),
+    above: Rect,
+    now: f64,
+) {
+    let salt = match table::normalized(query) {
+        Some(_) => "ui-settings search".to_owned(),
+        None => format!("ui-settings {which:?}"),
+    };
     let band = Rect::from_min_size(above.min, vec2(above.width(), tokens::HEADER_HEIGHT));
-    panel::page_head_in(&mut body, band, |ui| head(ui, page, (which, query), now));
+    panel::page_head_in(body, band, |ui| head(ui, page, (which, query), now));
     let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
     let mut below = body.new_child(UiBuilder::new().max_rect(rest));
     let is_games = which == Page::Games && table::normalized(query).is_none();
@@ -212,18 +251,6 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
     };
     if !is_part {
         ui_widgets::layout::page::area(&salt).show(&mut below, &mut area);
-    }
-    if let Some(bar) = bar {
-        hold::show(ui, page, bar, now);
-    }
-    ui.advance_cursor_after_rect(room);
-    about::activity::show(ui, page);
-    about::licences::show(ui, page);
-    add::show(ui, page, now);
-    bind::regions::show(ui, page, which, now);
-    bind::input::show(ui, page, which, now);
-    if !ui.ctx().will_discard() && page.view.target.is_some_and(|target| target.page() == which) {
-        page.view.target = None;
     }
 }
 

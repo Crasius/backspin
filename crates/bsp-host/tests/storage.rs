@@ -20,9 +20,12 @@ use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, SignIn, Storage};
 use backspin_contract::{Blob, encode};
 use bsp_addon::message::action::UPLOAD_NOW;
+use bsp_addon_kit::export::Program;
 use bsp_addon_kit::pacing::Pacing;
+use bsp_cloud::KeyStore;
 use bsp_host::{Host, Seams, Storages};
 use bsp_ipc::{AddonClient, AddonEvent, addon_pipe_name};
+use bsp_model::addon::AddonId;
 use bsp_model::time::QpcClock;
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
@@ -39,13 +42,16 @@ fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
 
 /// Storages with pipes of this test's own. The recorder's is one nobody serves, so nothing goes by
 /// itself.
-fn storages(name: &str) -> (Seams, String) {
+fn storages(name: &str, before: KeyStore) -> (Seams, String) {
     let named = format!("-{name}-{}", std::process::id());
     let storages = Storages {
         clock: Arc::new(QpcClock),
         pacing: Pacing::real(),
         recorder_pipe: format!(r"\\.\pipe\Backspin.test.host.recorder{named}"),
         named: named.clone(),
+        before,
+        exporter: Arc::new(Program(PathBuf::from("no recorder here"))),
+        film_strip: |_file, _size| None,
     };
     let pipe = addon_pipe_name(&format!("share{named}")).unwrap();
     (Seams { storages: Some(storages), ..Seams::default() }, pipe)
@@ -93,24 +99,15 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let place = Place::new("storage");
     let nas = place.paths.local_dir().join("nas");
     fs::create_dir_all(&nas).unwrap();
-    let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
-    let content = Content::Storage(Box::new(Storage::new("NAS", folder.clone())));
-    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
-    let shown = vec![FromAddon::Shown { view, revision: 1, content }];
-    let setup = || {
-        let storage = Contribution::new("storage", Where::Storage, "NAS");
-        may(&[Permission::Storage, Permission::SendClips], vec![storage])
-    };
-    let module = Module::new(setup()).on("Show", "", shown).made();
-    place.package("network-share", &module, Some(setup()));
+    share(&place, &nas);
     place.clip(CLIP, include_str!("clip.json"), 5000);
-    let (seams, pipe) = storages("folder");
+    let (seams, pipe) = storages("folder", KeyStore::in_memory());
     let first: Host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     app.switch("network-share", true);
 
     let (ask, to) = asked(&app);
-    assert_eq!(to, folder.path);
+    assert_eq!(to, nas.display().to_string());
     app.send(ToHost::Answer { ask, result: Err(Default::default()) });
     // The next window asks nothing: the user said no.
     let states = |app: &App| app.state("network-share", |own| own.is_on);
@@ -130,11 +127,48 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     // The yes holds for the next start, and what is there is known.
     fs::remove_dir_all(&nas).unwrap();
     fs::create_dir_all(&nas).unwrap();
-    let (seams, pipe) = storages("again");
+    let (seams, pipe) = storages("again", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     app.state("network-share", |own| own.is_on);
     assert!(moves_clip(&pipe).is_ok());
+}
+
+/// The folder was set up with the program that did this before the host: its clips go on without a
+/// word from the user.
+#[test]
+fn a_place_from_before_the_host_goes_on_without_a_question() {
+    let place = Place::new("before");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let old = serde_json::json!({ "place": { "folder": nas.display().to_string() } });
+    let file = place.paths.addon_dir(&AddonId::new("share").unwrap()).join("settings.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, old.to_string()).unwrap();
+    fs::write(place.paths.settings_file(), r#"{"addons":{"share":{"enabled":true}}}"#).unwrap();
+    share(&place, &nas);
+    place.clip(CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("before", KeyStore::in_memory());
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    let own = app.state("network-share", |own| own.storage.is_some());
+    assert!(own.is_on, "it was on before");
+    moves_clip(&pipe).unwrap();
+    assert_eq!(videos_in(&nas).len(), 1);
+}
+
+/// Puts an add-on there that keeps clips in `nas`.
+fn share(place: &Place, nas: &Path) {
+    let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
+    let content = Content::Storage(Box::new(Storage::new("NAS", folder)));
+    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+    let shown = vec![FromAddon::Shown { view, revision: 1, content }];
+    let setup = || {
+        let storage = Contribution::new("storage", Where::Storage, "NAS");
+        may(&[Permission::Storage, Permission::SendClips], vec![storage])
+    };
+    let module = Module::new(setup()).on("Show", "", shown).made();
+    place.package("network-share", &module, Some(setup()));
 }
 
 /// A service that signs users in and answers a page, each request with the next prepared answer.
@@ -279,7 +313,7 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     fs::create_dir_all(&nas).unwrap();
     let package = place.package("network-share", &fs::read(module).unwrap(), None);
     place.clip(CLIP, include_str!("clip.json"), 5000);
-    let (seams, pipe) = storages("shipped");
+    let (seams, pipe) = storages("shipped", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     app.switch("network-share", true);

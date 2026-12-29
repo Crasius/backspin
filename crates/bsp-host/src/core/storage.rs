@@ -15,6 +15,7 @@
 //!   sleeps.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -26,8 +27,12 @@ use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
 use backspin_contract::{Blob, decode};
+use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
+use bsp_addon_kit::export::{Exporter, Program};
 use bsp_addon_kit::pacing::Pacing;
-use bsp_addon_kit::storage::{Ground, Signs, Storage, name_in_sidecars};
+use bsp_addon_kit::storage::{Asker, Ground, Signs, Storage, name_in_sidecars};
+use bsp_cloud::KeyStore;
+use bsp_cloud::wait::StopSignal;
 use bsp_ipc::{addon_instance, addon_pipe_name, default_pipe_name};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, QpcClock};
@@ -38,7 +43,8 @@ use crate::keep::Keep;
 use crate::library::fault;
 use crate::mail::Letter;
 use crate::permission::{self, Hosts};
-use crate::work::Key;
+use crate::takeover;
+use crate::work::{Cancel, Key, Work};
 
 /// The view a storage's place is asked with. The app's views count from one.
 pub(crate) const STORAGE: ViewId = ViewId(0);
@@ -55,16 +61,25 @@ pub struct Storages {
     pub recorder_pipe: String,
     /// Stands behind an add-on's id in the names of its pipes; empty for the user's.
     pub named: String,
+    /// Where the storages kept their secrets before they were add-ons of the host
+    /// (`crate::takeover`).
+    pub before: KeyStore,
+    /// Makes the files of public links (`bsp_addon_kit::storage`), and their preview strips.
+    pub exporter: Arc<dyn Exporter>,
+    pub film_strip: FilmStrip,
 }
 
 impl Storages {
-    /// Those of this user and profile.
-    pub fn of_user() -> io::Result<Self> {
+    /// Those of this user and profile; `recorder` is the program that writes videos.
+    pub fn of_user(recorder: PathBuf) -> io::Result<Self> {
         Ok(Self {
             clock: Arc::new(QpcClock),
             pacing: Pacing::real(),
             recorder_pipe: default_pipe_name()?,
             named: String::new(),
+            before: KeyStore::owner(),
+            exporter: Arc::new(Program(recorder)),
+            film_strip,
         })
     }
 }
@@ -85,14 +100,14 @@ struct Where {
     to: String,
 }
 
-/// Where `said` leads; `None` while something of it is still missing, which the engine says.
-fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
+/// Where `target` leads, which the user knows as `name`; `None` while something of it is still missing, which the engine says.
+fn place_of(target: &Target, name: &str, keep: &Keep) -> Option<Where> {
     let print = |names: &[&String]| {
         let secrets = names.iter().map(|name| keep.secret(name).ok().flatten());
         let secrets: Option<Vec<_>> = secrets.collect();
         Some(print_of(secrets?.iter().map(|secret| secret.expose())))
     };
-    match &said.target {
+    match target {
         Target::S3(own) => {
             let (endpoint, bucket) = (own.endpoint.trim(), own.bucket.trim());
             if endpoint.is_empty() || bucket.is_empty() {
@@ -115,7 +130,7 @@ fn place_of(said: &Said, keep: &Keep) -> Option<Where> {
             (!path.is_empty()).then_some(place)
         }
         Target::Signed(own) => {
-            let place = Where { key: format!("signed {}", own.account), to: said.name.clone() };
+            let place = Where { key: format!("signed {}", own.account), to: name.to_owned() };
             (!own.account.is_empty()).then_some(place)
         }
     }
@@ -160,6 +175,32 @@ fn nobody(answer: &SyncSender<Result<Blob, Fault>>) {
 }
 
 impl Core {
+    /// Gives the add-ons in `ids`, which nobody chose anything about yet, what the user had before
+    /// them. The user said yes to those places when they were set up.
+    pub(super) fn take_over(&mut self, ids: &[String]) {
+        let Some(before) = self.parts.storages.as_ref().map(|own| own.before.clone()) else {
+            return;
+        };
+        let mut taken = Vec::new();
+        for id in ids {
+            let Some(own) = self.addons.get_mut(id) else { continue };
+            match takeover::take_over(id, &self.parts.paths, &before, &own.keep) {
+                Ok(Some(known)) => {
+                    own.choice.is_on = Some(known.is_on);
+                    let place = known.target.as_ref().and_then(|to| place_of(to, "", &own.keep));
+                    own.choice.destinations.extend(place.map(|place| place.key));
+                    tracing::info!("{id} goes on where the program before it was");
+                    taken.push(known);
+                }
+                Ok(None) => {}
+                Err(error) => tracing::error!("What {id} knew before was not read: {error}"),
+            }
+        }
+        if !taken.is_empty() && self.save_choices() {
+            taken.iter().for_each(|known| known.clear(&before));
+        }
+    }
+
     /// The question every start of a storage begins with.
     pub(super) fn storage_letter(&self, package: &Package) -> Option<Letter> {
         self.parts.storages.as_ref()?;
@@ -237,6 +278,8 @@ impl Core {
                 instance: addon_instance(&named)?,
                 secret: Arc::new(move |name| keep.secret(name)),
                 signs: Arc::new(signer),
+                exporter: storages.exporter,
+                film_strip: storages.film_strip,
                 tell: Arc::new(move |state| {
                     *stored.write().unwrap_or_else(PoisonError::into_inner) = Some(state);
                     let _ending = events.send(Event::Stored(addon.clone()));
@@ -259,7 +302,7 @@ impl Core {
         };
         let may = |asked| permission::is_allowed(&own.package, &own.choice.refused, &asked);
         let is_allowed = may(Permission::Storage) && may(Permission::SendClips);
-        let place = place_of(&said, &own.keep).filter(|_| is_allowed);
+        let place = place_of(&said.target, &said.name, &own.keep).filter(|_| is_allowed);
         let unasked = place.filter(|place| !own.choice.destinations.contains(&place.key));
         let is_refused = kept.refused.is_some()
             && kept.refused.as_ref() == unasked.as_ref().map(|place| &place.key);
@@ -360,11 +403,17 @@ impl Core {
             let text = "No place is set up yet";
             return self.answer(&key, Err(fault(FaultKind::Failed, text)));
         };
-        self.open.insert(key.clone(), Doing::Work(Arc::default()));
-        let answer = move |result| {
+        let (cancel, stop) = (Arc::<Cancel>::default(), Arc::new(StopSignal::new()));
+        let library = self.parts.shared.library.clone();
+        let work = Work::new(key.clone(), Arc::clone(&cancel), events.clone(), library);
+        let stopped = Arc::clone(&stop);
+        work.on_cancel(move || stopped.stop());
+        self.open.insert(key.clone(), Doing::Work(cancel));
+        let told = Arc::new(move |part: f32| work.progress(&part));
+        let answer = Box::new(move |result| {
             let _ending = events.send(Event::Finished { key, result });
-        };
-        kept.storage.ask(op, Box::new(answer));
+        });
+        kept.storage.ask(op, Asker { told, stop, answer });
     }
 
     /// The engine has another state to tell.

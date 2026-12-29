@@ -42,6 +42,7 @@ mod scratch;
 mod seams;
 mod sign_in;
 mod studio;
+mod takeover;
 mod work;
 
 use std::io;
@@ -55,8 +56,8 @@ use bsp_ipc::{HostServer, IpcError, host_pipe_name};
 use bsp_store::AppPaths;
 use bsp_wasm::{Engine, Limits};
 
-pub use code::{Compile, Compiler};
 pub use crate::core::Storages;
+pub use code::{Compile, Compiler};
 pub use library::{Clips, Held, Librarian, Library};
 pub use pictures::Pictures;
 pub use seams::{MediaWork, Seams, answer};

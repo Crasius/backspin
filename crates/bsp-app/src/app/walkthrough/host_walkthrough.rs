@@ -119,6 +119,21 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
 }
 
 #[test]
+fn what_the_host_refuses_is_said_with_the_add_ons_name() {
+    let host = host();
+    let mut stage = start("host-refusal", &host, &UiState::default());
+    let refused = |addon: &str, text: &str| FromHost::Failed {
+        addon: addon.to_owned(),
+        what: "open".to_owned(),
+        text: text.to_owned(),
+    };
+    host.say(refused("matches", "Too many of its pages are open"));
+    stage.settle();
+    let said = stage.harness.query_by_label_contains("Matches: Too many of its pages are open");
+    assert!(said.is_some());
+}
+
+#[test]
 fn a_question_names_who_asks_and_the_answer_goes_back() {
     let host = host();
     let mut stage = start("host-asks", &host, &UiState::default());

@@ -64,7 +64,7 @@ impl Pictures {
     pub(crate) fn read(&self, addon: &str, picture: &Picture) -> Option<Vec<u8>> {
         let file = self.file(addon, picture)?;
         let is_small = std::fs::metadata(&file).ok()?.len() <= MOST_BYTES;
-        let bytes = is_small.then(|| std::fs::read(&file).ok()).unwrap_or_default();
+        let bytes = if is_small { std::fs::read(&file).ok() } else { None };
         let fits = |(width, height)| width <= MOST_SIDE && height <= MOST_SIDE;
         let bytes = bytes.filter(|own| picture::size(own).is_ok_and(fits));
         if bytes.is_none() {

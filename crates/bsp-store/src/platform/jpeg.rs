@@ -339,11 +339,12 @@ mod tests {
     /// Regression: only the width was looked at, so a narrow picture took as much as it was high.
     #[test]
     fn a_picture_with_more_pixels_than_any_of_ours_is_not_read() {
-        let mut file = encode(816, 8, &[0; 816 * 8 * 4], 0.85).unwrap();
-        // Its frame's head (SOF0) promises more lines than the file has.
+        let mut file = encode(816, 8, &vec![0; 816 * 8 * 4], 0.85).unwrap();
+        // Its frame's head (SOF0) promises more lines than the file has, as many as the codec takes.
+        let lines = 65_500_u16;
         let head = file.windows(4).position(|own| own == [0xFF, 0xC0, 0, 17]).unwrap();
-        file[head + 5..head + 7].copy_from_slice(&u16::MAX.to_be_bytes());
-        assert_eq!(size(&file).unwrap(), (816, u32::from(u16::MAX)));
+        file[head + 5..head + 7].copy_from_slice(&lines.to_be_bytes());
+        assert_eq!(size(&file).unwrap(), (816, u32::from(lines)));
         let refused = decode(&file, 816).err().expect("it is refused");
         assert!(refused.to_string().contains("too large"), "{refused}");
     }

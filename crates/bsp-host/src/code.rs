@@ -52,7 +52,10 @@ impl Compile for Compiler {
         if done.status.success() {
             return Ok(());
         }
-        Err(String::from_utf8_lossy(&done.stderr).trim().to_owned())
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+        // Its own bounds ended it.
+        let silent = || format!("its code is too much work to compile ({})", done.status);
+        Err(if said.is_empty() { silent() } else { said })
     }
 }
 

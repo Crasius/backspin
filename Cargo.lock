@@ -719,6 +719,7 @@ dependencies = [
  "backspin-contract",
  "bsp-wasm",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

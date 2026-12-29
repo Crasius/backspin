@@ -194,7 +194,10 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
         panel::page_head_in(&mut body, band, |ui| head(ui, page, (which, query), now));
         let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
         let mut below = body.new_child(UiBuilder::new().max_rect(rest));
-        ui_widgets::layout::page::area(&salt).show(&mut below, |ui| {
+        let is_games = which == Page::Games && table::normalized(query).is_none();
+        page.part_at = if is_games { game::part(&mut below, page) } else { None };
+        let is_part = page.part_at.is_some();
+        let mut area = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             follow_focus(ui, &mut page.view);
             if let Some(query) = table::normalized(query) {
@@ -211,7 +214,10 @@ pub(crate) fn page(ui: &mut Ui, page: &mut SettingsPage, which: Page, query: &st
             } else {
                 lines(ui, page, which, now);
             }
-        });
+        };
+        if !is_part {
+            ui_widgets::layout::page::area(&salt).show(&mut below, &mut area);
+        }
     }
     if let Some(bar) = bar {
         hold::show(ui, page, bar, now);

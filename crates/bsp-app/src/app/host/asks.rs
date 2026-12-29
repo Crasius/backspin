@@ -1,0 +1,446 @@
+//! What add-ons ask the user or the app for ([`ui_view::Asked`]), and how it is answered.
+//!
+//! - **Questions** stand one at a time in the app's one dialog, in the order they came: a yes or
+//!   no, a secret, whether clips may leave this PC. The add-on's name is always said, so nobody
+//!   takes its question for Backspin's.
+//! - **Sending clips off this PC** is asked once for an address: the first clip, its size and where
+//!   it goes. The host remembers the yes.
+//! - **A dialog of an add-on's own** ([`Sheet`]) holds its view until the user closes it or the
+//!   add-on does; closing it ends what the add-on did in it.
+//! - **Everything else is done at once**: a quiet line, a page, a clip, an address in the browser,
+//!   text on the clipboard, a folder.
+//!
+//! An add-on that no longer waits (it was switched off, or stopped) takes its question back.
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use backspin_contract::encode;
+use backspin_contract::link::{About, ToHost};
+use backspin_contract::op::{Fault, FaultKind, Op, Target};
+use backspin_contract::package::{Setting, SettingKind};
+use backspin_contract::place::{Contribution, Place};
+use bsp_i18n::t;
+use bsp_model::units::ByteSize;
+use egui::{Context, Id, Key, Modifiers};
+use ui_base::platform::PickedFolder;
+use ui_theme::theme::tokens;
+use ui_theme::toasts::{ToastAction, WaysOut};
+use ui_view::places::Wanted;
+use ui_view::{Added, Asked, NoParts, Painter};
+use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::field;
+use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
+
+use super::{library_id, pages};
+use crate::app::nav::{Move, Page};
+use crate::app::{App, actions};
+
+/// What waits for the user.
+#[derive(Default)]
+pub struct Asks {
+    questions: VecDeque<Asked>,
+    /// The question that stood last frame: a new one takes the focus.
+    stood: Option<u64>,
+    /// The secret being typed.
+    secret: String,
+    sheets: Vec<Sheet>,
+    folder: Option<(Folder, Receiver<PickedFolder>)>,
+    /// The add-on the user wants to take out, and whether the question stood before.
+    removal: Option<(String, bool)>,
+}
+
+/// Who gets the folder the user picks.
+enum Folder {
+    /// An add-on that asked.
+    Ask(u64),
+    /// A setting: the add-on and the setting's key.
+    Setting(String, String),
+    /// The user adds an add-on from elsewhere.
+    Install,
+}
+
+/// A dialog of an add-on's own.
+struct Sheet {
+    ask: u64,
+    title: String,
+    /// The dialog as a place the painter draws.
+    added: Added,
+}
+
+impl Asks {
+    /// Whether something of an add-on stands over the page.
+    pub fn is_open(&self) -> bool {
+        !self.questions.is_empty() || !self.sheets.is_empty() || self.removal.is_some()
+    }
+
+    /// Asks before `addon` is taken out.
+    pub fn remove(&mut self, addon: String) {
+        self.removal = Some((addon, false));
+    }
+}
+
+/// Every pass: takes what add-ons asked, and does at once what needs no answer of the user.
+pub fn follow(app: &mut App, ctx: &Context) {
+    for asked in app.host.places.take_asked() {
+        take(app, ctx, asked);
+    }
+    for gone in app.host.places.take_cancelled() {
+        app.host.asks.questions.retain(|question| question.ask != gone);
+        app.host.asks.sheets.retain(|sheet| sheet.ask != gone);
+    }
+    let now = ctx.input(|input| input.time);
+    for (addon, words) in app.host.places.take_failed() {
+        let name = name_of(app, &addon);
+        let said = if words.is_empty() { t!("ask.failed", name) } else { format!("{name}: {words}") };
+        let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
+        app.toasts.error(now, said, ways);
+    }
+    take_folder(app, now);
+}
+
+/// The name the user knows an add-on by.
+fn name_of(app: &App, id: &str) -> String {
+    let addons = app.host.places.addons();
+    let addon = addons.iter().find(|addon| addon.package.id == id);
+    addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
+}
+
+fn done(app: &App, ask: u64) {
+    app.host.places.answer(ask, Ok(Vec::new()));
+}
+
+fn fault(app: &App, ask: u64, kind: FaultKind, text: &str) {
+    app.host.places.answer(ask, Err(Fault { kind, text: text.to_owned() }));
+}
+
+fn take(app: &mut App, ctx: &Context, asked: Asked) {
+    let ask = asked.ask;
+    let now = ctx.input(|input| input.time);
+    match asked.what {
+        Wanted::ToSend { .. } | Wanted::Op(Op::Confirm { .. } | Op::SetSecret { .. }) => {
+            app.host.asks.questions.push_back(asked);
+        }
+        Wanted::Op(Op::Tell { text, is_error, opens }) => {
+            let said = format!("{}: {text}", name_of(app, &asked.addon));
+            if is_error {
+                let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
+                app.toasts.error(now, said, ways);
+            } else {
+                app.toasts.success(now, text, opens.and_then(opens_link));
+            }
+            done(app, ask);
+        }
+        Wanted::Op(Op::Open(target)) => {
+            if open(app, ctx, &asked.addon, target) {
+                done(app, ask);
+            } else {
+                fault(app, ask, FaultKind::Missing, "There is nothing to open");
+            }
+        }
+        Wanted::Op(Op::Copy(text)) => {
+            ctx.copy_text(text);
+            done(app, ask);
+        }
+        Wanted::Op(Op::PickFolder { .. }) => pick(app, ctx, Folder::Ask(ask)),
+        Wanted::Op(Op::Sheet { id, title, .. }) => {
+            let contribution = Contribution::new(id, Place::Sheet, title.clone());
+            let addon_name = name_of(app, &asked.addon);
+            let added = Added { addon: asked.addon, addon_name, contribution };
+            app.host.asks.sheets.push(Sheet { ask, title, added });
+        }
+        Wanted::Op(Op::CloseSheet { id }) => {
+            let is_it = |sheet: &Sheet| {
+                sheet.added.contribution.id == id && sheet.added.addon == asked.addon
+            };
+            if let Some(at) = app.host.asks.sheets.iter().position(is_it) {
+                let sheet = app.host.asks.sheets.remove(at);
+                done(app, sheet.ask);
+            }
+            done(app, ask);
+        }
+        Wanted::Op(_) => fault(app, ask, FaultKind::Missing, "The app does not do this"),
+    }
+}
+
+/// The quiet line's way to an address.
+fn opens_link(target: Target) -> Option<ToastAction> {
+    let Target::Url(address) = target else { return None };
+    actions::opens(&address)
+}
+
+/// Opens what an add-on names; whether there is such a thing.
+fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
+    match target {
+        Target::Page(id) => {
+            let (addon, id) = id.split_once('/').unwrap_or((addon, &id));
+            let slot = app.host.slot(addon, id);
+            let is_there = !pages::is_gone(&app.host, slot);
+            if is_there {
+                actions::navigate(app, ctx, Move::Open(Page::Own(slot)));
+            }
+            is_there
+        }
+        Target::Settings(id) => {
+            let slot = app.host.slot(addon, if id == addon { "" } else { &id });
+            let page = if pages::is_gone(&app.host, slot) {
+                Page::OneAddon(app.host.slot(addon, ""))
+            } else {
+                Page::OwnSettings(slot)
+            };
+            actions::navigate(app, ctx, Move::Open(page));
+            true
+        }
+        Target::Clip { clip, .. } => {
+            let known = library_id(clip).filter(|clip| app.library.entry(*clip).is_some());
+            if let Some(clip) = known {
+                app.stage.open(ctx, &app.library, clip);
+            }
+            known.is_some()
+        }
+        Target::Wall { .. } => {
+            actions::navigate(app, ctx, Move::Open(Page::Library));
+            true
+        }
+        Target::Url(address) => {
+            let is_address = address.starts_with("https://");
+            if is_address {
+                actions::open_link(&mut app.toasts, ctx, &address);
+            }
+            is_address
+        }
+        Target::Folder(clip) => {
+            let entry = library_id(clip).and_then(|clip| app.library.entry(clip));
+            let video = entry.map(|entry| entry.video_path.clone());
+            if let Some(video) = &video {
+                let now = ctx.input(|input| input.time);
+                actions::reveal(&mut app.toasts, now, std::slice::from_ref(video));
+            }
+            video.is_some()
+        }
+    }
+}
+
+/// Opens Windows' folder picker for `whom`; one at a time.
+fn pick(app: &mut App, ctx: &Context, whom: Folder) {
+    if app.host.asks.folder.is_none() {
+        let answer = app.settings.pick_folder(app.sources.paths.clips_dir(), ctx);
+        app.host.asks.folder = Some((whom, answer));
+    } else if let Folder::Ask(ask) = whom {
+        fault(app, ask, FaultKind::Busy, "Another folder is being picked");
+    }
+}
+
+/// Picks a folder for a setting of an add-on.
+pub fn pick_for(app: &mut App, ctx: &Context, addon: String, key: String) {
+    pick(app, ctx, Folder::Setting(addon, key));
+}
+
+/// Picks the folder of an add-on from elsewhere.
+pub fn pick_addon(app: &mut App, ctx: &Context) {
+    pick(app, ctx, Folder::Install);
+}
+
+fn take_folder(app: &mut App, now: f64) {
+    let Some((_, answer)) = &app.host.asks.folder else { return };
+    let picked = match answer.try_recv() {
+        Err(TryRecvError::Empty) => return,
+        Ok(PickedFolder::Chosen(folder)) => folder.to_str().map(str::to_owned),
+        Ok(PickedFolder::Failed(why)) => {
+            let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), why.clone()));
+            app.toasts.error(now, t!("ask.no_picker", why), ways);
+            None
+        }
+        Ok(PickedFolder::Cancelled) | Err(TryRecvError::Disconnected) => None,
+    };
+    let Some((whom, _)) = app.host.asks.folder.take() else { return };
+    match (whom, picked) {
+        (Folder::Ask(ask), picked) => app.host.places.answer(ask, Ok(encode(&picked))),
+        (Folder::Setting(id, key), Some(folder)) => {
+            let addons = app.host.places.addons();
+            if let Some(addon) = addons.iter().find(|addon| addon.package.id == id) {
+                let mut values = super::values::standing(addon);
+                values.insert(key, backspin_contract::package::SettingValue::Text(folder));
+                app.host.places.save_settings(&id, None, &values);
+            }
+        }
+        (Folder::Install, Some(path)) => app.host.places.send(ToHost::Install { path }),
+        (Folder::Setting(..) | Folder::Install, None) => {}
+    }
+}
+
+/// Draws the newest dialog of an add-on, and the question that waits longest over it.
+pub fn show(app: &mut App, ctx: &Context) {
+    show_sheet(app, ctx);
+    show_removal(app, ctx);
+    let Some(question) = app.host.asks.questions.front().cloned() else {
+        app.host.asks.stood = None;
+        return;
+    };
+    let is_new = app.host.asks.stood.replace(question.ask) != Some(question.ask);
+    let answer = match &question.what {
+        Wanted::ToSend { clips, bytes, to } => {
+            let first = clips.first().and_then(|clip| library_id(*clip));
+            let entry = first.and_then(|clip| app.library.entry(clip));
+            let clip = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
+            let name = name_of(app, &question.addon);
+            to_send(ctx, (&question, &name, is_new), clip.as_deref(), (clips.len(), *bytes, to))
+        }
+        Wanted::Op(Op::Confirm { title, text, yes, is_danger }) => dialog::ask(
+            ctx,
+            &Question {
+                id: id(&question),
+                title,
+                lines: &[text],
+                yes,
+                is_destructive: *is_danger,
+                focus: if *is_danger { Focus::No } else { Focus::Yes },
+                is_new,
+            },
+        ),
+        Wanted::Op(Op::SetSecret { name, .. }) => secret(app, ctx, (&question, name, is_new)),
+        Wanted::Op(_) => Answer::No,
+    };
+    match answer {
+        Answer::Open => return,
+        Answer::Yes => app.host.places.answer(question.ask, Ok(encode(&true))),
+        Answer::No => fault(app, question.ask, FaultKind::Declined, "The user said no"),
+    }
+    app.host.asks.questions.pop_front();
+    app.host.asks.secret.clear();
+    ctx.request_repaint();
+}
+
+fn id(question: &Asked) -> Id {
+    Id::unique(("add-on question", question.ask))
+}
+
+/// "Send to discord.com?": which clip, how large, and that the yes holds for this address.
+fn to_send(
+    ctx: &Context,
+    (question, name, is_new): (&Asked, &str, bool),
+    clip: Option<&str>,
+    (count, bytes, to): (usize, u64, &str),
+) -> Answer {
+    let title = t!("ask.send.title", to);
+    let size = ByteSize::from_bytes(bytes).to_string();
+    let what = match clip {
+        Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
+        _ => t!("ask.send.clips", count, size),
+    };
+    let from_now_on = t!("ask.send.from_now_on", name, to);
+    dialog::ask(
+        ctx,
+        &Question {
+            id: id(question),
+            title: &title,
+            lines: &[&what, &from_now_on],
+            yes: t!("ask.send.yes"),
+            is_destructive: false,
+            focus: Focus::No,
+            is_new,
+        },
+    )
+}
+
+/// A secret the add-on needs, by the words its settings have for it.
+fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, bool)) -> Answer {
+    let addons = app.host.places.addons();
+    let addon = addons.iter().find(|addon| addon.package.id == question.addon);
+    let settings = addon.map_or(&[][..], |addon| &addon.package.setup.settings);
+    let setting = settings.iter().find(|setting| setting.key == key);
+    let fallback = Setting { label: key.to_owned(), ..Setting::default() };
+    let setting = setting.unwrap_or(&fallback);
+    let placeholder = match &setting.kind {
+        SettingKind::Secret { placeholder } => placeholder.as_str(),
+        _ => "",
+    };
+    let name = addon.map_or("", |addon| addon.package.name.as_str());
+    let typed = &mut app.host.asks.secret;
+    let modal = dialog::show(ctx, id(question), dialog::WIDTH, |ui| {
+        dialog::title(ui, &t!("ask.secret.title", name, what = &setting.label));
+        if !setting.hint.is_empty() {
+            dialog::text(ui, &setting.hint);
+        }
+        dialog::gap(ui);
+        let size = egui::vec2(ui.available_width(), tokens::FIELD_HEIGHT);
+        let field = field::secret_field(ui, typed, (placeholder, &setting.label), size);
+        if is_new {
+            field.request_focus();
+        }
+        let entered =
+            field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        dialog::text(ui, t!("ask.secret.kept"));
+        dialog::foot(ui, |ui| {
+            let has_text = !typed.trim().is_empty();
+            let yes = ui
+                .add_enabled_ui(has_text, |ui| Button::primary(t!("ask.secret.save")).show(ui))
+                .inner;
+            let no = Button::secondary(t!("ask.cancel")).show(ui);
+            ((yes.clicked() || entered) && has_text, no.clicked())
+        })
+    });
+    let (is_yes, is_no) = modal.inner;
+    if is_yes {
+        let value = std::mem::take(&mut app.host.asks.secret).trim().to_owned();
+        let (addon, name) = (question.addon.clone(), key.to_owned());
+        app.host.places.send(ToHost::SetSecret { addon, name, value });
+        Answer::Yes
+    } else if is_no || modal.should_close() {
+        Answer::No
+    } else {
+        Answer::Open
+    }
+}
+
+/// "Remove Discord?": what it knows about clips stays, as the host keeps it.
+fn show_removal(app: &mut App, ctx: &Context) {
+    let Some((addon, stood)) = app.host.asks.removal.take() else { return };
+    let name = name_of(app, &addon);
+    let question = Question {
+        id: Id::unique(("remove an add-on", &addon)),
+        title: &t!("ask.remove.title", name),
+        lines: &[t!("ask.remove.why")],
+        yes: t!("addon.remove"),
+        is_destructive: true,
+        focus: Focus::No,
+        is_new: !stood,
+    };
+    match dialog::ask(ctx, &question) {
+        Answer::Open => app.host.asks.removal = Some((addon, true)),
+        Answer::Yes => {
+            app.host.places.send(ToHost::Remove { addon });
+            ctx.request_repaint();
+        }
+        Answer::No => ctx.request_repaint(),
+    }
+}
+
+/// The dialog of an add-on that opened last.
+fn show_sheet(app: &mut App, ctx: &Context) {
+    let has_question = !app.host.asks.questions.is_empty();
+    let Some(sheet) = app.host.asks.sheets.last() else { return };
+    let mut painter = Painter {
+        places: &app.host.places,
+        pictures: &mut app.pictures,
+        parts: &mut NoParts,
+    };
+    let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
+    let modal = dialog::show(ctx, Id::unique(("add-on dialog", sheet.ask)), dialog::WIDTH, |ui| {
+        ui.set_max_height(tallest);
+        dialog::title(ui, &sheet.title);
+        dialog::gap(ui);
+        painter.view(ui, &sheet.added, &About::None);
+        dialog::foot(ui, |ui| Button::secondary(t!("ask.close")).show(ui).clicked())
+    });
+    let escaped = !has_question
+        && modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    if modal.inner || escaped {
+        let ask = sheet.ask;
+        app.host.asks.sheets.pop();
+        done(app, ask);
+        ctx.request_repaint();
+    }
+}

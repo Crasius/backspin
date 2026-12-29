@@ -47,6 +47,7 @@ use ui_theme::theme::{self, Palette, icons, motion, style};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::toggles;
+use ui_view::Added;
 use ui_widgets::{focus, glyph};
 
 use ui_widgets::time_text;
@@ -164,6 +165,9 @@ pub fn own(name: &str) -> String {
     t!("quick.own", name)
 }
 
+/// Draws what an add-on shows in its row.
+pub type Own<'a> = &'a mut dyn FnMut(&mut Ui, &Added);
+
 /// What one frame of the popover did.
 pub struct Drawn {
     pub asked: Option<Asked>,
@@ -175,7 +179,7 @@ pub struct Drawn {
 pub fn show(
     ctx: &Context,
     owner: &Response,
-    (facts, settings): (&Facts, &mut SettingsPage),
+    (facts, settings, own): (&Facts, &mut SettingsPage, Own<'_>),
     by_keyboard: bool,
 ) -> Drawn {
     let palette = theme::palette(ctx);
@@ -204,7 +208,7 @@ pub fn show(
             .show(&mut room, |ui| {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(body.width(), body_height(facts)), Sense::hover());
-                if let Some(picked) = body_ui(ui, rect, (facts, settings), now) {
+                if let Some(picked) = body_ui(ui, rect, (facts, settings, &mut *own), now) {
                     asked = Some(picked);
                 }
             });
@@ -248,8 +252,8 @@ fn tiles_height(facts: &Facts) -> f32 {
 
 /// The body: the tiles, the line under them and the rows.
 fn body_height(facts: &Facts) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "ten rows")]
-    let rows = ROWS as f32 * ROW;
+    #[expect(clippy::cast_precision_loss, reason = "a dozen rows")]
+    let rows = (ROWS + facts.own.len()) as f32 * ROW;
     RING + tiles_height(facts) + tokens::MENU_PAD + RULE + rows
 }
 
@@ -420,7 +424,7 @@ fn record_card(ui: &mut Ui, rect: Rect, facts: &Facts) -> Option<bool> {
 fn body_ui(
     ui: &mut Ui,
     rect: Rect,
-    (facts, settings): (&Facts, &mut SettingsPage),
+    (facts, settings, own): (&Facts, &mut SettingsPage, Own<'_>),
     now: f64,
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
@@ -459,6 +463,13 @@ fn body_ui(
     let is_own = quick::is_microphone_own(settings, scope);
     if let Some(pick) = microphone_row(ui, next(), (facts, game.filter(|_| is_own)), &palette) {
         asked = Some(Asked::Microphone(pick));
+    }
+    for added in &facts.own {
+        let row = next();
+        let title = &added.contribution.title;
+        let label = if title.is_empty() { &added.addon_name } else { title };
+        let (label_end, _) = lead(ui, row, label, None, &palette);
+        own(&mut control_room(ui, row, label_end), added);
     }
     asked
 }

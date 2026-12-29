@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{ClipId as Id, Origin};
 use backspin_contract::link::About;
-use backspin_contract::place::{Place, WallFilter};
+use backspin_contract::place::{Kept, MomentFilter, Place, WallFilter};
 use bsp_i18n::t;
 use bsp_model::clip::{ClipKind, FacetKind, kinds};
 use egui::{Align, Layout, Rect, Ui};
@@ -92,9 +92,9 @@ fn wall_filter(page: &Page<'_>) -> WallFilter {
         }),
         only_favourites: filter.favourites,
         kept: filter.place.map(|place| match place {
-            Where::ThisPcOnly => (true, false),
-            Where::AlsoCopied => (true, true),
-            Where::OnlyCopy => (false, true),
+            Where::ThisPcOnly => Kept { is_here: true, has_copy: false },
+            Where::AlsoCopied => Kept { is_here: true, has_copy: true },
+            Where::OnlyCopy => Kept { is_here: false, has_copy: true },
         }),
         session: session.collect(),
         ..WallFilter::default()
@@ -103,13 +103,13 @@ fn wall_filter(page: &Page<'_>) -> WallFilter {
 
 /// "3K" is at least three of the kind it counts; any other moment is one of its own. What a kind
 /// counts is read from the clips the wall shows, which all have the moment.
-fn at_least(page: &Page<'_>, moment: &Moment) -> (String, u32) {
+fn at_least(page: &Page<'_>, moment: &Moment) -> MomentFilter {
     let counted = page.order().into_iter().find_map(|clip| {
         kinds::find(&page.model.entry(clip)?.sidecar.kinds, &moment.kind)?.streak_of.clone()
     });
     match (counted, moment.value) {
-        (Some(counted), Some(count)) => (counted, count),
-        _ => (moment.kind.clone(), 1),
+        (Some(kind), Some(at_least)) => MomentFilter { kind, at_least },
+        _ => MomentFilter { kind: moment.kind.clone(), at_least: 1 },
     }
 }
 

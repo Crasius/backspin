@@ -17,7 +17,7 @@ use backspin_contract::Blob;
 use backspin_contract::clip::{mins, secs};
 use backspin_contract::op::FaultKind;
 use backspin_contract::storage::{
-    self as said, Check, Doing, StorageOp, StorageState, Target as Said, Upload,
+    self as said, Check, Doing, Failed, StorageOp, StorageState, Target as Said, Upload,
 };
 use bsp_addon::message::status::Space;
 use bsp_cloud::gate::WaitReason;
@@ -239,7 +239,10 @@ impl PlaceDesk {
             waiting: overview.queued.map(count),
             stored: overview.stored.map(count),
             run: overview.run.as_ref().map(upload),
-            failed: failed.map(|own| (count(own.clips + own.details), own.why.clone())),
+            failed: failed.map(|own| Failed {
+                clips: count(own.clips + own.details),
+                because: own.why.clone(),
+            }),
             speed: speed.map(|speed| speed.as_bps() / 1_000_000).filter(|_| self.is_networked),
         }
     }

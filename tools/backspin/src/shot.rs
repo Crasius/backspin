@@ -71,7 +71,7 @@ fn draw(own: &Project, shot: Shot, is_light: bool, folder: &Path, name: &str) ->
     let added =
         Added { addon: own.package.id.clone(), addon_name: own.package.name.clone(), contribution };
     let stage = Stage {
-        places: Places::new(Box::new(Answers::with(shot.content)), Box::new(NothingKept)),
+        places: Places::new(Box::new(Answers::with(&shot.content)), Box::new(NothingKept)),
         added,
         art: Art { folder: own.folder.clone(), made: HashMap::new() },
         parts: Stand,
@@ -116,6 +116,11 @@ impl Stage {
     }
 }
 
+/// A count of tiles as a factor of points.
+fn points(count: usize) -> f32 {
+    u16::try_from(count).unwrap_or(u16::MAX).into()
+}
+
 /// The host's side: whatever is asked for is the one view.
 struct Answers {
     content: Blob,
@@ -123,8 +128,8 @@ struct Answers {
 }
 
 impl Answers {
-    fn with(content: Content) -> Self {
-        Self { content: Blob(encode(&content)), waiting: RefCell::default() }
+    fn with(content: &Content) -> Self {
+        Self { content: Blob(encode(content)), waiting: RefCell::default() }
     }
 }
 
@@ -198,7 +203,7 @@ impl Parts for Stand {
         let from = ui.max_rect().min;
         for at in 0..if in_one_line { clips.len().min(across) } else { clips.len() } {
             let step = CLIP + Vec2::splat(gap);
-            let place = [at % across, at / across].map(|own| f32::from(own as u16));
+            let place = [at % across, at / across].map(points);
             let rect = Rect::from_min_size(from + vec2(place[0], place[1]) * step, CLIP);
             let shade = 40 + u8::try_from(at % 5 * 9).unwrap_or(0);
             ui.painter().rect_filled(rect, tokens::RADIUS_TILE, Color32::from_rgb(shade, 60, 84));
@@ -213,7 +218,7 @@ impl Parts for Stand {
         width: f32,
     ) -> f32 {
         let lines = if in_one_line { 1 } else { clips.len().div_ceil(columns(width, 12.0)) };
-        f32::from(lines as u16) * (CLIP.y + 12.0)
+        points(lines) * (CLIP.y + 12.0)
     }
 
     fn player(&mut self, ui: &mut Ui, _: ClipId) {

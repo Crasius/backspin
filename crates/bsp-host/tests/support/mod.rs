@@ -102,7 +102,9 @@ impl Place {
     /// An app that reads nothing until the sender is dropped.
     pub fn stalling_app(&self) -> (App, Sender<()>) {
         let (reads_on, stalls) = channel();
-        let app = App::connect_with(&self.pipe, Who::App, move || drop(stalls.recv()));
+        let app = App::connect_with(&self.pipe, Who::App, move || {
+            let _reads_on = stalls.recv();
+        });
         (app.expect("the host is there"), reads_on)
     }
 }

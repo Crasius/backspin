@@ -399,7 +399,7 @@ impl Runner {
             ToAddon::Call { method, .. } => method,
             ToAddon::Setup => "setup",
             ToAddon::Done { .. } | ToAddon::Progress { .. } => "after a wait",
-            ToAddon::Hide(_) | ToAddon::Changed(_) => "after a change",
+            ToAddon::Hide(_) | ToAddon::Changed(_) | ToAddon::Newer => "after a change",
         }
     }
 
@@ -558,9 +558,7 @@ fn subject(about: About, clips: &Clips) -> Option<Subject> {
             let clips = clips.of_game(&game).map(|held| held.clip.clone()).collect();
             Subject::Library { game, clips }
         }
-        #[expect(clippy::cast_precision_loss, reason = "a picture's size in points")]
         About::Frames { clip: id, size, from, step_us, count } => {
-            let size = size.map(|own| own as f32);
             Subject::Frames { clip: clip(id)?, size, from, step_us, count }
         }
         About::Shown(key) => Subject::Shown(key),

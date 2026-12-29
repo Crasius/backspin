@@ -5,7 +5,7 @@ You know most of this already. The names differ, and several steps are gone beca
 | Prism and WPF | Here | What is different |
 |---|---|---|
 | `IModule.RegisterTypes`, `OnInitialized` | `Addon::setup` | One method. It also makes the package's description, so there is no manifest |
-| `RegisterViewWithRegion("Side", typeof(X))` | `app.player_panel("X", Self::x)` | Each region is a method with the arguments that belong there; the editor lists them after `app.` |
+| `RegisterViewWithRegion("Side", typeof(X))` | `app.player_panel("X", Self::x)` | A view that returns `None` is not there at all. Each region is a method with the arguments that belong there; the editor lists them after `app.` |
 | `prism:RegionManager.RegionName="Tips"` | `app.opens("tips")` and `region("tips")` in the view | Others fill it with `app.region("your-add-on/tips", Self::view)` |
 | `RegionContext` | `region("tips").about(&id)` | It arrives as a typed argument: `fn view(&self, id: MatchId) -> View` |
 | `[ObservableProperty]`, `INotifyPropertyChanged` | `State<T>` | Whoever reads it is drawn again. There is no name to raise and no binding path to mistype |
@@ -18,7 +18,7 @@ You know most of this already. The names differ, and several steps are gone beca
 | `IContainerProvider`, constructor injection | `inject::<Riot>()` | One instance for each add-on, made at its first use |
 | An interface shared by modules | `#[interface("name/1")]` trait | `app.provide::<Tags>()` on one side, `Tags.add(..).await?` on the other |
 | `IDialogService.ShowDialog` | `sheet::open("Title", MySheet { .. })` | The sheet is a struct with a view; closing it ends what it was doing |
-| `INavigationService` | `app::open(..)`, `app::open_page("week")` | |
+| `INavigationService` | `app::open_clip(id)`, `app::open_page("week")`, `app::open(..)` for anything else | |
 | `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
 | `Dispatcher.Invoke` | Nothing | An add-on is one thread. After an `await` you are where you were |
 | `CancellationToken` | Nothing | Dropping work cancels it, and closing a sheet drops what it ran |

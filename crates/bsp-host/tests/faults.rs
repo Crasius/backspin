@@ -8,12 +8,12 @@ mod support;
 use std::time::Duration;
 
 use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
-use backspin_contract::message::ViewId;
+use backspin_contract::message::{FromAddon, Level, ViewId};
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
 use bsp_host::{Host, Seams};
-use bsp_wasm::Limits;
-use support::module::{page, showing};
+use bsp_wasm::{Engine, Limits};
+use support::module::{Module, page, showing};
 use support::{App, Place};
 
 fn started(place: &Place, limits: Limits, size: usize, act: &str) -> (Host, App) {
@@ -108,4 +108,18 @@ fn a_flood_costs_the_app_the_newest_of_a_view_and_the_others_nothing() {
     // Whatever the clicks showed comes before what is asked for after them.
     app.show(2, "bad", "page", About::None);
     app.shown(2);
+}
+
+#[test]
+fn a_package_is_not_made_when_one_of_its_views_stops_or_writes() {
+    let engine = Engine::new().unwrap();
+    let made = |code: &str, answer: Vec<FromAddon>| {
+        let module = Module::new(page()).on("Show", code, answer).made();
+        engine.try_out(&module).map_err(|error| error.to_string())
+    };
+    assert_eq!(made("", Vec::new()), Ok(page()));
+    let stops = made("unreachable", Vec::new()).unwrap_err();
+    assert!(stops.contains("`page`: it stopped"), "{stops}");
+    let line = FromAddon::Log { level: Level::Error, text: "a view only reads".to_owned() };
+    assert_eq!(made("", vec![line]), Err("`page`: a view only reads".to_owned()));
 }

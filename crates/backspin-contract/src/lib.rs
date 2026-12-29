@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bytes;
 pub mod clip;
 pub mod drawing;
 pub mod icons;
@@ -99,15 +100,38 @@ impl std::fmt::Display for Malformed {
 
 impl std::error::Error for Malformed {}
 
-/// `value` as bytes of the contract. No type of the contract can fail to encode: none has a map
-/// with a key that is no text, and none refuses itself.
+/// `value` as bytes of the contract, for the contract's own types, which can all be written. What
+/// somebody else declared goes through [`try_encode`].
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> Vec<u8> {
-    rmp_serde::to_vec_named(value).unwrap_or_default()
+    bytes::write(value).expect("a type of the contract refuses nothing")
+}
+
+/// `value` as bytes. It fails only when the type itself refuses to be written; an error is an
+/// error then, never an empty value.
+pub fn try_encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Malformed> {
+    bytes::write(value).map_err(|error| Malformed(error.into_text()))
 }
 
 /// The value the bytes hold.
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Malformed> {
-    rmp_serde::from_slice(bytes).map_err(|error| Malformed(error.to_string()))
+    bytes::read(bytes).map_err(|error| Malformed(error.into_text()))
+}
+
+/// The name of the variant an enum's value is, as its bytes have it; nothing for another type.
+pub fn name_of<T: Serialize + ?Sized>(value: &T) -> String {
+    let encoded = try_encode(value).unwrap_or_default();
+    let name = match encoded.as_slice() {
+        // With data it is the key of a map of one entry.
+        [0x81, rest @ ..] => rest,
+        all => all,
+    };
+    match name {
+        [mark @ 0xa0..=0xbf, rest @ ..] => {
+            let name = rest.get(..usize::from(mark & 0x1f)).unwrap_or_default();
+            String::from_utf8_lossy(name).into_owned()
+        }
+        _ => String::new(),
+    }
 }
 
 /// Whether a value is its type's default, so it need not travel.

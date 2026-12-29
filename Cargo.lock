@@ -572,6 +572,7 @@ version = "0.7.3"
 dependencies = [
  "rmp-serde",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

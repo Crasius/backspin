@@ -47,9 +47,18 @@ impl<'de> Deserialize<'de> for ClipId {
             let text = String::deserialize(deserializer)?;
             return text.parse().map_err(serde::de::Error::custom);
         }
-        let Blob(bytes) = Blob::deserialize(deserializer)?;
-        let bytes = bytes.try_into().map_err(|_| serde::de::Error::custom("not a clip's id"))?;
-        Ok(Self(u128::from_be_bytes(bytes)))
+        struct Read;
+        impl serde::de::Visitor<'_> for Read {
+            type Value = ClipId;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a clip's id")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<ClipId, E> {
+                let id = bytes.try_into().map_err(|_| E::invalid_length(bytes.len(), &self))?;
+                Ok(ClipId(u128::from_be_bytes(id)))
+            }
+        }
+        deserializer.deserialize_bytes(Read)
     }
 }
 

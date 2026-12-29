@@ -137,12 +137,24 @@ pub struct Setting {
 pub enum SettingKind {
     #[default]
     Switch,
-    Number { min: f64, max: f64, step: f64, unit: String },
-    Text { placeholder: String },
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: String,
+    },
+    Text {
+        placeholder: String,
+    },
     /// Kept by Windows; the add-on never sees the value.
-    Secret { placeholder: String },
+    Secret {
+        placeholder: String,
+    },
     /// One of the variants of an enum: its names, and what the user reads.
-    Choice { values: Vec<String>, choices: Vec<Choice> },
+    Choice {
+        values: Vec<String>,
+        choices: Vec<Choice>,
+    },
     Folder,
     Key,
 }

@@ -449,7 +449,7 @@
     "failed": "Retention could not delete clips: {error}.",
     "deleted": "Retention deleted {count, plural, one {1 clip} other {{count} clips}} ({freed}): {why}.",
     "kept": "Retention left {count, plural, one {1 clip} other {{count} clips}} in place: Windows kept the files, another program may have them open.",
-    "old": "{old} older than {days}\u00a0days",
+    "old": "{old} older than {days} days",
     "over": "{over} over their storage budget"
   },
   "split": {
@@ -537,7 +537,9 @@
       "make_clips": "Add new clips",
       "delete_clips": "Delete clips",
       "record": "Start and stop recordings",
-      "game": "Notice what happens in the game"
+      "game": "Notice what happens in the game",
+      "storage": "Copy clips to the place you set up",
+      "input": "See your recorded keys and mouse moves"
     },
     "stopped": "Stopped. It starts again when you need it.",
     "paused": "Stopped several times and is paused.",
@@ -560,7 +562,9 @@
     "foot": "{needs} · Version {version}",
     "program_ended": "Its program ended.",
     "no_answer": "Its program did not answer.",
-    "jobs": "Add-ons at work"
+    "jobs": "Add-ons at work",
+    "look": "Use the add-on's own colours",
+    "look_where": "On its pages, dialogs and panels"
   },
   "ask": {
     "from": "From the add-on {name}",
@@ -577,7 +581,8 @@
       "clip": "“{clip}”, {size}, leaves this PC.",
       "clips": "{count, plural, one {{count} clip} other {{count} clips}}, {size}, will leave this PC.",
       "from_now_on": "After this, {name} sends to {to} without asking.",
-      "yes": "Send"
+      "yes": "Send",
+      "as_set_up": "Clips go there as you set it up."
     },
     "secret": {
       "title": "{name} needs: {what}",

@@ -61,8 +61,9 @@ fn videos_in(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The user picks "Move to NAS" in the clip's menu; how it ended.
-fn moves_clip(pipe: &str) -> Result<(), String> {
+/// The user picks "Move to NAS" in the clip's menu; how it ended. `is_new`: until its video is
+/// there too, which the storage tells as a change of the clip.
+fn moves_clip(pipe: &str, is_new: bool) -> Result<(), String> {
     use bsp_addon::message::{FromAddon, ToAddon};
     let (seen, events) = channel();
     let app = AddonClient::connect(pipe, move |event| {
@@ -72,14 +73,17 @@ fn moves_clip(pipe: &str) -> Result<(), String> {
     let clip = Some(bsp_model::ids::ClipId::from_u128(CLIP).to_string());
     let action = UPLOAD_NOW.to_owned();
     app.send(&ToAddon::Invoke { job: 1, action, clip, choice: None }).unwrap();
-    loop {
+    let (mut is_taken, mut is_there) = (false, !is_new);
+    while !(is_taken && is_there) {
         match events.recv().expect("the storage is there") {
-            AddonEvent::Notice(FromAddon::Done { .. }) => return Ok(()),
+            AddonEvent::Notice(FromAddon::Done { .. }) => is_taken = true,
+            AddonEvent::Notice(FromAddon::ClipChanged { .. }) => is_there = true,
             AddonEvent::Notice(FromAddon::Failed { sentence, .. }) => return Err(sentence),
             AddonEvent::Notice(_) => {}
             AddonEvent::Disconnected(reason) => panic!("the storage left: {reason:?}"),
         }
     }
+    Ok(())
 }
 
 /// Waits for the question whether clips may go somewhere; its number and the place.
@@ -143,7 +147,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
     is_there(&app);
-    moves_clip(&pipe).unwrap();
+    moves_clip(&pipe, true).unwrap();
     assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
     drop(first);
 
@@ -154,7 +158,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     is_there(&app);
-    assert!(moves_clip(&pipe).is_ok());
+    assert!(moves_clip(&pipe, false).is_ok());
 }
 
 /// A service that signs users in and answers a page, each request with the next prepared answer.
@@ -318,6 +322,6 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     let state = app.state("network-share", |own| own.storage.is_some());
     assert_eq!(state.storage.as_deref(), Some("share"));
     page(&app, "It works");
-    moves_clip(&pipe).unwrap();
+    moves_clip(&pipe, true).unwrap();
     assert_eq!(videos_in(&nas).len(), 1);
 }

@@ -1,0 +1,79 @@
+//! What a view is about, kept as the host tells it: clips that come ahead of a long list, and
+//! those of it that are different by now (`ToAddon::Ahead`, `ToAddon::Update`).
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+use backspin_contract::clip::{Clip, ClipId};
+use backspin_contract::place::Subject;
+
+fn clips_of(subject: &mut Subject) -> Option<&mut Vec<Clip>> {
+    match subject {
+        Subject::Clips(clips) | Subject::Library { clips, .. } | Subject::Wall { clips, .. } => {
+            Some(clips)
+        }
+        _ => None,
+    }
+}
+
+/// Puts the clips that came ahead before those of the subject.
+pub(crate) fn join(ahead: Vec<Clip>, subject: &mut Subject) {
+    if let Some(clips) = clips_of(subject) {
+        let last = std::mem::replace(clips, ahead);
+        clips.extend(last);
+    }
+}
+
+/// Puts `new` in the place of the clips of their ids, one the subject does not have where its time
+/// puts it, and takes out those of `gone`.
+pub(crate) fn update(subject: &mut Subject, new: Vec<Clip>, gone: &[ClipId]) {
+    let Some(clips) = clips_of(subject) else { return };
+    if !gone.is_empty() {
+        let gone: BTreeSet<&ClipId> = gone.iter().collect();
+        clips.retain(|clip| !gone.contains(&clip.id));
+    }
+    let mut new: BTreeMap<ClipId, Clip> = new.into_iter().map(|clip| (clip.id, clip)).collect();
+    for own in clips.iter_mut() {
+        if new.is_empty() {
+            return;
+        }
+        if new.get(&own.id).is_some_and(|clip| clip.created == own.created)
+            && let Some(clip) = new.remove(&own.id)
+        {
+            *own = clip;
+        }
+    }
+    // What is left is new, or stands at another time by now.
+    clips.retain(|own| !new.contains_key(&own.id));
+    for clip in new.into_values() {
+        let place = |own: &Clip| Reverse((own.created, own.id));
+        let at = clips.partition_point(|own| place(own) < place(&clip));
+        clips.insert(at, clip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use backspin_contract::clip::Time;
+
+    use super::*;
+
+    fn clip(id: u128, title: &str) -> Clip {
+        let created = Time(i64::try_from(id).unwrap_or_default());
+        Clip { id: ClipId(id), created, title: title.to_owned(), ..Clip::default() }
+    }
+
+    #[test]
+    fn a_change_leaves_a_list_as_if_it_had_come_whole() {
+        let mut subject = Subject::Clips(vec![clip(5, "a"), clip(3, "b")]);
+        join(vec![clip(9, "c"), clip(7, "d")], &mut subject);
+
+        let later = Clip { created: Time(8), ..clip(5, "a") };
+        let new = vec![clip(3, "other"), clip(6, "new"), clip(10, "newest"), later];
+        update(&mut subject, new, &[ClipId(7)]);
+
+        let Subject::Clips(clips) = subject else { return };
+        let now: Vec<_> = clips.iter().map(|own| (own.id.0, own.title.as_str())).collect();
+        assert_eq!(now, [(10, "newest"), (9, "c"), (5, "a"), (6, "new"), (3, "other")]);
+    }
+}

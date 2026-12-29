@@ -1,7 +1,7 @@
 # Builds Backspin 2 as it is in this checkout and starts it beside the installed one:
 #
 #   pwsh -File scripts/v2.ps1                 build what changed, then start the app
-#   pwsh -File scripts/v2.ps1 -Recorder       its recorder too (it records beside the installed one)
+#   pwsh -File scripts/v2.ps1 -Recorder       its recorder too
 #   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew: the invented library and the first screen
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
@@ -10,6 +10,10 @@
 # and windows are its own: `%APPDATA%\Backspin-v2`, `%LOCALAPPDATA%\Backspin-v2` and
 # `Videos\Backspin-v2`. The installed Backspin goes on as if this were not there, and only programs
 # that run from `dist\v2` are ever stopped.
+#
+# Its recorder leaves the installed one's keys and pipes alone, but it records every game it sees. So
+# it runs only when you ask for it, here or with "Start recorder" in the app: beside the installed
+# recorder a game would be recorded twice, so quit that one before you play.
 #
 # The library is invented (tools/demo-library): videos a program draws and matches nobody played.
 # The first start draws it, which takes about a minute; later ones leave it alone. Which add-ons are
@@ -131,7 +135,12 @@ if ($NoStart) {
     Step "Ready in $dist"
     exit 0
 }
-if ($Recorder) { Start-Process (Join-Path $dist 'Backspin Recorder.exe') }
+if ($Recorder) {
+    Start-Process (Join-Path $dist 'Backspin Recorder.exe')
+    $installed = @(Get-Process 'Backspin Recorder' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and -not $_.Path.StartsWith("$dist\", [StringComparison]::OrdinalIgnoreCase) })
+    if ($installed) { Write-Host '  The installed recorder runs too: quit one of them before you play, or a game is recorded twice.' -ForegroundColor Yellow }
+}
 Start-Process (Join-Path $dist 'Backspin.exe')
 Step 'Backspin 2 is starting. Its first screen asks what it should do; -NewLibrary has it ask again.'
+if (-not $Recorder) { Write-Host '  Its recorder does not run: -Recorder starts it, or "Start recorder" in the app.' }
 Write-Host '  An add-on of your own: cd addons; .\backspin new my-addon'

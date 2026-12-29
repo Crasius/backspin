@@ -8,7 +8,7 @@
 //! - **Open** makes the folder when no export made it yet and asks the shell to open it.
 //! - **Empty** asks first, naming the count, the size and the folder and saying that they are
 //!   deleted permanently, with Cancel focused; its files are deleted for good
-//!   (`crate::export_folder`, module doc), outside the app's Undo, as a clip's delete asks too
+//!   (`crate::disk::export_folder`, module doc), outside the app's Undo, as a clip's delete asks too
 //!   (rule `ui`). A file that stayed is named under the card with Open folder.
 
 use std::path::PathBuf;

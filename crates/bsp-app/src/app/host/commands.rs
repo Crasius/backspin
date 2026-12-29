@@ -28,7 +28,8 @@ use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row;
 use ui_widgets::{elide, glyph};
 
-use super::{contract_id, key_text};
+use super::contract_id;
+use super::keys::text;
 use crate::app::nav::{Move, Page, Section};
 use crate::app::{App, actions};
 
@@ -98,7 +99,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         return;
     }
     let is_pressed = |added: &Rc<Added>| {
-        let key = added.contribution.key.as_deref().and_then(key_text::read);
+        let key = added.contribution.key.as_deref().and_then(text::read);
         key.is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
     };
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
@@ -167,7 +168,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
     for section in Section::ALL {
         page(section.label(), icons::GEAR, settings, None, Page::Settings(section));
     }
-    page(super::list::TITLE.get(), icons::STACK, settings, None, Page::Addons);
+    page(super::manage::list::TITLE.get(), icons::STACK, settings, None, Page::Addons);
     entries
 }
 

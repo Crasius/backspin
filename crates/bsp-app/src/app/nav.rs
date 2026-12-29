@@ -10,7 +10,7 @@
 //!
 //! # Add-ons
 //! The settings' sidebar ends with Add-ons, the list of the installed add-ons ([`Page::Addons`],
-//! `host::list`), and under it one item per page an add-on brings into the settings
+//! `host::manage`), and under it one item per page an add-on brings into the settings
 //! ([`Page::OwnSettings`], `host::pages`). They are history entries like the sections.
 //!
 //! # Settings sections
@@ -50,7 +50,7 @@ pub enum Page {
     Own(Slot),
     /// An add-on's page in the settings (`host::pages`).
     OwnSettings(Slot),
-    /// One add-on: what it adds, may do and needs (`host::details`).
+    /// One add-on: what it adds, may do and needs (`host::manage::details`).
     OneAddon(Slot),
 }
 

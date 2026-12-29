@@ -258,7 +258,7 @@ impl AppPaths {
         self.addon_data_dir(id).join("pictures").join(crate::packages::file_name(name))
     }
 
-    /// What the add-ons' views showed last, a cache of the app (`bsp-app`, `host::kept`).
+    /// What the add-ons' views showed last, a cache of the app (`bsp-app`, `host::line::kept`).
     pub fn addon_views_dir(&self) -> PathBuf {
         self.local.join("cache").join("addon-views")
     }

@@ -4,41 +4,32 @@
 //! No add-on code runs here, and nothing here waits: a page asks a place in the frame it draws
 //! ([`ui_view::places`]) and gets what the add-on showed last.
 //!
-//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it; [`pipe`]
-//!   is the real one.
-//! - [`kept`]: what pages showed last, on the disk, so the first frame is whole.
-//! - [`list`] and [`details`]: the Add-ons page. [`sentences`] has its words, [`values`] draws
-//!   an add-on's settings with the settings pages' own rows.
+//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it, and what
+//!   pages showed last.
+//! - [`manage`]: the Add-ons page.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
-//!   game's page.
+//!   game's page, and the games add-ons bring.
 //! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views.
 //! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
-//! - [`commands`]: the command search (Ctrl+K) and the add-ons' keys.
-//! - [`brought`]: the games they bring. [`first`]: the first start.
+//! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
+//! - [`first`]: the first start.
 
 pub mod asks;
-pub mod brought;
 pub mod commands;
-pub mod details;
 #[cfg(test)]
 pub mod fake;
 pub mod first;
 pub mod games;
 pub mod jobs;
-pub mod kept;
-pub mod key_text;
 pub mod keys;
 pub mod line;
-pub mod list;
+pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
-pub mod pipe;
-pub mod sentences;
 mod storages;
-pub mod values;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,9 +42,11 @@ use egui::Context;
 use ui_theme::theme::{icons, look};
 use ui_view::{Added, For, Kept, Looks, Places};
 
-use self::line::{Line, State};
-use self::list::Asked;
-use self::values::Changed;
+use self::games::brought::{self, Brought};
+use self::line::{Line, State, kept, pipe};
+use self::manage::details;
+use self::manage::list::Asked;
+use self::manage::values::Changed;
 use super::App;
 use super::nav::{Move, Page, Section};
 
@@ -123,7 +116,7 @@ pub struct Host {
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
     /// The games they bring.
-    pub brought: brought::Brought,
+    pub brought: Brought,
     /// Whether the line stood in the last pass.
     was_up: bool,
     /// The language the host was told.
@@ -147,7 +140,7 @@ impl Host {
             first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
             looks: Looks::default(),
-            brought: brought::Brought::new(parts.programs),
+            brought: Brought::new(parts.programs),
             was_up: false,
             told: None,
             keys: keys::Keys::default(),

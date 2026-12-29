@@ -26,8 +26,8 @@ use ui_widgets::layout::panel::{self, Rows, card};
 use ui_widgets::{focus, glyph};
 
 use super::list::{self, Asked};
-use super::values;
-use super::{line::State, sentences};
+use super::{sentences, values};
+use crate::app::host::line::State;
 
 /// The gap between the back arrow and its word.
 const BACK_GAP: f32 = tokens::GAP_6;

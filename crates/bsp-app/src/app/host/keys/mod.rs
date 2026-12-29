@@ -15,6 +15,8 @@
 //!
 //! The choice is kept as the contract writes keys, by the action's name; an empty one is "no key".
 
+pub mod text;
+
 use std::collections::HashMap;
 
 use backspin_contract::link::AddonState;
@@ -26,8 +28,7 @@ use ui_settings::AddonKey;
 use ui_settings::logic::hotkeys;
 use ui_theme::keys::virtual_key;
 
-use super::details::piece_key;
-use super::key_text;
+use super::manage::details::piece_key;
 use crate::app::App;
 
 /// The keys the app reads on the wall and on every page.
@@ -141,7 +142,7 @@ pub fn follow(app: &mut App, is_new: bool) {
     let mut keys = HashMap::new();
     for line in &lines {
         for piece in &line.pieces {
-            keys.insert(piece.clone(), line.key.and_then(key_text::written));
+            keys.insert(piece.clone(), line.key.and_then(text::written));
         }
     }
     let refused = app.host.keys.refused.clone();
@@ -178,7 +179,7 @@ pub fn take(app: &mut App) {
     let refused = key.and_then(|key| match taken(own, key, line.is_everywhere) {
         Some(name) => Some(used_by(&name, key)),
         // The app itself hears no mouse button and no Windows key.
-        None if key.modifiers.contains(Held::WIN) || key_text::written(key).is_none() => {
+        None if key.modifiers.contains(Held::WIN) || text::written(key).is_none() => {
             Some(t!("addon_keys.no", key = key.label()))
         }
         None => None,
@@ -186,7 +187,7 @@ pub fn take(app: &mut App) {
     if refused.is_none() {
         let chosen = &mut app.ui_state.addon_keys;
         chosen.retain(|(action, _)| *action != id);
-        chosen.insert(0, (id.clone(), key.and_then(key_text::written).unwrap_or_default()));
+        chosen.insert(0, (id.clone(), key.and_then(text::written).unwrap_or_default()));
     }
     app.host.keys.refused = refused.map(|why| (id, why));
 }
@@ -215,7 +216,7 @@ fn taken(own: &HotkeySettings, key: Hotkey, is_everywhere: bool) -> Option<Strin
 fn asked(all: &[Contribution], piece: &Contribution) -> Option<Hotkey> {
     let same = all.iter().filter(|other| other.action() == piece.action());
     let mut keys = std::iter::once(piece).chain(same).filter_map(|own| own.key.as_deref());
-    keys.find_map(key_text::hotkey)
+    keys.find_map(text::hotkey)
 }
 
 /// Every thing with a key of the add-ons that are on, in their order, and who has it (module doc).
@@ -266,7 +267,7 @@ fn lines(
     for at in order {
         let line = &lines[at];
         let wanted = match choice(line) {
-            Some(choice) => key_text::hotkey(&chosen[choice].1),
+            Some(choice) => text::hotkey(&chosen[choice].1),
             None => Some(line.asked),
         };
         let Some(key) = wanted else { continue };
@@ -307,7 +308,7 @@ mod tests {
             chosen.iter().map(|(piece, key)| ((*piece).to_owned(), (*key).to_owned())).collect();
         let lines = lines(addons, &[], &chosen, &HotkeySettings::default());
         let said = lines.iter().map(|line| {
-            let key = line.key.and_then(key_text::written).unwrap_or_default();
+            let key = line.key.and_then(text::written).unwrap_or_default();
             let used = line.used_by.as_ref().map(|(_, name)| format!(" used by {name}"));
             format!("{}: {key}{}", line.title, used.unwrap_or_default())
         });

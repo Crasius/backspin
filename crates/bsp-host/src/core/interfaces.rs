@@ -38,6 +38,7 @@ pub(super) struct Call {
     pub(super) provider: String,
 }
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for calls between add-ons")]
 impl Core {
     /// The game's add-on says what the recorder heard means.
     pub(super) fn heard(&mut self, client: ClientId, ask: u64, game: &str, data: Blob) {

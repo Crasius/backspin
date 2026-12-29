@@ -18,6 +18,7 @@ use crate::library::ClipsChanged;
 use crate::runner::mail::Letter;
 use crate::work::{Cancel, Key};
 
+#[expect(clippy::multiple_inherent_impl, reason = "the core's part for clips and games")]
 impl Core {
     /// Whether a game runs; one that closed only has its last clips written.
     fn is_playing(&self) -> bool {

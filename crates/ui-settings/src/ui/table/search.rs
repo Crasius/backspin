@@ -1,6 +1,6 @@
 //! The sidebar's search (it filters across all pages from the same row definitions): while "Search
 //! settings" holds a word, the area beside the sidebar shows every row of the table
-//! (`super::table`) whose words hold every word of the query, in the pages' order, each group under
+//! ([`super`]) whose words hold every word of the query, in the pages' order, each group under
 //! its page's and its own name. The rows are the pages' own rows, live: a switch found here
 //! switches the setting, and About's Activity opens the activity log. A game page's rows show with
 //! Open instead, since they belong to a game (Open shows the page and empties the search). The
@@ -10,10 +10,10 @@ use bsp_i18n::{Text, t, text};
 use egui::Ui;
 use ui_theme::theme::tokens;
 
-use super::bind;
-use super::card::{self, Words};
-use super::table::{self, GroupDef, RowDef};
+use super::{GroupDef, RowDef};
 use crate::page::{Action, Page, SettingsPage};
+use crate::ui::card::{self, Words};
+use crate::ui::{bind, controls, table};
 
 const EMPTY_HINT: Text = text!("search.hint");
 
@@ -47,7 +47,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) 
             continue;
         }
         if found {
-            ui.add_space(super::LINE_GAP);
+            ui.add_space(crate::ui::LINE_GAP);
         }
         found = true;
         let title = format!("{}, {}", group.page.label(), group.title.get());
@@ -86,11 +86,7 @@ fn open_row(
     let to = group.page;
     let words = Words::new(&label, hint.as_deref());
     let open = card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
-        super::controls::button(
-            ui,
-            t!("button.open"),
-            &t!("search.open", page = to.label(), row = &label),
-        )
+        controls::button(ui, t!("button.open"), &t!("search.open", page = to.label(), row = &label))
     });
     if open {
         page.request(Action::Open(to));

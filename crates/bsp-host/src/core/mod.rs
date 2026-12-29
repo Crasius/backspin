@@ -281,6 +281,10 @@ pub(crate) fn clock() -> Timestamp {
     QpcClock.now()
 }
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "the core's own; the others stand by topic beside it"
+)]
 impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {

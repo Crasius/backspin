@@ -20,7 +20,7 @@ pub(crate) fn has_rows(page: &SettingsPage, group: &GroupDef) -> bool {
 /// in hardware: what is not offered is not there, greyed or otherwise, and the search does not find
 /// it. The places' row shows only while a place can be picked, the move's only while the shell hands
 /// one over. On the pages of all games: every other row but "Keep it in", which shows only on an
-/// SSD (`crate::drive`), and "Own look for this game". On a game's page: the rows of the fields a game
+/// SSD (`crate::disk::drive`), and "Own look for this game". On a game's page: the rows of the fields a game
 /// can own and the input overlay, so neither "Keep it in" (a choice per drive), the graphics
 /// card (one for every game) nor the rows that set nothing (the game sound, the microphone test).
 pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {

@@ -43,7 +43,7 @@ use ui_widgets::controls::{buttons, chips};
 use ui_widgets::layout::panel;
 
 use super::{CARD_MIN, COLUMN_GAP, columns};
-use crate::export_folder::FolderReader;
+use crate::disk::export_folder::FolderReader;
 use crate::logic::fields::{Field, Tone};
 use crate::page::SettingsPage;
 use crate::save::When;
@@ -70,7 +70,7 @@ pub(crate) struct ExportView {
     pub drag: Option<usize>,
     /// Where the folder picker's answer arrives while it stands open (Change).
     pub picking: Option<Receiver<PickedFolder>>,
-    /// The Exports folder's use and its Empty (`crate::export_folder`).
+    /// The Exports folder's use and its Empty (`crate::disk::export_folder`).
     pub folder: FolderReader,
     /// Empty's question: open, and whether it opened this frame.
     pub asking: Option<bool>,

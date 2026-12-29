@@ -136,7 +136,7 @@ fn tips(&self, id: MatchId) -> View {
 - `app.on(Self::saved)` hears an event: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
 - `app.provide::<Tags>()` does something for other add-ons, `app.needs::<Tags>()` cannot do without it.
 - `app.theme(Theme::dark([..]))` brings colours for your own pages.
-- `app.works_in_background()` keeps it awake while no window is open.
+- `app.works_in_background()` keeps it awake while no window is open, as long as the recorder runs.
 
 ## Names that stay
 

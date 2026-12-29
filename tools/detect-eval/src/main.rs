@@ -13,7 +13,7 @@
 //!
 //! `--profile` names a game's shipped HUD profile by its id (`the-finals`, its first HUD
 //! language) or its id and a language (`the-finals/en`), or a profile folder (a development copy,
-//! or the shipped one, `crates/game-the-finals/hud/en`); the maintenance commands need the
+//! or the shipped one, `addons/the-finals/game/hud/en`); the maintenance commands need the
 //! folder. Every clip of `--clips` with a label file is
 //! evaluated over the label file's window. Defaults: a warm-up of 3 s, 10 frames per second (the
 //! detector rate), a match within 1.5 s. `--sheets none` writes no contact sheets: a tuning run

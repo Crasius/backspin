@@ -22,6 +22,7 @@
 
 mod storage;
 
+use bsp_i18n::t;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -926,7 +927,7 @@ impl Core {
     fn recorder_gone(&mut self) {
         let keys: Vec<Key> = self.orders.values().cloned().collect();
         for key in keys {
-            self.finish(&key, Err(fault(FaultKind::Unreachable, "The recorder ended")));
+            self.finish(&key, Err(fault(FaultKind::Unreachable, t!("recorder.ended"))));
         }
         self.games_changed(Vec::new());
     }
@@ -999,7 +1000,7 @@ impl Core {
 
     fn not_kept(&mut self, id: &str, error: &std::io::Error) {
         tracing::error!("The settings of {id} were not saved: {error}");
-        let text = "The setting was not saved".to_owned();
+        let text = t!("setting.not_saved").to_owned();
         self.everyone(&FromHost::Failed { addon: id.to_owned(), what: "settings".into(), text });
     }
 
@@ -1339,7 +1340,7 @@ impl Core {
             return self.answer(key, Ok(Blob::default()));
         }
         let Some(recorder) = self.newest(Who::Recorder) else {
-            let text = "The recorder does not run";
+            let text = t!("recorder.off");
             return self.answer(key, Err(fault(FaultKind::Unreachable, text)));
         };
         // It never passes what was said before it.

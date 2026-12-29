@@ -26,6 +26,7 @@
 //! `bsp_cloud::http`'s. A [`Line`] serves one request at a time, so a cancelled request is hung up
 //! alone; at most [`KEPT_LINES`] wait with their open connections for the next one.
 
+use bsp_i18n::t;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
@@ -218,7 +219,7 @@ impl Content {
 
     fn file(&mut self, file: &Media, media: &dyn MediaWork, work: &Work) -> Result<(), Fault> {
         let path = path_of(file, media, work)?;
-        let gone = |_| fault(FaultKind::Missing, "The clip's file is not on this PC");
+        let gone = |_| fault(FaultKind::Missing, t!("clip.not_here"));
         let length = std::fs::metadata(&path).map_err(gone)?.len();
         if let Media::Clip(clip) | Media::Picture(clip) = file
             && !self.clips.contains(clip)
@@ -297,7 +298,7 @@ fn kind_of(file_name: &str) -> &'static str {
 /// The file on this PC.
 pub(crate) fn path_of(file: &Media, media: &dyn MediaWork, work: &Work) -> Result<PathBuf, Fault> {
     let held = |clip: ClipId| {
-        let gone = || fault(FaultKind::Missing, "The clip is gone");
+        let gone = || fault(FaultKind::Missing, t!("clip.gone"));
         work.library.get(clip).ok_or_else(gone)
     };
     match file {
@@ -485,14 +486,14 @@ fn once(
 
 /// A request without an answer, in words without its address (module doc).
 fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
-    let never_left = |text: &str| fault(FaultKind::Unreachable, format!("{host} {text}"));
+    let never_left = |text: String| fault(FaultKind::Unreachable, text);
     match error {
-        ureq::Error::HostNotFound => never_left("was not found"),
+        ureq::Error::HostNotFound => never_left(t!("net.not_found", host)),
         ureq::Error::ConnectionFailed
         | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => {
-            never_left("does not answer")
+            never_left(t!("net.silent", host))
         }
-        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => never_left("has no certificate to trust"),
+        ureq::Error::Rustls(_) | ureq::Error::Tls(_) => never_left(t!("net.no_trust", host)),
         ureq::Error::Io(error)
             if matches!(
                 error.kind(),
@@ -501,16 +502,13 @@ fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
                     | ErrorKind::NetworkUnreachable
             ) =>
         {
-            never_left("does not answer")
+            never_left(t!("net.silent", host))
         }
         ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::RequireHttpsOnly(_) => {
             fault(FaultKind::Failed, "The request is not one that can be sent")
         }
-        _ if changes => fault(
-            FaultKind::Lost,
-            format!("{host} did not say whether it arrived; look there before you send it again"),
-        ),
-        _ => never_left("broke off its answer"),
+        _ if changes => fault(FaultKind::Lost, t!("net.unsure", host)),
+        _ => never_left(t!("net.broke_off", host)),
     }
 }
 
@@ -531,7 +529,7 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own) -> Result<Blob, Fault> {
         Ok(body) => (200, body),
         Err(GetError::Status(status)) => (status, Vec::new()),
         Err(GetError::Unreachable) => {
-            return Err(fault(FaultKind::Unreachable, "The program on this PC does not answer"));
+            return Err(fault(FaultKind::Unreachable, t!("net.this_pc")));
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };

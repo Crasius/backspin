@@ -12,6 +12,7 @@
 //! - **That it knows something of the user** ([`Keep::knows_user`]) is an empty file beside its
 //!   data: what it saved of it is there after the next start, and goes when the data goes.
 
+use bsp_i18n::t;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -183,7 +184,7 @@ impl Keep {
             Token::Ended => {
                 held(&self.known).insert(name.to_owned(), false);
                 ended();
-                Err(fault(FaultKind::NotAllowed, "The sign-in ended. Sign in again"))
+                Err(fault(FaultKind::NotAllowed, t!("sign_in.ended")))
             }
             Token::None => self.secret(name).map_err(|error| {
                 let why = format!("Windows did not give `{name}`: {}", error.kind());

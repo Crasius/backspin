@@ -73,6 +73,8 @@ use crate::http::Lines;
 use crate::runner::Shared;
 use crate::window::Windows;
 
+bsp_i18n::catalog!("en", "de", "es");
+
 /// Where the secrets of an add-on lie, by its id.
 pub type Secrets = Box<dyn Fn(&str) -> KeyStore + Send>;
 

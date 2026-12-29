@@ -47,6 +47,7 @@ ureq.workspace = true
 # The app at the pipe of a storage.
 bsp-addon.workspace = true
 bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-i18n = { workspace = true, features = ["test-support"] }
 # A clip with a picture and sound for the export worker (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

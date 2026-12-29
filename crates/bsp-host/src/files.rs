@@ -6,6 +6,7 @@
 //! - **An add-on reads below its folder and nowhere else** ([`below`]): a path that goes up or
 //!   leaves through a link is refused.
 
+use bsp_i18n::t;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -29,23 +30,23 @@ pub(crate) fn install(
 ) -> Result<Found, String> {
     // The picker may name the file inside.
     let from = if from.ends_with(PACKAGE_FILE) { from.parent().unwrap_or(from) } else { from };
-    let bytes = fs::read(from.join(PACKAGE_FILE)).map_err(|_| "This is no add-on".to_owned())?;
-    let package = serde_json::from_slice::<Package>(&bytes)
-        .map_err(|_| "The add-on's description is damaged".to_owned())?;
+    let bytes = fs::read(from.join(PACKAGE_FILE)).map_err(|_| t!("install.none").to_owned())?;
+    let package =
+        serde_json::from_slice::<Package>(&bytes).map_err(|_| t!("install.damaged").to_owned())?;
     let id = package.id;
     if !is_id(&id) {
-        return Err("The add-on has no usable id".to_owned());
+        return Err(t!("install.no_id").to_owned());
     }
     if is_shipped(&id) {
-        return Err(format!("{} comes with Backspin already", package.name));
+        return Err(t!("install.shipped", name = package.name.as_str()));
     }
     let to = paths.user_packages_dir().join(&id);
     let copied = put(from, &to).map_err(|error| {
         tracing::error!("{id} was not installed: {error}");
-        format!("{} could not be copied", package.name)
+        t!("install.not_copied", name = package.name.as_str())
     });
     copied?;
-    let found = packages::read(&to, false).ok_or("This is no add-on")?;
+    let found = packages::read(&to, false).ok_or_else(|| t!("install.none").to_owned())?;
     match found.problem {
         Some(problem) => Err(problem),
         None => Ok(found),

@@ -1,6 +1,7 @@
 //! The pictures an add-on can name ([`Pictures`]), as files on this PC, and a clip's own picture
 //! made from one of them.
 
+use bsp_i18n::t;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -63,7 +64,7 @@ impl Pictures {
     /// video, so nothing makes another in its place.
     pub(crate) fn set(&self, addon: &str, clip: ClipId, own: &Picture) -> Result<(), Fault> {
         let missing = |text: &str| fault(FaultKind::Missing, text.to_owned());
-        let held = self.library.get(clip).ok_or_else(|| missing("The clip is gone"))?;
+        let held = self.library.get(clip).ok_or_else(|| missing(t!("clip.gone")))?;
         let bytes = self.read(addon, own).ok_or_else(|| missing("There is no such picture"))?;
         let failed = |error: std::io::Error| {
             fault(FaultKind::Failed, format!("The clip's picture stays: {error}"))

@@ -22,6 +22,7 @@
 //! in the app; the file keeps them in English. So another language reads all clips again. The
 //! words of the games are read from their packages for the first language that is not English.
 
+use bsp_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -413,8 +414,8 @@ impl Desk {
                 Ok(entry) => changed.extend(entry),
                 Err(mut fault) => {
                     if done > 0 {
-                        fault.text =
-                            format!("{done} of {} clips are done. {}", clips.len(), fault.text);
+                        let (total, why) = (clips.len(), fault.text.as_str());
+                        fault.text = t!("clip.partly", done, total, why);
                     }
                     result = Err(fault);
                     break;
@@ -435,7 +436,7 @@ fn change_one(
     op: &ClipOp,
     id: ClipId,
 ) -> Result<Option<ClipEntry>, Fault> {
-    let gone = || fault(FaultKind::Missing, "The clip is gone");
+    let gone = || fault(FaultKind::Missing, t!("clip.gone"));
     let video = &known.get(id).ok_or_else(gone)?.video;
     let entry = library::read_listed(video).map_err(|_| gone())?;
     let before = entry.sidecar.clone();

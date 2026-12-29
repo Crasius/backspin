@@ -146,11 +146,19 @@ pub(crate) fn write(studio: &Studio, key: Key, from: u64, samples: &Samples) -> 
 fn begun(studio: &Studio, key: Key) -> Result<Arc<Mutex<Changed>>> {
     let (addon, clip, track) = &key;
     let reader = reader(&studio.library.clip(*clip)?, *track)?.ok_or_else(no_track)?;
+    // One at a time, and as long as the track from the start, so each sees the room others take.
+    let mut sounds = studio.sounds.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = sounds.get(&key) {
+        return Ok(Arc::clone(known));
+    }
+    let (total, length) = (reader.total(), reader.total().saturating_mul(WIDTH));
+    studio.has_room(addon, length)?;
     let file = studio.scratch(addon, "sound")?;
     let open = File::create(&file.0).map_err(|error| unheard(&error))?;
-    let new = Changed { file, open, total: reader.total(), written: Vec::new() };
-    let mut sounds = studio.sounds.lock().unwrap_or_else(PoisonError::into_inner);
-    Ok(Arc::clone(sounds.entry(key).or_insert_with(|| Arc::new(Mutex::new(new)))))
+    open.set_len(length).map_err(|error| unheard(&error))?;
+    let new = Arc::new(Mutex::new(Changed { file, open, total, written: Vec::new() }));
+    sounds.insert(key, Arc::clone(&new));
+    Ok(new)
 }
 
 fn changed(studio: &Studio, key: &Key) -> Option<Arc<Mutex<Changed>>> {

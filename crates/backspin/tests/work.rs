@@ -18,7 +18,10 @@ impl Addon for Works {
     fn setup(app: &mut Setup<Self>) {
         app.clip_menu("Copy", Self::copy);
         app.clip_menu("Louder", Self::louder);
+        app.clip_menu("Send", Self::send);
         app.command("Begin", Self::begin);
+        app.may_reach("a.net", "to send the clip");
+        app.may(Permission::SendClips, "to send the clip");
         app.may(Permission::Sound, "to make it louder");
         app.may(Permission::MakeClips, "to keep the louder copy");
     }
@@ -31,6 +34,12 @@ impl Works {
 
     fn copy(&self, clip: Clip) {
         sheet::open("Copying", Copying { clip, part: State::default() });
+    }
+
+    async fn send(&self, clip: Clip) -> Result {
+        let copy = media::portable(&clip).await?;
+        http::post("https://a.net/x").file("file", "clip.mp4", copy).await?;
+        Ok(())
     }
 
     /// Answers one block late, as a filter does that looks ahead.
@@ -69,6 +78,20 @@ fn a_sheet_whose_work_fails_closes_and_says_why() {
     app.pick("Copy", [own]);
     assert_eq!(app.failed(), ["No encoder is free"]);
     assert!(!app.holds(|op| matches!(op, Op::Sheet { .. })));
+}
+
+/// Without it every copy an add-on ever made stayed on the drive until the add-on ended.
+#[test]
+fn a_copy_is_given_back_once_it_was_sent() {
+    let mut app = TestApp::<Works>::new();
+    let own = app.clip(clip("cs2"));
+    app.answer_http(200, "");
+    app.pick("Send", [own]);
+    assert_eq!(app.failed(), [""; 0]);
+    let [.., Op::Http(_), Op::Media(MediaOp::GiveBack { name })] = app.did() else {
+        panic!("{:?}", app.did())
+    };
+    assert_eq!(name, "portable.mp4");
 }
 
 #[test]

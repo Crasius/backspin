@@ -9,7 +9,10 @@
 //!   has few encoder sessions, and the recorder needs one.
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
 //!   add-on hears its id ([`made`]). A copy to share is a file of the add-on that still says which
-//!   clip it shows ([`Studio::temp`]), until the add-on ends ([`Studio::forget`]).
+//!   clip it shows ([`Studio::temp`]), until the add-on gives it back or ends
+//!   ([`Studio::forget`]).
+//! - **There is an end to it**: an add-on whose files here take [`MOST_MADE`] gets no more until
+//!   it gives some back.
 //! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
 //!   host left goes with the next start ([`Studio::new`]).
 //! - **What the host brings** ([`Library`]): where clips and pictures are.
@@ -43,6 +46,10 @@ pub use cancel::Cancel;
 use crate::worker::{Line, Program};
 
 pub type Result<T = (), E = Fault> = std::result::Result<T, E>;
+
+/// The most the files of one add-on take here at once (ours). A copy is known by its size only when
+/// it is made, so the last one may go beyond.
+const MOST_MADE: u64 = 2 << 30;
 
 /// Where clips and pictures are: the host's library (module doc).
 pub trait Library: Send + Sync {
@@ -156,6 +163,11 @@ impl Studio {
             MediaOp::CopyWithSound { clip, track, title } => {
                 sound::copy(self, (clip, track), &title, work).map(Made::Clip)
             }
+            MediaOp::GiveBack { name } => {
+                let mut copies = self.copies.lock().unwrap_or_else(PoisonError::into_inner);
+                copies.remove(&(work.addon.to_owned(), name));
+                Ok(Made::Nothing)
+            }
         }
     }
 
@@ -187,6 +199,18 @@ impl Studio {
             }
             _ => {}
         }
+    }
+
+    /// Whether another file of `bytes` may lie beside those `addon` has here ([`MOST_MADE`]).
+    fn has_room(&self, addon: &str, bytes: u64) -> Result {
+        let files = std::fs::read_dir(self.folder.join(addon)).into_iter().flatten().flatten();
+        // The listing knows the length of an open file only from before it was opened.
+        let lengths = files.map(|own| std::fs::metadata(own.path()).map_or(0, |own| own.len()));
+        if lengths.sum::<u64>().saturating_add(bytes) > MOST_MADE {
+            let text = "The files made for an add-on take at most 2 GB. Drop those you sent";
+            return Err(fault(FaultKind::Full, text));
+        }
+        Ok(())
     }
 
     /// A new file in `addon`'s folder, not yet made.

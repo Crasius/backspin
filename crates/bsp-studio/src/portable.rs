@@ -87,7 +87,9 @@ pub(crate) fn portable(
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
     let mut furthest = 0.0;
-    studio.line.run((EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
+    // Asked when its turn comes: those before it have made their files by then.
+    let may = || studio.has_room(work.addon, max_bytes.unwrap_or_default());
+    studio.line.run((EXPORT_ARG, &text, &file), work.cancel, may, &mut |line| {
         match ExportNotice::from_line(line)? {
             ExportNotice::Progress { step, frames_done, frames, .. } => {
                 let own = part(step, frames_done, frames);

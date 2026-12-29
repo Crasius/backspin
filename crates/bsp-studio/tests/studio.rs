@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::Blob;
 use backspin_contract::clip::{ClipId, Span, secs};
+use backspin_contract::limits;
 use backspin_contract::op::{
     Compose, Cover, Fault, FaultKind, Media, MediaOp, Part, Samples, Track,
 };
@@ -174,6 +175,10 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     let view = Box::new(Node::from(title));
     let draw = MediaOp::Draw { name: "cover".to_owned(), view, size: [1_280, 720] };
     assert_eq!(run(&studio, draw, &Cancel::default()), Ok(Made::Nothing));
+    let view = Box::new(Node { children: vec![Node::default(); limits::NODES], ..Node::default() });
+    let large = MediaOp::Draw { name: "large".to_owned(), view, size: [1_280, 720] };
+    let refused = run(&studio, large, &Cancel::default()).unwrap_err();
+    assert!(refused.text.contains("too large"), "{refused}");
 
     let compose = Compose {
         title: " Highlights ".to_owned(),

@@ -3,7 +3,7 @@
 
 use backspin::contract::op::Op;
 use backspin::contract::place::{Place, Subject};
-use backspin::contract::view::{Drop, On, Spot, Value};
+use backspin::contract::view::{Drop, Kind, On, Spot, Value};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -42,7 +42,9 @@ impl Shelves {
             .takes_beside("Move here")
             .refuses(["best"], "It cannot go into itself");
         let other = item("Other", ()).drags("other");
-        column((line, other, field(&self.search).on_change(Self::typed)))
+        let menu = [entry("Tag it", Self::tag_it), separator()];
+        let search = field(&self.search).icon(Icon::MAGNIFYING_GLASS).on_change(Self::typed);
+        column((line, other.menu(menu), search))
     }
 
     fn head(&self, key: &str) -> Option<View> {
@@ -113,6 +115,20 @@ fn a_field_that_follows_a_value_still_tells_its_handler() {
     let mut app = TestApp::<Shelves>::new();
     app.place(&Place::Rail, Subject::None).types("ace");
     assert_eq!(heard(), ["typed ace, holds ace"]);
+}
+
+#[test]
+fn a_search_has_its_icon_and_a_menu_a_line_that_nobody_can_pick() {
+    let mut app = TestApp::<Shelves>::new();
+    let rail = app.place(&Place::Rail, Subject::None);
+    let [_, other, search] = rail.tree().children.as_slice() else { panic!("three nodes") };
+    assert!(
+        matches!(&search.kind, Kind::Field { icon: Some(icon), .. } if *icon == Icon::MAGNIFYING_GLASS)
+    );
+    assert_eq!(
+        other.look.menu.last().map(|line| (line.label.as_str(), line.action)),
+        Some(("", None))
+    );
 }
 
 #[test]

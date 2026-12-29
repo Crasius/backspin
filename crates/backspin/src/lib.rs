@@ -217,8 +217,8 @@ pub mod prelude {
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
         keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player, progress,
-        qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
-        spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
+        qr, region, row, scroll, section, segments, select, separator, setting, skeleton, slider, small,
+        spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field, title, toggle, wrap,
     };
     pub use crate::{
         data,

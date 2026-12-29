@@ -8,8 +8,7 @@ use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::chips;
 
-/// Between lines of text that stand together: a name and what is said about it.
-const LINES: f32 = tokens::SPACE_XS;
+use crate::controls;
 
 pub(crate) const fn space(space: Space) -> f32 {
     match space {
@@ -21,27 +20,40 @@ pub(crate) const fn space(space: Space) -> f32 {
     }
 }
 
-/// Between the children of `node`. Lines of text alone stand close, as in the app's own rows.
+/// Between the children of `node`; a column without one of its own sets some parts closer and some
+/// wider apart (`crate::layout`).
 pub(crate) fn gap(node: &Node) -> f32 {
-    if let Some(gap) = node.look.gap {
-        return space(gap);
-    }
-    let is_text = |child: &Node| matches!(child.kind, Kind::Text { .. } | Kind::Nothing);
-    match node.kind {
-        Kind::Column if node.children.iter().all(is_text) => LINES,
+    node.look.gap.map_or_else(|| rest_gap(&node.kind), space)
+}
+
+const fn rest_gap(kind: &Kind) -> f32 {
+    match kind {
         Kind::Row => tokens::GAP_10,
         Kind::Wrap => tokens::SPACE_S,
+        Kind::Table => tokens::SPACE_XS,
         _ => tokens::SPACE_M,
     }
 }
 
 /// Around the children of `node`.
 pub(crate) fn pad(node: &Node) -> f32 {
+    let is_plate = matches!(node.kind, Kind::Row | Kind::Column) && controls::takes_click(node);
     let own = match node.kind {
+        Kind::Card if is_settings_card(node) => 0.0,
         Kind::Card => tokens::SPACE_L,
+        // The plate under a row that can be clicked reaches past its words.
+        _ if is_plate => tokens::SPACE_S,
         _ => 0.0,
     };
     node.look.pad.map_or(own, space)
+}
+
+/// Whether a card holds settings alone: they bring the card of the settings pages with them.
+pub(crate) fn is_settings_card(node: &Node) -> bool {
+    let is_setting = |child: &Node| matches!(child.kind, Kind::Setting { .. } | Kind::Nothing);
+    matches!(node.kind, Kind::Card)
+        && !node.children.is_empty()
+        && node.children.iter().all(is_setting)
 }
 
 pub(crate) const fn tone(tone: Tone, palette: &Palette) -> Option<Color32> {

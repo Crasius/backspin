@@ -50,6 +50,8 @@ pub(super) enum Mail<M> {
     Unsend(ClipId),
     /// What the add-on posted to itself: a page's ask, the end of its own work.
     Own(M),
+    /// Whoever runs the storage ends it.
+    Stop,
 }
 
 /// The sending side, one clone per thread that reports to the control thread.
@@ -65,6 +67,11 @@ impl<M: Send + 'static> Post<M> {
     /// Queues the add-on's own `mail`, as `Self::send` does.
     pub fn own(&self, mail: M) {
         self.send(Mail::Own(mail));
+    }
+
+    /// Ends the control thread, after everything that was posted before.
+    pub fn stop(&self) {
+        self.send(Mail::Stop);
     }
 
     /// Queues `mail`, waiting while the mailbox is full. Mail for a control thread that has

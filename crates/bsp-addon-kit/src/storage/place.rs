@@ -1,0 +1,285 @@
+//! The way to an add-on's place ([`Way`]): the target is built when it is needed, from what the
+//! add-on said last and the secrets Windows gives at that moment. Building one touches nothing: the
+//! first call that needs the place connects.
+//!
+//! [`Reached`] is the place for the threads that serve the app: they ask for each clip anew, so a
+//! folder the user just changed is the one that is played from.
+
+use std::net::ToSocketAddrs as _;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use backspin_contract::storage as said;
+use bsp_cloud::secret::S3Keys;
+use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
+use bsp_cloud::target::s3::S3Target;
+use bsp_cloud::target::s3::endpoint::{EndpointRegion, region_of, with_scheme};
+use bsp_cloud::target::share::{ShareLogin, ShareTarget};
+use bsp_cloud::target::{Problem, Target, TargetError};
+use bsp_cloud::{CloudCopy, TargetId};
+use bsp_i18n::{Kept, kept, t, text};
+use bsp_model::addon::AddonId;
+use bsp_model::units::ByteSize;
+use bsp_store::library::ClipEntry;
+use ureq::http::Uri;
+
+use super::desk::Mail;
+use super::memory::Standing;
+use super::signed::{Shared, SignedTarget};
+use super::{Ground, Secrets};
+use crate::copies::{Files, Place, Words, run};
+use crate::uploads::line::Address;
+use crate::uploads::measure::PlaceWords;
+
+/// The way to the place (module doc); cheap to clone.
+#[derive(Clone)]
+pub(super) struct Way {
+    pub(super) id: AddonId,
+    pub(super) standing: Arc<Mutex<Standing>>,
+    secret: Secrets,
+    signed: Shared,
+}
+
+impl Way {
+    pub(super) fn new(
+        ground: &Ground,
+        own: &run::Ground<Mail>,
+        standing: Arc<Mutex<Standing>>,
+    ) -> Self {
+        let journals = Files::new(&ground.paths, &ground.id).journals_dir();
+        let signs = Arc::clone(&ground.signs);
+        let signed = Shared::new(signs, Arc::clone(&own.clock), journals);
+        let way =
+            Self { id: ground.id.clone(), standing, secret: Arc::clone(&ground.secret), signed };
+        way.look_for_secrets();
+        way
+    }
+
+    pub(super) fn standing(&self) -> MutexGuard<'_, Standing> {
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks Windows whether the secrets the place needs are there.
+    pub(super) fn look_for_secrets(&self) {
+        let target = self.standing().said.target.clone();
+        let is_set = |name: &str| matches!((self.secret)(name), Ok(Some(_)));
+        let has_secrets = match &target {
+            said::Target::S3(own) => is_set(&own.key_id) && is_set(&own.key),
+            said::Target::Folder(own) => own.user.is_empty() || is_set(&own.password),
+            said::Target::Signed(_) => true,
+        };
+        self.standing().has_secrets = has_secrets;
+    }
+
+    fn secret(&self, name: &str) -> Result<String, Kept> {
+        let read = (self.secret)(name)
+            .map_err(|error| kept!("storage.not_returned", error = error.to_string()))?;
+        read.map(|secret| secret.expose().trim().to_owned())
+            .ok_or_else(|| text!("storage.no_secret").into())
+    }
+
+    /// The place as a target (module doc); why there is none, in the user's words.
+    pub(super) fn target(&self) -> Result<Arc<dyn Target>, Kept> {
+        let (target, check) = {
+            let standing = self.standing();
+            if let Some(why) = standing.why_not() {
+                return Err(why);
+            }
+            (standing.said.target.clone(), standing.memory.check())
+        };
+        Ok(match &target {
+            said::Target::S3(own) => {
+                let stores = check.is_some_and(|check| check.stores_crc64nvme);
+                Arc::new(self.bucket(own, stores)?)
+            }
+            said::Target::Folder(own) => Arc::new(self.folder(own)?),
+            said::Target::Signed(_) => Arc::new(SignedTarget::new(self.signed.clone())),
+        })
+    }
+
+    fn bucket(&self, own: &said::S3, stores: bool) -> Result<S3Target, Kept> {
+        let keys = S3Keys::new(self.secret(&own.key_id)?, self.secret(&own.key)?)
+            .ok_or_else(|| text!("storage.no_secret"))?;
+        S3Target::new(&bucket_of(own), &keys, stores).map_err(|error| error.what)
+    }
+
+    fn folder(&self, own: &said::Folder) -> Result<ShareTarget, Kept> {
+        let login = if own.user.is_empty() {
+            None
+        } else {
+            let login = ShareLogin::new(&own.user, self.secret(&own.password)?);
+            Some(login.ok_or_else(|| text!("storage.no_secret"))?)
+        };
+        ShareTarget::new(&own.path, login).map_err(|error| error.what)
+    }
+
+    /// Tests the place: whether it takes, returns and gives up a small file, and what is free there.
+    pub(super) fn test(&self) -> Result<Found, Kept> {
+        let target = self.target()?;
+        let probe = target.check().map_err(|error| error.what)?;
+        let folder = match &self.standing().said.target {
+            said::Target::Folder(own) => Some(own.clone()),
+            _ => None,
+        };
+        // A folder's checksum is read from the file itself.
+        let stores_crc64nvme = probe.stores_crc64nvme || folder.is_some();
+        let free = folder.and_then(|own| self.folder(&own).ok()?.free_space().ok());
+        Ok(Found { can_delete: probe.can_delete, stores_crc64nvme, free })
+    }
+
+    /// Whether a clip did not fit since this was asked last.
+    pub(super) fn had_no_room(&self) -> bool {
+        self.signed.had_no_room()
+    }
+
+    /// Where the place is, for the route the quiet line watches.
+    pub(super) fn address(&self) -> Address {
+        let host = match &self.standing().said.target {
+            said::Target::S3(own) => with_scheme(&own.endpoint),
+            said::Target::Folder(_) => String::new(),
+            said::Target::Signed(_) => self.signed.home(),
+        };
+        Address::Named(Arc::new(move || {
+            let uri = host.parse::<Uri>().ok();
+            let name = uri.as_ref().and_then(Uri::host).map(ToOwned::to_owned);
+            let port = uri.as_ref().and_then(Uri::port_u16).unwrap_or(443);
+            let found = name.and_then(|name| (name.as_str(), port).to_socket_addrs().ok()?.next());
+            let unknown = || TargetError::new(Problem::Unreachable, text!("storage.no_address"));
+            found.map(|address| address.ip()).ok_or_else(unknown)
+        }))
+    }
+}
+
+/// What a test found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Found {
+    pub(super) can_delete: bool,
+    pub(super) stores_crc64nvme: bool,
+    pub(super) free: Option<ByteSize>,
+}
+
+/// The bucket as the target reads it. The region the user left empty is the one the endpoint names.
+fn bucket_of(own: &said::S3) -> S3Settings {
+    let endpoint = with_scheme(&own.endpoint);
+    let region = own.region.trim();
+    let region = if region.is_empty() {
+        let named =
+            S3Provider::ALL.into_iter().find_map(|provider| match region_of(provider, &endpoint) {
+                EndpointRegion::Named(region) if !region.is_empty() => Some(region),
+                _ => None,
+            });
+        named.unwrap_or_else(|| "us-east-1".to_owned())
+    } else {
+        region.to_owned()
+    };
+    S3Settings {
+        provider: S3Provider::Other,
+        endpoint,
+        region,
+        bucket: own.bucket.trim().to_owned(),
+        prefix: own.folder.trim().trim_matches('/').to_owned(),
+        addressing: match own.is_bucket_in_host {
+            true => Addressing::VirtualHost,
+            false => Addressing::Path,
+        },
+    }
+}
+
+/// The place for the threads that serve the app (module doc).
+pub(super) struct Reached {
+    way: Way,
+    words: &'static Words,
+}
+
+impl Reached {
+    pub(super) fn new(way: Way) -> Self {
+        let words = words_of(&way.standing().said.target);
+        Self { way, words }
+    }
+}
+
+impl Place for Reached {
+    fn addon(&self) -> AddonId {
+        self.way.id.clone()
+    }
+
+    fn words(&self) -> &'static Words {
+        self.words
+    }
+
+    fn takes_clips(&self) -> Option<String> {
+        self.way.standing().open()
+    }
+
+    fn may_delete(&self) -> bool {
+        self.way.standing().memory.check().is_some_and(|check| check.can_delete)
+    }
+
+    fn copy_of(&self, entry: &ClipEntry) -> Option<CloudCopy> {
+        let target: TargetId = self.way.standing().target_id();
+        CloudCopy::on_addon(&entry.sidecar, self.way.id.as_str(), &target)
+    }
+
+    fn current_copy(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {
+        if let Some(why) = self.way.standing().why_not() {
+            return Err(why);
+        }
+        Ok(self.copy_of(entry))
+    }
+
+    fn reach(&self, _copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
+        self.way.target()
+    }
+}
+
+/// What a kind of place is called in the sentences of the loop.
+pub(super) fn words_of(target: &said::Target) -> &'static Words {
+    match target {
+        said::Target::S3(_) => &BUCKET,
+        said::Target::Folder(_) => &FOLDER,
+        said::Target::Signed(_) => &SERVICE,
+    }
+}
+
+const FOLDER: Words = Words {
+    addon: text!("storage.folder.addon"),
+    place: text!("storage.folder.place"),
+    place_first: text!("storage.folder.place_first"),
+    at: text!("storage.folder.at"),
+    send: |name| t!("storage.move_to", name),
+    icon: "hard_drives",
+    stop: text!("storage.stop_copy"),
+    going: |name| t!("storage.copying_to", name),
+    went: |name| t!("storage.moved_to", name),
+    no_delete: text!("storage.folder.no_delete"),
+};
+
+const BUCKET: Words = Words {
+    addon: text!("storage.bucket.addon"),
+    place: text!("storage.bucket.place"),
+    place_first: text!("storage.bucket.place_first"),
+    at: text!("storage.bucket.at"),
+    send: |name| t!("storage.upload_to", name),
+    icon: "cloud_arrow_up",
+    stop: text!("storage.stop_upload"),
+    going: |name| t!("storage.uploading_to", name),
+    went: |name| t!("storage.moved_to", name),
+    no_delete: text!("storage.bucket.no_delete"),
+};
+
+const SERVICE: Words = Words {
+    addon: text!("storage.service.addon"),
+    place: text!("storage.service.place"),
+    place_first: text!("storage.service.place_first"),
+    at: text!("storage.service.at"),
+    no_delete: text!("storage.service.no_delete"),
+    ..BUCKET
+};
+
+/// The place in the words of the speed test.
+pub(super) const LINE_TO: PlaceWords = PlaceWords {
+    to: text!("storage.line.to"),
+    from: text!("storage.line.from"),
+    at: text!("storage.line.at"),
+    tested: |free| t!("storage.line.tested", free),
+    typed: |free| t!("storage.line.typed", free),
+};

@@ -18,6 +18,10 @@ pub(crate) struct Looking {
     pub(crate) open: State<Option<String>>,
 }
 
+/// The side of an item in a team's table, and what lies between two.
+const ITEM: f32 = 20.0;
+const ITEM_GAP: f32 = 4.0;
+
 const RESULTS: [&str; 3] = ["All", "Won", "Lost"];
 
 impl<G: MatchGame> Matches<G> {
@@ -101,15 +105,16 @@ impl<G: MatchGame> Matches<G> {
 
     fn match_view(&self, of: &Match, clips: Vec<ClipId>) -> View {
         let detail = self.detail(&of.id);
+        let everybody = || detail.teams.iter().flat_map(|team| &team.players);
+        let most_items = everybody().map(|one| self.items_of(one).count()).max().unwrap_or(0);
         let numbers = std::iter::once(Stat::new(of.kda, "K / D / A")).chain(of.stats.clone());
         let numbers: Vec<View> = numbers.map(|own| stat(own.value, own.label)).collect();
         let teams: Vec<View> = detail
             .teams
             .iter()
             .map(|team| {
-                let players: Vec<View> =
-                    team.players.iter().map(|player| self.player(player)).collect();
-                section(&team.name, column(players).gap(Space::Small))
+                let players = team.players.iter().map(|player| self.player(player, most_items));
+                section(&team.name, column(players.collect::<Vec<_>>()).gap(Space::None))
             })
             .collect();
         let clips = match clips.is_empty() {
@@ -157,12 +162,15 @@ impl<G: MatchGame> Matches<G> {
         })
     }
 
-    fn player(&self, player: &Player) -> View {
-        let items: Vec<View> = player
-            .items
-            .iter()
-            .filter_map(|item| Some(picture(self.picture(item)?).size(20.0).hint(&item.name)))
-            .collect();
+    /// The items a player had, those with a picture.
+    fn items_of(&self, player: &Player) -> impl Iterator<Item = View> {
+        let items = player.items.iter();
+        items.filter_map(|item| Some(picture(self.picture(item)?).size(ITEM).hint(&item.name)))
+    }
+
+    /// One of a team, with room for as many items as anybody had, so the numbers stand below
+    /// each other.
+    fn player(&self, player: &Player, most_items: usize) -> View {
         let name = label(&player.name).one_line();
         row((
             picture(self.face(&player.who)).size(28.0).round().hint(&player.who.name),
@@ -171,12 +179,15 @@ impl<G: MatchGame> Matches<G> {
                 small(&player.who.name).muted().one_line(),
             ))
             .gap(Space::None)
-            .width(150.0),
-            text(player.kda.to_string()).number().width(72.0),
-            small(&player.line).muted().number().width(64.0),
-            spacer(),
-            row(items).gap(Space::Tiny),
+            .grow(),
+            text(player.kda.to_string()).number().width(64.0),
+            small(&player.line).muted().number().width(56.0),
+            (most_items > 0).then(|| {
+                let room = f32::from(u8::try_from(most_items).unwrap_or(u8::MAX)) * (ITEM + ITEM_GAP) - ITEM_GAP;
+                row(self.items_of(player).collect::<Vec<_>>()).gap(Space::Tiny).width(room)
+            }),
         ))
+        .pad(Space::Tiny)
         .selected(player.is_user)
     }
 

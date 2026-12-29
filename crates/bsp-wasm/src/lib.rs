@@ -91,6 +91,13 @@ impl Engine {
         Ok(Code(Module::new(&self.own, wasm)?))
     }
 
+    /// What the add-on `wasm` adds: runs its `setup` on two PCs that have nothing in common, and
+    /// refuses one that does not say the same on both, or something the app cannot use.
+    #[cfg(feature = "compile")]
+    pub fn setup_of(&self, wasm: &[u8]) -> Result<backspin_contract::package::Setup, Unusable> {
+        setup::ask(self, &self.module(wasm)?)
+    }
+
     /// The compiled module in `file`, mapped into memory. A file of another version of the
     /// engine is an error, and compiling the module again mends it.
     ///

@@ -155,6 +155,13 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     // What an add-on shows, drawn with the app's own widgets.
     ("ui-view", &["backspin-contract", "ui-theme", "ui-widgets"], &["backspin", "bsp-model"]),
+    // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
+    // program links it.
+    (
+        "bsp-addon-stage",
+        &["backspin", "backspin-contract", "bsp-host", "bsp-store", "ui-view"],
+        &[],
+    ),
     (
         "ui-player",
         &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],

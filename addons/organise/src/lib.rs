@@ -75,7 +75,7 @@ impl Addon for Organise {
         let tag = app.clip_menu(t!("menu.tag"), Self::pick_tags).key("T").group(Topic::Organise);
         tag.for_many(|count| t!("menu.many.tag", count));
         let collect = app.clip_menu(t!("menu.collect"), Self::pick_collections).key("C");
-        let collect = collect.group(Topic::Organise);
+        let collect = collect.icon(Icon::STACK).group(Topic::Organise);
         collect.for_many(|count| t!("menu.many.collect", count)).on_selection(
             t!("select.collect"),
             t!("select.collect_tip"),

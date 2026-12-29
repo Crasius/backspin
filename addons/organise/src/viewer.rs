@@ -20,6 +20,8 @@ use crate::{Filing, Organise, filed, refused};
 /// How many collections stand there while the list is closed, and how many tags are offered.
 const FEW: usize = 4;
 const SUGGESTED: usize = 3;
+/// The height of a line of tags.
+const PILLS: f32 = 32.0;
 
 #[derive(Default)]
 pub struct Viewer {
@@ -88,7 +90,7 @@ impl Organise {
             chip(tag).key(tag).on_remove::<_, (), _>(Self::untag_seen.with(tag.clone()))
         };
         let held: Vec<View> = clip.tags.iter().map(held).collect();
-        let held = (!held.is_empty()).then(|| wrap(held).gap(Space::Small));
+        let held = (!held.is_empty()).then(|| wrap(held).gap(Space::Small).height(PILLS));
         let view = if is_open {
             column((heading, held, self.find_tags(clip, &own, &index))).alone(true)
         } else {
@@ -99,7 +101,8 @@ impl Organise {
             let add =
                 |tag: &String| tags::suggestion(tag).on_click(Self::tag_seen.with(tag.clone()));
             let offered: Vec<View> = offered.map(add).collect();
-            let offered = (!offered.is_empty()).then(|| wrap(offered).gap(Space::Small));
+            let offered =
+                (!offered.is_empty()).then(|| wrap(offered).gap(Space::Small).height(PILLS));
             column((heading, held, opener, offered))
         };
         view.gap(Space::Medium).tools(self.undo_button(&own, List::Collections))
@@ -311,17 +314,19 @@ impl Organise {
 fn heading_row(words: &str, count: usize, end: View) -> View {
     let count = text(count.to_string()).muted();
     let end = end.height(28.0);
-    row((heading(words).strong(), count, spacer(), end)).gap(Space::Small).height(28.0)
+    let row = row((heading(words).strong(), count, spacer(), end)).align(Align::Baseline);
+    row.gap(Space::Small).height(28.0)
 }
 
 fn tick_of(line: &Line) -> View {
     let own = tick(&line.path, line.by_hand || line.by_rule).key(line.id);
-    let own = own.icon(Icon::FOLDER_SIMPLE).hue(u32::try_from(line.place).unwrap_or(0));
     let own = own.on_change(Organise::switch_collection.with(line.id));
     if line.by_rule {
+        let own = own.icon(Icon::LIGHTNING).tone(Tone::Accent);
         let hint = t!("organize.auto_tip", collection = &line.path);
         own.by_itself(t!("organize.auto")).hint(hint).into_view()
     } else {
+        let own = own.icon(Icon::FOLDER_SIMPLE).hue(u32::try_from(line.place).unwrap_or(0));
         own.hint(&line.path).into_view()
     }
 }

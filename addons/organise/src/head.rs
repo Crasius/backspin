@@ -35,12 +35,13 @@ impl Organise {
         let switch = has_inside.then(|| {
             let label = t!("collections.with_subs");
             let switch = switch(self.has_inside(id)).named(label).on_change(Self::include.with(id));
-            row((text(label), switch)).gap(Space::Small)
+            row((text(label), switch)).align(Align::Baseline).gap(Space::Small)
         });
         let more = menu("", Self::entries(id)).icon(Icon::DOTS_THREE);
         let more = more.hint(t!("collections.actions")).size(HEAD_BUTTON);
-        let end = if has_inside { WITH_SWITCH } else { BUTTON_ALONE };
-        let end = row((spacer(), switch, more)).gap(Space::Medium).width(end);
+        let end_width = if has_inside { WITH_SWITCH } else { BUTTON_ALONE };
+        let end = row((spacer(), switch, more)).align(Align::Baseline);
+        let end = end.gap(Space::Medium).width(end_width);
         let first = row((name, end)).gap(Space::None).height(TITLE);
 
         let sentence = self.sentence(id, own.rules.as_ref(), &index).height(LINE);

@@ -17,6 +17,8 @@ pub const MOST: usize = 16;
 /// How many tags the details offer with one click, and the dialog for several clips.
 const SUGGESTED: usize = 3;
 const SUGGESTED_FOR_MANY: usize = 5;
+/// The field of that dialog, as wide as it.
+const FIELD: [f32; 2] = [310.0, 34.0];
 
 /// The part of the clip's details beside the wall.
 #[derive(Default)]
@@ -175,6 +177,7 @@ impl Sheet for TagMany {
         });
         let rows: Vec<PickRow> = rows.take(SUGGESTED_FOR_MANY).collect();
         let field = field(&self.typed).placeholder(hint).focused().on_submit(Self::submitted);
+        let field = field.width(FIELD[0]).height(FIELD[1]);
         column((field, options(rows).on_pick(Self::picked))).gap(Space::Tiny)
     }
 }

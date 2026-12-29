@@ -8,6 +8,7 @@
 
 mod boards;
 mod caps_tests;
+mod cut_tests;
 mod keys_tests;
 mod label_tests;
 mod pad_tests;
@@ -49,7 +50,9 @@ fn straight(color: Color) -> [u8; 4] {
 /// The triangles of `drawing`, and what comes between them.
 fn walked(drawing: &Drawing) -> (Mesh, Vec<Between<'_>>) {
     let (mut mesh, mut between) = (Mesh::default(), Vec::new());
-    walk(&mut mesh, (drawing.size, &drawing.shapes), 1.0, &straight, &mut |_, own| between.push(own));
+    walk(&mut mesh, (drawing.size, &drawing.shapes), 1.0, &straight, &mut |_, own| {
+        between.push(own);
+    });
     (mesh, between)
 }
 

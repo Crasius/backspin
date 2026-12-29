@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_translucent_layer_mixes_with_the_frame_and_a_clear_one_changes_nothing() {
+    fn a_translucent_part_mixes_with_the_frame_and_a_clear_one_changes_nothing() {
         let mut picture = Nv12::new(4, 4, false);
         put(&mut picture, 4, [255, 255, 255, 255], [0, 0]);
         // Half black over white: half way between the two code values.

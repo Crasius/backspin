@@ -68,8 +68,7 @@ fn at(ms: u32) -> Timestamp {
     Timestamp::from_hns(ORIGIN.as_hns() + i64::from(ms) * 10_000)
 }
 
-/// Where the track time `t` falls in the period: the time drawn at the history's end is the
-/// period's start ([`Demo::at_ms`]).
+/// Where the track time `t` falls in the period: the clip's first picture is the period's start.
 const fn phase(t: u32) -> u32 {
     (t + PERIOD_MS - LEAD_MS % PERIOD_MS) % PERIOD_MS
 }
@@ -152,4 +151,19 @@ pub fn file() -> Option<Vec<u8>> {
         depth_recorded: track.depth_recorded,
     };
     file::write(Vec::new(), header, &track).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_key_strokes_in_and_out_and_feathers() {
+        let w = &HOLDS[0];
+        assert_eq!(depth(w, w.down), 0);
+        assert!((600..=1_000).contains(&depth(w, w.down + STROKE_MS)), "fully in, feathered");
+        assert!((600..=1_000).contains(&depth(w, w.down + 300)));
+        assert_eq!(depth(w, w.down + 250), 600, "the swing's foot");
+        assert_eq!(depth(w, w.up + STROKE_MS), 0, "out again");
+    }
 }

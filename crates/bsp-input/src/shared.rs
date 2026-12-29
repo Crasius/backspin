@@ -39,13 +39,7 @@ impl<R: Read + Seek> Recorded<R> {
     pub fn new(mut source: R) -> Result<Self, ReadError> {
         let index = ChunkIndex::scan(&mut source)?;
         let overview = Overview::scan(&index, &mut source, (0, 0), 0)?;
-        let about = About {
-            has_mouse: overview.has_mouse,
-            has_keys: overview.has_keys,
-            has_depth: overview.has_depth,
-            reach: overview.auto_counts,
-            names: names(&overview.names),
-        };
+        let about = about(&overview);
         let lead = i64::from(index.header().lead_ms);
         Ok(Self { index, source, about, lead })
     }
@@ -85,6 +79,17 @@ impl<R: Read + Seek> Recorded<R> {
 
 fn key(key: KeyPos) -> Key {
     Key(key.bits())
+}
+
+/// What is said of the whole track that `overview` read.
+pub fn about(overview: &Overview) -> About {
+    About {
+        has_mouse: overview.has_mouse,
+        has_keys: overview.has_keys,
+        has_depth: overview.has_depth,
+        reach: overview.auto_counts,
+        names: names(&overview.names),
+    }
 }
 
 /// What stands on every key of the board.

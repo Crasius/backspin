@@ -19,7 +19,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Context, Pos2, Rect};
 
 use crate::ui::added::menu::Target;
-use crate::ui::dialog::Confirming;
+use crate::ui::dialog::{Confirming, Removing};
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
@@ -39,15 +39,26 @@ pub(in crate::ui) fn respond(
     if out.is_dragged {
         drag(ctx, page, clip);
     }
-    if out.wants_offers {
+    if out.has_opened {
+        opened(ctx, page, view, clip);
+    }
+    if let Some(ask) = out.ask {
+        answer(ctx, page, view, (clip, place), ask, layout);
+    }
+}
+
+/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: whether
+/// there is recorded input, and the add-ons' entries while their host runs.
+pub(in crate::ui) fn opened(ctx: &Context, page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
+    page.state.input.asked = Some(clip);
+    // The page asks the disk as its next frame starts.
+    ctx.request_repaint();
+    if view.copies.is_some() {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let mut asked = joined_of(page, clip);
         asked.retain(|joined| *joined != clip);
         asked.insert(0, clip);
         view.actions.push(Action::AskOffers(asked));
-    }
-    if let Some(ask) = out.ask {
-        answer(ctx, page, view, (clip, place), ask, layout);
     }
 }
 
@@ -178,6 +189,7 @@ pub(in crate::ui) fn answer(
             let clips = chosen_with(page, clip);
             crate::ui::select::favourite(page, &clips, is_favourite);
         }
+        Ask::RemoveInput => page.state.removing = Some(Removing::new(clip)),
         Ask::Delete => {
             let clips = chosen_with(page, clip);
             page.state.confirming = Some(Confirming::new(clips));

@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Teclas",
-      "hint": "Elige las tuyas en la página Overlay de teclas."
+      "hint": "Elige, mueve y nombra las tuyas en la página Overlay de teclas."
     },
     "look": "Estilo",
     "percent": {
@@ -95,7 +95,12 @@
   },
   "page": {
     "how": "Haz clic en una tecla para mostrarla u ocultarla.",
-    "mouse": "Mouse"
+    "mouse": "Mouse",
+    "which": "Qué teclas",
+    "arrange": "Ordenarlas",
+    "how_to_arrange": "Haz clic en una tecla para moverla, cambiar su tamaño o cambiar lo que dice.",
+    "words": "Tus propias palabras",
+    "put_back": "Restablecer"
   },
   "mouse": {
     "left": "Izquierda",

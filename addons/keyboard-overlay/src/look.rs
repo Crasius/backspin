@@ -7,6 +7,9 @@ use backspin::prelude::*;
 pub struct Prefs {
     #[setting(default = Keys::LeftHand, per_game)]
     pub keys: Keys,
+    /// The user's own keys ([`crate::arranged`]).
+    #[setting(hidden, per_game)]
+    pub arranged: String,
     #[setting(default = Preset::Fill, per_game)]
     pub look: Preset,
     #[setting(default = false, per_game)]

@@ -149,6 +149,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `settings() -> S` | The settings as they are now. |
 | `settings_for(game: &str) -> S` | The settings as they hold for a game: its own values where it has some. |
+| `settings_on(clip: &Clip) -> S` | The settings as they hold for a clip: what the user set for it alone, else for its game, else for all. |
 | `change_settings(change: impl FnOnce(&mut S))` | Changes the settings: `change_settings(\|prefs: &mut Prefs\| prefs.longest = 30)`. |
 
 ## A place for clips: with `app.storage(..)`

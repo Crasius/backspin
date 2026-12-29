@@ -128,7 +128,7 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     assert!(host.take_told().contains(&again));
 
     click(&mut stage, Role::Button, "About Highlights");
-    let more = stage.harness.query_all_by_label("More: At most").count();
+    let more = stage.harness.query_all_by_label("Raise At most").count();
     assert_eq!(more, 2, "two settings of one name under two headings stay two");
     switch(&mut stage, "Add new clips");
     let taken = ToHost::Allow {

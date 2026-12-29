@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Highlights",
-    "description": "Macht ein Video aus den besten Momenten eines Abends."
+    "description": "Macht aus den besten Momenten eines Abends ein Video."
   },
   "settings": {
     "after_match": {

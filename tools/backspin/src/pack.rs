@@ -316,6 +316,6 @@ mod tests {
         );
         assert!(said[1].contains("`command-off`, and `command-on` is new"), "{said:?}");
         assert_eq!(said[2], "  gone  `card-badge`");
-        assert_eq!(gone(&before, &before), [String::new(); 0]);
+        assert_eq!(gone(&before, &before), Vec::<String>::new());
     }
 }

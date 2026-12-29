@@ -5,6 +5,7 @@
 //!   back.
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
+//! - [`form`]: an add-on's settings.
 //! - [`parts`]: what a view needs of the app: its pictures and its own big parts.
 #![forbid(unsafe_code)]
 
@@ -16,6 +17,7 @@ mod controls;
 mod drag;
 pub mod drawing;
 mod field;
+pub mod form;
 #[cfg(test)]
 mod gallery;
 mod items;
@@ -44,6 +46,6 @@ pub use looks::Looks;
 pub use menus::shortcut;
 pub use painter::Painter;
 pub use parts::{NoParts, NoPictures, Parts, Pictures, Shown};
-pub use places::{Added, Asked, Kept, Link, Places};
+pub use places::{Added, Asked, For, Kept, Link, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

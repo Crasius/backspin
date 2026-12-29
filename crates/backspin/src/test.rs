@@ -980,6 +980,12 @@ impl<T: Addon> TestApp<T> {
         Shown { app: self, view }
     }
 
+    /// Opens a page of the settings the add-on draws itself, by its title.
+    pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
+        let view = self.show(&Place::Settings, Some(title), Subject::None);
+        Shown { app: self, view }
+    }
+
     /// Opens a clip in the player and looks at the panel beside it.
     pub fn player_panel(&mut self, clip: ClipId) -> Shown<'_, T> {
         let clip = Box::new(self.clip_now(clip));
@@ -1664,7 +1670,9 @@ impl<T: Addon> Shown<'_, T> {
         let own = parts(self.tree()).into_iter().find(|own| own.label == part);
         let key =
             own.unwrap_or_else(|| panic!("no part of a board is called `{part}`")).key.clone();
-        self.change(On::Change, Value::Placed { key, at, size })
+        let action = board(self.tree()).and_then(|own| own.action(On::Change));
+        let action = action.expect("the board answers when a part was placed");
+        self.act(action, Value::Placed { key, at, size })
     }
 
     /// The parts of the board.
@@ -1750,6 +1758,12 @@ fn parts(node: &Node) -> Vec<&BoardPart> {
         Kind::Board { parts, .. } => parts.iter().collect(),
         _ => node.children.iter().flat_map(parts).collect(),
     }
+}
+
+/// The first board: other things that change may stand above it.
+fn board(node: &Node) -> Option<&Node> {
+    let is_it = matches!(node.kind, Kind::Board { .. });
+    if is_it { Some(node) } else { node.children.iter().find_map(board) }
 }
 
 fn rows(node: &Node) -> Vec<&PickRow> {

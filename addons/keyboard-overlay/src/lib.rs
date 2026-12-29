@@ -1,13 +1,15 @@
 //! Shows the keys that were pressed over the clip, and how far, where the keyboard measured it.
 //!
+//! - [`arranged`]: the keys the user picked, moved and named.
 //! - [`board`]: where the keys stand, and the sets one can pick.
 //! - [`look`]: what the user chooses, and what it means.
 //! - [`keys`]: how far each key is down at a time.
-//! - here: the shapes of it, and the page to pick keys.
+//! - here: the shapes of it, and the pages to pick and to arrange keys.
 //!
-//! A key never moves: its place comes from the board alone. A press shows as fill, outline and
+//! A press never moves a key. It shows as fill, outline and
 //! light, and only the light reaches beyond the key.
 
+mod arranged;
 mod board;
 mod keys;
 mod look;
@@ -15,6 +17,7 @@ mod look;
 use backspin::input::{Buttons, Key};
 use backspin::prelude::*;
 
+use arranged::Own;
 use board::{Cap, Cell, SPACE};
 use keys::State as Down;
 use look::{Font, Keys, Look, Prefs, Rgba, Shows};
@@ -41,6 +44,8 @@ const SIGN: (f32, f32, f32) = (0.3, 0.6, 1.6);
 const ON_PAGE: f32 = 36.0;
 const GAP: f32 = 4.0;
 const BUTTON: f32 = 88.0;
+/// The views of its page.
+const VIEWS: [Text; 2] = [text!("page.which"), text!("page.arrange")];
 /// The mouse on the page.
 const MOUSE: [(Cap, Text); 7] = [
     (Cap::Button(Buttons::LEFT.0), text!("mouse.left")),
@@ -54,13 +59,11 @@ const MOUSE: [(Cap, Text); 7] = [
 
 #[derive(Default)]
 struct KeyboardOverlay {
-    own: Saved<Chosen>,
+    /// The view of its page that shows, by its place in [`VIEWS`].
+    view: State<usize>,
+    /// The key picked to be arranged, by its code.
+    picked: State<String>,
 }
-
-/// The keys the user picked.
-#[data]
-#[derive(Default)]
-struct Chosen(Vec<Cap>);
 
 impl Addon for KeyboardOverlay {
     fn setup(app: &mut Setup<Self>) {
@@ -77,9 +80,9 @@ impl Addon for KeyboardOverlay {
 impl KeyboardOverlay {
     fn paint(&self, clip: &Clip, frame: Frame) -> Drawing {
         let Some(about) = input::about(clip) else { return Drawing::default() };
-        let prefs = settings_for::<Prefs>(&clip.game);
-        let shown = self.shown(prefs.keys);
-        let is_recorded = |(cap, _): &(Cap, Cell)| match cap {
+        let prefs = settings_on::<Prefs>(clip);
+        let shown = shown(&prefs);
+        let is_recorded = |own: &Own| match own.cap {
             Cap::Key(_) => about.has_keys,
             Cap::Button(_) | Cap::WheelUp | Cap::WheelDown => about.has_mouse,
         };
@@ -88,30 +91,22 @@ impl KeyboardOverlay {
         }
         let past = frame.at - keys::SETTLED;
         let Some(input) = input::between(clip, past, frame.at) else { return Drawing::default() };
-        let caps: Vec<Cap> = shown.iter().map(|(cap, _)| *cap).collect();
+        let caps: Vec<Cap> = shown.iter().map(|own| own.cap).collect();
         let states = keys::states(&input, &caps, frame.at);
         let sheet = Sheet::new(prefs.look(), &shown, frame.height / HEIGHT);
         sheet.draw(&shown, &states, |key| about.name(key).unwrap_or("?").to_owned())
     }
 
-    /// The caps of a set with their places.
-    fn shown(&self, keys: Keys) -> Vec<(Cap, Cell)> {
-        let mut all = board::all();
-        match board::set(keys) {
-            Some(set) => {
-                all.retain(|(cap, _)| matches!(cap, Cap::Key(key) if set.contains(&key.0)));
-            }
-            None => self.own.read(|own| all.retain(|(cap, _)| own.0.contains(cap))),
-        }
-        all
-    }
-
     // The page.
 
     fn page(&self) -> View {
-        let keys = settings::<Prefs>().keys;
-        let shown = self.shown(keys);
-        let is_shown = |cap: Cap| shown.iter().any(|(own, _)| *own == cap);
+        let view = if self.view.get() == 0 { self.choose() } else { self.arrange() };
+        column((tabs(VIEWS.map(Text::get), &self.view), view))
+    }
+
+    fn choose(&self) -> View {
+        let shown = shown(&settings::<Prefs>());
+        let is_shown = |cap: Cap| shown.iter().any(|own| own.cap == cap);
         let all = board::all();
         let rows = (0..6).map(|line_of| {
             let own = all
@@ -154,18 +149,133 @@ impl KeyboardOverlay {
 
     /// The first click on a set makes it the user's own.
     fn toggle(&self, cap: Cap) {
-        let keys = settings::<Prefs>().keys;
-        let mut own: Vec<Cap> = self.shown(keys).into_iter().map(|(cap, _)| cap).collect();
-        if own.contains(&cap) {
-            own.retain(|other| *other != cap);
-        } else {
-            own.push(cap);
-        }
-        self.own.set(Chosen(own));
-        if keys != Keys::Own {
-            change_settings(|prefs: &mut Prefs| prefs.keys = Keys::Own);
+        change(|own| {
+            let before = own.len();
+            own.retain(|other| other.cap != cap);
+            if own.len() == before {
+                own.extend(Own::at_home(cap));
+            }
+        });
+    }
+
+    fn arrange(&self) -> View {
+        let shown = shown(&settings::<Prefs>());
+        let picked = self.picked.get();
+        let parts = shown.iter().map(|own| {
+            let (cell, code) = (own.cell, arranged::code(own.cap));
+            let part = board_part(
+                (code, name_of(own)),
+                [cell.x, cell.y].map(f32::from),
+                [cell.wide, cell.high].map(f32::from),
+                on_board(own),
+            );
+            BoardPart { least: [f32::from(arranged::LEAST); 2], sizing: Sizing::Free, ..part }
+        });
+        let board = board(arranged::ROOM.map(f32::from), parts.collect::<Vec<_>>())
+            .grow()
+            .step(1.0)
+            .picked(picked.clone())
+            .on_pick(Self::pick)
+            .on_place(Self::place);
+        let own = shown.iter().find(|own| arranged::code(own.cap) == picked);
+        let below = own.map_or_else(
+            || small(t!("page.how_to_arrange")).muted(),
+            |own| {
+                row((
+                    text(cap_name(own.cap)),
+                    text_field(&own.words).placeholder(t!("page.words")).on_change(Self::name),
+                    spacer(),
+                    button(t!("page.put_back")).quiet().on_click(Self::put_back),
+                ))
+            },
+        );
+        column((board, below))
+    }
+
+    fn pick(&self, own: Picked) {
+        self.picked.set(own.key);
+    }
+
+    fn place(&self, own: Placed) {
+        let Some(cap) = arranged::cap_of(&own.key) else { return };
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 to 96")]
+        let whole = |side: f32| side.round().clamp(0.0, 96.0) as u8;
+        let ([x, y], [wide, high]) = (own.at.map(whole), own.size.map(whole));
+        change_one(cap, |own| own.cell = Cell { x, y, wide, high });
+    }
+
+    fn name(&self, words: String) {
+        if let Some(cap) = arranged::cap_of(&self.picked.get()) {
+            change_one(cap, |own| own.words = arranged::words(&words));
         }
     }
+
+    fn put_back(&self) {
+        if let Some(cap) = arranged::cap_of(&self.picked.get()) {
+            change_one(cap, |own| *own = Own::at_home(cap).unwrap_or_else(|| own.clone()));
+        }
+    }
+}
+
+/// The keys to show with their places.
+fn shown(prefs: &Prefs) -> Vec<Own> {
+    let Some(set) = board::set(prefs.keys) else { return arranged::read(&prefs.arranged) };
+    let mut all = board::all();
+    all.retain(|(cap, _)| matches!(cap, Cap::Key(key) if set.contains(&key.0)));
+    all.into_iter().map(|(cap, cell)| Own { cap, cell, words: String::new() }).collect()
+}
+
+/// Changes the keys shown, which are the user's own from the first change on.
+fn change(change: impl FnOnce(&mut Vec<Own>)) {
+    change_settings(|prefs: &mut Prefs| {
+        let mut own = shown(prefs);
+        change(&mut own);
+        (prefs.keys, prefs.arranged) = (Keys::Own, arranged::written(&own));
+    });
+}
+
+fn change_one(cap: Cap, one: impl FnOnce(&mut Own)) {
+    change(|all| {
+        if let Some(own) = all.iter_mut().find(|own| own.cap == cap) {
+            one(own);
+        }
+    });
+}
+
+/// What a cap is called on the pages.
+fn cap_name(cap: Cap) -> String {
+    match cap {
+        Cap::Key(key) => page_name(key),
+        _ => MOUSE.iter().find(|own| own.0 == cap).map_or("", |own| own.1.get()).to_owned(),
+    }
+}
+
+/// What it reads there: the user's words, else its name.
+fn name_of(own: &Own) -> String {
+    if own.words.is_empty() { cap_name(own.cap) } else { own.words.clone() }
+}
+
+/// A key on the board to arrange them, in the theme's colours.
+fn on_board(own: &Own) -> Drawing {
+    let [wide, high] = [own.cell.wide, own.cell.high].map(|side| f32::from(side) * 11.0);
+    let inner = [wide - 3.0, high - 3.0];
+    Drawing::new(wide, high)
+        .shape(Shape::Rect {
+            at: [1.5; 2],
+            size: inner,
+            round: 7.0,
+            fill: Some(Color::Surface),
+            line: Some((1.0, Color::Muted)),
+        })
+        .shape(Shape::Word {
+            center: [wide / 2.0, high / 2.0],
+            text: name_of(own),
+            size: 14.0,
+            most: inner[0] - 6.0,
+            color: Color::Text,
+            face: Face::App,
+            is_bold: false,
+        })
 }
 
 /// So many quarters of a key on the page, without the gap after them.
@@ -255,13 +365,15 @@ struct Pen<'a> {
     size: [f32; 2],
     cap: Cap,
     name: String,
+    /// The name is the user's, so it is read also where a sign would stand.
+    has_words: bool,
     down: Down,
 }
 
 impl Sheet {
-    fn new(look: Look, shown: &[(Cap, Cell)], scale: f32) -> Self {
+    fn new(look: Look, shown: &[Own], scale: f32) -> Self {
         let quarter = KEY * scale / 4.0;
-        let side = |own: fn(&Cell) -> [u8; 2]| shown.iter().map(move |(_, cell)| own(cell));
+        let side = |own: fn(&Cell) -> [u8; 2]| shown.iter().map(move |key| own(&key.cell));
         let least = |axis: usize| side(|cell| [cell.x, cell.y]).map(|own| own[axis]).min();
         let most = |axis: usize| {
             side(|cell| [cell.x + cell.wide, cell.y + cell.high]).map(|own| own[axis]).max()
@@ -273,12 +385,7 @@ impl Sheet {
         Self { look, scale, quarter, corner, size: [end[0] - corner[0], end[1] - corner[1]] }
     }
 
-    fn draw(
-        &self,
-        shown: &[(Cap, Cell)],
-        states: &[Down],
-        name: impl Fn(input::Key) -> String,
-    ) -> Drawing {
+    fn draw(&self, shown: &[Own], states: &[Down], name: impl Fn(input::Key) -> String) -> Drawing {
         let (look, scale) = (&self.look, self.scale);
         let mut drawing = Drawing::new(self.size[0], self.size[1]);
         if look.plate[3] > 0 {
@@ -287,7 +394,8 @@ impl Sheet {
             drawing = drawing.rect([edge; 2], size, 10.0 * scale, color(look.plate));
         }
         let inset = look.gap * scale / 2.0;
-        for (&(cap, cell), &down) in shown.iter().zip(states) {
+        for (own, &down) in shown.iter().zip(states) {
+            let (cap, cell) = (own.cap, own.cell);
             let place =
                 |own: u8, axis: usize| f32::from(own) * self.quarter - self.corner[axis] + inset;
             let side = |own: u8| f32::from(own) * self.quarter - 2.0 * inset;
@@ -297,7 +405,9 @@ impl Sheet {
                 at: [place(cell.x, 0), place(cell.y, 1)],
                 size: [side(cell.wide), side(cell.high)],
                 cap,
+                has_words: !own.words.is_empty(),
                 name: match cap {
+                    _ if !own.words.is_empty() => own.words.clone(),
                     Cap::Key(key) => name(key),
                     Cap::Button(button) => board::button_name(button).to_owned(),
                     Cap::WheelUp | Cap::WheelDown => String::new(),
@@ -316,7 +426,7 @@ impl Sheet {
 
 impl Pen<'_> {
     fn is_space(&self) -> bool {
-        self.cap == Cap::Key(SPACE) && self.percent().is_none()
+        self.cap == Cap::Key(SPACE) && !self.has_words && self.percent().is_none()
     }
 
     /// What it reads in place of its letter.
@@ -383,7 +493,7 @@ impl Pen<'_> {
         }
         let (key, color) = (KEY * self.scale, color(own));
         let center = [self.at[0] + self.size[0] / 2.0, self.at[1] + down * self.size[1]];
-        if matches!(self.cap, Cap::WheelUp | Cap::WheelDown) {
+        if matches!(self.cap, Cap::WheelUp | Cap::WheelDown) && !self.has_words {
             let (half, high) = (ARROW.0 * key, ARROW.1 * key / 2.0);
             let high = if self.cap == Cap::WheelUp { high } else { -high };
             let [x, y] = center;

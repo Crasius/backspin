@@ -17,6 +17,7 @@ use egui::Id;
 
 use super::choice::Choice;
 use super::jobs::OpKind;
+use super::layer_look::Looks;
 use super::overlay::Overlay;
 use super::{Neighbour, Shows};
 use crate::logic::frames::Grid;
@@ -271,6 +272,8 @@ pub(super) struct Session {
     pub overlay: Option<Overlay>,
     /// Which layers of add-ons stand over the clip.
     pub choice: Choice,
+    /// The look of a layer, set beside the clip.
+    pub looks: Looks,
 }
 
 impl Session {
@@ -313,6 +316,7 @@ impl Session {
             texts: Texts::default(),
             overlay: None,
             choice: Choice::of(&entry.sidecar),
+            looks: Looks::default(),
             neighbour_tips: Default::default(),
             neighbour_meta: Default::default(),
             entry,

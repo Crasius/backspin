@@ -133,7 +133,7 @@ ToHost
   | ClipsChanged (Vec<ClipId>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
-  | SaveSettings addon: String game: Option<String> values: Blob
+  | SaveSettings addon: String game: Option<String> clip?: Option<ClipId> values: Blob
   | SetSecret addon: String name: String value: String
   | CancelJob (u64)
   | Install path: String
@@ -172,6 +172,7 @@ AddonState
   condition?: Condition
   refused?: Vec<crate::package::Permission>
   settings?: Blob
+  games?: BTreeMap<String, Blob>
   secrets?: Vec<String>
   memory?: u64
   cpu_ms?: u64
@@ -449,6 +450,7 @@ Setting
   kind?: SettingKind
   default?: SettingValue
   is_per_game?: bool
+  is_hidden?: bool
   needs?: Option<String>
 SettingKind
   | Switch

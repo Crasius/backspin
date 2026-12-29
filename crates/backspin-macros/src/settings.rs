@@ -3,7 +3,7 @@
 //! What the user reads stands in `locales/en.json` under the field's name ([`Words`]); where that
 //! file has no settings it is the field's comment, the first line the name and the rest the hint. The
 //! attribute `#[setting(..)]` says more: `default`, `range`, `step`, `unit`, `placeholder`,
-//! `group`, `needs`, `per_game`, `folder`, `key`.
+//! `group`, `needs`, `per_game`, `hidden`, `folder`, `key`.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -88,6 +88,11 @@ fn commented(attrs: &[Attribute]) -> (String, String) {
     (first, lines.collect::<Vec<_>>().join(" "))
 }
 
+/// The name and the hint of a setting that is on no page.
+fn unread() -> (TokenStream, TokenStream) {
+    (quote! { "" }, quote! { "" })
+}
+
 /// `by_itself` as `By itself`, for a field without a comment.
 fn from_name(name: &str) -> String {
     let mut label = name.replace('_', " ");
@@ -104,6 +109,7 @@ struct Says {
     group: Option<LitStr>,
     needs: Option<String>,
     is_per_game: bool,
+    is_hidden: bool,
     is_choice: bool,
 }
 
@@ -141,11 +147,12 @@ fn said(field: &Field) -> syn::Result<Says> {
                 "group" => says.group = Some(meta.value()?.parse()?),
                 "needs" => says.needs = Some(meta.value()?.parse::<syn::LitStr>()?.value()),
                 "per_game" => says.is_per_game = true,
+                "hidden" => says.is_hidden = true,
                 "choice" => says.is_choice = true,
                 _ => {
                     return Err(meta.error(
                         "a setting knows: default, range, step, unit, placeholder, group, needs, \
-                         per_game, choice, folder, key",
+                         per_game, hidden, choice, folder, key",
                     ));
                 }
             }
@@ -180,8 +187,9 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         let Some(name) = &field.ident else { continue };
         let (key, ty) = (name.to_string(), &field.ty);
         let place = format!("settings.{key}");
-        let (label, hint) = words.name_and_hint(&place, name, &field.attrs)?;
         let mut says = said(field)?;
+        let read = (!says.is_hidden).then(|| words.name_and_hint(&place, name, &field.attrs));
+        let (label, hint) = read.transpose()?.unwrap_or_else(unread);
         for (what, own) in [("unit", quote! { unit }), ("placeholder", quote! { placeholder })] {
             let word = words.more(&place, what);
             if let Some(word) = word.map_err(|error| syn::Error::new(name.span(), error))? {
@@ -201,7 +209,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         };
         let group = says.group.as_ref().map(|group| words.group(group)).transpose()?;
         let group = group.unwrap_or_else(|| quote! { "" });
-        let per_game = says.is_per_game;
+        let (per_game, hidden) = (says.is_per_game, says.is_hidden);
         let needs = says.needs.as_ref().map_or_else(
             || quote! { ::core::option::Option::None },
             |needs| quote! { ::core::option::Option::Some(#needs.to_owned()) },
@@ -215,6 +223,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 kind: #kind,
                 default: ::backspin::settings::shipped(&own.#name),
                 is_per_game: #per_game,
+                is_hidden: #hidden,
                 needs: #needs,
             }
         });

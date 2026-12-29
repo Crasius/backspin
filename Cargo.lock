@@ -4842,9 +4842,9 @@ dependencies = [
  "bsp-engine",
  "bsp-model",
  "image",
- "resvg",
  "serde",
  "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -5628,6 +5628,7 @@ name = "ui-editor"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "base64 0.23.1",
  "bsp-i18n",
  "bsp-input",
  "bsp-media",

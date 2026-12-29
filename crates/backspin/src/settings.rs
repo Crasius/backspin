@@ -34,13 +34,18 @@
 //! `unit` and `placeholder` can stand there too. A field, a `group = "video"` or a variant of a
 //! `Choices` enum (`Order::Best`) without its word there does not compile.
 //!
+//! A field marked `per_game` can have another value for a game and for a single clip:
+//! `settings_on::<Prefs>(clip)`. One marked `hidden` is on no page of the app and needs no words, for
+//! a value your own page changes.
+//!
 //! `Prefs::default()` has the shipped values, so a test says only what it changes:
 //! `app.settings(&Prefs { longest: 30, ..Prefs::default() })`.
 
+use backspin_contract::clip::Clip;
 use backspin_contract::message::Level;
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{
-    Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
+    CLIP_SETTINGS, Setting, SettingChoice, SettingKind, SettingValue, SettingValues,
 };
 use backspin_contract::storage::SignIn;
 use backspin_contract::{Blob, decode, encode};
@@ -82,11 +87,31 @@ pub fn settings_for<S: Settings>(game: &str) -> S {
     read(Some(game.to_owned()))
 }
 
+/// The settings as they hold for a clip: what the user set for it alone, else for its game, else
+/// for all. A layer reads them so (`Setup::overlay`).
+pub fn settings_on<S: Settings>(clip: &Clip) -> S {
+    let name = format!("{}/{CLIP_SETTINGS}", crate::id());
+    let own = clip.facts.get(&name).and_then(|own| decode::<SettingValues>(&own.0).ok());
+    let Some(own) = own.filter(|own| !own.is_empty()) else { return settings_for(&clip.game) };
+    let mut all: SettingValues =
+        asked(Some(clip.game.clone())).and_then(|bytes| decode(&bytes).ok()).unwrap_or_default();
+    all.extend(own);
+    from_bytes(&encode(&all))
+}
+
+fn asked(game: Option<String>) -> Option<Vec<u8>> {
+    match run::ask(Question::Settings { game }) {
+        Answer::Settings(Some(Blob(bytes))) => Some(bytes),
+        _ => None,
+    }
+}
+
 fn read<S: Settings>(game: Option<String>) -> S {
-    let Answer::Settings(Some(Blob(bytes))) = run::ask(Question::Settings { game }) else {
-        return S::unchanged();
-    };
-    decode(&bytes).unwrap_or_else(|_| read_each(&bytes))
+    asked(game).map_or_else(S::unchanged, |bytes| from_bytes(&bytes))
+}
+
+fn from_bytes<S: Settings>(bytes: &[u8]) -> S {
+    decode(bytes).unwrap_or_else(|_| read_each(bytes))
 }
 
 /// The settings when one of them does not fit any more, as after an update that made a number of

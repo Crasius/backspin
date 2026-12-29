@@ -634,7 +634,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             edge: edge.map(|(width, own)| ([width; 4], self.stage.tint(own))),
             corners: [round.radius(); 4],
         };
-        let corners = seen.corners.unwrap_or(ground.corners);
+        let corners = seen.corners(ground.corners);
         let surface = seen.surface(rect, &ground);
         self.stage.paint(on, Paint::Surface(&surface));
         // A node that says itself how it looks under the hand is left at that.

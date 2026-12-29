@@ -26,7 +26,8 @@ pub(crate) fn paint(hand: &mut Hand<'_, '_>, ui: &Ui, own: &Surface) {
     }
     let per_point = ui.ctx().pixels_per_point().max(f32::EPSILON);
     let mut all = mesh::Mesh::default();
-    mesh::surface(&mut all, own, per_point, &mut |before, pictured| {
+    let light = (per_point, look::seen(hand.palette.shadow));
+    mesh::surface(&mut all, own, light, &mut |before, pictured| {
         flush(ui, before, per_point);
         picture(hand, ui, &pictured, per_point);
     });

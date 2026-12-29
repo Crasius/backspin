@@ -224,9 +224,18 @@ impl Seen {
         self.fills.is_some() || self.edge.is_some() || self.shade.is_some()
     }
 
+    /// Its corners, where its kind has `own`. An edge on some of the sides is a line, and a line has
+    /// no round corners.
+    pub fn corners(&self, own: [f32; 4]) -> [f32; 4] {
+        let is_line = self.edge.is_some_and(|(width, _)| {
+            width.iter().any(|own| *own > 0.0) && width.iter().any(|own| *own <= 0.0)
+        });
+        self.corners.unwrap_or(if is_line { [0.0; 4] } else { own })
+    }
+
     /// Its surface in `rect`, laid over what its kind has by itself.
     pub fn surface(self, rect: Rect, own: &Ground) -> Surface {
-        let corners = self.corners.unwrap_or(own.corners);
+        let corners = self.corners(own.corners);
         let line = self
             .edge
             .or(own.edge)

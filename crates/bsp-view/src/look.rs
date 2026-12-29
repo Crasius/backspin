@@ -129,10 +129,11 @@ pub fn words_at(rect: Rect, size: Size, is_centred: bool) -> Pos {
     Pos::new(x, rect.min.y + ((rect.height() - size.y) / 2.0).max(0.0).floor())
 }
 
-/// What a screen reader calls a node that can be clicked: its hint, else all its words.
+/// What a screen reader calls a node a hand does something with: its name, its hint, else all its
+/// words.
 pub fn name_of(node: &Node) -> Cow<'_, str> {
-    let hint = &node.look.hint;
-    if hint.is_empty() { Cow::Owned(node.words().join(", ")) } else { Cow::Borrowed(hint) }
+    let said = node.look.said();
+    if said.is_empty() { Cow::Owned(node.words().join(", ")) } else { Cow::Borrowed(said) }
 }
 
 /// The first letters of the first two words of `name`: what stands for a picture that is missing.

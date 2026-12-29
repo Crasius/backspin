@@ -71,6 +71,10 @@ impl Chart {
         self
     }
 
+    fn steps(&self) -> usize {
+        self.lines.iter().map(|own| own.points.len()).max().unwrap_or_default()
+    }
+
     /// The numbers from the least any line has, or 0, to the most.
     fn ends(&self) -> [f32; 2] {
         let [least, most] = ends(self.lines.iter().flat_map(|own| own.points.iter().copied()));
@@ -123,9 +127,23 @@ impl Chart {
         }
         let tip =
             column(tip).gap(2.0).pad(Space::Small).fill(Color::Surface).edge(1.0, Color::EDGE);
-        all.push(tip.corners(Corners::Control).floating().at(across, 0.0));
+        // It stands at the foot where a line is high, so it lies over none of its points.
+        let highest = |at: usize| {
+            self.lines.iter().map(|own| place(at, &own.points, ends)[1]).fold(1.0, f32::min)
+        };
+        let steps = self.steps();
+        let foot = (0..steps).map(|at| (share_of(at, steps), f32::from(highest(at) < 0.5)));
+        let foot = over.x().along(foot.collect::<Vec<_>>());
+        all.push(tip.corners(Corners::Control).floating().at(across, foot));
         all
     }
+}
+
+/// Where the step `at` of so many stands, in shares of the way.
+fn share_of(at: usize, steps: usize) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "a chart has a few hundred points")]
+    let own = at as f32 / steps.saturating_sub(1).max(1) as f32;
+    own
 }
 
 fn dot(color: Color) -> View {
@@ -142,9 +160,8 @@ impl IntoView for Chart {
     #[track_caller]
     fn into_view(self) -> View {
         let (ends, group) = (self.ends(), format!("chart {}", self.name));
-        let steps = self.lines.iter().map(|own| own.points.len()).max().unwrap_or_default();
-        #[expect(clippy::cast_precision_loss, reason = "a chart has a few hundred points")]
-        let stops = (0..steps).map(|at| at as f32 / steps.saturating_sub(1).max(1) as f32);
+        let steps = self.steps();
+        let stops = (0..steps).map(|at| share_of(at, steps));
         let over = pointer(&group).stops(stops);
         let seen = |own: View| {
             own.hidden().when(within(&group, Hover | FocusWithin), Painted::shown).eases(90)

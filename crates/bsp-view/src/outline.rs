@@ -8,6 +8,8 @@ use crate::surface::{Form, Frame};
 
 /// How far a short line may lie beside the curve it stands for, in points.
 const OFF: f32 = 0.15;
+/// How far beside a ring without a width the pointer still finds it, in units of the drawing.
+const ON_A_RING: f32 = 6.0;
 /// The most short lines of one curve, and of one line with dashes.
 const MOST: usize = 256;
 const MOST_DASHES: usize = 2048;
@@ -45,6 +47,11 @@ pub(crate) fn trace(outline: &Outline, frame: &Frame, corners: [f32; 4]) -> Trac
             let to = to.clamp(from - 360.0, from + 360.0);
             let is_whole = (to - from).abs() >= 359.99;
             let mut own = arc(center, outer, *from, to);
+            // One without a width is a line: it has two ends, and a part of it is a part of its way.
+            if (outer - inner).abs() < 1e-3 {
+                let (around, reach) = (bounds(own.iter()), ON_A_RING * frame.scale);
+                return Traced { form: Form::Open, around, lines: vec![own], reach };
+            }
             if inner <= 0.0 {
                 own.extend((!is_whole).then_some(center));
             } else {
@@ -303,6 +310,23 @@ mod tests {
 
     fn traced(own: &Outline) -> Traced {
         trace(own, &FRAME, [0.0; 4])
+    }
+
+    /// Regression: a ring without a width went around twice, there and back, so half of it looked
+    /// whole.
+    #[test]
+    fn a_ring_without_a_width_is_a_line_with_two_ends() {
+        let own = |to: f32| {
+            let at = [50.0; 2];
+            traced(&Outline::Ring { at, inner: 40.0, outer: 40.0, from: 0.0, to })
+        };
+        let half = own(180.0);
+        assert_eq!((&half.form, half.lines.len()), (&Form::Open, 1));
+        let line = half.lines.concat();
+        let ends = line.first().zip(line.last());
+        assert!(ends.is_some_and(|(a, b)| (a.x - b.x).abs() < 0.01 && b.y > a.y), "{ends:?}");
+        assert!(own(360.0).holds(FRAME.at([10.0, 50.0])));
+        assert!(!own(360.0).holds(FRAME.at([50.0, 50.0])));
     }
 
     #[test]

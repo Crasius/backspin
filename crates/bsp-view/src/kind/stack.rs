@@ -46,7 +46,13 @@ impl Widget for Stack {
         width: f32,
     ) -> f32 {
         let all = view.children(node, id).into_iter();
-        all.map(|(at, id)| view.high(on, at, id, width)).fold(0.0, f32::max)
+        let high = |(at, id): (&'d Node, Id)| {
+            let own = view.own(at);
+            // One that names a width is as high as it is at that.
+            let width = own.width.map_or(width, |long| own.clamped(long.of(width)));
+            view.high(on, at, id, width)
+        };
+        all.map(high).fold(0.0, f32::max)
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
@@ -56,8 +62,10 @@ impl Widget for Stack {
             let align = stands(&own, child.look.align);
             let at = view.stands_at(child);
             let has_size = own.width.is_some() || own.height.is_some();
-            let fills = view.is_block(child) && !matches!(align, Align::Center | Align::End);
-            if fills && at.is_none() && !has_size {
+            // What has a place of its own in it is as large as it needs.
+            let is_placed = at.is_some() || matches!(align, Align::Center | Align::End);
+            let fills = view.is_block(child) && !is_placed;
+            if fills && !has_size {
                 view.draw(on, child, id, rect);
                 continue;
             }
@@ -79,7 +87,9 @@ impl Widget for Stack {
                 None => room.map(|room| (room * look::before(align)).floor()),
             };
             let at = Pos::new(rect.min.x + left, rect.min.y + top);
+            let was_centred = std::mem::replace(&mut view.is_centred, align == Align::Center);
             view.draw(on, child, id, Rect::sized(at, Size::new(width, height)));
+            view.is_centred = was_centred;
         }
     }
 

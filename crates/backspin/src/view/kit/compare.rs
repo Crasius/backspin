@@ -13,7 +13,7 @@ use crate::view::{
 pub fn compare(name: impl Into<String>, before: impl IntoView, after: impl IntoView) -> View {
     let name = name.into();
     let at = value(format!("compare {name}"), 50.0, 0.0..=100.0);
-    let (before, after) = (before.into_view(), after.into_view());
+    let [before, after] = [before.into_view(), after.into_view()].map(|own| own.width(share(1.0)));
     let face = range(name, &at, 0.0..=100.0).step(5.0).unit("%").face(|at| {
         let across = at.over(0.0, 1.0);
         let line = column(()).width(2.0).height(share(1.0)).fill(Color::ON_PICTURE);

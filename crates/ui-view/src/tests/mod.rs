@@ -3,6 +3,7 @@
 
 mod bench;
 mod gallery;
+mod kit;
 mod measure;
 mod pages;
 mod sorting;

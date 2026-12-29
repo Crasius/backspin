@@ -23,7 +23,8 @@ pub fn banner(
     };
     let color = Color::Tone(tone);
     let said = column((label(title.into()), small(words.into()).muted())).gap(2.0).grow();
-    let does = row(does).gap(Space::Small);
+    let does = does.into_views();
+    let does = (!does.is_empty()).then(|| row(does).gap(Space::Small));
     let said = row((icon(sign).size(20.0).ink(color), said)).gap(Space::Medium).grow();
     row((said, does))
         .gap(Space::Medium)

@@ -38,8 +38,9 @@ const LINE: f32 = 1.0;
 struct Laid {
     galley: Arc<Galley>,
     ink: Color32,
-    /// After the last letter.
+    /// After the last letter: its ground, and the room it keeps for longer words.
     after: f32,
+    kept: f32,
 }
 
 impl Laid {
@@ -72,10 +73,10 @@ fn laid(ui: &Ui, palette: &Palette, words: &Words<'_>, (width, align): (f32, Ali
         } else {
             text::wrapped(ui, words.text, (font, ink), (width, rows, align))
         };
-        return Laid { galley, ink, after: 0.0 };
+        return Laid { galley, ink, after: 0.0, kept: 0.0 };
     }
     let mut job = LayoutJob { break_on_newline: !words.is_one_line, ..LayoutJob::default() };
-    let mut after = 0.0;
+    let (mut after, mut kept) = (0.0, 0.0);
     let whole = Piece {
         text: words.text.into(),
         icon: None,
@@ -88,10 +89,10 @@ fn laid(ui: &Ui, palette: &Palette, words: &Words<'_>, (width, align): (f32, Ali
     let pieces = if words.pieces.is_empty() { std::slice::from_ref(&whole) } else { words.pieces };
     for piece in pieces {
         let font = font(ui, words, piece);
-        let (before, rest) = beside(ui, piece, &font);
+        let (before, rest, own) = beside(ui, piece, &font);
         let format = format(piece, font, look::color(piece.color, palette), &words.set);
         job.append(text_of(piece), after + before, format);
-        after = rest;
+        (after, kept) = (rest + own, own);
     }
     job.wrap = if words.is_one_line {
         TextWrapping::truncate_at_width((width - after).max(0.0))
@@ -102,7 +103,7 @@ fn laid(ui: &Ui, palette: &Palette, words: &Words<'_>, (width, align): (f32, Ali
         job.wrap = TextWrapping::no_max_width();
     }
     job.halign = if words.is_one_line { Align::LEFT } else { align };
-    Laid { galley: text::pieces(ui, job), ink, after }
+    Laid { galley: text::pieces(ui, job), ink, after, kept }
 }
 
 fn font(ui: &Ui, words: &Words<'_>, piece: &Piece<'_>) -> FontId {
@@ -115,8 +116,8 @@ fn text_of<'p>(piece: &'p Piece<'_>) -> &'p str {
     if piece.text.is_empty() { NOTHING } else { &piece.text }
 }
 
-/// The room before a piece and after it.
-fn beside(ui: &Ui, piece: &Piece<'_>, font: &FontId) -> (f32, f32) {
+/// The room before a piece, after it, and what it keeps there for longer words.
+fn beside(ui: &Ui, piece: &Piece<'_>, font: &FontId) -> (f32, f32, f32) {
     let pad = if piece.fill.is_some() { PIECE_PAD } else { 0.0 };
     let icon = piece.icon.map_or(0.0, |_| font.size * PIECE_ICON + PIECE_GAP);
     let rest = if piece.widest.is_empty() {
@@ -125,7 +126,7 @@ fn beside(ui: &Ui, piece: &Piece<'_>, font: &FontId) -> (f32, f32) {
         let wide = |own: &str| elide::width(ui, own, font.clone());
         (wide(&piece.widest) - wide(&piece.text)).max(0.0)
     };
-    (pad + icon, pad + rest)
+    (pad + icon, pad, rest)
 }
 
 fn format(piece: &Piece<'_>, font: FontId, ink: Color32, set: &Set) -> TextFormat {
@@ -150,7 +151,8 @@ pub(crate) fn measure(ui: &Ui, palette: &Palette, words: &Words<'_>, width: f32)
 
 /// Where the first row of laid out words begins in `room`, or the line they are laid out around.
 fn placed(words: &Words<'_>, laid: &Laid, room: bsp_view::Rect, align: Align) -> Pos2 {
-    let size = Size::new(laid.size().x, laid.size().y);
+    // In the middle and at the end stands what is read, not the room it keeps.
+    let size = Size::new(laid.size().x - laid.kept, laid.size().y);
     let own = bsp_view::look::words_at(room, size, align == Align::Center);
     // egui lays several lines out around their own middle, or their own end.
     let is_around = !words.is_one_line;

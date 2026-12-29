@@ -53,6 +53,8 @@ pub(crate) struct Runtime {
     out: RefCell<Vec<FromAddon>>,
     tickets: Cell<u64>,
     waiting: RefCell<HashMap<Ticket, Rc<RefCell<Waiting>>>>,
+    /// What was asked for without waiting, until it is done: its failure is said all the same.
+    ordered: RefCell<HashMap<Ticket, String>>,
     tasks: RefCell<HashMap<u64, Job>>,
     awake: Arc<Awake>,
     views: RefCell<HashMap<ViewId, Live>>,
@@ -124,6 +126,7 @@ pub(crate) fn begin(program: Rc<dyn Program>, host: Host) {
         own.program.replace(Some(program));
         own.out.take();
         own.waiting.take();
+        own.ordered.take();
         own.tasks.take();
         own.views.take();
         own.stale.take();
@@ -233,13 +236,15 @@ fn poll(id: u64) {
             own.tasks.borrow_mut().insert(id, job);
         }),
         Poll::Ready(Ok(())) => {}
-        // What the user declined is no failure.
-        Poll::Ready(Err(error)) if error.kind() == Some(FaultKind::Declined) => {}
-        Poll::Ready(Err(error)) => say(FromAddon::Failed {
-            what: job.what,
-            text: error.text().to_owned(),
-            detail: error.detail(),
-        }),
+        Poll::Ready(Err(error)) => failed(job.what, &error),
+    }
+}
+
+fn failed(what: String, error: &Error) {
+    // What the user declined is no failure.
+    if error.kind() != Some(FaultKind::Declined) {
+        let (text, detail) = (error.text().to_owned(), error.detail());
+        say(FromAddon::Failed { what, text, detail });
     }
 }
 
@@ -292,7 +297,13 @@ fn draw(view: ViewId) {
 }
 
 fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
-    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
+    let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
+        let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
+        if let (Some(what), Err(fault)) = (what, result) {
+            failed(what, &Error::from(fault));
+        }
+        return;
+    };
     let mut waiting = waiting.borrow_mut();
     waiting.result = Some(result);
     if let Some(waker) = waiting.waker.take() {
@@ -385,6 +396,12 @@ pub(crate) fn nothing(question: &Question) -> Answer {
     }
 }
 
+/// Goes on with what was started from outside a message: a test.
+pub(crate) fn go_on() -> Vec<FromAddon> {
+    settle();
+    with(|own| own.out.take())
+}
+
 fn next() -> u64 {
     with(|own| {
         own.tickets.set(own.tickets.get() + 1);
@@ -397,13 +414,32 @@ pub(crate) fn order(op: Op) {
     if is_refused(&op) {
         return;
     }
-    say(FromAddon::Do { ticket: Ticket(next()), op });
+    let ticket = Ticket(next());
+    with(|own| own.ordered.borrow_mut().insert(ticket, name_of(&op)));
+    say(FromAddon::Do { ticket, op });
 }
 
 fn is_refused(op: &Op) -> bool {
-    let words = format!("{op:?}");
-    let words = words.split([' ', '(', '{']).next().unwrap_or_default();
-    only_reads(&format!("asked for `{words}`"))
+    drawing().is_some() && only_reads(&format!("asked for `{}`", name_of(op)))
+}
+
+/// `Clips`, `Http`: what kind of operation it is, for the developer.
+fn name_of(op: &Op) -> String {
+    /// Takes the first word and no more, so the thousand clips behind it are never written.
+    struct FirstWord(String);
+
+    impl std::fmt::Write for FirstWord {
+        fn write_str(&mut self, words: &str) -> std::fmt::Result {
+            let end = words.find(|c: char| !c.is_alphanumeric());
+            self.0.push_str(words.split_at(end.unwrap_or(words.len())).0);
+            end.map_or(Ok(()), |_| Err(std::fmt::Error))
+        }
+    }
+
+    let mut word = FirstWord(String::new());
+    // It ends early on purpose.
+    std::fmt::write(&mut word, format_args!("{op:?}")).unwrap_or_default();
+    word.0
 }
 
 /// Whether a view is being drawn, which may only read; then `what` it did instead is said to the

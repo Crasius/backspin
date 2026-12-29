@@ -209,6 +209,20 @@ impl<V: Clone + Serialize + DeserializeOwned + Default + 'static> Bind<V> for Sa
     }
 }
 
+/// A plain value stays as it is: `on_change` puts the new one where it belongs.
+macro_rules! plain {
+    ($($own:ty)*) => {$(
+        impl Bind<$own> for $own {
+            fn bound(&self) -> $own {
+                self.clone()
+            }
+            fn put(&self, _: $own) {}
+        }
+    )*};
+}
+
+plain!(bool f64 usize String);
+
 #[cfg(test)]
 mod tests {
     use super::plain_name;

@@ -190,7 +190,7 @@ macro_rules! export {
 
 /// Everything an add-on usually needs: `use backspin::prelude::*;`.
 pub mod prelude {
-    pub use crate::action::{Dropped, With};
+    pub use crate::action::{Carried, Moved, With};
     pub use crate::clips::{ClipExt, Fact, fact};
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, millis, mins, secs,
@@ -200,7 +200,7 @@ pub mod prelude {
     pub use crate::contract::op::{Media, Target, Track};
     pub use crate::contract::package::Permission;
     pub use crate::contract::place::Badge;
-    pub use crate::contract::view::{Align, Choice, Icon, Picture, Space, Tone};
+    pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
     pub use crate::event::{ClipSaved, Event, GameEnded, GameStarted, event, publish};
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};

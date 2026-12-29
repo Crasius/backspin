@@ -47,7 +47,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 ## Delegation
 Delegation pays only for independent parallel parts, reading that would flood the lead's context, or a long job that would block it. Split by the context each part needs. A brief gives the goal, why it matters, the completion criteria and where to look.
 - Concurrent agents never write the same path; each builder has its own worktree. Only the lead lands, ships and changes external systems. Only one agent at a time runs a GPU end-to-end check.
-- Each spawn gets a tier and an effort (the adapter maps tiers to models): small for read-only lookups and browser work, mid for research and mechanical edits, large for code and review, advisor for one hard decision.
+- Whoever spawns an agent picks its model and effort from what the task needs; the skill `model-routing`, where installed, compares the models. Small models get simple, clear tasks, not standard coding work.
 
 ## Work
 - A tool, check or rule in the way is fixed at its cause and named in the report; a rule that no longer helps is deleted. A fix every project needs is a "Toolkit-Kandidat" in the report.

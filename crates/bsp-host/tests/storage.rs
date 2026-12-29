@@ -1,0 +1,267 @@
+//! Add-ons that keep clips elsewhere, in a real host: the folder is a temp folder, the service a
+//! listener on loopback, the secrets lie in memory. Nothing here meets the user's places, keys or
+//! accounts.
+
+mod support;
+
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+use backspin_contract::link::{About, FromHost, ToHost, Who};
+use backspin_contract::message::{FromAddon, Ticket, ViewId};
+use backspin_contract::op::{HttpRequest, Op, Target};
+use backspin_contract::package::{Permission, Setup, Wish};
+use backspin_contract::place::{Content, Contribution, Place as Where};
+use backspin_contract::storage::{Folder, SignIn, Storage};
+use backspin_contract::{Blob, encode};
+use bsp_addon::message::action::UPLOAD_NOW;
+use bsp_addon_kit::pacing::Pacing;
+use bsp_host::{Host, Seams, Storages};
+use bsp_ipc::{AddonClient, AddonEvent, addon_pipe_name};
+use bsp_model::time::QpcClock;
+use bsp_wasm::Limits;
+use support::module::{ASKED, Module};
+use support::{App, Place};
+
+const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
+
+/// Asked for all of these, on this PC.
+fn may(permissions: &[Permission], contributions: Vec<Contribution>) -> Setup {
+    let wish = |own: &Permission| Wish { permission: own.clone(), reason: String::new() };
+    let permissions = permissions.iter().map(wish).collect();
+    Setup { permissions, contributions, works_in_background: true, ..Setup::default() }
+}
+
+/// Storages with pipes of this test's own. The recorder's is one nobody serves, so nothing goes by
+/// itself.
+fn storages(name: &str) -> (Seams, String) {
+    let named = format!("-{name}-{}", std::process::id());
+    let storages = Storages {
+        clock: Arc::new(QpcClock),
+        pacing: Pacing::real(),
+        recorder_pipe: format!(r"\\.\pipe\Backspin.test.host.recorder{named}"),
+        named: named.clone(),
+    };
+    let pipe = addon_pipe_name(&format!("share{named}")).unwrap();
+    (Seams { storages: Some(storages), ..Seams::default() }, pipe)
+}
+
+fn videos_in(folder: &Path) -> Vec<PathBuf> {
+    let paths = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    paths
+        .flat_map(|path| if path.is_dir() { videos_in(&path) } else { vec![path] })
+        .filter(|path| path.extension().is_some_and(|ext| ext == "mp4"))
+        .collect()
+}
+
+/// The user picks "Move to NAS" in the clip's menu; how it ended.
+fn moves_clip(pipe: &str) -> Result<(), String> {
+    use bsp_addon::message::{FromAddon, ToAddon};
+    let (seen, events) = channel();
+    let app = AddonClient::connect(pipe, move |event| {
+        let _over = seen.send(event);
+    });
+    let app = app.expect("the storage is there");
+    let clip = Some(bsp_model::ids::ClipId::from_u128(CLIP).to_string());
+    let action = UPLOAD_NOW.to_owned();
+    app.send(&ToAddon::Invoke { job: 1, action, clip, choice: None }).unwrap();
+    loop {
+        match events.recv().expect("the storage is there") {
+            AddonEvent::Notice(FromAddon::Done { .. }) => return Ok(()),
+            AddonEvent::Notice(FromAddon::Failed { sentence, .. }) => return Err(sentence),
+            AddonEvent::Notice(_) => {}
+            AddonEvent::Disconnected(reason) => panic!("the storage left: {reason:?}"),
+        }
+    }
+}
+
+/// Waits for the question whether clips may go somewhere; its number and the place.
+fn asked(app: &App) -> (u64, String) {
+    app.until(|notice| match notice {
+        FromHost::AskToSend { ask, to, .. } => Some((ask, to)),
+        _ => None,
+    })
+}
+
+#[test]
+fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
+    let place = Place::new("storage");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
+    let content = Content::Storage(Box::new(Storage::new("NAS", folder.clone())));
+    let (view, content) = (ViewId(ASKED), Blob(encode(&content)));
+    let shown = vec![FromAddon::Shown { view, revision: 1, content }];
+    let setup = || {
+        let storage = Contribution::new("storage", Where::Storage, "NAS");
+        may(&[Permission::Storage, Permission::SendClips], vec![storage])
+    };
+    let module = Module::new(setup()).on("Show", "", shown).made();
+    place.package("network-share", &module, Some(setup()));
+    place.clip(CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("folder");
+    let first: Host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("network-share", true);
+
+    let (ask, to) = asked(&app);
+    assert_eq!(to, folder.path);
+    app.send(ToHost::Answer { ask, result: Err(Default::default()) });
+    // The next window asks nothing: the user said no.
+    let states = |app: &App| app.state("network-share", |own| own.is_on);
+    states(&place.app(Who::App));
+    assert_eq!(videos_in(&nas), Vec::<PathBuf>::new());
+
+    // Off and on is a new start, and the user is asked again.
+    app.switch("network-share", false);
+    app.switch("network-share", true);
+    let ask = asked(&app).0;
+    app.answer(ask, encode(&true));
+    app.state("network-share", |own| own.is_on);
+    moves_clip(&pipe).unwrap();
+    assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
+    drop(first);
+
+    // The yes holds for the next start, and what is there is known.
+    fs::remove_dir_all(&nas).unwrap();
+    fs::create_dir_all(&nas).unwrap();
+    let (seams, pipe) = storages("again");
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.state("network-share", |own| own.is_on);
+    assert!(moves_clip(&pipe).is_ok());
+}
+
+/// A service that signs users in and answers a page, each request with the next prepared answer.
+fn service(answers: &[(u16, &str)]) -> (String, Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let mut answers: VecDeque<(u16, String)> =
+        answers.iter().map(|(status, body)| (*status, (*body).to_owned())).collect();
+    let (seen, requests) = channel();
+    std::thread::spawn(move || {
+        while let Some((status, body)) = answers.pop_front() {
+            let (stream, _) = listener.accept().unwrap();
+            let asked = request(&stream);
+            let length = body.len();
+            write!(
+                &stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                 Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+            seen.send(asked).unwrap();
+        }
+    });
+    (at, requests)
+}
+
+/// The first line of a request, its `Authorization` and its body.
+fn request(stream: &TcpStream) -> String {
+    let mut lines = BufReader::new(stream);
+    let (mut said, mut length) = (String::new(), 0);
+    loop {
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let line = line.trim_end();
+        let lower = line.to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        if said.is_empty() || lower.starts_with("authorization") {
+            said.push_str(line);
+            said.push('\n');
+        }
+        if let Some(own) = lower.strip_prefix("content-length:") {
+            length = own.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    lines.read_exact(&mut body).unwrap();
+    said + &String::from_utf8(body).unwrap()
+}
+
+/// The whole of a sign-in: the browser opens, comes back with a code, the host takes the tokens,
+/// puts the one of the hour into a request that names the secret, renews it when it is refused,
+/// and never gives the add-on anything of it.
+#[test]
+fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
+    let tokens = |access: &str, refresh: &str| {
+        format!(
+            r#"{{"access_token":"{access}","token_type":"bearer","expires_in":3600,"refresh_token":"{refresh}"}}"#
+        )
+    };
+    let (first, second) = (tokens("access-1", "refresh-1"), tokens("access-2", "refresh-2"));
+    let (at, requests) = service(&[(200, &first), (401, ""), (200, &second), (200, "{}")]);
+    let service = SignIn {
+        secret: "account".into(),
+        page: format!("{at}/authorize"),
+        tokens: format!("{at}/token"),
+        ends: format!("{at}/revoke"),
+        client: "backspin".into(),
+        scope: "offline_access".into(),
+    };
+    let ask = HttpRequest {
+        method: "GET".into(),
+        url: format!("{at}/account"),
+        headers: vec![("Authorization".into(), "Bearer {account}".into())],
+        secrets: vec!["account".into()],
+        ..HttpRequest::default()
+    };
+    let does = |ticket, op| vec![FromAddon::Do { ticket: Ticket(ticket), op }];
+    let setup = || {
+        let command = Contribution::new("sign in", Where::Command, "Sign in");
+        may(&[Permission::Internet("127.0.0.1".into())], vec![command])
+    };
+    let module = Module::new(setup()).on("Run", "", does(1, Op::SignIn(service))).on(
+        "Done",
+        "",
+        does(2, Op::Http(ask)),
+    );
+    let place = Place::new("sign-in");
+    place.package("cloud", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("cloud", true);
+    let (addon, contribution) = ("cloud".to_owned(), "sign in".to_owned());
+    app.send(ToHost::Run { addon, contribution, about: About::None });
+
+    let (ask, address) = app.until(|notice| match notice {
+        FromHost::Ask { ask, op: Op::Open(Target::Url(address)), .. } => Some((ask, address)),
+        _ => None,
+    });
+    app.answer(ask, encode(&()));
+    let of = |name: &str| {
+        let own = address.split(['?', '&']).find_map(|own| own.strip_prefix(&format!("{name}=")));
+        own.unwrap_or_else(|| panic!("{address} has no {name}")).to_owned()
+    };
+    assert_eq!((of("code_challenge_method"), of("client_id")), ("S256".into(), "backspin".into()));
+    let back = of("redirect_uri").replace("%3A", ":").replace("%2F", "/");
+    let port = back.split([':', '/']).nth(4).unwrap().to_owned();
+    // Another page knocks first; then the browser comes back.
+    let visit = |path: &str| {
+        let mut browser = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        write!(browser, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut page = String::new();
+        browser.read_to_string(&mut page).unwrap();
+        page
+    };
+    assert!(visit("/callback?code=evil&state=guessed").starts_with("HTTP/1.1 404"));
+    let page = visit(&format!("/callback?code=the-code&state={}", of("state")));
+    assert!(page.contains("You are signed in"), "{page}");
+
+    let next = || requests.recv().unwrap();
+    let exchange = next();
+    assert!(exchange.starts_with("POST /token") && exchange.contains("code=the-code"));
+    assert!(exchange.contains("code_verifier="));
+    assert!(next().contains("Bearer access-1"));
+    let renewal = next();
+    assert!(renewal.contains("grant_type=refresh_token") && renewal.contains("refresh-1"));
+    let again = next();
+    assert!(again.starts_with("GET /account") && again.contains("Bearer access-2"), "{again}");
+}

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::message::Ticket;
-use backspin_contract::op::{Fault, FaultKind};
+use backspin_contract::op::{Fault, FaultKind, Op};
 use backspin_contract::{Blob, encode};
 use serde::Serialize;
 
@@ -136,6 +136,14 @@ impl Work {
         let (answer, answered) = channel();
         self.send(Event::AskToSend { key: self.key.clone(), clips, bytes, to, answer });
         // The core drops the other end when the work is cancelled or it ends itself.
+        let answer = answered.recv();
+        answer.unwrap_or_else(|_| Err(fault(FaultKind::Declined, "It was cancelled"))).map(drop)
+    }
+
+    /// Has the app do something, and waits until it is done.
+    pub(crate) fn ask_app(&self, op: Op) -> Result<(), Fault> {
+        let (answer, answered) = channel();
+        self.send(Event::AskApp { key: self.key.clone(), op, answer });
         let answer = answered.recv();
         answer.unwrap_or_else(|_| Err(fault(FaultKind::Declined, "It was cancelled"))).map(drop)
     }

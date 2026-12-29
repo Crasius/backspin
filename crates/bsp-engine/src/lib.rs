@@ -195,8 +195,8 @@ mod e2e_multi_tests;
 mod e2e_tests;
 
 pub use bsp_capture::programs::{RunningProgram, running_programs};
+pub use control::{AddonDoor, RunBook, TellHost};
 pub use devices::recording_gpu;
-pub use control::{AddonDoor, TellHost};
 pub use engine::{Engine, EngineError, GameCodes, HostSide};
 
 // The allocation-free tests (RS-ENG-02) count through this allocator; it never ships.

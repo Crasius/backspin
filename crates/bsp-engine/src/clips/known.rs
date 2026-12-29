@@ -7,7 +7,11 @@
 //!   add-on says goes into every clip.
 //! - **Which step a clip takes** ([`Known::of_event`], [`Known::at`]): an auto clip the one its
 //!   last event came in, so a kill at 5/2/3 says 5/2/3 although the clip is cut seconds later; a
-//!   manual one the last before the key; a recording the last before its end.
+//!   manual one the last before the key; a recording the last before its end. The step an event came
+//!   in is told by its number ([`Known::reads`]): the next one may be known already when the event
+//!   is taken.
+//! - **Nothing known means nothing said.** What was known at a time before everything held is
+//!   forgotten, and no later value stands in for it.
 //! - **The end.** A game that ended takes what its add-on said along, as its facets
 //!   (`super::facets`): its next run starts without the last match. An add-on that stopped takes
 //!   everything it said along.
@@ -48,23 +52,36 @@ struct Fact {
 /// The facts of one step by `<add-on>/<name>`.
 type Facts = Arc<BTreeMap<String, Fact>>;
 
+/// What was known from a message of the host on, up to the next one that changed it.
+#[derive(Clone, Debug)]
+struct Step {
+    number: u64,
+    at: Timestamp,
+    facts: Facts,
+}
+
 /// What is known and was known lately (module doc).
 #[derive(Debug, Default)]
 pub(crate) struct Known {
     now: Facts,
-    steps: VecDeque<(Timestamp, Facts)>,
+    steps: VecDeque<Step>,
     events: VecDeque<(GameId, Event, Facts)>,
+    /// The number of the last message of the host.
+    last: u64,
+    /// The step the events taken now came in.
+    reads: Option<u64>,
 }
 
 impl Known {
-    /// A step of `addon`, which brings `games`, at `at`: each fact with its new value, an empty one
-    /// takes it away.
+    /// Step `number` of `addon`, which brings `games`, at `at`: each fact with its new value, an
+    /// empty one takes it away.
     pub(crate) fn step(
         &mut self,
-        at: Timestamp,
+        (number, at): (u64, Timestamp),
         (addon, games): (&str, &[GameId]),
         said: impl IntoIterator<Item = (String, Vec<u8>)>,
     ) {
+        self.last = number;
         let mut next = (*self.now).clone();
         let games: Arc<[GameId]> = games.into();
         for (name, value) in said {
@@ -83,8 +100,9 @@ impl Known {
         self.take(at, next);
     }
 
-    /// The add-ons that are `gone` stopped at `at`.
-    pub(crate) fn silent(&mut self, at: Timestamp, gone: impl Fn(&str) -> bool) {
+    /// The add-ons that are `gone` stopped at `at`, by message `number`.
+    pub(crate) fn silent(&mut self, (number, at): (u64, Timestamp), gone: impl Fn(&str) -> bool) {
+        self.last = number;
         self.keep(at, |name, _| !name.split('/').next().is_some_and(&gone));
     }
 
@@ -104,15 +122,26 @@ impl Known {
             return;
         }
         self.now = Arc::new(next);
-        bounded(&mut self.steps, (at, Arc::clone(&self.now)), STEPS);
+        let step = Step { number: self.last, at, facts: Arc::clone(&self.now) };
+        bounded(&mut self.steps, step, STEPS);
     }
 
-    /// An event of `game` was taken: the clip it triggers says what is known now.
+    /// The events taken from now on came in step `number`; `None` ends it.
+    pub(crate) const fn reads(&mut self, number: Option<u64>) {
+        self.reads = number;
+    }
+
+    /// An event of `game` was taken: the clip it triggers says what was known in its step, and what
+    /// is known now when it came in none.
     pub(crate) fn saw(&mut self, game: &GameId, event: Event) {
-        // Without any add-on's word there is nothing to remember.
-        if !self.steps.is_empty() {
-            bounded(&mut self.events, (game.clone(), event, Arc::clone(&self.now)), EVENTS);
-        }
+        let facts = match self.reads {
+            Some(number) if number < self.last => {
+                let step = self.steps.iter().rev().find(|step| step.number <= number);
+                step.map(|step| Arc::clone(&step.facts)).unwrap_or_default()
+            }
+            _ => Arc::clone(&self.now),
+        };
+        bounded(&mut self.events, (game.clone(), event, facts), EVENTS);
     }
 
     /// What a clip of `game` says whose last event is `event`.
@@ -126,12 +155,10 @@ impl Known {
         }
     }
 
-    /// What was true for `game` at `at`; of a time before everything held, what is known of it
-    /// first.
+    /// What was true for `game` at `at`.
     pub(crate) fn at(&self, game: &GameId, at: Timestamp) -> Ext {
-        let step = self.steps.iter().rev().find(|(step, _)| *step <= at);
-        let first = || self.steps.front().filter(|_| self.steps.len() == STEPS);
-        step.or_else(first).map(|(_, facts)| of_game(facts, game)).unwrap_or_default()
+        let step = self.steps.iter().rev().find(|step| step.at <= at);
+        step.map(|step| of_game(&step.facts, game)).unwrap_or_default()
     }
 
     /// What is true for `game` now.
@@ -179,9 +206,9 @@ mod tests {
         let (league, mut known) = (GameId::new("league-of-legends"), Known::default());
         let own = ("league", std::slice::from_ref(&league));
         let kill = Event::new(&BOOKMARK, at(9), EventSource::GameApi);
-        known.step(at(10), own, said("score", "5/2/3"));
+        known.step((1, at(10)), own, said("score", "5/2/3"));
         known.saw(&league, kill);
-        known.step(at(12), own, said("score", "5/3/3"));
+        known.step((2, at(12)), own, said("score", "5/3/3"));
 
         assert_eq!(read(&known.of_event(&league, &kill), "league/score").unwrap(), "5/2/3");
         assert_eq!(read(&known.at(&league, at(11)), "league/score").unwrap(), "5/2/3");
@@ -194,8 +221,8 @@ mod tests {
     fn facts_go_into_their_games_clips_and_end_with_the_run_or_the_add_on() {
         let (league, cs2) = (GameId::new("league-of-legends"), GameId::new("cs2"));
         let mut known = Known::default();
-        known.step(at(1), ("league", std::slice::from_ref(&league)), said("match", "ranked"));
-        known.step(at(2), ("heart-rate", &[]), said("pulse", "140"));
+        known.step((1, at(1)), ("league", std::slice::from_ref(&league)), said("match", "ranked"));
+        known.step((2, at(2)), ("heart-rate", &[]), said("pulse", "140"));
         let names = |ext: Ext| ext.into_keys().collect::<Vec<_>>();
         assert_eq!(names(known.now(&league)), ["heart-rate/pulse", "league/match"]);
         assert_eq!(names(known.now(&cs2)), ["heart-rate/pulse"]);
@@ -203,25 +230,48 @@ mod tests {
         known.ended(at(3), &league);
         assert_eq!(names(known.now(&league)), ["heart-rate/pulse"]);
         assert_eq!(names(known.at(&league, at(2))).len(), 2, "a clip of before keeps it");
-        known.silent(at(4), |addon| addon == "heart-rate");
+        known.silent((3, at(4)), |addon| addon == "heart-rate");
         assert!(known.now(&league).is_empty());
+    }
+
+    /// An event is taken after the next step is known: it says what was true in its own, also when
+    /// that was nothing, and also after many more.
+    #[test]
+    fn an_event_says_what_was_true_in_its_own_step() {
+        let (game, mut known) = (GameId::new("cs2"), Known::default());
+        let event = |second| Event::new(&BOOKMARK, at(second), EventSource::GameApi);
+        let taken = |known: &mut Known, number, second| {
+            known.reads(Some(number));
+            known.saw(&game, event(second));
+            known.reads(None);
+        };
+        known.step((2, at(2)), ("a", &[]), said("n", "one"));
+        known.step((3, at(3)), ("a", &[]), said("n", "two"));
+        taken(&mut known, 1, 1);
+        taken(&mut known, 2, 2);
+        taken(&mut known, 3, 3);
+        for number in 4..100 {
+            known.step((number, at(4)), ("a", &[]), said("n", &number.to_string()));
+        }
+        let says = |second| read(&known.of_event(&game, &event(second)), "a/n");
+        assert_eq!([says(1), says(2), says(3)], [None, Some("one".into()), Some("two".into())]);
     }
 
     /// The bounds hold, what says nothing new takes no slot, and what is too large stays out.
     #[test]
     fn it_holds_the_last_steps_and_nothing_too_large() {
         let (game, mut known) = (GameId::new("cs2"), Known::default());
-        for second in 0..200 {
-            known.step(at(second), ("a", &[]), said("n", &second.to_string()));
-            known.step(at(second), ("a", &[]), said("n", &second.to_string()));
+        for (number, second) in (1..).zip(0..200) {
+            known.step((number, at(second)), ("a", &[]), said("n", &second.to_string()));
+            known.step((number, at(second)), ("a", &[]), said("n", &second.to_string()));
             known.saw(&game, Event::new(&BOOKMARK, at(second), EventSource::GameApi));
         }
         assert_eq!((known.steps.len(), known.events.len()), (STEPS, 200));
         assert_eq!(read(&known.at(&game, at(199)), "a/n").unwrap(), "199");
-        assert_eq!(read(&known.at(&game, at(1)), "a/n").unwrap(), "136", "the oldest one held");
-        known.step(at(300), ("a", &[]), said("large", &"x".repeat(MOST_BYTES + 1)));
+        assert!(known.at(&game, at(1)).is_empty(), "forgotten, and no later value stands in");
+        known.step((201, at(300)), ("a", &[]), said("large", &"x".repeat(MOST_BYTES + 1)));
         assert!(!known.now(&game).contains_key("a/large"));
-        known.step(at(301), ("a", &[]), said("n", ""));
+        known.step((202, at(301)), ("a", &[]), said("n", ""));
         assert!(known.now(&game).is_empty(), "an empty value takes it away");
     }
 }

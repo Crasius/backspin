@@ -53,6 +53,7 @@
 //! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold such an
 //! allocation up. The measurements did not show it \[untested\].
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
@@ -135,6 +136,7 @@ pub(crate) enum DiskReport {
     /// An auto clip of `game` was not written: the library holds `held` of its auto clips of the
     /// day, which reaches `limit`.
     UsedUp {
+        id: ClipId,
         game: GameId,
         held: ByteSize,
         limit: ByteSize,
@@ -157,6 +159,9 @@ pub(crate) struct DiskThread {
     thread: Option<JoinHandle<()>>,
     /// Its [`DiskReport::Ended`] arrived ([`DiskThread::take_end`]).
     ended: bool,
+    /// The clips queued and not yet reported ([`DiskThread::reported`]), with their game; at most
+    /// [`DISK_JOBS`] and the one in work.
+    writes: RefCell<Vec<(ClipId, GameId)>>,
     /// The jobs queued and not yet reported, for the tests' wait ([`DiskThread::await_idle`]).
     #[cfg(test)]
     pending: std::sync::Arc<tests::Pending>,
@@ -185,6 +190,7 @@ impl DiskThread {
             jobs: Some(jobs),
             thread: Some(thread),
             ended: false,
+            writes: RefCell::default(),
             #[cfg(test)]
             pending,
         })
@@ -192,6 +198,12 @@ impl DiskThread {
 
     /// Queues `job`; `false` when the queue is full or closed (the job is dropped).
     pub(crate) fn submit(&self, job: DiskJob) -> bool {
+        let clip = match &job {
+            DiskJob::Clip(clip) | DiskJob::Limited(clip, _) => {
+                Some((clip.draft.id, clip.draft.game.clone()))
+            }
+            DiskJob::Startup { .. } => None,
+        };
         #[cfg(test)]
         self.pending.queued();
         let queued = self.jobs.as_ref().is_some_and(|jobs| jobs.try_send(job).is_ok());
@@ -199,6 +211,7 @@ impl DiskThread {
         if !queued {
             self.pending.finished();
         }
+        self.writes.borrow_mut().extend(clip.filter(|_| queued));
         queued
     }
 
@@ -208,6 +221,16 @@ impl DiskThread {
     #[cfg(test)]
     pub(crate) fn await_idle(&self) {
         self.pending.await_none();
+    }
+
+    /// The report of the clip `id` arrived.
+    pub(crate) fn reported(&self, id: ClipId) {
+        self.writes.borrow_mut().retain(|(own, _)| *own != id);
+    }
+
+    /// Whether a clip of `game` waits for the disk.
+    pub(crate) fn writes(&self, game: &GameId) -> bool {
+        self.writes.borrow().iter().any(|(_, own)| own == game)
     }
 
     /// Closes the queue and waits until the thread ended, keeping `self` (a test seam: its last
@@ -254,7 +277,8 @@ fn run(job: DiskJob, report: &impl Fn(DiskReport)) {
             report(DiskReport::Today { day, held });
             if limit.reached(of_game) {
                 let game = job.draft.game.clone();
-                report(DiskReport::UsedUp { game, held: of_game, limit: limit.budget });
+                let id = job.draft.id;
+                report(DiskReport::UsedUp { id, game, held: of_game, limit: limit.budget });
             } else {
                 report_clip(&mut job, report);
             }

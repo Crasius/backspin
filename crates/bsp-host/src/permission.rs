@@ -39,6 +39,11 @@ pub(crate) fn may_ask(
     })
 }
 
+/// Whether the user lets `package` do what `asked` covers.
+pub(crate) fn is_allowed(package: &Package, refused: &[Permission], asked: &Permission) -> bool {
+    allow(package, refused, asked).is_ok()
+}
+
 fn learns(keep: &Keep, asked: &Permission) -> Result<(), Fault> {
     if !asked.tells_of_user() {
         return Ok(());

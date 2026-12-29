@@ -18,7 +18,7 @@ fn seams() -> Seams {
     let programs = std::env::current_exe().ok();
     let programs = programs.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));
     let media = Box::new(StudioWork::new(program(programs, RECORDER, "backspin-recorder.exe")));
-    Seams { media, ..Seams::default() }
+    Seams { media }
 }
 
 /// One of our programs under its shipped name, or under cargo's in a build's folder.

@@ -215,7 +215,7 @@ mod tests {
         own.save("Rounds/ü", &Blob::default()).unwrap();
         assert_eq!(own.saved("Rounds/ü"), None);
 
-        assert!(own.secrets_set().is_empty());
+        assert_eq!(own.secrets_set(), Vec::<String>::new());
         own.set_secret("webhook", "https://x".into()).unwrap();
         assert_eq!(own.secrets_set(), ["webhook"]);
         own.set_secret("webhook", String::new()).unwrap();

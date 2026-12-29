@@ -212,6 +212,7 @@ fn may(own: &Permission) -> String {
         Permission::Record => "record".to_owned(),
         Permission::Input => "see the keys and the mouse of a clip".to_owned(),
         Permission::Game => "say what happens in the game".to_owned(),
+        Permission::Storage => "keep clips elsewhere".to_owned(),
     }
 }
 

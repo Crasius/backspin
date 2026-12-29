@@ -113,6 +113,8 @@ pub struct Host {
     pub drafts: values::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
+    /// Whether the line stood in the last pass.
+    was_up: bool,
     /// The language the host was told.
     told: Option<&'static str>,
 }
@@ -133,6 +135,7 @@ impl Host {
             first: first::First::new(is_first_start),
             drafts: values::Drafts::default(),
             looks: Looks::default(),
+            was_up: false,
             told: None,
         }
     }
@@ -200,17 +203,24 @@ pub fn follow(app: &mut App, ctx: &Context) {
         dress(app, ctx);
     }
     rest(app);
+    let is_up = matches!(app.host.state(), State::Up);
+    if std::mem::replace(&mut app.host.was_up, is_up) && !is_up {
+        app.host.places.forget_host();
+    }
+    if app.host.places.take_host_gone() {
+        app.host.asks.forget();
+    }
     let tag = language().tag;
-    if !matches!(app.host.state(), State::Up) {
+    if !is_up {
         // The next host is told again.
         app.host.told = None;
     } else if app.host.places.is_known() && app.host.told != Some(tag) {
         app.host.told = Some(tag);
         app.host.places.send(ToHost::Language(tag.to_owned()));
     }
-    if app.host.places.take_changed_clips().is_some() {
-        // The library reads its folder again and leaves every card that did not change.
-        app.library.refresh(&app.background);
+    if let Some(clips) = app.host.places.take_changed_clips() {
+        let clips: Option<Vec<ClipId>> = clips.into_iter().map(library_id).collect();
+        app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     asks::follow(app, ctx);
     jobs::follow(app);

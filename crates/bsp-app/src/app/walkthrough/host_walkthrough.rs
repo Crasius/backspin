@@ -943,18 +943,20 @@ fn a_drawing_for_a_lost_host_never_answers_the_next_one() {
         host.take_told();
         host.say(welcome());
         host.say(draw(new, name));
-        let heard = RefCell::new(Vec::new());
-        let hears = || {
-            heard.borrow_mut().extend(host.take_told().into_iter().filter_map(|told| match told {
-                ToHost::Answer { ask, result } => Some((ask, result.map(|is| is.0))),
-                _ => None,
-            }));
-            !heard.borrow().is_empty()
+        let answers = RefCell::new(Vec::new());
+        let take = || {
+            answers.borrow_mut().extend(host.take_told().into_iter().filter_map(
+                |told| match told {
+                    ToHost::Answer { ask, result } => Some((ask, result.map(|is| is.0))),
+                    _ => None,
+                },
+            ));
+            !answers.borrow().is_empty()
         };
-        stage.until_outside("the answer to the next host", hears);
+        stage.until_outside("the answer to the next host", take);
         stage.settle();
-        hears();
-        assert_eq!(heard.take(), [(77, Ok(backspin_contract::encode(&true)))]);
+        take();
+        assert_eq!(answers.take(), [(77, Ok(backspin_contract::encode(&true)))]);
         let mut reader = Reader::new(std::fs::File::open(folder.join(name)).unwrap()).unwrap();
         assert_eq!(reader.at(0).unwrap().iter().flatten().count(), 1, "its own layer");
     };

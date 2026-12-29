@@ -92,8 +92,12 @@ impl Setting {
         let package = Package { id: "own".into(), setup, ..Package::default() };
         let keep = Keep::open(&scratch.paths, &package, KeyStore::in_memory());
         keep.set_secret("token", TOKEN.into()).unwrap();
-        let own =
-            Own { keep: Arc::new(keep), hosts: Hosts::of(&package, &[]), places: Arc::default() };
+        let own = Own {
+            keep: Arc::new(keep),
+            hosts: Hosts::of(&package, &[]),
+            places: Arc::default(),
+            is_waited_for: true,
+        };
         let (send, events) = channel();
         let key = Key { addon: "own".into(), run: 1, ticket: Ticket(1) };
         let cancel = Arc::new(Cancel::default());

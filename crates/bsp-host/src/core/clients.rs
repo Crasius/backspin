@@ -237,8 +237,11 @@ impl Core {
                 self.unasked(&id);
                 continue;
             }
+            // Work waits for the user's word, and a closed window is none (`net::places`).
+            let is_work = matches!(self.asks.get(&ask), Some(Ask { asker: Asker::Work(..), .. }));
+            let kind = if is_work { FaultKind::Unreachable } else { FaultKind::Declined };
             let text = "Backspin was closed before it was answered";
-            self.answered(client, ask, Err(fault(FaultKind::Declined, text)));
+            self.answered(client, ask, Err(fault(kind, text)));
         }
         self.leave_later();
     }

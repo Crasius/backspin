@@ -190,12 +190,13 @@ struct Own {
 }
 
 impl Own {
-    /// What its requests go by.
-    fn for_requests(&self) -> http::Own {
+    /// What its requests go by; `is_waited_for` as in [`Core::is_waited_for`].
+    fn for_requests(&self, is_waited_for: bool) -> http::Own {
         http::Own {
             keep: Arc::clone(&self.keep),
             hosts: Hosts::of(&self.package, &self.choice.refused),
             places: Arc::clone(&self.places),
+            is_waited_for,
         }
     }
 }

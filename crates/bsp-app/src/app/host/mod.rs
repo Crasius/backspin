@@ -81,7 +81,9 @@ impl HostParts {
         let folder = programs.clone();
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
             Ok(name) => Box::new(move |wake| {
-                Box::new(pipe::Pipe::new(name, programs.join(bsp_model::exe::HOST), wake))
+                let host = programs.join(bsp_model::exe::HOST);
+                let start = Box::new(move || crate::platform::start_recorder(&host));
+                Box::new(pipe::Pipe::new(name, start, wake))
             }),
             Err(_) => Box::new(|_| Box::new(line::NoLine)),
         };

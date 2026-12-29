@@ -2,6 +2,7 @@
 
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::op::{Answer, Op, Question, Target};
+use backspin_contract::view::Shows;
 
 use crate::error::Result;
 use crate::run;
@@ -40,6 +41,11 @@ pub async fn confirm_danger(
     run::work_only(Op::Confirm { title, text, yes, is_danger: true }).await
 }
 
+/// Opens anything the app or Windows can open.
+pub fn open(target: Target) {
+    run::order(Op::Open(target));
+}
+
 /// Opens a page of this add-on.
 pub fn open_page(id: &str) {
     run::order(Op::Open(Target::Page(id.to_owned())));
@@ -57,8 +63,8 @@ pub fn open_clip_at(clip: ClipId, at: Span) {
 
 /// Shows these clips on the wall under a title.
 pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
-    let clips = clips.into_iter().collect();
-    run::order(Op::Open(Target::Wall { title: title.into(), clips }));
+    let (title, clips) = (title.into(), clips.into_iter().collect());
+    open(Target::Wall(Shows { title, clips, key: String::new() }));
 }
 
 /// Opens an address in the browser.

@@ -37,7 +37,8 @@ pub struct Image {
     pub pixels: Vec<u8>,
 }
 
-/// Where the pictures of a view come from. Asked once for every place a picture stands at.
+/// Where the pictures of a view come from. Asked once for every place a picture stands at, also
+/// for letters, which have none.
 pub trait Pictures {
     /// The picture, or nothing when there is none; its place then holds its name's first letters.
     fn picture(&self, picture: &Picture) -> Option<Image>;

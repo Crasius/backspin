@@ -117,7 +117,7 @@ const fn before(align: Align) -> f32 {
 fn picture_size(node: &Node, picture: &Picture, room: f32) -> [f32; 2] {
     let ratio = match picture {
         Picture::Clip(_) | Picture::ClipAt(..) => CLIP_RATIO,
-        Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) => 1.0,
+        Picture::Asset(_) | Picture::Kept(_) | Picture::Game(_) | Picture::Letters(_) => 1.0,
     };
     let size = match (length(node.look.width), length(node.look.height)) {
         (Some(width), Some(height)) => [width, height],
@@ -179,6 +179,12 @@ fn shared(natural: &[f32], leasts: &[f32], shares: &[f32], room: f32) -> Vec<f32
             return widths;
         }
     }
+}
+
+/// The first letters of the first two words of `name`.
+fn initials(name: &str) -> String {
+    let letters = name.split_whitespace().filter_map(|word| word.chars().next());
+    letters.filter(|letter| letter.is_alphanumeric()).take(2).flat_map(char::to_uppercase).collect()
 }
 
 impl<'a> Drawer<'a> {
@@ -471,7 +477,7 @@ impl<'a> Drawer<'a> {
         self.canvas.fill(path.as_ref(), ink);
     }
 
-    /// A picture over `rect`; the first letters of its name where there is none.
+    /// A picture over `rect` with the corners pictures of its height have.
     fn picture(&mut self, picture: &Picture, rect: Rect, (is_round, name): (bool, &str)) {
         let round = match rect.size[1] {
             _ if is_round => f32::INFINITY,
@@ -480,27 +486,26 @@ impl<'a> Drawer<'a> {
             high if high >= crate::HIGH => 0.0,
             _ => ROUND[1],
         };
-        if self.placed(picture, rect, round) {
-            return;
+        self.placed((picture, name), rect, round);
+    }
+
+    /// Puts a picture over `rect`; where there is none, the first letters of its name on a quiet
+    /// surface.
+    pub(crate) fn placed(&mut self, (picture, name): (&Picture, &str), rect: Rect, round: f32) {
+        let name = match picture {
+            Picture::Letters(name) => name,
+            _ => name,
+        };
+        if let Some(image) = self.pictures.picture(picture) {
+            return self.canvas.picture(&image, rect, round);
         }
-        let letters: String =
-            name.split_whitespace().take(2).filter_map(|word| word.chars().next()).collect();
+        self.canvas.rect(rect, round, dark::CONTROL);
         let size = (rect.size[1] * 0.4).min(24.0);
         let set = Set { size, line: size * 1.4, weight: 600 };
-        let lines = self.words.lines(&letters, set, rect.size[0], true);
+        let lines = self.words.lines(&initials(name), set, rect.size[0], true);
         let at = [rect.at[0], rect.centre()[1] - set.line / 2.0];
         let path = self.words.outline(&lines, set, (at, rect.size[0], 0.5));
         self.canvas.fill(path.as_ref(), dark::MUTED);
-    }
-
-    /// Puts a picture over `rect`, or a quiet surface where there is none; whether there is one.
-    pub(crate) fn placed(&mut self, picture: &Picture, rect: Rect, round: f32) -> bool {
-        let image = self.pictures.picture(picture);
-        match &image {
-            Some(image) => self.canvas.picture(image, rect, round),
-            None => self.canvas.rect(rect, round, dark::CONTROL),
-        }
-        image.is_some()
     }
 
     /// A line through `path` with round ends, or, when `is_part`, with none: round ends would

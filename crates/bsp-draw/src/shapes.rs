@@ -100,7 +100,7 @@ impl Drawer<'_> {
                 self.canvas.icon(&icon.0, place.rect(*at, [*size; 2]), ink(*color));
             }
             Shape::Picture { at, size, picture, round } => {
-                self.placed(picture, place.rect(*at, *size), round * scale);
+                self.placed((picture, ""), place.rect(*at, *size), round * scale);
             }
         }
     }

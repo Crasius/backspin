@@ -67,6 +67,7 @@
 //! | make a video, change sound | [`media`] |
 //! | save clips, record | [`recorder`] |
 //! | read a game's files | [`files`] |
+//! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip |
 //! | hear what happens | [`event`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
@@ -91,6 +92,7 @@ mod error;
 pub mod event;
 pub mod files;
 pub mod http;
+pub mod input;
 pub mod interface;
 pub mod jobs;
 pub mod media;
@@ -203,7 +205,7 @@ pub mod prelude {
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
     };
-    pub use crate::contract::drawing::{Anchor, Color, Drawing, Shape};
+    pub use crate::contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape};
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Permission, Theme};
@@ -219,15 +221,14 @@ pub mod prelude {
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Children, Entry, IntoView, Picked, View, asset, button, card, check, chip,
-        clips as clip_grid,
-        column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player,
-        progress, qr, region, row, scroll, section, segments, select, separator, setting, skeleton,
-        slider, small, spacer, split, stack, stat, submenu, switch, table, tabs, text, text_field,
-        title, toggle, wrap,
+        clips as clip_grid, column, display, divider, drawing, empty, entry, field, grid, heading,
+        icon, item, keyed_list, label, letters, link, list, menu, number, pick_row, picker,
+        picture, player, progress, qr, region, row, scroll, section, segments, select, separator,
+        setting, skeleton, slider, small, spacer, split, stack, stat, submenu, switch, table, tabs,
+        text, text_field, title, toggle, wrap,
     };
     pub use crate::{
         Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, data, files, http,
-        info, inject, jobs, media, recorder, sheet, spawn, warn,
+        info, inject, input, jobs, media, recorder, sheet, spawn, warn,
     };
 }

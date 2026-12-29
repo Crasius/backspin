@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use bsp_i18n::Text;
 use bsp_integration::{
-    Game, LogQuery, MatchMoment, ReportAnchor, ReportError, ReportEvent, ReportFetch,
+    Code, Game, LogQuery, MatchMoment, ReportAnchor, ReportError, ReportEvent, ReportFetch,
     ReportFetchDef, ReportIo,
 };
 use bsp_model::clip::{ClipKind, Sidecar};
@@ -56,10 +56,10 @@ static KILL: EventDef =
 struct Scripted;
 
 impl ReportFetch for Scripted {
-    type Query = Result<MatchReport, ReportError>;
+    type Query = Result<MatchReport<String>, ReportError>;
 
     fn fetch(_io: &mut dyn ReportIo, of: &Self::Query) -> Result<MatchReport, ReportError> {
-        of.clone()
+        of.clone().map(|report| report.received(GAME.events))
     }
 }
 
@@ -82,8 +82,8 @@ static GAME: Game = Game {
         on_by_default: true,
         holds: TimeSpan::from_secs(75 * 60),
         anchor_lag: TimeSpan::from_secs(1),
-        fetch: ReportFetchDef::of::<Scripted>(),
     }),
+    code: Code { report: Some(ReportFetchDef::of::<Scripted>()), ..Code::NONE },
     ..Game::listed("bsp-report-game", "Report Game", &["bsp-report-game.exe"], None)
 };
 const LABEL: &str = "Report Game match data";
@@ -163,7 +163,7 @@ fn stated(rounds: u32) -> MatchReport {
 /// The log hands the finished match over at `secs`, and the next wake takes it.
 fn hand_over(harness: &mut Harness, script: Result<MatchReport, ReportError>, secs: i64) {
     harness.run_to(at(secs));
-    facts(harness).report = Some(LogQuery::new(script));
+    facts(harness).report = Some(LogQuery::new(&script.map(MatchReport::sent)));
     wake(harness);
 }
 

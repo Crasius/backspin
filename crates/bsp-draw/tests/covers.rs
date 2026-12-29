@@ -107,6 +107,24 @@ fn a_cover_is_the_same_picture_at_every_size() {
 }
 
 #[test]
+fn a_card_stands_in_the_middle_of_the_picture_behind_it() {
+    let words = vec![
+        text("Highlights", TextStyle::Display),
+        text("Counter-Strike 2", TextStyle::Heading),
+        text("Tuesday, 14 November · 7 moments", TextStyle::Body),
+    ];
+    let words = with(Kind::Column, words, Look::default());
+    let card = with(Kind::Card, vec![words], Look::default());
+    let align = Align::Center;
+    let look = Look { align, ..Look::default() };
+    let image = drawn("title", &with(Kind::Stack, vec![clip_node(), card], look), PAGE);
+    assert_eq!(at(&image, [0.35, 0.36]), [24, 24, 27], "the card's surface");
+    for beside in [[0.02, 0.5], [0.5, 0.05], [0.98, 0.5], [0.5, 0.95]] {
+        assert_eq!(at(&image, beside)[1], 60, "the clip's picture at {beside:?}");
+    }
+}
+
+#[test]
 fn a_summary_stands_in_rows_and_columns_and_its_controls_are_left_out() {
     let stat = |value: &str, label: &str| -> Node {
         let stat = Kind::Stat { value: value.to_owned(), label: label.to_owned() };

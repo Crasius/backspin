@@ -100,7 +100,11 @@ fn two_add_ons_hear_and_call_each_other_in_one_app() {
     game.pick("End", []);
     assert_eq!(game.addon(|own| own.counted.get()), None);
     game.meet(&mut counts);
-    assert_eq!((counts.addon(|own| own.wins.get()), game.addon(|own| own.counted.get())), (1, None), "it is asleep");
+    assert_eq!(
+        (counts.addon(|own| own.wins.get()), game.addon(|own| own.counted.get())),
+        (1, None),
+        "it is asleep"
+    );
     counts.passes(secs(1));
     game.meet(&mut counts);
     assert_eq!(game.addon(|own| own.counted.get()), Some(3));
@@ -210,7 +214,7 @@ fn a_saved_value_nobody_can_read_is_kept_aside_and_said() {
     let old = OldNotes { lines: 7 };
     let mut app = TestApp::<Keeper>::before(|app| app.saved_before("Notes", &old));
     // It is read for the first time while a view is being drawn.
-    assert!(app.page("notes").tree().words().is_empty());
+    assert_eq!(app.page("notes").tree().words(), [] as [&str; 0]);
     app.pick("Note", []);
     assert_eq!(app.saved::<OldNotes>("Notes.unreadable"), Some(old));
     assert_eq!(app.saved::<Notes>("Notes").unwrap().lines, ["new"]);
@@ -224,7 +228,7 @@ fn a_view_that_does_more_than_read_is_refused_with_a_line_that_names_it() {
     let clip = app.clip(clip("cs2"));
     assert!(app.page("naughty").sees("0"));
     assert!(app.did().is_empty());
-    assert!(app.clip_now(clip).tags.is_empty());
+    assert_eq!(app.clip_now(clip).tags, [] as [std::string::String; 0]);
     let said: Vec<_> = app.logged().iter().map(|(_, text)| text.as_str()).collect();
     assert_eq!(
         said,
@@ -244,6 +248,15 @@ fn a_sheet_ends_everything_it_holds_when_it_closes() {
     assert!(app.holds(|op| matches!(op, Op::Job { .. })));
     app.close_sheet();
     assert!(!app.holds(|_| true), "the job and the sleep ended with it");
+    assert!(app.failed().is_empty(), "{:?}", app.failed());
+}
+
+#[test]
+fn a_job_the_user_stops_takes_the_work_behind_it_along() {
+    let mut app = TestApp::<Keeper>::new();
+    app.pick("Phone", []);
+    app.stops_job("Offering");
+    assert!(!app.holds(|op| matches!(op, Op::Job { .. } | Op::Sleep(_))));
     assert!(app.failed().is_empty(), "{:?}", app.failed());
 }
 
@@ -319,7 +332,8 @@ fn a_filter_that_answers_late_leaves_the_sound_where_it_was() {
     let mut app = TestApp::<Matches>::new();
     let own = app.clip(clip("sound"));
     // Longer than two of the stretches the SDK reads, and no whole number of blocks.
-    let voice: Vec<f32> = (0..200_123_u32).map(|at| f32::from(u16::try_from(at % 1000).unwrap()) / 4000.0).collect();
+    let voice: Vec<f32> =
+        (0..200_123_u32).map(|at| f32::from(u16::try_from(at % 1000).unwrap()) / 4000.0).collect();
     app.sound(own, Track::Microphone, voice.clone());
     app.pick("Double", []);
     assert_eq!(app.failed(), [""; 0]);

@@ -19,12 +19,14 @@
 //!   (`PipelineStatus::switched_off`), so the recorder's tray offers "Record `<name>`". A change
 //!   publishes the status at once, as a change of the runs does.
 
+use std::sync::PoisonError;
+
 use bsp_capture::GameSighting;
 use bsp_model::control::PipelineEvent;
 use bsp_model::game::{DetectedGame, GameId, merge_remembered, remember_sighting};
 use bsp_model::time::{Clock, Timestamp};
 
-use super::{Control, clips, effects, log_tail, stats, ticks};
+use super::{Control, clips, effects, log_tail, settings, stats, ticks};
 
 /// The catalog from the listed and the remembered detected games (module doc, Catalog).
 pub(super) fn rebuild_catalog(control: &mut Control) {
@@ -52,6 +54,30 @@ pub(super) fn rebuild_catalog(control: &mut Control) {
     clips::follow_polls(control);
     stats::follow(control);
     log_tail::follow(control);
+}
+
+/// Takes the games as they are now when an add-on was switched on or off (`bsp_games::load`): the
+/// catalog, each run's kinds and every source of theirs follow. A game whose add-on is off is still
+/// recorded, without its sources.
+pub(super) fn follow_changed(control: &mut Control) {
+    let has_changed = {
+        let mut own = control.shared.games_changed.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *own)
+    };
+    if !has_changed {
+        return;
+    }
+    rebuild_catalog(control);
+    for run in 0..control.runs.len() {
+        clips::name_game(control, run);
+    }
+    if let Some(sent) = control.sent.clone() {
+        settings::apply_gsi(control, &sent);
+        clips::follow_detector(control);
+        clips::follow_polls(control);
+        stats::follow(control);
+        log_tail::follow(control);
+    }
 }
 
 /// Folds the sighting of a new run into the remembered games (module doc, Remembering).

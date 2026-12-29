@@ -16,10 +16,10 @@
 //!   the reader's framing or caps (module `response`) is `Malformed`. A game's round sees the
 //!   first two as `RoundError::NotAnswering` and the others as `RoundError::Failed`
 //!   (`bsp_integration::LoopbackGet`).
-//! - **One more header** ([`ApiClient::fetch_with`]): a GET may carry one request header of the
-//!   caller's, the credential a match report's loopback step sends (`crate::report`). The caller
-//!   checked its name and value (ASCII, no line break); the request text is cleared after the
-//!   exchange, so the client keeps no credential between two requests.
+//! - **More headers** ([`ApiClient::fetch_with`]): a GET may carry request headers of the caller's,
+//!   such as the credential a match report's loopback step sends (`crate::report`). One that is
+//!   not plain ASCII on one line is refused; the request text is cleared after the exchange, so
+//!   the client keeps no credential between two requests.
 #![warn(clippy::indexing_slicing)]
 
 use std::io::{self, Read, Write};
@@ -114,20 +114,26 @@ impl ApiClient {
 
     /// GETs `path` (module doc); the body of a 200 response.
     pub(crate) fn fetch(&mut self, path: &str) -> Result<&[u8], GetError> {
-        self.fetch_with(path, None)
+        self.fetch_with(path, &[])
     }
 
-    /// [`ApiClient::fetch`] with the request header `header`, a name and its value (module doc,
-    /// One more header).
+    /// [`ApiClient::fetch`] with the request headers `headers`, each a name and its value (module
+    /// doc, More headers).
     pub(crate) fn fetch_with(
         &mut self,
         path: &str,
-        header: Option<(&str, &str)>,
+        headers: &[(&str, &str)],
     ) -> Result<&[u8], GetError> {
+        // A line break would begin a header, or a request, of the value's own.
+        let is_one_line = |own: &str| own.bytes().all(|c| c.is_ascii_graphic() || c == b' ');
+        let is_whole = headers.iter().all(|(name, value)| is_one_line(name) && is_one_line(value));
+        if !is_whole || !is_one_line(path) {
+            return Err(GetError::Malformed);
+        }
         let reused = self.stream.is_some();
-        let mut outcome = self.exchange(path, header);
+        let mut outcome = self.exchange(path, headers);
         if reused && matches!(outcome, Err(Failure::Silent)) {
-            outcome = self.exchange(path, header);
+            outcome = self.exchange(path, headers);
         }
         self.request.clear();
         match outcome {
@@ -145,14 +151,14 @@ impl ApiClient {
 
     /// One request and its response into `body`, on the kept connection or a new one; the
     /// status. The connection stays only when the response leaves it open.
-    fn exchange(&mut self, path: &str, header: Option<(&str, &str)>) -> Result<u16, Failure> {
+    fn exchange(&mut self, path: &str, headers: &[(&str, &str)]) -> Result<u16, Failure> {
         self.request.clear();
         self.request.push_str("GET ");
         self.request.push_str(path);
         self.request.push_str(" HTTP/1.1\r\nHost: 127.0.0.1:");
         self.request.push_str(&self.port.to_string());
         self.request.push_str("\r\nAccept: application/json\r\n");
-        if let Some((name, value)) = header {
+        for (name, value) in headers {
             self.request.push_str(name);
             self.request.push_str(": ");
             self.request.push_str(value);

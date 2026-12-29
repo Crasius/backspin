@@ -38,6 +38,7 @@ egui.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }

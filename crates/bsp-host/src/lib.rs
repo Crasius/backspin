@@ -17,7 +17,8 @@
 //!   values, pictures, secrets; [`files`], [`http`], [`offer`]: the world outside;
 //!   [`permission`]: the one place that says no.
 //! - [`code`]: from `addon.wasm` to machine code, by our own compiler only.
-//! - [`seams`]: where videos, the recorder and the games' sources are put in.
+//! - [`seams`]: where videos, the recorder and the games' sources are put in; [`studio`]: the
+//!   videos.
 //!
 //! **What an add-on can break.** Its own instance, nothing else: it has no pointer into this
 //! process and no call but the contract's; it gets so much memory and processor time
@@ -33,10 +34,12 @@ mod library;
 mod mail;
 mod offer;
 mod permission;
+mod pictures;
 mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
+mod studio;
 mod work;
 
 use std::io;
@@ -52,11 +55,14 @@ use bsp_wasm::{Engine, Limits};
 
 pub use code::{Compile, Compiler};
 pub use library::{Clips, Held, Librarian, Library};
+pub use pictures::Pictures;
 pub use seams::{Feed, MediaWork, RecorderWork, Seams, Sources, answer};
+pub use studio::StudioWork;
 pub use work::Work;
 
 use crate::code::Codes;
 use crate::core::{Core, Event, Parts};
+use crate::http::Lines;
 use crate::runner::Shared;
 
 /// Where the secrets of an add-on lie, by its id.
@@ -118,7 +124,8 @@ impl Host {
         let librarian = Librarian::start(paths.clone(), library.clone(), move |changed| {
             let _ending = heard.send(Event::Clips(changed));
         })?;
-        media.begin(librarian.clone());
+        let pictures = Pictures::new(paths.clone(), library.clone());
+        media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
         let shared = Arc::new(Shared {
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
             library,
@@ -127,6 +134,8 @@ impl Host {
             running: RwLock::default(),
             language: RwLock::new("en".to_owned()),
             limits,
+            lines: Lines::default(),
+            pictures,
         });
         let own = Core::new(Parts {
             paths,

@@ -177,6 +177,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
 | `.action(name: &str)` | What it does, by a name that stays. |
+| `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.stands(across: f32, down: f32)` | Where a layer smaller than the picture stands until the user moves it: across and down, from 0 (left, top) to 1 (right, bottom). |
@@ -193,6 +194,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
+| `.group(topic: Topic)` | Which pages are one to the user, by the name they share, also over several add-ons: `.group(Topic::Named("matches".into()))`. |
 | `.key(key: &str)` | Opens it from every page: `Ctrl+Shift+A`. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.when(stands: impl Fn(&T) -> bool + 'static)` | Only in the navigation while this is so, for a page that has nothing to show at first. |

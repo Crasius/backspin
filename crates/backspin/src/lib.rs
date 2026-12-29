@@ -34,7 +34,7 @@
 //! impl Discord {
 //!     async fn send(&self, clip: Clip) -> Result {
 //!         let webhook = settings::<Prefs>().webhook;
-//!         webhook.ask_once().await?;
+//!         webhook.ask_if_missing().await?;
 //!         let job = jobs::start("Sending to Discord");
 //!         http::post(&webhook).file("file", "clip.mp4", clip.video()).progress(&job).await?;
 //!         clip.set_fact(&Sent { at: app::now() });
@@ -181,7 +181,7 @@ pub mod prelude {
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Permission, Theme};
-    pub use crate::contract::place::Badge;
+    pub use crate::contract::place::{Badge, Topic};
     pub use crate::contract::view::{
         Align, BoardPart, Choice, Icon, PickRow, Picture, Sizing, Space, Spot, Tone,
     };

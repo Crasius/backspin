@@ -13,7 +13,7 @@ use crate::added::with_layers;
 use crate::fixture;
 use crate::rig::{BOARD, Rig, Setup};
 
-const LANE_SWITCH: &str = "Input overlay";
+const LANE_SWITCH: &str = "Overlay";
 
 /// A stage with the fixture clip and its input track open in the Viewer, the track read.
 fn open(name: &str) -> Rig {

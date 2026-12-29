@@ -12,6 +12,7 @@
 //! placement counts once the window rested for [`PLACEMENT_REST`] after a move or resize, and in
 //! the pass that closes it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -56,6 +57,9 @@ pub struct UiState {
     pub player_panel: Option<(String, String)>,
     /// Where the user put the layers of add-ons over the picture.
     pub layers: Vec<((String, String), Place)>,
+    /// Which of the pages of several games that are one to the user was open last, by the name they
+    /// share: its add-on and contribution (`super::host::pages`).
+    pub last_pages: BTreeMap<String, (String, String)>,
     /// The first start is through (`super::host::first`). A file from before it says nothing, and
     /// its user needs none: only a new user has no file (`super::parts`).
     pub setup_seen: bool,
@@ -78,6 +82,7 @@ impl Default for UiState {
             look: None,
             player_panel: None,
             layers: Vec::new(),
+            last_pages: BTreeMap::new(),
             setup_seen: true,
         }
     }
@@ -101,6 +106,7 @@ impl UiState {
             || self.look != other.look
             || self.player_panel != other.player_panel
             || self.layers != other.layers
+            || self.last_pages != other.last_pages
             || self.setup_seen != other.setup_seen
     }
 

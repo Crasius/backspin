@@ -46,6 +46,8 @@ What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(T
 
 All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal| goal.clips += 1)`. A `SavedMap` takes the key first: `self.notes.set(&id, note)`, `self.notes.update(&id, |note| note.stars += 1)`, `self.notes.get(&id)`.
 
+While a handler waits at an `await`, others run. So never read a value, wait and write it back: `update` changes it as it is now, and `try_update` leaves it alone when the change is refused.
+
 When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests: it takes no memory until it is needed again, and begins with a fresh `State`. Whatever should be there tomorrow is a `Saved`.
 
 A view only reads. What it finds missing it does not fetch itself: a handler, an event or `Sheet::run` does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.

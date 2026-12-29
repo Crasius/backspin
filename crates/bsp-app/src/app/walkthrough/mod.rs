@@ -63,6 +63,7 @@ mod refused_walkthrough;
 mod retention_walkthrough;
 mod selection_walkthrough;
 mod settings_shots;
+mod shared_page_walkthrough;
 mod shot_walkthrough;
 mod shots_walkthrough;
 mod split_walkthrough;

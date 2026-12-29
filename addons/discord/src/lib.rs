@@ -54,7 +54,7 @@ impl Addon for Discord {
 impl Discord {
     async fn send(&self, clip: Clip) -> Result {
         let prefs = settings::<Prefs>();
-        prefs.webhook.ask_once().await?;
+        prefs.webhook.ask_if_missing().await?;
 
         let job = jobs::start(t!("sending"));
         let largest = prefs.largest.bytes();
@@ -69,14 +69,10 @@ impl Discord {
         }
         match post.any_status().await?.status() {
             200..=299 => {}
-            401 | 404 => {
-                bail!("{}", t!("fail.address"))
-            }
-            413 => {
-                bail!("{}", t!("fail.too_large"))
-            }
-            429 => bail!("{}", t!("fail.too_many")),
-            other => bail!("{}", t!("fail.other", code = other.to_string())),
+            401 | 404 => bail!(t!("fail.address")),
+            413 => bail!(t!("fail.too_large")),
+            429 => bail!(t!("fail.too_many")),
+            other => bail!(t!("fail.other", code = other.to_string())),
         }
         clip.set_fact(&Sent { at: app::now() });
         app::tell(t!("sent"));
@@ -102,7 +98,6 @@ backspin::export!(Discord);
 
 #[cfg(test)]
 mod tests {
-    use backspin::contract::op::{Body, Op};
     use backspin::test::{TestApp, clip};
     use kit_matches::sample::in_match;
     use kit_matches::{Kda, Match, Outcome, Thing};
@@ -120,7 +115,7 @@ mod tests {
 
         app.pick("Send to Discord", [ace]);
 
-        assert_eq!(app.failed(), [""; 0]);
+        app.assert_no_failure();
         // The add-on never sees the address: the app puts it in.
         assert_eq!(app.requests()[0].url, "{webhook}");
         let hint = &app.card(ace).unwrap().badges[0].hint;
@@ -143,15 +138,12 @@ mod tests {
             let ace = Clip { title: "Ace".into(), ..clip("league-of-legends") };
             let ace = app.clip(in_match(ace, &of));
             app.pick("Send to Discord", [ace]);
-            assert_eq!(app.failed(), [""; 0]);
-            match &app.requests()[0].body {
-                Body::Form { fields, .. } => fields.clone(),
-                other => panic!("no form: {other:?}"),
-            }
+            app.assert_no_failure();
+            app.requests()[0].field("content").map(str::to_owned)
         };
-        assert_eq!(says(true, true)[0].1, "Ace\nAhri 5/1/7 · Victory");
-        assert_eq!(says(true, false)[0].1, "Ace");
-        assert!(says(false, false).is_empty());
+        assert_eq!(says(true, true).unwrap(), "Ace\nAhri 5/1/7 · Victory");
+        assert_eq!(says(true, false).unwrap(), "Ace");
+        assert_eq!(says(false, false), None);
     }
 
     #[test]
@@ -163,14 +155,11 @@ mod tests {
             app.answer_http(200, "");
             let own = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
             app.pick("Send to Discord", [own]);
-            assert_eq!(app.failed(), [""; 0]);
-            match &app.requests()[0].body {
-                Body::Form { files, .. } => files[0].file != Media::Clip(own),
-                other => panic!("no form: {other:?}"),
-            }
+            app.assert_no_failure();
+            app.requests()[0].file("file") == Some(&Media::Clip(own))
         };
-        assert!(sends(Largest::Any));
-        assert!(!sends(Largest::Level2));
+        assert!(!sends(Largest::Any), "a smaller copy");
+        assert!(sends(Largest::Level2), "the clip itself");
     }
 
     #[test]
@@ -181,7 +170,7 @@ mod tests {
             app.answer_http(200, "");
             let own = app.clip(clip("cs2"));
             app.pick("Send to Discord", [own]);
-            assert_eq!(app.failed(), [""; 0]);
+            app.assert_no_failure();
             app.questions().len()
         };
         assert_eq!(asked_after_a_clip("1/x"), 1);
@@ -200,7 +189,7 @@ mod tests {
         app.pick("Send to Discord", [ace]);
 
         assert_eq!(app.questions(), ["May clips go to {webhook}?"]);
-        assert_eq!(app.failed(), [""; 0]);
+        app.assert_no_failure();
         assert!(app.card(ace).is_none());
     }
 
@@ -216,6 +205,6 @@ mod tests {
         let line = "Discord no longer knows this address. Set a new one in the settings";
         assert_eq!(app.failed(), [line]);
         assert!(app.card(ace).is_none());
-        assert!(!app.holds(|op| matches!(op, Op::Job { .. })));
+        assert!(app.jobs().is_empty(), "nothing is left in the activity list");
     }
 }

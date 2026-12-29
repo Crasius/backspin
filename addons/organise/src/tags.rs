@@ -41,7 +41,7 @@ pub fn in_use(clips: &[Clip]) -> Vec<String> {
 /// Puts a tag on clips. Those that hold the most a clip can stay as they are, and the user reads
 /// so.
 pub fn add(ids: &[ClipId], raw: &str) -> Result {
-    let Some(tag) = spelled(raw) else { bail!("{}", t!("tags.nothing")) };
+    let Some(tag) = spelled(raw) else { bail!(t!("tags.nothing")) };
     let all = ids.iter().filter_map(|id| clips::get(*id));
     let without: Vec<Clip> = all.filter(|clip| !clip.tags.contains(&tag)).collect();
     let (full, free): (Vec<_>, Vec<_>) = without.iter().partition(|clip| clip.tags.len() >= MOST);
@@ -49,7 +49,7 @@ pub fn add(ids: &[ClipId], raw: &str) -> Result {
         clips::tag(free.iter().map(|clip| clip.id), &[&tag]);
     }
     if !full.is_empty() {
-        bail!("{}", t!("tags.full", count = full.len(), most = MOST));
+        bail!(t!("tags.full", count = full.len(), most = MOST));
     }
     Ok(())
 }

@@ -24,6 +24,8 @@ impl<T: Addon> TestApp<T> {
         })
     }
 
+    /// The requests it sent, in their order. What a form held is in `.field("content")` and
+    /// `.file("file")`.
     pub fn requests(&self) -> Vec<&HttpRequest> {
         let requests = self.did.iter().filter_map(|op| match op {
             Op::Http(own) => Some(own),
@@ -47,6 +49,14 @@ impl<T: Addon> TestApp<T> {
         &self.failed
     }
 
+    /// Nothing went wrong for the user up to here; otherwise the test ends and says what did. At its
+    /// end every test looks by itself.
+    #[track_caller]
+    pub fn assert_no_failure(&self) {
+        let told = self.details();
+        assert!(told.is_empty(), "the user was told:\n  {}", told.join("\n  "));
+    }
+
     /// The same errors with everything that led to them, as the log and `backspin dev` say them.
     pub fn details(&self) -> &[String] {
         self.looked_at[0].set(self.failed.len());
@@ -63,6 +73,15 @@ impl<T: Addon> TestApp<T> {
     /// its way.
     pub fn holds(&self, fits: impl Fn(&Op) -> bool) -> bool {
         self.open.iter().any(|(_, op)| fits(op))
+    }
+
+    /// The titles of the jobs that run right now, as the activity list shows them.
+    pub fn jobs(&self) -> Vec<&str> {
+        let jobs = self.open.iter().filter_map(|(_, op)| match op {
+            Op::Job { title } => Some(title.as_str()),
+            _ => None,
+        });
+        jobs.collect()
     }
 
     /// The user stops the job of this title in the activity list.

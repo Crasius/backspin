@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::op::Track;
 use crate::view::{Icon, Tone};
 use crate::{Blob, is_default};
 
@@ -47,9 +48,18 @@ impl<'de> Deserialize<'de> for ClipId {
             let text = String::deserialize(deserializer)?;
             return text.parse().map_err(serde::de::Error::custom);
         }
-        let Blob(bytes) = Blob::deserialize(deserializer)?;
-        let bytes = bytes.try_into().map_err(|_| serde::de::Error::custom("not a clip's id"))?;
-        Ok(Self(u128::from_be_bytes(bytes)))
+        struct Read;
+        impl serde::de::Visitor<'_> for Read {
+            type Value = ClipId;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a clip's id")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<ClipId, E> {
+                let id = bytes.try_into().map_err(|_| E::invalid_length(bytes.len(), &self))?;
+                Ok(ClipId(u128::from_be_bytes(id)))
+            }
+        }
+        deserializer.deserialize_bytes(Read)
     }
 }
 
@@ -59,55 +69,6 @@ impl<'de> Deserialize<'de> for ClipId {
 )]
 #[serde(transparent)]
 pub struct Time(pub i64);
-
-/// A point in time as the clock on the user's wall shows it.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
-pub struct Local {
-    pub year: i32,
-    /// 1 to 12.
-    pub month: u8,
-    /// 1 to 31.
-    pub day: u8,
-    pub hour: u8,
-    pub minute: u8,
-}
-
-impl Local {
-    /// The days since 1 January 1970, to tell how far two days lie from each other.
-    pub fn days(self) -> i64 {
-        // Howard Hinnant's `days_from_civil`: the year begins in March, so a leap day is its last.
-        let (month, day) = (i64::from(self.month), i64::from(self.day));
-        let year = i64::from(self.year) - i64::from(month <= 2);
-        let (era, year_of_era) = (year.div_euclid(400), year.rem_euclid(400));
-        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-        era * 146_097 + day_of_era - 719_468
-    }
-
-    /// The wall clock at `time` where it is `ahead` of UTC.
-    pub fn of(time: Time, ahead: Span) -> Self {
-        let minutes = (time.0 + ahead.0).div_euclid(60_000);
-        let (days, minute) = (minutes.div_euclid(1440) + 719_468, minutes.rem_euclid(1440));
-        // `civil_from_days`, the way back.
-        let day_of_era = days.rem_euclid(146_097);
-        let year_of_era =
-            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-        let from_march = (5 * day_of_year + 2) / 153;
-        let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
-        let year = year_of_era + days.div_euclid(146_097) * 400 + i64::from(month <= 2);
-        let small = |value: i64| u8::try_from(value).unwrap_or_default();
-        Self {
-            year: i32::try_from(year).unwrap_or_default(),
-            month: small(month),
-            day: small(day_of_year - (153 * from_march + 2) / 5 + 1),
-            hour: small(minute / 60),
-            minute: small(minute % 60),
-        }
-    }
-}
 
 /// A length of time, or a place in a clip: milliseconds.
 #[derive(
@@ -135,6 +96,11 @@ pub const fn secs(count: i64) -> Span {
 /// `count` minutes.
 pub const fn mins(count: i64) -> Span {
     secs(count * 60)
+}
+
+/// `count` hours.
+pub const fn hours(count: i64) -> Span {
+    mins(count * 60)
 }
 
 /// `count` milliseconds.
@@ -196,6 +162,11 @@ impl fmt::Display for Span {
     }
 }
 
+/// The fact under which a clip says in which collections the user put it before collections
+/// became an add-on: the list of their ids, 32 hex digits each. Backspin reads it from the clip's
+/// own file and never writes it.
+pub const EARLIER_COLLECTIONS: &str = "backspin/collections";
+
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
@@ -222,7 +193,7 @@ pub struct Clip {
     pub game_name: String,
     #[serde(default)]
     pub title: String,
-    /// When it was saved, which is when it ends; a recording keeps when it began.
+    /// When its first picture was taken.
     #[serde(default)]
     pub created: Time,
     #[serde(default)]
@@ -237,6 +208,16 @@ pub struct Clip {
     /// Whether its video lies on this PC; a clip moved to a storage does not.
     #[serde(default)]
     pub is_here: bool,
+    /// The tracks of its sound.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
+    /// Whether a storage has a copy of it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub has_copy: bool,
+    /// What the game said of its session, each under the game's own name for it: `map`: `Mirage`.
+    /// Backspin carries the words and gives none a meaning.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub session: BTreeMap<String, String>,
     /// The words the user or an add-on put on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -254,9 +235,16 @@ pub struct Clip {
 pub struct Moment {
     /// The kind, in the words of whoever found it (`kill`, `highscore`).
     pub kind: String,
+    /// The kinds it is as well: a `headshot` counts as a `kill` ([`Moment::is`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counts_as: Vec<String>,
     /// What the user reads: `Triple kill`.
     #[serde(default)]
     pub label: String,
+    /// How many of them it stands for, when it sums up others: a streak of three kills is one
+    /// moment with 3. Zero for what is just itself.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub count: u32,
     pub at: Span,
     /// How long it goes on; zero for a point.
     #[serde(default, skip_serializing_if = "is_default")]
@@ -270,22 +258,9 @@ pub struct Moment {
     pub tone: Tone,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_wall_clock_is_right_over_leap_days_and_before_1970() {
-        let read = |time: i64, ahead: i64| {
-            let local = Local::of(Time(time), mins(ahead));
-            assert_eq!(local.days(), (time + ahead * 60_000).div_euclid(86_400_000), "the way back");
-            (local.year, local.month, local.day, local.hour, local.minute)
-        };
-        assert_eq!(read(0, 0), (1970, 1, 1, 0, 0));
-        assert_eq!(read(-60_000, 0), (1969, 12, 31, 23, 59));
-        assert_eq!(read(1_709_164_800_000, 0), (2024, 2, 29, 0, 0));
-        assert_eq!(read(1_798_671_540_000, 0), (2026, 12, 30, 22, 59));
-        assert_eq!(read(1_798_671_540_000, 60), (2026, 12, 30, 23, 59));
-        assert_eq!(read(1_798_671_540_000, 120), (2026, 12, 31, 0, 59));
+impl Moment {
+    /// Whether it is of this kind or counts as it: a `headshot` is a `kill`.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kind == kind || self.counts_as.iter().any(|own| own == kind)
     }
 }

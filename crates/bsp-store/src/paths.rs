@@ -10,6 +10,9 @@
 //! come from the shell's known folders, not from environment variables, which a launcher may
 //! leave out.
 //!
+//! Another Backspin beside the product has roots of its own (`Backspin-v2` for the profile `v2`,
+//! [`bsp_model::profile`]).
+//!
 //! File accessors are pure; folder accessors that callers write into create the folder on
 //! demand. Writers of files create their parent folders themselves ([`crate::atomic`]).
 //!
@@ -35,6 +38,7 @@ use std::path::{Component, Path, PathBuf};
 use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
+use bsp_model::profile;
 use bsp_model::settings::StorageSettings;
 
 use crate::platform::{KnownFolder, known_folder, ssd_check};
@@ -62,10 +66,17 @@ impl AppPaths {
     /// Folders of the current user with the default clips folder; apply the settings with
     /// [`AppPaths::with_storage`] once they are loaded (they live in the config folder).
     pub fn for_user() -> io::Result<Self> {
+        Self::of_profile(profile::profile())
+    }
+
+    /// The folders of the profile `profile`, `None` for the product. A Backspin of another
+    /// profile only reads them.
+    pub fn of_profile(profile: Option<&str>) -> io::Result<Self> {
+        let folder = profile::with(APP_FOLDER, profile);
         Ok(Self::new(
-            known_folder(KnownFolder::RoamingAppData)?.join(APP_FOLDER),
-            known_folder(KnownFolder::LocalAppData)?.join(APP_FOLDER),
-            known_folder(KnownFolder::Videos)?.join(APP_FOLDER),
+            known_folder(KnownFolder::RoamingAppData)?.join(&folder),
+            known_folder(KnownFolder::LocalAppData)?.join(&folder),
+            known_folder(KnownFolder::Videos)?.join(&folder),
         ))
     }
 
@@ -353,10 +364,12 @@ mod tests {
 
     #[test]
     fn user_folders_resolve_to_absolute_backspin_folders() {
-        let user = AppPaths::for_user().unwrap();
-        for dir in [user.config_dir(), user.local_dir(), user.clips_dir()] {
-            assert!(dir.is_absolute() && dir.ends_with(APP_FOLDER), "{}", dir.display());
+        for (profile, folder) in [(None, "Backspin"), (Some("v2"), "Backspin-v2")] {
+            let user = AppPaths::of_profile(profile).unwrap();
+            for dir in [user.config_dir(), user.local_dir(), user.clips_dir()] {
+                assert!(dir.is_absolute() && dir.ends_with(folder), "{}", dir.display());
+            }
+            assert_ne!(user.config_dir(), user.local_dir());
         }
-        assert_ne!(user.config_dir(), user.local_dir());
     }
 }

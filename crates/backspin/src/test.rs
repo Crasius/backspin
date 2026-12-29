@@ -17,23 +17,24 @@
 //!
 //! Every test has an add-on of its own, on its own thread. What the add-on asks the app to do is
 //! done at once: a file is sent, a question is answered with yes, a job runs. What a test does
-//! not expect is in [`TestApp::did`].
+//! not expect is in [`TestApp::did`]. What needs a permission `setup` does not ask for fails here
+//! as it does in the app.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::clip::{Clip, ClipId, Span, Time};
+use backspin_contract::clip::{Clip, ClipId, Time};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{Changed, FromAddon, GameRun, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{
     Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, MediaOp, Offer, Op, Query,
     Question, RecorderOp,
 };
-use backspin_contract::package::Setup;
+use backspin_contract::package::{Permission, Setup};
 use backspin_contract::place::{Card, Content, Group, Mark, Place, Subject};
-use backspin_contract::view::{Kind, Node, On, Value};
+use backspin_contract::view::{self, Kind, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, decode, encode};
 
 use crate::clips::Fact;
@@ -54,9 +55,10 @@ pub fn clip(game: &str) -> Clip {
 }
 
 /// What the add-on's questions are answered from.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Library {
     now: Cell<Time>,
+    offset: Cell<i32>,
     clips: RefCell<Vec<Clip>>,
     settings: RefCell<BTreeMap<Option<String>, Blob>>,
     saved: RefCell<BTreeMap<String, Blob>>,
@@ -68,9 +70,15 @@ struct Library {
 }
 
 impl Library {
+    /// An empty one, on a day in November 2023.
+    fn new() -> Self {
+        Self { now: Cell::new(Time(1_700_000_000_000)), ..Self::default() }
+    }
+
     fn answer(&self, question: Question) -> Answer {
         match question {
             Question::Now => Answer::Now(self.now.get()),
+            Question::Offset(_) => Answer::Offset(self.offset.get()),
             Question::Clip(id) => {
                 let clips = self.clips.borrow();
                 Answer::Clip(clips.iter().find(|clip| clip.id == id).cloned().map(Box::new))
@@ -85,7 +93,6 @@ impl Library {
                 Answer::HasSecret(self.secrets.borrow().contains(&name))
             }
             Question::Running => Answer::Running(self.running.borrow().clone()),
-            Question::ClockAhead(_) => Answer::ClockAhead(Span(0)),
             Question::Words => Answer::Words(None),
         }
     }
@@ -115,6 +122,7 @@ impl Library {
 
 /// The add-on `T` in an app made for the test.
 pub struct TestApp<T> {
+    id: String,
     library: Rc<Library>,
     views: u64,
     shown: BTreeMap<ViewId, (u64, Content)>,
@@ -124,6 +132,7 @@ pub struct TestApp<T> {
     published: Vec<(String, Blob)>,
     replies: VecDeque<HttpReply>,
     says_no: bool,
+    fails: Option<fn(&Op) -> bool>,
     open: Vec<(Ticket, Op)>,
     addon: PhantomData<T>,
 }
@@ -150,11 +159,30 @@ impl<T: Addon> TestApp<T> {
 
     /// With the id the add-on has when it is installed, which stands before its facts.
     pub fn named(id: &str) -> Self {
-        let library = Rc::new(Library::default());
-        library.now.set(Time(1_700_000_000_000));
-        let answers = Rc::clone(&library);
-        program::begin::<T>(id, Rc::new(move |question| answers.answer(question)));
+        Self::with(id, Library::new(), |_| {})
+    }
+
+    /// An app in which something was there before the add-on ran for the first time.
+    ///
+    /// ```ignore
+    /// let mut app = TestApp::<Organise>::before(|app| app.file("backspin:earlier", "collections.json", OLD));
+    /// ```
+    pub fn before(prepare: impl FnOnce(&mut Self)) -> Self {
+        Self::with("test", Library::new(), prepare)
+    }
+
+    /// The same app tomorrow: the add-on starts anew with what it saved, the library and the
+    /// settings stay.
+    #[must_use]
+    pub fn started_again(self) -> Self {
+        let library = Rc::unwrap_or_clone(self.library);
+        Self::with(&self.id, library, |_| {})
+    }
+
+    fn with(id: &str, library: Library, prepare: impl FnOnce(&mut Self)) -> Self {
+        let library = Rc::new(library);
         let mut own = Self {
+            id: id.to_owned(),
             library,
             views: 0,
             shown: BTreeMap::new(),
@@ -164,9 +192,13 @@ impl<T: Addon> TestApp<T> {
             published: Vec::new(),
             replies: VecDeque::new(),
             says_no: false,
+            fails: None,
             open: Vec::new(),
             addon: PhantomData,
         };
+        prepare(&mut own);
+        let answers = Rc::clone(&own.library);
+        program::begin::<T>(id, Rc::new(move |question| answers.answer(question)));
         own.tell(ToAddon::Changed(Changed::Language));
         own
     }
@@ -223,6 +255,11 @@ impl<T: Addon> TestApp<T> {
         self.library.now.set(now);
     }
 
+    /// How far this PC's clock is ahead of UTC, in minutes. It is not, until a test says so.
+    pub fn ahead_of_utc(&mut self, minutes: i32) {
+        self.library.offset.set(minutes);
+    }
+
     pub fn settings<S: Settings>(&mut self, settings: &S) {
         self.library.settings.borrow_mut().insert(None, Blob(encode(settings)));
         self.tell(ToAddon::Changed(Changed::Settings));
@@ -240,9 +277,14 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// A file in a folder the add-on may read.
-    pub fn file(&mut self, root: &str, path: &str, data: impl Into<Vec<u8>>) {
-        let key = (root.to_owned(), path.to_owned());
-        self.library.files.borrow_mut().insert(key, data.into());
+    pub fn file(&mut self, root: &str, path: &str, content: impl Into<Vec<u8>>) {
+        let place = (root.to_owned(), path.to_owned());
+        self.library.files.borrow_mut().insert(place, content.into());
+    }
+
+    /// From here on these operations fail: `app.fails(|op| matches!(op, Op::Clips(_)))`.
+    pub fn fails(&mut self, which: fn(&Op) -> bool) {
+        self.fails = Some(which);
     }
 
     /// The library as the add-on has made it.
@@ -261,6 +303,34 @@ impl<T: Addon> TestApp<T> {
     pub fn event(&mut self, event: &impl Event) {
         let (topic, data) = (topic_of(event), event.write());
         self.tell(ToAddon::Event { topic, data });
+    }
+
+    /// What another add-on does with this one, over an interface it provides.
+    ///
+    /// ```ignore
+    /// app.other(Tags.add(vec![clip], vec!["ace".into()])).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    /// When it waits for something that never comes.
+    pub fn other<R: 'static>(
+        &mut self,
+        work: impl Future<Output = crate::Result<R>> + 'static,
+    ) -> crate::Result<R> {
+        let result = Rc::new(RefCell::new(None));
+        let put = Rc::clone(&result);
+        let work = async move {
+            *put.borrow_mut() = Some(work.await);
+            Ok(())
+        };
+        run::spawn("other", Some(Box::pin(work)));
+        let mut next = VecDeque::new();
+        for answer in run::go_on() {
+            self.take(answer, &mut next);
+        }
+        self.tell_all(next);
+        let result = result.borrow_mut().take();
+        result.unwrap_or_else(|| panic!("the other add-on still waits"))
     }
 
     pub fn game_ends(&mut self, game: &str) {
@@ -472,7 +542,10 @@ impl<T: Addon> TestApp<T> {
     }
 
     fn tell(&mut self, message: ToAddon) {
-        let mut next = VecDeque::from([message]);
+        self.tell_all(VecDeque::from([message]));
+    }
+
+    fn tell_all(&mut self, mut next: VecDeque<ToAddon>) {
         while let Some(message) = next.pop_front() {
             for answer in run::handle(message) {
                 self.take(answer, &mut next);
@@ -499,12 +572,19 @@ impl<T: Addon> TestApp<T> {
             FromAddon::Publish { topic, data } => self.published.push((topic, data)),
             FromAddon::Failed { text, .. } => self.failed.push(text),
             FromAddon::Log { level, text } => self.logged.push((level, text)),
-            FromAddon::Setup(_) | FromAddon::Returned { .. } => {}
+            // A call has the number of the ticket that made it.
+            FromAddon::Returned { call, result } => {
+                next.push_back(ToAddon::Done { ticket: Ticket(call), result });
+            }
+            FromAddon::Setup(_) => {}
         }
     }
 
     fn work(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
         self.did.push(op.clone());
+        if let Some(fault) = self.fault(&op) {
+            return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
+        }
         let mut progress = |data: Vec<u8>| next.push_back(ToAddon::Progress { ticket, data: Blob(data) });
         let result = match &op {
             Op::Job { .. } | Op::Sheet { .. } => return self.open.push((ticket, op)),
@@ -527,21 +607,54 @@ impl<T: Addon> TestApp<T> {
                     Err(Fault { kind: FaultKind::Unreachable, text })
                 }
             },
-            Op::ReadFile { root, path } => {
-                let files = self.library.files.borrow();
-                match files.get(&(root.clone(), path.clone())) {
-                    Some(data) => Ok(encode(&Blob(data.clone()))),
-                    None => {
-                        Err(Fault { kind: FaultKind::Missing, text: format!("There is no {path}") })
-                    }
-                }
-            }
             Op::Media(MediaOp::Compose(_) | MediaOp::CopyWithSound { .. }) => {
                 Ok(encode(&ClipId(u128::MAX)))
+            }
+            Op::ReadFile { root, path } => {
+                let files = self.library.files.borrow();
+                let file = files.get(&(root.clone(), path.clone()));
+                file.map(|bytes| encode(&Blob(bytes.clone()))).ok_or_else(|| missing(path))
+            }
+            Op::ListFiles { root, path } => {
+                let files = self.library.files.borrow();
+                let below = format!("{}/", path.trim_end_matches('/'));
+                let names = files.keys().filter(|(own, _)| own == root).filter_map(|(_, file)| {
+                    let name = if path.is_empty() { Some(&**file) } else { file.strip_prefix(&below) };
+                    name?.split('/').next()
+                });
+                Ok(encode(&names.collect::<BTreeSet<_>>()))
+            }
+            Op::Call { interface, method, args } => {
+                if !self.setup().provides.contains(interface) {
+                    let result = Err(missing(interface));
+                    return next.push_back(ToAddon::Done { ticket, result });
+                }
+                return next.push_back(ToAddon::Call {
+                    call: ticket.0,
+                    interface: interface.clone(),
+                    method: method.clone(),
+                    args: args.clone(),
+                });
             }
             _ => Ok(self.change(&op, next)),
         };
         next.push_back(ToAddon::Done { ticket, result: result.map(Blob) });
+    }
+
+    /// Why the app would not do it: the test said so, or `setup` asks for no permission.
+    fn fault(&self, op: &Op) -> Option<Fault> {
+        if self.fails.is_some_and(|fails| fails(op)) {
+            let text = "The test lets this fail".to_owned();
+            return Some(Fault { kind: FaultKind::Failed, text });
+        }
+        let wishes = self.setup().permissions;
+        let may = |asked: &Permission| wishes.iter().any(|wish| wish.permission.covers(asked));
+        // An address that is a secret is known only to the app.
+        let is_secret = matches!(op, Op::Http(own) if own.url.starts_with('{'));
+        let sends = op.sends_clips().then_some(Permission::SendClips);
+        let lacks = op.needs().filter(|_| !is_secret).into_iter().chain(sends).find(|own| !may(own))?;
+        let text = format!("`setup` does not ask for it: app.may(Permission::{lacks:?}, \"..\")");
+        Some(Fault { kind: FaultKind::NotAllowed, text })
     }
 
     /// Does what only changes the test's own library.
@@ -572,14 +685,15 @@ impl<T: Addon> TestApp<T> {
                     ClipOp::SetFavourite { clips, is_on } => {
                         library.change(clips, |clip| clip.favourite = *is_on);
                     }
-                    ClipOp::SetFact { clip, name, value } => library.change(&[*clip], |clip| {
+                    ClipOp::SetFacts { name, values } => {
                         let key = format!("{}/{name}", program::id());
-                        if value.0.is_empty() {
-                            clip.facts.remove(&key);
-                        } else {
-                            clip.facts.insert(key, value.clone());
+                        for (clip, value) in values {
+                            library.change(&[*clip], |clip| match value.0.is_empty() {
+                                true => drop(clip.facts.remove(&key)),
+                                false => drop(clip.facts.insert(key.clone(), value.clone())),
+                            });
                         }
-                    }),
+                    }
                     ClipOp::Delete(clips) => {
                         library.clips.borrow_mut().retain(|clip| !clips.contains(&clip.id));
                     }
@@ -606,6 +720,10 @@ impl<T: Addon> TestApp<T> {
         }
         Vec::new()
     }
+}
+
+fn missing(what: &str) -> Fault {
+    Fault { kind: FaultKind::Missing, text: format!("There is no `{what}`") }
 }
 
 fn topic_of<E: Event>(_: &E) -> String {
@@ -635,14 +753,90 @@ impl<T: Addon> Shown<'_, T> {
         self.tree().words().iter().any(|own| own.contains(words))
     }
 
+    /// What is called so: a line, a button, a text; its hint counts as its name too.
+    ///
+    /// # Panics
+    /// When nothing is.
+    pub fn node(&self, name: &str) -> &Node {
+        named(self.tree(), name).unwrap_or_else(|| panic!("nothing is called `{name}`"))
+    }
+
     /// Clicks what is called so, a button, a line, an entry.
     ///
     /// # Panics
     /// When nothing of that name can be clicked.
     pub fn click(&mut self, name: &str) -> &mut Self {
-        let action = find(self.tree(), name, On::Click);
-        let action = action.unwrap_or_else(|| panic!("nothing called `{name}` can be clicked"));
+        self.does(name, On::Click, Value::None)
+    }
+
+    /// Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line.
+    ///
+    /// # Panics
+    /// When it has none.
+    pub fn click_in(&mut self, name: &str, what: &str) -> &mut Self {
+        let action = find(self.node(name), what, On::Click);
+        let action = action.unwrap_or_else(|| panic!("`{name}` has no `{what}` to click"));
         self.act(action, Value::None)
+    }
+
+    /// Does anything a user can do to what is called so.
+    ///
+    /// # Panics
+    /// When it cannot be done to it.
+    pub fn does(&mut self, name: &str, on: On, value: Value) -> &mut Self {
+        let action = find(self.tree(), name, on);
+        let action = action.unwrap_or_else(|| panic!("nothing called `{name}` answers {on:?}"));
+        self.act(action, value)
+    }
+
+    /// Drops clips on what is called so.
+    ///
+    /// # Panics
+    /// When it takes none.
+    pub fn drop_clips(&mut self, name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self {
+        let takes = self.node(name).look.takes.as_ref();
+        assert!(takes.is_some_and(|own| !own.clips.is_empty()), "`{name}` takes no clips");
+        let dropped = view::Drop { clips: clips.into_iter().collect(), ..view::Drop::default() };
+        self.does(name, On::Drop, Value::Drop(dropped))
+    }
+
+    /// Drags what is called `item` onto, before or after what is called `name`. When that refuses
+    /// it, nothing happens and why comes back.
+    ///
+    /// # Panics
+    /// When the one cannot be dragged or the other takes nothing there.
+    pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
+        let item = self.node(item).look.drags.clone();
+        let item = item.unwrap_or_else(|| panic!("it cannot be dragged"));
+        let takes = self.node(name).look.takes.clone().unwrap_or_default();
+        let says = if spot == Spot::On { &takes.items } else { &takes.beside };
+        assert!(!says.is_empty(), "`{name}` takes nothing there");
+        if takes.refuses.contains(&item) {
+            return Err(takes.because);
+        }
+        let dropped = view::Drop { item: Some(item), spot, ..view::Drop::default() };
+        self.does(name, On::Drop, Value::Drop(dropped));
+        Ok(())
+    }
+
+    /// Types another name over what is called so.
+    pub fn renames(&mut self, name: &str, to: &str) -> &mut Self {
+        self.does(name, On::Rename, Value::Text(to.to_owned()))
+    }
+
+    /// Switches a row of a picker by what it is called.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn picks(&mut self, row: &str, is_on: bool) -> &mut Self {
+        let row = rows(self.tree()).into_iter().find(|own| own.label == row);
+        let key = row.unwrap_or_else(|| panic!("there is no such row to pick")).key.clone();
+        self.change(On::Pick, Value::Picked(key, is_on))
+    }
+
+    /// The rows there are to pick from.
+    pub fn rows(&self) -> Vec<&PickRow> {
+        rows(self.tree())
     }
 
     /// Changes the first control of this kind: `change(On::Change, Value::Bool(true))`.
@@ -682,11 +876,42 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
     if let (true, Some(action)) = (is_named, node.action(on)) {
         return Some(action);
     }
-    let in_menu = entry(&node.look.menu, name).or_else(|| match &node.kind {
-        Kind::Menu { entries, .. } => entry(entries, name),
-        _ => None,
+    let in_menu = (on == On::Click).then(|| {
+        entry(&node.look.menu, name).or_else(|| match &node.kind {
+            Kind::Menu { entries, .. } => entry(entries, name),
+            _ => None,
+        })
     });
+    let in_menu = in_menu.flatten();
     in_menu.or_else(|| node.children.iter().chain(&node.tools).find_map(|child| find(child, name, on)))
+}
+
+/// The first node, from the top, that has this name itself and not by something in it.
+fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    let own = match &node.kind {
+        Kind::Item { label, .. }
+        | Kind::Setting { label }
+        | Kind::Button { label, .. }
+        | Kind::Link { label, .. }
+        | Kind::Toggle { label, .. }
+        | Kind::Check { label, .. }
+        | Kind::Menu { label, .. } => label,
+        Kind::Text { text, .. } | Kind::Chip { text, .. } => text,
+        Kind::Section { title } | Kind::Empty { title, .. } => title,
+        _ => "",
+    };
+    if own == name || node.look.hint == name {
+        return Some(node);
+    }
+    node.children.iter().chain(&node.tools).find_map(|child| named(child, name))
+}
+
+fn rows(node: &Node) -> Vec<&PickRow> {
+    let own = match &node.kind {
+        Kind::Picker { rows, .. } => rows.as_slice(),
+        _ => &[],
+    };
+    own.iter().chain(node.children.iter().flat_map(rows)).collect()
 }
 
 fn entry(entries: &[backspin_contract::view::MenuEntry], name: &str) -> Option<u32> {

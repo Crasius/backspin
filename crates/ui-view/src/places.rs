@@ -16,18 +16,26 @@
 //! - **Nothing waits.** The content is the last one the add-on sent; until the first one comes
 //!   it is what was kept from an earlier run ([`Kept`]), or nothing. When one arrives the app is
 //!   asked to repaint.
+//! - **Revisions.** An empty `Shown` says "as the revision before". It counts only on exactly that
+//!   one; after a gap, or after content that does not read, the whole of it is asked for again, and
+//!   until it comes the last content stands without answering.
+//! - **What the user switches is shown at once** ([`Places::switch`], [`Places::allow`],
+//!   [`Places::save_settings`]) and stands until the host's own list says otherwise. A list the
+//!   host sent before it heard of a switch does not turn it back ([`Places::set_addons`]).
 //! - The pipe is behind [`Link`], so a test plays the host.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use backspin_contract::decode;
+use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::{Fault, Op};
+use backspin_contract::package::{Permission, SettingValues};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Value;
+use backspin_contract::{Blob, decode, encode};
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
@@ -60,14 +68,25 @@ pub struct Added {
 pub struct Asked {
     pub ask: u64,
     pub addon: String,
-    pub op: Op,
+    pub what: Wanted,
+}
+
+/// What an add-on waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wanted {
+    Op(Op),
+    /// Whether these clips may go to an address, once for each address.
+    ToSend { clips: Vec<ClipId>, bytes: u64, to: String },
 }
 
 struct Open {
     view: ViewId,
     asked_in: u64,
+    /// The revision `content` answers to; zero while no action may be sent for it.
     revision: u64,
     content: Option<Rc<Content>>,
+    /// Whether the whole content was asked for again and has not come yet.
+    is_asked_again: bool,
 }
 
 type Key = (String, String, About);
@@ -80,10 +99,15 @@ pub struct Places {
     views: Cell<u64>,
     added: RefCell<Vec<Rc<Added>>>,
     addons: RefCell<Rc<Vec<AddonState>>>,
+    /// Whether the host has said what there is.
+    is_known: Cell<bool>,
+    /// The switches the host has not confirmed yet.
+    switched: RefCell<HashMap<String, bool>>,
     open: RefCell<HashMap<Key, Open>>,
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
     cancelled: RefCell<Vec<u64>>,
+    changed_clips: RefCell<Option<Vec<ClipId>>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
     /// What the user hid, by `<add-on>/<contribution>`.
@@ -99,10 +123,13 @@ impl Places {
             views: Cell::new(0),
             added: RefCell::default(),
             addons: RefCell::default(),
+            is_known: Cell::new(false),
+            switched: RefCell::default(),
             open: RefCell::default(),
             keys: RefCell::default(),
             asked: RefCell::default(),
             cancelled: RefCell::default(),
+            changed_clips: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
             hidden: RefCell::default(),
@@ -140,22 +167,97 @@ impl Places {
         match message {
             FromHost::Welcome { addons, .. } => {
                 // A new host knows none of our views: each is shown to it again.
-                self.set_addons(addons);
+                self.heard(addons);
                 self.show_again();
             }
-            FromHost::Addons(addons) => self.set_addons(addons),
+            FromHost::Addons(addons) => self.heard(addons),
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
             FromHost::Resting(_) | FromHost::Log { .. } => return false,
             FromHost::Ask { ask, addon, op } => {
-                self.asked.borrow_mut().push(Asked { ask, addon, op });
+                self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });
+            }
+            FromHost::AskToSend { ask, addon, clips, bytes, to } => {
+                let what = Wanted::ToSend { clips, bytes, to };
+                self.asked.borrow_mut().push(Asked { ask, addon, what });
+            }
+            FromHost::ClipsChanged(clips) => {
+                let mut changed = self.changed_clips.borrow_mut();
+                let is_any = clips.is_empty() || changed.as_ref().is_some_and(Vec::is_empty);
+                let all = changed.get_or_insert_default();
+                all.extend(clips);
+                if is_any {
+                    all.clear();
+                }
             }
             FromHost::CancelAsk(ask) => self.cancelled.borrow_mut().push(ask),
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
-            FromHost::Failed { addon, text, .. } => self.failed.borrow_mut().push((addon, text)),
+            FromHost::Failed { addon, text, .. } => {
+                self.switched.borrow_mut().remove(&addon);
+                self.failed.borrow_mut().push((addon, text));
+            }
         }
         true
+    }
+
+    /// The host's own list, with the switches it has not heard of yet.
+    fn heard(&self, mut addons: Vec<AddonState>) {
+        let mut switched = self.switched.borrow_mut();
+        for addon in &mut addons {
+            if let Some(is_on) = switched.get(&addon.package.id).copied() {
+                if addon.is_on == is_on {
+                    switched.remove(&addon.package.id);
+                }
+                addon.is_on = is_on;
+            }
+        }
+        drop(switched);
+        self.is_known.set(true);
+        self.set_addons(addons);
+    }
+
+    /// Changes the add-on `id` as the list has it, before the host says so.
+    fn change(&self, id: &str, change: impl FnOnce(&mut AddonState)) {
+        let mut addons = self.addons().as_ref().clone();
+        if let Some(addon) = addons.iter_mut().find(|addon| addon.package.id == id) {
+            change(addon);
+            self.set_addons(addons);
+        }
+    }
+
+    /// Switches an add-on on or off.
+    pub fn switch(&self, id: &str, is_on: bool) {
+        self.switched.borrow_mut().insert(id.to_owned(), is_on);
+        self.change(id, |addon| addon.is_on = is_on);
+        self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
+    }
+
+    /// Takes a permission back from an add-on, or gives it again.
+    pub fn allow(&self, id: &str, permission: &Permission, is_allowed: bool) {
+        self.change(id, |addon| {
+            addon.refused.retain(|refused| refused != permission);
+            if !is_allowed {
+                addon.refused.push(permission.clone());
+            }
+        });
+        let (addon, permission) = (id.to_owned(), permission.clone());
+        self.link.send(ToHost::Allow { addon, permission, is_allowed });
+    }
+
+    /// Keeps an add-on's settings, all of them; with a game, that game's own.
+    pub fn save_settings(&self, id: &str, game: Option<&str>, values: &SettingValues) {
+        let values = Blob(encode(values));
+        if game.is_none() {
+            self.change(id, |addon| addon.settings = values.clone());
+        }
+        let game = game.map(str::to_owned);
+        self.link.send(ToHost::SaveSettings { addon: id.to_owned(), game, values });
+    }
+
+    /// Whether the host has said which add-ons there are.
+    pub fn is_known(&self) -> bool {
+        self.is_known.get()
     }
 
     fn set_addons(&self, addons: Vec<AddonState>) {
@@ -182,14 +284,24 @@ impl Places {
     }
 
     fn show_again(&self) {
-        for ((addon, contribution, about), open) in self.open.borrow_mut().iter_mut() {
+        for (key, open) in self.open.borrow_mut().iter_mut() {
             open.revision = 0;
-            self.link.send(ToHost::Show {
-                view: open.view,
-                addon: addon.clone(),
-                contribution: contribution.clone(),
-                about: about.clone(),
-            });
+            open.is_asked_again = false;
+            self.ask_for(key, open.view);
+        }
+    }
+
+    fn ask_for(&self, (addon, contribution, about): &Key, view: ViewId) {
+        let (addon, contribution) = (addon.clone(), contribution.clone());
+        self.link.send(ToHost::Show { view, addon, contribution, about: about.clone() });
+    }
+
+    /// Asks for the whole content of a view, once until it comes (module doc, Revisions).
+    fn ask_again(&self, key: &Key, open: &mut Open) {
+        open.revision = 0;
+        if !std::mem::replace(&mut open.is_asked_again, true) {
+            self.link.send(ToHost::Hide(open.view));
+            self.ask_for(key, open.view);
         }
     }
 
@@ -200,17 +312,23 @@ impl Places {
         let Some(open) = open.get_mut(key) else { return false };
         // As before, with newer actions.
         if bytes.is_empty() {
-            open.revision = revision;
+            if open.revision > 0 && open.revision + 1 == revision {
+                open.revision = revision;
+            } else {
+                self.ask_again(key, open);
+            }
             return false;
         }
         let content = match decode::<Content>(bytes) {
             Ok(content) => content,
             Err(error) => {
                 tracing::warn!(addon = key.0, contribution = key.1, %error, "a view does not read");
+                self.ask_again(key, open);
                 return false;
             }
         };
         open.revision = revision;
+        open.is_asked_again = false;
         open.content = Some(Rc::new(content));
         if let Some(name) = kept_name(key) {
             self.kept.keep(&name, bytes);
@@ -249,12 +367,17 @@ impl Places {
         }
         self.views.set(self.views.get() + 1);
         let view = ViewId(self.views.get());
-        let (addon, contribution, about) = key.clone();
-        self.link.send(ToHost::Show { view, addon, contribution, about });
+        self.ask_for(&key, view);
         let kept = kept_name(&key).and_then(|name| self.kept.load(&name));
         let content = kept.and_then(|bytes| decode(&bytes).ok()).map(Rc::new);
         self.keys.borrow_mut().insert(view, key.clone());
-        let open = Open { view, asked_in: self.frame.get(), revision: 0, content: content.clone() };
+        let open = Open {
+            view,
+            asked_in: self.frame.get(),
+            revision: 0,
+            content: content.clone(),
+            is_asked_again: false,
+        };
         all.insert(key, open);
         content
     }
@@ -299,8 +422,13 @@ impl Places {
         self.cancelled.take()
     }
 
+    /// The clips the host changed since the last call; an empty list means any may have.
+    pub fn take_changed_clips(&self) -> Option<Vec<ClipId>> {
+        self.changed_clips.take()
+    }
+
     pub fn answer(&self, ask: u64, result: Result<Vec<u8>, Fault>) {
-        self.link.send(ToHost::Answer { ask, result: result.map(backspin_contract::Blob) });
+        self.link.send(ToHost::Answer { ask, result: result.map(Blob) });
     }
 
     /// What did not work since the last call: the add-on's name, and the line for the user.
@@ -328,7 +456,172 @@ fn kept_name((addon, contribution, about): &Key) -> Option<String> {
     let about = match about {
         About::None => String::new(),
         About::Game(game) | About::Library(game) => game.clone(),
-        About::Clip(_) | About::Clips(_) | About::Frames { .. } | About::Own(_) => return None,
+        About::Clip(_)
+        | About::Clips(_)
+        | About::Shown(_)
+        | About::Frames { .. }
+        | About::Own(_) => return None,
     };
     (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use backspin_contract::package::{Package, Setup};
+    use backspin_contract::view::{Kind, Node};
+
+    use super::*;
+
+    /// A host the test plays by hand.
+    #[derive(Clone, Default)]
+    struct ByHand {
+        said: Rc<RefCell<Vec<ToHost>>>,
+        next: Rc<RefCell<VecDeque<FromHost>>>,
+    }
+
+    impl Link for ByHand {
+        fn send(&self, message: ToHost) {
+            self.said.borrow_mut().push(message);
+        }
+
+        fn receive(&self) -> Option<FromHost> {
+            self.next.borrow_mut().pop_front()
+        }
+    }
+
+    impl ByHand {
+        fn shows(&self, view: ViewId, revision: u64, content: Vec<u8>) {
+            let content = Blob(content);
+            self.next.borrow_mut().push_back(FromHost::Shown { view, revision, content });
+        }
+
+        fn was_asked_to_show(&self) -> usize {
+            let is_show = |said: &&ToHost| matches!(said, ToHost::Show { .. });
+            self.said.borrow().iter().filter(is_show).count()
+        }
+    }
+
+    struct NothingKept;
+
+    impl Kept for NothingKept {
+        fn load(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn keep(&self, _: &str, _: &[u8]) {}
+    }
+
+    fn words(text: &str) -> Vec<u8> {
+        encode(&Content::View(Node::from(Kind::Section { title: text.to_owned() })))
+    }
+
+    fn title(content: &Content) -> &str {
+        match content {
+            Content::View(Node { kind: Kind::Section { title }, .. }) => title,
+            _ => "",
+        }
+    }
+
+    /// The places with one add-on's page open, and its view.
+    fn page() -> (ByHand, Places, Rc<Added>, ViewId) {
+        let host = ByHand::default();
+        let places = Places::new(Box::new(host.clone()), Box::new(NothingKept));
+        let own = Contribution {
+            id: "page".to_owned(),
+            place: Place::Page,
+            title: "Matches".to_owned(),
+            icon: None,
+            game: None,
+            submenu: None,
+            key: None,
+            order: 0,
+            needs_video: false,
+            one_clip: false,
+            asks: false,
+            runs: false,
+        };
+        let setup = Setup { contributions: vec![own], ..Setup::default() };
+        let package = Package { id: "matches".to_owned(), setup, ..Package::default() };
+        let addons = vec![AddonState { package, is_on: true, ..AddonState::default() }];
+        host.next.borrow_mut().push_back(FromHost::Addons(addons));
+        places.begin_frame();
+        let added = places.at(&Place::Page, None).remove(0);
+        assert_eq!(places.show(&added, About::None), None);
+        let asked = host.said.borrow().last().cloned();
+        let Some(ToHost::Show { view, .. }) = asked else { panic!("the view is asked for") };
+        (host, places, added, view)
+    }
+
+    #[test]
+    fn an_unchanged_view_answers_to_its_newest_revision() {
+        let (host, places, added, view) = page();
+        host.shows(view, 1, words("Today"));
+        host.shows(view, 2, Vec::new());
+        places.begin_frame();
+        assert_eq!(title(&places.show(&added, About::None).unwrap()), "Today");
+        places.act(&added, &About::None, 7, Value::None);
+        let act = ToHost::Act { view, revision: 2, action: 7, value: Value::None };
+        assert_eq!(host.said.borrow().last(), Some(&act));
+    }
+
+    #[test]
+    fn a_gap_in_the_revisions_asks_for_the_whole_and_answers_nothing_until_it_is_there() {
+        let (host, places, added, view) = page();
+        host.shows(view, 1, words("Today"));
+        host.shows(view, 3, Vec::new());
+        host.shows(view, 4, Vec::new());
+        places.begin_frame();
+        assert_eq!(title(&places.show(&added, About::None).unwrap()), "Today", "it stands");
+        assert_eq!(host.was_asked_to_show(), 2, "asked again once");
+        places.act(&added, &About::None, 7, Value::None);
+        assert!(!host.said.borrow().iter().any(|said| matches!(said, ToHost::Act { .. })));
+        host.shows(view, 5, b"no content at all".to_vec());
+        host.shows(view, 6, words("Yesterday"));
+        places.begin_frame();
+        assert_eq!(title(&places.show(&added, About::None).unwrap()), "Yesterday");
+        places.act(&added, &About::None, 7, Value::None);
+        let act = ToHost::Act { view, revision: 6, action: 7, value: Value::None };
+        assert_eq!(host.said.borrow().last(), Some(&act));
+    }
+
+    #[test]
+    fn a_list_from_before_a_switch_does_not_turn_it_back_and_a_failure_does() {
+        let (host, places, ..) = page();
+        let says = |is_on| {
+            let addons = places.addons().iter().map(|addon| AddonState { is_on, ..addon.clone() });
+            host.next.borrow_mut().push_back(FromHost::Addons(addons.collect()));
+            places.begin_frame();
+            places.addons()[0].is_on
+        };
+        places.switch("matches", false);
+        assert!(places.at(&Place::Page, None).is_empty(), "its page is gone at once");
+        assert!(!says(true), "the host had not heard of it");
+        assert!(!says(false));
+        assert!(says(true), "from here on the host's word holds");
+
+        places.switch("matches", false);
+        let (addon, text) = ("matches".to_owned(), "It would not stop".to_owned());
+        let failed = FromHost::Failed { addon, what: "switch".to_owned(), text };
+        host.next.borrow_mut().push_back(failed);
+        assert!(says(true));
+    }
+
+    #[test]
+    fn what_changed_in_the_library_is_one_list_and_everything_stays_everything() {
+        let (host, places, ..) = page();
+        let changed = |clips: &[u128]| {
+            let clips = clips.iter().map(|id| ClipId(*id)).collect();
+            host.next.borrow_mut().push_back(FromHost::ClipsChanged(clips));
+        };
+        assert_eq!(places.take_changed_clips(), None);
+        changed(&[1]);
+        changed(&[2]);
+        places.begin_frame();
+        assert_eq!(places.take_changed_clips(), Some(vec![ClipId(1), ClipId(2)]));
+        changed(&[]);
+        changed(&[3]);
+        places.begin_frame();
+        assert_eq!(places.take_changed_clips(), Some(Vec::new()));
+    }
 }

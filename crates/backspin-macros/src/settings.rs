@@ -137,6 +137,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
                 hint: #hint.to_owned(),
                 group: #group.to_owned(),
                 kind: #kind,
+                default: ::backspin::settings::shipped(&own.#name),
                 is_per_game: #per_game,
                 needs: #needs,
             }
@@ -149,6 +150,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl ::backspin::settings::Settings for #ident {
             fn fields() -> ::std::vec::Vec<::backspin::contract::package::Setting> {
+                let own = <Self as ::backspin::settings::Settings>::unchanged();
                 ::std::vec![#(#fields),*]
             }
             fn unchanged() -> Self {

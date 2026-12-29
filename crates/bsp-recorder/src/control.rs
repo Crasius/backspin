@@ -82,6 +82,7 @@ use bsp_store::json_file::LoadNote;
 use bsp_store::settings_file;
 use tracing::{debug, error, info, warn};
 
+use crate::beside;
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::tray::TrayView;
 
@@ -499,7 +500,7 @@ impl ControlLoop {
     /// Reads `settings.json`; `None` (answered to `client`) when it could not be read, in which
     /// case the settings in use stay.
     fn load_settings(&self, client: ClientId, what: &str) -> Option<Settings> {
-        let loaded = settings_file::load(&self.paths);
+        let mut loaded = settings_file::load(&self.paths);
         match &loaded.note {
             None => {}
             Some(LoadNote::Unreadable { error, .. }) => {
@@ -522,6 +523,7 @@ impl ControlLoop {
                 );
             }
         }
+        beside::keep_apart(&mut loaded.settings);
         Some(loaded.settings)
     }
 

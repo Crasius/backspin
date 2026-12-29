@@ -1,7 +1,8 @@
 //! The app and the user: say something, ask something, open something, wait.
 
-use backspin_contract::clip::{ClipId, Local, Span, Time};
+use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::op::{Answer, Op, Question, Target};
+use backspin_contract::view::Shows;
 
 use crate::error::Result;
 use crate::run;
@@ -40,6 +41,11 @@ pub async fn confirm_danger(
     run::work_only(Op::Confirm { title, text, yes, is_danger: true }).await
 }
 
+/// Opens anything the app or Windows can open.
+pub fn open(target: Target) {
+    run::order(Op::Open(target));
+}
+
 /// Opens a page of this add-on.
 pub fn open_page(id: &str) {
     run::order(Op::Open(Target::Page(id.to_owned())));
@@ -57,8 +63,8 @@ pub fn open_clip_at(clip: ClipId, at: Span) {
 
 /// Shows these clips on the wall under a title.
 pub fn open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>) {
-    let clips = clips.into_iter().collect();
-    run::order(Op::Open(Target::Wall { title: title.into(), clips }));
+    let (title, clips) = (title.into(), clips.into_iter().collect());
+    open(Target::Wall(Shows { title, clips, key: String::new() }));
 }
 
 /// Opens an address in the browser.
@@ -86,38 +92,6 @@ pub fn now() -> Time {
     match run::ask(Question::Now) {
         Answer::Now(now) => now,
         _ => Time::default(),
-    }
-}
-
-/// A time as the clock on the user's wall shows it: its day, its hour.
-pub fn local(time: Time) -> Local {
-    match run::ask(Question::ClockAhead(time)) {
-        Answer::ClockAhead(ahead) => Local::of(time, ahead),
-        _ => Local::of(time, Span(0)),
-    }
-}
-
-/// When something was, as people say it: `Today 21:40`, `Yesterday 21:40`, `12 Dec 21:40`, and
-/// with its year when that is another one.
-pub fn when(time: Time) -> String {
-    let then = local(time);
-    format!("{} {:02}:{:02}", day(time), then.hour, then.minute)
-}
-
-/// The day of a time, as people say it: `Today`, `Yesterday`, `12 Dec`, `12 Dec 2025`.
-pub fn day(time: Time) -> String {
-    const MONTHS: [&str; 12] =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let (then, today) = (local(time), local(now()));
-    match today.days() - then.days() {
-        0 => return "Today".to_owned(),
-        1 => return "Yesterday".to_owned(),
-        _ => {}
-    }
-    let month = MONTHS.get(usize::from(then.month).saturating_sub(1)).unwrap_or(&"");
-    match then.year == today.year {
-        true => format!("{} {month}", then.day),
-        false => format!("{} {month} {}", then.day, then.year),
     }
 }
 

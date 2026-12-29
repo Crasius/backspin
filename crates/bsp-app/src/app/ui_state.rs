@@ -137,16 +137,24 @@ pub struct WindowWatch {
     seen: Option<Seen>,
     /// Input time of the last move or resize not read yet.
     changed_at: Option<f64>,
+    is_down: bool,
 }
 
 impl WindowWatch {
     pub fn new(window: Option<PlacedWindow>) -> Self {
-        Self { window, seen: None, changed_at: None }
+        Self { window, seen: None, changed_at: None, is_down: false }
     }
 
     /// Whether the window is on screen as it was restored ([`PlacedWindow::is_up`]).
     pub fn is_up(&self) -> bool {
         self.window.as_ref().is_none_or(PlacedWindow::is_up)
+    }
+
+    /// Once per pass, in its logic: whether the window was minimized since the last one.
+    pub fn went_down(&mut self, ctx: &egui::Context) -> bool {
+        let is_down = ctx.input(|input| input.viewport().minimized == Some(true));
+        let was_down = std::mem::replace(&mut self.is_down, is_down);
+        is_down && !was_down
     }
 
     /// Once per drawn pass: the restore's last step while it is due, then the placement to keep,

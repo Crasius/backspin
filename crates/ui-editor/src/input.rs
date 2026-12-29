@@ -93,7 +93,7 @@ fn read_overview(video: &Path, duration: TimeSpan) -> Result<Overview, ReadError
     let index = ChunkIndex::scan(&mut src)?;
     let lead_ms = index.header().lead_ms;
     let span_ms = (lead_ms, track_ms(duration, lead_ms));
-    Ok(Overview::scan(&index, &mut src, span_ms, LANE_STEPS)?)
+    Overview::scan(&index, &mut src, span_ms, LANE_STEPS)
 }
 
 /// Where the open clip's track stands.

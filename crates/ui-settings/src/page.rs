@@ -138,7 +138,6 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
-    #[expect(clippy::too_many_lines, reason = "one line for each field")]
     pub fn new(setup: Setup) -> Self {
         let Setup {
             paths,

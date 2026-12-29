@@ -20,12 +20,14 @@ pub struct Icon(pub std::borrow::Cow<'static, str>);
 /// What a colour says. The theme decides how it looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tone {
-    #[default]
-    Neutral,
     Accent,
     Good,
     Warning,
     Bad,
+    /// None of its own, and what a tone reads as that this version does not know yet.
+    #[default]
+    #[serde(other)]
+    Neutral,
 }
 
 /// Where a picture comes from. The app loads it off the frame and keeps it.

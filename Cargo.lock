@@ -605,12 +605,20 @@ dependencies = [
 name = "backspin-tool"
 version = "0.7.3"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-ipc",
+ "bsp-model",
  "bsp-store",
  "bsp-wasm",
+ "egui",
+ "egui_kittest",
+ "image",
  "notify",
  "serde_json",
+ "ui-theme",
+ "ui-view",
+ "ui-widgets",
 ]
 
 [[package]]
@@ -1188,9 +1196,11 @@ name = "bsp-wasm"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "ring",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
+ "wat",
  "windows",
 ]
 
@@ -4881,6 +4891,7 @@ version = "0.7.3"
 dependencies = [
  "bsp-engine",
  "bsp-model",
+ "image",
  "resvg",
  "serde",
  "serde_json",

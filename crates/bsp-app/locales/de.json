@@ -526,6 +526,8 @@
       "storage": "Ein Ort für deine Clips",
       "region": "In einem anderen Add-on"
     },
+    "look": "Eigene Farben des Add-ons verwenden",
+    "look_where": "Auf seinen Seiten, Dialogen und Leisten",
     "may": {
       "title": "Was es darf",
       "internet": "Mit {host} verbinden",

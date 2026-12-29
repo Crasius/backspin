@@ -14,10 +14,11 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{
-    Package, Permission, Setting, SettingKind, SettingValue, SettingValues, Setup, Wish,
+    Package, Permission, Setting, SettingChoice, SettingKind, SettingValue, SettingValues, Setup,
+    Wish,
 };
 use backspin_contract::place::{Content, Contribution, Place};
-use backspin_contract::view::{Choice, Icon, Node};
+use backspin_contract::view::{Icon, Node};
 use backspin_contract::{Blob, encode};
 use ui_view::Link;
 
@@ -240,9 +241,12 @@ pub fn settings() -> Vec<Setting> {
             key: "order".to_owned(),
             label: "Order".to_owned(),
             kind: SettingKind::Choice {
-                values: vec!["Best".to_owned(), "Time".to_owned()],
-                choices: ["The best last", "As they happened"]
-                    .map(|label| Choice { label: label.to_owned(), ..Choice::default() })
+                choices: [("Best", "The best last"), ("Time", "As they happened")]
+                    .map(|(value, label)| SettingChoice {
+                        value: value.to_owned(),
+                        label: label.to_owned(),
+                        ..SettingChoice::default()
+                    })
                     .to_vec(),
             },
             default: text("Best"),
@@ -323,11 +327,31 @@ pub fn addons() -> Vec<AddonState> {
         ..Setup::default()
     };
     let mut all = vec![
-        addon("matches", ("Matches", "trophy"), "Sorts your clips by match, with the result.", matches),
-        addon("highlights", ("Highlights", "film-strip"), "Cuts your best moments into one film.", highlights),
+        addon(
+            "matches",
+            ("Matches", "trophy"),
+            "Sorts your clips by match, with the result.",
+            matches,
+        ),
+        addon(
+            "highlights",
+            ("Highlights", "film-strip"),
+            "Cuts your best moments into one film.",
+            highlights,
+        ),
         addon("discord", ("Discord", "export"), "Posts a clip in your Discord channel.", discord),
-        addon("aim", ("Aim trainers", "crosshair"), "Shows your scores beside the clip of the run.", aim),
-        addon("cloud-s3", ("Your own storage", "cloud"), "Keeps older clips in a storage you rent yourself.", bucket),
+        addon(
+            "aim",
+            ("Aim trainers", "crosshair"),
+            "Shows your scores beside the clip of the run.",
+            aim,
+        ),
+        addon(
+            "cloud-s3",
+            ("Your own storage", "cloud"),
+            "Keeps older clips in a storage you rent yourself.",
+            bucket,
+        ),
         game("league", "League of Legends", "Clips your kills and knows every match."),
         game("cs2", "Counter-Strike 2", "Clips your kills, aces and clutches."),
         game("valorant", "VALORANT", "Clips your kills and multi-kills."),

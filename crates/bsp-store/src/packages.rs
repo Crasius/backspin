@@ -149,6 +149,10 @@ pub struct Choice {
     /// `None` while the user never switched it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_on: Option<bool>,
+    /// When the user switched it on last, in milliseconds since 1970: of two strangers with the
+    /// same game the first reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Permission>,

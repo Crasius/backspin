@@ -57,11 +57,22 @@ fn asked(question: Question) -> Answer {
     })
 }
 
+/// The last words of an add-on that stops itself, which the host reads: the place in its code first.
+#[expect(clippy::print_stderr, reason = "the host keeps what is said there for the log")]
+fn panicked(info: &std::panic::PanicHookInfo<'_>) {
+    let text = info.payload_as_str().unwrap_or("it panicked");
+    match info.location() {
+        Some(at) => eprintln!("{}:{}: {text}", at.file().replace('\\', "/"), at.line()),
+        None => eprintln!("{text}"),
+    }
+}
+
 /// Takes the message in the room; see the module.
 pub fn handle<T: Addon>(id: &str, len: usize) -> u64 {
     let mut message = take_room();
     message.truncate(len);
     if !IS_RUNNING.replace(true) {
+        std::panic::set_hook(Box::new(panicked));
         program::begin::<T>(id, Rc::new(asked));
     }
     let answers = match decode::<ToAddon>(&message) {

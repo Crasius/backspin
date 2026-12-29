@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use crate::drawing::{Anchor, Color, Drawing, Shape};
-use crate::message::{FromAddon, Ticket, ToAddon, ViewId};
-use crate::op::{Fault, FaultKind};
+use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
+use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
 use crate::place::{Content, Contribution, Place, Subject};
 use crate::view::{Choice, Icon, Kind, Look, Node, On, Tone, Value};
@@ -87,6 +87,7 @@ fn package() -> Package {
         order: -40_000,
         needs_video: true,
         needs_track: None,
+        needs_filter: false,
         one_clip: false,
         asks: false,
         runs: true,
@@ -177,6 +178,46 @@ struct Older {
     kept: u8,
     #[serde(default)]
     missing: String,
+}
+
+/// What a later Backspin may say that this version has no word for.
+#[derive(Serialize)]
+enum Tomorrow {
+    Rang,
+    Moved { from: u32, to: Vec<Kind> },
+    Changed(Box<Tomorrow>),
+    Show { view: ViewId, contribution: &'static str, subject: Box<Tomorrow> },
+    Done { ticket: Ticket, result: Result<Blob, Refused> },
+}
+
+#[derive(Serialize)]
+struct Refused {
+    kind: Box<Tomorrow>,
+    text: &'static str,
+}
+
+#[test]
+fn a_message_of_tomorrow_is_read_as_something_newer() {
+    let moved = || Box::new(Tomorrow::Moved { from: 3, to: vec![Kind::Row, Kind::Skeleton] });
+    let read = |said: &Tomorrow| decode::<ToAddon>(&encode(said)).unwrap();
+    assert_eq!(read(&Tomorrow::Rang), ToAddon::Newer);
+    assert_eq!(read(&moved()), ToAddon::Newer);
+    assert_eq!(read(&Tomorrow::Changed(moved())), ToAddon::Changed(Changed::Newer));
+
+    let (view, contribution) = (ViewId(1), "page");
+    let show = read(&Tomorrow::Show { view, contribution, subject: moved() });
+    let contribution = contribution.to_owned();
+    assert_eq!(show, ToAddon::Show { view, contribution, subject: Subject::Newer });
+
+    let (ticket, text) = (Ticket(4), "Not on a Tuesday");
+    let done = read(&Tomorrow::Done { ticket, result: Err(Refused { kind: moved(), text }) });
+    let fault = Fault { kind: FaultKind::Failed, text: text.to_owned() };
+    assert_eq!(done, ToAddon::Done { ticket, result: Err(fault) });
+
+    let word = encode(&Tomorrow::Rang);
+    assert_eq!(decode::<Origin>(&word).unwrap(), Origin::Newer);
+    assert_eq!(decode::<Track>(&word).unwrap(), Track::Newer);
+    assert_eq!(decode::<Tone>(&word).unwrap(), Tone::Neutral);
 }
 
 #[test]

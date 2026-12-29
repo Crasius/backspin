@@ -15,18 +15,25 @@ struct Prefs {
     /// Webhook address
     webhook: Secret,
 }
+```
 
-app.settings::<Prefs>();              // in setup: the page is there
-let prefs = settings::<Prefs>();      // anywhere else: the values, typed
+`app.settings::<Prefs>()` in `setup` makes the page. Anywhere else the values are there, typed:
+
+```rust
+let prefs = settings::<Prefs>();
 ```
 
 The first line of a field's comment is its name, the rest is the hint below it. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set.
+
+A field you add later has its shipped value. When you change what a field holds, a saved value that no longer fits falls back to the shipped one, the log names it, and the others stay as the user set them.
 
 ## The internet
 
 ```rust
 app.may_reach("api.example.com", "to look up your matches");
+```
 
+```rust
 let matches: Vec<Match> = http::get("https://api.example.com/matches").await?.json()?;
 ```
 
@@ -36,8 +43,10 @@ A status that is an error is an error here too, so `?` is all there is to do. A 
 
 ```rust
 async fn send(&self, clip: Clip) -> Result {
+    let prefs = settings::<Prefs>();
     let job = jobs::start("Sending to Discord");
     http::post(&prefs.webhook).file("file", "clip.mp4", clip.video()).progress(&job).await?;
+    clip.set_fact(&Sent { at: app::now() });
     app::tell("The clip is in your channel");
     Ok(())
 }
@@ -57,10 +66,20 @@ A no ends the handler without an error message, because the user knows what they
 
 ```rust
 #[fact]
-struct Sent { at: Time }
+struct Sent {
+    at: Time,
+}
+```
 
+```rust
 clip.set_fact(&Sent { at: app::now() });
-if let Some(sent) = clip.fact::<Sent>() { .. }
+```
+
+```rust
+let sent = clip.fact::<Sent>()?;
+```
+
+```rust
 clips::find().with_fact::<Sent>().all()
 ```
 
@@ -78,10 +97,13 @@ Every clip that is saved from now on carries that fact. `recorder::no_longer::<P
 
 ```rust
 let id = media::compose("Best of today")
-    .clip(&first).clip(&second)
+    .clip(&first)
+    .clip(&second)
     .fade_out(secs(1))
     .progress(&job)
-    .make().await?;
+    .make()
+    .await?;
+app::open_clip(id);
 ```
 
 It is encoded by the graphics card and lands in the library.
@@ -89,23 +111,43 @@ It is encoded by the graphics card and lands in the library.
 ## A dialog
 
 ```rust
-struct Phone { address: State<Option<String>> }
-
-impl Sheet for Phone {
-    fn view(&self) -> View { .. }
-    async fn run(&self) -> Result { .. }     // ends when the user closes the sheet
+struct Phone {
+    clip: Clip,
+    address: State<Option<String>>,
 }
 
-sheet::open("Send to your phone", Phone { address: State::default() });
+impl Sheet for Phone {
+    fn view(&self) -> View {
+        let address = self.address.get();
+        column((address.map(qr), button("Done").on_click(Self::done)))
+    }
+
+    /// Runs while the sheet is open, and ends where it waits when the user closes it.
+    async fn run(&self) -> Result {
+        let mut offer = files::offer(self.clip.video(), &self.clip.title).await?;
+        self.address.set(Some(offer.url().to_owned()));
+        offer.fetched().await
+    }
+}
 ```
+
+```rust
+sheet::open("Send to your phone", Phone { clip, address: State::default() });
+```
+
+`sheet::close()` in a handler of the sheet, or in its `run`, closes that sheet and no other, also when one opened the next.
 
 ## Several structs
 
 ```rust
 #[derive(Default)]
-struct Riot { matches: State<Vec<Match>> }
+struct Riot {
+    matches: State<Vec<Match>>,
+}
+```
 
-inject::<Riot>().matches.get()
+```rust
+let matches = inject::<Riot>().matches.get();
 ```
 
 One instance for the add-on, made at its first use. Its own methods can be handlers in any view.
@@ -115,23 +157,34 @@ One instance for the add-on, made at its first use. Its own methods can be handl
 ```rust
 #[interface("backspin.tags/1")]
 pub trait Tags {
-    async fn add(&self, clip: ClipId, words: Vec<String>) -> Result;
+    async fn add(&self, clips: Vec<ClipId>, tags: Vec<String>) -> Result;
 }
 ```
 
-This trait is a small crate both sides use (`addons/kit-tags`). One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clip.id, words).await?`. When nobody provides it, the call is an error of the kind `Missing`.
+This trait is a small crate both sides use (`addons/kit-tags`). One says `app.provide::<Tags>()` and implements `ProvideTags`, the other calls `Tags.add(clips, tags).await?`. When nobody provides it, the call is an error of the kind `Missing`.
 
 For news instead of questions, tell an event:
 
 ```rust
 #[event("league-of-legends/match-over")]
-struct MatchOver { won: bool }
+struct MatchOver {
+    won: bool,
+}
+```
 
-publish(MatchOver { won: true });      // one side
-app.on(Self::over);                    // the other: fn over(&self, own: MatchOver)
+```rust
+publish(MatchOver { won: true });
+```
+
+The other side says `app.on(Self::over)` in `setup` and has a method for it:
+
+```rust
+fn over(&self, own: MatchOver) {
 ```
 
 ## Tests
+
+`use backspin::test::{TestApp, clip};` brings what a test needs.
 
 ```rust
 #[test]
@@ -144,17 +197,25 @@ fn a_clip_goes_to_the_channel_and_says_so() {
     app.pick("Send to Discord", [ace]);
 
     assert_eq!(app.requests()[0].url, "{webhook}");
-    assert_eq!(app.card(ace).unwrap().badges[0].hint, "Sent to Discord");
+    assert!(app.card(ace).unwrap().badges[0].hint.starts_with("Sent"));
 }
 ```
 
 | To | Write |
 |---|---|
 | Open a page, read it, click | `app.page("week").sees("3 of 10")`, `.click("One more")` |
+| Run a command or a menu entry | `app.pick("Best run of the week", [])`, `app.pick("Send", [clip])` |
+| See a wall, a card, a panel | `app.wall("cs2")[0].heading.title`, `app.card(clip)`, `app.player_panel(clip)` |
+| Set the settings | `app.settings(&Prefs { longest: 30, ..Prefs::default() })` |
+| See which clip was opened | `app.opened_clip()` |
 | Let time pass | `app.passes(mins(5))`; nothing in a test waits for a real clock |
 | Say no to a question | `app.says_no()` |
 | Close Backspin and start it again | `let app = app.started_again();` |
 | Let a second add-on take part | `let mut other = app.beside::<Tips>("tips"); app.meet(&mut other);` |
 | See what went wrong for the user | `app.failed()` |
 
-What `setup` does not ask for fails here as it does in the app, so a forgotten permission is a red test and no surprise.
+What `setup` does not ask for fails here as it does in the app. A test that ends with an error nobody looked at is red and says which one, so a forgotten permission is no surprise. Where an error is what you expect, look at it:
+
+```rust
+assert_eq!(app.failed(), ["The server answered 404"]);
+```

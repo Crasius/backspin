@@ -51,7 +51,8 @@ impl Group {
                 line: String::new(),
                 chips: Vec::new(),
                 pictures: Vec::new(),
-                alone: None,
+                single_game_view: None,
+                drawing: None,
             },
             in_one_line: false,
             menu: Vec::new(),
@@ -225,7 +226,7 @@ fn place_of(
 /// add-on drew a heading of its own for its game's wall.
 fn is_headed(block: &Block, groups: &Groups, is_one_game: bool) -> bool {
     let Some(group) = block.group.and_then(|group| groups.all.get(group)) else { return false };
-    block.clips.len() > 1 || (is_one_game && group.own().heading.alone.is_some())
+    block.clips.len() > 1 || (is_one_game && group.own().heading.single_game_view.is_some())
 }
 
 /// `clips` of one group, the newest first, cut where two are further apart than [`SITTING`].
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(said, ["best: 3 2", "-: 4", "|day: 1", "|day: 5"]);
         assert_eq!(arranged.singles.get(&3), Some(&1));
         // A heading the add-on drew itself stands over a single clip too, but not among others.
-        own.heading.alone = Some(Box::new(Node::default()));
+        own.heading.single_game_view = Some(Box::new(Node::default()));
         let two = vec![group("best", &[3, 2]), own];
         let made = groups(&[("league", LEAGUE, two)]);
         assert_eq!(wall(&shown, &made, true).0, ["best: 3 2", "won: 4", "|day: 1", "|day: 5"]);

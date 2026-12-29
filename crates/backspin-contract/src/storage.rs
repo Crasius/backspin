@@ -117,6 +117,7 @@ pub struct Signed {
 /// Which clips go by themselves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a switch of its own on the page")]
 pub struct Rules {
     /// Once they are this old, in days.
     pub after_days: u32,
@@ -154,10 +155,17 @@ pub struct Line {
     /// Also over a connection that is paid by the megabyte.
     #[serde(skip_serializing_if = "is_default")]
     pub metered: bool,
-    /// The minutes of the day they may go in, from and to; an end before the start is the next
-    /// morning. None is always.
+    /// The time of day they may go in. None is always.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hours: Option<(u16, u16)>,
+    pub hours: Option<Hours>,
+}
+
+/// A stretch of the day, in minutes from midnight; an end before the start is the next morning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hours {
+    pub from: u16,
+    pub to: u16,
 }
 
 /// How much is used, in bytes.
@@ -191,12 +199,20 @@ pub struct StorageState {
     /// The stretch of uploads that runs now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Upload>,
-    /// Clips that did not go and rest for a while, and why the last one did not.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub failed: Option<(u32, String)>,
+    pub failed: Option<Failed>,
     /// What the test of the line found, in Mbit/s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<u32>,
+}
+
+/// Clips that did not go and rest for a while.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Failed {
+    pub clips: u32,
+    /// Why the last one did not, in the user's words.
+    pub because: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +415,6 @@ mod tests {
         assert_eq!(setup.problems().len(), 1);
         let reason = "Copies your clips to the folder you pick".to_owned();
         setup.permissions.push(Wish { permission: Permission::Storage, reason });
-        assert!(setup.problems().is_empty());
+        assert_eq!(setup.problems(), [""; 0]);
     }
 }

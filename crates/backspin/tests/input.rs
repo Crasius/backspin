@@ -45,7 +45,13 @@ fn whole() -> Input {
 }
 
 fn frames(clip: Clip, from: i64) -> Subject {
-    Subject::Frames { clip: Box::new(clip), size: [1920.0, 1080.0], from: Span(from), step_us: 500_000, count: 3 }
+    Subject::Frames {
+        clip: Box::new(clip),
+        size: [1920, 1080],
+        from: Span(from),
+        step_us: 500_000,
+        count: 3,
+    }
 }
 
 #[test]

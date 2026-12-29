@@ -220,19 +220,18 @@ fn a_match_that_was_left_has_no_result() {
 }
 
 #[test]
-fn the_head_of_the_wall_shows_the_match_that_runs_and_then_how_it_went() {
+fn the_head_of_the_wall_says_how_the_day_went_once_there_is_more_than_one_match() {
     let head = |app: &mut TestApp<League>| {
         let shown = app.place(&Place::WallHead, Subject::Game(GAME.to_owned()));
         shown.tree().words().join(" ")
     };
     let mut app = app();
-    assert_eq!(head(&mut app), "", "nothing before the first match");
-    round(&mut app, 130, &players(2, 10), &[]);
-    let words = head(&mut app);
-    assert!(words.contains("Playing now") && words.contains("Ahri 2/1/4"), "{words}");
     a_match(&mut app, "Win");
-    let words = head(&mut app);
-    assert!(words.contains("Last match") && words.contains("Victory"), "{words}");
+    assert_eq!(head(&mut app), "", "its own heading says it");
+    let mut app = with_sample();
+    assert_eq!(head(&mut app), "Today 2 won, 1 lost All matches");
+    app.place(&Place::WallHead, Subject::Game(GAME.to_owned())).click("All matches");
+    assert!(app.did().iter().any(|op| matches!(op, Op::Open(Target::Page(id)) if id == "matches")));
 }
 
 /// The add-on with the invented fortnight.

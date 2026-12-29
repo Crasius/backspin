@@ -21,7 +21,6 @@
     "copied": "El resultado está en el portapapeles"
   },
   "head": {
-    "last": "Última partida",
     "today": "Hoy {won} ganadas, {lost} perdidas",
     "all": "Todas las partidas"
   },

@@ -102,28 +102,19 @@ impl<G: MatchGame> Matches<G> {
         })
     }
 
-    /// Above the wall: the match that runs or the last one, and how the day went.
+    /// Above the wall: how the day went, and the way to all matches. Every match stands below with
+    /// its own heading, so a day of one has nothing to add.
     pub(crate) fn head(&self) -> View {
-        let all = self.all();
-        let Some(newest) = all.first() else { return View::default() };
-        let playing = self.playing().is_some();
         let today = app::now().day();
-        let of_today: Vec<&Match> = all.iter().take_while(|of| of.started.day() == today).collect();
-        let won = of_today.iter().filter(|of| of.outcome.won()).count();
-        let lost = of_today.iter().filter(|of| of.outcome.lost()).count();
-        let day = (won + lost > 1).then(|| small(t!("head.today", won, lost)).muted());
+        let all = self.all();
+        let of_today = || all.iter().take_while(|of| of.started.day() == today);
+        let won = of_today().filter(|of| of.outcome.won()).count();
+        let lost = of_today().filter(|of| of.outcome.lost()).count();
+        if won + lost < 2 {
+            return View::default();
+        }
         row((
-            small(if playing { t!("outcome.running") } else { t!("head.last") }).muted(),
-            picture(self.face(&newest.who)).size(24.0).round().hint(&newest.who.name),
-            label(format!("{} {}", newest.who.name, newest.kda)).one_line(),
-            (!playing).then(|| result_chip(newest)),
-            small(match playing {
-                true => self.about(newest),
-                false => newest.started.when(),
-            })
-            .muted(),
-            spacer(),
-            day,
+            small(t!("head.today", won, lost)).muted(),
             button(t!("head.all")).quiet().on_click(Self::open_page),
         ))
         .gap(Space::Small)

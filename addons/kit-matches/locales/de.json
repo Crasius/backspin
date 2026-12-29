@@ -21,7 +21,6 @@
     "copied": "Das Ergebnis ist in der Zwischenablage"
   },
   "head": {
-    "last": "Letztes Match",
     "today": "Heute {won} gewonnen, {lost} verloren",
     "all": "Alle Matches"
   },

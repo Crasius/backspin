@@ -163,6 +163,7 @@ where
 }
 
 /// A handler with its types put away, as a view keeps it.
+// repo-lint: expect(RL003) handler is the SDK's own word for what an author writes, in every page
 pub(crate) type Handler = Rc<dyn Fn(&Rc<dyn Any>, Value) -> Option<Task>>;
 
 /// What a widget's change brings to its handler.

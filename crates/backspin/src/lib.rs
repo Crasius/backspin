@@ -88,34 +88,19 @@
 )]
 
 pub mod action;
-pub mod app;
-pub mod clips;
 mod error;
-pub mod event;
-pub mod files;
-pub mod http;
-pub mod input;
 pub mod interface;
-pub mod jobs;
-pub mod media;
-mod program;
-pub mod recorder;
+#[doc(hidden)]
+pub mod platform;
 pub mod region;
 mod run;
-#[cfg(test)]
-mod run_tests;
+mod services;
 pub mod settings;
 pub mod setup;
 pub mod sheet;
 pub mod state;
-pub mod storage;
-mod subject;
 pub mod test;
-pub mod time;
 pub mod view;
-#[cfg(target_arch = "wasm32")]
-#[doc(hidden)]
-pub mod wasm;
 pub mod words;
 
 // `#[interface]` writes `::backspin`, also for the interface this crate declares.
@@ -130,6 +115,7 @@ pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
 #[doc(hidden)]
 pub use serde;
+pub use services::{app, clips, event, files, http, input, jobs, media, recorder, storage, time};
 pub use setup::Setup;
 pub use state::{Saved, SavedMap, State};
 
@@ -182,29 +168,6 @@ pub fn info(text: impl Into<String>) {
 /// A line in the log that somebody should look at.
 pub fn warn(text: impl Into<String>) {
     run::log(Level::Warning, text);
-}
-
-/// Makes the struct the add-on of this package.
-#[macro_export]
-macro_rules! export {
-    ($addon:ty) => {
-        /// For `backspin test` and the tests of this package.
-        #[doc(hidden)]
-        pub type TheAddon = $addon;
-
-        #[cfg(target_arch = "wasm32")]
-        const _: () = {
-            #[unsafe(no_mangle)]
-            extern "C" fn backspin_room(len: usize) -> *mut u8 {
-                $crate::wasm::room(len)
-            }
-
-            #[unsafe(no_mangle)]
-            extern "C" fn backspin_handle(len: usize) -> u64 {
-                $crate::wasm::handle::<$addon>(env!("CARGO_PKG_NAME"), len)
-            }
-        };
-    };
 }
 
 /// Everything an add-on usually needs: `use backspin::prelude::*;`.

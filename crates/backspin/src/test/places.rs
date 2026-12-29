@@ -1,0 +1,219 @@
+//! What the add-on shows at each place.
+
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use backspin_contract::Blob;
+use backspin_contract::clip::{Clip, ClipId};
+use backspin_contract::drawing::Drawing;
+use backspin_contract::message::{ToAddon, ViewId};
+use backspin_contract::op::Query;
+use backspin_contract::place::{Card, Content, Group, Mark};
+use backspin_contract::view::Node;
+
+use super::{Op, Place, Shown, Subject, TestApp, regions};
+use crate::Addon;
+
+#[expect(clippy::multiple_inherent_impl, reason = "the app's part for its places")]
+impl<T: Addon> TestApp<T> {
+    pub(super) fn show(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> ViewId {
+        let own = self.setup.contributions.iter().find(|own| {
+            own.place == *place && title.is_none_or(|title| own.title == title || own.id == title)
+        });
+        let own = own.unwrap_or_else(|| panic!("`setup` adds nothing to {place:?} {title:?}"));
+        let contribution = own.id.clone();
+        self.open_view(contribution, subject)
+    }
+
+    fn open_view(&mut self, contribution: String, subject: Subject) -> ViewId {
+        self.views += 1;
+        let view = ViewId(self.views);
+        self.subjects.insert(view, (contribution.clone(), subject.clone()));
+        self.tell(ToAddon::Show { view, contribution, subject });
+        view
+    }
+
+    /// Shows a place, takes what it says and closes it again.
+    pub(super) fn look(&mut self, place: &Place, subject: Subject) -> Content {
+        self.look_at(place, None, subject)
+    }
+
+    fn look_at(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> Content {
+        let view = self.show(place, title, subject);
+        let content = self.shown.remove(&view).map(|(_, content)| content);
+        self.subjects.remove(&view);
+        self.tell(ToAddon::Hide(view));
+        content.unwrap_or_default()
+    }
+
+    /// What is on the screen gets its clips as they are now, as the app does it.
+    pub(super) fn fresh_subjects(&mut self, next: &mut VecDeque<ToAddon>) {
+        let library = Rc::clone(&self.library);
+        let now = |clip: &Clip| {
+            library.world.clips.borrow().iter().find(|own| own.id == clip.id).cloned()
+        };
+        for (view, (contribution, subject)) in &mut self.subjects {
+            let new = match &*subject {
+                Subject::Clip(clip) => now(clip).map(|clip| Subject::Clip(Box::new(clip))),
+                Subject::Clips(clips) => {
+                    Some(Subject::Clips(clips.iter().filter_map(now).collect()))
+                }
+                Subject::Library { game, .. } => {
+                    let query = Query { game: Some(game.clone()), ..Query::default() };
+                    Some(Subject::Library { game: game.clone(), clips: library.find(&query) })
+                }
+                _ => None,
+            };
+            if let Some(new) = new.filter(|new| new != subject) {
+                *subject = new.clone();
+                let (view, contribution) = (*view, contribution.clone());
+                next.push_back(ToAddon::Show { view, contribution, subject: new });
+            }
+        }
+    }
+
+    /// Opens a page by its id or its title.
+    pub fn page(&mut self, id: &str) -> Shown<'_, T> {
+        let view = self.show(&Place::Page, Some(id), Subject::None);
+        Shown { app: self, view }
+    }
+
+    /// Opens a page of the settings the add-on draws itself, by its title.
+    pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
+        let view = self.show(&Place::Settings, Some(title), Subject::None);
+        Shown { app: self, view }
+    }
+
+    /// Opens a clip in the player and looks at the panel beside it.
+    pub fn player_panel(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::PlayerPanel, Subject::Clip(clip))
+    }
+
+    /// Looks at what stands in the details of a clip beside the wall.
+    pub fn clip_details(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::Details, Subject::Clip(clip))
+    }
+
+    /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
+    pub fn has_page(&mut self, id: &str) -> bool {
+        let view = self.show(&Place::Page, Some(id), Subject::Whether);
+        !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
+    }
+
+    /// Any other place that shows a view:
+    /// `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`.
+    pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
+        let view = self.show(place, None, subject);
+        Shown { app: self, view }
+    }
+
+    /// What this add-on puts into the places that `view` of another one opens; `None` where it
+    /// draws nothing.
+    ///
+    /// ```ignore
+    /// let page = league.page("matches").tree().clone();
+    /// assert!(tips.fills(&page).unwrap().sees("Buy boots"));
+    /// ```
+    pub fn fills(&mut self, view: &Node) -> Option<Shown<'_, T>> {
+        let setup = self.setup();
+        let filled = regions(view).into_iter().find(|(name, _)| {
+            setup.contributions.iter().any(|own| own.place == Place::Region((*name).clone()))
+        });
+        let (name, about) = filled?;
+        let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
+        let view = self.show(&place, None, about);
+        let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
+        draws.then_some(Shown { app: self, view })
+    }
+
+    /// The sheet that is open.
+    ///
+    /// # Panics
+    /// When none is.
+    pub fn sheet(&mut self) -> Shown<'_, T> {
+        let open = self.open.iter().rev().find_map(|(_, op)| match op {
+            Op::Sheet { id, .. } => Some(id.clone()),
+            _ => None,
+        });
+        let contribution = open.unwrap_or_else(|| panic!("no sheet is open"));
+        let view = self.open_view(contribution, Subject::None);
+        Shown { app: self, view }
+    }
+
+    /// The user closes the sheet.
+    pub fn close_sheet(&mut self) {
+        let at = self.open.iter().rposition(|(_, op)| matches!(op, Op::Sheet { .. }));
+        if let Some(at) = at {
+            let (ticket, _) = self.open.remove(at);
+            self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
+        }
+    }
+
+    /// How the clips of a game stand on the wall.
+    pub fn wall(&mut self, game: &str) -> Vec<Group> {
+        let walls = self.setup.contributions.iter().filter(|own| own.place == Place::Wall);
+        let fits = walls.filter(|own| own.game.as_deref().is_none_or(|own| own == game));
+        // One for this game alone goes before one for every game.
+        let own = fits.max_by_key(|own| own.game.is_some()).map(|own| own.id.clone());
+        self.wall_as(&own.unwrap_or_else(|| panic!("`setup` arranges no wall of `{game}`")), game)
+    }
+
+    /// The same with an arrangement picked by its title.
+    pub fn wall_as(&mut self, title: &str, game: &str) -> Vec<Group> {
+        match self.look_at(&Place::Wall, Some(title), self.on_the_wall(game)) {
+            Content::Groups(groups) => groups,
+            _ => Vec::new(),
+        }
+    }
+
+    /// What stands over `clips` where they are not the whole of their group.
+    pub fn wall_part(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<Group> {
+        let clips = clips.into_iter().map(|clip| self.clip_now(clip)).collect();
+        match self.look(&Place::Wall, Subject::Clips(clips)) {
+            Content::Groups(groups) => groups,
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn on_the_wall(&self, game: &str) -> Subject {
+        let clips = self.library.find(&Query { game: Some(game.to_owned()), ..Query::default() });
+        Subject::Library { game: game.to_owned(), clips }
+    }
+
+    /// What the add-on says on a clip's card.
+    pub fn card(&mut self, clip: ClipId) -> Option<Card> {
+        let subject = Subject::Clips(vec![self.clip_now(clip)]);
+        match self.look(&Place::Card, subject) {
+            Content::Cards(cards) => cards.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    /// The moments the add-on puts on a clip's timeline.
+    pub fn moments(&mut self, clip: ClipId) -> Vec<Mark> {
+        let subject = Subject::Clip(Box::new(self.clip_now(clip)));
+        match self.look(&Place::Moments, subject) {
+            Content::Marks(marks) => marks,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The marks in the lane of this title under a clip's timeline.
+    pub fn lane(&mut self, title: &str, clip: ClipId) -> Vec<Mark> {
+        let subject = Subject::Clip(Box::new(self.clip_now(clip)));
+        match self.look_at(&Place::Lane, Some(title), subject) {
+            Content::Marks(marks) => marks,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Frames of an overlay.
+    pub fn frames(&mut self, subject: Subject) -> Vec<Drawing> {
+        match self.look(&Place::Overlay, subject) {
+            Content::Frames(frames) => frames,
+            _ => Vec::new(),
+        }
+    }
+}

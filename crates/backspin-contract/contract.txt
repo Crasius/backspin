@@ -1,5 +1,8 @@
 Contract 3. Written by tests/schema.rs; `?` may be left out.
 
+== bytes
+Packed<T> is written by hand
+
 == clip
 ClipId is written by hand
 Time
@@ -440,6 +443,11 @@ Setup
   games?: Vec<String>
   theme?: Option<Theme>
   look?: Option<Theme>
+Theme
+  name?: String
+  dark?: std::collections::BTreeMap<String, String>
+  light?: std::collections::BTreeMap<String, String>
+  radius?: Option<u8>
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission
@@ -482,14 +490,6 @@ SettingChoice
   hint?: String
 SettingValues = std::collections::BTreeMap<String, SettingValue>
 SettingValue is written by hand
-Theme
-  name?: String
-  dark?: std::collections::BTreeMap<String, String>
-  light?: std::collections::BTreeMap<String, String>
-  radius?: Option<u8>
-
-== packed
-Packed<T> is written by hand
 
 == place
 Place
@@ -790,6 +790,88 @@ Weight
   | Primary
   | Quiet
   | Danger
+Look
+  gap?: Option<Space>
+  pad?: Option<Space>
+  align?: Align
+  grow?: f32
+  width?: Option<f32>
+  height?: Option<f32>
+  max_width?: Option<f32>
+  tone?: Tone
+  is_strong?: bool
+  is_muted?: bool
+  is_number?: bool
+  is_round?: bool
+  is_one_line?: bool
+  is_selected?: bool
+  is_renaming?: bool
+  disabled_because?: Option<String>
+  hint?: String
+  drags?: Option<String>
+  takes?: Option<Takes>
+  shows?: Option<Shows>
+  menu?: Vec<MenuEntry>
+Node
+  kind?: Kind
+  look?: Look
+  children?: Vec<Node>
+  tools?: Vec<Node>
+  key?: String
+  on?: Vec<Reaction>
+Shows
+  title?: String
+  clips?: Vec<ClipId>
+  key?: String
+Takes
+  clips?: String
+  moves?: String
+  items?: String
+  beside?: String
+  refuses?: Vec<String>
+  because?: String
+Drop
+  clips?: Vec<ClipId>
+  item?: Option<String>
+  spot?: Spot
+  from?: Option<String>
+Spot
+  | Before
+  | After
+  | On (and whatever is newer)
+MenuEntry
+  label?: String
+  icon?: Option<Icon>
+  disabled_because?: Option<String>
+  is_checked?: bool
+  is_danger?: bool
+  key?: String
+  entries?: Vec<MenuEntry>
+  action?: Option<u32>
+On
+  | Click
+  | Change
+  | Submit
+  | Drop
+  | Rename
+  | Pick
+  | Create
+  | Open
+Reaction
+  on: On
+  action: u32
+Value
+  | None
+  | Bool (bool)
+  | Text (String)
+  | Number (f64)
+  | Index (u32)
+  | Clips (Vec<ClipId>)
+  | Drop (Drop)
+  | Range first: u32 count: u32
+  | Picked key: String is_on: bool
+  | Placed key: String at: [f32;2] size: [f32;2]
+  | Newer (and whatever is newer)
 Choice
   label?: String
   icon?: Option<Icon>
@@ -856,85 +938,3 @@ PickRow
   is_on?: Option<bool>
   detail?: String
   group?: String
-Shows
-  title?: String
-  clips?: Vec<ClipId>
-  key?: String
-Takes
-  clips?: String
-  moves?: String
-  items?: String
-  beside?: String
-  refuses?: Vec<String>
-  because?: String
-Drop
-  clips?: Vec<ClipId>
-  item?: Option<String>
-  spot?: Spot
-  from?: Option<String>
-Spot
-  | Before
-  | After
-  | On (and whatever is newer)
-MenuEntry
-  label?: String
-  icon?: Option<Icon>
-  disabled_because?: Option<String>
-  is_checked?: bool
-  is_danger?: bool
-  key?: String
-  entries?: Vec<MenuEntry>
-  action?: Option<u32>
-On
-  | Click
-  | Change
-  | Submit
-  | Drop
-  | Rename
-  | Pick
-  | Create
-  | Open
-Reaction
-  on: On
-  action: u32
-Value
-  | None
-  | Bool (bool)
-  | Text (String)
-  | Number (f64)
-  | Index (u32)
-  | Clips (Vec<ClipId>)
-  | Drop (Drop)
-  | Range first: u32 count: u32
-  | Picked key: String is_on: bool
-  | Placed key: String at: [f32;2] size: [f32;2]
-  | Newer (and whatever is newer)
-Look
-  gap?: Option<Space>
-  pad?: Option<Space>
-  align?: Align
-  grow?: f32
-  width?: Option<f32>
-  height?: Option<f32>
-  max_width?: Option<f32>
-  tone?: Tone
-  is_strong?: bool
-  is_muted?: bool
-  is_number?: bool
-  is_round?: bool
-  is_one_line?: bool
-  is_selected?: bool
-  is_renaming?: bool
-  disabled_because?: Option<String>
-  hint?: String
-  drags?: Option<String>
-  takes?: Option<Takes>
-  shows?: Option<Shows>
-  menu?: Vec<MenuEntry>
-Node
-  kind?: Kind
-  look?: Look
-  children?: Vec<Node>
-  tools?: Vec<Node>
-  key?: String
-  on?: Vec<Reaction>

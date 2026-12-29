@@ -191,9 +191,8 @@ impl Addons {
         self.found.retain(|found| !was.iter().any(|own| Some(own.id.as_str()) == found.id()));
         self.found.append(&mut self.replaced);
         let hosted = &self.hosted;
-        let is_new = |id: &str| {
-            hosted.iter().any(|own| own.id == id) && !was.iter().any(|own| own.id == id)
-        };
+        let is_new =
+            |id: &str| hosted.iter().any(|own| own.id == id) && !was.iter().any(|own| own.id == id);
         // The program of its id ends: one of them looks after the place.
         self.links.retain(|link| {
             let goes = is_new(&link.addon.id);

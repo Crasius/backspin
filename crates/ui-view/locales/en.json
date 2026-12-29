@@ -17,5 +17,9 @@
     "search": "Search"
   },
   "progress": "Progress",
-  "qr": "QR code"
+  "qr": "QR code",
+  "refused": {
+    "large": "{name}: this view is too large to show",
+    "broken": "{name}: this view cannot be shown"
+  }
 }

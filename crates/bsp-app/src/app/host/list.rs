@@ -44,8 +44,10 @@ pub enum Asked {
     Add,
     /// Take an add-on out, after the question.
     Remove(String),
-    /// Hide or show a piece: add-on, contribution, whether it shows.
-    Piece(String, String, bool),
+    /// Hide or show pieces that stand as one: add-on, contributions, whether they show.
+    Pieces(String, Vec<String>, bool),
+    /// The settings where the user picks the app's colours.
+    Colours,
     Allow(String, backspin_contract::package::Permission, bool),
     /// An add-on's page in the settings.
     Settings(String, String),
@@ -64,12 +66,16 @@ pub enum Shelf {
 impl Shelf {
     pub fn of(addon: &AddonState) -> Self {
         let setup = &addon.package.setup;
-        if !setup.games.is_empty() {
-            Self::Games
-        } else if setup.contributions.iter().any(|piece| piece.place == Place::Storage) {
-            Self::Storage
-        } else if !addon.package.has_code {
+        let pieces = &setup.contributions;
+        // One that groups the clips of a game alone is that game's.
+        let mut walls = pieces.iter().filter(|piece| piece.place == Place::Wall).peekable();
+        let is_of_games = walls.peek().is_some() && walls.all(|piece| piece.game.is_some());
+        if setup.theme.is_some() {
             Self::Looks
+        } else if !setup.games.is_empty() || !addon.package.has_code || is_of_games {
+            Self::Games
+        } else if pieces.iter().any(|piece| piece.place == Place::Storage) {
+            Self::Storage
         } else {
             Self::Clips
         }
@@ -166,13 +172,13 @@ fn shelves(
 ) {
     let [clips, games, storage, looks] = [Shelf::Clips, Shelf::Games, Shelf::Storage, Shelf::Looks]
         .map(|shelf| (shelf, on(addons, shelf)));
-    // What stands under Storage and Looks is short: it goes under the shorter of the two.
     let mut state = (asked, below);
-    let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, Option<&mut dyn FnMut(&mut Ui)>)| {
-        group(ui, &clips, state.0);
+    let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, Option<&mut dyn FnMut(&mut Ui)>)| {
+        group(ui, &games, state.0);
         let has_more = state.1.is_some();
-        if !storage.1.is_empty() || has_more {
-            space(ui, !clips.1.is_empty());
+        let has_storage = !storage.1.is_empty() || has_more;
+        if has_storage {
+            space(ui, !games.1.is_empty());
             panel::group_title(ui, Shelf::Storage.title());
         }
         if !storage.1.is_empty() {
@@ -185,18 +191,17 @@ fn shelves(
             below(ui);
         }
         if !looks.1.is_empty() {
-            space(ui, true);
+            space(ui, !games.1.is_empty() || has_storage);
             group(ui, &looks, state.0);
         }
     };
-    let right = |ui: &mut Ui, state: &mut (&mut Option<Asked>, _)| group(ui, &games, state.0);
-    let has_left =
-        !(clips.1.is_empty() && storage.1.is_empty() && looks.1.is_empty()) || state.1.is_some();
-    if has_left {
-        let right = (!games.1.is_empty()).then_some(right);
-        frame::columns(ui, &mut state, frame::CARD_MIN, left, right);
-    } else {
+    let left = |ui: &mut Ui, state: &mut (&mut Option<Asked>, _)| group(ui, &clips, state.0);
+    let has_right =
+        !(games.1.is_empty() && storage.1.is_empty() && looks.1.is_empty()) || state.1.is_some();
+    if clips.1.is_empty() {
         right(ui, &mut state);
+    } else {
+        frame::columns(ui, &mut state, frame::CARD_MIN, left, has_right.then_some(right));
     }
 }
 

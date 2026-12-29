@@ -292,13 +292,12 @@ impl Derived {
                 _ => stretch.clips.first().and_then(|clip| singles.get(clip)).copied(),
             };
             let heading = group.and_then(|group| self.groups.all.get(group));
-            let (label, count) = match heading {
-                Some(group) => (group.own().heading.title.clone(), stretch.clips.len()),
-                None => {
-                    let own = in_day.get(&day).copied().unwrap_or_default();
-                    let count = self.counts.get(&day).copied().unwrap_or(own);
-                    (words::day_label(day, today), count)
-                }
+            let (label, count) = if let Some(group) = heading {
+                (group.own().heading.title.clone(), stretch.clips.len())
+            } else {
+                let own = in_day.get(&day).copied().unwrap_or_default();
+                let count = self.counts.get(&day).copied().unwrap_or(own);
+                (words::day_label(day, today), count)
             };
             self.order.extend(stretch.clips);
             self.sections.push(Section {

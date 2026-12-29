@@ -99,6 +99,8 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     assert!(host.take_told().contains(&again));
 
     click(&mut stage, Role::Button, "About Highlights");
+    let more = stage.harness.query_all_by_label("More: At most").count();
+    assert_eq!(more, 2, "two settings of one name under two headings stay two");
     switch(&mut stage, "Add new clips");
     let taken = ToHost::Allow {
         addon: "highlights".to_owned(),
@@ -114,6 +116,21 @@ fn an_add_ons_own_page_says_and_changes_what_it_adds_and_may_do() {
     assert_eq!(*hidden, ["matches/matches"], "its page alone is hidden");
     stage.open(Page::Library);
     assert!(stage.harness.query_by_role_and_label(Role::Tab, "Match history").is_none());
+}
+
+#[test]
+fn what_the_host_refuses_is_said_with_the_add_ons_name() {
+    let host = host();
+    let mut stage = start("host-refusal", &host, &UiState::default());
+    let refused = |addon: &str, text: &str| FromHost::Failed {
+        addon: addon.to_owned(),
+        what: "open".to_owned(),
+        text: text.to_owned(),
+    };
+    host.say(refused("matches", "Too many of its pages are open"));
+    stage.settle();
+    let said = stage.harness.query_by_label_contains("Matches: Too many of its pages are open");
+    assert!(said.is_some());
 }
 
 #[test]
@@ -225,14 +242,11 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     let mut stage = start("host-changed", &host, &UiState::default());
     let clip = ClipId::from_u128(2);
     let entry = stage.harness.state().library.entry(clip).unwrap().clone();
-    bsp_store::library::rename(&entry, "Ace on Mirage").unwrap();
+    bsp_store::library::set_tags(&entry, &["ace".to_owned()]).unwrap();
     // Nobody named this one: only a look at the whole folder would find it.
     Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
     host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
-    stage.until("the new title", |app| {
-        let entry = app.library.entry(clip).unwrap();
-        ui_library::logic::words::title(&entry.sidecar) == "Ace on Mirage"
-    });
+    stage.until("the new tag", |app| app.library.entry(clip).unwrap().sidecar.tags == ["ace"]);
     stage.settle();
     assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
 }

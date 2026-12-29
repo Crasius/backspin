@@ -764,6 +764,7 @@ dependencies = [
  "bsp-draw",
  "bsp-games",
  "bsp-i18n",
+ "bsp-input",
  "bsp-ipc",
  "bsp-media",
  "bsp-model",

@@ -50,13 +50,16 @@ pub(crate) fn utc_offset_minutes_at(unix_millis: i64) -> i32 {
     // SAFETY: both structures are plain integers, for which all zeros is a valid value.
     let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
     let mut there = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-    // SAFETY: every pointer is a live, aligned local; a null zone means the PC's own.
-    let is_known = unsafe {
-        FileTimeToSystemTime(&raw const time, &raw mut utc) != 0
-            && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &raw const utc, &raw mut local)
-                != 0
-            && SystemTimeToFileTime(&raw const local, &raw mut there) != 0
-    };
+    // SAFETY: both pointers are live, aligned locals.
+    let is_read = unsafe { FileTimeToSystemTime(&raw const time, &raw mut utc) } != 0;
+    // SAFETY: as above; a null zone means the PC's own.
+    let is_known = is_read
+        && unsafe {
+            SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &raw const utc, &raw mut local)
+        } != 0;
+    // SAFETY: as above.
+    let is_known =
+        is_known && unsafe { SystemTimeToFileTime(&raw const local, &raw mut there) } != 0;
     if !is_known {
         return 0;
     }

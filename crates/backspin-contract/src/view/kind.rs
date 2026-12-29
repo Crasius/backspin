@@ -197,6 +197,29 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         is_shown: bool,
     },
+    /// Looks like a search field and opens something when it is clicked ([`On::Click`]). Its key
+    /// does the same while its place is on the screen and nobody types.
+    Opener {
+        label: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        key: String,
+    },
+    /// Small words in one box with a field behind them: `×` takes one out ([`On::Remove`]), Enter
+    /// adds what was typed ([`On::Submit`]) and empties the field.
+    Tokens {
+        tokens: Vec<String>,
+        placeholder: String,
+    },
+    /// A field over what it finds, with the keyboard in it from the start. Its children are the
+    /// lines it found, the first one marked; its [`Node::tools`] stand between the two. The arrows
+    /// walk the lines while the field keeps the keyboard. Enter changes the line the user walked
+    /// to; without a walk it is [`On::Submit`] with the words. Every letter is [`On::Change`].
+    /// Escape empties the field, then it is [`On::Leave`], which also comes when the place closes.
+    Finder {
+        /// As [`Kind::Field`]'s.
+        text: String,
+        placeholder: String,
+    },
     /// A number with its two signs, which [`super::Look::signs`] names.
     Number {
         value: f64,
@@ -256,16 +279,62 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         starts_closed: bool,
     },
-    /// Rows to pick from while typing; the app narrows them itself: those that start with the
-    /// words first, then those that hold them, each in the order given. A click and Space switch
-    /// a row; Enter in the field switches the first one on, or creates, and closes the sheet the
-    /// picker stands in.
+    /// The lines a user sorts by, whose names stand in other places of the app too: the root of a
+    /// [`crate::place::Place::Rail`]. Its lines are its children, its [`Node::tools`] stand at the
+    /// end of its title. Those that show clips ([`super::Shows`]) are also the choices of a field
+    /// in the wall's filter. The keys of its [`super::Look::menu`] work on the whole page.
+    Shelf {
+        /// What one of them is, `Collection`: the name of the field.
+        one: String,
+        /// The field's choice for none of them: `All collections`.
+        all: String,
+        /// The buttons that show and hide the list, with the app's key for it: `Show collections`.
+        show: String,
+        hide: String,
+    },
+    /// One thing among others that is switched as a whole: a folder the clip is in, a tag it has.
+    Tick {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
+        is_on: bool,
+        /// Its place among its kind: the app gives each its own of a few colours, so that
+        /// neighbours differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hue: Option<u32>,
+        /// Why it is on without the user, `Auto`: it cannot be switched then.
+        #[serde(default, skip_serializing_if = "is_default")]
+        by_itself: String,
+    },
+    /// A line in a frame that reads as one sentence. Each value is a button that opens its choice
+    /// ([`On::Pick`] with the phrase's key). The children stand at its end. What does not fit is
+    /// cut and said under the pointer.
+    Sentence {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
+        /// `Clips`, before the phrases; all there is without them.
+        start: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        phrases: Vec<Phrase>,
+    },
+    /// Rows to pick from, with a field over them while it has a placeholder. The app narrows them
+    /// itself while the user types: those that start with the words first, then those that hold
+    /// them, each in the order given. A click and Space switch a row; Enter on a row switches it,
+    /// Enter in the field the first one, or it creates, and both close the sheet the picker stands
+    /// in.
     Picker {
         rows: Vec<PickRow>,
+        #[serde(default, skip_serializing_if = "is_default")]
         placeholder: String,
-        /// Offered for a name no row has: `Create`.
+        /// Offered for a name no row has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        create: Option<String>,
+        create: Option<Create>,
+        /// The rows that stand there at once; the user reaches more by typing. All without it.
+        #[serde(default, skip_serializing_if = "is_default")]
+        most: u32,
+        /// One pick is all: a click closes the sheet it stands in too.
+        #[serde(default, skip_serializing_if = "is_default")]
+        is_one: bool,
     },
     /// Rows of one height, drawn as far as they are in view. The children are the rows from
     /// `first`; the app asks for others with [`Value::Range`].
@@ -345,26 +414,114 @@ pub enum Sizing {
     Shape,
 }
 
+/// A part of a [`Kind::Sentence`]: `from Counter-Strike 2`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Phrase {
+    pub key: String,
+    /// `from`
+    pub lead: String,
+    /// `Counter-Strike 2`
+    pub value: String,
+    /// What the value is, for a screen reader: `Game`.
+    pub name: String,
+    pub hint: String,
+}
+
+/// What a [`Kind::Picker`] offers for a name no row has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Create {
+    /// `{name}` stands for the name: `Create “{name}”`. Where rows have a path ([`PickRow::path`])
+    /// and the typed one begins with a path that is there, it is the name behind that.
+    pub label: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
+}
+
 /// A row of a [`Kind::Picker`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PickRow {
     pub key: String,
     pub label: String,
+    /// Quieter words before it, `For video / `: where it is. Typing `for video / raw` means it.
+    #[serde(skip_serializing_if = "is_default")]
+    pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     /// Whether it is picked; `None` when it is for some of what this is about.
     pub is_on: Option<bool>,
+    /// It has no box: it is something to do.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_action: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_danger: bool,
     /// Quieter words at its end: `1 of 3`.
     #[serde(skip_serializing_if = "is_default")]
     pub detail: String,
-    /// Rows that follow each other with the same group stand under it as their heading; while
-    /// the user types there are no headings.
+    #[serde(skip_serializing_if = "is_default")]
+    pub hint: String,
+    /// Rows that follow each other with the same group stand under it as their heading; under a
+    /// line when the next ones have none. While the user types there are neither.
     #[serde(skip_serializing_if = "is_default")]
     pub group: String,
+    /// A number that belongs to it, at its end between `−` and `+` ([`On::Set`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<Count>,
+    /// In place of a row that is picked: its label and these side by side, one of them chosen
+    /// ([`On::Set`] with its place).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub chosen: u32,
+}
+
+/// The number of a [`PickRow`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Count {
+    pub value: u32,
+    pub least: u32,
+    /// What `−` and `+` do, for a screen reader: `Fewer kills`, `More kills`.
+    pub fewer: String,
+    pub more: String,
 }
 
 impl PickRow {
+    /// Quieter words before it: where it is.
+    #[must_use]
+    pub fn path(mut self, path: impl Into<String>) -> Self {
+        self.path = path.into();
+        self
+    }
+
+    /// The words of its tooltip.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    /// Something that cannot be taken back.
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.is_danger = true;
+        self
+    }
+
+    /// A number at its end, at least `least`, and what `−` and `+` are called.
+    #[must_use]
+    pub fn count(
+        mut self,
+        (value, least): (u32, u32),
+        fewer: impl Into<String>,
+        more: impl Into<String>,
+    ) -> Self {
+        self.count = Some(Count { value, least, fewer: fewer.into(), more: more.into() });
+        self
+    }
+
     /// Quieter words at its end.
     #[must_use]
     pub fn detail(mut self, detail: impl Into<String>) -> Self {

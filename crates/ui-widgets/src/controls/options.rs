@@ -1,10 +1,12 @@
-//! The rows of a list one picks from while typing: a menu item's look with a three-state check or an
-//! icon before its words and a small text at its end. The list walks its rows with Up and Down
+//! The rows of a list one picks from: a menu item's look with a three-state check or an icon before
+//! its words, muted words before the strong ones ("For video / Raw") and a small text at its end
+//! ("1 of 3"), under a [`heading`] or a [`line`]. The list walks its rows with Up and Down
 //! ([`arrows`]).
 
 use egui::accesskit::Role;
 use egui::{
-    Color32, Context, EventFilter, Id, Key, Modifiers, Rect, Response, Sense, Ui, WidgetInfo, pos2,
+    Color32, Context, EventFilter, Id, Key, Modifiers, Rect, Response, Sense, Stroke, Ui,
+    WidgetInfo, pos2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
@@ -19,6 +21,8 @@ const PAD: f32 = tokens::GAP_10;
 const GAP: f32 = tokens::SPACE_S;
 const ICON: f32 = tokens::GAP_14;
 const CHECK: f32 = tokens::ICON;
+/// The most room of the small text at a row's end.
+const TAIL: f32 = 80.0;
 
 /// What stands before a row's words.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,8 +40,17 @@ pub enum Lead {
 pub struct Look<'a> {
     pub lead: Lead,
     pub icon: Option<icons::Icon>,
+    /// Muted words before the label ("For video / ").
+    pub muted: &'a str,
     pub label: &'a str,
     pub tail: &'a str,
+    pub is_danger: bool,
+}
+
+impl<'a> Look<'a> {
+    pub fn plain(label: &'a str) -> Self {
+        Self { lead: Lead::None, icon: None, muted: "", label, tail: "", is_danger: false }
+    }
 }
 
 /// Draws one row at `rect` under `id`; its response, named for screen readers.
@@ -48,15 +61,14 @@ pub fn row(ui: &Ui, (id, rect): (Id, Rect), look: &Look<'_>) -> Response {
         let filter = EventFilter { vertical_arrows: true, ..EventFilter::default() };
         ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
     }
+    let name = format!("{}{}", look.muted, look.label);
     match look.lead {
-        Lead::Check(state) => toggles::describe_tri(ui, &response, state, look.label),
+        Lead::Check(state) => toggles::describe_tri(ui, &response, state, &name),
         Lead::Chosen(is_on) => response.widget_info(|| {
-            WidgetInfo::selected(Role::ListBoxOption, response.enabled(), is_on, look.label)
+            WidgetInfo::selected(Role::ListBoxOption, response.enabled(), is_on, &name)
         }),
         Lead::Icon(_) | Lead::None => {
-            response.widget_info(|| {
-                WidgetInfo::labeled(Role::ListBoxOption, response.enabled(), look.label)
-            });
+            response.widget_info(|| WidgetInfo::labeled(Role::MenuItem, response.enabled(), &name));
         }
     }
     if !ui.is_rect_visible(rect) {
@@ -69,7 +81,8 @@ pub fn row(ui: &Ui, (id, rect): (Id, Rect), look: &Look<'_>) -> Response {
         (false, false) => Color32::TRANSPARENT,
     };
     ui.painter().rect_filled(rect, tokens::RADIUS_SMALL, fill);
-    let (middle, ink) = (rect.center().y, palette.text_control);
+    let middle = rect.center().y;
+    let ink = if look.is_danger { palette.error } else { palette.text_control };
     let mut left = rect.left() + PAD;
     match look.lead {
         Lead::Check(state) => {
@@ -94,30 +107,51 @@ pub fn row(ui: &Ui, (id, rect): (Id, Rect), look: &Look<'_>) -> Response {
     }
     let mut right = rect.right() - PAD;
     if !look.tail.is_empty() {
-        let room = (right - left) / 2.0;
-        let tail = text::line(ui, look.tail, TypeRole::Small.font(), palette.text_secondary, room);
+        let tail = text::line(ui, look.tail, TypeRole::Small.font(), palette.text_secondary, TAIL);
         right -= tail.size().x;
         let at = pos2(right, middle - tail.size().y / 2.0);
         ui.painter().galley(at, tail, palette.text_secondary);
         right -= GAP;
     }
+    if !look.muted.is_empty() {
+        let (muted_ink, room) = (palette.text_secondary, (right - left) * 0.5);
+        let muted = text::line(ui, look.muted, TypeRole::Body.font(), muted_ink, room);
+        let width = muted.size().x;
+        ui.painter().galley(pos2(left, middle - muted.size().y / 2.0), muted, muted_ink);
+        left += width;
+    }
     let label = text::line(ui, look.label, TypeRole::Body.font(), ink, (right - left).max(0.0));
     let is_cut = label.elided;
     ui.painter().galley(pos2(left, middle - label.size().y / 2.0), label, ink);
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
-    if is_cut { response.on_hover_text(look.label) } else { response }
+    if is_cut { response.on_hover_text(name) } else { response }
 }
 
-/// Up and Down among `ids` while one of them has the focus: the place to focus next; `None` in
-/// front of the first for the caller to go to its field.
-pub fn arrows(ctx: &Context, ids: &[Id]) -> Option<Step> {
+/// A heading over rows ("Recent", "Moments").
+pub fn heading(ui: &Ui, rect: Rect, words: &str) {
+    let ink = theme::palette(ui.ctx()).text_secondary;
+    let galley = text::line(ui, words, TypeRole::Section.font(), ink, rect.width());
+    let at = pos2(rect.left() + PAD, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, ink);
+}
+
+/// The line between groups of rows, in the middle of `rect`.
+pub fn line(ui: &Ui, rect: Rect) {
+    let edge = Stroke::new(1.0, theme::palette(ui.ctx()).line);
+    ui.painter().hline(rect.x_range(), rect.center().y, edge);
+}
+
+/// Up and Down among `ids` while one of them has the focus: where to go next. The rows are a ring;
+/// Up from the first one goes to the field when there is one.
+pub fn arrows(ctx: &Context, ids: &[Id], has_field: bool) -> Option<Step> {
     let at = ids.iter().position(|id| ctx.memory(|memory| memory.has_focus(*id)))?;
     let pressed = |key| ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
     if pressed(Key::ArrowDown) {
-        return Some(Step::Row((at + 1).min(ids.len() - 1)));
+        return Some(Step::Row((at + 1) % ids.len()));
     }
     if pressed(Key::ArrowUp) {
-        return Some(at.checked_sub(1).map_or(Step::Field, Step::Row));
+        let first = if has_field { Step::Field } else { Step::Row(ids.len() - 1) };
+        return Some(at.checked_sub(1).map_or(first, Step::Row));
     }
     None
 }

@@ -69,9 +69,19 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `list(count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | Many rows of one height. |
 | `keyed_list(key: &str, count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | `list` with a name, for a view with more than one. |
 | `item(label: impl Into<String>, lines: impl Children) -> View` | A line of a list or a tree; `lines` are the lines below it, which the app folds. |
+| `shelf(names: Shelf, lines: impl Children) -> View` | The list of a rail when its lines are what the user sorts by (`Shelf`): the app's filter offers them too, and its own buttons call them by their name. |
+| `tick(label: impl Into<String>, is_on: bool) -> View<bool>` | One thing among others that is switched as a whole: a folder the clip is in. |
+| `sentence(start: impl Into<String>, phrases: impl IntoIterator<Item = Phrase>, end: impl Children) -> View<Picked>` | A line in a frame that reads as one sentence whose values open their choices (`.on_pick(..)` gets the phrase's key): `sentence("Clips", phrases)`. |
+| `phrase(key: impl ToString, (lead, value): (impl Into<String>, impl Into<String>), name: impl Into<String>) -> Phrase` | A part of a `sentence`: `from Counter-Strike 2`, and what the value is called. |
+| `tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String>` | Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`. |
+| `opener(label: impl Into<String>, key: impl Into<String>) -> View` | Looks like a search field and opens something when it is clicked; `key` does the same. |
+| `finder(value: &impl Bind<String>, lines: impl Children) -> View<String>` | A field that follows a value, over what it finds: `lines`, best first. |
 | `board(size: [f32 ; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed>` | Parts the user moves and sizes, on a board of `size` in units of your own. |
 | `board_part((key, label): (impl Into<String>, impl Into<String>), at: [f32 ; 2], size: [f32 ; 2], drawing: Drawing) -> BoardPart` | A part of a `board`: its key, what a screen reader calls it, its corner, its size and what it looks like. |
 | `picker(placeholder: impl Into<String>, rows: impl IntoIterator<Item = PickRow>) -> View<Picked>` | Rows to pick from while typing. |
+| `options(rows: impl IntoIterator<Item = PickRow>) -> View<Picked>` | A few rows to pick from, without a field. |
+| `pick_action(key: impl ToString, label: impl Into<String>) -> PickRow` | A row of a `picker` that is something to do: it has no box. |
+| `pick_choice(key: impl ToString, label: impl Into<String>, choices: impl IntoIterator<Item = impl Into<String>>, chosen: usize) -> PickRow` | A row of a `picker` with a few choices side by side; `.on_set(..)` gets the place. |
 | `pick_row(key: impl ToString, label: impl Into<String>, is_on: impl Into<Option<bool>>) -> PickRow` | A row of a `picker`; `is_on` is `None` when it holds for some of what this is about. |
 | `clip_grid(clips: impl IntoIterator<Item = ClipId>) -> View` | Clips as the library shows them, with their pictures and menus. |
 | `player(clip: ClipId) -> View` | The app's player with a clip. |
@@ -227,12 +237,14 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
 | `.on_open(action: impl Action<T,(), M>)` | What a double click does. |
-| `.takes_clips(says: impl Into<String>, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer: `Add to Aces`. |
-| `.moves_clips(says: impl Into<String>, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move to Aces`. |
+| `.on_remove(action: impl Action<T, A, M>)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
+| `.takes_clips(says: impl Fn(usize) -> String, action: impl Action<T, Vec<ClipId>, M>)` | Takes clips that are dropped on it; `says` stands under the pointer, for so many clips: `\|count\| t!("add_to", count, name)`. |
+| `.moves_clips(says: impl Fn(usize) -> String, action: impl Action<T, Moved, M>)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
 | `.takes_items(says: impl Into<String>, action: impl Action<T, Carried, M>)` | Takes what other views of this add-on carry (`View::drags`): `Move into Aces`. |
 | `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for lines the user puts in order: `Move here`. |
-| `.refuses(items: impl IntoIterator<Item = impl ToString>, because: impl Into<String>)` | The items that cannot be dropped here, and why. |
+| `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
+| `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
 | `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
@@ -242,12 +254,17 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
 | `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
+| `.on_leave(action: impl Action<T,(), M>)` | What the user typed was taken back, or what it stands in closed. |
 | `.on_submit(action: impl Action<T, String, M>)` | What Enter does: the handler gets the text. |
 | `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
 | `.lines(own: u16)` | A text area of this many lines. |
 | `.focused()` | Takes the keyboard when it appears. |
 | `.on_pick(action: impl Action<T, Picked, M>)` | What switching a row does. |
-| `.on_create(offer: impl Into<String>, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `Create`. |
+| `.on_create(offer: impl Fn(&str) -> String, action: impl Action<T, String, M>)` | What typing a name no row has does, and what the offer is called: `\|name\| t!("create", name)`. |
+| `.create_hint(own: impl Into<String>)` | What the pointer reads over the offer of `View::on_create`. |
+| `.on_set(action: impl Action<T, Set, M>)` | What `−` and `+` of a row do, and a choice in one. |
+| `.at_most(own: u32)` | No more rows than these stand there at once; the user reaches the others by typing. |
+| `.picks_one()` | One pick is all: it closes the sheet the picker stands in. |
 | `.step(own: f32)` | Parts land on multiples of it. |
 | `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
 | `.overlapping()` | A part may be dropped on another one. |
@@ -272,18 +289,21 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.round()` | A picture as a circle. |
 | `.one_line()` | One line, cut with an ellipsis when it is too long. |
 | `.selected(is_selected: bool)` | Looks picked, for a row or a card among others. |
-| `.named(name: impl Into<String>)` | What a screen reader calls a control whose own words do not say enough: `Try the clips again` for one of two buttons `Try again`. |
 | `.room_for(others: impl IntoIterator<Item = impl Into<String>>)` | The other words a button has at times, so that it is as wide as the longest from the start. |
 | `.keeps(secrets: impl IntoIterator<Item = &'s Secret>)` | The secrets a click on it keeps before its handler runs, as they stand in this view's `secret_field`s: all of them or, while one is empty, none. |
 | `.fix(button: impl IntoView)` | The button at the end of a `message` that does something about it. |
 | `.detail(own: impl Into<String>)` | Quieter words at the end of a `meter`: `3 of 12`. |
 | `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
 | `.hint(hint: impl Into<String>)` | Its tooltip; what a screen reader says of an icon or a picture. |
+| `.named(name: impl Into<String>)` | What a screen reader says in place of its words: `All tags` on a button `All`. |
 | `.icon(own: Icon)` | The icon of a button, a chip, a menu, an item or a field. |
 | `.primary()` | The one button that matters here. |
 | `.quiet()` | A button without a surface until the pointer is over it. |
 | `.danger()` | A button that takes something away for good. |
 | `.busy(own: bool)` | A button that is at work. |
+| `.hue(own: u32)` | The place of a `super::tick` among its kind: the app gives neighbours different colours. |
+| `.by_itself(own: impl Into<String>)` | Why a `super::tick` is on without the user, `Auto`: it cannot be switched then. |
+| `.alone(is_alone: bool)` | Stands alone in its place for as long as this says so: the root of a view in which the user opened a list to find something in. |
 | `.in_one_line()` | Clips in one line that scrolls sideways. |
 
 ## A drawing: `drawing(..)`

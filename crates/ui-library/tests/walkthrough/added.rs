@@ -253,7 +253,8 @@ fn shows(label: &str, clips: &[u128], below: Vec<Node>) -> Node {
     };
     let clips = clips.iter().copied().map(Id).collect();
     let mut node = Node::from(kind);
-    node.look.shows = Some(Shows { title: label.to_owned(), clips, key: label.to_owned() });
+    node.look.shows =
+        Some(Shows { title: label.to_owned(), clips, key: label.to_owned(), ..Shows::default() });
     node.children = below;
     node
 }

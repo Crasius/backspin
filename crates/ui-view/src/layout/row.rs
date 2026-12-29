@@ -4,9 +4,11 @@ use backspin_contract::view::{Align, Kind, Node};
 use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::{address, child_id, children, draw, gaps, gives_way, grows, high, least, wide};
-use crate::look;
+use ui_theme::theme::tokens;
+
 use crate::nodes::words;
 use crate::painter::Drawer;
+use crate::{controls, look};
 
 /// The parts of a row, each with its id: its children, and the empty places in a row whose parts
 /// stand in columns ([`super::table`]).
@@ -28,7 +30,7 @@ pub(super) fn goes_on<'d>(
     id: Id,
     room: f32,
 ) -> bool {
-    if d.lined.contains(&address(row)) {
+    if d.lined.contains(&address(row)) || row.look.align == Align::Baseline {
         return false;
     }
     let all = parts_of(d, row, id);
@@ -54,6 +56,14 @@ pub(super) fn row_widths<'d>(
         .map(|((at, id), least)| if grows(at) > 0.0 { *least } else { wide(d, ui, at, *id) })
         .collect();
     let taken: f32 = widths.iter().sum();
+    if taken > room && node.look.align == Align::Baseline {
+        let mut left = room;
+        for own in &mut widths {
+            *own = own.min(left.max(0.0));
+            left -= *own;
+        }
+        return widths;
+    }
     if taken > room {
         let give: f32 = widths.iter().zip(&leasts).map(|(own, least)| (own - least).max(0.0)).sum();
         let part = if give > 0.0 { ((taken - room) / give).min(1.0) } else { 0.0 };
@@ -99,7 +109,8 @@ fn share(all: &[(&Node, Id)], widths: &mut [f32], leasts: &[f32], room: f32) {
     }
 }
 
-/// The children of a wrap in `room`, each where it stands, and the height they take.
+/// The children of a wrap in `room`, each where it stands, and the height they take. Lines of small
+/// pills stand a little wider apart than the pills in them.
 pub(super) fn wrapped<'d>(
     d: &mut Drawer<'d, '_>,
     ui: &Ui,
@@ -108,6 +119,8 @@ pub(super) fn wrapped<'d>(
     room: Rect,
 ) -> (Vec<(&'d Node, Id, Rect)>, f32) {
     let gap = look::gap(node);
+    let is_pills = node.children.iter().any(|child| controls::pill(child).is_some());
+    let line_gap = if is_pills { tokens::SPACE_M } else { gap };
     let mut placed: Vec<(&Node, Id, Rect)> = Vec::new();
     let (mut at, mut line_start, mut line) = (room.min, 0, 0.0_f32);
     for (child, id) in children(node, id).filter(|(child, _)| child.kind != Kind::Spacer) {
@@ -116,7 +129,7 @@ pub(super) fn wrapped<'d>(
         if at.x > room.left() && at.x + width > room.right() + 0.5 {
             centre_line(placed.get_mut(line_start..), line);
             line_start = placed.len();
-            at = pos2(room.left(), at.y + line + gap);
+            at = pos2(room.left(), at.y + line + line_gap);
             line = 0.0;
         }
         placed.push((child, id, Rect::from_min_size(at, vec2(width, height))));
@@ -137,7 +150,11 @@ fn centre_line(line: Option<&mut [(&Node, Id, Rect)]>, height: f32) {
 pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
     let widths = row_widths(d, ui, node, id, rect.width());
     let gap = look::gap(node);
-    let is_level = node.look.align == Align::Auto && stands_on_one_line(node);
+    let is_level = match node.look.align {
+        Align::Baseline => true,
+        Align::Auto => stands_on_one_line(node),
+        _ => false,
+    };
     let mut left = rect.left();
     let mut boxes = Vec::new();
     for ((child, id), width) in parts_of(d, node, id).into_iter().zip(widths) {
@@ -148,7 +165,7 @@ pub(super) fn row<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: I
         let top = match node.look.align {
             Align::Start | Align::Stretch => 0.0,
             Align::End => room,
-            Align::Auto | Align::Center => (room / 2.0).floor(),
+            Align::Auto | Align::Center | Align::Baseline => (room / 2.0).floor(),
         };
         let at = pos2(left, rect.top() + top);
         boxes.push((child, id, Rect::from_min_size(at, vec2(width, height))));

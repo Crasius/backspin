@@ -110,7 +110,7 @@ const fn before(align: Align) -> f32 {
     match align {
         Align::Center => 0.5,
         Align::End => 1.0,
-        Align::Auto | Align::Start | Align::Stretch => 0.0,
+        Align::Auto | Align::Start | Align::Stretch | Align::Baseline => 0.0,
     }
 }
 

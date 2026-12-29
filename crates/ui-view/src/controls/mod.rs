@@ -3,7 +3,13 @@
 //!
 //! A control draws itself at the cursor of the `ui` it gets, so it stands in a view's layout and in
 //! a settings row alike. What the user makes of it shows at once ([`crate::controls::state`]).
+//!
+//! - **Buttons come in the app's three heights**: a row's; a page head's and a small one where the
+//!   view gives that height.
+//! - **A chip that can be taken out** has its cross, and one with a plus that can be clicked is a
+//!   suggestion: both are the app's own small pills.
 
+pub(crate) mod choices;
 pub(crate) mod drag;
 pub(crate) mod field;
 pub(crate) mod menus;
@@ -18,6 +24,7 @@ use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::chips::{self, TagGround};
 use ui_widgets::controls::number::Number;
 use ui_widgets::controls::tabs::{self, Segments};
 use ui_widgets::controls::{dropdown, menu, slider, toggles};
@@ -36,25 +43,41 @@ const LONG: usize = 13;
 /// A slider's track and the gap before it.
 const SLIDER: f32 = tokens::PANEL_DROPDOWN_WIDTH + tokens::GAP_10;
 
-pub(crate) const fn is_control(node: &Node) -> bool {
-    matches!(
-        node.kind,
-        Kind::Button { .. }
-            | Kind::Link { .. }
-            | Kind::Toggle { .. }
-            | Kind::Check { .. }
-            | Kind::Field { .. }
-            | Kind::Secret { .. }
-            | Kind::Number { .. }
-            | Kind::Rate { .. }
-            | Kind::Hour(_)
-            | Kind::Flash { .. }
-            | Kind::Slider { .. }
-            | Kind::Select { .. }
-            | Kind::Segments { .. }
-            | Kind::Tabs { .. }
-            | Kind::Menu { .. }
-    )
+pub(crate) fn is_control(node: &Node) -> bool {
+    pill(node).is_some()
+        || matches!(
+            node.kind,
+            Kind::Button { .. }
+                | Kind::Link { .. }
+                | Kind::Toggle { .. }
+                | Kind::Check { .. }
+                | Kind::Field { .. }
+                | Kind::Secret { .. }
+                | Kind::Number { .. }
+                | Kind::Rate { .. }
+                | Kind::Hour(_)
+                | Kind::Flash { .. }
+                | Kind::Slider { .. }
+                | Kind::Select { .. }
+                | Kind::Segments { .. }
+                | Kind::Tabs { .. }
+                | Kind::Menu { .. }
+        )
+}
+
+/// A chip a user does something with (module doc).
+pub(crate) enum Pill<'n> {
+    Tag(&'n str),
+    Suggestion(&'n str),
+}
+
+pub(crate) fn pill(node: &Node) -> Option<Pill<'_>> {
+    let Kind::Chip { text, icon } = &node.kind else { return None };
+    if node.action(On::Remove).is_some() {
+        return Some(Pill::Tag(text));
+    }
+    let is_offered = icon.as_ref().is_some_and(|icon| look::icon(icon) == icons::PLUS);
+    (is_offered && node.action(On::Click).is_some()).then_some(Pill::Suggestion(text))
 }
 
 /// The app's button for a node, `None` when it is none. In a settings row it stands on the card
@@ -71,8 +94,15 @@ fn button(node: &Node, is_in_settings: bool) -> Option<Button<'_>> {
         _ => return None,
     };
     let icon = icon.as_ref().map(look::icon);
+    let is_head = node.look.height.is_some_and(|height| height >= tokens::HEAD_CONTROL);
+    let is_small = node.look.height.is_some_and(|height| height <= tokens::CONTROL_HEIGHT_SMALL);
     let button = if label.is_empty() {
-        Button::icon_small(icon.unwrap_or(icons::DOTS_THREE), &node.look.hint)
+        let icon = icon.unwrap_or(icons::DOTS_THREE);
+        if is_head {
+            Button::icon(icon, &node.look.hint)
+        } else {
+            Button::icon_small(icon, &node.look.hint)
+        }
     } else {
         let button = match weight {
             Weight::Normal if is_in_settings => Button::secondary(label),
@@ -83,8 +113,12 @@ fn button(node: &Node, is_in_settings: bool) -> Option<Button<'_>> {
         };
         if let Some(icon) = icon { button.with_icon(icon) } else { button }
     };
-    let own = node.look.name.as_str();
-    let button = if own.is_empty() { button } else { button.named(own) };
+    let button = if node.look.name.is_empty() { button } else { button.named(&node.look.name) };
+    let button = match (is_head, is_small) {
+        (true, _) => button.head(),
+        (false, true) => button.small(),
+        (false, false) => button,
+    };
     Some(if busy { button.busy(true) } else { button })
 }
 
@@ -92,6 +126,11 @@ fn button(node: &Node, is_in_settings: bool) -> Option<Button<'_>> {
 fn button_width(ui: &Ui, node: &Node, button: &Button<'_>) -> f32 {
     let others = node.look.room_for.iter().map(|other| Button::secondary(other).width(ui));
     others.fold(button.width(ui), f32::max)
+}
+
+/// Whether a button being drawn has a ground of its own under it, and so no line around it.
+const fn stands_on_a_ground(d: &Drawer<'_, '_>) -> bool {
+    d.setting.is_some() || d.is_plain
 }
 
 /// What each choice is called: its label, or its hint where it has none.
@@ -113,6 +152,13 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
     // The line takes no room.
     if let Some(button) = button(node, false) {
         return vec2(button_width(ui, node, &button), tokens::ROW_CONTROL);
+    }
+    if let Some(pill) = pill(node) {
+        let width = match pill {
+            Pill::Tag(words) => chips::tag_width(ui, words),
+            Pill::Suggestion(words) => chips::suggestion_width(ui, words),
+        };
+        return vec2(width, tokens::CONTROL_HEIGHT_SMALL);
     }
     match &node.kind {
         Kind::Toggle { label, .. } if label.is_empty() => {
@@ -175,10 +221,7 @@ pub(crate) fn least(node: &Node, wide: f32) -> f32 {
 /// The name of a control that shows none, for a screen reader: its own, its settings row's, or its
 /// hint.
 pub(crate) fn name<'n>(d: &Drawer<'n, '_>, node: &'n Node) -> &'n str {
-    match node.look.name.as_str() {
-        "" => d.setting.unwrap_or(&node.look.hint),
-        own => own,
-    }
+    if node.look.name.is_empty() { d.setting.unwrap_or(&node.look.hint) } else { &node.look.name }
 }
 
 /// Draws a control at the cursor of `ui`.
@@ -186,7 +229,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     let response = match &node.kind {
         Kind::Button { .. } | Kind::Link { .. } => pressed(d, ui, node),
         Kind::Menu { label, entries, .. } => {
-            let owner = if let Some(button) = button(node, d.setting.is_some()) {
+            let owner = if let Some(button) = button(node, stands_on_a_ground(d)) {
                 button.show(ui)
             } else {
                 let width = size(ui, node).x.min(ui.available_width());
@@ -200,6 +243,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
             menus::keys(d, ui, entries, ui.is_enabled() && is_listening);
             Some(owner)
         }
+        Kind::Chip { .. } => pressed_pill(d, ui, node),
         Kind::Toggle { label, is_on } => Some(toggle(d, ui, node, id, (label, *is_on))),
         Kind::Check { label, is_on } => {
             let mut now = state::shown(ui, id, is_on, d.answers);
@@ -259,7 +303,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
 }
 
 fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response> {
-    let button = button(node, d.setting.is_some())?;
+    let button = button(node, stands_on_a_ground(d))?;
     let is_wide = node.look.width.is_some() || node.look.grow > 0.0;
     let least = if is_wide { ui.available_width() } else { button_width(ui, node, &button) };
     let button = button.min_width(least);
@@ -268,6 +312,25 @@ fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response>
         clicked(d, node, &response);
     }
     Some(response)
+}
+
+fn pressed_pill(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response> {
+    match pill(node)? {
+        Pill::Tag(words) => {
+            let chip = chips::tag_chip(ui, words, TagGround::Panel);
+            if chip.remove.clicked() {
+                d.act(node, On::Remove, Value::Text(words.to_owned()));
+            }
+            Some(chip.chip)
+        }
+        Pill::Suggestion(words) => {
+            let response = chips::suggestion_chip(ui, words);
+            if response.clicked() {
+                clicked(d, node, &response);
+            }
+            Some(response)
+        }
+    }
 }
 
 fn toggle(
@@ -426,7 +489,7 @@ fn select(
             .collect();
         menu::context_menu(ui, &owner, &entries)
     } else {
-        picker::choose_long(ui, &owner, choices, now)
+        choices::choose(ui, &owner, choices, now)
     };
     if let Some(picked) = picked.filter(|picked| *picked != now) {
         choose(d, ui, node, id, (theirs, picked));

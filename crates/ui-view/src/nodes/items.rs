@@ -2,36 +2,42 @@
 //! at the end, whose place the line's tools take while the pointer or the keyboard is on it.
 //!
 //! - **A click** does what the add-on says; a line that does nothing folds and unfolds. A double
-//!   click or F2 opens the name for typing: Enter or leaving keeps it, Escape puts it back.
+//!   click or F2 opens the name for typing: Enter or leaving keeps it, Escape puts it back. A name
+//!   the add-on refuses stays in its field.
+//! - **A line with a key is the same line wherever it stands**: it keeps its fold, its focus and what
+//!   is typed over it when it moves into another one.
 //! - **Keys on a line**: Up and Down move between the lines, Left folds or goes to the line it is
 //!   in, Right unfolds or goes to the first below it, Enter and Space click, F2 renames. Where
 //!   lines have an order, Alt with the arrows moves the line: up and down past its neighbour,
 //!   right into the line above, left behind the line it is in.
 //! - What is folded stays folded for as long as the app runs.
 
-use backspin_contract::view::{Drop, Kind, Node, On, Spot, Value};
+mod keys;
+mod naming;
+
+use backspin_contract::view::{Kind, Node, On, Value};
 use bsp_i18n::t;
 use egui::accesskit::Role;
-use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Color32, EventFilter, Id, Key, Modifiers, Rect, Response, Sense, TextEdit, Ui, WidgetInfo,
-    pos2, vec2,
+    Color32, DragAndDrop, EventFilter, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
-use ui_widgets::controls::{field, menu};
+use ui_widgets::controls::menu;
 use ui_widgets::{elide, focus, glyph};
 
-use crate::controls::{self, menus, state};
+pub(crate) use self::keys::keys;
+use self::naming::Naming;
+use crate::controls::{self, menus};
 use crate::painter::Drawer;
 use crate::{layout, look};
 
 /// A line's height.
 pub(crate) const ROW: f32 = 34.0;
-/// The step of a level (a caret stands under the icon above it), the middles of the caret and the icon, the starts of the name behind an
+/// The step of a level, the middles of the caret and the icon, the starts of the name behind an
 /// icon and without one, and what a tree without anything to fold leaves out before them.
-const INDENT: f32 = ICON_X - CARET_X;
+const INDENT: f32 = 16.0;
 const CARET_X: f32 = 12.0;
 const ICON_X: f32 = 33.0;
 const NAME_X: f32 = 47.0;
@@ -44,21 +50,24 @@ const TOOL: f32 = 24.0;
 
 /// A line as the keyboard sees it.
 pub(crate) struct Line<'d> {
-    node: &'d Node,
+    /// `None` for the app's own ([`super::shelf`]).
+    node: Option<&'d Node>,
     id: Id,
     level: usize,
     is_open: bool,
     has_lines: bool,
 }
 
-/// What a user types over a line's name.
-#[derive(Clone, Debug)]
-struct Naming {
-    text: String,
-    is_new: bool,
-    /// `Places::answers` when the name was sent while the add-on asks for one: it was refused when
-    /// the field still stands after the next answer.
-    sent: Option<u64>,
+impl Line<'_> {
+    /// The app's own line over the others.
+    pub fn everything(id: Id) -> Self {
+        Self { node: None, id, level: 0, is_open: false, has_lines: false }
+    }
+}
+
+/// What has the keyboard while the line `id` has it.
+pub(crate) fn focus_id(id: Id) -> Id {
+    id.with("line")
 }
 
 struct Own<'d> {
@@ -107,6 +116,16 @@ fn set_open(ui: &Ui, id: Id, is_open: bool) {
     ui.data_mut(|data| data.insert_temp(open_id(id), is_open));
 }
 
+/// What the state of a line hangs on (module doc).
+fn line_id(d: &Drawer<'_, '_>, node: &Node, id: Id) -> Id {
+    if node.key.is_empty() { id } else { d.id.with(("line", &node.key)) }
+}
+
+/// Puts the keyboard on the line `id` when it is drawn next.
+fn focus_line(ui: &Ui, id: Id) {
+    ui.memory_mut(|memory| memory.request_focus(focus_id(id)));
+}
+
 /// Where a name starts from the line's left at the top level.
 const fn name_x(has_icon: bool, has_carets: bool) -> f32 {
     let own = if has_icon { NAME_X } else { PLAIN_NAME_X };
@@ -121,12 +140,18 @@ pub(crate) fn wide(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, _: Id) -> f32 {
 }
 
 pub(crate) fn high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, width: f32) -> f32 {
+    let id = line_id(d, node, id);
     if is_open(ui, node, id) { ROW + layout::stacked(d, ui, node, id, width) } else { ROW }
 }
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {
+    let id = line_id(d, node, id);
     let line = Rect::from_min_size(rect.min, vec2(rect.width(), ROW));
     let is_open = is_open(ui, node, id);
+    if is_open && is_naming_below(node) {
+        // What was opened for a name stays open after it.
+        set_open(ui, id, true);
+    }
     draw_line(d, ui, node, id, (line, is_open));
     if is_open {
         d.level += 1;
@@ -148,19 +173,32 @@ fn draw_line<'d>(
     if node.look.drags.is_some() {
         sense |= Sense::drag();
     }
-    let response = ui.interact(rect, id.with("line"), sense);
+    let response = ui.interact(rect, focus_id(id), sense);
     let is_selected = node.look.is_selected || d.is_on_wall(node);
-    let label = state::shown(ui, id, &own.label.to_owned(), d.answers);
-    describe(d, ui, &response, (&label, own.trailing), (is_selected, has_lines.then_some(is_open)));
-    d.lines.push(Line { node, id, level: d.level, is_open, has_lines });
+    let naming = naming::naming(d, ui, node, id);
+    let label = match &naming {
+        Some(Naming { text, sent: Some(_), .. }) => text.trim(),
+        _ => own.label,
+    };
+    let naming = naming.as_ref().filter(|naming| naming.sent.is_none()).cloned();
+    let name = if node.look.name.is_empty() || label != own.label {
+        spoken(label, own.trailing)
+    } else {
+        node.look.name.clone()
+    };
+    describe(d, ui, &response, &name, (is_selected, has_lines.then_some(is_open)));
+    d.lines.push(Line { node: Some(node), id, level: d.level, is_open, has_lines });
     lock_arrows(ui, &response);
-    let naming = naming(d, ui, node, id, &label);
-    let is_lit = ui.rect_contains_pointer(rect) || response.has_focus() || is_tool_open(ui, id);
+    let is_under = is_under_pointer(ui, rect);
+    let is_lit = is_under
+        || response.has_focus()
+        || is_tool_open(ui, id)
+        || (!node.look.menu.is_empty() && menu::is_open(ui, &response));
     let has_tools = is_lit && naming.is_none() && !node.tools.is_empty() && ui.is_enabled();
     #[expect(clippy::cast_precision_loss, reason = "a tree's depth")]
     let indent = INDENT * d.level as f32;
     let name_left = rect.left() + indent + name_x(own.icon.is_some(), d.has_carets);
-    paint_plate(d, ui, &response, is_selected);
+    paint_plate(d, ui, &response, (is_selected, is_under));
     if has_lines {
         caret(d, ui, id, rect.left() + indent + CARET_X, (rect, is_open));
     }
@@ -170,7 +208,7 @@ fn draw_line<'d>(
         glyph::paint(ui, icon, pos2(rect.left() + indent + left, rect.center().y), ICON, ink);
     }
     let right = if has_tools {
-        tools(d, ui, node, id, rect)
+        tools(d, ui, node, id, &response)
     } else if naming.is_none() {
         trailing(d, ui, own.trailing, rect)
     } else {
@@ -181,22 +219,58 @@ fn draw_line<'d>(
             pos2(name_left - tokens::GAP_6, rect.top() + 3.0),
             pos2(rect.right() - tokens::SPACE_2XS, rect.bottom() - 3.0),
         );
-        type_name(d, ui, node, id, (naming, place));
+        naming::type_name(d, ui, node, id, (naming, place));
     } else {
-        let room = (right - tokens::SPACE_S - name_left).max(0.0);
-        let ink =
-            if node.look.is_muted { d.palette.text_secondary } else { d.palette.text_primary };
-        let name = text::line(ui, &label, TypeRole::Field.font(), ink, room);
-        let is_cut = name.elided;
-        let at = pos2(name_left, rect.center().y - name.size().y / 2.0);
-        ui.painter().galley(at, name, ink);
+        let ink = match (node.look.is_muted, is_selected) {
+            (true, _) => d.palette.text_secondary,
+            (false, true) => d.palette.text_strong,
+            (false, false) => d.palette.text_primary,
+        };
+        let is_cut = paint_name(ui, label, ink, (name_left, right), rect);
         if is_cut && node.look.hint.is_empty() {
-            response.clone().on_hover_text(&label);
+            response.clone().on_hover_text(label);
         }
     }
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
     touched(d, ui, node, id, (&response, is_open, has_lines));
     controls::attend(d, ui, node, response, false);
+}
+
+/// Paints a line's name from `left` to a little before `right`; whether it was cut.
+fn paint_name(ui: &Ui, words: &str, ink: Color32, (left, right): (f32, f32), rect: Rect) -> bool {
+    let room = (right - tokens::SPACE_S - left).max(0.0);
+    let name = text::line(ui, words, TypeRole::Field.font(), ink, room);
+    let is_cut = name.elided;
+    let at = pos2(left, rect.center().y - name.size().y / 2.0);
+    ui.painter().galley(at, name, ink);
+    is_cut
+}
+
+/// What a line of the app's own shows.
+pub(crate) struct Row<'a> {
+    pub label: &'a str,
+    pub trailing: &'a str,
+    pub is_selected: bool,
+}
+
+/// Draws a line of the app's own over the add-on's, its words `left` from its edge.
+pub(crate) fn plain_row(
+    d: &Drawer<'_, '_>,
+    ui: &Ui,
+    response: &Response,
+    own: &Row<'_>,
+    left: f32,
+) {
+    let rect = response.rect;
+    lock_arrows(ui, response);
+    paint_plate(d, ui, response, (own.is_selected, is_under_pointer(ui, rect)));
+    let right = trailing(d, ui, own.trailing, rect);
+    let ink = if own.is_selected { d.palette.text_strong } else { d.palette.text_primary };
+    let is_cut = paint_name(ui, own.label, ink, (rect.left() + left, right), rect);
+    focus::ring_inside(ui, response, rect, tokens::RADIUS_SMALL);
+    if is_cut {
+        response.clone().on_hover_text(own.label);
+    }
 }
 
 /// What the pointer did on a line.
@@ -208,7 +282,7 @@ fn touched<'d>(
     (response, is_open, has_lines): (&Response, bool, bool),
 ) {
     if response.double_clicked() && node.action(On::Rename).is_some() {
-        start_naming(ui, id, own(node).label);
+        naming::start(ui, id, own(node).label);
     } else if response.double_clicked() && d.act(node, On::Open, Value::None) {
     } else if response.clicked() {
         if controls::takes_click(node) {
@@ -223,12 +297,10 @@ fn describe(
     d: &Drawer<'_, '_>,
     ui: &Ui,
     response: &Response,
-    (label, trailing): (&str, &str),
+    name: &str,
     (is_selected, is_open): (bool, Option<bool>),
 ) {
     response.widget_info(|| {
-        let name =
-            if trailing.is_empty() { label.to_owned() } else { format!("{label}, {trailing}") };
         WidgetInfo::selected(Role::TreeItem, response.enabled(), is_selected, name)
     });
     let level = d.level + 1;
@@ -239,6 +311,16 @@ fn describe(
             node.set_expanded(is_open);
         }
     });
+}
+
+/// What a screen reader says of a line that has no name for it.
+fn spoken(label: &str, trailing: &str) -> String {
+    if trailing.is_empty() { label.to_owned() } else { format!("{label}, {trailing}") }
+}
+
+/// Whether the pointer is on a line and carries nothing: a drag lights only where it would land.
+fn is_under_pointer(ui: &Ui, rect: Rect) -> bool {
+    ui.rect_contains_pointer(rect) && !DragAndDrop::has_any_payload(ui.ctx())
 }
 
 /// The arrows are the tree's while one of its lines has the focus.
@@ -253,10 +335,15 @@ fn lock_arrows(ui: &Ui, response: &Response) {
     }
 }
 
-fn paint_plate(d: &Drawer<'_, '_>, ui: &Ui, response: &Response, is_selected: bool) {
+fn paint_plate(
+    d: &Drawer<'_, '_>,
+    ui: &Ui,
+    response: &Response,
+    (is_selected, is_under): (bool, bool),
+) {
     let fill = if is_selected {
         d.palette.raise
-    } else if response.enabled() && ui.rect_contains_pointer(response.rect) {
+    } else if response.enabled() && is_under {
         d.palette.hover
     } else {
         Color32::TRANSPARENT
@@ -295,8 +382,9 @@ fn is_tool_open(ui: &Ui, id: Id) -> bool {
 }
 
 /// The tools of a lit line from its end, small squares that take no Tab stop: the line's menu and
-/// keys reach what they do. Where they start.
-fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) -> f32 {
+/// keys reach what they do. A menu without entries opens the line's own. Where they start.
+fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, line: &Response) -> f32 {
+    let rect = line.rect;
     let mut right = rect.right() - tokens::SPACE_XS;
     let mut is_open = false;
     for (at, tool) in node.tools.iter().enumerate().rev() {
@@ -323,11 +411,14 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: 
             Rect::from_center_size(pos2(right - TOOL / 2.0, rect.center().y), vec2(TOOL, TOOL));
         let response = small_tool(d, ui, (tool_id, place), icon, tool);
         if let Kind::Menu { entries, .. } = &tool.kind {
+            let owner = if entries.is_empty() { line } else { &response };
             if response.clicked() {
-                menu::toggle_below(ui, &response);
+                menu::toggle_below(ui, owner);
             }
-            menus::show(d, ui, &response, entries);
-            is_open |= menu::is_open(ui, &response);
+            if !entries.is_empty() {
+                menus::show(d, ui, owner, entries);
+                is_open |= menu::is_open(ui, owner);
+            }
         } else if response.clicked() {
             controls::clicked(d, tool, &response);
         }
@@ -353,178 +444,4 @@ pub(crate) fn small_tool(
     }
     glyph::paint(ui, icon, rect.center(), tokens::ICON_SMALL, d.palette.text_control);
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
-}
-
-fn naming_id(id: Id) -> Id {
-    id.with("naming")
-}
-
-fn start_naming(ui: &Ui, id: Id, label: &str) {
-    let naming = Naming { text: label.to_owned(), is_new: true, sent: None };
-    ui.data_mut(|data| data.insert_temp(naming_id(id), naming));
-}
-
-/// What is typed over the name of `node`, when it is: by the user's wish or the add-on's.
-fn naming(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, label: &str) -> Option<Naming> {
-    let known = ui.data(|data| data.get_temp::<Naming>(naming_id(id)));
-    if let Some(mut naming) = known {
-        if naming.sent.is_some() && !node.look.is_renaming {
-            ui.data_mut(|data| data.remove::<Naming>(naming_id(id)));
-            return None;
-        }
-        if naming.sent.is_some_and(|sent| sent < d.answers) {
-            // The name was refused: the field takes the keyboard back.
-            naming.is_new = true;
-            naming.sent = None;
-        }
-        return Some(naming);
-    }
-    if !node.look.is_renaming {
-        return None;
-    }
-    Some(Naming { text: label.to_owned(), is_new: true, sent: None })
-}
-
-/// The field over a line's name.
-fn type_name(
-    d: &Drawer<'_, '_>,
-    ui: &mut Ui,
-    node: &Node,
-    id: Id,
-    (mut naming, place): (Naming, Rect),
-) {
-    let words = (t!("item.name_hint"), t!("item.name"));
-    let response = ui_widgets::within(ui, place, |ui| {
-        field::text_field(ui, &mut naming.text, words, place.size())
-    });
-    if std::mem::take(&mut naming.is_new) {
-        response.request_focus();
-        response.scroll_to_me(None);
-        select_all(ui, &response, naming.text.chars().count());
-    }
-    let mut is_done = false;
-    if response.lost_focus() && naming.sent.is_none() {
-        let theirs = own(node).label;
-        let is_escaped = ui.input(|input| input.key_pressed(Key::Escape));
-        let typed = if is_escaped { theirs } else { naming.text.trim() };
-        let is_changed = typed != theirs;
-        if is_changed || node.look.is_renaming {
-            d.act(node, On::Rename, Value::Text(typed.to_owned()));
-        }
-        if node.look.is_renaming {
-            naming.sent = Some(d.answers);
-        } else {
-            is_done = true;
-            if is_changed {
-                state::changed(ui, id, (&theirs.to_owned(), typed.to_owned()), d.answers);
-            }
-            ui.memory_mut(|memory| memory.request_focus(id.with("line")));
-        }
-    }
-    ui.data_mut(|data| {
-        if is_done {
-            data.remove::<Naming>(naming_id(id));
-        } else {
-            data.insert_temp(naming_id(id), naming);
-        }
-    });
-}
-
-fn select_all(ui: &Ui, response: &Response, chars: usize) {
-    let mut state = TextEdit::load_state(ui.ctx(), response.id).unwrap_or_default();
-    let all = CCursorRange::two(CCursor::new(0), CCursor::new(chars));
-    state.cursor.set_char_range(Some(all));
-    state.store(ui.ctx(), response.id);
-}
-
-/// The keys of the line with the focus (module doc), once the whole view is drawn.
-pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
-    if d.lines.is_empty() {
-        return;
-    }
-    let focused = ui.memory(egui::Memory::focused);
-    let Some(at) = d.lines.iter().position(|line| Some(line.id.with("line")) == focused) else {
-        return;
-    };
-    let pressed =
-        |modifiers: Modifiers, key: Key| ui.input_mut(|input| input.consume_key(modifiers, key));
-    if move_line(d, at, &pressed) {
-        return;
-    }
-    let Some(line) = d.lines.get(at) else { return };
-    let mut next = None;
-    if pressed(Modifiers::NONE, Key::ArrowDown) {
-        next = Some(at + 1);
-    }
-    if pressed(Modifiers::NONE, Key::ArrowUp) {
-        next = at.checked_sub(1);
-    }
-    if pressed(Modifiers::NONE, Key::ArrowLeft) {
-        if line.has_lines && line.is_open {
-            set_open(ui, line.id, false);
-        } else {
-            next = parent(&d.lines, at);
-        }
-    }
-    if pressed(Modifiers::NONE, Key::ArrowRight) {
-        if line.has_lines && !line.is_open {
-            set_open(ui, line.id, true);
-        } else if line.has_lines {
-            next = Some(at + 1);
-        }
-    }
-    if line.node.action(On::Rename).is_some() && pressed(Modifiers::NONE, Key::F2) {
-        start_naming(ui, line.id, own(line.node).label);
-    }
-    if let Some(next) = next.and_then(|next| d.lines.get(next)) {
-        let id = next.id.with("line");
-        ui.memory_mut(|memory| memory.request_focus(id));
-        if let Some(response) = ui.ctx().read_response(id) {
-            response.scroll_to_me(None);
-        }
-        focus::use_keyboard(ui.ctx());
-    }
-}
-
-/// The line that `at` is in.
-fn parent(lines: &[Line<'_>], at: usize) -> Option<usize> {
-    let level = lines.get(at)?.level;
-    lines.get(..at)?.iter().rposition(|line| line.level < level)
-}
-
-/// The line before (`step` -1) or after `at` in the same one.
-fn sibling(lines: &[Line<'_>], at: usize, is_before: bool) -> Option<usize> {
-    let level = lines.get(at)?.level;
-    if is_before {
-        let before = lines.get(..at)?.iter().rposition(|line| line.level <= level)?;
-        return (lines.get(before)?.level == level).then_some(before);
-    }
-    let after = at + 1 + lines.get(at + 1..)?.iter().position(|line| line.level <= level)?;
-    (lines.get(after)?.level == level).then_some(after)
-}
-
-/// Alt and an arrow on the line `at`: the drop that does the same with the pointer.
-fn move_line(d: &Drawer<'_, '_>, at: usize, pressed: &impl Fn(Modifiers, Key) -> bool) -> bool {
-    let lines = &d.lines;
-    let Some(item) = lines.get(at).and_then(|line| line.node.look.drags.as_ref()) else {
-        return false;
-    };
-    let ways = [
-        (Key::ArrowUp, sibling(lines, at, true), Spot::Before),
-        (Key::ArrowDown, sibling(lines, at, false), Spot::After),
-        (Key::ArrowRight, sibling(lines, at, true), Spot::On),
-        (Key::ArrowLeft, parent(lines, at), Spot::After),
-    ];
-    for (key, to, spot) in ways {
-        let Some(to) = to.and_then(|to| lines.get(to)) else { continue };
-        let Some(takes) = &to.node.look.takes else { continue };
-        let says = if spot == Spot::On { &takes.items } else { &takes.beside };
-        let is_open = !says.is_empty() && !takes.refuses.contains(item);
-        if is_open && pressed(Modifiers::ALT, key) {
-            let drop = Drop { item: Some(item.clone()), spot, ..Drop::default() };
-            d.act(to.node, On::Drop, Value::Drop(drop));
-            return true;
-        }
-    }
-    false
 }

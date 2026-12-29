@@ -17,7 +17,6 @@
     "name": "Width of the left part"
   },
   "picker": {
-    "create": "{offer} “{name}”",
     "search": "Search"
   },
   "progress": "Progress",

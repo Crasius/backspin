@@ -22,19 +22,23 @@ use std::marker::PhantomData;
 
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
-use backspin_contract::view::{Drop as Dropped, Kind, Look, Node, On, Reaction, Shows, Takes};
+use backspin_contract::view::{
+    Counted, Drop as Dropped, EmptyWall, Icon, Kind, Look, Node, On, Reaction, Refuses, Shows,
+    Takes,
+};
 
-use crate::action::{Action, Carried, Handler, Moved, both, erase, erase_drop};
-pub use controls::{Picked, Placed};
+use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
+pub use controls::{Picked, Placed, Set};
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator, submenu};
 pub use widgets::{
-    asset, board, board_part, button, card, check, chip, clips, column, columns, display, divider,
-    drawing, empty, field, figure, figures, flash, grid, heading, hour, icon, item, keyed_list,
-    label, lead, letters, level, link, list, menu, message, meter, number, pick_row, picker,
-    picture, player, progress, qr, rate, row, scroll, secret_field, section, segments, select,
-    setting, sign, skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs, text,
-    text_field, title, toggle, wrap,
+    Shelf, asset, board, board_part, button, card, check, chip, clips, column, columns, display,
+    divider, drawing, empty, field, figure, figures, finder, flash, grid, heading, hour, icon,
+    item, keyed_list, label, lead, letters, level, link, list, menu, message, meter, number,
+    opener, options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress,
+    qr, rate, row, scroll, secret_field, section, segments, select, sentence, setting, shelf, sign,
+    skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs, text, text_field,
+    tick, title, toggle, tokens, wrap,
 };
 
 /// A piece of a view. `V` is what its `on_change` brings: the text of a field, the state of a
@@ -132,28 +136,38 @@ impl<V> View<V> {
         self.handled(On::Open, erase(action))
     }
 
-    /// Takes clips that are dropped on it; `says` stands under the pointer: `Add to Aces`.
+    /// What the `×` does that stands on a chip then; for [`tokens`] the handler gets the word.
+    #[must_use]
+    pub fn on_remove<T: 'static, A: FromValue, M: 'static>(
+        self,
+        action: impl Action<T, A, M>,
+    ) -> Self {
+        self.handled(On::Remove, erase(action))
+    }
+
+    /// Takes clips that are dropped on it; `says` stands under the pointer, for so many clips:
+    /// `|count| t!("add_to", count, name)`.
     #[must_use]
     pub fn takes_clips<T: 'static, M: 'static>(
         mut self,
-        says: impl Into<String>,
+        says: impl Fn(usize) -> String,
         action: impl Action<T, Vec<ClipId>, M>,
     ) -> Self {
-        self.takes().clips = says.into();
+        self.takes().clips = counted(says);
         let read =
             |own: Dropped| (own.from.is_none() && !own.clips.is_empty()).then_some(own.clips);
         self.handled(On::Drop, erase_drop(read, action))
     }
 
     /// Takes clips the user moves here with Shift, out of what the wall shows ([`View::shows`]):
-    /// `Move to Aces`.
+    /// `Move 3 clips to Aces`.
     #[must_use]
     pub fn moves_clips<T: 'static, M: 'static>(
         mut self,
-        says: impl Into<String>,
+        says: impl Fn(usize) -> String,
         action: impl Action<T, Moved, M>,
     ) -> Self {
-        self.takes().moves = says.into();
+        self.takes().moves = counted(says);
         let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
         self.handled(On::Drop, erase_drop(read, action))
     }
@@ -177,16 +191,20 @@ impl<V> View<V> {
         self
     }
 
-    /// The items that cannot be dropped here, and why.
+    /// The items that cannot be dropped here, and why; `beside` for before and after it alone, or
+    /// for on it alone. A drop comes all the same, and the handler says no with the same words.
     #[must_use]
     pub fn refuses(
         mut self,
         items: impl IntoIterator<Item = impl ToString>,
+        beside: impl Into<Option<bool>>,
         because: impl Into<String>,
     ) -> Self {
-        let takes = self.takes();
-        takes.refuses.extend(items.into_iter().map(|item| item.to_string()));
-        takes.because = because.into();
+        let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
+        if !items.is_empty() {
+            let own = Refuses { items, because: because.into(), beside: beside.into() };
+            self.takes().refuses.push(own);
+        }
         self
     }
 
@@ -205,7 +223,23 @@ impl<V> View<V> {
         clips: impl IntoIterator<Item = ClipId>,
     ) -> Self {
         let (key, title, clips) = (key.to_string(), title.into(), clips.into_iter().collect());
-        self.look.shows = Some(Shows { title, clips, key });
+        self.look.shows = Some(Shows { title, clips, key, empty: None });
+        self
+    }
+
+    /// What stands on the wall while [`View::shows`] has no clip: a title, how clips get there, and
+    /// the button that leads back to all clips.
+    #[must_use]
+    pub fn when_empty(
+        mut self,
+        (icon, title): (Icon, impl Into<String>),
+        text: impl Into<String>,
+        way: impl Into<String>,
+    ) -> Self {
+        if let Some(shows) = &mut self.look.shows {
+            let (title, text, way) = (title.into(), text.into(), way.into());
+            shows.empty = Some(Box::new(EmptyWall { icon: Some(icon), title, text, way }));
+        }
         self
     }
 
@@ -283,6 +317,16 @@ impl<V> View<V> {
         }
         self
     }
+}
+
+/// `says` for one and for any larger amount, whose number the app puts in.
+pub(crate) fn counted(says: impl Fn(usize) -> String) -> Counted {
+    /// No message has it by itself.
+    const NUMBER: usize = 90_817_263;
+    const COUNT: &str = "{count}";
+    let written = crate::words::integer(NUMBER.try_into().unwrap_or_default());
+    let many = says(NUMBER).replace(&written, COUNT).replace(&NUMBER.to_string(), COUNT);
+    Counted { one: says(1), many }
 }
 
 fn keep(handlers: &mut Vec<Handler>, handler: Handler) -> u32 {

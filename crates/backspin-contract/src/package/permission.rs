@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::Matter;
 use crate::op::{host_of, origin_of};
 
 /// Whether `host` is a host's name, or its address in numbers, in the one way it is written here:
@@ -114,6 +115,19 @@ pub enum Permission {
 }
 
 impl Permission {
+    /// What a rule of an add-on with this permission is about; none for one that has a line of its
+    /// own.
+    pub fn matter(&self) -> Option<Matter> {
+        match self {
+            Self::Internet(_) | Self::Entered(_) | Self::HomeNetwork | Self::Storage => {
+                Some(Matter::Network)
+            }
+            Self::SendClips | Self::ChangeClips | Self::MakeClips => Some(Matter::Clips),
+            Self::DeleteClips => Some(Matter::RemoveVideos),
+            Self::Files(_) | Self::Record | Self::Game | Self::Input | Self::Sound => None,
+        }
+    }
+
     /// What an operation that needs it says while `setup` does not ask for it: the line to add.
     pub fn missing(&self) -> String {
         format!("`setup` does not ask for it yet; add {}", self.asked_with("to .."))

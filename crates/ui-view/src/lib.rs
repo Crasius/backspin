@@ -29,7 +29,7 @@ pub use controls::drag::Carried;
 pub use controls::menus::shortcut;
 pub use looks::Looks;
 pub use painter::Painter;
-pub use parts::{NoParts, NoPictures, Parts, Pictures, Shown};
+pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};
 pub use places::{Added, Asked, For, Kept, Link, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

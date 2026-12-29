@@ -5,7 +5,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{ClipId, Moment};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    BoardPart, Choice, Figure, Icon, Kind, On, PickRow, Picture, Sizing, TextStyle, Weight,
+    BoardPart, Choice, Figure, Icon, Kind, On, Phrase, PickRow, Picture, Sizing, TextStyle, Weight,
 };
 
 use super::{Children, Entry, IntoView, Picked, Placed, View};
@@ -385,6 +385,74 @@ pub fn item(label: impl Into<String>, lines: impl Children) -> View {
     parent(Kind::Item { label: label.into(), icon, trailing, starts_closed }, lines)
 }
 
+/// The list of a rail when its lines are what the user sorts by ([`Shelf`]): the app's filter
+/// offers them too, and its own buttons call them by their name. Put the tools of the title and a
+/// menu whose keys work on the whole page after it.
+pub fn shelf(names: Shelf, lines: impl Children) -> View {
+    let Shelf { one, all, show, hide } = names;
+    parent(Kind::Shelf { one, all, show, hide }, lines)
+}
+
+/// What the app calls the lines of a [`shelf`], in the user's language.
+#[derive(Clone, Debug, Default)]
+pub struct Shelf {
+    /// `Collection`
+    pub one: String,
+    /// `All collections`
+    pub all: String,
+    /// `Show collections`
+    pub show: String,
+    /// `Hide collections`
+    pub hide: String,
+}
+
+/// One thing among others that is switched as a whole: a folder the clip is in.
+/// `.on_change(..)` gets whether it is on now.
+pub fn tick(label: impl Into<String>, is_on: bool) -> View<bool> {
+    let (icon, hue, by_itself) = (None, None, String::new());
+    View::of(Kind::Tick { label: label.into(), icon, is_on, hue, by_itself })
+}
+
+/// A line in a frame that reads as one sentence whose values open their choices (`.on_pick(..)`
+/// gets the phrase's key): `sentence("Clips", phrases)`. What stands at its end goes into `end`.
+pub fn sentence(
+    start: impl Into<String>,
+    phrases: impl IntoIterator<Item = Phrase>,
+    end: impl Children,
+) -> View<Picked> {
+    let kind =
+        Kind::Sentence { icon: None, start: start.into(), phrases: phrases.into_iter().collect() };
+    View { children: end.into_views(), ..View::of(kind) }
+}
+
+/// A part of a [`sentence`]: `from Counter-Strike 2`, and what the value is called.
+pub fn phrase(
+    key: impl ToString,
+    (lead, value): (impl Into<String>, impl Into<String>),
+    name: impl Into<String>,
+) -> Phrase {
+    let (key, lead, value) = (key.to_string(), lead.into(), value.into());
+    Phrase { key, lead, value, name: name.into(), hint: String::new() }
+}
+
+/// Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`.
+pub fn tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
+    let tokens = own.into_iter().map(Into::into).collect();
+    View::of(Kind::Tokens { tokens, placeholder: String::new() })
+}
+
+/// Looks like a search field and opens something when it is clicked; `key` does the same.
+pub fn opener(label: impl Into<String>, key: impl Into<String>) -> View {
+    View::of(Kind::Opener { label: label.into(), key: key.into() })
+}
+
+/// A field that follows a value, over what it finds: `lines`, best first. `.on_submit(..)` is Enter
+/// before the user walked to a line. The tools stand between the field and the lines.
+pub fn finder(value: &impl Bind<String>, lines: impl Children) -> View<String> {
+    let kind = Kind::Finder { text: value.bound(), placeholder: String::new() };
+    View { children: lines.into_views(), ..View::of(kind) }.follows(value)
+}
+
 /// Parts the user moves and sizes, on a board of `size` in units of your own. The app does the
 /// dragging and says where a part ends (`on_place`).
 pub fn board(size: [f32; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed> {
@@ -411,7 +479,30 @@ pub fn picker(
     rows: impl IntoIterator<Item = PickRow>,
 ) -> View<Picked> {
     let rows = rows.into_iter().collect();
-    View::of(Kind::Picker { rows, placeholder: placeholder.into(), create: None })
+    let (create, most, is_one) = (None, 0, false);
+    View::of(Kind::Picker { rows, placeholder: placeholder.into(), create, most, is_one })
+}
+
+/// A few rows to pick from, without a field.
+pub fn options(rows: impl IntoIterator<Item = PickRow>) -> View<Picked> {
+    picker("", rows)
+}
+
+/// A row of a [`picker`] that is something to do: it has no box.
+pub fn pick_action(key: impl ToString, label: impl Into<String>) -> PickRow {
+    let (key, label) = (key.to_string(), label.into());
+    PickRow { key, label, is_on: Some(false), is_action: true, ..PickRow::default() }
+}
+
+/// A row of a [`picker`] with a few choices side by side; `.on_set(..)` gets the place.
+pub fn pick_choice(
+    key: impl ToString,
+    label: impl Into<String>,
+    choices: impl IntoIterator<Item = impl Into<String>>,
+    chosen: usize,
+) -> PickRow {
+    let choices = choices.into_iter().map(Into::into).collect();
+    PickRow { choices, chosen: place(chosen), ..pick_action(key, label) }
 }
 
 /// A row of a [`picker`]; `is_on` is `None` when it holds for some of what this is about.

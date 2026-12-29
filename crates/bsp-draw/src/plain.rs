@@ -29,12 +29,20 @@ pub(crate) fn plain(node: &Node) -> Option<Node> {
     read(node, 0)
 }
 
-#[expect(clippy::too_many_lines, reason = "one arm per part of the app")]
+/// Goes down the tree. [`own`] builds many nodes at once and so stays out of the recursion: its frame
+/// at every level would fill a thread's stack.
 fn read(node: &Node, depth: usize) -> Option<Node> {
     if depth > DEEPEST {
         return None;
     }
-    let below = || node.children.iter().filter_map(|child| read(child, depth + 1));
+    let below = node.children.iter().filter_map(|child| read(child, depth + 1)).collect();
+    own(node, below)
+}
+
+/// `node` with what a picture shows of its children.
+#[inline(never)]
+#[expect(clippy::too_many_lines, reason = "one arm per part of the app")]
+fn own(node: &Node, below: Vec<Node>) -> Option<Node> {
     let mut look = node.look.clone();
     let (kind, children) = match &node.kind {
         Kind::Row
@@ -50,10 +58,10 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
         | Kind::Picture(_)
         | Kind::Chip { .. }
         | Kind::Progress(Some(_))
-        | Kind::Drawing(_) => (node.kind.clone(), below().collect()),
-        Kind::Scroll => (Kind::Column, below().collect()),
+        | Kind::Drawing(_) => (node.kind.clone(), below),
+        Kind::Scroll => (Kind::Column, below),
         Kind::List { row_height, .. } => {
-            let rows = below().map(|mut row| {
+            let rows = below.into_iter().map(|mut row| {
                 row.look.height = Some(*row_height);
                 row
             });
@@ -62,7 +70,7 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
         }
         Kind::Split { share } => {
             let shares = [*share, 1.0 - *share];
-            let parts = below().zip(shares).map(|(mut part, share)| {
+            let parts = below.into_iter().zip(shares).map(|(mut part, share)| {
                 part.look.grow = share.clamp(0.05, 0.95);
                 part
             });
@@ -71,11 +79,11 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
         }
         Kind::Section { title } => {
             let title = std::iter::once(text(title, TextStyle::Heading));
-            (Kind::Column, title.chain(below()).collect())
+            (Kind::Column, title.chain(below).collect())
         }
         Kind::Setting { label } => {
             let parts = [text(label, TextStyle::Label), Kind::Spacer.into()];
-            (Kind::Row, parts.into_iter().chain(below()).collect())
+            (Kind::Row, parts.into_iter().chain(below).collect())
         }
         Kind::Item { label, icon: own, trailing, .. } => {
             let mut parts: Vec<Node> = own.iter().map(|own| icon(own, None)).collect();
@@ -85,7 +93,7 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
                 parts.push(muted(text(trailing, TextStyle::Small)));
             }
             let line = Node { children: parts, ..Kind::Row.into() };
-            (Kind::Column, std::iter::once(line).chain(below()).collect())
+            (Kind::Column, std::iter::once(line).chain(below).collect())
         }
         Kind::Stat { value, label } => {
             let mut value = text(value, TextStyle::Display);
@@ -100,7 +108,7 @@ fn read(node: &Node, depth: usize) -> Option<Node> {
                 text(title, TextStyle::Heading),
                 muted(text(said, TextStyle::Body)),
             ];
-            (Kind::Column, parts.into_iter().chain(below()).collect())
+            (Kind::Column, parts.into_iter().chain(below).collect())
         }
         Kind::Clips { clips, in_one_line } => {
             let clips = clips.iter().map(|clip| {

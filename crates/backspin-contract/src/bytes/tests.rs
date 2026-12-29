@@ -87,6 +87,7 @@ fn package() -> Package {
         order: -40_000,
         needs_video: true,
         needs_track: None,
+        needs_filter: false,
         one_clip: false,
         asks: false,
         runs: true,

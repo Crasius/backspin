@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use backspin_contract::name_of;
 use backspin_contract::package::{Package, Permission, SettingKind, Setup};
 use backspin_contract::place::{Contribution, Place};
 use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
@@ -171,29 +172,8 @@ fn adds(setup: &Setup) -> Vec<String> {
 
 fn added(own: &Contribution) -> String {
     let place = match &own.place {
-        Place::Page => "a page",
-        Place::Sheet => "a sheet",
-        Place::Status => "a word in the head of the window",
-        Place::Command => "a command",
-        Place::FirstStart => "a step of the first start",
-        Place::Wall => "a way to group the wall",
-        Place::WallHead | Place::ShownHead => "a head above the wall",
-        Place::Card => "something on a clip's card",
-        Place::Rail => "a section beside the wall",
-        Place::WallTool => "a button above the wall",
-        Place::ClipMenu => "an entry in a clip's menu",
-        Place::Details => "a part of a clip's details",
-        Place::GroupMenu => "an entry in a group's menu",
-        Place::PlayerPanel => "a panel beside the player",
-        Place::Moments => "moments on the timeline",
-        Place::Lane => "a lane under the timeline",
-        Place::Overlay => "a layer over the picture",
-        Place::Settings => "a page of settings",
-        Place::GameSettings => "a part of a game's settings",
-        Place::Quick => "a row of the quick settings",
-        Place::Tray => "an entry in the tray's menu",
-        Place::Storage => "a storage for clips",
-        Place::Region(name) => return format!("{} in the region {name}", own.title),
+        Place::Region(name) => format!("to {name}"),
+        place => words(&name_of(place)),
     };
     let title = if own.title.is_empty() { String::new() } else { format!(": {}", own.title) };
     let game = own.game.as_ref().map(|game| format!(" (for {game})")).unwrap_or_default();
@@ -203,18 +183,21 @@ fn added(own: &Contribution) -> String {
 fn may(own: &Permission) -> String {
     match own {
         Permission::Internet(host) => format!("reach {host}"),
-        Permission::SendClips => "send clips".to_owned(),
         Permission::Files(root) => format!("read {root}"),
-        Permission::HomeNetwork => "offer a clip in the home network".to_owned(),
-        Permission::ChangeClips => "change clips".to_owned(),
-        Permission::MakeClips => "make clips".to_owned(),
-        Permission::DeleteClips => "delete clips".to_owned(),
-        Permission::Record => "record".to_owned(),
-        Permission::Sound => "hear the sound of a clip, the microphone too".to_owned(),
-        Permission::Input => "see the keys and the mouse of a clip".to_owned(),
-        Permission::Game => "say what happens in the game".to_owned(),
-        Permission::Storage => "keep clips elsewhere".to_owned(),
+        other => words(&name_of(other)),
     }
+}
+
+/// A name of the contract as people read it: `ClipMenu` as `clip menu`.
+fn words(name: &str) -> String {
+    let mut words = String::new();
+    for letter in name.chars() {
+        if letter.is_ascii_uppercase() && !words.is_empty() {
+            words.push(' ');
+        }
+        words.push(letter.to_ascii_lowercase());
+    }
+    words
 }
 
 /// Removes a folder of ours; one that is not there is fine.

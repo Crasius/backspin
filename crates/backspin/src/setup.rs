@@ -122,6 +122,13 @@ impl<'a> More<'a> {
         self
     }
 
+    /// A wall tool that is only there while the user narrows the wall with the filter, for one
+    /// that works with [`OnWall::filter`].
+    pub fn needs_filter(self) -> Self {
+        self.0.needs_filter = true;
+        self
+    }
+
     /// The name the app keeps the user's choices about it under. Without one it is made from the
     /// place and the method, `clip-menu-send`; give it one before you rename the method, or when
     /// the handler is a closure.

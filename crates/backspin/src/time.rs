@@ -3,6 +3,7 @@
 //! ```ignore
 //! clip.created.day().name()                  // Friday, 27 December
 //! clip.created.clock()                       // 20:14
+//! clip.created.when()                        // Today 20:14, Yesterday 20:14, 12 Dec 20:14
 //! (clip.created - hours(5)).day()            // the evening it belongs to: a day turns at five
 //! ```
 
@@ -26,6 +27,8 @@ pub trait TimeExt {
     fn day(self) -> Day;
     /// `20:14`
     fn clock(self) -> String;
+    /// As people say it: `Today 20:14`, `Yesterday 20:14`, `12 Dec 20:14`, `12 Dec 2025 20:14`.
+    fn when(self) -> String;
 }
 
 /// The time as if the PC stood in UTC.
@@ -45,6 +48,16 @@ impl TimeExt for Time {
     fn clock(self) -> String {
         let minutes = local(self).rem_euclid(DAY) / MINUTE;
         format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    }
+
+    fn when(self) -> String {
+        let (day, today) = (self.day(), crate::app::now().day());
+        let name = match today.0 - day.0 {
+            0 => "Today".to_owned(),
+            1 => "Yesterday".to_owned(),
+            _ => day.short(today),
+        };
+        format!("{name} {}", self.clock())
     }
 }
 
@@ -67,26 +80,26 @@ impl Day {
     pub fn name(self) -> String {
         const WEEK: [&str; 7] =
             ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
-        const MONTHS: [&str; 12] = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
         let (_, month, day) = self.date();
         // The first day there is, 1 January 1970, was a Thursday.
         let weekday = WEEK.get(usize::from(small(self.0.rem_euclid(7)))).unwrap_or(&"");
-        let month = MONTHS.get(usize::from(month) - 1).unwrap_or(&"");
-        format!("{weekday}, {day} {month}")
+        format!("{weekday}, {day} {}", month_name(month))
     }
+
+    /// `12 Dec`, with its year when that is not the one of `today`.
+    fn short(self, today: Self) -> String {
+        let ((year, month, day), (this_year, ..)) = (self.date(), today.date());
+        let month = month_name(month).get(..3).unwrap_or_default();
+        if year == this_year { format!("{day} {month}") } else { format!("{day} {month} {year}") }
+    }
+}
+
+fn month_name(month: u8) -> &'static str {
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    MONTHS.get(usize::from(month).wrapping_sub(1)).copied().unwrap_or_default()
 }
 
 fn small(number: i64) -> u8 {
@@ -115,5 +128,11 @@ mod tests {
         for (day, date, name) in days {
             assert_eq!((Day(day).to_string().as_str(), Day(day).name().as_str()), (date, name));
         }
+    }
+    #[test]
+    fn a_day_of_another_year_says_its_year() {
+        let today = Day(20_814);
+        assert_eq!(Day(20_800).short(today), "13 Dec");
+        assert_eq!(Day(19_782).short(today), "29 Feb 2024");
     }
 }

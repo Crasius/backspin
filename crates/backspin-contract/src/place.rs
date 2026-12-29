@@ -33,14 +33,21 @@ pub enum Place {
     Wall,
     /// Above the wall while its game is picked. Subject: the game. Content: a view.
     WallHead,
+    /// Above the wall while it shows something of this add-on ([`crate::view::Shows::key`]).
+    /// Subject: that key. Content: a view.
+    ShownHead,
     /// What a clip's card says. Subject: the clips in view. Content: cards.
     Card,
-    /// A section of the list on the left of the wall. Content: a view.
+    /// A section of the list on the left of the wall, under its title; the first line, `All
+    /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
     /// A button above the wall. It runs with the clips that are shown.
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
+    /// A part of a clip's details beside the wall, under its title. Subject: the clip. Content: a
+    /// view.
+    Details,
     /// An entry in the menu of a day or a group. Subject: its clips. Content: entries.
     GroupMenu,
 
@@ -111,6 +118,27 @@ pub struct Contribution {
     pub runs: bool,
 }
 
+impl Contribution {
+    /// One that shows something; what else it says is set after.
+    pub fn new(id: impl Into<String>, place: Place, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            place,
+            title: title.into(),
+            icon: None,
+            game: None,
+            submenu: None,
+            key: None,
+            order: 0,
+            needs_video: false,
+            needs_track: None,
+            one_clip: false,
+            asks: false,
+            runs: false,
+        }
+    }
+}
+
 /// What a place is about at the moment.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Subject {
@@ -119,6 +147,8 @@ pub enum Subject {
     Game(String),
     Clip(Box<Clip>),
     Clips(Vec<Clip>),
+    /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
+    Shown(String),
     /// A game with all its clips, the newest first.
     Library {
         game: String,

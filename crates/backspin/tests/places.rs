@@ -24,16 +24,20 @@ impl Adds {
     fn video(&self, _: Vec<Clip>) {}
 
     fn map(&self, clip: &Clip) -> Option<String> {
-        Some(clip.map.clone())
+        clip.session("map").map(str::to_owned)
     }
 
     fn scenario(&self, clip: &Clip) -> Option<String> {
-        Some(clip.scenario.clone())
+        clip.session("scenario").map(str::to_owned)
     }
 
     fn heading(&self, clips: &[&Clip]) -> Heading {
         Heading::new(format!("{} clips", clips.len()))
     }
+}
+
+fn played(game: &str, what: &str, own: &str) -> Clip {
+    Clip { session: [(what.to_owned(), own.to_owned())].into(), ..clip(game) }
 }
 
 #[test]
@@ -55,9 +59,9 @@ fn the_same_words_in_two_places_are_two_contributions() {
 #[test]
 fn a_wall_for_every_game_steps_back_for_the_one_of_a_game() {
     let mut app = TestApp::<Adds>::new();
-    app.clip(Clip { map: "de_nuke".into(), ..clip("cs2") });
-    app.clip(Clip { scenario: "Popcorn".into(), ..clip("kovaaks") });
+    app.clip(played("cs2", "map", "de_nuke"));
+    app.clip(played("kovaaks", "scenario", "Popcorn"));
     assert_eq!(app.wall("cs2")[0].key, "de_nuke");
     assert_eq!(app.wall("kovaaks")[0].key, "Popcorn");
-    assert_eq!(app.wall_as("By map", "kovaaks")[0].key, "");
+    assert!(app.wall_as("By map", "kovaaks").is_empty());
 }

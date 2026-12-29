@@ -56,7 +56,7 @@
 //! |---|---|
 //! | add something somewhere | [`Setup`]: `app.` lists every place |
 //! | build a view | [`view`]: `row`, `column`, `button`, `field`, `list` … |
-//! | remember something | [`State`] while it runs, [`Saved`] for good, a [`clips::Fact`] with a clip |
+//! | remember something | [`State`] while it runs, [`Saved`] and [`SavedMap`] for good, a [`clips::Fact`] with a clip |
 //! | have settings | [`mod@settings`]: `#[derive(Settings)]` |
 //! | find and change clips | [`clips`] |
 //! | use the internet | [`http`] |
@@ -114,7 +114,7 @@ pub use error::{Context, Error, Result};
 pub use setup::Setup;
 #[doc(hidden)]
 pub use serde;
-pub use state::{Saved, State};
+pub use state::{Saved, SavedMap, State};
 
 /// An add-on: one struct, made once, that lives while the add-on is switched on.
 pub trait Addon: Default + 'static {
@@ -192,7 +192,7 @@ macro_rules! export {
 
 /// Everything an add-on usually needs: `use backspin::prelude::*;`.
 pub mod prelude {
-    pub use crate::action::{Dropped, With};
+    pub use crate::action::{Carried, Moved, With};
     pub use crate::clips::{ClipExt, Fact, fact};
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
@@ -202,9 +202,9 @@ pub mod prelude {
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::Permission;
     pub use crate::contract::place::Badge;
-    pub use crate::contract::view::{Align, Choice, Icon, Picture, Space, Tone};
+    pub use crate::contract::view::{Align, Choice, Icon, PickRow, Picture, Space, Spot, Tone};
     pub use crate::event::{
-        ClipSaved, Event, GameEnded, GameStarted, MatchEnded, MatchStarted, event, publish,
+        ClipSaved, Event, GameEnded, GameStarted, SettingsChanged, Started, event, publish,
     };
     pub use crate::interface::interface;
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
@@ -214,13 +214,13 @@ pub mod prelude {
     pub use crate::view::{
         Entry, IntoView, Picked, View, asset, button, card, check, chip, clips as clip_grid,
         column, display, divider, drawing, empty, entry, field, grid, heading, icon, item,
-        keyed_list, label, link, list, menu, number, pick_row, picker, picture, player, progress,
+        keyed_list, label, letters, link, list, menu, number, pick_row, picker, picture, player, progress,
         qr, region, row, scroll, section, segments, select, setting, skeleton, slider, small,
         spacer, split, stack, stat, submenu, switch, tabs, text, text_field, title, toggle, wrap,
     };
     pub use crate::{
         data,
-        Addon, Context, Error, Result, Saved, State, app, bail, clips, files, http, info, inject,
+        Addon, Context, Error, Result, Saved, SavedMap, State, app, bail, clips, files, http, info, inject,
         jobs, media, recorder, sheet, spawn, warn,
     };
 }

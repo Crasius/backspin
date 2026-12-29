@@ -50,8 +50,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::{Text, t, text};
 use bsp_integration::{
-    HeaderValue, MatchReport, ReportDef, ReportError, ReportFetch, ReportFetchDef, ReportIo,
-    ReportRoot, Secret,
+    HeaderValue, MatchReport, ReportDef, ReportError, ReportFetch, ReportIo, ReportRoot, Secret,
 };
 use bsp_model::time::TimeSpan;
 use serde::Deserialize;
@@ -69,7 +68,7 @@ pub const HOSTS: &[&str] = &[
 ];
 
 /// Riot's root for the game client's local API (module doc, The loopback root).
-pub const RIOT_ROOT: &[u8] = include_bytes!("riotgames.pem");
+pub const RIOT_ROOT: &str = include_str!("riotgames.pem");
 
 /// The match length the replay buffer holds while the report runs: our own, above a long
 /// competitive match with overtime.
@@ -98,7 +97,6 @@ pub const REPORT: ReportDef = ReportDef {
     on_by_default: false,
     holds: HOLDS,
     anchor_lag: TimeSpan::ZERO,
-    fetch: ReportFetchDef::of::<RiotFetch>(),
 };
 
 const NOT_RUNNING: Text = text!("riot.not_running");

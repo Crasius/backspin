@@ -57,6 +57,37 @@ impl Event for ClipSaved {
     }
 }
 
+macro_rules! own_turns {
+    ($($(#[$doc:meta])* $name:ident: $topic:literal;)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct $name;
+
+        impl Event for $name {
+            const TOPIC: &'static str = $topic;
+            fn read(_: &Blob) -> Option<Self> {
+                Some(Self)
+            }
+            fn write(&self) -> Blob {
+                Blob::default()
+            }
+        }
+    )*};
+}
+
+// Told by the SDK itself, never by the host.
+own_turns! {
+    /// This add-on starts: for a library that has something to do then; an add-on itself has
+    /// [`crate::Addon::started`].
+    Started: "own/started";
+    /// The user changed a setting of this add-on: for one that starts work. A view that reads the
+    /// settings is drawn again without it.
+    SettingsChanged: "own/settings-changed";
+}
+
+/// What stands before the topics the SDK tells itself.
+pub(crate) const OWN: &str = "own/";
+
 macro_rules! runs {
     ($($(#[$doc:meta])* $name:ident: $topic:ident of $holds:ty;)*) => {$(
         $(#[$doc])*
@@ -80,10 +111,6 @@ runs! {
     GameStarted: GAME_STARTED of GameRun;
     /// A game was closed. Its last clips are saved by now.
     GameEnded: GAME_ENDED of GameRun;
-    /// A match began: the add-on of its game says so with `publish`.
-    MatchStarted: MATCH_STARTED of GameRun;
-    /// A match is over.
-    MatchEnded: MATCH_ENDED of GameRun;
     /// A source of a game this add-on brings delivered something.
     SourceSaid: FED of Fed;
 }

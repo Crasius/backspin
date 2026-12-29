@@ -6,6 +6,7 @@
 //! button("Reload").on_click(Self::reload)          // async fn reload(&self) -> Result
 //! field(..).on_change(Self::typed)                 // fn typed(&self, text: String)
 //! button("Open").on_click(Self::open.with(id))     // fn open(&self, id: MatchId)
+//! item(..).renamed(Self::rename.with(id))          // fn rename(&self, id: MatchId, name: String)
 //! ```
 
 use std::any::Any;
@@ -14,7 +15,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::Value;
+use backspin_contract::view::{self, Spot, Value};
 
 use crate::error::{Error, Result};
 use crate::run;
@@ -48,6 +49,8 @@ pub mod way {
     pub struct PlainWith;
     pub struct AsyncWith;
     pub struct Bound<M>(std::marker::PhantomData<M>);
+    pub struct BoundPlainWith;
+    pub struct BoundAsyncWith;
 }
 
 /// Something that can handle an `A` for an add-on `T`. Written for you: see the module.
@@ -115,7 +118,8 @@ where
 #[derive(Clone)]
 pub struct Bound<F, B>(F, B);
 
-/// Gives a handler its value: `Self::open.with(clip.id)`.
+/// Gives a handler its value: `Self::open.with(clip.id)`. A handler that takes two gets this one
+/// first and then what the place hands it: `fn rename(&self, id: ClipId, name: String)`.
 pub trait With: Sized {
     fn with<B: Clone + 'static>(self, value: B) -> Bound<Self, B> {
         Bound(self, value)
@@ -132,6 +136,29 @@ where
 {
     fn start(&self, this: Rc<T>, _: A) -> Option<Task> {
         self.0.start(this, self.1.clone())
+    }
+}
+
+impl<T: 'static, A: 'static, B, F, O> Action<T, A, way::BoundPlainWith> for Bound<F, B>
+where
+    B: Clone + 'static,
+    F: Fn(&T, B, A) -> O + 'static,
+    O: Outcome,
+{
+    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
+        ended((self.0)(&this, self.1.clone(), value).into_result())
+    }
+}
+
+impl<T: 'static, A: 'static, B, F, O> Action<T, A, way::BoundAsyncWith> for Bound<F, B>
+where
+    B: Clone + 'static,
+    F: AsyncFn(&T, B, A) -> O + Clone + 'static,
+    O: Outcome,
+{
+    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
+        let Self(handler, bound) = self.clone();
+        Some(Box::pin(async move { handler(&this, bound, value).await.into_result() }))
     }
 }
 
@@ -175,22 +202,20 @@ impl FromValue for usize {
     }
 }
 
-/// What was dropped on a view.
+/// Clips the user takes out of what the wall shows and drops on a view (`.moves_clips(..)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Dropped {
-    Clips(Vec<ClipId>),
-    /// What a view of this add-on carried (`.drags(..)`).
-    Item(String),
+pub struct Moved {
+    pub clips: Vec<ClipId>,
+    /// The key of what the wall shows (`.shows(key, ..)`).
+    pub from: String,
 }
 
-impl FromValue for Dropped {
-    fn from_value(value: Value) -> Option<Self> {
-        match value {
-            Value::Clips(clips) => Some(Self::Clips(clips)),
-            Value::Item(item) => Some(Self::Item(item)),
-            _ => None,
-        }
-    }
+/// What a view of this add-on carried (`.drags(..)`) to another one (`.takes_items(..)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carried {
+    pub item: String,
+    /// On it, or before or after it when it says `.takes_beside(..)`.
+    pub spot: Spot,
 }
 
 /// `action` with its types put away. It runs on the struct the view belongs to; a handler of
@@ -201,18 +226,51 @@ where
     A: FromValue,
     M: 'static,
 {
-    Rc::new(move |owner, value| {
-        let this = match Rc::clone(owner).downcast::<T>() {
-            Ok(this) => this,
-            Err(_) => match run::injected::<T>() {
-                Some(this) => this,
-                None => return ended(Err(stranger::<T>())),
-            },
-        };
-        match A::from_value(value) {
-            Some(value) => action.start(this, value),
-            None => ended(Err(Error::new("The app sent a value this handler does not take"))),
-        }
+    Rc::new(move |owner, value| match A::from_value(value) {
+        Some(value) => start(&action, owner, value),
+        None => ended(Err(Error::new("The app sent a value this handler does not take"))),
+    })
+}
+
+/// [`erase`] for one of the ways something can be dropped; `read` leaves the others alone.
+pub(crate) fn erase_drop<T, A, M>(
+    read: fn(view::Drop) -> Option<A>,
+    action: impl Action<T, A, M>,
+) -> Handler
+where
+    T: 'static,
+    A: 'static,
+    M: 'static,
+{
+    Rc::new(move |owner, value| match value {
+        Value::Drop(dropped) => start(&action, owner, read(dropped)?),
+        _ => None,
+    })
+}
+
+fn start<T, A, M>(action: &impl Action<T, A, M>, owner: &Rc<dyn Any>, value: A) -> Option<Task>
+where
+    T: 'static,
+    M: 'static,
+{
+    let this = match Rc::clone(owner).downcast::<T>() {
+        Ok(this) => this,
+        Err(_) => match run::injected::<T>() {
+            Some(this) => this,
+            None => return ended(Err(stranger::<T>())),
+        },
+    };
+    action.start(this, value)
+}
+
+/// Both handlers, one after the other.
+pub(crate) fn both(first: Handler, second: Handler) -> Handler {
+    Rc::new(move |owner, value| match (first(owner, value.clone()), second(owner, value)) {
+        (Some(first), Some(second)) => Some(Box::pin(async move {
+            first.await?;
+            second.await
+        })),
+        (first, second) => first.or(second),
     })
 }
 

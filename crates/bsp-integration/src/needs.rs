@@ -9,32 +9,39 @@
 //!   default colours, which the game's colour-blind modes change, is decided from the profile's
 //!   classes and what was measured ([`ColourNeed`]), and where the game keeps its colour mode
 //!   when that is known.
-//! - **A setting is data and a pure read** ([`Setting`]): the file it lives in ([`SettingFile`])
-//!   and a function from the file's text to its value. The game crate brings only that; it opens
+//! - **A setting is data** ([`Setting`]): the file it lives in ([`SettingFile`]) and how its value
+//!   stands in the file's text ([`SettingRead`]). The game brings only that; it opens
 //!   no file (crate doc, Machinery stays out). The settings page reads the files (`ui-settings`,
 //!   `game_settings`); two settings in one file are read from one read of it.
 //! - **Reading is no touch of the game** (rule `anticheat`): a plain settings file of the game or
 //!   of the Steam client, read with shared access and never written, no process handle.
 
+use bsp_model::kept::{self, Str};
+use serde::{Deserialize, Serialize};
+
+use crate::language::{ini_value, steam_manifest_language};
+
 /// What a HUD game's screen rules need of its settings (module doc).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct HudNeeds {
     /// Where the game keeps its language, as a language tag (`crate::language`); `None` where
     /// that is not known.
-    pub language: Option<Setting<String>>,
+    #[serde(default)]
+    pub language: Option<Setting>,
     pub colours: ColourNeed,
 }
 
 /// Whether a profile needs the game's default colours (module doc, The colours).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ColourNeed {
     /// It reads no hue: every colour mode of the game works.
     Any,
     /// Only the game's default colours; the setting of its colour mode, where it is known.
-    DefaultOnly(Option<Setting<ColourMode>>),
+    DefaultOnly(Option<Setting>),
     /// The default colours and the colour-blind modes listed by the names the game gives them;
     /// the setting of its colour mode, where it is known.
-    Listed(&'static [&'static str], Option<Setting<ColourMode>>),
+    Listed(#[serde(deserialize_with = "kept::texts")] &'static [Str], Option<Setting>),
 }
 
 impl ColourNeed {
@@ -50,7 +57,7 @@ impl ColourNeed {
     }
 
     /// The setting of the game's colour mode, where the profile cares and it is known.
-    pub const fn setting(&self) -> Option<Setting<ColourMode>> {
+    pub const fn setting(&self) -> Option<Setting> {
         match self {
             Self::Any => None,
             Self::DefaultOnly(setting) | Self::Listed(_, setting) => *setting,
@@ -66,29 +73,58 @@ pub enum ColourMode {
     ColourBlind(String),
 }
 
-/// One setting of a game: the file it lives in and how its value is read from the file's text
-/// (module doc).
-#[derive(Debug)]
-pub struct Setting<T> {
-    pub file: SettingFile,
-    /// The value the file's text names; `None` when it names none.
-    pub read: fn(text: &str) -> Option<T>,
-}
-
-// By hand: a derive would ask `T: Copy`, and the setting holds no `T`.
-impl<T> Clone for Setting<T> {
-    fn clone(&self) -> Self {
-        *self
+impl ColourMode {
+    /// The mode a game's settings name by `value`.
+    pub fn named(value: String) -> Self {
+        if value.is_empty() || value.eq_ignore_ascii_case("default") {
+            Self::Default
+        } else {
+            Self::ColourBlind(value)
+        }
     }
 }
 
-impl<T> Copy for Setting<T> {}
+/// One setting of a game: the file it lives in and how its value stands in the file's text
+/// (module doc).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Setting {
+    pub file: SettingFile,
+    pub read: SettingRead,
+}
+
+impl Setting {
+    /// The value the file's text names; `None` when it names none.
+    pub fn value(&self, text: &str) -> Option<String> {
+        let value = match self.read {
+            SettingRead::Ini { section, key } => ini_value(text, section, key),
+            SettingRead::SteamLanguage => steam_manifest_language(text),
+        };
+        value.map(str::to_owned)
+    }
+}
+
+/// How a setting's value stands in its file's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingRead {
+    /// `key=value` below `[section]`.
+    Ini {
+        #[serde(deserialize_with = "kept::text")]
+        section: Str,
+        #[serde(deserialize_with = "kept::text")]
+        key: Str,
+    },
+    /// Steam's language of the game in its app manifest, as a language tag.
+    SteamLanguage,
+}
 
 /// The file a game's setting lives in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SettingFile {
     /// A file below the user's `AppData\Local`, one name per entry.
-    LocalAppData(&'static [&'static str]),
+    #[serde(deserialize_with = "kept::texts")]
+    LocalAppData(&'static [Str]),
     /// The game's Steam app manifest, `steamapps\appmanifest_<id>.acf` of the Steam library that
     /// holds the game (`Game::steam_app_id`): Steam's settings of the game, its language.
     SteamManifest,

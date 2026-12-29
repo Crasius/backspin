@@ -7,7 +7,8 @@
 //! `\\.\pipe\Backspin-Addon.<id>.<user>`, its own single-instance marker
 //! ([`addon_instance`]) and, per open stream and track, its own data pipe
 //! ([`addon_data_pipe_name`], framed by [`crate::data`]). The id is held to the contract's
-//! spelling (`bsp_addon::is_id`), so it is a safe part of every name as it stands.
+//! spelling (`bsp_addon::is_id`), so it is a safe part of every name as it stands. Every name starts with the profile's
+//! ([`bsp_model::profile::named`]).
 //!
 //! **No key on the wire.** No message has a field for a credential; `bsp-addon`'s tests walk
 //! every message's field names to hold that.
@@ -15,6 +16,7 @@
 use std::io;
 
 use bsp_addon::message::{FromAddon, ToAddon};
+use bsp_model::profile::named;
 
 use crate::client::{PipeClient, PipeEvent};
 use crate::platform;
@@ -45,7 +47,7 @@ impl Protocol for AddonPipe {
 /// user. Fails for an id the contract does not accept.
 pub fn addon_pipe_name(id: &str) -> io::Result<String> {
     checked(id)?;
-    Ok(format!(r"\\.\pipe\Backspin-Addon.{id}.{}", platform::current_user_name()?))
+    Ok(format!(r"\\.\pipe\{}-Addon.{id}.{}", named(), platform::current_user_name()?))
 }
 
 /// `\\.\pipe\Backspin-AddonData.<id>.<stream>.<track>.<user name>`: the data pipe of one track
@@ -54,7 +56,7 @@ pub fn addon_pipe_name(id: &str) -> io::Result<String> {
 pub fn addon_data_pipe_name(id: &str, stream: u32, track: u32) -> io::Result<String> {
     checked(id)?;
     let user = platform::current_user_name()?;
-    Ok(format!(r"\\.\pipe\Backspin-AddonData.{id}.{stream}.{track}.{user}"))
+    Ok(format!(r"\\.\pipe\{}-AddonData.{id}.{stream}.{track}.{user}", named()))
 }
 
 /// The single-instance name of the add-on `id`'s program (`crate::SingleInstance::acquire`):

@@ -85,6 +85,7 @@ bsp_i18n::catalog!("en", "de", "es");
 
 pub mod analog;
 pub mod autostart;
+mod beside;
 pub mod control;
 #[cfg(test)]
 mod control_tests;

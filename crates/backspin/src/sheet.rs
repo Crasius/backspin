@@ -46,6 +46,16 @@ pub(crate) struct OpenSheet {
 
 /// Opens a sheet.
 pub fn open<S: Sheet>(title: impl Into<String>, sheet: S) {
+    show(title.into(), sheet, false);
+}
+
+/// Opens a small one at what the user just clicked: a list to pick from, one setting. A click
+/// beside it closes it.
+pub fn popup<S: Sheet>(title: impl Into<String>, sheet: S) {
+    show(title.into(), sheet, true);
+}
+
+fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     if run::only_reads("opened a sheet") {
         return;
     }
@@ -69,8 +79,9 @@ pub fn open<S: Sheet>(title: impl Into<String>, sheet: S) {
     let running = run::spawn(id.clone(), Some(Box::pin(work)));
     let closed = run::work_only(Op::Sheet {
         id: id.clone(),
-        title: title.into(),
+        title,
         subject: Blob::default(),
+        is_popup,
     });
     run::keep_instance(Rc::new(Newest(id.clone())));
     let wait = async move {

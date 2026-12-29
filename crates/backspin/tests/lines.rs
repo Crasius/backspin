@@ -1,0 +1,144 @@
+//! Lines a user names, drops on and puts in order, and what a test sees of an add-on that does
+//! not do what the app allows.
+
+use backspin::contract::op::Op;
+use backspin::contract::place::{Place, Subject};
+use backspin::contract::view::{Drop, On, Spot, Value};
+use backspin::prelude::*;
+use backspin::test::{TestApp, clip};
+
+/// Writes down what its handlers got.
+#[derive(Default)]
+struct Shelves {
+    heard: State<Vec<String>>,
+    search: State<String>,
+}
+
+/// Puts words somewhere.
+#[interface("test.words/1")]
+pub trait Words {
+    /// How many letters they have.
+    async fn letters(&self, words: Vec<String>) -> Result<usize>;
+}
+
+impl Addon for Shelves {
+    fn setup(app: &mut Setup<Self>) {
+        app.rail("Shelves", Self::rail);
+        app.shown_head(Self::head);
+        app.command("Tag it", Self::tag_it);
+        app.provide::<Words>();
+    }
+}
+
+impl Shelves {
+    fn rail(&self) -> View {
+        let line = item("Best", ())
+            .drags("best")
+            .shows("best", "Best", [])
+            .renamed(Self::rename.with(7))
+            .takes_clips("Add to Best", Self::add.with(7))
+            .moves_clips("Move to Best", Self::move_here.with(7))
+            .takes_items("Move into Best", Self::put.with(7))
+            .takes_beside("Move here")
+            .refuses(["best"], "It cannot go into itself");
+        let other = item("Other", ()).drags("other");
+        column((line, other, field(&self.search).on_change(Self::typed)))
+    }
+
+    fn head(&self, key: &str) -> Option<View> {
+        (key == "best").then(|| title("The best"))
+    }
+
+    fn hear(&self, what: String) {
+        self.heard.update(|heard| heard.push(what));
+    }
+
+    fn rename(&self, line: u32, name: String) {
+        self.hear(format!("{line} is {name}"));
+    }
+
+    async fn add(&self, line: u32, clips: Vec<ClipId>) -> Result {
+        self.hear(format!("{line} gets {}", clips.len()));
+        Ok(())
+    }
+
+    fn move_here(&self, line: u32, moved: Moved) {
+        self.hear(format!("{line} gets {} of {}", moved.clips.len(), moved.from));
+    }
+
+    fn put(&self, line: u32, carried: Carried) {
+        self.hear(format!("{} goes {:?} {line}", carried.item, carried.spot));
+    }
+
+    fn typed(&self, text: String) {
+        self.hear(format!("typed {text}, holds {}", self.search.get()));
+    }
+
+    fn tag_it(&self) {
+        clips::tag([ClipId(1)], &["ace"]);
+    }
+}
+
+impl ProvideWords for Shelves {
+    async fn letters(&self, words: Vec<String>) -> Result<usize> {
+        Ok(words.iter().map(String::len).sum())
+    }
+}
+
+fn heard() -> Vec<String> {
+    inject::<Shelves>().heard.get()
+}
+
+#[test]
+fn a_handler_gets_its_own_value_first_and_then_what_the_user_did() {
+    let mut app = TestApp::<Shelves>::new();
+    let one = app.clip(clip("cs2"));
+    let mut rail = app.place(&Place::Rail, Subject::None);
+
+    rail.renames("Best", "Finest").drop_clips("Best", [one]);
+    let moved = Drop { clips: vec![one], from: Some("aces".to_owned()), ..Drop::default() };
+    rail.does("Best", On::Drop, Value::Drop(moved));
+    assert_eq!(rail.drag("Other", Spot::Before, "Best"), Ok(()));
+    assert_eq!(rail.drag("Best", Spot::On, "Best"), Err("It cannot go into itself".to_owned()));
+
+    assert_eq!(
+        heard(),
+        ["7 is Finest", "7 gets 1", "7 gets 1 of aces", "other goes Before 7"],
+        "each kind of drop reaches its own handler only"
+    );
+}
+
+#[test]
+fn a_field_that_follows_a_value_still_tells_its_handler() {
+    let mut app = TestApp::<Shelves>::new();
+    app.place(&Place::Rail, Subject::None).types("ace");
+    assert_eq!(heard(), ["typed ace, holds ace"]);
+}
+
+#[test]
+fn the_head_over_the_wall_knows_what_is_shown() {
+    let mut app = TestApp::<Shelves>::new();
+    assert!(app.place(&Place::ShownHead, Subject::Shown("best".to_owned())).sees("The best"));
+}
+
+#[test]
+fn an_order_that_fails_is_said_although_nobody_waits_for_it() {
+    // Its `setup` asks for no permission to change clips.
+    let mut app = TestApp::<Shelves>::new();
+    let one = app.clip(clip("cs2"));
+    app.pick("Tag it", []);
+    assert!(app.failed()[0].contains("app.may(Permission::ChangeClips"), "{:?}", app.failed());
+    assert!(app.clip_now(one).tags.is_empty());
+
+    let mut app = TestApp::<Shelves>::new();
+    app.fails(|op| matches!(op, Op::Clips(_)));
+    app.pick("Tag it", []);
+    assert_eq!(app.failed().len(), 1);
+}
+
+#[test]
+fn another_add_on_calls_what_this_one_provides() {
+    let mut app = TestApp::<Shelves>::new();
+    let words = vec!["ace".to_owned(), "one".to_owned()];
+    assert_eq!(app.other(Words.letters(words)).unwrap(), 6);
+}

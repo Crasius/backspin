@@ -19,6 +19,7 @@ impl Addon for Works {
         app.clip_menu("Copy", Self::copy);
         app.clip_menu("Louder", Self::louder);
         app.command("Begin", Self::begin);
+        app.may(Permission::MakeClips, "to keep the louder copy");
     }
 }
 

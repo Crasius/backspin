@@ -160,7 +160,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         drawn: impl Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content + 'static,
     ) -> More<'_> {
-        let contribution = contribution(id, place, title);
+        let contribution = Contribution::new(id, place, title);
         More::of(&mut self.added, Added { contribution, drawn: Some(Rc::new(drawn)), runs: None })
     }
 
@@ -171,7 +171,7 @@ impl<T: 'static> Setup<T> {
         title: impl Into<String>,
         runs: impl Fn(Rc<T>, Subject) -> Option<Task> + 'static,
     ) -> More<'_> {
-        let mut contribution = contribution(id, place, title);
+        let mut contribution = Contribution::new(id, place, title);
         contribution.runs = true;
         More::of(&mut self.added, Added { contribution, drawn: None, runs: Some(Rc::new(runs)) })
     }
@@ -271,6 +271,19 @@ impl<T: 'static> Setup<T> {
         })
     }
 
+    /// Above the wall while it shows what a view of this add-on put there: the method gets the
+    /// key it said in [`View::shows`].
+    pub fn shown_head<V: Into<Option<View>>>(
+        &mut self,
+        view: impl Fn(&T, &str) -> V + 'static,
+    ) -> More<'_> {
+        self.show(named(&view), Place::ShownHead, "", move |this, subject, handlers| {
+            let Subject::Shown(key) = subject else { return Content::Nothing };
+            let view: Option<View> = view(this, key).into();
+            view.map_or(Content::Nothing, |view| Content::View(view.into_node(handlers)))
+        })
+    }
+
     /// What a clip's card says: badges, a line, a small picture.
     pub fn card<C: Into<Option<CardFace>>>(
         &mut self,
@@ -322,6 +335,15 @@ impl<T: 'static> Setup<T> {
         more
     }
 
+    /// A part of a clip's details beside the wall.
+    pub fn clip_details(
+        &mut self,
+        title: &str,
+        view: impl Fn(&T, &Clip) -> View + 'static,
+    ) -> More<'_> {
+        self.about_clip(Place::Details, title, view)
+    }
+
     /// An entry in the menu of a day or a group on the wall, for all its clips.
     pub fn group_menu<M>(&mut self, title: &str, action: impl Action<T, Vec<Clip>, M>) -> More<'_> {
         self.with_clips(Place::GroupMenu, title, action)
@@ -353,7 +375,16 @@ impl<T: 'static> Setup<T> {
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
     ) -> More<'_> {
-        self.show(slug(title), Place::PlayerPanel, title, move |this, subject, handlers| {
+        self.about_clip(Place::PlayerPanel, title, view)
+    }
+
+    fn about_clip<V: IntoView>(
+        &mut self,
+        place: Place,
+        title: &str,
+        view: impl Fn(&T, &Clip) -> V + 'static,
+    ) -> More<'_> {
+        self.show(slug(title), place, title, move |this, subject, handlers| {
             clip_of(subject).map_or(Content::Nothing, |clip| {
                 shown(view(this, clip), handlers)
             })
@@ -487,7 +518,8 @@ impl<T: 'static> Setup<T> {
     /// Listens to an event; its type says to which: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
     /// A handler that needs nothing of it still names it: `fn closed(&self, _: GameEnded)`.
     pub fn on<E: Event, M>(&mut self, action: impl Action<T, E, M>) {
-        if !self.says.listens.iter().any(|own| own == E::TOPIC) {
+        let is_told_here = E::TOPIC.starts_with(crate::event::OWN);
+        if !is_told_here && !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());
         }
         let heard: Heard<T> = Rc::new(move |this, data| {
@@ -527,24 +559,6 @@ fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
     match view.into_view().into_node(handlers) {
         Node { kind: Kind::Nothing, .. } => Content::Nothing,
         node => Content::View(node),
-    }
-}
-
-fn contribution(id: String, place: Place, title: impl Into<String>) -> Contribution {
-    Contribution {
-        id,
-        place,
-        title: title.into(),
-        icon: None,
-        game: None,
-        submenu: None,
-        key: None,
-        order: 0,
-        needs_video: false,
-        needs_track: None,
-        one_clip: false,
-        asks: false,
-        runs: false,
     }
 }
 

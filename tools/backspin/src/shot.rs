@@ -8,14 +8,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backspin::test::{Shot, is_called};
+use backspin::test::{InHand, OnIt, Shot, carries, is_called, takes_there};
 use backspin_contract::decode;
 use backspin_contract::place::{Content, Place};
-use backspin_contract::view::{LiveValue, Node, State};
+use backspin_contract::view::{LiveValue, Node, Spot, State};
 use bsp_model::settings::Theme;
-use bsp_view::Forced;
-use egui::{Context, Ui, Vec2, vec2};
+use bsp_view::{Drawn, Forced, Pos};
+use egui::{Context, Rect, Ui, Vec2, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ui_theme::theme;
 
 use crate::project::Project;
@@ -116,10 +117,7 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
         let Some(code) = &own.code else { continue };
         let folder = code.target.join("shots").join(&own.package.id);
         // Yesterday's are no answer to today's tests.
-        if folder.exists() {
-            fs::remove_dir_all(&folder)
-                .map_err(|error| format!("{}: {error}", folder.display()))?;
-        }
+        forget(&folder, wanted.is_light)?;
         build::test_with_shots(own, &folder)?;
         let views = handed_over(&folder)?;
         if views.is_empty() {
@@ -135,9 +133,25 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
             for (what, state, size) in wanted.pictures(usual) {
                 let forced = pose.forced().and(Forced::all(state));
                 let stand = Stand::new(&own.author(), (&place, &node), forced);
-                let file = folder.join(format!("{name}{what}.png"));
-                say(draw(stand, size, wanted.is_light, &file)?.display());
+                let light = if wanted.is_light { LIGHT } else { "" };
+                let file = folder.join(format!("{name}{what}{light}.png"));
+                say(draw((stand, &pose, &node), size, wanted.is_light, &file)?.display());
             }
+        }
+    }
+    Ok(())
+}
+
+/// What the name of a picture in light colors ends with, so both kinds lie beside each other.
+const LIGHT: &str = "-light";
+
+/// Removes the pictures of this kind, and those of nobody else.
+fn forget(folder: &Path, is_light: bool) -> Result {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
+    for file in files.filter(|own| own.extension().is_some_and(|ending| ending == "png")) {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        if name.ends_with(LIGHT) == is_light {
+            fs::remove_file(&file).map_err(|error| format!("{}: {error}", file.display()))?;
         }
     }
     Ok(())
@@ -157,18 +171,22 @@ pub(crate) struct View {
 pub(crate) struct Pose {
     /// The room it gave the view itself.
     pub size: Option<Vec2>,
-    pub hovered: Option<String>,
+    pub hovered: Option<OnIt>,
     pub focused: Option<String>,
+    pub held: Option<InHand>,
+    pub is_still: bool,
 }
 
 impl Pose {
     /// The pointer and the keyboard, where the test has them.
     pub fn forced(&self) -> Forced {
-        let on = |state, name: &Option<String>| match name {
+        let on = |state, name: Option<&String>| match name {
             Some(name) => Forced::all([state]).called(name, is_called),
             None => Forced::default(),
         };
-        on(State::Hover, &self.hovered).and(on(State::FocusSeen, &self.focused))
+        let still = self.is_still.then_some(State::LessMotion);
+        let hovers = on(State::Hover, self.hovered.as_ref().map(|own| &own.name));
+        hovers.and(on(State::FocusSeen, self.focused.as_ref())).and(Forced::all(still))
     }
 }
 
@@ -193,8 +211,8 @@ pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         let bytes = fs::read(&file).map_err(|error| wrong(&error))?;
         let shot = decode::<Shot>(&bytes).map_err(|error| wrong(&error))?;
-        let Shot { place, content, size, hovered, focused } = shot;
-        let pose = Pose { size: size.map(Vec2::from), hovered, focused };
+        let Shot { place, content, size, hovered, focused, held, is_still } = shot;
+        let pose = Pose { size: size.map(Vec2::from), hovered, focused, held, is_still };
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         // An empty place is a view without anything in it.
         let node = if let Content::View(node) = content { node } else { Node::default() };
@@ -204,14 +222,89 @@ pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
     Ok(views)
 }
 
-fn draw(stand: Stand, size: Vec2, is_light: bool, file: &Path) -> Result<PathBuf> {
+fn draw(
+    (stand, pose, node): (Stand, &Pose, &Node),
+    size: Vec2,
+    is_light: bool,
+    file: &Path,
+) -> Result<PathBuf> {
     let mut harness = stands(stand, size, is_light);
+    if let Some(OnIt { name, at: Some(at) }) = &pose.hovered {
+        point(&mut harness, (name, *at), node)?;
+    }
+    if let Some(held) = &pose.held {
+        drag(&mut harness, held, node)?;
+    }
     // Kittest would draw a pointer of its own into it.
     harness.set_render_cursor(false);
     let image = harness.render().map_err(|error| format!("{}: {error}", file.display()))?;
     image.save(file).map_err(|error| format!("{}: {error}", file.display()))?;
     Ok(file.to_owned())
 }
+
+/// How many frames of kittest a neighbour needs to glide aside.
+const GLIDE: usize = 8;
+
+/// Where the words `name` stand, and where what is made in the line of `node` does.
+fn place(
+    harness: &mut Harness<'static, Stand>,
+    name: &str,
+    node: Option<&Node>,
+) -> Result<(Rect, Option<bsp_view::Rect>)> {
+    harness.state().lists(true);
+    let _before = harness.state().drawn();
+    harness.step();
+    let drawn = harness.state().drawn();
+    // The node is the innermost one made in its line that the words stand in.
+    let words = harness.query_all_by_label(name).next();
+    let words = words.ok_or_else(|| format!("nothing called `{name}` is seen"))?.rect();
+    let at = Pos::new(words.center().x, words.center().y);
+    let is_it =
+        |own: &&Drawn| node.is_some_and(|node| node.source == own.source) && own.rect.holds(at);
+    Ok((words, drawn.iter().rev().find(is_it).map(|own| own.rect)))
+}
+
+/// Puts the pointer where the test has it: at these shares of what is called so.
+fn point(harness: &mut Harness<'static, Stand>, to: (&str, [f32; 2]), tree: &Node) -> Result {
+    let (name, [across, down]) = to;
+    let (words, own) = place(harness, name, called(tree, name))?;
+    let own = own.map_or(words, |own| {
+        Rect::from_min_max(pos2(own.min.x, own.min.y), pos2(own.max.x, own.max.y))
+    });
+    harness.hover_at(own.min + own.size() * vec2(across, down));
+    harness.run_steps(TIP);
+    Ok(())
+}
+
+/// The first one, from the top, that a test means by `name`.
+fn called<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    let mut inside = node.children.iter().chain(&node.tools);
+    if is_called(node, name) { Some(node) } else { inside.find_map(|own| called(own, name)) }
+}
+
+/// Takes what the test holds, as a hand does, to where the test has it, and does not let go.
+fn drag(harness: &mut Harness<'static, Stand>, held: &InHand, tree: &Node) -> Result {
+    let InHand { item, spot, over } = held;
+    let (from, _) = place(harness, item, carries(tree, item))?;
+    let (words, target) = place(harness, over, takes_there(tree, over, *spot))?;
+    let to = match (spot, target) {
+        (Spot::Before, Some(own)) => pos2(own.min.x + EDGE, own.min.y + EDGE),
+        (Spot::After, Some(own)) => pos2(own.max.x - EDGE, own.max.y - EDGE),
+        _ => words.center(),
+    };
+    let from = from.center();
+    harness.drag_at(from);
+    harness.step();
+    for at in [from + (to - from) * 0.5, to] {
+        harness.hover_at(at);
+        harness.step();
+    }
+    harness.run_steps(GLIDE);
+    Ok(())
+}
+
+/// So far inside an edge the hand is before or after something.
+const EDGE: f32 = 3.0;
 
 /// `stand` in a window of its own off the screen, at rest.
 fn stands(stand: Stand, size: Vec2, is_light: bool) -> Harness<'static, Stand> {
@@ -236,11 +329,11 @@ fn stands(stand: Stand, size: Vec2, is_light: bool) -> Harness<'static, Stand> {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::view::{Amount, Follows, Kind, Length, Live, Room, TextStyle};
-    use bsp_view::Drawn;
-
     use super::*;
     use crate::stand::Author;
+    use backspin_contract::view::{
+        Amount, Follows, Kind, Length, Live, On, Reaction, Room, Takes, TextStyle,
+    };
 
     #[test]
     fn states_are_named_as_in_the_code_or_as_in_a_file() {
@@ -269,6 +362,10 @@ mod tests {
         assert!(read_widths("wide").is_err() && read_widths("20").is_err());
     }
 
+    fn ace() -> OnIt {
+        OnIt { name: "Ace".into(), at: None }
+    }
+
     /// `page.sized(300.0, 400.0).hovers("Ace").passes(..).shot(..)`: the picture has all of it.
     #[test]
     fn a_view_is_drawn_as_its_test_has_it() {
@@ -294,8 +391,7 @@ mod tests {
         let clock = LiveValue::Clock { ms: 10_000, is_running: true, repeats: false, at: 0.25 };
         node.look.lives = vec![Live { key: "t".into(), value: clock, ..Live::default() }];
         stop_clocks(&mut node);
-        let pose =
-            Pose { size: Some(vec2(300.0, 400.0)), hovered: Some("Ace".into()), focused: None };
+        let pose = Pose { size: Some(vec2(300.0, 400.0)), hovered: Some(ace()), ..Pose::default() };
         let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
         let stand = Stand::new(&author, (&Place::Page, &node), pose.forced());
         stand.lists(true);
@@ -308,5 +404,42 @@ mod tests {
         assert!((drawn[0].room.x - 300.0).abs() < 0.5, "{:?}", drawn[0].room);
         let bar = drawn.iter().rev().find(|own| own.kind == "Card").unwrap();
         assert!((bar.size.x - 50.0).abs() < 0.5, "a quarter of the time: {:?}", bar.size);
+    }
+
+    #[test]
+    fn a_test_shows_what_is_in_the_hand_and_the_place_that_opens() {
+        let card = |name: &str, line: u8| {
+            let mut own = Node::from(Kind::Card);
+            own.children = vec![Kind::text(name, TextStyle::Label).into()];
+            (own.key, own.source) = (name.into(), format!("a:{line}"));
+            own.look.drags = Some(name.into());
+            own.look.takes = Some(Takes { beside: "Move here".into(), ..Takes::default() });
+            own.on = vec![Reaction { on: On::Drop, action: u32::from(line) }];
+            own
+        };
+        let node = Node {
+            children: vec![card("One", 1), card("Two", 2), card("Three", 3)],
+            ..Kind::Column.into()
+        };
+        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
+        let stand = Stand::new(&author, (&Place::Page, &node), Forced::default());
+        let mut harness = stands(stand, vec2(300.0, 400.0), false);
+        let tops = |harness: &Harness<'_, Stand>| {
+            harness.state().lists(true);
+            harness.state().drawn();
+        };
+        tops(&harness);
+        harness.step();
+        let top = |harness: &Harness<'_, Stand>, source: &str| {
+            let drawn = harness.state().drawn();
+            drawn.iter().find(|own| own.source == source).map(|own| own.rect.min.y)
+        };
+        let home = top(&harness, "a:1").expect("it is drawn");
+        let held = InHand { item: "Three".into(), spot: Spot::Before, over: "One".into() };
+        drag(&mut harness, &held, &node).unwrap();
+        harness.state().drawn();
+        harness.step();
+        let moved = top(&harness, "a:1").expect("it is drawn");
+        assert!(moved > home + 10.0, "it made room: {home} {moved}");
     }
 }

@@ -23,6 +23,7 @@ use super::work::{News, Of};
 use super::{LEAST, SIZE};
 use crate::shot::{Pose, View};
 use crate::stand::Author;
+use backspin::test::OnIt;
 
 /// Where the row and the button of [`ranks`] are made.
 const ROW: &str = "src/lib.rs:42";
@@ -198,7 +199,11 @@ fn a_view_is_as_wide_as_a_common_place_or_as_the_hand_pulls_it() {
 #[test]
 fn a_view_has_the_room_and_the_pointer_its_test_gave_it() {
     let mut own = Window::new(SIZE, Theme::Dark);
-    let pose = Pose { size: Some(vec2(300.0, 400.0)), hovered: Some("Ahri".into()), focused: None };
+    let pose = Pose {
+        size: Some(vec2(300.0, 400.0)),
+        hovered: Some(OnIt { name: "Ahri".into(), at: None }),
+        ..Pose::default()
+    };
     own.built(vec![View { pose, ..view("narrow", ranks("All ranks")) }], None);
     // The page's own margin at its right.
     let wide = own.edge() - own.left();

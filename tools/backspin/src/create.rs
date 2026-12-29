@@ -45,7 +45,8 @@ const KINDS: &[Kind] = &[
     },
 ];
 
-/// The manifest in a workspace that knows the SDK, as `addons/` here does, and in no other.
+/// The manifest in a workspace that knows the SDK and takes the folder in, as `addons/` here does,
+/// and in no other.
 const IN_WORKSPACE: &str = include_str!("../templates/Cargo.workspace.toml");
 const ALONE: &str = include_str!("../templates/Cargo.alone.toml");
 /// Where somebody outside this repository gets the SDK.
@@ -122,21 +123,42 @@ fn files(id: &str, kind: &Kind, here: &Path) -> Vec<(&'static str, String)> {
         let text = text.replace("\r\n", "\n").replace("MyAddon", &type_name(id));
         text.replace("My addon", &title(id)).replace("my-addon", id)
     };
-    let manifest = (kind.name != THEME).then(|| ("Cargo.toml", own(&manifest(here))));
+    let manifest = (kind.name != THEME).then(|| ("Cargo.toml", own(&manifest(here, id))));
     let files = kind.files.iter().map(|(file, text)| (*file, own(text)));
     manifest.into_iter().chain(files).collect()
 }
 
-fn manifest(here: &Path) -> String {
-    let workspace = fs::read_to_string(here.join("Cargo.toml")).unwrap_or_default();
-    let knows_the_sdk = workspace.contains("[workspace.dependencies]")
-        && workspace.lines().any(|line| line.starts_with("backspin ="));
-    if knows_the_sdk {
+fn manifest(here: &Path, id: &str) -> String {
+    let manifests = here.ancestors().filter_map(|folder| {
+        let own = fs::read_to_string(folder.join("Cargo.toml")).ok()?;
+        own.contains("[workspace").then_some((folder, own))
+    });
+    // The nearest one is the one cargo takes.
+    if let Some((folder, own)) = manifests.into_iter().next()
+        && own.contains("[workspace.dependencies]")
+        && own.lines().any(|line| line.starts_with("backspin ="))
+        && here.strip_prefix(folder).is_ok_and(|path| takes_in(&own, &path.join(id)))
+    {
         return IN_WORKSPACE.to_owned();
     }
     let Some(sdk) = sdk_around(here) else { return ALONE.to_owned() };
     let path = sdk.display().to_string().replace('\\', "/");
     ALONE.replace(SDK, &format!("{{ path = \"{path}\" }}"))
+}
+
+/// Whether `workspace` has the folder at `path` in it among its `members`, by a name or by `*`.
+fn takes_in(workspace: &str, path: &Path) -> bool {
+    let members = workspace.split("\nmembers = [").nth(1).and_then(|own| own.split(']').next());
+    let mut patterns = members.unwrap_or_default().split('"').skip(1).step_by(2);
+    patterns.any(|own| {
+        // `*/src/..` is `*` where only a folder with code counts.
+        let own = own.strip_suffix("/src/..").unwrap_or(own);
+        let mut names = path.iter();
+        let is_like = own
+            .split('/')
+            .all(|own| names.next().is_some_and(|name| own == "*" || name.to_str() == Some(own)));
+        is_like && names.next().is_none()
+    })
 }
 
 /// The SDK of the repository we stand in.
@@ -202,6 +224,15 @@ mod tests {
 
     #[test]
     fn one_outside_the_repository_gets_the_sdk_from_the_web() {
-        assert!(manifest(Path::new("Z:/nowhere")).contains(SDK));
+        assert!(manifest(Path::new("Z:/nowhere"), "my-page").contains(SDK));
+    }
+
+    #[test]
+    fn one_belongs_to_the_workspace_that_takes_its_folder_in() {
+        let own = "[workspace]\nmembers = [\n  \"*/src/..\",\n  \"examples/*\", \"one/two\",\n]\n";
+        let takes = |path: &str| takes_in(own, Path::new(path));
+        assert!(takes("my-page") && takes("examples/my-page") && takes("one/two"));
+        assert!(!takes("one/three") && !takes("target/tmp/my-page"));
+        assert!(!takes_in("[workspace]\n", Path::new("my-page")));
     }
 }

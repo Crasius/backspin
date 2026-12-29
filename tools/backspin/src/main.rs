@@ -79,6 +79,10 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result {
     let (command, rest) = args.split_first().map_or(("help", args), |(own, rest)| (own, rest));
+    if rest.iter().any(|own| own == "--help" || own == "-h") {
+        say(HELP);
+        return Ok(());
+    }
     if command == "new" {
         return create::create(rest);
     }

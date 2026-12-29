@@ -1,7 +1,8 @@
 //! The keys of what add-ons add: their actions, their pages and their menu entries that have one.
 //! This is the one place that says who has a key; every surface reads it from the contribution
 //! ([`Places::set_keys`]), and the settings' page Keys shows and changes it
-//! ([`ui_settings::AddonKey`]).
+//! ([`ui_settings::AddonKey`]). What came with Backspin has fixed keys like the library's own, and
+//! no row there.
 //!
 //! - **Backspin's own keys win**, the ones the user set and the fixed ones. An action runs on every
 //!   page and a page opens from every other, so all of them are taken for those; a menu entry's key
@@ -9,8 +10,8 @@
 //! - **Then what the user chose, the latest first**, then what the add-ons ask for in their order.
 //!   Who comes second has no key, and its row says who uses it, until the user decides.
 //! - **What is one thing to the user has one key**: pieces of an add-on that say they do the same
-//!   ([`Contribution::action`]), a menu's entry and the command beside it. Never by the words shown:
-//!   two actions can read alike in one language and not in the next.
+//!   ([`Contribution::action`]), a menu's entry and the command beside it. Never by the words
+//!   shown: two actions can read alike in one language and not in the next.
 //! - Two that stand only in different games never meet, so both may have the same key.
 //!
 //! The choice is kept as the contract writes keys, by the action's name; an empty one is "no key".
@@ -28,7 +29,6 @@ use ui_settings::AddonKey;
 use ui_settings::logic::hotkeys;
 use ui_theme::keys::virtual_key;
 
-use super::manage::details::piece_key;
 use crate::app::App;
 
 /// The keys the app reads on the wall and on every page.
@@ -80,7 +80,6 @@ const PLAYER: [(Modifiers, Key); 10] = [
 #[derive(Clone, PartialEq)]
 struct Seen {
     own: HotkeySettings,
-    hidden: Vec<String>,
     chosen: Vec<(String, String)>,
     refused: Option<(String, String)>,
     language: &'static str,
@@ -99,6 +98,8 @@ pub struct Keys {
 struct Line {
     /// What it does, `add-on/action`: the user's choice hangs on it.
     id: String,
+    /// The add-on came with Backspin (module doc).
+    is_ours: bool,
     addon_name: String,
     title: String,
     /// Its pieces, `add-on/piece`.
@@ -121,6 +122,11 @@ impl Line {
     }
 }
 
+/// How the user's choice names a piece.
+fn piece_key(addon: &str, piece: &str) -> String {
+    format!("{addon}/{piece}")
+}
+
 /// Before the settings draw: who has which key, when something of it changed (`is_new`: the
 /// add-ons did).
 pub fn follow(app: &mut App, is_new: bool) {
@@ -129,7 +135,6 @@ pub fn follow(app: &mut App, is_new: bool) {
     let tag = language().tag;
     let is_same = app.host.keys.seen.as_ref().is_some_and(|seen| {
         seen.own == *own
-            && seen.hidden == state.hidden_pieces
             && seen.chosen == state.addon_keys
             && seen.refused == app.host.keys.refused
             && seen.language == tag
@@ -138,7 +143,7 @@ pub fn follow(app: &mut App, is_new: bool) {
         return;
     }
     let addons = app.host.places.addons();
-    let lines = lines(&addons, &state.hidden_pieces, &state.addon_keys, own);
+    let lines = lines(&addons, &state.addon_keys, own);
     let mut keys = HashMap::new();
     for line in &lines {
         for piece in &line.pieces {
@@ -146,7 +151,7 @@ pub fn follow(app: &mut App, is_new: bool) {
         }
     }
     let refused = app.host.keys.refused.clone();
-    let shown = lines.iter().map(|line| AddonKey {
+    let shown = lines.iter().filter(|line| !line.is_ours).map(|line| AddonKey {
         id: line.id.clone(),
         label: line.title.clone(),
         addon: line.addon_name.clone(),
@@ -158,14 +163,8 @@ pub fn follow(app: &mut App, is_new: bool) {
         },
     });
     let shown = shown.collect();
-    let seen = Seen {
-        own: own.clone(),
-        hidden: state.hidden_pieces.clone(),
-        chosen: state.addon_keys.clone(),
-        refused,
-        language: tag,
-    };
-    app.settings.set_addon_keys(shown);
+    let seen = Seen { own: own.clone(), chosen: state.addon_keys.clone(), refused, language: tag };
+    app.settings.added().set_keys(shown);
     app.host.places.set_keys(keys);
     app.host.keys.seen = Some(seen);
     app.host.keys.lines = lines;
@@ -173,7 +172,7 @@ pub fn follow(app: &mut App, is_new: bool) {
 
 /// After the settings drew: the key the user gave a line, or took from it.
 pub fn take(app: &mut App) {
-    let Some((id, key)) = app.settings.take_addon_key() else { return };
+    let Some((id, key)) = app.settings.added().take_key() else { return };
     let Some(line) = app.host.keys.lines.iter().find(|line| line.id == id) else { return };
     let own = &app.settings.settings().hotkeys;
     let refused = key.and_then(|key| match taken(own, key, line.is_everywhere) {
@@ -220,21 +219,13 @@ fn asked(all: &[Contribution], piece: &Contribution) -> Option<Hotkey> {
 }
 
 /// Every thing with a key of the add-ons that are on, in their order, and who has it (module doc).
-fn lines(
-    addons: &[AddonState],
-    hidden: &[String],
-    chosen: &[(String, String)],
-    own: &HotkeySettings,
-) -> Vec<Line> {
+fn lines(addons: &[AddonState], chosen: &[(String, String)], own: &HotkeySettings) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     for addon in addons.iter().filter(|addon| addon.is_on) {
         let id = &addon.package.id;
         for piece in &addon.package.setup.contributions {
             let Some(asked) = asked(&addon.package.setup.contributions, piece) else { continue };
             let name = piece_key(id, &piece.id);
-            if hidden.contains(&name) {
-                continue;
-            }
             let title = if piece.title.is_empty() { &addon.package.name } else { &piece.title };
             let is_everywhere = matches!(piece.place, Place::Command | Place::Page);
             let action = piece_key(id, piece.action());
@@ -250,6 +241,7 @@ fn lines(
             }
             lines.push(Line {
                 id: action,
+                is_ours: addon.is_ours,
                 addon_name: addon.package.name.clone(),
                 title: title.clone(),
                 pieces: vec![name],
@@ -306,7 +298,7 @@ mod tests {
     fn said(addons: &[AddonState], chosen: &[(&str, &str)]) -> Vec<String> {
         let chosen: Vec<_> =
             chosen.iter().map(|(piece, key)| ((*piece).to_owned(), (*key).to_owned())).collect();
-        let lines = lines(addons, &[], &chosen, &HotkeySettings::default());
+        let lines = lines(addons, &chosen, &HotkeySettings::default());
         let said = lines.iter().map(|line| {
             let key = line.key.and_then(text::written).unwrap_or_default();
             let used = line.used_by.as_ref().map(|(_, name)| format!(" used by {name}"));

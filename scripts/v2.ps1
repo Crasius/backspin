@@ -2,7 +2,7 @@
 #
 #   pwsh -File scripts/v2.ps1                 build what changed, then start the app
 #   pwsh -File scripts/v2.ps1 -Recorder       its recorder too
-#   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew: the invented library, no settings
+#   pwsh -File scripts/v2.ps1 -NewLibrary     begin anew with the invented library
 #   pwsh -File scripts/v2.ps1 -NoStart        only build
 #
 # Everything lies in `dist\v2`: the programs, and every add-on of `addons\` as a package in

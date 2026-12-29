@@ -1,5 +1,6 @@
 //! The page's part of the input rows: the keyboards with analog keys the recorder found, for the
-//! line under "Record press depth", and the switches of the layers over the clips the Viewer changed.
+//! line under "Record press depth", and the switches of the layers over the clips the Viewer
+//! changed.
 
 use bsp_i18n::{Text, text};
 use bsp_ipc::Command;

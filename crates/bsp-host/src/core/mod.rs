@@ -52,7 +52,7 @@ use asks::Ask;
 use clients::Open;
 use interfaces::Call;
 use operations::Opened;
-use packages::clear_folder;
+
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -340,8 +340,8 @@ impl Core {
         }
         self.end_storages(events);
         // Whatever still runs ends with this program.
-        for (id, folder) in std::mem::take(&mut self.removed) {
-            clear_folder(&id, &folder);
+        for folder in std::mem::take(&mut self.removed).into_values() {
+            bsp_store::packages::sweep_package(&folder);
         }
     }
 

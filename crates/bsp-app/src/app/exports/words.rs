@@ -334,8 +334,8 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
             plain(decoder_sentence(why), &[Act::ShowInFolder])
         }
         Fault::Worker(ExportFailure::Source) => plain(t!("exports.source"), &[Act::ShowInFolder]),
-        // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch: these reach the card only from a
-        // worker of another version.
+        // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch:
+        // these reach the card only from a worker of another version.
         Fault::Worker(
             ExportFailure::FullChroma
             | ExportFailure::Job

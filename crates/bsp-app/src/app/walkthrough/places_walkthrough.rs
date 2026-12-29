@@ -1,11 +1,11 @@
 //! The storages where the user meets them outside their own pages, against storages in
-//! memory and a host the test plays. On Settings, Storage: "Where clips go" lists what is installed and never says "add-on";
-//! a pick switches the place on, opens its page and holds after a restart; a place that was on goes
-//! off unless clips are only there, and then the toast says why it stays; two places on, one that
-//! ended, one that cannot run and none installed at all each read true. In the quick
-//! settings: the used space, the full storage, no row without a space, a row's click, and rows that
-//! stand still when a status arrives. With `BSP_SHOTS` set, both surfaces in both palettes at a
-//! small and a normal window.
+//! memory and a host the test plays. On Settings, Storage: "Where clips go" lists what is installed
+//! and never says "add-on"; a pick switches the place on, opens its page and holds after a restart;
+//! a place that was on goes off unless clips are only there, and then the toast says why it stays;
+//! two places on, one that ended, one that cannot run and none installed at all each read true. In
+//! the quick settings: the used space, the full storage, no row without a space, a row's click, and
+//! rows that stand still when a status arrives. With `BSP_SHOTS` set, both surfaces in both
+//! palettes at a small and a normal window.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

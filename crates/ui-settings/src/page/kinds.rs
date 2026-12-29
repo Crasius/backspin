@@ -12,8 +12,8 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::Spawner;
 
 use super::addons::PlaceAsked;
-use crate::disk::drive::DriveCheck;
-use crate::disk::free::FreeSpace;
+use crate::drive::DriveCheck;
+use crate::free::FreeSpace;
 use crate::playback::PlaybackProbe;
 
 /// What the page starts from.
@@ -143,9 +143,6 @@ pub enum Action {
     ShowFile(PathBuf),
     /// Open this page and empty the search (a search result's Open).
     Open(Page),
-    /// Open what an add-on has at this place of the rows the shell gave
-    /// ([`super::SettingsPage::set_addon_rows`]) and empty the search.
-    OpenAddon(usize),
     /// Start the recorder: Add a game needs it for a program file.
     StartRecorder,
     /// Open this web page in the default browser (`ui_base::platform::open_link`): About's
@@ -158,14 +155,6 @@ pub enum Action {
     Place(PlaceAsked),
     /// Open the page with "Move clips": the search found it.
     MoveClips,
-    /// General's "Colours": the look at this place of [`Looks::names`], or Backspin's own.
+    /// General's "Colours": the look at this place of [`super::Looks::names`], or Backspin's own.
     Look(Option<usize>),
-}
-
-/// The looks add-ons bring, as the shell knows them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Looks {
-    pub names: Vec<String>,
-    /// The place of the one the app wears; `None` is Backspin's own.
-    pub worn: Option<usize>,
 }

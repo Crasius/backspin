@@ -41,7 +41,6 @@
 //! - **The end card** (`full`): the Viewer in full screen that stops on the clip's last frame
 //!   shows it; its countdown or Play next opens the next clip playing.
 
-use bsp_model::collection::Edit;
 use bsp_model::time::TimeSpan;
 use egui::{Context, Event, Id};
 use ui_player::{Listening, Player, PlayerState, Speed};
@@ -89,13 +88,6 @@ pub(super) enum Intent {
     Loop(bool),
     /// The Name field's text, left or confirmed.
     RenameTo(String),
-    /// A tag added (`true`) or taken off.
-    Tag(String, bool),
-    BatchTags(String),
-    Membership(Edit),
-    CreateCollection(String),
-    FindTags,
-    Undo,
     Favourite(bool),
     CopyFile,
     /// The Viewer's picture dragged: the clip's file leaves as a file drag.
@@ -232,20 +224,9 @@ pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
     };
     let is_viewer = editor.mode == Mode::Viewer;
     let intents = &mut editor.intents;
-    if is_viewer
-        && session.organizer.undo.is_some()
-        && focus != Focus::Text
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z))
-    {
-        intents.push(Intent::Undo);
-    }
     ctx.input_mut(|input| {
         input.events.retain(|event| {
             let typed = match event {
-                Event::Text(text) if text == "#" && is_viewer && focus != Focus::Text => {
-                    intents.push(Intent::FindTags);
-                    return false;
-                }
                 Event::Text(text) => keys::typed(text, focus),
                 // Ctrl+C reaches egui as a copy: in the Viewer it copies the clip's file
                 // (`Action::CopyFile`); a text field copies its own text.
@@ -313,10 +294,6 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::AskCut => files::ask_cut(editor),
             Intent::ConfirmCut => files::cut(editor),
             Intent::RenameTo(title) => files::rename(editor, &title),
-            Intent::Tag(tag, is_added) => {
-                files::tags(editor, std::iter::once(tag.as_str()), is_added);
-            }
-            Intent::BatchTags(tags) => files::tags(editor, tags.split([',', ';', '\n']), true),
             Intent::Favourite(is_favourite) => files::favourite(editor, is_favourite),
             Intent::SaveNew => files::save_new(editor),
             Intent::Back => mode::back(editor),
@@ -325,17 +302,6 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
                 editor.actions.extend(clip.map(EditorAction::TryUploadAgain));
             }
             Intent::Fullscreen => editor.fullscreen.set(!editor.fullscreen.is_on),
-            Intent::FindTags => organize(editor, true),
-            Intent::Membership(edit) => membership(editor, edit, true),
-            Intent::CreateCollection(path) => {
-                if let Some(session) = editor.session.as_mut() {
-                    session.organizer.undo = None;
-                    editor
-                        .actions
-                        .push(EditorAction::CreateCollection { clip: session.entry.id, path });
-                }
-            }
-            Intent::Undo => undo(editor),
             Intent::ShowInFolder
             | Intent::OpenFolder
             | Intent::Reopen
@@ -349,33 +315,6 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
     // The vector keeps its room for the next frame.
     editor.intents = intents;
     overlay::tick(editor, ctx);
-}
-
-fn organize(editor: &mut Editor, tags: bool) {
-    if let Some(session) = editor.session.as_mut() {
-        if editor.fullscreen.is_on {
-            editor.fullscreen.set(false);
-        }
-        editor.mode = Mode::Viewer;
-        session.organizer.open(tags);
-    }
-}
-
-fn undo(editor: &mut Editor) {
-    match editor.session.as_mut().and_then(|s| s.organizer.undo.take()) {
-        Some(super::viewer::Undo::Tags(tags)) => files::set_tags(editor, tags),
-        Some(super::viewer::Undo::Membership(edit)) => membership(editor, edit, false),
-        None => {}
-    }
-}
-
-/// Queue one change and keep the inverse edit for Undo.
-fn membership(editor: &mut Editor, edit: Edit, remember: bool) {
-    if let Some(session) = editor.session.as_mut() {
-        session.organizer.undo =
-            remember.then(|| super::viewer::Undo::Membership(super::viewer::reverse(edit)));
-        editor.actions.push(EditorAction::Membership { clip: session.entry.id, edit });
-    }
 }
 
 /// F toggles the clip's star.
@@ -455,7 +394,6 @@ fn run(editor: &mut Editor, command: Command) {
         Command::Favourite => turn_favourite(editor),
         Command::Trim => mode::trim(editor),
         Command::Overlay => overlay::toggle(editor),
-        Command::Collect => organize(editor, false),
         Command::Export => presets::open(editor),
 
         Command::SetIn | Command::SetOut | Command::Delete | Command::Save => {}
@@ -492,7 +430,7 @@ fn listen(player: &mut Player, command: Command) {
 }
 
 /// Escape (module doc): the first of the full-screen sheet and popups, the overlay's drag and
-/// inspector, a drag, a tag or collection search, full-screen Trim, full screen and the page.
+/// inspector, a drag, full-screen Trim, full screen and the page.
 fn escape(editor: &mut Editor) {
     if editor.full.escape() {
         return;
@@ -510,10 +448,6 @@ fn escape(editor: &mut Editor) {
         if editor.mode == Mode::Viewer {
             editor.player.seek(drag.position);
         }
-        return;
-    }
-    if session.organizer.picking() {
-        session.organizer.close();
         return;
     }
     if editor.fullscreen.is_on {

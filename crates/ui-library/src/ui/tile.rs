@@ -177,10 +177,6 @@ pub(super) enum Ask {
     Details,
     /// The details panel with its name field focused (F2, Rename).
     Rename,
-    /// The details panel with its tag field focused (T, Add tag).
-    AddTag,
-    /// The quick add of collections for the clip, or the selection it is in (C).
-    AddToCollection,
     Trim,
     /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
     Split,
@@ -234,7 +230,7 @@ pub(super) struct Out {
     /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
     /// their entries.
     pub wants_offers: bool,
-    /// A drag of the tile started: its clips go onto the page's drag (`super::collections`).
+    /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
 }
@@ -263,7 +259,7 @@ pub(super) fn show(
             Thumb::Failed(_) | Thumb::Ready { .. } | Thumb::Loading => None,
         };
         // A tile that cannot play takes clicks for its menu, but no focus: its button does.
-        // A tile that can play drags its clip (or the selection) onto the collections rail.
+        // A tile that can play drags its clip (or the selection) onto the rail or out of the window.
         let sense = if broken.is_some() { Sense::CLICK } else { Sense::click_and_drag() };
         let response = ui.interact(tile.rect, id, sense);
         response.widget_info(|| {
@@ -562,8 +558,6 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
         (Key::F, Ask::Favourite(!is_starred(tile))),
         (Key::F2, Ask::Rename),
         (Key::I, Ask::Details),
-        (Key::T, Ask::AddTag),
-        (Key::C, Ask::AddToCollection),
         (Key::Delete, Ask::Delete),
     ]
     .into_iter()

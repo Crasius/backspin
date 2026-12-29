@@ -90,7 +90,6 @@ fn wrote(
     toasts: &mut Toasts,
     now: f64,
 ) {
-    let more_tags = op == OpKind::Tags && editor.writes.tags_queued(id);
     editor.writes.finished(id, &result, (&editor.env.spawner, &editor.done));
     let is_open = editor.session.as_ref().is_some_and(|session| session.entry.id == id);
     let title = editor.session.as_ref().filter(|_| is_open).map(|session| session.title.clone());
@@ -107,9 +106,7 @@ fn wrote(
         }
         Ok(Written::Entry(entry)) => {
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
-                if !more_tags {
-                    session.settled(op);
-                }
+                session.settled(op);
                 session.updated(ClipEntry::clone(&entry));
                 match op {
                     OpKind::Overlay => overlay::settled(session, true),
@@ -146,7 +143,6 @@ fn wrote(
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
                 session.settled(op);
-                session.pending_tags = None;
                 match op {
                     OpKind::Overlay => overlay::settled(session, false),
                     OpKind::RemoveInput => overlay::removed(session, false),
@@ -171,9 +167,6 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         }
         OpKind::Cut => {
             t!("not_changed.trim", open = is_open, title = title, reason = reason)
-        }
-        OpKind::Tags => {
-            t!("not_changed.tags", open = is_open, title = title, reason = reason)
         }
         OpKind::Label => {
             t!("not_changed.label", open = is_open, title = title, reason = reason)

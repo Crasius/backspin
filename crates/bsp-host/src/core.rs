@@ -644,12 +644,6 @@ impl Core {
                 *own.write().unwrap_or_else(PoisonError::into_inner) = language;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
-            // Nobody reads it: the source starts over with a baseline.
-            ToHost::Heard { ask, game, .. } => {
-                let result = Err(fault(FaultKind::Missing, format!("no add-on reads {game}")));
-                self.send(client, &FromHost::Read { ask, result });
-            }
-            ToHost::Running(_) | ToHost::Saved(_) | ToHost::Began(_) | ToHost::Ended { .. } => {}
         }
     }
 

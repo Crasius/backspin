@@ -191,7 +191,9 @@ pub fn run_library_actions(
             Action::Recode { clips, template } => super::recodes::ask(app, ctx, &clips, template),
             // The next open compares the editor's clip with the library's and reloads it; a
             // clip whose video is not here loads nothing ahead.
-            Action::Favourite(clip, _) | Action::Rename(clip, _) => app.host.clips_changed(&[clip]),
+            Action::Favourite(clip, _) | Action::Rename(clip, _) | Action::InputRemoved(clip) => {
+                app.host.clips_changed(&[clip]);
+            }
             Action::Prefetch(_) => {}
         }
     }
@@ -358,6 +360,7 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
+            EditorAction::OpenPage(addon, page) => super::host::open_page(app, ctx, (&addon, &page)),
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }

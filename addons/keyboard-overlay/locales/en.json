@@ -12,7 +12,7 @@
   "settings": {
     "keys": {
       "name": "Keys",
-      "hint": "Pick your own on the page Key overlay."
+      "hint": "Pick, move and name your own on the page Key overlay."
     },
     "look": "Look",
     "percent": {
@@ -95,7 +95,12 @@
   },
   "page": {
     "how": "Click a key to show or hide it.",
-    "mouse": "Mouse"
+    "mouse": "Mouse",
+    "which": "Which keys",
+    "arrange": "Arrange them",
+    "how_to_arrange": "Click a key to move it, to size it or to change what it says.",
+    "words": "Your own words",
+    "put_back": "Put it back"
   },
   "mouse": {
     "left": "Left",

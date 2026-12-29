@@ -17,4 +17,3 @@ workspace = true
 
 [dependencies]
 backspin.workspace = true
-serde.workspace = true

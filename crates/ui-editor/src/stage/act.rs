@@ -115,6 +115,8 @@ pub(super) enum Intent {
     Back,
     /// The header's "Try again" on the clip's failed upload.
     TryUploadAgain,
+    /// A settings page of an add-on ([`EditorAction::OpenPage`]).
+    OpenPage(String, String),
     /// Trim's Cancel: the points the user set are dropped.
     Cancel,
     /// Trim's "Save as new clip".
@@ -297,6 +299,9 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::Favourite(is_favourite) => files::favourite(editor, is_favourite),
             Intent::SaveNew => files::save_new(editor),
             Intent::Back => mode::back(editor),
+            Intent::OpenPage(addon, page) => {
+                editor.actions.push(EditorAction::OpenPage(addon, page));
+            }
             Intent::TryUploadAgain => {
                 let clip = editor.session.as_ref().map(|session| session.entry.id);
                 editor.actions.extend(clip.map(EditorAction::TryUploadAgain));
@@ -439,7 +444,7 @@ fn escape(editor: &mut Editor) {
         return;
     }
     let Some(session) = editor.session.as_mut() else { return };
-    if overlay::escape(session, &mut editor.overlay_defaults) {
+    if session.looks.close() || overlay::escape(session, &mut editor.overlay_defaults) {
         return;
     }
     if let Some(drag) = session.drag.take() {

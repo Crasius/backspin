@@ -659,4 +659,6 @@ fn a_part_of_a_board_is_dragged_to_a_free_place_and_goes_back_from_a_taken_one()
     harness.get_by_label("book").click();
     harness.run();
     assert_eq!(done(&harness), [(1, Value::Picked("book".into(), true))]);
+    let book = harness.get_by_label("book");
+    assert!(book.accesskit_node().is_focused(), "the arrows move the one clicked");
 }

@@ -249,6 +249,10 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
         let is_picked = part.key == *picked;
         let place = (part, before, is_picked);
         let (turn, response) = handled(ui, (id, part_id(part)), place, (&field, &ground), &others);
+        // The arrows go on where the pointer left off.
+        if response.clicked() || response.drag_started() {
+            response.request_focus();
+        }
         if (response.clicked() || response.drag_started() || response.gained_focus()) && !is_picked
         {
             d.act(node, On::Pick, Value::Picked(part.key.clone(), true));

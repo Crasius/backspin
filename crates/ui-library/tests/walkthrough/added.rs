@@ -19,7 +19,7 @@ use bsp_media::RgbaImage;
 use bsp_model::game::GameId;
 use bsp_model::settings::Theme;
 use bsp_store::library::picture;
-use egui::accesskit::Role;
+use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, MouseWheelUnit, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -523,6 +523,22 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
     let mut shown = order(&harness);
     shown.sort_by_key(|id| by_time.iter().position(|known| known == id));
     assert_eq!(shown[..], by_time[..shown.len()], "and nothing left out");
+}
+
+#[test]
+fn all_clips_is_lit_only_when_nothing_narrows_the_wall_and_takes_away_what_does() {
+    let filter = Filter { search: "round".to_owned(), ..only(LEAGUE) };
+    let (mut harness, _host, _scratch) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
+    let is_lit = |harness: &Harness<'_, App>| {
+        let line = harness.get_by_label_contains("All clips, ");
+        line.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(!is_lit(&harness));
+    harness.get_by_label_contains("All clips, ").click();
+    settle(&mut harness);
+    assert!(is_lit(&harness));
+    let said = headings(&harness);
+    assert!(said.iter().any(|said| said == "Today, 21 clips"), "{said:?}");
 }
 
 #[test]

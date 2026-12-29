@@ -93,10 +93,12 @@ pub(in crate::ui) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &m
     });
 }
 
-/// All clips with the library's count; lit while the wall shows them all.
+/// All clips with the library's count; lit while the wall shows them all, so not under a filter or
+/// a search. A click takes away whatever narrows the wall.
 fn all_clips(ui: &mut Ui, page: &mut Page<'_>) {
     let palette = theme::palette(ui.ctx());
-    let is_on = page.state.added.scope.is_none();
+    let is_narrowed = page.filter.is_scoped() || page.filter.is_searching();
+    let is_on = page.state.added.scope.is_none() && !is_narrowed;
     let space = ui.allocate_space(vec2(ui.available_width(), ROW)).1;
     let rect = space.shrink2(vec2(SIDE, 0.0));
     let id = egui::Id::unique("library rail all clips");
@@ -121,7 +123,7 @@ fn all_clips(ui: &mut Ui, page: &mut Page<'_>) {
     ui.painter().galley(at(end, count.size().y), count, palette.text_secondary);
     focus::ring_inside(ui, &response, rect, tokens::RADIUS_SMALL);
     if response.clicked() && !is_on {
-        scope::leave(page);
+        scope::show_all(page);
         ui.ctx().request_repaint();
     }
 }

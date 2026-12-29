@@ -300,11 +300,12 @@ fn with_rail((host, mut addons): Added) -> Added {
     (host, addons)
 }
 
+fn stat(value: &str, label: &str) -> Node {
+    Node::from(Kind::Stat { value: value.to_owned(), label: label.to_owned() })
+}
+
 /// VALORANT's match in one line under a heading of its own, as its wall alone shows it.
 fn with_own((host, addons): Added) -> Added {
-    let stat = |value: &str, label: &str| {
-        Node::from(Kind::Stat { value: value.to_owned(), label: label.to_owned() })
-    };
     let mut row = Node::from(Kind::Row);
     row.look.gap = Some(Space::Large);
     row.children =
@@ -707,4 +708,24 @@ fn ctrl_b_closes_and_opens_the_rail_only_while_an_add_on_has_a_place_in_it() {
     let (mut plain, ..) = stage(Theme::Dark, BOARD);
     press(&mut plain);
     assert!(plain.state().library.is_rail_open(), "nothing to close");
+}
+
+#[test]
+fn headings_of_their_own_may_show_the_same_pictures_and_words() {
+    let (host, addons) = host();
+    let heading = || {
+        let item = || {
+            let mut item = Node::from(Kind::Picture(Picture::Asset("Luden's Echo".to_owned())));
+            (item.look.width, item.look.height) = (Some(24.0), Some(24.0));
+            item
+        };
+        let mut row = Node::from(Kind::Row);
+        row.children = vec![item(), item(), stat("12 / 3 / 9", "Ahri")];
+        Heading { single_game_view: Some(row.into()), ..Heading::default() }
+    };
+    let own = vec![group("m1", [2, 3, 4], heading()), group("m2", [5, 6], heading())];
+    host.show("league", "wall", About::Library(LEAGUE.to_owned()), Content::Groups(own));
+    // `settle` looks for ids used twice.
+    let (harness, ..) = stage_of((host, addons), only(LEAGUE), Theme::Dark, BOARD);
+    assert_eq!(harness.query_all_by_label_contains("12 / 3 / 9").count(), 2);
 }

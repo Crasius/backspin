@@ -97,20 +97,29 @@ pub fn support_rect(rect: Rect) -> Rect {
     )
 }
 
+/// What the sidebar shows beside the app's own sections.
+pub struct Pages<'a> {
+    /// The add-ons' pages, each with its title.
+    pub own: &'a [(Page, String)],
+    /// The search finds something of an add-on's, which the item Add-ons stands for.
+    pub finds_addons: bool,
+    /// The build asks for support.
+    pub asks_for_tips: bool,
+}
+
 /// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`
-/// and the add-ons' pages (`addon_pages`: each with its title), with the
-/// support link when the build `asks_for_tips`; what the user asked for.
+/// and `own`; what the user asked for.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
     current: Page,
     (query, found): (&mut String, &[Section]),
-    (addon_pages, asks_for_tips): (&[(Page, String)], bool),
+    own: &Pages<'_>,
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.deep);
     ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, palette.line));
-    let support = asks_for_tips.then(|| support_rect(rect));
+    let support = own.asks_for_tips.then(|| support_rect(rect));
     let bottom = support.map_or(rect.bottom() - PAD_BOTTOM, |link| link.top() - SUPPORT_GAP);
     let inner = Rect::from_min_max(
         pos2(rect.left() + PAD_SIDE, rect.top() + PAD_TOP),
@@ -136,7 +145,7 @@ pub fn show(
             let area = ScrollArea::vertical().id_salt("settings sidebar items");
             area.auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                if let Some(page) = pages(ui, (current, query, found), addon_pages, width) {
+                if let Some(page) = pages(ui, (current, query, found), own, width) {
                     picked = Some(page);
                 }
             });
@@ -153,7 +162,7 @@ pub fn show(
 fn pages(
     ui: &mut Ui,
     (current, query, found): (Page, &mut String, &[Section]),
-    addon_pages: &[(Page, String)],
+    own: &Pages<'_>,
     width: f32,
 ) -> Option<Page> {
     let palette = theme::palette(ui.ctx());
@@ -165,7 +174,7 @@ fn pages(
     for (label, page) in listed() {
         let is_found = match page {
             Page::Settings(section) => found.contains(&section),
-            _ => holds(label),
+            _ => own.finds_addons || holds(label),
         };
         if !is_found {
             continue;
@@ -186,7 +195,7 @@ fn pages(
             }
         }
     }
-    for (index, (page, title)) in addon_pages.iter().filter(|(_, title)| holds(title)).enumerate() {
+    for (index, (page, title)) in own.own.iter().filter(|(_, title)| holds(title)).enumerate() {
         ui.add_space(if index == 0 && shown > 0 { SEARCH_GAP } else { ITEM_GAP });
         shown += 1;
         if item(ui, (title, None), *page == current, width).clicked() && *page != current {

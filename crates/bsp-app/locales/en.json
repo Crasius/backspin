@@ -397,6 +397,8 @@
   },
   "addon": {
     "title": "Add-ons",
+    "reset": "Reset",
+    "reset_of": "Reset {name}",
     "about": "About {name}",
     "start_again": "Start again",
     "start_again_of": "Start {name} again",

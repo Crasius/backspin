@@ -74,7 +74,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, rows: &[(&'d Node, I
         for (node, id) in rows {
             let height = row_height(d, ui, (node, *id), ui.available_width());
             let was = d.setting.replace(words(node).0);
-            card.setting_of(ui, height, words(node), |ui| {
+            card.setting_of(ui, (height, false), words(node), |ui| {
                 if node.look.disabled_because.is_some() {
                     ui.disable();
                 }

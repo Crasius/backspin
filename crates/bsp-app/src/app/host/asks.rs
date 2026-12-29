@@ -23,7 +23,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use backspin_contract::encode;
 use backspin_contract::link::{About, ToHost};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
-use backspin_contract::package::{Setting, SettingKind};
+use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
@@ -40,8 +40,9 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
+use super::manage::values::Whose;
 use super::parts::AppParts;
-use super::{library_id, pages};
+use super::{library_id, pages, save};
 use crate::app::nav::{Move, Page};
 use crate::app::{App, actions};
 
@@ -63,8 +64,7 @@ pub struct Asks {
 enum Folder {
     /// An add-on that asked.
     Ask(u64),
-    /// A setting: the add-on and the setting's key.
-    Setting(String, String),
+    Setting(Whose),
     /// The user adds an add-on from elsewhere.
     Install,
 }
@@ -265,8 +265,8 @@ fn pick(app: &mut App, ctx: &Context, whom: Folder) {
 }
 
 /// Picks a folder for a setting of an add-on.
-pub fn pick_for(app: &mut App, ctx: &Context, addon: String, key: String) {
-    pick(app, ctx, Folder::Setting(addon, key));
+pub fn pick_for(app: &mut App, ctx: &Context, whose: Whose) {
+    pick(app, ctx, Folder::Setting(whose));
 }
 
 /// Picks the folder of an add-on from elsewhere.
@@ -289,9 +289,8 @@ fn take_folder(app: &mut App, now: f64) {
     let Some((whom, _)) = app.host.asks.folder.take() else { return };
     match (whom, picked) {
         (Folder::Ask(ask), picked) => app.host.places.answer(ask, Ok(encode(&picked))),
-        (Folder::Setting(id, key), Some(folder)) => {
-            let folder = backspin_contract::package::SettingValue::Text(folder);
-            app.host.places.save_settings(&id, ui_view::For::All, &[(key, Some(folder))].into());
+        (Folder::Setting(whose), Some(folder)) => {
+            save(&app.host, whose, Some(SettingValue::Text(folder)));
         }
         (Folder::Install, Some(path)) => app.host.places.send(ToHost::Install { path }),
         (Folder::Setting(..) | Folder::Install, None) => {}

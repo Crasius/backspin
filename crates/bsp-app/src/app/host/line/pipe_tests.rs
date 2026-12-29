@@ -114,6 +114,23 @@ fn nothing_a_lost_host_said_comes_after_it_was_forgotten() {
     assert!(places.take_asked().is_empty(), "its question");
 }
 
+/// Regression: what came was held against the line there was before the old notices were passed over,
+/// so the Welcome of a host that connected meanwhile was thrown away with them.
+#[test]
+fn a_new_hosts_welcome_comes_through_while_the_old_notices_are_passed_over() {
+    let line = AtomicU64::new(NO_LINE);
+    let welcome = || FromHost::Welcome { contract: CONTRACT, addons: Vec::new() };
+    let old = (0..3).map(|_| Said { line: 1, message: welcome() });
+    let connects = std::iter::from_fn(|| {
+        line.store(2, Ordering::Release);
+        None
+    });
+    let new = [welcome(), FromHost::Jobs(Vec::new())].map(|message| Said { line: 2, message });
+    let mut said = old.chain(connects).chain(new);
+    assert_eq!(next(&mut said, &line), Some(welcome()));
+    assert_eq!(next(&mut said, &line), Some(FromHost::Jobs(Vec::new())), "there was one");
+}
+
 /// Each host numbers its questions from the start, so an answer meant for the one before would
 /// answer another question.
 #[test]

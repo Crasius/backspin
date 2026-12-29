@@ -143,6 +143,9 @@ pub enum Action {
     ShowFile(PathBuf),
     /// Open this page and empty the search (a search result's Open).
     Open(Page),
+    /// Open what an add-on has at this place of the rows the shell gave
+    /// ([`super::SettingsPage::set_addon_rows`]) and empty the search.
+    OpenAddon(usize),
     /// Start the recorder: Add a game needs it for a program file.
     StartRecorder,
     /// Open this web page in the default browser (`ui_base::platform::open_link`): About's

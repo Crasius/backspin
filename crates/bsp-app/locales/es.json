@@ -397,6 +397,8 @@
   },
   "addon": {
     "title": "Add-ons",
+    "reset": "Restablecer",
+    "reset_of": "Restablecer {name}",
     "about": "Acerca de {name}",
     "start_again": "Volver a iniciar",
     "start_again_of": "Volver a iniciar {name}",

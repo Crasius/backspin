@@ -8,18 +8,20 @@ use std::cell::Cell;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
 use backspin_contract::op::{ClipOp, Op, Target};
-use backspin_contract::package::{self, Package, Permission};
+use backspin_contract::package::{self, Package, Permission, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
 use bsp_model::clip::{Layers, overlay};
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LayerSettings, Theme};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
+use ui_settings::GameTab;
 use ui_theme::test_support::shots;
-use ui_view::{Pictures, Shown};
+use ui_view::{Pictures, Shown, form};
 
 use super::{Clip, FakeRecorder, Stage, World, shots_on};
 use crate::app::exports::layers::NoLayers;
@@ -316,6 +318,82 @@ fn looks(recorder: &FakeRecorder) -> usize {
     recorder.commands().iter().filter(|own| **own == bsp_ipc::Command::ReloadSettings).count()
 }
 
+/// Opens the page of `game` in the settings.
+fn of_game(stage: &mut Stage, game: &str) {
+    let settings = &mut stage.harness.state_mut().settings;
+    ui_settings::quick::open_game(settings, &GameId::new(game), GameTab::Recording);
+    stage.settle();
+}
+
+/// A game's page has the settings of add-ons a game can have too, says which are the game's own and
+/// lets go of them; without any the tab is not there.
+#[test]
+fn a_games_page_has_the_settings_of_add_ons_for_it() {
+    let host = FakeHost::new(fake::addons());
+    let mut stage = start("host-per-game", &host, &UiState::default());
+    stage.open(Page::Settings(Section::Games));
+    of_game(&mut stage, "cs2");
+    click(&mut stage, Role::Tab, "Add-ons");
+    assert!(stage.harness.query_by_label("Highlights, Each clip").is_some());
+    assert!(stage.harness.query_by_label("Order").is_none(), "a setting that is one for all games");
+    assert!(stage.harness.query_by_label("Reset At most").is_none(), "nothing of its own yet");
+    let longest = |host: &FakeHost| {
+        let addons = host.addons();
+        let addon = addons.iter().find(|own| own.package.id == "highlights").unwrap();
+        let of = |game| form::standing(addon, game, None)["longest_clip"].clone();
+        [of(Some("cs2")), of(None)]
+    };
+    click(&mut stage, Role::Button, "Raise At most");
+    assert_eq!(longest(&host), [9.0, 8.0].map(SettingValue::Number), "for this game alone");
+    stage.audit("a game's settings of add-ons");
+    click(&mut stage, Role::Button, "Reset At most");
+    assert_eq!(longest(&host), [8.0, 8.0].map(SettingValue::Number), "the one for all again");
+    assert!(stage.harness.query_by_label("Reset At most").is_none());
+    stage.open(Page::Addons);
+    switch(&mut stage, "Highlights");
+    stage.open(Page::Settings(Section::Games));
+    of_game(&mut stage, "cs2");
+    assert!(stage.harness.query_by_role_and_label(Role::Tab, "Add-ons").is_none(), "none is on");
+}
+
+/// The settings' search finds an add-on's key, one of its settings and its page in the settings,
+/// also while the Add-ons page stands there, and leads to each.
+#[test]
+fn the_settings_search_finds_the_keys_and_the_settings_of_add_ons() {
+    let mut all = fake::addons();
+    all.iter_mut().filter(|own| own.package.id == "cloud-s3").for_each(|own| own.is_on = true);
+    let host = FakeHost::new(all);
+    let mut stage = start("host-search", &host, &UiState::default());
+    stage.open(Page::Addons);
+    let search = |stage: &mut Stage, words: &str| {
+        stage.harness.state_mut().settings_query = words.to_owned();
+        stage.settle();
+    };
+    let has = |stage: &Stage, role, name: &str| {
+        stage.harness.query_by_role_and_label(role, name).is_some()
+    };
+    search(&mut stage, "highlight film");
+    assert!(has(&stage, Role::Label, "Keys, Add-ons"), "the key stands among the results");
+    assert!(has(&stage, Role::Button, "Keys"), "and its page in the sidebar");
+    assert!(!has(&stage, Role::Button, "Recording"));
+    stage.audit("the search's results of add-ons");
+    search(&mut stage, "webhooks");
+    assert!(has(&stage, Role::Button, "Add-ons"), "the sidebar's item");
+    click(&mut stage, Role::Button, "Open Add-ons for Address of your channel");
+    let Page::OneAddon(slot) = stage.page() else { panic!("the page of the add-on") };
+    assert_eq!(stage.harness.state().host.name_of(slot).0, "discord");
+    assert!(stage.harness.state().settings_query.is_empty(), "the search is over");
+    search(&mut stage, "own storage");
+    let pages = stage.harness.query_all_by_label("Open Add-ons for Your own storage");
+    assert_eq!(pages.count(), 2, "the add-on and its page");
+    stage.harness.get_all_by_label("Open Add-ons for Your own storage").last().unwrap().click();
+    stage.settle();
+    let Page::OwnSettings(slot) = stage.page() else { panic!("its page in the settings") };
+    assert_eq!(stage.harness.state().host.name_of(slot), ("cloud-s3", "settings"));
+    search(&mut stage, "zzz");
+    assert!(stage.harness.query_by_label_contains("No setting matches").is_some());
+}
+
 /// Regression: only games counted, so the first add-on that works in the background left the
 /// recorder without its host until the settings were saved.
 #[test]
@@ -329,6 +407,25 @@ fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
         switch(&mut stage, "Matches");
         stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == times);
     }
+}
+
+/// Regression: the switch counted as soon as the user pressed it, so with another notice in between
+/// the recorder read the old choices, and nothing followed once the host had kept the new one.
+#[test]
+fn the_recorder_looks_again_once_the_host_confirmed_the_switch() {
+    let host = FakeHost::new(vec![working_alone()]);
+    let mut stage = start("host-needs-confirmed", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.open(Page::Addons);
+    host.hold();
+    switch(&mut stage, "Matches");
+    host.jobs(Vec::new());
+    stage.settle();
+    assert!(stage.harness.state().host.places.addons()[0].is_on, "the user sees it at once");
+    assert_eq!(looks(&stage.world.recorder), 0, "the host has not kept it yet");
+    host.confirm();
+    stage.harness.ctx.request_repaint();
+    stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
 }
 
 /// Regression: the word went out once, so a recorder that was away in that moment never heard it.
@@ -484,6 +581,34 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
     stage.open(Page::Library);
     press(&mut stage, both, Key::M);
     assert_eq!(ran(&host), ["second"]);
+}
+
+/// Regression: only the piece that wishes a key got the one the user gave the action, so the command
+/// that does the same outside the library did nothing.
+#[test]
+fn a_key_of_an_action_works_for_the_piece_that_wishes_none() {
+    let mut addons = fake::addons();
+    let does = |id: &str, place, key: Option<&str>| {
+        let mut act = Contribution::new(id, place, "Send it");
+        act.action = Some("send".to_owned());
+        act.key = key.map(str::to_owned);
+        act
+    };
+    let pieces = [
+        does("send", Place::ClipMenu, Some("Ctrl+Shift+D")),
+        does("send-now", Place::Command, None),
+    ];
+    addons[0].package.setup.contributions.extend(pieces);
+    let host = FakeHost::new(addons);
+    let left = [("matches/send".to_owned(), "Ctrl+Shift+J".to_owned())];
+    let left = UiState { addon_keys: left.into(), ..UiState::default() };
+    let mut stage = start("host-shared-key", &host, &left);
+    stage.open(Page::Settings(Section::General));
+    host.take_told();
+    let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
+    press(&mut stage, both, Key::J);
+    let ran = |told: &ToHost| matches!(told, ToHost::Run { contribution, .. } if contribution == "send-now");
+    assert_eq!(host.take_told().iter().filter(|told| ran(told)).count(), 1);
 }
 
 #[test]

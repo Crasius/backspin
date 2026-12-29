@@ -14,7 +14,7 @@
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
-//! - [`first`]: the first start.
+//! - [`search`]: what the settings' search finds of them. [`first`]: the first start.
 
 pub mod asks;
 pub mod commands;
@@ -29,12 +29,14 @@ pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
+pub mod search;
 mod storages;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use backspin_contract::link::ToHost;
+use backspin_contract::package::SettingValue;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
 use bsp_store::{AppPaths, packages};
@@ -46,7 +48,7 @@ use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
 use self::manage::details;
 use self::manage::list::Asked;
-use self::manage::values::Changed;
+use self::manage::values::{Changed, Whose};
 use super::App;
 use super::nav::{Move, Page, Section};
 
@@ -122,6 +124,7 @@ pub struct Host {
     /// The language the host was told.
     told: Option<&'static str>,
     keys: keys::Keys,
+    found: search::Found,
 }
 
 impl Host {
@@ -144,6 +147,7 @@ impl Host {
             was_up: false,
             told: None,
             keys: keys::Keys::default(),
+            found: search::Found::default(),
         }
     }
 
@@ -242,6 +246,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     keys::follow(app, is_new);
+    search::follow(app, is_new);
     asks::follow(app, ctx);
     jobs::follow(app);
     first::follow(app);
@@ -302,6 +307,12 @@ pub fn open_page(app: &mut App, ctx: &egui::Context, (addon, page): (&str, &str)
     super::actions::navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
 }
 
+/// Saves `value` for the setting `whose` names; none lets the value under it hold again.
+fn save(host: &Host, whose: Whose, value: Option<SettingValue>) {
+    let whom = whose.game.as_deref().map_or(For::All, For::Game);
+    host.places.save_settings(&whose.addon, whom, &[(whose.key, value)].into());
+}
+
 /// Carries out what the user asked on the Add-ons page or an add-on's.
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
@@ -332,13 +343,11 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::Allow(id, permission, is_allowed) => {
             app.host.places.allow(&id, &permission, is_allowed);
         }
-        Asked::Values(Changed::Value(id, key, value)) => {
-            app.host.places.save_settings(&id, For::All, &[(key, Some(value))].into());
-        }
+        Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.send(ToHost::SetSecret { addon, name, value });
         }
-        Asked::Values(Changed::Folder(addon, key)) => asks::pick_for(app, ctx, addon, key),
+        Asked::Values(Changed::Folder(whose)) => asks::pick_for(app, ctx, whose),
     }
     ctx.request_repaint();
 }

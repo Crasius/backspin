@@ -248,6 +248,12 @@ fn taken(shelf: Shelf, packages: &[Package<'_>]) -> (Shelf, Vec<String>) {
     (Shelf { games: sorted(games), aside }, problems)
 }
 
+/// The id of a game as its package has it (`backspin_contract::package::Setup::games`).
+pub fn id_of(game: &str) -> Option<GameId> {
+    let game: serde_json::Value = serde_json::from_str(game).ok()?;
+    game.get("id")?.as_str().map(GameId::new)
+}
+
 /// Where the game of `package` stands in `read`, which it is put into when it is new; `others` are
 /// known beside them.
 fn placed(read: &mut Vec<Known>, package: &Package<'_>, others: usize) -> io::Result<usize> {

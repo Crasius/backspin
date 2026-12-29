@@ -397,6 +397,8 @@
   },
   "addon": {
     "title": "Add-ons",
+    "reset": "Zurücksetzen",
+    "reset_of": "{name} zurücksetzen",
     "about": "Über {name}",
     "start_again": "Neu starten",
     "start_again_of": "{name} neu starten",

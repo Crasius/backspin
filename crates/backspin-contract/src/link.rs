@@ -261,6 +261,10 @@ pub struct AddonState {
     /// Whether it came with Backspin.
     #[serde(skip_serializing_if = "is_default")]
     pub is_ours: bool,
+    /// While it is a storage with a place: the name clips know their copies there by, and the app
+    /// the pipe it plays them from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

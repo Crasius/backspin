@@ -68,10 +68,10 @@ pub(in crate::ui) fn draw(
     let Some(places) = page.places else { return 0.0 };
     let scope = scope::shown(page).map(|(addon, key)| (addon.to_owned(), key.to_owned()));
     let mut wall = Wall { scope, ..Wall::default() };
-    let mut none = NoPictures;
+    let mut nothing = NoPictures;
     let pictures: &mut dyn Pictures = match view.pictures.as_deref_mut() {
         Some(pictures) => pictures,
-        None => &mut none,
+        None => &mut nothing,
     };
     let height = ui_widgets::within(ui, rect, |ui| {
         let mut painter = Painter { places, pictures, parts: &mut wall };
@@ -98,7 +98,7 @@ fn heads(page: &Page<'_>, places: &Places) -> Vec<(Rc<Added>, About, Rc<Content>
         (None, Some(game)) => (Place::WallHead, About::Game(game.as_str().to_owned()), None),
         _ => return Vec::new(),
     };
-    let game = page.filter.game.as_ref().map(|game| game.as_str());
+    let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
     let own = places.at(&place, game).into_iter();
     let own = own.filter(|added| of.is_none_or(|addon| addon == added.addon));
     // Asked for in every frame, also while they are scrolled away: they keep their height.

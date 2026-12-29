@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 
 use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
+use crate::event::{Event, SettingsChanged};
 use crate::sheet::OpenSheet;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -164,10 +165,22 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
         ToAddon::Call { call, interface, method, args } => {
             answer(&program, call, &interface, &method, args);
         }
-        ToAddon::Changed(changed) => outside_changed(&changed),
+        ToAddon::Changed(changed) => {
+            outside_changed(&changed);
+            if changed == Changed::Settings {
+                tell_own(&program, SettingsChanged);
+            }
+        }
     }
     settle();
     with(|own| own.out.take())
+}
+
+/// Tells the add-on something of its own.
+pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
+    for task in program.event(E::TOPIC, &event.write()) {
+        spawn(E::TOPIC, Some(task));
+    }
 }
 
 fn show(program: &Rc<dyn Program>, view: ViewId, contribution: String, subject: Subject) {

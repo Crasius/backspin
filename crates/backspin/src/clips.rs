@@ -72,9 +72,9 @@ impl Find {
         self
     }
 
-    /// Only clips this fact is known of.
+    /// Only clips of which this add-on knows this fact.
     pub fn with_fact<F: Fact>(mut self) -> Self {
-        self.0.fact = Some(F::NAME.to_owned());
+        self.0.fact = Some(format!("{}/{}", crate::id(), F::NAME));
         self
     }
 

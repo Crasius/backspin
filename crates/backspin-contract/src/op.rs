@@ -79,7 +79,7 @@ pub enum Op {
     Sleep(Span),
 
     // Its own data.
-    /// Keeps a value under a name; an empty blob removes it.
+    /// Keeps a value under a name, which may have `/` in it; an empty blob removes it.
     Save {
         name: String,
         value: Blob,
@@ -228,6 +228,10 @@ pub struct HttpRequest {
     /// host puts it in when it sends.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
+    /// The one root certificate (PEM) a server on this PC (`https://127.0.0.1:..`) must chain to,
+    /// for a program that signs its own. Refused for any other host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
 }
 
 /// What a request sends. A clip's file is read and sent by the host and never enters the add-on.

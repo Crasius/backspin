@@ -396,6 +396,7 @@ Setup
   works_in_background?: bool
   games?: Vec<String>
   theme?: Option<Theme>
+  look?: Option<Theme>
 Wish
   permission: Permission
   reason: String

@@ -34,6 +34,9 @@ use bsp_store::{AppPaths, settings_file};
 pub struct Held {
     pub clip: Clip,
     pub video: PathBuf,
+    /// Whether what was recorded of the mouse and the keys may be shown: not once the user took it
+    /// out of the clip, even while the file still lies there.
+    pub has_input: bool,
 }
 
 /// The clips at one time, the newest first.
@@ -109,7 +112,11 @@ impl Library {
     #[cfg(test)]
     pub(crate) fn with(id: ClipId, video: PathBuf) -> Self {
         let own = Self::default();
-        own.set(Clips::new(vec![Arc::new(Held { clip: Clip { id, ..Clip::default() }, video })]));
+        own.set(Clips::new(vec![Arc::new(Held {
+            clip: Clip { id, ..Clip::default() },
+            video,
+            has_input: true,
+        })]));
         own
     }
 
@@ -360,7 +367,11 @@ pub(crate) fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
 }
 
 fn held(entry: &ClipEntry, is_here: bool) -> Held {
-    Held { clip: clip_of(entry, is_here), video: entry.video_path.clone() }
+    Held {
+        clip: clip_of(entry, is_here),
+        video: entry.video_path.clone(),
+        has_input: !entry.sidecar.input_removed,
+    }
 }
 
 fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {

@@ -13,7 +13,8 @@ use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use bsp_i18n::t;
 use egui::{Id, Rect, Ui, UiBuilder, vec2};
-use ui_theme::theme::{self, look, tokens};
+use ui_theme::theme::{self, tokens};
+use ui_view::looks;
 use ui_view::{Added, NoParts, Painter, Pictures};
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::panel;
@@ -144,14 +145,16 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, added: &Added, about: &About
         pictures: &mut app.pictures,
         parts: &mut NoParts,
     };
-    let Some(own) = app.host.looks.of(&added.addon) else {
+    if added.contribution.place != Place::Page {
         painter.page(&mut page, added, about);
         return;
-    };
-    // An add-on with colours of its own wears them on its page, whatever the app wears.
-    look::scoped(&mut page, own, |page| {
-        let ground = theme::palette(page.ctx()).frame;
-        page.painter().rect_filled(rect, 0, ground);
+    }
+    let places = &app.host.places;
+    let has_ground = places.look_of(&added.addon).is_some();
+    looks::dressed(places, &mut page, &added.addon, |page| {
+        if has_ground {
+            page.painter().rect_filled(rect, 0, theme::palette(page.ctx()).frame);
+        }
         painter.page(page, added, about);
     });
 }

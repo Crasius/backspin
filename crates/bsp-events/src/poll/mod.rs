@@ -49,7 +49,7 @@ pub(crate) use verify::PinnedRoot;
 /// chains to `root_pem` and it answers 200: a request of the add-on host
 /// (`HttpRequest::root` of the contract).
 pub fn get_pinned(
-    (port, root_pem): (u16, &[u8]),
+    (port, root_pem): (u16, &str),
     path: &str,
     headers: &[(&str, &str)],
 ) -> Result<Vec<u8>, GetError> {

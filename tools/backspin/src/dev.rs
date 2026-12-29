@@ -58,8 +58,8 @@ fn round(engine: &Engine, names: &[String], last: &mut Vec<u8>, to: &mut Backspi
     // The manifest may be what was saved.
     let projects = project::find(names, false)?;
     let own = projects.first().ok_or("the add-on is gone")?;
-    let built = build::modules(&[own], Speed::Soon)?;
-    let made = pack::make(engine, own, built.first().map(|(_, file)| file.as_path()))?;
+    build::modules(&[own], Speed::Soon)?;
+    let made = pack::make(engine, own, build::module_of(own, Speed::Soon)?.as_deref())?;
     let print = made.print();
     if *last == print && to.is_there() {
         return Ok(());

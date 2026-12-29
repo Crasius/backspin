@@ -35,7 +35,9 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     let here = Path::new(env!("CARGO_TARGET_TMPDIR")).join("first-minutes");
     let _none = std::fs::remove_dir_all(&here);
     std::fs::create_dir_all(&here).unwrap();
-    for (kind, adds) in [("page", "Page"), ("wall", "Wall"), ("command", "Clip menu")] {
+    let kinds =
+        [("page", "page"), ("wall", "wall"), ("clip", "clip menu"), ("command", "Ctrl+Shift+L")];
+    for (kind, adds) in kinds {
         let name = format!("my-{kind}");
         assert!(backspin(&here, &["new", &name, kind]).contains("cargo backspin test"));
         let own = here.join(&name);
@@ -44,7 +46,7 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
         std::fs::copy(lock, own.join("Cargo.lock")).unwrap();
         backspin(&own, &["test"]);
         let packed = backspin(&own, &["pack", "--to", "packed"]);
-        assert!(packed.to_lowercase().contains(&adds.to_lowercase()), "{packed}");
+        assert!(packed.contains(adds), "{packed}");
         for file in ["addon.json", "addon.wasm", "locales/de.json"] {
             assert!(own.join("packed").join(&name).join(file).is_file(), "{name}: {file}");
         }
@@ -55,7 +57,21 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     let words = std::fs::read_to_string(&german).unwrap().replace("by_day", "by_dya");
     std::fs::write(&german, words).unwrap();
     let said = refused(&here.join("my-wall"), &["test"]);
-    assert!(said.contains("my-wall: locales: de: `by_day` is missing"), "{said}");
+    assert!(said.contains("error: locales/de.json: `by_day` is missing"), "{said}");
+
+    // What an author does without a thought costs no user their key.
+    let own = here.join("my-command");
+    let code = std::fs::read_to_string(own.join("src/lib.rs")).unwrap();
+    std::fs::write(own.join("src/lib.rs"), code.replace("fn look_back", "fn go_back")).unwrap();
+    let said = refused(&own, &["test"]);
+    assert!(said.contains("it does not build") && !said.contains("a test failed"), "{said}");
+    std::fs::write(
+        own.join("src/lib.rs"),
+        code.replace("look_back(", "go_back(").replace("::look_back", "::go_back"),
+    )
+    .unwrap();
+    let said = backspin(&own, &["pack", "--to", "packed"]);
+    assert!(said.contains(r#"with `.id("command-look-back")`"#), "{said}");
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
     assert!(here.join("my-colors/packed/my-colors/addon.json").is_file());

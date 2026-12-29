@@ -36,16 +36,16 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, RunId, Ticket, ToAddon, ViewId,
 };
+pub use backspin_contract::op::Op;
 use backspin_contract::op::{
-    Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer, Op,
+    Answer, ClipOp, Compose, Fault, FaultKind, HttpReply, HttpRequest, Media, MediaOp, Offer,
     Query, Question, RecorderOp, Samples, Target, Track, Words, origin_of,
 };
 use backspin_contract::package::{
     Entered, Permission, SettingValue, SettingValues, Setup, missing_for, reaches,
 };
-use backspin_contract::place::{
-    Card, Content, Contribution, Group, Mark, Place, Subject, WallFilter,
-};
+use backspin_contract::place::{Card, Content, Contribution, Group, Mark, WallFilter};
+pub use backspin_contract::place::{Place, Subject};
 use backspin_contract::storage::{Published, SignIn, Storage, StorageOp, StorageState};
 use backspin_contract::view::{self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Value};
 use backspin_contract::{Blob, answer, decode, encode};
@@ -1061,13 +1061,20 @@ impl<T: Addon> TestApp<T> {
         self.place(&Place::PlayerPanel, Subject::Clip(clip))
     }
 
+    /// Looks at what stands in the details of a clip beside the wall.
+    pub fn clip_details(&mut self, clip: ClipId) -> Shown<'_, T> {
+        let clip = Box::new(self.clip_now(clip));
+        self.place(&Place::Details, Subject::Clip(clip))
+    }
+
     /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
     pub fn has_page(&mut self, id: &str) -> bool {
         let view = self.show(&Place::Page, Some(id), Subject::Whether);
         !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
     }
 
-    /// Any other place that shows a view.
+    /// Any other place that shows a view:
+    /// `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
         Shown { app: self, view }
@@ -1624,6 +1631,11 @@ impl<T: Addon> Shown<'_, T> {
             Some((_, Content::Nothing)) => &NOTHING,
             other => panic!("no view is shown here: {other:?}"),
         }
+    }
+
+    /// Its words from top to bottom, one text to a line.
+    pub fn text(&self) -> String {
+        self.tree().words().join("\n")
     }
 
     /// Whether the add-on shows nothing here.

@@ -118,12 +118,16 @@ impl<'a> Message<'a> {
 
     /// The first form of an amount or a rank that a language has and a choice here leaves out;
     /// `forms` are the language's.
-    pub fn missing_form(&self, forms: impl Fn(By) -> Vec<&'static str>) -> Option<&'static str> {
+    pub fn missing_form(
+        &self,
+        forms: impl Fn(By) -> Vec<&'static str>,
+    ) -> Option<(By, &'static str)> {
         let mut missing = None;
         each_part(&self.parts, &mut |part| {
             let Part::Choice { by, cases, .. } = part else { return };
             let has = |form: &str| cases.iter().any(|(case, _)| *case == form);
-            missing = missing.or_else(|| forms(*by).into_iter().find(|form| !has(form)));
+            let own = || forms(*by).into_iter().find(|form| !has(form)).map(|form| (*by, form));
+            missing = missing.or_else(own);
         });
         missing
     }

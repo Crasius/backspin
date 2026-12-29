@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Wozu es gut ist, in einem Satz."
+  },
+  "mark": "Als gesehen markieren",
+  "watched": "Gesehen",
+  "watched_at": "Gesehen: {when}"
+}

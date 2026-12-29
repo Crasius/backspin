@@ -102,6 +102,10 @@ pub struct Contribution {
     /// The submenu it stands in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submenu: Option<String>,
+    /// What it does, by a name of its own that stays: entries of one add-on with the same one are
+    /// one thing to the user and share a key. Without one it is its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     /// Its key, `Ctrl+D`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -139,6 +143,11 @@ pub struct Contribution {
 }
 
 impl Contribution {
+    /// The name of what it does ([`Contribution::action`]).
+    pub fn action(&self) -> &str {
+        self.action.as_ref().unwrap_or(&self.id)
+    }
+
     /// One that shows something; what else it says is set after.
     pub fn new(id: impl Into<String>, place: Place, title: impl Into<String>) -> Self {
         Self {
@@ -148,6 +157,7 @@ impl Contribution {
             icon: None,
             game: None,
             submenu: None,
+            action: None,
             key: None,
             order: 0,
             needs_video: false,

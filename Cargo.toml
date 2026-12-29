@@ -204,6 +204,12 @@ chrono = { version = "0.4.31", default-features = false }
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
 # Shapes the words of a drawn picture (bsp-draw) as egui shapes the app's: the crate egui links.
 harfrust = { version = "0.12", default-features = false, features = ["std"] }
+# Two of our add-ons, for the facts their clips carry (tools/demo-library).
+cs2 = { path = "addons/cs2" }
+league-of-legends = { path = "addons/league-of-legends" }
+# Tells `backspin dev` (tools/backspin) that a file of an add-on was saved; without its defaults,
+# which are for macOS.
+notify = { version = "9", default-features = false }
 # The setup's payload is a gzip'd tar (bsp-setup); pure Rust, no C library.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 

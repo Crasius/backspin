@@ -83,6 +83,7 @@ fn package() -> Package {
         icon: None,
         game: None,
         submenu: None,
+        action: None,
         key: None,
         order: -40_000,
         needs_video: true,

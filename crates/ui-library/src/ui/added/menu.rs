@@ -254,7 +254,7 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>) {
         let (Some(does), Some(key)) = (&line.does, line.key.as_deref().and_then(shortcut)) else {
             continue;
         };
-        if ctx.input_mut(|input| input.consume_shortcut(&key)) {
+        if ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key)) {
             run(&target, does);
             return;
         }

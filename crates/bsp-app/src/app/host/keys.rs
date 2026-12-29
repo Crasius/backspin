@@ -1,22 +1,24 @@
-//! The keys of what add-ons do: their actions and their menu entries that have one. This is the one
-//! place that says who has a key; every surface reads it from the contribution ([`Places::set_keys`]),
-//! and the settings' page Keys shows and changes it ([`ui_settings::AddonKey`]).
+//! The keys of what add-ons add: their actions, their pages and their menu entries that have one.
+//! This is the one place that says who has a key; every surface reads it from the contribution
+//! ([`Places::set_keys`]), and the settings' page Keys shows and changes it
+//! ([`ui_settings::AddonKey`]).
 //!
 //! - **Backspin's own keys win**, the ones the user set and the fixed ones. An action runs on every
-//!   page, so all of them are taken for it; a menu entry's key works on the wall alone, so the
-//!   player's are free there.
+//!   page and a page opens from every other, so all of them are taken for those; a menu entry's key
+//!   works on the wall alone, so the player's are free there.
 //! - **Then what the user chose, the latest first**, then what the add-ons ask for in their order.
 //!   Who comes second has no key, and its row says who uses it, until the user decides.
-//! - **What is one thing to the user has one key**: pieces of an add-on with the same name and the
-//!   same key, a menu's entry and the action beside it.
+//! - **What is one thing to the user has one key**: pieces of an add-on that say they do the same
+//!   ([`Contribution::action`]), a menu's entry and the command beside it. Never by the words shown:
+//!   two actions can read alike in one language and not in the next.
 //! - Two that stand only in different games never meet, so both may have the same key.
 //!
-//! The choice is kept as the contract writes keys, by the piece's name; an empty one is "no key".
+//! The choice is kept as the contract writes keys, by the action's name; an empty one is "no key".
 
 use std::collections::HashMap;
 
 use backspin_contract::link::AddonState;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::{language, t};
 use bsp_model::settings::{Hotkey, HotkeyAction, HotkeySettings, Modifiers as Held};
 use egui::{Key, Modifiers};
@@ -94,10 +96,11 @@ pub struct Keys {
 /// One thing with a key.
 #[derive(Debug)]
 struct Line {
-    addon: String,
+    /// What it does, `add-on/action`: the user's choice hangs on it.
+    id: String,
     addon_name: String,
     title: String,
-    /// Its pieces, `add-on/piece`; the first names it.
+    /// Its pieces, `add-on/piece`.
     pieces: Vec<String>,
     /// The games it stands in; none means all.
     games: Vec<String>,
@@ -143,12 +146,12 @@ pub fn follow(app: &mut App, is_new: bool) {
     }
     let refused = app.host.keys.refused.clone();
     let shown = lines.iter().map(|line| AddonKey {
-        id: line.pieces[0].clone(),
+        id: line.id.clone(),
         label: line.title.clone(),
         addon: line.addon_name.clone(),
         key: line.key,
         note: match (&refused, &line.used_by) {
-            (Some((id, why)), _) if *id == line.pieces[0] => Some(why.clone()),
+            (Some((id, why)), _) if *id == line.id => Some(why.clone()),
             (_, Some((key, name))) => Some(used_by(name, *key)),
             _ => None,
         },
@@ -170,7 +173,7 @@ pub fn follow(app: &mut App, is_new: bool) {
 /// After the settings drew: the key the user gave a line, or took from it.
 pub fn take(app: &mut App) {
     let Some((id, key)) = app.settings.take_addon_key() else { return };
-    let Some(line) = app.host.keys.lines.iter().find(|line| line.pieces[0] == id) else { return };
+    let Some(line) = app.host.keys.lines.iter().find(|line| line.id == id) else { return };
     let own = &app.settings.settings().hotkeys;
     let refused = key.and_then(|key| match taken(own, key, line.is_everywhere) {
         Some(name) => Some(used_by(&name, key)),
@@ -182,7 +185,7 @@ pub fn take(app: &mut App) {
     });
     if refused.is_none() {
         let chosen = &mut app.ui_state.addon_keys;
-        chosen.retain(|(piece, _)| !line.pieces.contains(piece));
+        chosen.retain(|(action, _)| *action != id);
         chosen.insert(0, (id.clone(), key.and_then(key_text::written).unwrap_or_default()));
     }
     app.host.keys.refused = refused.map(|why| (id, why));
@@ -208,6 +211,13 @@ fn taken(own: &HotkeySettings, key: Hotkey, is_everywhere: bool) -> Option<Strin
     is_fixed.then(|| "Backspin".to_owned())
 }
 
+/// The key `piece` asks for: its own, or the one another piece says that does the same.
+fn asked(all: &[Contribution], piece: &Contribution) -> Option<Hotkey> {
+    let same = all.iter().filter(|other| other.action() == piece.action());
+    let mut keys = std::iter::once(piece).chain(same).filter_map(|own| own.key.as_deref());
+    keys.find_map(key_text::hotkey)
+}
+
 /// Every thing with a key of the add-ons that are on, in their order, and who has it (module doc).
 fn lines(
     addons: &[AddonState],
@@ -219,16 +229,15 @@ fn lines(
     for addon in addons.iter().filter(|addon| addon.is_on) {
         let id = &addon.package.id;
         for piece in &addon.package.setup.contributions {
-            let Some(asked) = piece.key.as_deref().and_then(key_text::hotkey) else { continue };
+            let Some(asked) = asked(&addon.package.setup.contributions, piece) else { continue };
             let name = piece_key(id, &piece.id);
             if hidden.contains(&name) {
                 continue;
             }
             let title = if piece.title.is_empty() { &addon.package.name } else { &piece.title };
-            let is_everywhere = piece.place == Place::Command;
-            let is_same =
-                |line: &&mut Line| line.addon == *id && line.title == *title && line.asked == asked;
-            if let Some(line) = lines.iter_mut().find(is_same) {
+            let is_everywhere = matches!(piece.place, Place::Command | Place::Page);
+            let action = piece_key(id, piece.action());
+            if let Some(line) = lines.iter_mut().find(|line| line.id == action) {
                 line.pieces.push(name);
                 line.is_everywhere |= is_everywhere;
                 match &piece.game {
@@ -239,7 +248,7 @@ fn lines(
                 continue;
             }
             lines.push(Line {
-                addon: id.clone(),
+                id: action,
                 addon_name: addon.package.name.clone(),
                 title: title.clone(),
                 pieces: vec![name],
@@ -251,7 +260,7 @@ fn lines(
             });
         }
     }
-    let choice = |line: &Line| chosen.iter().position(|(piece, _)| line.pieces.contains(piece));
+    let choice = |line: &Line| chosen.iter().position(|(action, _)| *action == line.id);
     let mut order: Vec<usize> = (0..lines.len()).collect();
     order.sort_by_key(|at| choice(&lines[*at]).unwrap_or(usize::MAX));
     for at in order {
@@ -276,7 +285,6 @@ fn lines(
 #[cfg(test)]
 mod tests {
     use backspin_contract::package::{Package, Setup};
-    use backspin_contract::place::Contribution;
 
     use super::*;
 
@@ -350,18 +358,30 @@ mod tests {
             piece.game = Some(game.to_owned());
             piece
         };
-        let one = [addon(
-            "a",
-            vec![
-                piece("send", Place::ClipMenu, "Send", "Ctrl+D"),
-                piece("send-now", Place::Command, "Send", "Ctrl+D"),
-            ],
-        )];
-        assert_eq!(said(&one, &[]), ["Send: Ctrl+D"]);
+        let mut now = Contribution::new("send-now", Place::Command, "Send the last one");
+        now.action = Some("send".to_owned());
+        let one = [addon("a", vec![piece("send", Place::ClipMenu, "Send", "Ctrl+D"), now])];
+        assert_eq!(said(&one, &[]), ["Send: Ctrl+D"], "one says the key for both");
+        assert_eq!(said(&one, &[("a/send", "Ctrl+J")]), ["Send: Ctrl+J"]);
         let two = [
             addon("cs2", vec![of("cs2", "match", "CS2 match")]),
             addon("lol", vec![of("lol", "match", "League match")]),
         ];
         assert_eq!(said(&two, &[]), ["CS2 match: Ctrl+M", "League match: Ctrl+M"]);
+    }
+
+    /// Regression: they were one thing by their words, so a language that says both alike gave the
+    /// two one key and moved the user's choice from one to the other.
+    #[test]
+    fn two_actions_that_read_alike_stay_two() {
+        let addons = [addon(
+            "a",
+            vec![
+                piece("send", Place::ClipMenu, "Senden", "Ctrl+D"),
+                piece("share", Place::Command, "Senden", "Ctrl+D"),
+            ],
+        )];
+        assert_eq!(said(&addons, &[]), ["Senden: Ctrl+D", "Senden:  used by Senden"]);
+        assert_eq!(said(&addons, &[("a/share", "Ctrl+J")]), ["Senden: Ctrl+D", "Senden: Ctrl+J"]);
     }
 }

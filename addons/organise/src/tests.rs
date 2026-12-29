@@ -102,6 +102,8 @@ fn a_file_that_cannot_be_read_says_why_and_nothing_is_written_over_it() {
     assert_eq!(app.warned(), [why]);
     rail(&mut app).click("New collection (Ctrl+N)");
     assert_eq!(app.warned()[1], "Your collections cannot change until they are read.");
+    // Without a menu the list takes no new line, and "Save as collection" rests with it.
+    assert_eq!(rail(&mut app).tree().look.menu, []);
     app.pick("Add to collection…", [one]);
     assert!(!app.holds(|op| matches!(op, Op::Sheet { .. } | Op::Save { .. })));
 
@@ -136,6 +138,16 @@ fn a_new_collection_is_shown_and_asks_for_its_name() {
     rail.renames("New collection 2", " aces ");
     assert!(asks(&rail, second), "a name that is taken leaves the field open");
     assert_eq!(app.warned(), ["\"Aces\" is already here."]);
+}
+
+#[test]
+fn collections_that_were_not_written_stay_and_the_user_is_warned() {
+    let mut app = App::new();
+    app.fails(|op| matches!(op, Op::Save { .. }));
+    rail(&mut app).click("New collection (Ctrl+N)");
+    assert_eq!(app.warned(), ["The test lets this fail"]);
+    assert_eq!(app.logged().len(), 1);
+    assert!(rail(&mut app).sees("New collection"));
 }
 
 #[test]

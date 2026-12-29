@@ -146,8 +146,8 @@ struct Shown<'a> {
     filter: &'a Filter,
     palette: Palette,
     has_search: bool,
-    /// What add-ons do with the filter; it rests while nothing narrows the wall.
-    own: &'a [Rc<Added>],
+    /// What add-ons do with the filter, and whether it can be done now.
+    own: &'a [(Rc<Added>, bool)],
 }
 
 /// What one frame of the popover drew: the rows the keyboard walks, and what the user asked.
@@ -253,7 +253,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         Some(Act::Favourites) => page.filter.favourites = !page.filter.favourites,
         Some(Act::Clear) => page.filter.clear(),
         Some(Act::Added(index)) => {
-            if let Some(added) = own.get(index) {
+            if let Some((added, _)) = own.get(index) {
                 tools::run(page, added);
             }
             hide(ctx);
@@ -331,11 +331,11 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
     let line = Stroke::new(1.0, shown.palette.line);
     ui.painter().hline(left..=right, own - RULE / 2.0, line);
     ui.painter().vline(right + RULE / 2.0, frame.top() + PAD..=frame.bottom() - PAD, line);
-    for (index, added) in shown.own.iter().enumerate() {
+    for (index, (added, can)) in shown.own.iter().enumerate() {
         let rect = row_at(own + layout::float(index) * ROW);
         let words = added.contribution.title.as_str();
         let id = id().with(("own", index));
-        if shown.filter.narrowings().next().is_some() {
+        if *can {
             let look = Look { label: words, tail: Tail::Check(false), is_lit: false };
             let response = row(ui, (id, rect), &look, shown);
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));

@@ -207,7 +207,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.needs_video()` | Only for clips whose video lies on this PC. |
 | `.needs_track(track: Track)` | Only for clips with this track of sound: `.needs_track(Track::Microphone)`. |
 | `.needs_input()` | A layer that draws from the clip's recorded mouse and keys: only for clips that have them. |
-| `.needs_filter()` | A wall tool that works with `OnWall::filter`: it stands in the filter, above Clear all, and rests while nothing narrows the wall. |
+| `.needs_filter()` | A wall tool that works with `OnWall::filter`: it stands in the filter, above Clear all, and rests while nothing narrows the wall or the add-on's own list beside it has no menu, so takes no new line. |
 | `.id(id: &str)` | The name the app keeps the user's choices about it under. |
 
 ## A page, after `app.page(..)`

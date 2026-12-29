@@ -198,7 +198,8 @@ pub struct Contribution {
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_input: bool,
     /// A wall tool that works on the app's filter ([`WallFilter`]): it stands in the filter's
-    /// popover, above Clear all, and rests while nothing narrows the wall. The search is no filter.
+    /// popover, above Clear all, and rests while nothing narrows the wall (the search is no
+    /// filter) or while the add-on's own list beside it takes no new line, so has no menu.
     #[serde(default, skip_serializing_if = "is_default")]
     pub needs_filter: bool,
     /// Only for one clip. On a selection of several it is not there; one that is asked for its

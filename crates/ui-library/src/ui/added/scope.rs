@@ -100,6 +100,13 @@ struct Shown {
 }
 
 impl Lists {
+    /// Whether a line can be added to the list of `addon`, which its menu is for; one without a
+    /// list has none to close.
+    pub fn takes_new(&self, addon: &str) -> bool {
+        let mut own = self.read.iter().filter(|section| section.added.addon == addon);
+        own.all(|section| section.node().is_none_or(|node| !node.look.menu.is_empty()))
+    }
+
     /// Whether the wall waits for an add-on to say what the kept line shows.
     pub fn is_waiting(&self) -> bool {
         self.is_waiting

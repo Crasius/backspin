@@ -445,6 +445,13 @@ fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
     settle(&mut harness);
     assert_eq!(host.take_done(), []);
 
+    // The add-on's list beside the wall has no menu: it takes no new line now.
+    let closed = with_rail(with_tool());
+    let (mut harness, _host, _scratch) = stage_of(closed, only(LEAGUE), Theme::Dark, BOARD);
+    harness.get_by_role_and_label(Role::Button, "Filter").click();
+    settle(&mut harness);
+    assert!(harness.get_by_label("Save as collection").accesskit_node().is_disabled());
+
     let filter = Filter { place: Some(Where::ThisPcOnly), ..only(LEAGUE) };
     let (mut harness, host, _scratch) = stage_of(with_tool(), filter, Theme::Dark, BOARD);
     let clips = order(&harness).into_iter().map(Id).collect();

@@ -30,7 +30,7 @@ What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video
 | `app.card(Self::card)` | Badges, a title or a line on a clip's card | `fn card(&self, clip: &Clip) -> Option<CardFace>` |
 | `app.rail("Collections", Self::rail)` | A section in the list on the left | `fn rail(&self) -> View` |
 | `app.shown_head(Self::shown)` | A head above the clips your own list line shows, which stays while they scroll | `fn shown(&self, key: &str) -> View` |
-| `app.wall_tool("Save as collection", Self::save)` | A button above the wall; with `.needs_filter()` one in the filter, there while it narrows the wall | `fn save(&self, clips: Vec<Clip>)`, or `OnWall` with the filter too |
+| `app.wall_tool("Save as collection", Self::save)` | A button above the wall; with `.needs_filter()` one in the filter, there while it narrows the wall; it rests while the add-on's own list beside the wall has no menu | `fn save(&self, clips: Vec<Clip>)`, or `OnWall` with the filter too |
 
 What stands over a group has one form for every game: a title, a line behind it, chips, small pictures and a small drawing.
 

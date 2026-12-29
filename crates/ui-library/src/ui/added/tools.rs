@@ -51,12 +51,19 @@ pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
     (grouping.is_some() || !buttons.is_empty()).then_some(Tools { grouping, buttons })
 }
 
-/// What add-ons do with the filter alone.
-pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<Rc<Added>> {
+/// What add-ons do with the filter alone, and whether each can now
+/// ([`Contribution::needs_filter`](backspin_contract::place::Contribution::needs_filter)).
+pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<(Rc<Added>, bool)> {
     let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
     let mut own = page.places.map(|places| places.at(&Place::WallTool, game)).unwrap_or_default();
     own.retain(|added| added.contribution.needs_filter);
-    own
+    let is_narrowed = page.filter.narrowings().next().is_some();
+    let lists = &page.state.added.lists;
+    let can = |added: Rc<Added>| {
+        let takes = is_narrowed && lists.takes_new(&added.addon);
+        (added, takes)
+    };
+    own.into_iter().map(can).collect()
 }
 
 /// Runs a wall tool with the clips the wall shows and its filter.

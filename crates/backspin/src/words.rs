@@ -38,7 +38,6 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::fmt;
 
 use backspin_contract::op::Words;
@@ -283,11 +282,11 @@ numbers!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 /// The languages of a test: the files where they are written.
 #[cfg(not(target_arch = "wasm32"))]
 mod files {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::path::Path;
     use std::sync::{Mutex, PoisonError};
 
-    use super::{BTreeMap, Source, without_quotes};
+    use super::{Source, without_quotes};
 
     type File = &'static BTreeMap<String, String>;
 

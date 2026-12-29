@@ -63,6 +63,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-cloud = { workspace = true, features = ["test-support"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The strip tests: a fixture clip, decoded on the pattern backend.

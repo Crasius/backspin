@@ -15,6 +15,10 @@
 //!   read when it is first seen, and a package that was replaced counts from the next start.
 //!   Bound: [`MOST_GAMES`] games of at most [`MOST_BYTES`] each; the pictures are not among it
 //!   ([`builtin_art`] says where they lie).
+//! - **A game from elsewhere brings its screen rules only.** The recorder opens files, ports and
+//!   connections for the sources of our games alone: a game that is not ours and names such a
+//!   source is refused ([`Package::is_ours`]), because no permission the user sees says so. Its
+//!   add-on's own code reads the folders and reaches the hosts the user allowed it.
 //! - **Adding a game.** A game with an integration: a crate `crates/game-<id>` exporting a
 //!   `GAME` (`bsp_integration::Game`), a package `addons/<id>`, one line in [`ORDER`] and one in
 //!   module `crates`. Its `GAME` says what each source delivers and which HUD elements its screen
@@ -45,6 +49,7 @@ use bsp_model::game::{GameCatalog, GameId};
 use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choices, Found};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 /// The folder of a package with its game's HUD files and pictures.
 pub const GAME_FOLDER: &str = "game";
@@ -101,6 +106,8 @@ pub struct Package<'a> {
     pub json: &'a str,
     /// The package's folder `game`, with the HUD files and the pictures.
     pub folder: &'a Path,
+    /// Whether it came with Backspin (crate doc, A game from elsewhere).
+    pub is_ours: bool,
     /// Whether the user has the add-on on.
     pub is_on: bool,
 }
@@ -164,8 +171,9 @@ pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<Str
     let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
     let mut brought = Vec::new();
     for (own, folder) in found.iter().zip(&folders) {
-        let is_on = is_on(own);
-        brought.extend(own.package.setup.games.iter().map(|json| Package { json, folder, is_on }));
+        let (is_ours, is_on) = (own.is_ours, is_on(own));
+        let games = own.package.setup.games.iter();
+        brought.extend(games.map(|json| Package { json, folder, is_ours, is_on }));
     }
     let problems = load(&brought);
     found.retain(is_on);
@@ -207,15 +215,25 @@ fn taken(mut known: Vec<Known>, packages: &[Package<'_>]) -> (Vec<Known>, Vec<St
 
 /// The id of the game of `package`, which is read into `known` when it is new.
 fn read(known: &mut Vec<Known>, package: &Package<'_>) -> io::Result<&'static str> {
+    /// The game's id and the sources the recorder opens something for.
     #[derive(Deserialize)]
     struct Named {
         id: String,
+        gsi: Option<IgnoredAny>,
+        poll: Option<IgnoredAny>,
+        stats: Option<IgnoredAny>,
+        log: Option<IgnoredAny>,
+        report: Option<IgnoredAny>,
     }
     let too_much = || io::Error::new(io::ErrorKind::FileTooLarge, "it says too much of its game");
     if package.json.len() > MOST_BYTES {
         return Err(too_much());
     }
-    let Named { id } = serde_json::from_str(package.json)?;
+    let Named { id, gsi, poll, stats, log, report } = serde_json::from_str(package.json)?;
+    if !package.is_ours && [gsi, poll, stats, log, report].iter().any(Option::is_some) {
+        let why = "only a game that comes with Backspin may have gsi, poll, stats, log or report";
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
+    }
     let there = known.iter().position(|game| game.whole.id == id);
     match there {
         Some(at) if known[at].folder.is_some() => return Ok(known[at].whole.id),
@@ -518,7 +536,7 @@ mod tests {
     }
 
     const fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
-        Package { json, folder, is_on }
+        Package { json, folder, is_ours: true, is_on }
     }
 
     /// A game is known by its name while its add-on is off or gone, with its integration while it
@@ -545,6 +563,23 @@ mod tests {
         assert!(!known[1].is_on, "its package is gone");
         let (known, _) = taken(known, &[on]);
         assert!(std::ptr::eq(known[0].now(), first), "read once");
+    }
+
+    /// What the recorder would read or ask for a game stands in no permission, so only ours may
+    /// have it: a stranger's game with such a source is refused, one with screen rules is not.
+    #[test]
+    fn a_strangers_game_has_nothing_opened_for_it() {
+        let theirs = |id| {
+            let json = crates::whole(&GameId::new(id)).unwrap().to_json().unwrap();
+            let folder = crates::folder(id);
+            taken(Vec::new(), &[Package { is_ours: false, ..package(&json, &folder, true) }])
+        };
+        for id in ["valorant", "cs2", "league-of-legends", "kovaaks"] {
+            let (known, problems) = theirs(id);
+            assert!(known.is_empty() && problems[0].contains("comes with Backspin"), "{id}");
+        }
+        let (known, problems) = theirs("the-finals");
+        assert_eq!((known.len(), problems.len()), (1, 0));
     }
 
     /// What does not read says so and leaves the others alone: broken text, HUD files that are

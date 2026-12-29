@@ -50,7 +50,7 @@ use egui_kittest::{Harness, HarnessBuilder};
 use ui_base::platform::{PickedExe, PickedFolder, PickedPicture};
 use ui_base::runtime::Background;
 
-use crate::drive::DriveCheck;
+use crate::disk::drive::DriveCheck;
 use crate::{Action, Level, Page, RecorderLink, Section, SettingsPage, Setup};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -130,7 +130,7 @@ pub(crate) struct State {
     pub picker: Rc<FakePicker>,
     pub programs: Rc<FakePrograms>,
     pub pictures: Rc<FakePictures>,
-    /// The replay buffer's drive check (`crate::drive`): an SSD unless a test's frame says
+    /// The replay buffer's drive check (`crate::disk::drive`): an SSD unless a test's frame says
     /// otherwise before the first one.
     pub drive: DriveCheck,
     /// The drive check runs on a worker, as in the app, and the page takes its answer in a later

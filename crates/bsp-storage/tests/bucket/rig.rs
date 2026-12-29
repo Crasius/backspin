@@ -32,7 +32,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::stats::RecorderState;
-use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_storage::pacing::{Pacing, Steps};
 use bsp_storage::storage::{Asked, Before, Ground, Signs, Storage};
@@ -247,7 +247,8 @@ impl Rig {
         }
     }
 
-    fn begin_on(&self, time: (Arc<dyn Clock>, Pacing)) -> Serving {
+    /// The storage before an add-on said anything, on the clock and the pacing of `time`.
+    pub(crate) fn begin_on(&self, time: (Arc<dyn Clock>, Pacing)) -> Serving {
         let (tell, states) = mpsc::channel();
         let storage = Storage::new(self.ground(time, tell)).expect(OWN);
         Serving { storage: Some(storage), states }
@@ -257,13 +258,6 @@ impl Rig {
     pub(crate) fn begin(&self, steps: &Arc<Steps>) -> Serving {
         let clock = Arc::clone(steps) as Arc<dyn Clock>;
         self.begin_on((clock, Pacing::Stepped(Arc::clone(steps))))
-    }
-
-    /// The storage of an add-on that says `said`, on the clock of the product.
-    pub(crate) fn serve_in_real_time(&self, said: &Said) -> Serving {
-        let serving = self.begin_on((Arc::new(QpcClock), Pacing::real()));
-        serving.declare(Some(said.clone()));
-        serving
     }
 
     /// The storage of an add-on that says `said`.

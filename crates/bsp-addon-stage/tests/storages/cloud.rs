@@ -28,7 +28,7 @@ const ACCOUNT_PAGE: &str = "https://cloud.backspin-clips.com/account";
 
 /// What the service says, which a test may change while the page stands.
 #[derive(Clone)]
-struct Service(Rc<RefCell<Said>>);
+struct CloudAnswers(Rc<RefCell<Said>>);
 
 struct Said {
     /// Why nothing gets through.
@@ -41,7 +41,7 @@ struct Said {
     ended: u64,
 }
 
-impl Service {
+impl CloudAnswers {
     fn answer(&self, request: &HttpRequest) -> Option<Result<Blob, Fault>> {
         let said = self.0.borrow();
         if said.is_silent {
@@ -211,7 +211,7 @@ pub fn shown(is: &Stands) -> Page {
     page
 }
 
-fn opened(is: &Stands, theme: Theme) -> (Page, Service) {
+fn opened(is: &Stands, theme: Theme) -> (Page, CloudAnswers) {
     let ended = if let Then::IsFull(ended) = is.then { ended } else { 0 };
     let said = Said {
         trouble: is.trouble,
@@ -220,7 +220,7 @@ fn opened(is: &Stands, theme: Theme) -> (Page, Service) {
         room: is.room.clone(),
         ended,
     };
-    let service = Service(Rc::new(RefCell::new(said)));
+    let service = CloudAnswers(Rc::new(RefCell::new(said)));
     let (own, waits) = (service.clone(), is.then == Then::SignsIn);
     let outside = move |op: &Op| match op {
         Op::Http(request) => own.answer(request),

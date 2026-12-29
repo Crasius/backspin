@@ -897,7 +897,7 @@ impl Running<'_> {
     /// Blocks until the storage rests and would sleep at most `span` in the product.
     pub fn looks_within(&self, span: TimeSpan) {
         waits_for("the storage looks again soon");
-        self.clock.wait_sleep(|sleep| sleep.is_some_and(|own| own <= span));
+        self.clock.wait_sleep(|rest| rest.is_some_and(|own| own <= span));
     }
 
     /// The recorder ends.

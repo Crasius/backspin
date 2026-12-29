@@ -45,12 +45,12 @@ const LATER: i64 = 60 * 60 * 1000;
 
 /// The service: a plan with links, and the links there are.
 #[derive(Clone, Default)]
-struct Service {
+struct CloudWithLinks {
     has_link: Rc<Cell<bool>>,
     is_blocked: Rc<Cell<bool>>,
 }
 
-impl Service {
+impl CloudWithLinks {
     fn answer(&self, request: &HttpRequest) -> Blob {
         let path = request.url.split("/api/v1/").nth(1).unwrap();
         let body = match (request.method.as_str(), path) {
@@ -81,12 +81,12 @@ impl Service {
 struct Shares {
     app: Stage,
     host: bsp_addon_stage::Stage,
-    service: Service,
+    service: CloudWithLinks,
 }
 
 /// The add-on at work beside the one for collections and tags, set up as the user had it in the
 /// program before it.
-fn host(world: &World, now: Time, service: &Service) -> bsp_addon_stage::Stage {
+fn host(world: &World, now: Time, service: &CloudWithLinks) -> bsp_addon_stage::Stage {
     let paths = world.scratch.paths();
     let folder = paths.addon_dir(&AddonId::new(CLOUD).unwrap());
     std::fs::create_dir_all(&folder).unwrap();
@@ -109,7 +109,7 @@ fn host(world: &World, now: Time, service: &Service) -> bsp_addon_stage::Stage {
         .with::<organise::TheAddon>("organise", "Collections and tags", "stack")
 }
 
-fn started(world: World, service: Service) -> Shares {
+fn started(world: World, service: CloudWithLinks) -> Shares {
     let mut parts = world.parts();
     let now = Time(parts.clock.wall_now().as_unix_millis());
     let host = host(&world, now, &service);
@@ -229,7 +229,7 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let world = World::new("link-made");
     let _entry = with_copy(&world);
     let _other = Clip::new(3).write(&world.scratch.paths());
-    let mut own = started(world, Service::default());
+    let mut own = started(world, CloudWithLinks::default());
     own.app.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     own.app.settle();
     own.share(true);
@@ -283,7 +283,7 @@ fn the_last_step_is_the_link_itself() {
     let world = World::new("link-last-step");
     let _entry = with_copy(&world);
     let _other = Clip::new(3).write(&world.scratch.paths());
-    let mut own = started(world, Service::default());
+    let mut own = started(world, CloudWithLinks::default());
     own.app.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     own.app.settle();
     own.share(false);
@@ -305,7 +305,7 @@ fn the_last_step_is_the_link_itself() {
 fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
     let world = World::new("link-places");
     let _entry = with_copy(&world);
-    let service = Service::default();
+    let service = CloudWithLinks::default();
     service.has_link.set(true);
     let mut own = started(world, service);
     own.host.end_storage(&Ok(answer::CLIPS_OF.write(&vec![(VIDEO.to_owned(), clip())])));
@@ -329,7 +329,7 @@ fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
 fn a_clip_is_shared_before_the_add_on_answers() {
     let world = World::new("link-at-once");
     let _entry = with_copy(&world);
-    let mut own = started(world, Service::default());
+    let mut own = started(world, CloudWithLinks::default());
     own.app.harness.get_by_label_contains("Round 2,").click_secondary();
     own.app.harness.run_steps(4);
     own.shoot("share-at-once");
@@ -342,7 +342,7 @@ fn a_clip_is_shared_before_the_add_on_answers() {
 fn a_link_that_is_being_made_stops_from_the_clips_menu() {
     let world = World::new("link-stopped");
     let _entry = with_copy(&world);
-    let mut own = started(world, Service::default());
+    let mut own = started(world, CloudWithLinks::default());
     own.share(false);
     assert_eq!(own.asked(), [(clip(), Quality::Balanced)]);
     assert!(own.host.is_at_storage(CLOUD));

@@ -1,6 +1,6 @@
 //! What the program does with arguments: nothing but say no.
 
-#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+#![expect(clippy::disallowed_methods, reason = "it waits for the program it starts")]
 
 use std::path::PathBuf;
 use std::process::Command;

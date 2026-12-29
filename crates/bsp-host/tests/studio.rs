@@ -109,7 +109,7 @@ struct Endless(Sender<()>);
 impl MediaWork for Endless {
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
         if matches!(op, MediaOp::Compose(_)) {
-            self.0.send(()).unwrap();
+            let _heard = self.0.send(());
             work.await_cancel();
         }
         Ok(Blob::default())

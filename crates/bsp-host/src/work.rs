@@ -310,7 +310,7 @@ mod tests {
             let (began, may_end) = (began.clone(), Arc::clone(&may_end));
             pool.run("slow", move || {
                 began.send(number).unwrap();
-                drop(may_end.lock().unwrap().recv());
+                let _ended = may_end.lock().unwrap().recv();
             });
         }
         let (read, is_read) = channel();

@@ -5,10 +5,8 @@
 //!   clip was put is a fact of the clip ([`Filed`]), so it moves with the clip.
 //! - **Deleting one** touches no clip. An id no collection has is passed over, and drops out of a
 //!   clip when that is filed the next time.
-//! - **What the user had before** this was an add-on: the collections are taken over at the first
-//!   start ([`take_over`]). Where a clip was filed is read from the clip's own earlier fact for as
-//!   long as it has none of ours, so no clip is written for it and one that comes back from a
-//!   storage years later is still in its place.
+//! - **What the user had before** this was an add-on is Backspin's to bring: it lies in the saved
+//!   shelf and in the clips' facts before the first start.
 
 mod head;
 mod quick;
@@ -18,7 +16,6 @@ mod shown;
 mod tags;
 mod tree;
 
-use backspin::interface::FaultKind;
 use backspin::prelude::*;
 use kit_tags::Tags;
 
@@ -38,9 +35,6 @@ struct Organise {
 #[derive(Default)]
 struct Shelf {
     tree: Tree,
-    /// Whether the collections of an earlier Backspin are in it. Until then an id we do not know
-    /// may still be one of theirs.
-    has_earlier: bool,
 }
 
 /// The collections the user put a clip into by hand.
@@ -48,13 +42,6 @@ struct Shelf {
 struct Filed {
     collections: Vec<Id>,
 }
-
-/// The same as Backspin wrote it into its clips itself.
-#[fact("collections")]
-struct Earlier(Vec<Id>);
-
-const EARLIER_FOLDER: &str = "backspin:earlier";
-const EARLIER_FILE: &str = "collections.json";
 
 impl Addon for Organise {
     fn setup(app: &mut Setup<Self>) {
@@ -71,28 +58,7 @@ impl Addon for Organise {
         save.needs_filter().icon(Icon::FUNNEL_SIMPLE);
         app.provide::<Tags>();
         app.may(Permission::ChangeClips, t!("may.change_clips"));
-        app.may(Permission::Files(EARLIER_FOLDER.to_owned()), t!("may.files"));
     }
-
-    fn started(&self) {
-        if !self.shelf.read(|shelf| shelf.has_earlier) {
-            spawn(take_over());
-        }
-    }
-}
-
-/// Takes over the collections the user had before. When their file cannot be read it is tried
-/// again at the next start, and nothing of it is lost until then.
-async fn take_over() -> Result {
-    let earlier = match files::read_json::<Tree>(EARLIER_FOLDER, EARLIER_FILE).await {
-        Err(error) if error.kind() == Some(FaultKind::Missing) => Tree::default(),
-        other => other.context(t!("collection.earlier"))?,
-    };
-    inject::<Organise>().shelf.update(|shelf| {
-        shelf.tree.join(earlier.collections);
-        shelf.has_earlier = true;
-    });
-    Ok(())
 }
 
 impl Organise {
@@ -168,7 +134,7 @@ impl Organise {
                 if new == old {
                     return None;
                 }
-                new.retain(|own| !shelf.has_earlier || shelf.tree.get(*own).is_some());
+                new.retain(|own| shelf.tree.get(*own).is_some());
                 Some((clip.id, Filed { collections: new }))
             });
             filed.collect::<Vec<_>>()
@@ -178,12 +144,9 @@ impl Organise {
     }
 }
 
-/// Where the user put a clip by hand (module doc, What the user had before).
+/// Where the user put a clip by hand.
 fn filed(clip: &Clip) -> Vec<Id> {
-    match clip.fact::<Filed>() {
-        Some(own) => own.collections,
-        None => clip.fact_from::<Earlier>("backspin").map(|own| own.0).unwrap_or_default(),
-    }
+    clip.fact::<Filed>().map(|own| own.collections).unwrap_or_default()
 }
 
 /// `1 clip`, `3 clips`

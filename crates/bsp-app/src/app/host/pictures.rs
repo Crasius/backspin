@@ -132,7 +132,7 @@ impl Shelf {
     /// These clips may have other pictures now; an empty list means any clip may.
     pub fn clips_changed(&self, clips: &[ClipId]) {
         self.0.borrow_mut().changed(|slot| match &slot.picture {
-            Picture::Clip(clip) | Picture::ClipAt(clip, _) => {
+            Picture::Clip(clip) | Picture::ClipAt { clip, .. } => {
                 clips.is_empty() || clips.contains(clip)
             }
             _ => false,
@@ -285,7 +285,7 @@ fn find(app: &App, wish: &Wish) -> Option<From> {
             let (video, moment) = video(*clip)?;
             Some(From::Clip(video, moment))
         }
-        Picture::ClipAt(clip, at) => {
+        Picture::ClipAt { clip, at } => {
             let (video, _) = video(*clip)?;
             let at = TimeSpan::from_millis(at.millis());
             Some(From::At(video, Moment { at, earliest: at }))

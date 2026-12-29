@@ -108,7 +108,7 @@ fn ask(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, wanted: Option<(u32, u3
     let now = (first, d.answers);
     if ui.data(|data| data.get_temp::<(u32, u64)>(asked_id)) != Some(now) {
         ui.data_mut(|data| data.insert_temp(asked_id, now));
-        d.act(node, On::Change, Value::Range(first, count));
+        d.act(node, On::Change, Value::Range { first, count });
     }
 }
 

@@ -40,7 +40,7 @@ pub enum Picture {
     /// The clip's own picture.
     Clip(ClipId),
     /// The clip's picture at a time.
-    ClipAt(ClipId, Span),
+    ClipAt { clip: ClipId, at: Span },
     /// The art of a game by its id.
     Game(String),
     /// The first letter or two of a name on a quiet surface, for a face whose picture is not here.
@@ -101,11 +101,12 @@ pub enum Weight {
 
 /// One entry of a select, tabs or segments.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Choice {
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub hint: String,
 }
 
@@ -373,20 +374,20 @@ pub enum Sizing {
 
 /// A row of a [`Kind::Picker`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PickRow {
     pub key: String,
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     /// Whether it is picked; `None` when it is for some of what this is about.
-    #[serde(default)]
     pub is_on: Option<bool>,
     /// Quieter words at its end: `1 of 3`.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub detail: String,
     /// Rows that follow each other with the same group stand under it as their heading; while
     /// the user types there are no headings.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub group: String,
 }
 
@@ -414,6 +415,7 @@ impl PickRow {
 
 /// Clips a node puts on the wall when it is clicked, without asking the add-on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Shows {
     /// What the wall is called then.
     pub title: String,
@@ -421,7 +423,7 @@ pub struct Shows {
     /// The add-on's own name for it. By it the app knows the node again: it is lit while the
     /// wall shows it, the wall follows when its clips change, and goes back to all clips when no
     /// node has this key any more. [`crate::place::Place::ShownHead`] is asked with it.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub key: String,
 }
 
@@ -474,35 +476,38 @@ pub struct Drop {
 /// Where on a node something was dropped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Spot {
-    #[default]
-    On,
     Before,
     After,
+    /// On it, and what a spot reads as that this version does not know yet.
+    #[default]
+    #[serde(other)]
+    On,
 }
 
 /// An entry of a menu. One without a label is a line between two groups.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MenuEntry {
     pub label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     /// Said beside a disabled entry.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_because: Option<String>,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub is_checked: bool,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub is_danger: bool,
     /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the menu is open and
     /// while the node that has it has the focus; for a [`Kind::Menu`] while anything in its view
     /// has it. In [`crate::place::Place::Status`] it never does: a [`crate::place::Place::Command`]
     /// has the keys that always work.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub key: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<MenuEntry>,
     /// The action it runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,
 }
 
@@ -528,6 +533,14 @@ pub enum On {
     Open,
 }
 
+/// What a node does when the user does something to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub on: On,
+    /// The add-on's number for it, which comes back with [`crate::message::ToAddon::Act`].
+    pub action: u32,
+}
+
 /// The value an action brings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Value {
@@ -540,16 +553,25 @@ pub enum Value {
     Index(u32),
     Clips(Vec<ClipId>),
     Drop(Drop),
-    /// Rows wanted: first and count.
-    Range(u32, u32),
+    /// Rows wanted of a list.
+    Range {
+        first: u32,
+        count: u32,
+    },
     /// A row of a picker by its key, and whether it is on now.
-    Picked(String, bool),
+    Picked {
+        key: String,
+        is_on: bool,
+    },
     /// Where a part of a board ended: its key, its corner and its size.
     Placed {
         key: String,
         at: [f32; 2],
         size: [f32; 2],
     },
+    /// Something this version does not know yet; no handler takes it.
+    #[serde(other)]
+    Newer,
 }
 
 /// How a node stands in its place, beyond what it is.
@@ -616,22 +638,23 @@ pub struct Look {
 
 /// One piece of a view.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Node {
     pub kind: Kind,
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub look: Look,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
     /// Buttons at the end of an [`Kind::Item`] while the pointer is over it; at the end of the
     /// heading of a [`Kind::Section`], always.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Node>,
     /// Keeps its state (a field's text, a scroll position) when its neighbours change.
-    #[serde(default, skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub key: String,
     /// The actions, by what the user does.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on: Vec<(On, u32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<Reaction>,
 }
 
 impl From<Kind> for Node {
@@ -643,7 +666,7 @@ impl From<Kind> for Node {
 impl Node {
     /// The action of `on`.
     pub fn action(&self, on: On) -> Option<u32> {
-        self.on.iter().find(|(own, _)| *own == on).map(|(_, action)| *action)
+        self.on.iter().find(|own| own.on == on).map(|own| own.action)
     }
 
     /// How many nodes the tree has.

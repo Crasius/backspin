@@ -1,6 +1,6 @@
 //! An add-on's own drawing: its shapes in the space it gets, as large as fits and in the middle.
 
-use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, curve};
+use backspin_contract::drawing::{Anchor, Color, Dot, Drawing, Face, Shape, Stroke, curve};
 use resvg::tiny_skia::{Path, PathBuilder};
 
 use crate::canvas::{Ink, Rect, dark, faded, tone};
@@ -146,10 +146,10 @@ impl Drawer<'_> {
     }
 
     /// A line of changing width and colour; its edge first.
-    fn ink(&mut self, points: &[Dot], edge: Option<(f32, Color)>, place: Place) {
+    fn ink(&mut self, points: &[Dot], edge: Option<Stroke>, place: Place) {
         let scale = place.scale;
         let drawn = curve(points, 2.0 / scale);
-        let edge = edge.map(|(beyond, color)| (2.0 * beyond, Some(ink(color))));
+        let edge = edge.map(|own| (2.0 * own.width, Some(ink(own.color))));
         for (wider, own) in edge.into_iter().chain([(0.0, None)]) {
             let point = |dot: &Dot| {
                 let [red, green, blue, alpha] = dot.color;
@@ -209,6 +209,6 @@ const fn file_of(face: Face, is_bold: bool) -> Option<&'static str> {
     }
 }
 
-fn line_of(line: Option<(f32, Color)>, scale: f32) -> Option<(f32, Ink)> {
-    line.map(|(width, color)| (width * scale, ink(color)))
+fn line_of(line: Option<Stroke>, scale: f32) -> Option<(f32, Ink)> {
+    line.map(|own| (own.width * scale, ink(own.color)))
 }

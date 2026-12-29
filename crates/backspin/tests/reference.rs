@@ -11,13 +11,14 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 24] = [
+const TYPES: [(&str, &str, &[&str]); 25] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
     ("A drawing: `drawing(..)`", "Drawing", &[]),
     ("A colour in it", "Color", &[]),
     ("A shape in it: `.shape(..)`", "Shape", &[]),
+    ("The line around a shape", "Stroke", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),

@@ -183,7 +183,7 @@ fn pick_row(d: &Drawer<'_, '_>, ui: &mut Ui, node: &Node, id: Id, row: &PickRow)
 
 fn switch(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (row, is_on): (&PickRow, bool)) {
     state::changed(ui, id.with(("row", &row.key)), (&row.is_on, Some(is_on)), d.answers);
-    d.act(node, On::Pick, Value::Picked(row.key.clone(), is_on));
+    d.act(node, On::Pick, Value::Picked { key: row.key.clone(), is_on });
 }
 
 /// What a select's open list with a field holds.

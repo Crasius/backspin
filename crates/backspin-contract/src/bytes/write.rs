@@ -18,8 +18,7 @@ pub(crate) fn name<T: Serialize + ?Sized>(value: &T) -> String {
     let mut writer = Writer { out: Vec::new(), only_name: true };
     // With data it stops at the name, which is an error by name only.
     let _stopped = value.serialize(&mut writer);
-    // One byte says how long it is: no variant's name has more than 31 letters.
-    String::from_utf8_lossy(writer.out.get(1..).unwrap_or_default()).into_owned()
+    super::read(&writer.out).unwrap_or_default()
 }
 
 /// What is written so far.

@@ -57,7 +57,7 @@ impl Pictures {
             Picture::Kept(name) => Some(self.paths.kept_picture_file(addon, name)),
             Picture::Clip(clip) => Some(picture::picture_path(&self.library.get(*clip)?.video)),
             Picture::Game(game) => Some(self.paths.game_picture_file(&GameId::new(game))),
-            Picture::ClipAt(..) | Picture::Letters(_) => None,
+            Picture::ClipAt { .. } | Picture::Letters(_) => None,
         }
     }
 

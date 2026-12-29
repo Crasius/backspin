@@ -30,6 +30,8 @@ pub enum Place {
 
     // The wall.
     /// How a game's clips are grouped. Subject: the game with all its clips. Content: groups.
+    /// Where only some clips of a group stand together (a filter is on, or it goes on over days)
+    /// it is asked again with those alone, so its heading is about the clips under it.
     Wall,
     /// Above the wall while its game is picked. Subject: the game. Content: a view.
     WallHead,
@@ -192,9 +194,9 @@ pub struct Mark {
     pub detail: Option<Node>,
 }
 
-/// Clips that belong together on the wall. While only its game is shown the groups stand in the
-/// order the add-on gives them; among other games' clips a group stands where its newest clip
-/// does.
+/// Clips that belong together on the wall. While only its game is shown the groups stand whole, in
+/// the order the add-on gives them. Among other games' clips a group stands where its newest clip
+/// does, and one that goes on over days (a scenario, a map) once for each time it was played.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     /// The add-on's own name for it, unique in its game.

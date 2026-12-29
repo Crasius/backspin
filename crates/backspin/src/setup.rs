@@ -205,7 +205,8 @@ impl<T: 'static> Setup<T> {
     // The wall.
 
     /// Puts the clips of a game into groups on the wall: `key` says where a clip belongs, or
-    /// nowhere, `heading` what stands over the clips of one key, the newest first.
+    /// nowhere, `heading` what stands over the clips of one key, the newest first. It gets the
+    /// clips that really stand under it: fewer than the group has while a filter is on.
     ///
     /// ```ignore
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
@@ -223,7 +224,9 @@ impl<T: 'static> Setup<T> {
         heading: impl Fn(&T, &[&Clip]) -> Heading + 'static,
     ) -> More<'_> {
         self.show(slug(title), Place::Wall, title, move |this, subject, handlers| {
-            let Subject::Library { clips, .. } = subject else { return Content::Nothing };
+            let (Subject::Library { clips, .. } | Subject::Clips(clips)) = subject else {
+                return Content::Nothing;
+            };
             let groups = grouped(clips, |clip| key(this, clip).map(|key| key.to_string()));
             let groups = groups.into_iter().map(|(key, clips)| {
                 let heading = heading(this, &clips);

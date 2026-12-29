@@ -462,6 +462,16 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
+    /// What stands over `clips` where they are not the whole of their group.
+    pub fn wall_part(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<Group> {
+        let clips = clips.into_iter().map(|clip| self.clip_now(clip)).collect();
+        let view = self.show(&Place::Wall, None, Subject::Clips(clips));
+        match self.shown.get(&view) {
+            Some((_, Content::Groups(groups))) => groups.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     fn show_wall(&mut self, game: &str) -> ViewId {
         let clips = self.library.find(&Query { game: Some(game.to_owned()), ..Query::default() });
         self.show(&Place::Wall, None, Subject::Library { game: game.to_owned(), clips })

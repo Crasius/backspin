@@ -125,8 +125,6 @@ fn unplayable(error: StillError) -> Unplayable {
 pub trait Writes: Send + Sync {
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// Deletes the input recorded with the clip for good (`bsp_store::library::input::remove_input`).
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
     /// `trigger` is [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the
     /// page logged once.
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
@@ -147,10 +145,6 @@ impl Writes for DiskWrites {
 
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
         library::rename(entry, title)
-    }
-
-    fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
-        library::input::remove_input(entry)
     }
 
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {

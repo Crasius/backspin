@@ -1,11 +1,12 @@
 //! `Backspin Setup.exe`: one program that installs Backspin for the current user,
-//! and, run again, updates or uninstalls it.
+//! with the add-ons the user picks, and, run again, changes the add-ons, updates the base or
+//! uninstalls.
 //!
 //! # How it is built
 //!
 //! - **The payload** ([`payload`], [`payload::tar`]): the base and every add-on, laid out as `dist\`,
 //!   appended to the setup's own file by the CI after the builds (`ci/pack-setup.sh`).
-//! - **The engine**, plain functions without a window: [`plan`] (what stands in the folder),
+//! - **The engine**, plain functions without a window: [`plan`] (what a run changes),
 //!   [`install`] and [`uninstall`] (the operations), [`swap`] (the folder changes whole or not at
 //!   all), [`programs`] (the running programs stop first, the recorder starts again), [`registry`]
 //!   (the Apps & Features entry). Everything outside the folder goes through [`host::Host`],

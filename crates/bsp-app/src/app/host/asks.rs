@@ -8,7 +8,9 @@
 //! - **Sending clips off this PC** is asked once for an address: the first clip, its size and where
 //!   it goes. The host remembers the yes.
 //! - **A dialog of an add-on's own** ([`Sheet`]) holds its view until the user closes it or the
-//!   add-on does; closing it ends what the add-on did in it.
+//!   add-on does; closing it ends what the add-on did in it. A small one stands under what the user
+//!   picked in the add-on ([`ui_view::Picked`]) like the app's own popovers, without a name: it
+//!   says no more than what was picked said.
 //! - **Deleting clips** is Backspin's own question and its own way of deleting; the add-on only
 //!   says which.
 //! - **Everything else is done at once**: a quiet line, a page, a clip, an address in the browser,
@@ -27,15 +29,13 @@ use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use bsp_i18n::t;
 use bsp_model::units::ByteSize;
-use egui::{Area, Context, Id, Key, Modifiers, Order, Pos2, Ui, vec2};
+use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
 use ui_base::platform::PickedFolder;
-use ui_theme::pointer;
-use ui_theme::theme::tokens::{self, TypeRole};
-use ui_theme::theme::{self, style};
+use ui_theme::theme::tokens;
 use ui_theme::toasts::{ToastAction, WaysOut};
-use ui_view::looks;
 use ui_view::places::Wanted;
-use ui_view::{Added, Asked, Painter};
+use ui_view::{Added, Asked, Painter, Picked};
+use ui_view::{looks, popup};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
@@ -73,10 +73,10 @@ enum Folder {
 struct Sheet {
     ask: u64,
     title: String,
-    /// Where the user clicked, for a small one that opens there ([`Op::Sheet::is_popup`]).
+    /// Where it was picked, for a small one that opens there ([`Op::Sheet::is_popup`]).
     ///
     /// [`Op::Sheet::is_popup`]: Op::Sheet
-    at: Option<Pos2>,
+    at: Option<Picked>,
     /// The dialog as a place the painter draws.
     added: Added,
 }
@@ -180,7 +180,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
             let contribution = Contribution::new(id, Place::Sheet, title.clone());
             let addon_name = name_of(app, &asked.addon);
             let added = Added { addon: asked.addon, addon_name, contribution };
-            let at = ctx.input(|input| input.pointer.latest_pos()).filter(|_| is_popup);
+            let at = is_popup.then(|| app.host.places.picked().unwrap_or_else(|| at_hand(ctx)));
             app.host.asks.sheets.push(Sheet { ask, title, at, added });
         }
         Wanted::Op(Op::CloseSheet { id }) => {
@@ -189,12 +189,19 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
             };
             if let Some(at) = app.host.asks.sheets.iter().position(is_it) {
                 let sheet = app.host.asks.sheets.remove(at);
-                done(app, sheet.ask);
+                closed(app, ctx, &sheet);
             }
             done(app, ask);
         }
         Wanted::Op(_) => fault(app, ask, FaultKind::Missing, "The app does not do this"),
     }
+}
+
+/// Where the user is when nobody said where they picked: the pointer, else the window's middle.
+fn at_hand(ctx: &Context) -> Picked {
+    let pointer = ctx.input(|input| input.pointer.latest_pos());
+    let at = pointer.unwrap_or_else(|| ctx.content_rect().center());
+    Picked { rect: Rect::from_center_size(at, Vec2::ZERO), from: None }
 }
 
 /// The quiet line's way to an address.
@@ -230,6 +237,13 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
                 app.stage.open(ctx, &app.library, clip);
             }
             known.is_some()
+        }
+        Target::Details(clip) => {
+            let known = library_id(clip).is_some_and(|clip| app.library.open_details(clip));
+            if known {
+                actions::navigate(app, ctx, Move::Open(Page::Library));
+            }
+            known
         }
         Target::Wall { .. } => {
             actions::navigate(app, ctx, Move::Open(Page::Library));
@@ -509,7 +523,9 @@ fn show_sheet(app: &mut App, ctx: &Context) {
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
     let (places, addon) = (&app.host.places, sheet.added.addon.as_str());
     if let Some(at) = sheet.at {
-        let show = || popup(ctx, sheet, at, (&mut painter, tallest));
+        let id = Id::unique(("add-on popup", sheet.ask));
+        let own = (id, sheet.title.as_str(), &sheet.added);
+        let show = || popup::show(ctx, &mut painter, own, &at);
         let is_left = looks::dressed_over(places, ctx, addon, show);
         let done = parts.done();
         if is_left || done.is_closed {
@@ -542,39 +558,15 @@ fn show_sheet(app: &mut App, ctx: &Context) {
 
 fn close_newest(app: &mut App, ctx: &Context) {
     if let Some(sheet) = app.host.asks.sheets.pop() {
-        done(app, sheet.ask);
+        closed(app, ctx, &sheet);
         ctx.request_repaint();
     }
 }
 
-/// A small dialog at what the user clicked, without a scrim; whether the user closed it: Escape, or
-/// a press beside it.
-fn popup(
-    ctx: &Context,
-    sheet: &Sheet,
-    at: Pos2,
-    (painter, tallest): (&mut Painter<'_>, f32),
-) -> bool {
-    let palette = theme::palette(ctx);
-    let area = Area::new(Id::unique(("add-on popup", sheet.ask)))
-        .order(Order::Foreground)
-        .fixed_pos(at + vec2(0.0, tokens::SPACE_S))
-        .constrain_to(ctx.content_rect().shrink(tokens::SPACE_S));
-    let shown = area.show(ctx, |ui| {
-        style::popup_frame(&palette).inner_margin(tokens::SPACE_M).show(ui, |ui| {
-            ui.set_width(tokens::MENU_WIDTH);
-            ui.set_max_height(tallest);
-            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            dialog::signature(ui, &t!("ask.from", name = &sheet.added.addon_name));
-            if !sheet.title.is_empty() {
-                let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
-                let title = ui_theme::text::line(ui, &sheet.title, font, ink, ui.available_width());
-                ui.label(title);
-                ui.add_space(tokens::SPACE_S);
-            }
-            painter.view(ui, &sheet.added, &About::None);
-        });
-    });
-    ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-        || pointer::closes_popup(ctx, shown.response.rect, None)
+/// `sheet` is closed: its add-on hears it, and what a small one opened at gets the focus back.
+fn closed(app: &App, ctx: &Context, sheet: &Sheet) {
+    done(app, sheet.ask);
+    if let Some(from) = sheet.at.and_then(|at| at.from) {
+        ctx.memory_mut(|memory| memory.request_focus(from));
+    }
 }

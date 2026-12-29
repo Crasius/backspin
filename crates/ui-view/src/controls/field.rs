@@ -11,7 +11,7 @@ use ui_theme::theme::style;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::{pointer, text};
 use ui_widgets::controls::field;
-use ui_widgets::controls::options::{self, Lead, Look, ROW, Step};
+use ui_widgets::controls::options::{self, Look, ROW, Step};
 
 use crate::controls::state::Draft;
 use crate::painter::Drawer;
@@ -183,7 +183,7 @@ fn offer(
         let mut at =
             Rect::from_min_size(frame.min + vec2(pad, pad), vec2(frame.width() - 2.0 * pad, ROW));
         for (row, id) in rows.iter().zip(&ids) {
-            let look = Look { lead: Lead::None, icon: None, label: row, tail: "" };
+            let look = Look::plain(row);
             if options::row(ui, (*id, at), &look).clicked() {
                 taken = Some((*row).to_owned());
             }
@@ -213,7 +213,7 @@ pub(crate) fn walk(ui: &Ui, field: &Response, ids: &[Id]) {
         }
         return;
     }
-    match options::arrows(ctx, ids) {
+    match options::arrows(ctx, ids, true) {
         Some(Step::Field) => focus(field.id),
         Some(Step::Row(at)) => {
             if let Some(id) = ids.get(at) {

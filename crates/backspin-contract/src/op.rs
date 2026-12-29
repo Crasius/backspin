@@ -307,6 +307,8 @@ pub enum Target {
         clip: ClipId,
         at: Option<Span>,
     },
+    /// The panel with a clip's details beside the wall.
+    Details(ClipId),
     /// The wall with these clips only, as a click on a node that shows them does it.
     Wall(Shows),
     /// An address in the browser.

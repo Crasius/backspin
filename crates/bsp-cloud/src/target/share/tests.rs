@@ -92,6 +92,50 @@ fn a_cut_copy_resumes_from_the_parts_its_temp_file_holds() {
     assert_eq!(fs::read(folder.join("cs2").join("clip.mp4")).unwrap(), bytes(3500));
 }
 
+/// A file whose sidecar names another clip is that clip's, whatever put it there: the upload of a
+/// clip of the same name replaces neither the video nor what lies beside it, and says so before the
+/// first byte. The clip's own files are replaced as ever.
+#[test]
+fn a_file_of_another_clip_is_never_replaced() {
+    let bench = Bench::new("share-foreign");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 3500);
+    let there = folder.join("cs2");
+    fs::create_dir_all(&there).unwrap();
+    fs::write(there.join("clip.mp4"), b"theirs").unwrap();
+    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
+    fs::write(there.join("clip.json"), &theirs).unwrap();
+    let refused = bench.upload(&target, &video, true);
+    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), b"theirs");
+    let refused = refused.unwrap_err();
+    assert!(matches!(refused, TransferError::Target(ref e) if e.is(Problem::Rejected)));
+    assert_eq!(files_under(&folder), ["cs2/clip.json", "cs2/clip.mp4"], "nothing began");
+
+    // The other clip came while the upload was under way.
+    fs::remove_file(there.join("clip.json")).unwrap();
+    let plan = ObjectPlan {
+        name: "cs2/clip.mp4".to_owned(),
+        is_full_name: false,
+        size: ByteSize::from_bytes(800),
+        part_size: ByteSize::from_bytes(PART),
+        checksum: false,
+        clip: Some(Bench::CLIP),
+    };
+    let session = target.begin(&plan, None).unwrap();
+    let data = bytes(800);
+    let (md5, mut body) = (Md5::of(&data), data.as_slice());
+    let piece = Piece { number: 1, len: 800, md5, crc64nvme: None, body: &mut body };
+    let sent = target.send(&session, piece).unwrap();
+    fs::write(there.join("clip.json"), &theirs).unwrap();
+    assert_eq!(target.finish(&session, &[sent], None).unwrap_err().problem, Problem::Rejected);
+    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), b"theirs");
+    target.abort(&session).unwrap();
+
+    fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
+    bench.upload(&target, &video, true).unwrap();
+    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), bytes(3500));
+}
+
 /// The share target with part `at` refused as a cut line would: the transfer stops there and
 /// keeps its journal.
 struct Cut<'a> {
@@ -194,6 +238,7 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
         size: ByteSize::from_bytes(2000),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
+        clip: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(1000);
@@ -233,6 +278,7 @@ fn a_folder_that_is_gone_is_unreachable_and_never_made_anew() {
         size: ByteSize::from_bytes(10),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
+        clip: None,
     };
     assert_eq!(target.begin(&plan, None).unwrap_err().problem, Problem::Unreachable);
     assert!(!gone.exists(), "not made");
@@ -262,6 +308,7 @@ fn a_hang_up_stops_a_write_in_flight() {
         size: ByteSize::from_bytes(len),
         part_size: ByteSize::from_bytes(len),
         checksum: false,
+        clip: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let data = vec![1_u8; 2 * files::STEP];

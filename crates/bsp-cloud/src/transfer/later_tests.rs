@@ -38,7 +38,13 @@ fn changed_files_follow_under_the_name_of_the_video() {
     copy.object = "old folder/cs2/clip.mp4".to_owned();
     let before = (target.sent_parts().len(), target.object(&copy.object));
     let video = bench.path("cs2/Ace.mp4");
-    let upload = BesideUpload { copy: &copy, video: &video, files: &files, checksum: true };
+    let upload = BesideUpload {
+        clip: Bench::CLIP,
+        copy: &copy,
+        video: &video,
+        files: &files,
+        checksum: true,
+    };
     let sent = bench.progress.sent();
     let rate = Some(Bitrate::from_kbps(8));
     let (now, ended) = bench.with(&target, rate, |transfer| transfer.upload_beside(&upload));
@@ -71,7 +77,8 @@ fn a_target_with_names_of_its_own_gets_new_objects() {
     let refused = TargetError::new(Problem::Rejected, "no");
     // The track's begin passes, the sidecar's does not.
     let send = |files: &[(&'static str, PathBuf)]| {
-        let upload = BesideUpload { copy: &copy, video: &video, files, checksum: false };
+        let upload =
+            BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: false };
         bench.with(&target, None, |transfer| transfer.upload_beside(&upload))
     };
     let (now, ended) = send(&files[..2]);

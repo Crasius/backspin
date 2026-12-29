@@ -4,7 +4,8 @@
 //! its page's and its own name. The rows are the pages' own rows, live: a switch found here
 //! switches the setting, and About's Activity opens the activity log. A game page's rows show with
 //! Open instead, since they belong to a game (Open shows the page and empties the search). The
-//! sidebar keeps the pages that hold a result ([`pages`]).
+//! sidebar keeps the pages that hold a result ([`pages`]). "Move clips" is on no page of the table's:
+//! its result opens the storage's page that has it ([`finds_move`]).
 //!
 //! What add-ons have comes after them: their keys, live as on the page Keys, and what the shell
 //! says of the add-ons themselves ([`crate::AddonRow`]) with Open.
@@ -57,6 +58,14 @@ pub(crate) fn finds_addons(page: &SettingsPage, query: &str) -> bool {
         .is_some_and(|query| page.addon_keys.rows.iter().any(|row| holds(&row.words, &query)))
 }
 
+/// Whether the `query` finds "Move clips" (module doc).
+pub(crate) fn finds_move(page: &SettingsPage, query: &str) -> bool {
+    let row = table::MOVE_CLIPS.rows.first();
+    table::normalized(query)
+        .zip(row)
+        .is_some_and(|(query, row)| table::matches(page, &table::MOVE_CLIPS, row, &query))
+}
+
 /// The page head's title while the search holds a word.
 pub(crate) const TITLE: Text = text!("search.title");
 
@@ -64,7 +73,7 @@ pub(crate) const TITLE: Text = text!("search.title");
 /// [`TITLE`].
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) {
     let mut found = false;
-    for group in table::GROUPS {
+    for group in table::GROUPS.iter().chain([&table::MOVE_CLIPS]) {
         let rows: Vec<&RowDef> =
             group.rows.iter().filter(|row| table::matches(page, group, row, query)).collect();
         if rows.is_empty() {
@@ -74,7 +83,11 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) 
             ui.add_space(crate::ui::LINE_GAP);
         }
         found = true;
-        let title = format!("{}, {}", group.page.label(), group.title.get());
+        let title = if rows.iter().any(|row| row.id == table::RowId::Move) {
+            group.title.get().to_owned()
+        } else {
+            format!("{}, {}", group.page.label(), group.title.get())
+        };
         card::group(ui, &title, None, |ui, card| {
             for row in rows {
                 if group.per_game {

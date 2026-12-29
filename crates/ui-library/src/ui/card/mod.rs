@@ -9,6 +9,13 @@
 //! selection check while that shows); where the copy is, in words, is its tooltip and what a screen
 //! reader hears.
 //!
+//! **What add-ons say** (`super::added::cards`) stands after it: a clip with a public link carries a
+//! link in the accent colour. **A job of theirs in steps** (a link that is being made: re-encoding,
+//! uploading, creating the link) names its step in a pill, with the step's own icon, and the bar
+//! has a piece per step: the ones that are done full, the current one as far as it is. The last one
+//! takes a moment and has no progress of its own, so its piece is short: open, it says that the job
+//! is not done yet.
+//!
 //! **While an upload lives** (`crate::logic::upload`) a dark pill stands there instead, its icon
 //! before its words so the colour never carries the meaning alone: a clock and "Queued" from the
 //! frame the user picked the upload, an up arrow and "42 %" with a 3 px bar along the picture's
@@ -24,6 +31,8 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
+
+use std::cmp::Ordering;
 
 use bsp_i18n::{inside, t};
 use bsp_model::ids::ClipId;
@@ -47,6 +56,8 @@ const PILL_ALPHA: u8 = 150;
 const PILL_HOVER_ALPHA: u8 = 200;
 /// The progress bar's height along the picture's bottom edge.
 const BAR: f32 = 3.0;
+/// Between the pieces of a bar in steps.
+const BAR_GAP: f32 = 2.0;
 /// Between a pill's icon and its words, and between two pills.
 const ICON_GAP: f32 = tokens::SPACE_XS;
 const PILLS_GAP: f32 = tokens::SPACE_XS;
@@ -226,19 +237,37 @@ pub(super) fn paint(
         }
     }
     if let Some(done) = mark.progress {
-        bar(ui, frame, done);
+        bar(ui, frame, done, (1, 1));
     }
     (retried, after)
 }
 
-/// The bar along the bottom edge of `frame`, `done` of it filled.
-fn bar(ui: &Ui, frame: Rect, done: f32) {
+/// The part of the bar's width that the last of several steps gets (module doc, A job in steps).
+const LAST_STEP: f32 = 0.05;
+
+/// The bar along the bottom edge of `frame`: `done` of step `at` of `of` (module doc, A job in
+/// steps).
+pub(super) fn bar(ui: &Ui, frame: Rect, done: f32, (at, of): (u8, u8)) {
     let painter = ui.painter_at(frame);
-    let track = Rect::from_min_max(pos2(frame.left(), frame.bottom() - BAR), frame.max);
-    painter.rect_filled(track, 0, Color32::from_white_alpha(40));
-    let filled = vec2(track.width() * done.clamp(0.0, 1.0), BAR);
     let accent = theme::palette(ui.ctx()).accent;
-    painter.rect_filled(Rect::from_min_size(track.min, filled), 0, accent);
+    let of = of.max(1);
+    let long = f32::from(of - 1);
+    let room = frame.width() - BAR_GAP * long;
+    let last = if of == 1 { room } else { room * LAST_STEP };
+    let mut left = frame.left();
+    for piece in 1..=of {
+        let wide = if piece == of { last } else { (room - last) / long };
+        let track = Rect::from_min_size(pos2(left, frame.bottom() - BAR), vec2(wide, BAR));
+        painter.rect_filled(track, 0, Color32::from_white_alpha(40));
+        let part = match piece.cmp(&at) {
+            Ordering::Less => 1.0,
+            Ordering::Equal => done.clamp(0.0, 1.0),
+            Ordering::Greater => 0.0,
+        };
+        let filled = Rect::from_min_size(track.min, vec2(wide * part, BAR));
+        painter.rect_filled(filled, 0, accent);
+        left += wide + BAR_GAP;
+    }
 }
 
 /// The "Uploaded" moment's opacity with `left` seconds of it to go: whole until its last
@@ -274,7 +303,7 @@ fn quiet(ui: &Ui, (id, at): (Id, egui::Pos2), said: Option<&str>) {
 }
 
 /// A pill at `at` inside `frame` with `icon` and `words` in `ink`, at `opacity`; its rect.
-fn pill(
+pub(super) fn pill(
     ui: &Ui,
     (frame, at): (Rect, egui::Pos2),
     (icon, words): (icons::Icon, &str),

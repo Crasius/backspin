@@ -443,7 +443,13 @@ impl Target for SignedTarget {
         self.shared.0.known.began(&upload);
         let (until, addresses) = (self.shared.0.clock.now(), BTreeMap::new());
         *lock(&self.open) = Some(Open { upload: upload.clone(), count, until, addresses });
-        Ok(Session { object: upload.clone(), upload_id: Some(upload), held, checksum: false })
+        Ok(Session {
+            object: upload.clone(),
+            upload_id: Some(upload),
+            held,
+            checksum: false,
+            clip: None,
+        })
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
@@ -513,6 +519,7 @@ impl Target for SignedTarget {
             upload_id: Some(id),
             held: Vec::new(),
             checksum: false,
+            clip: None,
         };
         Ok(ended.into_iter().map(session).collect())
     }

@@ -29,6 +29,7 @@ use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
 use bsp_store::AppPaths;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::retention::Limits;
 use ui_editor::ClipFiles;
 use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
 use ui_editor::overlay_export::{ExportFailure, ExportWatch};
@@ -66,10 +67,6 @@ pub fn recorder() -> Recorder {
 pub struct NoWrites;
 
 impl Writes for NoWrites {
-    fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {
-        Err(refused())
-    }
-
     fn set_favourite(&self, _entry: &ClipEntry, _is_favourite: bool) -> io::Result<ClipEntry> {
         Err(refused())
     }
@@ -132,7 +129,7 @@ impl ClipFiles for NoWrites {
 }
 
 /// Retention's delete in a shot start: it refuses.
-pub fn no_delete(_entries: &[ClipEntry], _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+pub fn no_delete(_entries: &[ClipEntry], _limits: &Limits) -> io::Result<DeleteOutcome> {
     Err(refused())
 }
 

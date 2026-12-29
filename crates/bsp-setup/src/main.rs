@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use bsp_setup::cli::{self, Args};
 use bsp_setup::host::Host;
-use bsp_setup::install::Progress;
+use bsp_setup::install::{Progress, Request};
 use bsp_setup::layout::{self, Places};
 use bsp_setup::platform::System;
 use bsp_setup::ui::{Loaded, Runner};
@@ -88,9 +88,13 @@ impl Runner for Live {
         Ok(Loaded { contents, existing, default_dir: self.args.dir.clone().unwrap_or(fallback) })
     }
 
-    fn install(&self, dir: &Path, progress: &mut dyn FnMut(Progress)) -> std::io::Result<()> {
+    fn install(
+        &self,
+        request: &Request,
+        progress: &mut dyn FnMut(Progress),
+    ) -> std::io::Result<()> {
         let (payload, contents) = session::read_payload(&self.exe)?;
-        install::run(&payload, &contents, dir, (&self.host, &self.places), progress)
+        install::run(&payload, &contents, request, (&self.host, &self.places), progress)
     }
 
     fn uninstall(&self, dir: &Path) -> std::io::Result<()> {

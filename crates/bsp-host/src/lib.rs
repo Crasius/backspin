@@ -39,6 +39,8 @@ mod runner;
 mod scratch;
 mod seams;
 mod takeover;
+#[cfg(feature = "test-support")]
+pub mod testing;
 mod work;
 
 use std::io;

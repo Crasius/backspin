@@ -32,6 +32,8 @@
 //!   the rest is there in the next one.
 //! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
 //!   away.
+//! - **Where something was picked is kept** until the next pick ([`Places::picked_at`]): a small
+//!   dialog the add-on opens for it comes some frames later and stands there.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
 mod edge;
@@ -51,9 +53,10 @@ use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::{Content, Does, Place};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
+use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
-pub use edge::{Added, Asked, For, Kept, Link, Wanted};
+pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open, kept_name, subject};
 
 use crate::{limits, looks};
@@ -101,6 +104,7 @@ pub struct Places {
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
     looks: RefCell<Vec<looks::Own>>,
+    picked: Cell<Option<Picked>>,
 }
 
 impl Places {
@@ -130,6 +134,7 @@ impl Places {
             hidden: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
+            picked: Cell::new(None),
         }
     }
 
@@ -532,7 +537,19 @@ impl Places {
         self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value);
     }
 
+    /// Says where on the screen the last [`Self::run`] or [`Self::act`] was picked, and what gets
+    /// the focus back when what it opens there closes.
+    pub fn picked_at(&self, rect: Rect, from: Option<Id>) {
+        self.picked.set(Some(Picked { rect, from }));
+    }
+
+    /// Where the last pick was, if whoever picked said so.
+    pub fn picked(&self) -> Option<Picked> {
+        self.picked.get()
+    }
+
     fn act_key(&self, key: &Key, action: u32, value: Value) {
+        self.picked.set(None);
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return };
         // What was kept from an earlier run has no actions until the add-on has answered.
@@ -552,6 +569,7 @@ impl Places {
 
     /// Picks a contribution that runs: a menu entry, a command, a tool.
     pub fn run(&self, added: &Added, about: About) {
+        self.picked.set(None);
         let (addon, contribution) = (added.addon.clone(), added.contribution.id.clone());
         self.link.send(ToHost::Run { addon, contribution, about });
     }

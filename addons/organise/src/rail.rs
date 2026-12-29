@@ -54,7 +54,12 @@ impl Organise {
     pub(crate) fn show(&self, id: Id) {
         let title = self.shelf.read(|shelf| shelf.tree.path(id));
         let clips = self.shown().clips(id).to_vec();
-        app::open(Target::Wall(Shows { title, clips, key: Key::Collection(id).to_string() }));
+        app::open(Target::Wall(Shows {
+            title,
+            clips,
+            key: Key::Collection(id).to_string(),
+            empty: None,
+        }));
     }
 
     fn add_clips(&self, id: Id, clips: Vec<ClipId>) -> Result {
@@ -111,12 +116,12 @@ fn lines(tree: &Tree, parent: Option<Id>, shown: &Shown, naming: Option<Id>) -> 
             .menu(Organise::entries(id))
             .renamed(Organise::rename.with(id))
             .renaming(naming == Some(id))
-            .takes_clips(t!("rail.add_to", path = &path), Organise::add_clips.with(id))
-            .moves_clips(t!("rail.move_to", path = &path), Organise::move_clips.with(id))
+            .takes_clips(|_| t!("rail.add_to", path = &path), Organise::add_clips.with(id))
+            .moves_clips(|_| t!("rail.move_to", path = &path), Organise::move_clips.with(id))
             .drags(id)
             .takes_items(t!("rail.move_into", path = &path), Organise::put.with(id))
             .takes_beside(t!("rail.move_here"))
-            .refuses(tree.up_from(id).map(|own| own.id), Refusal::IntoItself.to_string())
+            .refuses(tree.up_from(id).map(|own| own.id), None, Refusal::IntoItself.to_string())
     };
     tree.children(parent).map(line).collect()
 }
@@ -127,11 +132,10 @@ fn tag_lines(clips: &[Clip]) -> Option<View> {
         let own: Vec<ClipId> =
             clips.iter().filter(|clip| clip.tags.contains(&tag)).map(|clip| clip.id).collect();
         let key = Key::Tag(tag.clone());
-        item(&tag, ())
-            .key(&key)
-            .trailing(own.len())
-            .shows(key, &tag, own)
-            .takes_clips(t!("rail.tag_with", tag = &tag), Organise::tag_dropped.with(tag))
+        item(&tag, ()).key(&key).trailing(own.len()).shows(key, &tag, own).takes_clips(
+            |_| t!("rail.tag_with", tag = &tag),
+            Organise::tag_dropped.with(tag.clone()),
+        )
     };
     let lines: Vec<View> = tags::in_use(clips).into_iter().map(line).collect();
     (!lines.is_empty()).then(|| item(t!("rail.tags"), lines).key("tags").icon(Icon::TAG).closed())

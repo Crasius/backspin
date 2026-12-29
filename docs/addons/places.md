@@ -58,20 +58,55 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 
 `.needs_video()` keeps an entry from being picked where the video is not on this PC, `.needs_track(Track::Microphone)` where that sound is missing. The menu says why.
 
-Say what an entry belongs to, and it stands with what is alike, Backspin's own and that of other add-ons:
+Say what an entry belongs to, and it stands where Backspin would have it:
 
 ```rust
 app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
 ```
 
-| Group | For an entry that | Beside |
+| Group | For an entry that | Stands |
 |---|---|---|
-| `Topic::Organise` | sorts the clip | Favourite |
-| `Topic::Make` | makes something new from it | Trim, Export and Re-encode |
-| `Topic::Share` | gives it to somebody or to another device | Copy file |
-| `Topic::About` | shows what the clip belongs to: its match, its run | |
+| `Topic::Share` | gives it to somebody or to another device | right under Play, with a line below |
+| `Topic::Organise` | sorts the clip | after Rename; in `clip_details` between the name and the facts |
+| `Topic::Make` | makes something new from it | after Export and Re-encode |
+| `Topic::About` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
 
-One entry of a group stands in the menu by itself. More of them fold into one line, as `Share` does in the picture; two that sort a clip stay in sight. A key works for an entry that is folded away too. An entry without a group stands below all of them. These menus show words alone, so an entry needs no icon.
+Your entries of one group stand below each other in the order you add them. Where several add-ons have entries of one group, they fold into one line with the group's word. A key works for an entry that is folded away too. An entry without a group stands above Delete. These menus show words alone, so an entry needs no icon.
+
+An entry can say more about itself:
+
+```rust
+app.clip_menu("Add to collection", Self::collect)
+    .key("C")
+    .icon(Icon::STACK)
+    .group(Topic::Organise)
+    .changes_clip()
+    .for_many(|count| format!("Add {count} clips to collection"))
+    .on_selection("Collect", "Add to a collection (C)", |count| {
+        format!("Add the {count} clips selected to a collection")
+    });
+```
+
+- `for_many` has its words on a selection: "Add 3 clips to collection".
+- `on_selection` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
+- `changes_clip` lets it rest while another change of the clip is being saved.
+- `one_clip` on `clip_entries` asks about the clip whose menu it is, also in the menu of a selection.
+
+An entry of `clip_entries` can run by itself and have its other ways beside it, the one it runs as with a check mark:
+
+```rust
+fn links(&self, _: &[Clip]) -> Vec<Entry> {
+    let link = entry("Share link", Self::share.with(Quality::Best))
+        .variants([
+            entry("Original", Self::share.with(Quality::Best)).detail("1080p60").checked(true),
+            entry("Small", Self::share.with(Quality::Small)).detail("720p60"),
+        ])
+        .note("Clips over 10 minutes are cut");
+    vec![link]
+}
+```
+
+What an entry opens with `sheet::popup` stands at the clip it was picked on, and the clip gets the keyboard back when it closes. `app::open_details(clip)` opens the panel with a clip's details; a field in your part of it takes the keyboard when it is `.focused()`.
 
 ## The player
 

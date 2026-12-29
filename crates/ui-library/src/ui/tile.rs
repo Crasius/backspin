@@ -125,8 +125,6 @@ pub(super) struct Tile<'a> {
     /// The export presets the menu's Export offers and what Re-encode's templates make
     /// (`menu::Export`).
     pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
-    /// Recorded input was found beside the clip's video (`super::Input`).
-    pub has_input: bool,
     /// What add-ons put into the menu (`menu::Facts::added`).
     pub added: Option<menu::Added<'a>>,
     /// What add-ons say on the card, and the group whose only clip it is.
@@ -194,8 +192,6 @@ pub(super) enum Ask {
     /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
     Split,
     OpenFolder,
-    /// "Remove input data": the mouse and the keys recorded with the clip.
-    RemoveInput,
     Favourite(bool),
     Reveal,
     CopyFile,
@@ -244,6 +240,8 @@ pub(super) struct Out {
     pub is_menu_open: bool,
     /// It opened this frame.
     pub has_opened: bool,
+    /// The user is about to open it: the add-ons are asked for their entries (`added::menu`).
+    pub may_open: bool,
     /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
@@ -326,7 +324,7 @@ pub(super) fn show(
         // The plates of a lit tile stand at the right end of the corner row.
         let [star, _] = picture::plates(frame);
         let right = if is_lit { star.left() } else { frame.right() } - MARKS_END;
-        cards::paint(ui, id, (after, right), &tile.face.badges);
+        cards::paint(ui, (id, frame), (after, right), &tile.face.badges);
         if folder_button.as_ref().is_some_and(Response::clicked) {
             ask = Some(Ask::OpenFolder);
         }
@@ -346,6 +344,7 @@ pub(super) fn show(
         }
         let is_open_now = menu::is_open(ui, &response);
         let has_opened = is_open_now && !is_menu_open;
+        let may_open = may_open(ui, &response, tile.rect);
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -362,6 +361,7 @@ pub(super) fn show(
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
             has_opened,
+            may_open,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
         }
@@ -451,6 +451,16 @@ fn under(ui: &Ui, frame: Rect, line: &Under<'_>, pictures: Option<&mut (dyn Pict
     }
 }
 
+/// Whether the secondary button goes down on the tile, or the pointer is on its More plate.
+fn may_open(ui: &Ui, response: &Response, frame: Rect) -> bool {
+    response.contains_pointer()
+        && ui.input(|input| {
+            let [_, more] = picture::plates(frame);
+            let is_on_more = input.pointer.latest_pos().is_some_and(|at| more.contains(at));
+            is_on_more || input.pointer.button_down(PointerButton::Secondary)
+        })
+}
+
 /// The star and More plates of a lit tile; what a click on one asks.
 fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     let [star_rect, more_rect] = picture::plates(tile.rect);
@@ -519,7 +529,6 @@ fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
         is_here: tile.mark.is_here,
         is_blocked: tile.mark.blocked.is_some(),
         is_recording: tile.entry.sidecar.kind == ClipKind::Recording,
-        has_input: tile.has_input && !tile.entry.sidecar.input_removed,
         is_selected: tile.chosen == Chosen::Selected,
         many: tile.many,
         copies: tile.copies,

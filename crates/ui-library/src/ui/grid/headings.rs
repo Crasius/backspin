@@ -135,8 +135,9 @@ fn heading_menu(
     }
     let clips: Vec<ClipId> =
         section.range.clone().filter_map(|place| clip_at(page, place)).collect();
-    let target =
-        added::menu::Target { places, place: Place::GroupMenu, model: page.model, clips: &clips };
+    let (place, model) = (Place::GroupMenu, page.model);
+    let is_saving = clips.iter().any(|clip| model.is_pending(*clip));
+    let target = added::menu::Target { places, place, model, clips: &clips, at: None, is_saving };
     added::menu::heading(ui, owner, group, &target)
 }
 

@@ -403,6 +403,9 @@ pub enum FaultKind {
     Unreachable,
     /// Something else goes first.
     Busy,
+    /// It broke off on its way and may have been done all the same, such as a message that was sent
+    /// and never confirmed. Nothing tries it again by itself.
+    Lost,
     /// The user said no.
     Declined,
 }

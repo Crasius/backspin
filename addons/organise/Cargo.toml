@@ -1,0 +1,22 @@
+[package]
+name = "organise"
+description = "Sorts your clips into collections and puts tags on them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+name = "Collections and tags"
+icon = "stack"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+kit-tags = { path = "../kit-tags" }

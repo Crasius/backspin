@@ -58,8 +58,8 @@ pub(crate) struct PinnedRoot {
 
 impl PinnedRoot {
     /// A game's root from its PEM (module doc, The root).
-    pub(crate) fn from_pem(pem: &[u8]) -> Result<Self, Error> {
-        let der = CertificateDer::from_pem_slice(pem)
+    pub(crate) fn from_pem(pem: &str) -> Result<Self, Error> {
+        let der = CertificateDer::from_pem_slice(pem.as_bytes())
             .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
         Self::from_der(der.as_ref())
     }
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn every_shipped_root_reads_and_its_self_signature_verifies() {
         let polls =
-            bsp_games::GAMES.iter().filter_map(|game| game.poll.as_ref().map(|p| (game, p)));
+            bsp_games::games().into_iter().filter_map(|game| game.poll.as_ref().map(|p| (game, p)));
         for (game, poll) in polls {
             let root = PinnedRoot::from_pem(poll.root_pem).expect(game.id);
             let cert = root.root().unwrap();
@@ -219,6 +219,6 @@ mod tests {
         let cert = riot.root().unwrap();
         assert_eq!(cert.signature_alg, RSA_PKCS1_SHA1.as_ref(), "a SHA-1 RSA certificate");
         assert_eq!(cert.key_alg, alg_id::RSA_ENCRYPTION.as_ref());
-        assert!(PinnedRoot::from_pem(b"no certificate").is_err());
+        assert!(PinnedRoot::from_pem("no certificate").is_err());
     }
 }

@@ -63,6 +63,7 @@ pub fn permission(permission: &Permission) -> String {
         Permission::Record => t!("addon.may.record").to_owned(),
         Permission::Game => t!("addon.may.game").to_owned(),
         Permission::Storage => t!("addon.may.storage").to_owned(),
+        Permission::Input => t!("addon.may.input").to_owned(),
     }
 }
 

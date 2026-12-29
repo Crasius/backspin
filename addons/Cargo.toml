@@ -3,7 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["*/"]
-exclude = ["target"]
+exclude = ["target", ".cargo"]
 
 [workspace.package]
 version = "0.1.0"

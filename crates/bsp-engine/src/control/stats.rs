@@ -38,13 +38,15 @@ pub(super) fn follow(control: &mut Control) {
         .collect();
     let (sender, clock) = (control.sender.clone(), control.clock.clone());
     let now = clock.now();
+    let codes = control.codes.clone();
     let start = |game: &'static Game, def: &'static StatsDef| {
         let roots = StatsRoots { steam: bsp_store::steam::steam_folder(), local_low: local_low() };
         let place = find_stats(game, &roots).map_err(|why| {
             let every = stats_files::RETRY_EVERY.as_millis() / 1000;
             t!("source.again", why, every = every.to_string())
         })?;
-        StatsThread::start(game.game_id(), def, place, sink(sender.clone(), clock.clone()))
+        let sink = sink(sender.clone(), clock.clone());
+        StatsThread::start(game.game_id(), (def, codes(game)), place, sink)
             .map_err(|error| t!("source.stats_thread", error = error.to_string()))
     };
     let mut failures = Vec::new();

@@ -12,7 +12,9 @@
 //!
 //! A clip with input data has the Input lane under the filmstrip, on the strip's time axis
 //! ([`Places::laned`]): the bottom panel is then the lane and its gap higher ([`LANE`]), which the
-//! picture panel gives up in a window with no room left over. Full screen has no lane.
+//! picture panel gives up in a window with no room left over. The lanes add-ons bring stand below
+//! it in the same height each ([`Lanes`]), as many as leave the picture its least height. Full
+//! screen has no lane.
 //!
 //! The Viewer floats two cards clear of the caption. The player reserves the same space for
 //! the timeline and for its hint or cut actions throughout a drag. A narrow player borrows
@@ -41,6 +43,31 @@ const CONTROLS: f32 = 44.0;
 /// its speeds (our own number).
 const CARD_LEAST: f32 = 560.0;
 
+/// The lanes a clip has under its filmstrip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lanes {
+    /// The Input lane: the clip has input data.
+    pub input: bool,
+    /// Those of add-ons.
+    pub added: u8,
+}
+
+impl Lanes {
+    fn room(self) -> f32 {
+        LANE * f32::from(u8::from(self.input) + self.added)
+    }
+
+    /// As many of them as leave `room` for the picture: `room` is what stands above the bottom
+    /// panel without lanes. The Input lane always stays.
+    fn fitting(self, room: f32) -> Self {
+        let mut own = self;
+        while own.added > 0 && room - own.room() < viewer::MIN_PICTURE {
+            own.added -= 1;
+        }
+        own
+    }
+}
+
 /// Where a page's parts sit this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Places {
@@ -56,6 +83,8 @@ pub struct Places {
     pub strip: Rect,
     /// The Input lane under the strip; [`Rect::NOTHING`] for a clip without input data.
     pub lane: Rect,
+    /// The lanes of add-ons below it; [`Rect::NOTHING`] without one.
+    pub added: Rect,
     /// The control row under the strip.
     pub controls: Rect,
     /// Where toasts may stand: the picture panel's room (UL-14).
@@ -94,17 +123,18 @@ impl Around {
 impl Places {
     /// The parts of a page drawn into `rect`, without a lane.
     pub fn of(rect: Rect) -> Self {
-        Self::laned(rect, false)
+        Self::laned(rect, Lanes::default())
     }
 
-    /// The parts of a page drawn into `rect`, with the Input lane when `has_lane` (module doc).
-    pub fn laned(rect: Rect, has_lane: bool) -> Self {
-        let lane_room = if has_lane { LANE } else { 0.0 };
+    /// The parts of a page drawn into `rect` with `lanes` (module doc).
+    pub fn laned(rect: Rect, lanes: Lanes) -> Self {
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), tokens::HEADER_HEIGHT));
         let body =
             Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max).shrink(tokens::PAGE_PAD);
         let picture_width = (body.width() - GAP - ASIDE).max(0.0);
-        let room = (body.height() - GAP - BOTTOM - lane_room).max(0.0);
+        let room = body.height() - GAP - BOTTOM;
+        let lanes = lanes.fitting(room);
+        let room = (room - lanes.room()).max(0.0);
         let top = (picture_width * 9.0 / 16.0).floor().min(room);
         let picture = Rect::from_min_size(body.min, vec2(picture_width, top));
         let aside = Rect::from_min_max(
@@ -112,13 +142,14 @@ impl Places {
             pos2(body.right(), picture.bottom()),
         );
         let bottom = Rect::from_min_max(pos2(body.left(), picture.bottom() + GAP), body.max);
-        let (strip, lane, controls) = bottom_parts(bottom, has_lane);
+        let (strip, controls) = bottom_parts(bottom, lanes);
+        let (lane, added) = lane_parts(strip, tokens::INPUT_LANE_GAP, lanes);
         let around = Around::NONE;
-        Self { head, picture, aside, bottom, strip, lane, controls, toasts: picture, around }
+        Self { head, picture, aside, bottom, strip, lane, added, controls, toasts: picture, around }
     }
 
     /// The Viewer over the library in `rect`, the whole window (module doc).
-    pub fn overlay(rect: Rect, has_lane: bool) -> Self {
+    pub fn overlay(rect: Rect, lanes: Lanes) -> Self {
         let is_wide = rect.width() >= viewer::COMPACT_FROM;
         let (panel, gutter, inset) = if is_wide {
             (viewer::PANEL, viewer::LANE, viewer::INSET)
@@ -126,26 +157,23 @@ impl Places {
             (ASIDE, viewer::COMPACT_LANE, viewer::COMPACT_INSET)
         };
         let pad = viewer::CARD_PAD;
-        let inset = inset.min(
-            (rect.height()
-                - tokens::HEADER_HEIGHT
-                - viewer::HINT
-                - tokens::SPACE_S
-                - 2.0 * viewer::CARD_PAD
-                - GAP
-                - BOTTOM
-                - LANE
-                - viewer::MIN_PICTURE)
-                .max(0.0),
-        );
+        let above = rect.height()
+            - tokens::HEADER_HEIGHT
+            - viewer::HINT
+            - tokens::SPACE_S
+            - 2.0 * viewer::CARD_PAD
+            - GAP
+            - BOTTOM;
+        // The lanes of add-ons leave the cards some air below the caption too.
+        let lanes = lanes.fitting(above - tokens::SPACE_S);
+        let inset = inset.min((above - lanes.room().max(LANE) - viewer::MIN_PICTURE).max(0.0));
         let edge = if is_wide { tokens::SPACE_L } else { tokens::SPACE_S };
         let room = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top() + tokens::HEADER_HEIGHT + inset),
             pos2(rect.right() - edge, rect.bottom() - viewer::HINT - tokens::SPACE_S),
         );
         let widest = (room.width() - gutter - panel - 2.0 * pad).max(0.0);
-        let lane_room = if has_lane { LANE } else { 0.0 };
-        let bottom_height = BOTTOM + lane_room;
+        let bottom_height = BOTTOM + lanes.room();
         let tallest = (room.height() - 2.0 * pad - GAP - bottom_height).max(0.0);
         let height = (widest * 9.0 / 16.0).floor().min(tallest);
         let width = (height * 16.0 / 9.0).floor().max(CARD_LEAST).min(widest);
@@ -170,14 +198,7 @@ impl Places {
                 bottom.top() + tokens::ROW_CONTROL + tokens::SPACE_XS + viewer::STRIP,
             ),
         );
-        let lane = if has_lane {
-            Rect::from_min_size(
-                strip.left_bottom() + vec2(0.0, tokens::SPACE_M),
-                vec2(strip.width(), tokens::INPUT_LANE),
-            )
-        } else {
-            Rect::NOTHING
-        };
+        let (lane, added) = lane_parts(strip, tokens::SPACE_M, lanes);
         let arrow = viewer::CHEVRON.min(gutter - tokens::SPACE_XS);
         let at = |x| Rect::from_center_size(pos2(x, picture.center().y), vec2(arrow, arrow));
         let previous = at(card.left() - gutter / 2.0);
@@ -193,6 +214,7 @@ impl Places {
             bottom,
             strip,
             lane,
+            added,
             controls,
             toasts: picture,
             around,
@@ -221,55 +243,75 @@ impl Places {
         let bottom = Rect::from_min_max(pos2(inner.left(), dock_top), controls.max);
         let toasts =
             Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), dock_top));
-        let lane = Rect::NOTHING;
+        let (lane, added) = (Rect::NOTHING, Rect::NOTHING);
         let (picture, aside, around) = (rect, Rect::NOTHING, Around::NONE);
-        Self { head, picture, aside, bottom, strip, lane, controls, toasts, around }
+        Self { head, picture, aside, bottom, strip, lane, added, controls, toasts, around }
     }
 }
 
-/// The filmstrip, the Input lane (when `has_lane`) and the control row inside the bottom panel
-/// `bottom`.
-fn bottom_parts(bottom: Rect, has_lane: bool) -> (Rect, Rect, Rect) {
-    let lane_room = if has_lane { LANE } else { 0.0 };
+/// The Input lane and the room of the add-ons' lanes under `strip`, the first `gap` below it.
+fn lane_parts(strip: Rect, gap: f32, lanes: Lanes) -> (Rect, Rect) {
+    let at = |top: f32, count: u8| {
+        if count == 0 {
+            return Rect::NOTHING;
+        }
+        let height = LANE * f32::from(count) - tokens::INPUT_LANE_GAP;
+        Rect::from_min_size(pos2(strip.left(), top), vec2(strip.width(), height))
+    };
+    let first = strip.bottom() + gap;
+    let input = at(first, u8::from(lanes.input));
+    (input, at(first + if lanes.input { LANE } else { 0.0 }, lanes.added))
+}
+
+/// The filmstrip and the control row inside the bottom panel `bottom`, with `lanes` between them.
+fn bottom_parts(bottom: Rect, lanes: Lanes) -> (Rect, Rect) {
     let inner = bottom.shrink(1.0).shrink2(vec2(BOTTOM_PAD.0, BOTTOM_PAD.1));
     let strip = Rect::from_min_size(inner.min, vec2(inner.width(), tokens::FILMSTRIP_HEIGHT));
-    let lane = if has_lane {
-        Rect::from_min_size(
-            pos2(strip.left(), strip.bottom() + tokens::INPUT_LANE_GAP),
-            vec2(strip.width(), tokens::INPUT_LANE),
-        )
-    } else {
-        Rect::NOTHING
-    };
-    let controls_top = strip.bottom() + lane_room + STRIP_GAP;
+    let controls_top = strip.bottom() + lanes.room() + STRIP_GAP;
     let controls_height = CONTROLS.min((inner.bottom() - controls_top).max(0.0));
     let controls =
         Rect::from_min_size(pos2(inner.left(), controls_top), vec2(inner.width(), controls_height));
-    (strip, lane, controls)
+    (strip, controls)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const INPUT: Lanes = Lanes { input: true, added: 0 };
+
     #[test]
     fn the_input_lane_stands_under_the_strip_and_the_picture_gives_up_its_room() {
         let window = Rect::from_min_size(pos2(0.0, 32.0), vec2(1440.0, 900.0));
-        let (plain, laned) = (Places::of(window), Places::laned(window, true));
+        let (plain, laned) = (Places::of(window), Places::laned(window, INPUT));
         assert_eq!(laned.picture.height(), plain.picture.height() - LANE, "the lane's room");
         assert!(laned.strip.bottom() < laned.lane.top());
         assert!(laned.lane.bottom() < laned.controls.top());
-        let tall = Places::laned(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 1200.0)), true);
+        let tall = Places::laned(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 1200.0)), INPUT);
         assert_eq!(tall.picture.height(), 641.0, "a window with room left keeps the picture");
+    }
+
+    #[test]
+    fn the_lanes_of_add_ons_stand_below_and_leave_the_picture_its_least_height() {
+        let window = |height| Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, height));
+        let lanes = Lanes { input: true, added: 2 };
+        for places in [Places::laned(window(900.0), lanes), Places::overlay(window(900.0), lanes)] {
+            assert_eq!(places.added.top() - places.lane.bottom(), tokens::INPUT_LANE_GAP);
+            assert_eq!(places.added.height(), 2.0 * LANE - tokens::INPUT_LANE_GAP);
+            assert!(places.added.bottom() < places.controls.top());
+        }
+        let low = Places::overlay(window(500.0), lanes);
+        assert!(low.added.height() < LANE, "no room for the second: {low:?}");
+        assert!(low.picture.height() >= viewer::MIN_PICTURE);
     }
 
     #[test]
     fn viewer_cards_and_time_axis_do_not_move_or_overlap_at_either_breakpoint() {
         for width in (720..=1920).step_by(10) {
-            for has_lane in [false, true] {
+            for lanes in [Lanes::default(), INPUT, Lanes { input: true, added: 3 }] {
                 let width = f32::from(u16::try_from(width).unwrap());
                 let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 480.0));
-                let places = Places::overlay(window, has_lane);
+                let places = Places::overlay(window, lanes);
                 let around = places.around;
                 assert!(window.contains_rect(around.card) && window.contains_rect(places.aside));
                 assert_eq!(around.card.y_range(), places.aside.y_range());
@@ -286,8 +328,8 @@ mod tests {
                         && around.hint.bottom() <= window.bottom()
                 );
                 assert!(places.strip.bottom() < places.controls.top());
-                if has_lane {
-                    assert!(places.lane.bottom() < places.controls.top());
+                for lane in [places.lane, places.added] {
+                    assert!(lane == Rect::NOTHING || lane.bottom() < places.controls.top());
                 }
             }
         }

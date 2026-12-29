@@ -5,8 +5,8 @@ use std::fmt;
 use backspin_contract::op::{Fault, FaultKind};
 
 /// What a handler returns. An error of a handler the user started is shown to them as one quiet
-/// line; the log keeps all of it.
-pub type Result<T = ()> = std::result::Result<T, Error>;
+/// line; the log keeps all of it. With an error type of your own it is `Result<T, Refusal>`.
+pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
 /// An error with the words the user reads first and its causes behind them.
 pub struct Error {

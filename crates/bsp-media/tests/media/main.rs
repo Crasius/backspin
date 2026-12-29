@@ -20,4 +20,6 @@ mod fragmented;
 #[cfg(test)]
 mod nal;
 #[cfg(test)]
+mod sound;
+#[cfg(test)]
 mod trim;

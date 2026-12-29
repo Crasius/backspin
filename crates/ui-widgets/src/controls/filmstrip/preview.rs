@@ -9,18 +9,21 @@
 //!   (its marker and label) at the right. It stands 16 above the strip, centred on its position and
 //!   kept inside the strip's width.
 //!
+//! Either can hold more below its words ([`Under`]): what an add-on shows about the moment.
+//!
 //! A screen reader reads either as a tooltip: its time, and its moment after a comma.
 
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::{
-    Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Stroke, TextureId, WidgetInfo, pos2, vec2,
+    Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Stroke, TextureId, Ui, WidgetInfo, pos2,
+    vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole, full};
 use ui_theme::theme::{self, style};
 
-use crate::markers::{self, Mark};
+use super::plates::Sign;
 use crate::picture::{self, card};
 
 /// The popup's words row: its padding above and below (`6px 4px 2px`).
@@ -33,6 +36,38 @@ const CARD_FRAME_RADIUS: u8 = 8;
 const FOOT_PAD: f32 = 6.0;
 const MOMENT_GAP: f32 = 6.0;
 const MOMENT_MARK: f32 = 12.0;
+/// The room above and below what stands under the words, and the most height it gets.
+const UNDER_PAD: f32 = 8.0;
+const UNDER_MOST: f32 = 220.0;
+
+/// What stands below a preview's words across the picture's width: its height, asked for the width
+/// it gets, and how it is drawn.
+pub struct Under<'a> {
+    pub height: f32,
+    pub draw: &'a mut dyn FnMut(&mut Ui),
+}
+
+/// The widths [`Under`] gets in the popup and in the card.
+pub const UNDER_POPUP: f32 = tokens::PREVIEW.x - 2.0 * tokens::PREVIEW_PAD;
+pub const UNDER_CARD: f32 = full::PREVIEW_FRAME.x - 2.0 * FOOT_PAD;
+
+impl Under<'_> {
+    /// The room it takes with its line and the space around it.
+    fn room(under: Option<&Self>) -> f32 {
+        under.map_or(0.0, |under| under.height.min(UNDER_MOST) + 2.0 * UNDER_PAD)
+    }
+
+    /// Draws it with its line from `top` down over `x`.
+    fn show(&mut self, ui: &mut Ui, (x, top): (egui::Rangef, f32), line: Color32) {
+        ui.painter().hline(x, top + 0.5, Stroke::new(1.0, line));
+        let min = pos2(x.min, top + UNDER_PAD);
+        let slot = Rect::from_min_size(min, vec2(x.span(), self.height.min(UNDER_MOST)));
+        crate::within(ui, slot, |ui| {
+            ui.shrink_clip_rect(slot);
+            (self.draw)(ui);
+        });
+    }
+}
 
 /// The preview popup over a strip whose top is `strip_top`, centred on `x`: `frame` (or the
 /// field's ground while it loads) and below it `time` at the left and `moment` at the right.
@@ -43,6 +78,7 @@ pub fn preview_popup(
     (x, strip_top): (f32, f32),
     frame: Option<TextureId>,
     (time, moment): (&str, &str),
+    mut under: Option<Under<'_>>,
 ) -> Rect {
     let palette = theme::palette(ctx);
     let pad = tokens::PREVIEW_PAD;
@@ -50,7 +86,13 @@ pub fn preview_popup(
     let words = text::normal_line_height(ctx, &TypeRole::Small.font());
     let size = vec2(
         tokens::PREVIEW.x + 2.0 * pad + 2.0,
-        pad + tokens::PREVIEW.y + POPUP_TEXT_TOP + words + POPUP_TEXT_BOTTOM + pad + 2.0,
+        pad + tokens::PREVIEW.y
+            + POPUP_TEXT_TOP
+            + words
+            + POPUP_TEXT_BOTTOM
+            + Under::room(under.as_ref())
+            + pad
+            + 2.0,
     );
     let window = ctx.content_rect();
     let left =
@@ -77,6 +119,11 @@ pub fn preview_popup(
         painter.galley(pos2(picture.left() + pad, row_top), time, palette.text_primary);
         let right = picture.right() - pad - moment.size().x;
         painter.galley(pos2(right, row_top), moment, palette.text_secondary);
+        if let Some(under) = &mut under {
+            let x = picture.x_range().shrink(pad);
+            let top = row_top + words + POPUP_TEXT_BOTTOM + UNDER_PAD / 2.0;
+            under.show(ui, (x, top), palette.line);
+        }
     });
     rect
 }
@@ -89,11 +136,15 @@ pub fn preview_card(
     id: Id,
     (x, strip): (f32, Rect),
     frame: Option<TextureId>,
-    (time, moment): (&str, Option<(Mark, &str)>),
+    (time, moment): (&str, Option<(Sign, &str)>),
+    mut under: Option<Under<'_>>,
 ) -> Rect {
     let palette = picture::PALETTE;
-    let size =
-        vec2(full::PREVIEW_CARD, 2.0 * CARD_PAD + full::PREVIEW_FRAME.y + full::PREVIEW_FOOT);
+    let more = Under::room(under.as_ref());
+    let size = vec2(
+        full::PREVIEW_CARD,
+        2.0 * CARD_PAD + full::PREVIEW_FRAME.y + full::PREVIEW_FOOT + more,
+    );
     let left = (x - size.x / 2.0).clamp(strip.left(), (strip.right() - size.x).max(strip.left()));
     let rect = Rect::from_min_size(pos2(left, strip.top() - full::PREVIEW_ABOVE - size.y), size);
     Area::new(id).order(Order::Tooltip).fixed_pos(rect.min).interactable(false).show(ctx, |ui| {
@@ -103,8 +154,11 @@ pub fn preview_card(
         ui.painter().add(framed(picture, CARD_FRAME_RADIUS, frame, palette.frame));
         let foot = Rect::from_min_max(
             pos2(picture.left() + FOOT_PAD, picture.bottom()),
-            pos2(picture.right() - FOOT_PAD, rect.bottom() - CARD_PAD),
+            pos2(picture.right() - FOOT_PAD, rect.bottom() - CARD_PAD - more),
         );
+        if let Some(under) = &mut under {
+            under.show(ui, (foot.x_range(), foot.bottom()), palette.line);
+        }
         let middle = |height: f32| foot.center().y - height / 2.0;
         let time = text::line(
             ui,
@@ -114,13 +168,12 @@ pub fn preview_card(
             foot.width() / 2.0,
         );
         ui.painter().galley(pos2(foot.left(), middle(time.size().y)), time, palette.text_primary);
-        let Some((marker, label)) = moment else { return };
+        let Some((sign, label)) = moment else { return };
         let room = foot.width() / 2.0 - MOMENT_MARK - MOMENT_GAP;
         let label = text::line(ui, label, TypeRole::Label.font(), palette.text_strong, room);
         let label_left = foot.right() - label.size().x;
         let mark = pos2(label_left - MOMENT_GAP - MOMENT_MARK / 2.0, foot.center().y);
-        let ink = markers::color(marker, &theme::DARK);
-        markers::paint(ui.painter(), mark, MOMENT_MARK, marker, ink);
+        sign.paint(ui.painter(), mark, MOMENT_MARK, sign.color(&palette));
         ui.painter().galley(pos2(label_left, middle(label.size().y)), label, palette.text_strong);
     });
     rect

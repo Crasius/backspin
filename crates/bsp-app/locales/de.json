@@ -538,7 +538,8 @@
       "make_clips": "Neue Clips hinzufügen",
       "delete_clips": "Clips löschen",
       "record": "Aufnahmen starten und beenden",
-      "game": "Merken, was im Spiel passiert"
+      "game": "Merken, was im Spiel passiert",
+      "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen"
     },
     "stopped": "Angehalten. Es startet wieder, wenn du es brauchst.",
     "paused": "Mehrmals ausgefallen und pausiert.",
@@ -559,6 +560,8 @@
     "open": "Öffnen",
     "open_of": "{name} öffnen",
     "foot": "{needs} · Version {version}",
+    "program_ended": "Das Programm dafür hat sich beendet.",
+    "no_answer": "Das Programm dafür hat nicht geantwortet.",
     "jobs": "Add-ons bei der Arbeit"
   },
   "ask": {

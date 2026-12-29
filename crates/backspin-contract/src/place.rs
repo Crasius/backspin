@@ -5,9 +5,11 @@
 //! with [`Content`], and answers again by itself whenever what it read has changed, until
 //! `Hide`. The app never waits for the answer inside a frame.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{Clip, ClipId, Moment, Span};
+use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
 use crate::op::Track;
 use crate::storage::Storage;
@@ -31,6 +33,8 @@ pub enum Place {
 
     // The wall.
     /// How a game's clips are grouped. Subject: the game with all its clips. Content: groups.
+    /// Where only some clips of a group stand together (a filter is on, or it goes on over days)
+    /// it is asked again with those alone, so its heading is about the clips under it.
     Wall,
     /// Above the wall while its game is picked. Subject: the game. Content: a view.
     WallHead,
@@ -42,7 +46,7 @@ pub enum Place {
     /// A section of the list on the left of the wall, under its title; the first line, `All
     /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
-    /// A button above the wall. It runs with the clips that are shown.
+    /// A button above the wall. It runs with what is shown ([`Subject::Wall`]).
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
@@ -82,6 +86,7 @@ pub enum Place {
 
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
 pub struct Contribution {
     /// Unique in its add-on and stable over versions: the user's choices hang on it.
     pub id: String,
@@ -118,6 +123,10 @@ pub struct Contribution {
     /// Whether it runs when picked, or only shows something.
     #[serde(default, skip_serializing_if = "is_default")]
     pub runs: bool,
+    /// Where an overlay smaller than the picture stands until the user moves it: across and down,
+    /// from 0 (left, top) to 1 (right, bottom). In the middle without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<[f32; 2]>,
 }
 
 impl Contribution {
@@ -137,6 +146,7 @@ impl Contribution {
             one_clip: false,
             asks: false,
             runs: false,
+            stands: None,
         }
     }
 }
@@ -151,6 +161,11 @@ pub enum Subject {
     Clips(Vec<Clip>),
     /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
     Shown(String),
+    /// What the wall shows, and how the user narrowed it.
+    Wall {
+        clips: Vec<Clip>,
+        filter: WallFilter,
+    },
     /// A game with all its clips, the newest first.
     Library {
         game: String,
@@ -168,8 +183,32 @@ pub enum Subject {
     Own(Blob),
 }
 
+/// How the user narrowed the wall with the app's own filter; nothing set is the whole library.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
+    /// The kind of a moment, and how many of it at least.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moment: Option<(String, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub only_favourites: bool,
+    /// [`Clip::is_here`] and [`Clip::has_copy`], when the user asked where a clip is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<(bool, bool)>,
+    /// [`Clip::session`]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub session: BTreeMap<String, String>,
+}
+
 /// What an add-on answers for a place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::large_enum_variant, reason = "one exists per shown view, never a list of them")]
 pub enum Content {
     /// Nothing to show here; the place stays as if the add-on were not there.
     #[default]
@@ -195,9 +234,9 @@ pub struct Mark {
     pub detail: Option<Node>,
 }
 
-/// Clips that belong together on the wall. While only its game is shown the groups stand in the
-/// order the add-on gives them; among other games' clips a group stands where its newest clip
-/// does.
+/// Clips that belong together on the wall. While only its game is shown the groups stand whole, in
+/// the order the add-on gives them. Among other games' clips a group stands where its newest clip
+/// does, and one that goes on over days (a scenario, a map) once for each time it was played.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     /// The add-on's own name for it, unique in its game.

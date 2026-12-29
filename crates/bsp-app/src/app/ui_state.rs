@@ -16,16 +16,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
+use bsp_model::clip::overlay::Place;
 use bsp_model::collection::CollectionId;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 use ui_base::platform::{PlacedWindow, WindowPlacement};
 use ui_base::runtime::Spawner;
-use ui_editor::{Playback, TrackLevel};
+use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
 use ui_library::{Library, Sources};
 use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
+use ui_view::looks::Chosen;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,6 +51,12 @@ pub struct UiState {
     pub overlay_backdrops: Backdrops,
     /// The pieces of add-ons the user hid, by `<add-on>/<contribution>` (`super::host::details`).
     pub hidden_pieces: Vec<String>,
+    /// The look of an add-on the user picked for the app; `None` is Backspin's own.
+    pub look: Option<Chosen>,
+    /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
+    pub player_panel: Option<(String, String)>,
+    /// Where the user put the layers of add-ons over the picture.
+    pub layers: Vec<((String, String), Place)>,
     /// The first start is through (`super::host::first`). A file from before it says nothing, and
     /// its user needs none: only a new user has no file (`super::parts`).
     pub setup_seen: bool,
@@ -68,6 +76,9 @@ impl Default for UiState {
             without_sub_collections: Vec::new(),
             overlay_backdrops: Backdrops::default(),
             hidden_pieces: Vec::new(),
+            look: None,
+            player_panel: None,
+            layers: Vec::new(),
             setup_seen: true,
         }
     }
@@ -88,6 +99,9 @@ impl UiState {
             || !self.playback.same(other.playback)
             || self.overlay_backdrops != other.overlay_backdrops
             || self.hidden_pieces != other.hidden_pieces
+            || self.look != other.look
+            || self.player_panel != other.player_panel
+            || self.layers != other.layers
             || self.setup_seen != other.setup_seen
     }
 
@@ -95,6 +109,18 @@ impl UiState {
     pub fn keep_levels(&mut self, levels: &[TrackLevel]) {
         if !same_levels(levels, &self.levels) {
             self.levels = levels.to_vec();
+        }
+    }
+
+    /// Takes what the user made of the add-ons' pieces at the player; allocates nothing while it is
+    /// the same.
+    pub fn keep_player(&mut self, editor: &Editor) {
+        if self.player_panel.as_ref() != editor.panel() {
+            self.player_panel = editor.panel().cloned();
+        }
+        let places = editor.layer_places();
+        if !places.iter().eq(self.layers.iter().map(|(name, place)| (name, place))) {
+            self.layers = places.iter().map(|(name, place)| (name.clone(), *place)).collect();
         }
     }
 

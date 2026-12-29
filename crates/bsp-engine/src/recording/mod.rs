@@ -61,6 +61,7 @@ pub(crate) struct RecordingRun {
     markers: Arc<Mutex<Marks>>,
     rate_changed: Arc<AtomicBool>,
     facets: Arc<Mutex<Vec<Facet>>>,
+    known: Arc<Mutex<Ext>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -84,6 +85,7 @@ impl RecordingRun {
         let markers = Arc::new(Mutex::new(Marks::default()));
         let parts = build(video_out, audio_out, Arc::clone(&markers));
         let facets = Arc::clone(&parts.facets);
+        let known = Arc::clone(&parts.known);
         let rate_changed = Arc::clone(&parts.rate_changed);
         let thread = thread::Builder::new()
             .name("bsp-engine recording".to_owned())
@@ -98,7 +100,7 @@ impl RecordingRun {
             .map_err(|e| t!("recording.writer_thread", error = e.to_string()))?;
         video.wakes(thread.thread().clone());
         audio.wakes(thread.thread().clone());
-        let run = Self { markers, facets, rate_changed, thread: Some(thread) };
+        let run = Self { markers, facets, known, rate_changed, thread: Some(thread) };
         Ok((run, Feeds { video, audio }))
     }
 
@@ -112,6 +114,12 @@ impl RecordingRun {
         let mut slot = self.facets.lock().unwrap_or_else(PoisonError::into_inner);
         slot.clear();
         slot.extend_from_slice(facets);
+    }
+
+    /// What add-ons know of the recording from now on: its file says what was true last
+    /// (`crate::clips::known`).
+    pub(crate) fn set_known(&self, known: Ext) {
+        *self.known.lock().unwrap_or_else(PoisonError::into_inner) = known;
     }
 
     /// The facets the recording is filed under now.

@@ -19,9 +19,7 @@ use std::rc::Rc;
 use backspin::prelude::*;
 
 use crate::MatchGame;
-use crate::known::{
-    Detail, InMatch, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Thing,
-};
+use crate::known::{Detail, InMatch, Kill, Match, MatchEnded, MatchStarted, Outcome, Part, Thing};
 use crate::page::Looking;
 
 /// How long after its end a clip of a match may still be cut (our own number).
@@ -238,9 +236,9 @@ impl<G: MatchGame> Matches<G> {
         {
             return settle_clip(&clip, &of, &detail.kills, false);
         }
-        let of = self.history.read(|history| {
-            history.matches.iter().take(5).find(|of| is_of(&clip, of)).cloned()
-        });
+        let of = self
+            .history
+            .read(|history| history.matches.iter().take(5).find(|of| is_of(&clip, of)).cloned());
         if let Some(of) = of {
             let kills = self.details.get(&of.id).unwrap_or_default().kills;
             settle_clip(&clip, &of, &kills, true);
@@ -387,7 +385,8 @@ impl History {
 
     /// The match `of` as it is known here; asked for each group of a wall.
     fn find(&self, of: &Match) -> Option<&Match> {
-        let at = self.matches.binary_search_by_key(&Reverse(of.started), |own| Reverse(own.started));
+        let at =
+            self.matches.binary_search_by_key(&Reverse(of.started), |own| Reverse(own.started));
         let found = at.ok().and_then(|at| self.matches.get(at)).filter(|own| own.id == of.id);
         found.or_else(|| self.matches.iter().find(|own| own.id == of.id))
     }

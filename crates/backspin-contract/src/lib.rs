@@ -7,6 +7,7 @@
 //! - [`view`]: what an add-on shows: a tree of the app's own widgets ([`view::Node`]).
 //! - [`drawing`]: free drawing, for a chart or a layer over the picture.
 //! - [`icons`]: the app's icons, a constant each.
+//! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
@@ -23,7 +24,7 @@
 //! add-on imports   ask(Question)    -> Answer          a fact it needs at once
 //! ```
 //!
-//! The bytes are MessagePack with field names ([`encode`], [`decode`]). A view travels from the
+//! The bytes are `MessagePack` with field names ([`encode`], [`decode`]). A view travels from the
 //! add-on through the host into the app without being taken apart on the way, and each type
 //! exists once.
 //!
@@ -39,10 +40,12 @@ mod bytes;
 pub mod clip;
 pub mod drawing;
 pub mod icons;
+pub mod input;
 pub mod link;
 pub mod message;
 pub mod op;
 pub mod package;
+pub mod packed;
 pub mod place;
 pub mod storage;
 pub mod view;

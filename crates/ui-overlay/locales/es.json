@@ -14,6 +14,8 @@
     "size_keyboard": "Cambiar el tamaño del overlay del teclado",
     "pad": "Overlay del mouse. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
     "size_pad": "Cambiar el tamaño del overlay del mouse",
+    "layer": "{title}. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
+    "size_layer": "Cambiar el tamaño de {title}",
     "corner": "{handle} desde la esquina {corner, select, top_left {superior izquierda} top_right {superior derecha} bottom_left {inferior izquierda} other {inferior derecha}}",
     "mouse": "Mouse",
     "keys": "Teclas"

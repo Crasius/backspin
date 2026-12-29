@@ -12,7 +12,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{Node, Shows};
-use egui::{Context, Rect, Ui, pos2, vec2};
+use egui::{Context, Id, Rect, Ui, UiBuilder, pos2, vec2};
 use ui_theme::theme::tokens;
 use ui_view::{Added, NoPictures, Painter, Parts, Pictures, Places};
 
@@ -128,14 +128,16 @@ pub(in crate::ui) fn show_heads(
     if height > tokens::SPACE_S + 0.5 { height } else { 0.0 }
 }
 
-/// Draws the own heading `node` of a group into `rect`; its height.
+/// Draws the own heading `node` of a group into `rect` under `id`; its height. All headings of a
+/// wall come from one contribution, asked about the game: the id tells their widgets apart.
 pub(in crate::ui) fn alone(
     ui: &mut Ui,
-    rect: Rect,
+    (id, rect): (Id, Rect),
     parts: (&mut Page<'_>, &mut View<'_>),
     of: (&Added, &About),
     node: &Node,
 ) -> f32 {
     let room = Rect::from_min_size(rect.min, vec2(rect.width(), f32::INFINITY));
-    draw(ui, room, parts, of, node)
+    let mut own = ui.new_child(UiBuilder::new().scope_id(id).max_rect(room));
+    draw(&mut own, room, parts, of, node)
 }

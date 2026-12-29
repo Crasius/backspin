@@ -141,14 +141,6 @@
       "rail": "Leiste"
     }
   },
-  "collection": {
-    "unknown": "Diese Sammlung gibt es nicht mehr.",
-    "empty": "Eine Sammlung braucht einen Namen.",
-    "long": "Der Name einer Sammlung hat höchstens {most} Zeichen.",
-    "taken": "„{name}“ gibt es hier schon.",
-    "cycle": "Eine Sammlung kann nicht in sich selbst oder in eine ihrer Untersammlungen.",
-    "nameless": "Sammlung"
-  },
   "level": {
     "silent": "Sprich, um den Pegel zu sehen.",
     "quiet": "Zu leise",

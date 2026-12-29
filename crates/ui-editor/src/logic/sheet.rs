@@ -1,7 +1,8 @@
 //! The keys sheet's rows (the full-screen player's, opened by "?"): three groups of what a key does
 //! and the keys that do it. Each row names its presses, not only their caps, and the test below
 //! sends every press through the stage's own key maps (`super::keys`), so a row cannot promise a
-//! key the stage does not answer, and every command has its row.
+//! key the stage does not answer, and every command has its row. The keys of add-ons
+//! (`stage::viewer::added`) stand among the clip's, before Delete ([`ADDED_TO`]).
 //!
 //! Beside the common keys the rows hold these: E opens Trim, F2 renames, T shows or hides the input
 //! overlay, X opens the Export list.
@@ -63,6 +64,9 @@ pub struct Group {
 const fn row(label: Text, presses: &'static [Press]) -> Row {
     Row { label, presses }
 }
+
+/// The group of [`SHEET`] the add-ons' keys stand in, before its last row.
+pub const ADDED_TO: usize = 1;
 
 /// The sheet, column by column (module doc).
 pub const SHEET: [Group; 3] = [

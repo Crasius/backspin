@@ -138,10 +138,11 @@ impl GridState {
         self.jump = Some(0.0);
     }
 
-    /// Which arrivals wait (module doc): all while the user's `hand` is on the wall; those before
-    /// the last tile in view while it is scrolled down.
-    pub(crate) fn hold(&self, hand: Hand) -> Hold {
-        if hand != Hand::Free {
+    /// Which arrivals wait (module doc): those before the last tile in view while the wall is
+    /// scrolled down; on one with groups all while the user's `hand` is on it, since an arrival can
+    /// move its whole group.
+    pub(crate) fn hold(&self, hand: Hand, has_groups: bool) -> Hold {
+        if has_groups && hand != Hand::Free {
             return Hold::All;
         }
         let last = self.anchor.and(self.drawn.last().and_then(|tile| tile.clip));
@@ -311,7 +312,7 @@ fn inside(
         ui.ctx().request_repaint();
     }
     let hovered = draw(ui, page, view, layout, (origin, viewport, band));
-    let held = hovered.or(focused);
+    let held = hovered.or(focused).filter(|_| page.derived.has_groups());
     page.state.grid.anchor = scroll::anchor(page, layout, viewport.top(), held);
     hovered
 }

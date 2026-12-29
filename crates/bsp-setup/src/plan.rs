@@ -3,13 +3,13 @@
 //! installed add-on the user no longer wants is removed, and an installed add-on this payload
 //! does not carry stays as it is when wanted.
 //!
-//! The add-ons that are part of Backspin (`crate::payload`) are no choice: they are always placed, and
-//! one this version lacks goes ([`left_over`]).
+//! The add-ons that are part of Backspin (`crate::payload`) are no choice: they are always placed,
+//! and one this version lacks goes ([`left_over`]).
 //!
 //! Before Backspin 2 each add-on was a program of its own in `addons\<id>\`. One that is installed
 //! there counts as its successor being installed ([`package_of`]), so an update keeps the user's
-//! add-ons, and every run takes the old folders away ([`old_addons`]). The add-ons take over what the
-//! user had set up (`bsp_host`).
+//! add-ons, and every run takes the old folders away ([`old_addons`]). The add-ons take over what
+//! the user had set up (`bsp_host`).
 //!
 //! The install folder must be empty, missing or an install of Backspin (its app's program is
 //! there), because uninstall removes the folder: a folder of other files is refused up front.

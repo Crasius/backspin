@@ -15,8 +15,8 @@
 //! some out of the view. It joins the order when the user is back at the top, or with a new filter,
 //! which starts at the top. An arrival after the last card in view joins at once: no card in view
 //! moves for it. On a wall with groups any arrival waits, since it can move its whole group; it
-//! waits at the top too while the user points at a clip, drags one, holds a menu open or walks the
-//! wall by keyboard ([`Hold::All`]).
+//! waits there at the top too while the user points at a clip, drags one, holds a menu open or
+//! walks the wall by keyboard ([`Hold::All`]).
 //!
 //! # Groups
 //!
@@ -205,6 +205,11 @@ impl Derived {
     pub fn group(&mut self, groups: Groups) {
         self.groups = groups;
         self.rescoped = true;
+    }
+
+    /// Whether add-ons group clips on the wall.
+    pub fn has_groups(&self) -> bool {
+        !self.groups.is_empty()
     }
 
     /// The group at `index` of what the add-ons group ([`Over::Group`], [`Self::single`]).
@@ -396,6 +401,7 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
         Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
+        Field::Tag => (field.label(), name(filter.tag.as_deref())),
         Field::Place => {
             (field.label(), filter.place.map(Where::label).unwrap_or_default().to_owned())
         }

@@ -20,7 +20,7 @@ pub(crate) enum RowId {
     StartWithGame,
     ClipLength,
     ShortClipLength,
-    /// Where the replay buffer keeps its blocks; shown only on an SSD (`crate::disk::drive`).
+    /// Where the replay buffer keeps its blocks; shown only on an SSD (`crate::drive`).
     KeepItIn,
     Record,
     Cursor,

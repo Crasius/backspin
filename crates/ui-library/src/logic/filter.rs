@@ -1,7 +1,8 @@
 //! What the user narrows the wall to: a game and, within it, that game's own sub-filters (the
-//! facets of its sessions, the kind of moment, how the clip was saved), where the clip is (on this
-//! PC, also or only in the cloud: [`super::place::Where`]), the favourites, and a search. Pure predicates on one entry,
-//! so the derived view ([`super::derived::Derived`]) runs them once per change.
+//! facets of its sessions, the kind of moment, how the clip was saved), a tag, where the clip is
+//! (on this PC, also or only in the cloud: [`super::place::Where`]), the favourites, and a search.
+//! Pure predicates on one entry, so the derived view ([`super::derived::Derived`]) runs them once
+//! per change.
 //!
 //! - A [`Field`] holds one value at most (a [`Pick`]); the fields combine with "and".
 //! - The sub-filters belong to the chosen game: another game, or none, drops them
@@ -37,6 +38,7 @@ pub enum Field {
     Moment,
     /// How the clip was saved; of the chosen game.
     SavedAs,
+    Tag,
     /// Where the clip is.
     Place,
     Favourites,
@@ -50,6 +52,7 @@ impl Field {
             Self::Facet(kind) => kind.label(),
             Self::Moment => t!("field.moment"),
             Self::SavedAs => t!("field.saved_as"),
+            Self::Tag => t!("field.tag"),
             Self::Place => t!("field.place"),
             Self::Favourites => t!("field.favourites"),
         }
@@ -63,6 +66,7 @@ impl Field {
             Self::Facet(kind) => t!("any.facet", kinds = inside(kind.plural())),
             Self::Moment => t!("any.moment").to_owned(),
             Self::SavedAs => t!("any.saved_as").to_owned(),
+            Self::Tag => t!("any.tag").to_owned(),
             Self::Place => t!("any.place").to_owned(),
             Self::Favourites => t!("any.favourites").to_owned(),
         }
@@ -76,6 +80,7 @@ pub enum Pick {
     Facet(Facet),
     Moment(Moment),
     SavedAs(ClipKind),
+    Tag(String),
     Place(Where),
 }
 
@@ -86,6 +91,7 @@ impl Pick {
             Self::Facet(facet) => Field::Facet(facet.kind),
             Self::Moment(_) => Field::Moment,
             Self::SavedAs(_) => Field::SavedAs,
+            Self::Tag(_) => Field::Tag,
             Self::Place(_) => Field::Place,
         }
     }
@@ -136,12 +142,18 @@ pub struct Filter {
     pub favourites: bool,
     /// Only the clips of this game; `None` is "All games".
     pub game: Option<GameId>,
+    /// Only the clips with this tag; `None` is "All tags".
+    pub tag: Option<String>,
     /// Only the clips in this place; `None` is "Anywhere".
     pub place: Option<Where>,
     /// The sub-filters of [`Self::game`].
     pub sub: SubFilter,
     #[serde(skip)]
     pub search: String,
+    /// The collection the wall was narrowed to, for the add-on that has them: the file keeps it as it
+    /// was, and the wall does not read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<serde_json::Value>,
 }
 
 impl Filter {
@@ -156,10 +168,10 @@ impl Filter {
     }
 
     /// The fields that narrow the wall, in the order their chips stand: the game, its
-    /// sub-filters, the place, the favourites.
+    /// sub-filters, the tag, the place, the favourites.
     pub fn fields(&self) -> impl Iterator<Item = Field> + '_ {
         let facets = FacetKind::ALL.into_iter().map(Field::Facet);
-        let rest = [Field::Moment, Field::SavedAs, Field::Place, Field::Favourites];
+        let rest = [Field::Moment, Field::SavedAs, Field::Tag, Field::Place, Field::Favourites];
         let order = std::iter::once(Field::Game).chain(facets).chain(rest);
         order.filter(|&field| self.is_set(field))
     }
@@ -171,6 +183,7 @@ impl Filter {
             Field::Facet(kind) => self.sub.facet(kind).is_some(),
             Field::Moment => self.sub.moment.is_some(),
             Field::SavedAs => self.sub.saved_as.is_some(),
+            Field::Tag => self.tag.is_some(),
             Field::Place => self.place.is_some(),
             Field::Favourites => self.favourites,
         }
@@ -183,6 +196,7 @@ impl Filter {
             Pick::Facet(facet) => self.sub.facet(facet.kind) == Some(facet.value.as_str()),
             Pick::Moment(moment) => self.sub.moment.as_ref() == Some(moment),
             Pick::SavedAs(kind) => self.sub.saved_as == Some(*kind),
+            Pick::Tag(tag) => self.tag.as_ref() == Some(tag),
             Pick::Place(place) => self.place == Some(*place),
         }
     }
@@ -199,6 +213,7 @@ impl Filter {
             Pick::Facet(facet) => self.sub.set_facet(facet),
             Pick::Moment(moment) => self.sub.moment = Some(moment),
             Pick::SavedAs(kind) => self.sub.saved_as = Some(kind),
+            Pick::Tag(tag) => self.tag = Some(tag),
             Pick::Place(place) => self.place = Some(place),
         }
     }
@@ -213,6 +228,7 @@ impl Filter {
             Field::Facet(kind) => self.sub.facets.retain(|facet| facet.kind != kind),
             Field::Moment => self.sub.moment = None,
             Field::SavedAs => self.sub.saved_as = None,
+            Field::Tag => self.tag = None,
             Field::Place => self.place = None,
             Field::Favourites => self.favourites = false,
         }
@@ -236,6 +252,7 @@ impl Filter {
     pub fn same_kept(&self, other: &Self) -> bool {
         self.favourites == other.favourites
             && self.game == other.game
+            && self.tag == other.tag
             && self.place == other.place
             && self.sub == other.sub
     }
@@ -247,6 +264,7 @@ impl Filter {
         (!self.favourites || sidecar.favourite)
             && self.place.is_none_or(|wanted| place() == Some(wanted))
             && self.game.as_ref().is_none_or(|game| *game == sidecar.game)
+            && self.tag.as_ref().is_none_or(|tag| sidecar.tags.contains(tag))
             && self.sub.holds(entry)
     }
 }

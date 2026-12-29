@@ -9,7 +9,7 @@
 //!   again", which takes the game's entry with all its own values away, or "Remove from Games" for
 //!   a game that only its entry keeps on the gallery.
 //! - **An add-on's part** is a tab of its own after them ([`Tab::Own`]): the head stays, and the
-//!   shell draws the part under it (`SettingsPage::shown_part`), at its start what every tab has on
+//!   shell draws the part under it (`crate::Added::shown_part`), at its start what every tab has on
 //!   top ([`part_head`]), so the page says whose it is and nothing jumps between two tabs.
 //! - **Recording and Audio**: the rows of the Recording and Audio pages, bound to this game
 //!   (`super::bind`, `SettingsPage::in_game`). The banner's state then says whether the game runs
@@ -91,19 +91,19 @@ impl Tab {
             Self::AutoClips => t!("tab.auto_clips"),
             Self::Recording => t!("page.recording"),
             Self::Audio => t!("page.audio"),
-            Self::Own(at) => page.parts.get(at).map_or("", |part| part.title.as_str()),
+            Self::Own(at) => page.added.parts.get(at).map_or("", |part| part.title.as_str()),
         }
     }
 
     /// The tabs of `game`'s page, and the one that shows.
     pub(crate) fn of(page: &SettingsPage, game: &GameId) -> (Vec<Self>, Self) {
-        let mut tabs = Vec::with_capacity(3 + page.parts.len());
+        let mut tabs = Vec::with_capacity(3 + page.added.parts.len());
         if page.texts.game(game).is_some() {
             tabs.push(Self::AutoClips);
         }
         tabs.extend([Self::Recording, Self::Audio]);
         let is_its = |part: &crate::GamePart| part.game.as_ref().is_none_or(|own| own == game);
-        let parts = page.parts.iter().enumerate().filter(|(_, part)| is_its(part));
+        let parts = page.added.parts.iter().enumerate().filter(|(_, part)| is_its(part));
         tabs.extend(parts.map(|(at, _)| Self::Own(at)));
         let shown = if tabs.contains(&page.view.tab) { page.view.tab } else { Self::Recording };
         (tabs, shown)

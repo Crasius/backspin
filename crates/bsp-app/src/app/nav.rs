@@ -27,7 +27,6 @@
 //! keyboard focus.
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, PointerButton};
-use ui_theme::keys::consume_shortcut;
 use ui_theme::surfaces;
 
 use super::host::Slot;
@@ -50,7 +49,7 @@ pub enum Page {
     Own(Slot),
     /// An add-on's page in the settings (`host::pages`).
     OwnSettings(Slot),
-    /// One add-on: what it adds, may do and needs (`host::manage::details`).
+    /// The settings of an add-on that brings no page for them (`host::manage::values`).
     OneAddon(Slot),
 }
 
@@ -99,6 +98,13 @@ impl History {
         Some(self.current())
     }
 
+    /// An add-on is gone, and `is_its` page leaves the history with it. The page shown is not one
+    /// of them.
+    pub fn forget(&mut self, is_its: impl Fn(&Page) -> bool) {
+        self.at -= self.entries[..self.at].iter().filter(|page| is_its(page)).count();
+        self.entries.retain(|page| !is_its(page));
+    }
+
     /// Carries out the user's `choice`.
     pub fn go(&mut self, choice: Move) {
         match choice {
@@ -136,11 +142,11 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
     }
     ctx.input_mut(|input| {
         let back =
-            consume_shortcut(input, BACK) || input.pointer.button_pressed(PointerButton::Extra1);
+            input.consume_shortcut(&BACK) || input.pointer.button_pressed(PointerButton::Extra1);
         let forward =
-            consume_shortcut(input, FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
-        let settings = consume_shortcut(input, SETTINGS).then_some(Page::Settings(section));
-        let library = consume_shortcut(input, LIBRARY).then_some(Page::Library);
+            input.consume_shortcut(&FORWARD) || input.pointer.button_pressed(PointerButton::Extra2);
+        let settings = input.consume_shortcut(&SETTINGS).then_some(Page::Settings(section));
+        let library = input.consume_shortcut(&LIBRARY).then_some(Page::Library);
         if back {
             Some(Move::Back)
         } else if forward {
@@ -153,6 +159,7 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::host::Slot;
     use super::{History, MAX_ENTRIES, Move, Page, Section};
 
     #[test]
@@ -178,6 +185,22 @@ mod tests {
         history.back();
         history.go(Move::Open(Page::Library));
         assert_eq!(history.forward(), None, "a new page drops the entries ahead");
+    }
+
+    #[test]
+    fn an_uninstalled_add_on_leaves_the_history_and_the_others_move_up() {
+        let page = |at| Page::OwnSettings(Slot::nth(at));
+        let mut history = History::new(Page::Library);
+        for page in [page(0), page(2), page(1), Page::Addons, page(2)] {
+            history.open(page);
+        }
+        history.back();
+        history.forget(|own| *own == page(1));
+        assert_eq!(history.current(), Page::Addons);
+        assert_eq!(history.forward(), Some(page(2)));
+        history.back();
+        assert_eq!(history.back(), Some(page(2)));
+        assert_eq!(history.back(), Some(page(0)));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! The lists the wall's filter offers, each value with its number of clips, the most used first:
-//! the library's games, the chosen game's sub-filters and the places. Counted once per
+//! the library's games, the chosen game's sub-filters and the library's tags. Counted once per
 //! library change or change of the game ([`super::derived::Derived`]), never per frame.
 //!
-//! - **Games and places** count over the whole library; places only once some clip has a
+//! - **Games, tags and places** count over the whole library; places only once some clip has a
 //!   copy elsewhere (two values or more).
 //! - **Sub-filters** count over the chosen game's clips, and a sub-filter is offered only when
 //!   it can narrow them: its list holds two values or more, or one value that some of the game's
@@ -51,7 +51,7 @@ pub struct Options {
 }
 
 /// Every list the filter offers now, in the order the filter shows them: the games, the chosen
-/// game's sub-filters, the places.
+/// game's sub-filters, the tags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices {
     lists: Vec<Options>,
@@ -85,6 +85,7 @@ impl Choices {
             offer(Field::Moment, narrowing(held.clone()));
             offer(Field::SavedAs, narrowing(kinds(&clips)));
         }
+        offer(Field::Tag, tags(shown));
         let places = places(shown, remote);
         offer(Field::Place, if places.len() >= 2 { places } else { Vec::new() });
         Self { lists, moments: held }
@@ -213,6 +214,11 @@ fn places(shown: &[ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
     values
 }
 
+fn tags(shown: &[ClipEntry]) -> Vec<Choice> {
+    let all = shown.iter().flat_map(|entry| entry.sidecar.tags.iter().map(String::as_str));
+    ranked(count(all), |tag| (Pick::Tag(tag.to_owned()), tag.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -234,6 +240,11 @@ mod tests {
         entry
     }
 
+    fn tagged(mut entry: ClipEntry, tags: &[&str]) -> ClipEntry {
+        entry.sidecar.tags = tags.iter().map(|&tag| tag.to_owned()).collect();
+        entry
+    }
+
     fn rows(list: Option<&Options>) -> Vec<(&str, usize)> {
         let values = list.map(|list| list.values.as_slice()).unwrap_or_default();
         values.iter().map(|choice| (choice.label.as_str(), choice.count)).collect()
@@ -250,17 +261,18 @@ mod tests {
             on(clip(1, "cs2", ClipKind::Auto, &[kill(true), kill(true)]), &[(map, "de_mirage")]),
             on(clip(2, "cs2", ClipKind::Auto, &[triple]), &[(map, "de_nuke"), (mode, "Premier")]),
             on(clip(3, "cs2", ClipKind::Auto, &[kill(false)]), &[(map, "de_nuke")]),
-            clip(4, "the-finals", ClipKind::Manual, &[]),
-            clip(5, "kovaaks", ClipKind::Auto, &[]),
+            tagged(clip(4, "the-finals", ClipKind::Manual, &[]), &["funny", "clutch"]),
+            tagged(clip(5, "kovaaks", ClipKind::Auto, &[]), &["funny"]),
         ]
     }
 
     #[test]
-    fn games_count_the_library_most_used_first_then_by_name() {
+    fn games_and_tags_count_the_library_most_used_first_then_by_name() {
         let choices = Choices::of(&library(), None, &HashSet::new());
-        assert_eq!(fields(&choices), [Field::Game], "no game, no sub-filter");
+        assert_eq!(fields(&choices), [Field::Game, Field::Tag], "no game, no sub-filter");
         let games = [("Counter-Strike 2", 3), ("kovaaks", 1), ("THE FINALS", 1)];
         assert_eq!(rows(choices.list(Field::Game)), games);
+        assert_eq!(rows(choices.list(Field::Tag)), [("funny", 2), ("clutch", 1)]);
         assert_eq!(choices.game_name(&GameId::new("the-finals")), Some("THE FINALS"));
         assert_eq!(choices.game_name(&GameId::new("valorant")), None);
         let key = choices.list(Field::Game).map(|list| list.values[2].key.as_str());
@@ -274,7 +286,7 @@ mod tests {
         let (mode, map) = (Field::Facet(FacetKind::Mode), Field::Facet(FacetKind::Map));
         assert_eq!(
             fields(&choices),
-            [Field::Game, mode, map, Field::Moment],
+            [Field::Game, mode, map, Field::Moment, Field::Tag],
             "every cs2 clip is an auto clip and none has a scenario"
         );
         assert_eq!(rows(choices.list(map)), [("de_nuke", 2), ("de_mirage", 1)]);
@@ -298,7 +310,7 @@ mod tests {
         assert_eq!(fields(&choices), [Field::Game, Field::SavedAs]);
         assert_eq!(rows(choices.list(Field::SavedAs)), [("Auto clip", 1), ("Recording", 1)]);
         let other = Choices::of(&library, Some(&GameId::new("the-finals")), &HashSet::new());
-        assert_eq!(fields(&other), [Field::Game], "one clip differs in nothing");
+        assert_eq!(fields(&other), [Field::Game, Field::Tag], "one clip differs in nothing");
     }
 
     #[test]

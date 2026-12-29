@@ -9,25 +9,30 @@
 //!   Its page has a switch between the games on top, in the navigation's order; one game alone has
 //!   none. The tab opens the game that was open last, across starts too, and whatever opens a page
 //!   of another game (a link, a key, the command search) moves the switch with it.
-//! - **The settings' sidebar names a page by its title**, and one without by its add-on.
-//! - A page whose add-on was switched off or taken out is gone ([`is_gone`]); the shell goes home.
+//! - **The settings' sidebar has one item per page**, by the page's own title.
+//! - A page of the navigation whose add-on was switched off or taken out is gone ([`is_gone`]); the
+//!   shell goes home. One of the settings says that its add-on is off ([`settings_page`]).
 
 use std::rc::Rc;
 
-use backspin_contract::link::About;
+use backspin_contract::link::{About, Condition};
 use backspin_contract::place::{Content, Place, Topic};
 use bsp_i18n::t;
-use egui::{Id, Rect, Sense, Ui, UiBuilder, vec2};
+use egui::{Align2, Id, Rect, Sense, Ui, UiBuilder, vec2};
 use ui_settings::SettingsPage;
-use ui_theme::theme::{self, tokens};
+use ui_theme::theme;
+use ui_theme::theme::tokens::{self, TypeRole};
 use ui_view::looks;
 use ui_view::{Added, NoParts, Painter, Pictures};
+use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{dropdown, tabs};
 use ui_widgets::layout::{page, panel};
 
+use super::manage::list::{Asked, TITLE};
 use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
+use crate::app::addons::ui::move_card::{self, Card};
 use crate::app::nav::Page;
 
 /// The width a word in the head takes at most; the state line needs its own.
@@ -135,13 +140,20 @@ pub fn keep_last(app: &mut App) {
     }
 }
 
+/// The title of the page of `slot`.
+#[cfg(test)]
+pub fn title_of(host: &Host, slot: Slot) -> String {
+    added(host, slot).map_or_else(String::new, |added| title(&added))
+}
+
 /// The add-ons' pages in the settings, as items of the sidebar.
 pub fn in_settings(host: &mut Host) -> Vec<(Page, String)> {
     let all = standing(host, &Place::Settings);
-    let item = |added: &Rc<Added>| {
-        (Page::OwnSettings(host.slot(&added.addon, &added.contribution.id)), title(added))
+    let own = |added: &Rc<Added>| {
+        let page = Page::OwnSettings(host.slot(&added.addon, &added.contribution.id));
+        (page, title(added))
     };
-    all.iter().map(item).collect()
+    all.iter().map(own).collect()
 }
 
 /// The navigation in the library's head: "Clips" and the add-ons' pages, as tabs where `room`
@@ -242,8 +254,8 @@ fn switch(ui: &mut Ui, games: &[(Page, String)], current: Page) -> Option<Page> 
     (at != was).then(|| games[at].0)
 }
 
-/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a page
-/// of the navigation that stands still, in the settings it scrolls away with the page.
+/// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a
+/// page of the navigation that stands still, in the settings it scrolls away with the page.
 pub fn draw(
     app: &mut App,
     ui: &mut Ui,
@@ -280,7 +292,57 @@ pub fn settings_head(ui: &mut Ui, content: Rect, title: &str) -> Rect {
     content.with_min_y(band.bottom())
 }
 
-/// The title of the page of `slot`.
-pub fn title_of(host: &Host, slot: Slot) -> String {
-    added(host, slot).map_or_else(String::new, |added| title(&added))
+/// The page of `slot` in the settings, in `content` under its head and under the `card` a storage's
+/// page has. Until the add-on has shown something, and when it stopped or is off, the place says so
+/// in the app's words. What the user asked of the add-on and of the card.
+pub fn settings_page(
+    app: &mut App,
+    ui: &mut Ui,
+    content: Rect,
+    (slot, card): (Slot, Option<&Card>),
+) -> (Option<Asked>, Option<move_card::Asked>) {
+    let added = added(&app.host, slot);
+    let title = added.as_ref().map_or_else(|| TITLE.get().to_owned(), |added| title(added));
+    let mut below = settings_head(ui, content, &title);
+    let mut moves = None;
+    if let Some(card) = card {
+        (below, moves) = move_card::show(ui, below, card);
+    }
+    let Some(added) = added else {
+        say(ui, below, t!("addons.page_off"));
+        return (None, moves);
+    };
+    let addons = app.host.places.addons();
+    let addon = addons.iter().find(|own| own.package.id == added.addon);
+    let shows = app.host.places.show(&added, About::None).is_some();
+    let asked = match addon.map(|own| &own.condition) {
+        // Nothing answers what the user would do in the view it showed last.
+        Some(Condition::Paused(why) | Condition::Stopped(why)) => {
+            stopped(ui, below, (&added.addon, why))
+        }
+        _ if !shows => {
+            say(ui, below, t!("addons.page_starting"));
+            None
+        }
+        _ => {
+            draw(app, ui, below, (&added, &About::None), |_, _| {});
+            None
+        }
+    };
+    (asked, moves)
+}
+
+/// Why the add-on shows nothing, with the way to start it again under it.
+fn stopped(ui: &mut Ui, rect: Rect, (addon, why): (&str, &str)) -> Option<Asked> {
+    say(ui, rect, &t!("link.stopped", reason = why));
+    let size = vec2(160.0, tokens::ROW_CONTROL);
+    let below = Rect::from_center_size(rect.center() + vec2(0.0, 40.0), size);
+    let again = ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));
+    again.clicked().then(|| Asked::Restart(addon.to_owned()))
+}
+
+/// Words in the middle of the page's place.
+fn say(ui: &Ui, rect: Rect, words: &str) {
+    let (font, ink) = (TypeRole::Body.font(), theme::palette(ui.ctx()).text_secondary);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, words, font, ink);
 }

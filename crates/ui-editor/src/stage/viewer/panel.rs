@@ -9,7 +9,6 @@
 //! instead (why, and what ends it) where that fits. Its words end in an ellipsis where they would
 //! not fit, and a row that leaves them less than [`WORDS_ROOM`] keeps only its icon and "Try
 //! again" as an icon.
-
 //!
 //! **Panels of add-ons.** While an add-on has something to say beside this clip, tabs under the
 //! facts switch between the clip's own details and its panel ([`pages`]); where the tabs do not fit
@@ -212,6 +211,12 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 (TypeRole::Body.font(), palette.text_secondary),
                 room,
             );
+            for (added, node, tool) in super::added::tools(&stage.here) {
+                let is_room = ui.available_width() >= right + GAP + tool.width(ui);
+                if is_room && tool.show(ui).clicked() {
+                    super::added::click(stage, added, node);
+                }
+            }
             push_right(ui, right);
             if favourite.show(ui).clicked() {
                 stage.intents.push(Intent::Favourite(!is_favourite));

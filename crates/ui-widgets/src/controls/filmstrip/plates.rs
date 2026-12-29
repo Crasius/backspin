@@ -156,7 +156,8 @@ pub struct Plates<'a> {
 }
 
 impl Plates<'_> {
-    /// The plate of the time that starts at place `from`, its weight, and where the next one starts.
+    /// The plate of the time that starts at place `from`, its weight, and where the next one
+    /// starts.
     fn plate_at(&self, from: usize) -> Option<(Plate, u8, usize)> {
         let first = self.ticks.get(from)?;
         // One time is one fraction, bit for bit: both come from the same moment's time.

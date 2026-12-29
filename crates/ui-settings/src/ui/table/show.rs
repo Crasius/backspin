@@ -19,7 +19,7 @@ pub(crate) fn has_rows(page: &SettingsPage, group: &GroupDef) -> bool {
 /// Whether `row` shows. The 4:4:4 row shows nowhere unless this GPU records 4:4:4 and plays it back
 /// in hardware: what is not offered is not there, greyed or otherwise, and the search does not find
 /// it. The places' row shows only while a place can be picked. On the pages of all games: every
-/// other row but "Keep it in", which shows only on an SSD (`crate::disk::drive`), and "Own look for this
+/// other row but "Keep it in", which shows only on an SSD (`crate::drive`), and "Own look for this
 /// game". On a game's page: the rows of the fields a game can own and the input overlay, so neither
 /// "Keep it in" (a choice per drive), the graphics card (one for every game) nor the rows that set
 /// nothing (the game sound, the microphone test).
@@ -30,7 +30,7 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     if row.id == RowId::Places && !places::any_to_pick(page) {
         return false;
     }
-    if row.id == RowId::Look && page.looks.names.is_empty() {
+    if row.id == RowId::Look && page.added.looks.names.is_empty() {
         return false;
     }
     match page.scope() {

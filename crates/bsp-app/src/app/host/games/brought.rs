@@ -2,8 +2,8 @@
 //! changes what the settings, the words and the recorder know of its game.
 //!
 //! It is the same for the recorder's line to the host: an add-on that works in the background needs
-//! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when the
-//! choice is on the disk ([`ui_view::Places::is_confirmed_on`]).
+//! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when
+//! the choice is on the disk ([`ui_view::Places::is_confirmed_on`]).
 //!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at

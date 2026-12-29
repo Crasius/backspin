@@ -523,6 +523,7 @@ Place
   | Details
   | GroupMenu
   | PlayerPanel
+  | PlayerDetails
   | Moments
   | Lane
   | Overlay
@@ -847,6 +848,8 @@ Look
   keeps?: Vec<String>
   hint?: String
   name?: String
+  key?: String
+  key_does?: String
   drags?: Option<String>
   takes?: Option<Takes>
   shows?: Option<Shows>

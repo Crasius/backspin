@@ -26,7 +26,7 @@ pub mod popup;
 mod tests;
 
 pub use controls::drag::Carried;
-pub use controls::menus::shortcut;
+pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};

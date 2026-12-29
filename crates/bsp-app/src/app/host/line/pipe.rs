@@ -14,8 +14,8 @@
 //!   ([`ui_view::places`]). What the app says belongs to the line it last took a word from, also
 //!   while a newer one is there already: until its Welcome is taken, the app speaks of the host
 //!   before. Only that clips or pictures changed stays true without the host.
-//! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not: then
-//!   the line is down with the reason, and the user tries again.
+//! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not:
+//!   then the line is down with the reason, and the user tries again.
 
 use std::cell::Cell;
 use std::io;
@@ -89,8 +89,8 @@ fn outlives_its_line(message: &FromHost) -> bool {
     matches!(message, FromHost::ClipsChanged(_) | FromHost::PictureKept { .. })
 }
 
-/// The next of `said` that counts: of the line there is by `line` once it was taken, for a new one may
-/// come while the old notices are passed over.
+/// The next of `said` that counts: of the line there is by `line` once it was taken, for a new one
+/// may come while the old notices are passed over.
 fn next(
     mut said: impl Iterator<Item = Said<FromHost>>,
     line: &AtomicU64,

@@ -20,7 +20,24 @@
     "needed": "Solo en {place} · necesita el add-on {name}",
     "off": "El add-on {id} no está activado.",
     "no_copy": "Este clip no tiene ninguna copia.",
-    "no_player": "Ningún add-on puede reproducir este clip."
+    "no_player": "Ningún add-on puede reproducir este clip.",
+    "details": "Detalles de {name}",
+    "uninstall": "Desinstalar",
+    "title": "Add-ons",
+    "none": "No hay add-ons instalados. Cada add-on es una carpeta propia dentro de la carpeta addons, junto a Backspin.",
+    "version": "Versión {version}",
+    "version_by": "Versión {version} de {author}",
+    "open": "Abrir",
+    "idle": "No está corriendo.",
+    "stopped_why": "Se detuvo: {why}",
+    "working": "Corriendo: trabajando en un clip.",
+    "waiting": "Corriendo: en espera. {why}",
+    "paused": "En pausa.",
+    "stopped": "Detenido.",
+    "stopped_problem": "Detenido: {problem}",
+    "not_set_up": "Aún no hay nada configurado.",
+    "page_off": "Este add-on está desactivado.",
+    "page_starting": "Iniciando el add-on…"
   },
   "stream": {
     "no_answer": "{name} no respondió.",
@@ -443,92 +460,25 @@
     "repaired": "Partes de la disposición guardada de la ventana estaban dañadas y empiezan de cero."
   },
   "addon": {
-    "title": "Add-ons",
     "reset": "Restablecer",
     "reset_of": "Restablecer {name}",
-    "about": "Acerca de {name}",
-    "start_again": "Volver a iniciar",
-    "start_again_of": "Volver a iniciar {name}",
-    "try_again": "Reintentar",
-    "no_host": "Los add-ons no pueden iniciarse ahora",
-    "none": "Aún no hay add-ons",
-    "none_why": "Agrega uno desde una carpeta de esta PC.",
-    "add": "Agregar desde una carpeta",
-    "shelf": {
-      "clips": "Tus clips",
-      "games": "Juegos",
-      "storage": "Almacenamiento",
-      "looks": "Apariencia"
-    },
-    "at": {
-      "page": "Una página propia",
-      "sheet": "Un cuadro de diálogo",
-      "status": "Una palabra arriba en la ventana",
-      "command": "Una acción en la búsqueda (Ctrl+K)",
-      "first_start": "Un paso del primer inicio",
-      "wall": "Una forma de agrupar tus clips",
-      "wall_head": "Encima de tus clips",
-      "card": "En la tarjeta de un clip",
-      "rail": "En la lista junto a tus clips",
-      "wall_tool": "Un botón encima de tus clips",
-      "clip_menu": "En el menú de un clip",
-      "details": "En los detalles de un clip",
-      "group_menu": "En el menú de un día o una partida",
-      "player_panel": "Junto al reproductor",
-      "moments": "Momentos en la línea de tiempo",
-      "lane": "Una línea bajo la línea de tiempo",
-      "overlay": "Sobre el video",
-      "settings": "Una página en los ajustes",
-      "game_settings": "En la página de un juego",
-      "quick": "En los ajustes rápidos",
-      "tray": "En el menú junto al reloj",
-      "storage": "Un lugar para tus clips",
-      "region": "Dentro de otro add-on"
-    },
-    "look": "Usar los colores propios del complemento",
-    "look_where": "En sus páginas, diálogos y paneles",
-    "may": {
-      "title": "Lo que puede hacer",
-      "internet": "Conectarse a {host}",
-      "entered": "Conectarse a la dirección que ingresaste en {name} ({host})",
-      "entered_nothing": "Conectarse a la dirección que ingreses en {name} (todavía ninguna)",
-      "this_pc": "Hablar con un programa de este PC",
-      "send_clips": "Enviar clips fuera de esta PC",
-      "storage": "Copiar clips al lugar que configures",
-      "files_of": "Leer archivos de {name}",
-      "files": "Leer los archivos del juego",
-      "home_network": "Ofrecer clips a los dispositivos de casa",
-      "change_clips": "Cambiar tus clips",
-      "make_clips": "Agregar clips nuevos",
-      "delete_clips": "Eliminar clips",
-      "record": "Iniciar y detener grabaciones",
-      "game": "Notar lo que pasa en el juego",
-      "input": "Ver tus teclas y movimientos del mouse grabados",
-      "sound": "Oír el sonido de tus clips, también tu micrófono"
-    },
-    "stopped": "Se detuvo. Se inicia de nuevo cuando lo necesites.",
-    "paused": "Se detuvo varias veces y está en pausa.",
-    "rests": "No usa nada ahora",
-    "uses": "Usa {memory} de memoria",
-    "uses_cpu": "Usa {memory} de memoria, {seconds} s de procesador desde el inicio",
     "settings": "Ajustes",
     "change": "Cambiar",
     "no_folder": "Ninguna carpeta",
     "remove": "Quitar",
     "remove_secret": "Quitar: {name}",
     "saved": "Guardado",
-    "back": "Volver a los add-ons",
-    "by": "De {author}",
-    "adds": "Lo que agrega",
-    "open": "Abrir",
-    "open_of": "Abrir {name}",
-    "foot": "{needs} · Versión {version}",
     "program_ended": "Su programa se cerró.",
     "no_answer": "Su programa no respondió.",
     "jobs": "Add-ons trabajando",
-    "colours": "Elegirlo como tus colores",
-    "colours_where": "En los ajustes, en General",
-    "version": "Versión {version}"
+    "may": {
+      "files_of": "Leer archivos de {name}",
+      "files": "Leer los archivos del juego",
+      "record": "Iniciar y detener grabaciones",
+      "game": "Notar lo que pasa en el juego",
+      "input": "Ver tus teclas y movimientos del mouse grabados",
+      "sound": "Oír el sonido de tus clips, también tu micrófono"
+    }
   },
   "ask": {
     "from": "Del add-on {name}",
@@ -556,11 +506,7 @@
       "save": "Guardar"
     },
     "cancel": "Cancelar",
-    "close": "Cerrar",
-    "remove": {
-      "title": "¿Quitar {name}?",
-      "why": "Tus clips se quedan como están."
-    }
+    "close": "Cerrar"
   },
   "command": {
     "clips": "Clips",
@@ -570,28 +516,35 @@
     "none": "No se encontró nada"
   },
   "first": {
-    "title": "¿Qué debe hacer Backspin?",
-    "why": "Puedes cambiarlo cuando quieras.",
-    "record": "Solo grabar",
-    "record_why": "Pulsa una tecla y lo que acaba de pasar es un clip.",
-    "games": "Con mis juegos",
-    "games_why": "Tus bajas y victorias se vuelven clips solas, ordenadas por partida.",
-    "everything": "Todo",
-    "everything_why": "Todo eso, más videos de lo mejor, compartir y práctica de puntería.",
-    "key": "Una tecla guarda el clip",
-    "key_why": "Púlsala justo después de que pase algo bueno.",
-    "microphone": "¿Grabar también tu voz?",
-    "microphone_why": "Va en su propia pista, así que puedes silenciarla después.",
-    "folder": "¿Dónde guardar tus clips?",
-    "folder_why": "Elige una unidad con bastante espacio.",
     "back": "Atrás",
     "on": "Continuar",
     "done": "Listo",
-    "skip": "Omitir",
-    "page": "Página {page} de {pages}"
+    "skip": "Omitir"
   },
   "addon_keys": {
     "used_by": "{name} usa {key}.",
     "no": "{key} no funciona aquí. Usa una tecla del teclado."
+  },
+  "permission": {
+    "network": "Red",
+    "clips": "Tus clips",
+    "remove_videos": "Eliminar videos de esta PC",
+    "credentials": "Claves e inicio de sesión",
+    "background": "Segundo plano",
+    "browser": "Navegador",
+    "graphics_card": "Tarjeta gráfica",
+    "other": "Otros",
+    "in_background": "Sigue trabajando con la ventana de Backspin cerrada.",
+    "this_pc": "Solo se conecta a programas de esta PC.",
+    "configured": "Solo se conecta al lugar que configures en sus ajustes.",
+    "servers": "Solo se conecta a estos servidores."
+  },
+  "uninstall": {
+    "title": "¿Desinstalar {name}?",
+    "only_there": "{count, plural, one {{count} clip está solo ahí. Se queda ahí, pero Backspin no puede reproducirlo sin el add-on.} many {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.} other {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.}}",
+    "stays": "Sus ajustes se quedan en esta PC. Puedes volver a agregarlo con el instalador de Backspin.",
+    "done": "{name} se desinstaló.",
+    "failed": "{name} no se desinstaló: {error}",
+    "stays_without_setup": "Sus ajustes se quedan en esta PC."
   }
 }

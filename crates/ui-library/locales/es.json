@@ -63,6 +63,7 @@
     "game": "Juego",
     "moment": "Momento",
     "saved_as": "Guardado como",
+    "tag": "Etiqueta",
     "place": "Ubicación",
     "favourites": "Favoritos"
   },
@@ -71,6 +72,7 @@
     "facet": "Todos los {kinds}",
     "moment": "Todos los momentos",
     "saved_as": "Todos los tipos",
+    "tag": "Todas las etiquetas",
     "place": "Cualquier lugar",
     "favourites": "No solo favoritos"
   },

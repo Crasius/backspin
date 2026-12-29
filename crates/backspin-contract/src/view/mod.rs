@@ -174,6 +174,14 @@ pub struct Look {
     /// What a screen reader says in place of its words: `All tags` on a button `All`.
     #[serde(skip_serializing_if = "is_default")]
     pub name: String,
+    /// Its key, `Ctrl+Z`, does what a click on it does. Only for places that say so
+    /// ([`crate::place::Place::PlayerDetails`]); a [`Kind::Opener`] has its key by itself.
+    #[serde(skip_serializing_if = "is_default")]
+    pub key: String,
+    /// What its key does, for the app's list of all keys: `Add to collection`. Empty when it is not
+    /// listed.
+    #[serde(skip_serializing_if = "is_default")]
+    pub key_does: String,
     /// It can be dragged, and this is what a drop of it says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drags: Option<String>,

@@ -2,14 +2,15 @@
 //! answers `QueryStatus` with the status a walkthrough set, `ListAudioDevices` and `ListGpus` with
 //! the microphones and the GPUs a walkthrough set (none until it sets them; a GPU names the encoder
 //! backend that records on it), `ToggleReplayBuffer` by flipping the buffer of the game in front
-//! and `StartRecording` and `StopRecording` by starting or ending a long recording of it (or either with the refusal a
-//! walkthrough set), `ListDetectedGames` with the games a walkthrough set, `AddGame` with the game
-//! or the refusal a walkthrough set, `SetGameRecording` for the switched-off game a walkthrough set
-//! by buffering for it, `ListRunningPrograms` with the programs a walkthrough set (none until it
-//! sets them; no answer while it holds them, as a listing that still measures), and stops itself on
-//! `Shutdown`; it records every command and sends `ClipSaved`, status changes and new lists of
-//! detected games when told. "Starting" it (the app's `Recorder::start`) opens its pipe, or fails
-//! as a missing file when the walkthrough says the recorder is not installed.
+//! and `StartRecording` and `StopRecording` by starting or ending a long recording of it (or either
+//! with the refusal a walkthrough set), `ListDetectedGames` with the games a walkthrough set,
+//! `AddGame` with the game or the refusal a walkthrough set, `SetGameRecording` for the
+//! switched-off game a walkthrough set by buffering for it, `ListRunningPrograms` with the programs
+//! a walkthrough set (none until it sets them; no answer while it holds them, as a listing that
+//! still measures), and stops itself on `Shutdown`; it records every command and sends `ClipSaved`,
+//! status changes and new lists of detected games when told. "Starting" it (the app's
+//! `Recorder::start`) opens its pipe, or fails as a missing file when the walkthrough says the
+//! recorder is not installed.
 //!
 //! It starts and exits in the order of the real process (`bsp_recorder::run`): a start while a
 //! recorder runs or exits steps aside quietly (the single-instance marker), an exit closes the
@@ -76,8 +77,8 @@ struct Inner {
     devices: Mutex<Vec<DeviceInfo>>,
     /// The GPUs `ListGpus` answers with.
     gpus: Mutex<Vec<GpuInfo>>,
-    /// Why `ToggleReplayBuffer`, `StartRecording` and `StopRecording` fail, when they do; otherwise they flip
-    /// the buffer or the recording of the game in front and send the new status.
+    /// Why `ToggleReplayBuffer`, `StartRecording` and `StopRecording` fail, when they do; otherwise
+    /// they flip the buffer or the recording of the game in front and send the new status.
     toggle_refusal: Mutex<Option<String>>,
     /// What the recorder makes of a program file (`AddGame`): its game, or why it is none.
     added: Mutex<Option<Result<DetectedGame, String>>>,
@@ -258,8 +259,8 @@ impl Inner {
         }
     }
 
-    /// Answers `ToggleReplayBuffer`, `StartRecording` and `StopRecording` as the walkthrough set it: the
-    /// refusal, or the game in front's buffer or long recording flipped and the new status
+    /// Answers `ToggleReplayBuffer`, `StartRecording` and `StopRecording` as the walkthrough set
+    /// it: the refusal, or the game in front's buffer or long recording flipped and the new status
     /// sent.
     fn toggle(&self, client: ClientId, command: &Command) {
         if let Some(reason) = lock(&self.toggle_refusal).clone() {

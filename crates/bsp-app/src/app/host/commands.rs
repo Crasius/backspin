@@ -1,18 +1,22 @@
 //! The command search (Ctrl+K): everything the app and its add-ons can open or do, found by typing.
 //!
+//! - It opens only while an add-on that did not come with Backspin brings an action or a page:
+//!   without one everything has its place in the window, and Ctrl+K does nothing.
 //! - It stands near the window's top at one size, so nothing jumps while the list gets shorter. The
 //!   first entry is always chosen: typing and Enter is enough.
 //! - The add-ons' own actions come first, then the pages. An entry of an add-on names it at its
 //!   right end, before its key.
-//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens it.
-//!   The app's own keys are read before, so an add-on takes none of them away; while something is
-//!   typed, or a question stands, only the search field and the question have the keys.
+//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens
+//!   it. The app's own keys are read before, so an add-on takes none of them away, but a key with
+//!   two of Ctrl, Shift and Alt is asked first ([`first_keys`]): the wall's Ctrl+A would take
+//!   Ctrl+Shift+A too. While something is typed, or a question stands, only the search field and
+//!   the question have the keys.
 //!
 //! [`Contribution::key`]: backspin_contract::place::Contribution::key
 
 use std::rc::Rc;
 
-use backspin_contract::link::About;
+use backspin_contract::link::{About, AddonState};
 use backspin_contract::place::Place;
 use bsp_i18n::t;
 use egui::accesskit::Role;
@@ -20,10 +24,11 @@ use egui::{
     Align2, Context, EventFilter, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, ScrollArea,
     Sense, Ui, WidgetInfo, pos2, vec2,
 };
-use ui_theme::keys::consume_shortcut;
+use ui_theme::keys::{consume_shortcut, is_typing};
+use ui_theme::surfaces;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, style};
-use ui_view::Added;
+use ui_view::{Added, KeyTurn};
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row;
 use ui_widgets::{elide, glyph};
@@ -44,6 +49,13 @@ const TOP: f32 = 96.0;
 #[derive(Default)]
 pub struct Commands {
     open: Option<Search>,
+}
+
+#[cfg(test)]
+impl Commands {
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -73,8 +85,8 @@ struct Entry {
 /// At the end of a frame, after the pages read their keys: opens the search, draws it, and runs an
 /// add-on's action by its key.
 pub fn show(app: &mut App, ctx: &Context) {
-    let is_asked = app.host.asks.is_open();
-    if ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
+    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    if is_offered(app) && ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
         app.host.commands.open = match app.host.commands.open.take() {
             Some(_) => None,
             None => Some(Search::default()),
@@ -93,13 +105,27 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         return;
     }
-    let types = ctx.egui_wants_keyboard_input();
-    if is_asked || types {
-        return;
+    if !is_asked && !ctx.egui_wants_keyboard_input() {
+        by_key(app, ctx, KeyTurn::Last);
     }
+}
+
+/// At the start of a frame, before Backspin reads its own keys: the add-ons' keys that one of those
+/// would take as well.
+pub fn first_keys(app: &mut App, ctx: &Context) {
+    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    let is_modal = ctx.memory(|memory| memory.top_modal_layer().is_some());
+    if !is_asked && !is_modal && !is_typing(ctx) && !surfaces::capture_listens(ctx) {
+        by_key(app, ctx, KeyTurn::First);
+    }
+}
+
+/// Runs the action or opens the page of an add-on whose key was pressed, of those `asked` now.
+fn by_key(app: &mut App, ctx: &Context, asked: KeyTurn) {
     let is_pressed = |added: &Rc<Added>| {
         let key = added.contribution.key.as_deref().and_then(ui_view::shortcut);
-        key.is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
+        key.filter(|key| KeyTurn::of(*key) == asked)
+            .is_some_and(|key| ctx.input_mut(|input| consume_shortcut(input, key)))
     };
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
     let does = action.map(Does::Run).or_else(|| {
@@ -111,6 +137,16 @@ pub fn show(app: &mut App, ctx: &Context) {
     if let Some(does) = does {
         run(app, ctx, does);
     }
+}
+
+/// Whether an add-on from elsewhere that is on brings something to find (module doc).
+fn is_offered(app: &App) -> bool {
+    let addons = app.host.places.addons();
+    let brings = |own: &AddonState| {
+        let mut pieces = own.package.setup.contributions.iter();
+        pieces.any(|piece| matches!(piece.place, Place::Command | Place::Page))
+    };
+    addons.iter().any(|own| own.is_on && !own.is_ours && brings(own))
 }
 
 fn run(app: &mut App, ctx: &Context, does: Does) {

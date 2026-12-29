@@ -17,8 +17,9 @@ use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::controls::options::{self, Lead, Look, ROW};
 use ui_widgets::controls::toggles::Tri;
 
+use crate::controls::state;
+use crate::look;
 use crate::painter::Drawer;
-use crate::{look, state};
 
 /// How wide a picker likes to be.
 pub(crate) const WIDTH: f32 = 320.0;
@@ -135,7 +136,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     {
         switch(d, ui, node, id, (first, true));
     }
-    crate::field::walk(ui, &field, &ids);
+    crate::controls::field::walk(ui, &field, &ids);
     if has_made {
         typed.clear();
     }
@@ -218,7 +219,7 @@ pub(crate) fn choose_long(
     let pad = 1.0 + tokens::MENU_PAD;
     let high = tokens::HEAD_CONTROL + FIELD_GAP + rows_high(MOST) + 2.0 * pad;
     let size = vec2(owner.rect.width().max(tokens::MENU_WIDTH), high);
-    let frame = crate::field::below(owner.rect, size, ctx.content_rect());
+    let frame = crate::controls::field::below(owner.rect, size, ctx.content_rect());
     let mut picked = None;
     Area::new(id).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
         let (frame, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -283,7 +284,7 @@ fn choices_in(
             ids.push(response.id);
         }
     });
-    crate::field::walk(ui, &field, &ids);
+    crate::controls::field::walk(ui, &field, &ids);
     picked
 }
 

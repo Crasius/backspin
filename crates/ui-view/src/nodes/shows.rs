@@ -15,8 +15,9 @@ use ui_widgets::controls::slider;
 use ui_widgets::feedback::skeleton::{self, Loading};
 use ui_widgets::feedback::states;
 
+use crate::nodes::words;
 use crate::painter::Drawer;
-use crate::{drawing, layout, look, words};
+use crate::{drawing, layout, look};
 
 /// A number over its words.
 const STAT_GAP: f32 = tokens::SPACE_2XS;

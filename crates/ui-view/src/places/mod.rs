@@ -34,20 +34,26 @@
 //!   away.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
+mod edge;
+mod open;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use backspin_contract::clip::{ClipId, Span};
+use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
-use backspin_contract::op::{Fault, Op};
+use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
-use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::place::{Content, Place};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode, encode};
 use ui_theme::theme::look::Look;
+
+pub use edge::{Added, Asked, For, Kept, Link, Wanted};
+use open::{Key, Open, kept_name, subject};
 
 use crate::{limits, looks};
 
@@ -57,79 +63,6 @@ const KEEP_FRAMES: u64 = 90;
 /// The messages of the host one frame takes, and the bytes of views after which it takes no more.
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
-
-/// The way to the host.
-pub trait Link {
-    /// Queues a message; it never waits.
-    fn send(&self, message: ToHost);
-    /// The next message from the host, if one is there.
-    fn receive(&self) -> Option<FromHost>;
-}
-
-/// What views showed when the app ran last, so the first frame is whole.
-pub trait Kept {
-    fn load(&self, key: &str) -> Option<Vec<u8>>;
-    /// Keeps `content` for the next start; an empty one throws away what was kept.
-    fn keep(&self, key: &str, content: &[u8]);
-}
-
-/// Something an add-on adds, with whose it is.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Added {
-    pub addon: String,
-    pub addon_name: String,
-    pub contribution: Contribution,
-}
-
-/// Whom a setting is for: every clip, those of a game, or one clip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum For<'a> {
-    All,
-    Game(&'a str),
-    Clip(ClipId),
-}
-
-/// Something only the app can do, asked by an add-on; [`Places::answer`] ends it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Asked {
-    pub ask: u64,
-    pub addon: String,
-    pub what: Wanted,
-}
-
-/// What an add-on waits for.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Wanted {
-    Op(Op),
-    /// Whether these clips may go to an address, once for each address.
-    ToSend {
-        clips: Vec<ClipId>,
-        bytes: u64,
-        to: String,
-        /// Whether the add-on heard the user's sound or saw their keys by now.
-        knows_user: bool,
-    },
-}
-
-struct Open {
-    view: ViewId,
-    /// What was asked for last; the key has the subject without its moment ([`subject`]).
-    about: About,
-    /// `content` is from before a pause in the asking.
-    is_old: bool,
-    asked_in: u64,
-    /// The revision `content` answers to; zero while no action may be sent for it.
-    revision: u64,
-    content: Option<Rc<Content>>,
-    /// Whether the whole content was asked for again and has not come yet.
-    is_asked_again: bool,
-    /// How often the add-on answered ([`Places::answers`]).
-    answers: u64,
-    /// Something was done in it that the add-on has not answered.
-    has_acted: bool,
-}
-
-type Key = (String, String, About);
 
 /// The places of the app. It belongs to the frame's thread.
 pub struct Places {
@@ -694,39 +627,14 @@ impl Places {
     }
 }
 
-/// What a view is about whatever the moment: one frame of a layer is the same view as the next
-/// (module doc).
-fn subject(about: &About) -> About {
-    match about {
-        &About::Frames { clip, size, step_us, count: 1, .. } => {
-            About::Frames { clip, size, from: Span::default(), step_us, count: 1 }
-        }
-        about => about.clone(),
-    }
-}
-
-/// Under which name a view is kept for the next start: those of the first frame that are not
-/// about one clip or a stretch of frames.
-fn kept_name((addon, contribution, about): &Key) -> Option<String> {
-    let about = match about {
-        About::None => String::new(),
-        About::Whether => "?".to_owned(),
-        About::Game(game) | About::Library(game) => game.clone(),
-        About::Clip(_)
-        | About::Clips(_)
-        | About::Shown(_)
-        | About::Wall { .. }
-        | About::Frames { .. }
-        | About::Own(_) => return None,
-    };
-    (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
 
+    use backspin_contract::clip::Span;
+    use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
+    use backspin_contract::place::Contribution;
     use backspin_contract::view::{Kind, Node};
 
     use super::*;

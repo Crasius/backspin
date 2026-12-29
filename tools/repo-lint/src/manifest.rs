@@ -86,7 +86,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-engine",
             "bsp-input",
         ],
-        &["bsp-testkit", "bsp-addon"],
+        &["bsp-testkit", "bsp-addon", "bsp-cloud", "bsp-host", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
     // The theme without a window: what the widgets and an add-on's view stand on.

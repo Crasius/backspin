@@ -2,5 +2,8 @@
   "addon": {
     "name": "Dota 2",
     "description": "Clips automáticos de tus kills, a partir de lo que el juego envía por sí solo a esta PC."
+  },
+  "may": {
+    "game": "para notar kills y otros momentos"
   }
 }

@@ -2,5 +2,8 @@
   "addon": {
     "name": "VALORANT",
     "description": "Auto clips of your kills, grouped by round, with the modes you choose."
+  },
+  "may": {
+    "game": "to notice kills and other moments"
   }
 }

@@ -2,5 +2,8 @@
   "addon": {
     "name": "VALORANT",
     "description": "Auto-Clips deiner Kills, nach Runden zusammengefasst, in den Modi, die du auswählst."
+  },
+  "may": {
+    "game": "um Kills und andere Momente zu bemerken"
   }
 }

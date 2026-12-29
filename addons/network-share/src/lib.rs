@@ -18,7 +18,7 @@ struct Prefs {
     #[setting(group = "place", needs = "signs_in")]
     password: Secret,
 
-    #[setting(range = 0..=365, default = 30, group = "clips")]
+    #[setting(range = 0..=3650, default = 30, group = "clips")]
     after_days: u32,
     #[setting(default = true, group = "clips")]
     auto_clips: bool,

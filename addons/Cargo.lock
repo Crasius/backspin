@@ -8,7 +8,7 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "game-aimlab",
- "kit-game",
+ "kit-runs",
 ]
 
 [[package]]
@@ -476,6 +476,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-runs"
+version = "0.1.0"
+dependencies = [
+ "aimlab",
+ "backspin",
+ "bsp-integration",
+ "bsp-model",
+ "kit-game",
+ "kovaaks",
+]
+
+[[package]]
 name = "kit-storage"
 version = "0.1.0"
 dependencies = [
@@ -495,7 +507,7 @@ version = "0.1.0"
 dependencies = [
  "backspin",
  "game-kovaaks",
- "kit-game",
+ "kit-runs",
 ]
 
 [[package]]

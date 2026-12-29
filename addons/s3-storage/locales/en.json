@@ -49,7 +49,12 @@
       "name": "Until",
       "unit": "o'clock"
     },
-    "metered": "Also over a metered connection"
+    "metered": "Also over a metered connection",
+    "speed": {
+      "name": "Your upload speed",
+      "hint": "0: what the speed test finds.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Uploads",

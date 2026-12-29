@@ -40,6 +40,7 @@ pub fn status<T: 'static>(way: &str, has_line: bool) -> View {
                 ))
             }),
         )),
+        has_line.then(|| missing::<T>(&own)).flatten(),
         card(row((
             column((text(way), found(&own))),
             spacer(),
@@ -47,6 +48,32 @@ pub fn status<T: 'static>(way: &str, has_line: bool) -> View {
             button(t!("act.check_again")).busy(own.check == Check::Running).on_click(look::<T>),
         ))),
     ))
+}
+
+/// The clips that lie there and are not in this library.
+fn missing<T: 'static>(own: &StorageState) -> Option<View> {
+    let words = match own.bringing {
+        Some(way) if way.total == 0 => t!("lost.looking").to_owned(),
+        Some(way) => t!("lost.bringing", done = way.done, total = way.total),
+        None => match own.missing {
+            0 => t!("lost.can").to_owned(),
+            clips => t!("lost.there", count = clips),
+        },
+    };
+    Some(card(row((
+        column((text(words), small(t!("lost.stay")))),
+        spacer(),
+        button(t!("lost.bring")).busy(own.bringing.is_some()).on_click(bring_back::<T>),
+    ))))
+}
+
+async fn bring_back<T>(_: &T) -> Result {
+    let words = match storage::bring_back().await? {
+        0 => t!("lost.none").to_owned(),
+        clips => t!("lost.back", count = clips),
+    };
+    app::tell(words);
+    Ok(())
 }
 
 fn hold<T: 'static>(is_paused: bool) -> View {

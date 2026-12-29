@@ -26,7 +26,7 @@ use std::sync::{Mutex, PoisonError};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::{self, Event, EventDef, EventSource, RoundState};
 use bsp_model::game::{GameId, GameSource};
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -81,8 +81,8 @@ pub enum GameAsk {
     /// What the names of files in the stats folder tell of their series
     /// ([`StatsReader::series_prefix`]). [`GameAnswer::Series`].
     Series(Vec<String>),
-    /// A run file. [`GameAnswer::Run`].
-    Run { name: String, text: String },
+    /// A run file, last written at `written`. [`GameAnswer::Run`].
+    Run { name: String, text: String, written: WallTime },
     /// One attempt to read a match's report, with what its steps got so far.
     /// [`GameAnswer::Reach`] or [`GameAnswer::Report`].
     Report { of: LogQuery, got: Vec<Reached> },
@@ -323,7 +323,9 @@ impl Running {
                 code.stats?;
                 GameAnswer::Series(names.iter().map(series).collect())
             }
-            GameAsk::Run { name, text } => GameAnswer::Run((code.stats?.read)(&name, &text)),
+            GameAsk::Run { name, text, written: _ } => {
+                GameAnswer::Run((code.stats?.read)(&name, &text))
+            }
             GameAsk::Report { of, got } => {
                 let mut io = Steps { got: got.into_iter(), wants: None };
                 let report = code.report?.fetch(&mut io, &of);

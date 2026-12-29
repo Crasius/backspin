@@ -7,6 +7,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 | This page | From nothing to an add-on in your Backspin, in five minutes |
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
+| [games.md](games.md) | What each game writes on its clips, and how you read it |
 | [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |
 | [languages.md](languages.md) | Your words in English, German and Spanish |
 | [for-prism-people.md](for-prism-people.md) | The same ideas under the names you know from WPF and Prism |

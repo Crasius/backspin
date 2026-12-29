@@ -49,7 +49,12 @@
       "name": "Hasta las",
       "unit": "h"
     },
-    "metered": "También con una conexión de uso medido"
+    "metered": "También con una conexión de uso medido",
+    "speed": {
+      "name": "Tu velocidad de subida",
+      "hint": "0: lo que mida la prueba.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Subidas",

@@ -26,7 +26,12 @@
       "name": "Until",
       "unit": "o'clock"
     },
-    "metered": "Also over a metered connection"
+    "metered": "Also over a metered connection",
+    "speed": {
+      "name": "Your upload speed",
+      "hint": "0: what the speed test finds.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Your account",
@@ -52,7 +57,8 @@
   },
   "closed": {
     "sign_in": "Sign in to Backspin Cloud first",
-    "plan": "Choose a plan first"
+    "plan": "Choose a plan first",
+    "other_account": "Another account is signed in"
   },
   "refused": {
     "full": "Your storage is full",
@@ -64,7 +70,9 @@
     "missing": "It is not in Backspin Cloud",
     "other": "Backspin Cloud refused it",
     "no_clip": "There is no such clip",
-    "unread": "Backspin Cloud answered something else than expected"
+    "unread": "Backspin Cloud answered something else than expected",
+    "no_links": "Your plan does not include sharing links",
+    "foreign_link": "Backspin Cloud answered with a link that is not its own"
   },
   "may": {
     "storage": "Uploads your clips to your account",
@@ -75,5 +83,29 @@
   "groups": {
     "clips": "Which clips",
     "line": "Your line"
+  },
+  "link": {
+    "menu": "Links",
+    "share": "Share link",
+    "again": "Share again",
+    "copy": "Copy link",
+    "stop": "Stop sharing",
+    "blocked": "This link was blocked and does not play",
+    "badge": "Anyone with its link can watch it",
+    "badge_blocked": "Its link was blocked",
+    "is_made": "A link to this clip is being made",
+    "job": "Link to {title}",
+    "made": "Link copied. Anyone with it can watch the clip.",
+    "copied": "Link copied",
+    "earlier": "Link copied. Its page shows the earlier details: {error}",
+    "ended": "The link works no more. Your clip stays.",
+    "still": "The link still works",
+    "gone": "The clip is gone"
+  },
+  "quality": {
+    "original": "Original quality",
+    "high": "High",
+    "balanced": "Balanced",
+    "small": "Small"
   }
 }

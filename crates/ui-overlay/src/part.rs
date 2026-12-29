@@ -119,15 +119,15 @@ pub(crate) fn handled(
         sized.map(Grip::Size)
     };
     let mut turn = taken.map_or(Turn::Stays, Turn::Began);
-    let held = taken.or(grip);
+    let now_gripped = taken.or(grip);
     let (pointer, is_free) = ui.input(|input| (input.pointer.interact_pos(), input.modifiers.alt));
     let dragged = response.dragged() || handles.iter().any(|(_, handle)| handle.dragged());
     let mut place = before;
     let mut guides = Guides::default();
-    if let (Some(grip), Some(pointer), true) = (held, pointer, dragged) {
+    if let (Some(grip), Some(pointer), true) = (now_gripped, pointer, dragged) {
         let snap = Snap { other, is_on: !is_free };
         (place, guides) = match grip {
-            Grip::Move(held) => rules::moved(place, extent, pointer - held, picture, snap),
+            Grip::Move(off) => rules::moved(place, extent, pointer - off, picture, snap),
             Grip::Size(corner) => rules::sized(place, extent, (corner, pointer), picture, snap),
         };
     }
@@ -138,13 +138,13 @@ pub(crate) fn handled(
         ui.input(|input| (input.pointer.any_released(), input.pointer.any_down()));
     if is_released {
         turn = Turn::Ended;
-    } else if !is_down && held.is_some() {
+    } else if !is_down && now_gripped.is_some() {
         return Handled { place: before, response, turn: Turn::GivenUp };
     }
     if response.has_focus() {
         place = keys(ui, &response, extent, place, picture);
     }
-    cursor(ui, held, (response.hovered(), on_handle));
+    cursor(ui, now_gripped, (response.hovered(), on_handle));
     if shows_chrome {
         let rect = rules::part_rect(place, extent, picture);
         chrome(ui, &response, rect, is_selected || grip.is_some());

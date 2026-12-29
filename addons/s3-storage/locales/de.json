@@ -49,7 +49,12 @@
       "name": "Bis",
       "unit": "Uhr"
     },
-    "metered": "Auch über eine getaktete Verbindung"
+    "metered": "Auch über eine getaktete Verbindung",
+    "speed": {
+      "name": "Dein Upload-Tempo",
+      "hint": "0: was die Messung ergibt.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Uploads",

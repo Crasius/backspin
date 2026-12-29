@@ -39,5 +39,15 @@
     "works": "Funciona",
     "free": "{size} libres",
     "no_delete": "los archivos de ahí no se pueden eliminar"
+  },
+  "lost": {
+    "looking": "Revisando qué clips hay ahí",
+    "bringing": "{done} de {total} traídos de vuelta",
+    "can": "Los clips que solo están ahí pueden volver a tu biblioteca",
+    "there": "{count, plural, one {# clip de ahí no está en tu biblioteca} many {# clips de ahí no están en tu biblioteca} other {# clips de ahí no están en tu biblioteca}}",
+    "stay": "Sus videos se quedan ahí y se reproducen desde ahí",
+    "bring": "Traerlos de vuelta",
+    "none": "Tu biblioteca los tiene todos",
+    "back": "{count, plural, one {# clip está de nuevo en tu biblioteca} many {# clips están de nuevo en tu biblioteca} other {# clips están de nuevo en tu biblioteca}}"
   }
 }

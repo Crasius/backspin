@@ -37,7 +37,7 @@ pub(in crate::ui) struct Tools {
 /// What the row holds, if anything (module doc).
 pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
     let places = page.places?;
-    let game = page.filter.game.as_ref().map(|game| game.as_str());
+    let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
     let grouping = game.and_then(|game| {
         let (offered, at) = page.state.added.walls.choices_of(places, game)?;
         Some((game.to_owned(), offered, at))

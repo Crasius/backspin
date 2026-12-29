@@ -42,6 +42,7 @@ mod scratch;
 mod seams;
 mod sign_in;
 mod studio;
+mod takeover;
 mod times;
 mod window;
 mod work;

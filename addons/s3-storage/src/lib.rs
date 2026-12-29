@@ -22,7 +22,7 @@ struct Prefs {
     #[setting(placeholder = "us-east-1", group = "place")]
     region: String,
 
-    #[setting(range = 0..=365, default = 30, group = "clips")]
+    #[setting(range = 0..=3650, default = 30, group = "clips")]
     after_days: u32,
     #[setting(default = true, group = "clips")]
     auto_clips: bool,
@@ -37,6 +37,8 @@ struct Prefs {
     is_limited: bool,
     #[setting(range = 1..=4000, default = 20, unit = "Mbit/s", group = "line", needs = "is_limited")]
     most: u32,
+    #[setting(range = 0..=4000, group = "line")]
+    speed: u32,
     #[setting(group = "line")]
     has_hours: bool,
     #[setting(range = 0..=23, default = 1, group = "line", needs = "has_hours")]
@@ -79,9 +81,9 @@ impl S3Storage {
         let hours = prefs.has_hours.then(|| kit_storage::between(prefs.from, prefs.until));
         let line = Line {
             most: prefs.is_limited.then_some(prefs.most),
+            speed: (prefs.speed > 0).then_some(prefs.speed),
             metered: prefs.metered,
             hours: hours.flatten(),
-            ..Line::default()
         };
         let rules = Rules {
             after_days: prefs.after_days,

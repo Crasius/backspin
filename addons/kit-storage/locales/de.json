@@ -39,5 +39,15 @@
     "works": "Es klappt",
     "free": "{size} frei",
     "no_delete": "Dateien dort lassen sich nicht löschen"
+  },
+  "lost": {
+    "looking": "Sieht nach, welche Clips dort liegen",
+    "bringing": "{done} von {total} zurückgeholt",
+    "can": "Clips, die nur noch dort liegen, können in deine Bibliothek zurückkommen",
+    "there": "{count, plural, one {# Clip dort fehlt in deiner Bibliothek} other {# Clips dort fehlen in deiner Bibliothek}}",
+    "stay": "Ihre Videos bleiben dort und spielen von dort",
+    "bring": "Zurückholen",
+    "none": "Deine Bibliothek hat sie alle",
+    "back": "{count, plural, one {# Clip ist wieder in deiner Bibliothek} other {# Clips sind wieder in deiner Bibliothek}}"
   }
 }

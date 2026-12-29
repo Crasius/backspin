@@ -26,7 +26,12 @@
       "name": "Hasta las",
       "unit": "h"
     },
-    "metered": "También con una conexión de uso medido"
+    "metered": "También con una conexión de uso medido",
+    "speed": {
+      "name": "Tu velocidad de subida",
+      "hint": "0: lo que mida la prueba.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Tu cuenta",
@@ -52,7 +57,8 @@
   },
   "closed": {
     "sign_in": "Primero inicia sesión en Backspin Cloud",
-    "plan": "Primero elige un plan"
+    "plan": "Primero elige un plan",
+    "other_account": "Hay otra cuenta con la sesión iniciada"
   },
   "refused": {
     "full": "Tu almacenamiento está lleno",
@@ -64,7 +70,9 @@
     "missing": "No está en Backspin Cloud",
     "other": "Backspin Cloud lo rechazó",
     "no_clip": "No existe ese clip",
-    "unread": "Backspin Cloud respondió algo distinto de lo esperado"
+    "unread": "Backspin Cloud respondió algo distinto de lo esperado",
+    "no_links": "Tu plan no incluye enlaces para compartir",
+    "foreign_link": "Backspin Cloud respondió con un enlace que no es suyo"
   },
   "may": {
     "storage": "Sube tus clips a tu cuenta",
@@ -75,5 +83,29 @@
   "groups": {
     "clips": "Qué clips",
     "line": "Tu conexión"
+  },
+  "link": {
+    "menu": "Enlaces",
+    "share": "Compartir enlace",
+    "again": "Compartir de nuevo",
+    "copy": "Copiar enlace",
+    "stop": "Dejar de compartir",
+    "blocked": "Este enlace fue bloqueado y no se reproduce",
+    "badge": "Cualquiera con su enlace puede verlo",
+    "badge_blocked": "Su enlace fue bloqueado",
+    "is_made": "Ya se está creando un enlace a este clip",
+    "job": "Enlace a {title}",
+    "made": "Enlace copiado. Cualquiera que lo tenga puede ver el clip.",
+    "copied": "Enlace copiado",
+    "earlier": "Enlace copiado. Su página muestra los datos anteriores: {error}",
+    "ended": "El enlace ya no funciona. Tu clip se queda.",
+    "still": "El enlace sigue funcionando",
+    "gone": "El clip ya no existe"
+  },
+  "quality": {
+    "original": "Calidad original",
+    "high": "Alta",
+    "balanced": "Equilibrada",
+    "small": "Pequeña"
   }
 }

@@ -26,7 +26,12 @@
       "name": "Bis",
       "unit": "Uhr"
     },
-    "metered": "Auch über eine getaktete Verbindung"
+    "metered": "Auch über eine getaktete Verbindung",
+    "speed": {
+      "name": "Dein Upload-Tempo",
+      "hint": "0: was die Messung ergibt.",
+      "unit": "Mbit/s"
+    }
   },
   "page": {
     "title": "Dein Konto",
@@ -52,7 +57,8 @@
   },
   "closed": {
     "sign_in": "Melde dich zuerst bei Backspin Cloud an",
-    "plan": "Wähle zuerst einen Plan"
+    "plan": "Wähle zuerst einen Plan",
+    "other_account": "Ein anderes Konto ist angemeldet"
   },
   "refused": {
     "full": "Dein Speicher ist voll",
@@ -64,7 +70,9 @@
     "missing": "Das liegt nicht in Backspin Cloud",
     "other": "Backspin Cloud hat es abgelehnt",
     "no_clip": "Diesen Clip gibt es nicht",
-    "unread": "Backspin Cloud hat etwas anderes als erwartet geantwortet"
+    "unread": "Backspin Cloud hat etwas anderes als erwartet geantwortet",
+    "no_links": "Dein Plan enthält keine Links zum Teilen",
+    "foreign_link": "Backspin Cloud hat mit einem fremden Link geantwortet"
   },
   "may": {
     "storage": "Lädt deine Clips in dein Konto hoch",
@@ -75,5 +83,29 @@
   "groups": {
     "clips": "Welche Clips",
     "line": "Deine Leitung"
+  },
+  "link": {
+    "menu": "Links",
+    "share": "Link teilen",
+    "again": "Neu teilen",
+    "copy": "Link kopieren",
+    "stop": "Teilen beenden",
+    "blocked": "Dieser Link wurde gesperrt und spielt nicht",
+    "badge": "Jeder mit dem Link kann ihn ansehen",
+    "badge_blocked": "Sein Link wurde gesperrt",
+    "is_made": "Ein Link zu diesem Clip entsteht gerade",
+    "job": "Link zu {title}",
+    "made": "Link kopiert. Jeder mit ihm kann den Clip ansehen.",
+    "copied": "Link kopiert",
+    "earlier": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}",
+    "ended": "Der Link funktioniert nicht mehr. Dein Clip bleibt.",
+    "still": "Der Link funktioniert noch",
+    "gone": "Den Clip gibt es nicht mehr"
+  },
+  "quality": {
+    "original": "Originalqualität",
+    "high": "Hoch",
+    "balanced": "Ausgewogen",
+    "small": "Klein"
   }
 }

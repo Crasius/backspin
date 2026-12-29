@@ -39,5 +39,15 @@
     "works": "It works",
     "free": "{size} free",
     "no_delete": "files there cannot be deleted"
+  },
+  "lost": {
+    "looking": "Looking which clips lie there",
+    "bringing": "Bringing back {done} of {total}",
+    "can": "Clips that only lie there can come back into your library",
+    "there": "{count, plural, one {# clip there is not in your library} other {# clips there are not in your library}}",
+    "stay": "Their videos stay there and play from there",
+    "bring": "Bring them back",
+    "none": "Your library has them all",
+    "back": "{count, plural, one {# clip is in your library again} other {# clips are in your library again}}"
   }
 }

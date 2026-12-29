@@ -480,7 +480,7 @@ impl Control {
                     self.toggle(Input::ToggleRecording { at: *at }, what)
                 }
             }
-            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at),
+            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at, None),
             PipelineCommand::RememberedGames(remembered) => {
                 games::take_remembered(self, remembered);
                 Ok(())

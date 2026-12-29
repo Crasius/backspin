@@ -42,7 +42,7 @@ use super::links::{self, LinkFiles};
 use super::memory::rules;
 use super::missing::{Look, Looked, Step, Wanted};
 use super::place::{Found, Way};
-use super::{Answer, Asked, fault, signed};
+use super::{Answer, Asked, DrawsLayers, fault, signed};
 use crate::beside::StaysInUse;
 use crate::copies::clip::Site;
 use crate::copies::control::Moves;
@@ -94,6 +94,7 @@ struct Links {
     files: Arc<LinkFiles>,
     exporter: Arc<dyn Exporter>,
     film_strip: FilmStrip,
+    layers: DrawsLayers,
     /// What stops those that are being made.
     making: Vec<Weak<StopSignal>>,
     site: Option<Arc<Site>>,
@@ -145,6 +146,7 @@ impl PlaceDesk {
             files: Arc::new(LinkFiles::load(&own.paths, &way.id, &standing.said.keeps)),
             exporter: Arc::clone(&ground.exporter),
             film_strip: ground.film_strip,
+            layers: Arc::clone(&ground.layers),
             making: Vec::new(),
             site: None,
         };

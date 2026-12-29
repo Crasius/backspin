@@ -12,7 +12,6 @@ use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use bsp_storage::export::{Exporter, Worker};
-use bsp_store::library::input::input_path;
 
 use super::{OWN, lock};
 
@@ -33,7 +32,7 @@ pub(crate) enum Work {
 #[derive(Default)]
 pub(crate) struct FakeWorker {
     work: Mutex<Work>,
-    /// The source of each was there, and the input of an overlay beside it.
+    /// The source of each was there, and the layers over it.
     jobs: Mutex<Vec<ExportJob>>,
 }
 
@@ -62,8 +61,7 @@ impl Exporter for FakeWorker {
     fn start(&self, job: &Path) -> std::io::Result<Worker> {
         let job = ExportJob::from_json(&fs::read_to_string(job)?)?;
         assert!(job.source.is_file(), "there is something to make it of");
-        let has_input = input_path(&job.source).is_file();
-        assert!(job.overlay.is_none() || has_input, "there is something to draw");
+        assert!(job.layers.as_ref().is_none_or(|file| file.is_file()), "what is drawn over it");
         lock(&self.jobs).push(job.clone());
         let work = lock(&self.work).clone();
         let ((words, input), (output, mut notices)) = (pipe()?, pipe()?);

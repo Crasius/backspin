@@ -1,5 +1,5 @@
 //! The frame an export encodes, on the CPU: one NV12 picture in memory, filled from a decoded
-//! frame and blended with the overlay's parts.
+//! frame and blended with the layers over it.
 //!
 //! - **Fill.** The decoder's Y plane is copied row by row; its U and V planes become the one
 //!   interleaved chroma plane NV12 has. A 4:4:4 frame becomes 4:2:0 here: each chroma
@@ -8,21 +8,19 @@
 //!   4:4:4 clip is the picture the recorder would have made of the game. The rows are tightly
 //!   packed (`width` bytes each), so the upload copies them into whatever pitch the texture maps
 //!   with.
-//! - **Blend.** A part's canvas holds premultiplied RGBA (`bsp_input::raster::Canvas`). Each
-//!   covered pixel goes over the frame's luma, and each two by two block of the canvas over the
+//! - **Blend.** A layer is premultiplied RGBA. Each covered pixel goes over the frame's luma, and each two by two block of the layer over the
 //!   one chroma sample under it, with the block's mean colour and mean alpha. A pixel the
-//!   canvas leaves clear keeps the decoder's value exactly: nothing outside the parts changes.
-//! - **Colour.** The canvas is converted with the BT.709 matrix the recorder's conversion
+//!   layer leaves clear keeps the decoder's value exactly: nothing outside it changes.
+//! - **Colour.** The layer is converted with the BT.709 matrix the recorder's conversion
 //!   writes (`bsp_gpu::Converter`), in the range the clip's stream names: limited (luma 16 to
 //!   235, chroma 16 to 240) for every clip the recorder made, full for a file that says so.
-//! - **Alignment.** A canvas stands at an even pixel and has an even size
-//!   (`super::paint::Placed`), so its blocks are the frame's chroma blocks.
+//! - **Alignment.** A layer stands at an even pixel and has an even size
+//!   (`bsp_draw::layer`), so its blocks are the frame's chroma blocks.
 
-use bsp_input::raster::Canvas;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{Frame, Plane, PlaneRef};
 
-use super::ExportError;
+use crate::export::ExportError;
 
 /// BT.709's luma weights.
 const KR: f32 = 0.2126;
@@ -213,14 +211,9 @@ impl Nv12 {
         Ok(())
     }
 
-    /// Blends `canvas` over the picture with its top left corner at `origin`, an even pixel
-    /// (module doc). What lies outside the picture is cut.
-    pub(crate) fn blend(&mut self, canvas: &Canvas, origin: [u32; 2]) {
-        self.blend_pixels(canvas.pixels(), [canvas.width(), canvas.height()], origin);
-    }
-
-    /// [`Self::blend`] for premultiplied RGBA `pixels` of `size`, both sides even.
-    pub(crate) fn blend_pixels(&mut self, pixels: &[u8], size: [u32; 2], origin: [u32; 2]) {
+    /// Blends premultiplied RGBA `pixels` of `size`, both sides even, over the picture with their top
+    /// left corner at `origin`, an even pixel (module doc). What lies outside the picture is cut.
+    pub(crate) fn blend(&mut self, pixels: &[u8], size: [u32; 2], origin: [u32; 2]) {
         let [cols, rows] = size.map(|side| side as usize);
         let [left, top] = origin.map(|at| at as usize);
         let range = self.range;
@@ -275,26 +268,13 @@ impl Nv12 {
 
 #[cfg(test)]
 mod tests {
-    use bsp_input::mesh::{Mesh, Vertex};
-
     use super::*;
 
-    /// A canvas of `side` pixels a side, filled with one straight colour.
-    fn filled(side: u32, colour: [u8; 4]) -> Canvas {
-        #[expect(clippy::cast_precision_loss, reason = "a few pixels")]
-        let far = side as f32;
-        let corner = |x: f32, y: f32| Vertex { pos: [x, y], colour };
-        let mut mesh = Mesh::default();
-        mesh.vertices.extend([
-            corner(0.0, 0.0),
-            corner(far, 0.0),
-            corner(far, far),
-            corner(0.0, far),
-        ]);
-        mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-        let mut canvas = Canvas::new(side, side);
-        canvas.draw(&mesh, [0.0, 0.0]);
-        canvas
+    /// Blends a square of one straight colour, `side` pixels a side, over `picture`.
+    fn put(picture: &mut Nv12, side: u32, [red, green, blue, alpha]: [u8; 4], origin: [u32; 2]) {
+        let over = |value: u8| u8::try_from(u16::from(value) * u16::from(alpha) / 255).unwrap();
+        let pixel = [over(red), over(green), over(blue), alpha];
+        picture.blend(&pixel.repeat((side * side) as usize), [side, side], origin);
     }
 
     /// The luma at a pixel and the chroma pair of its block.
@@ -380,36 +360,36 @@ mod tests {
     #[test]
     fn opaque_colours_land_on_their_bt709_code_values() {
         let mut picture = Nv12::new(8, 8, false);
-        picture.blend(&filled(4, [255, 255, 255, 255]), [2, 2]);
+        put(&mut picture, 4, [255, 255, 255, 255], [2, 2]);
         assert_eq!(at(&picture, 2, 2), (235, [128, 128]), "white");
         assert_eq!(at(&picture, 5, 5), (235, [128, 128]), "white, the last pixel");
-        assert_eq!(at(&picture, 1, 1), (16, [128, 128]), "left of the canvas");
-        assert_eq!(at(&picture, 6, 6), (16, [128, 128]), "past the canvas");
-        picture.blend(&filled(2, [255, 0, 0, 255]), [4, 4]);
+        assert_eq!(at(&picture, 1, 1), (16, [128, 128]), "left of the layer");
+        assert_eq!(at(&picture, 6, 6), (16, [128, 128]), "past the layer");
+        put(&mut picture, 2, [255, 0, 0, 255], [4, 4]);
         assert_eq!(at(&picture, 4, 4), (63, [102, 240]), "red");
-        picture.blend(&filled(2, [0, 0, 255, 255]), [0, 6]);
+        put(&mut picture, 2, [0, 0, 255, 255], [0, 6]);
         assert_eq!(at(&picture, 1, 7), (32, [240, 118]), "blue");
         let mut full = Nv12::new(4, 4, true);
-        full.blend(&filled(2, [255, 255, 255, 255]), [0, 0]);
+        put(&mut full, 2, [255, 255, 255, 255], [0, 0]);
         assert_eq!(at(&full, 0, 0), (255, [128, 128]), "white in the full range");
         assert_eq!(at(&full, 3, 3), (0, [128, 128]), "black in the full range");
     }
 
     #[test]
-    fn a_translucent_part_mixes_with_the_frame_and_a_clear_one_changes_nothing() {
+    fn a_translucent_layer_mixes_with_the_frame_and_a_clear_one_changes_nothing() {
         let mut picture = Nv12::new(4, 4, false);
-        picture.blend(&filled(4, [255, 255, 255, 255]), [0, 0]);
+        put(&mut picture, 4, [255, 255, 255, 255], [0, 0]);
         // Half black over white: half way between the two code values.
-        picture.blend(&filled(2, [0, 0, 0, 128]), [0, 0]);
+        put(&mut picture, 2, [0, 0, 0, 128], [0, 0]);
         let (luma, chroma) = at(&picture, 0, 0);
         assert!((124..=126).contains(&luma), "half black over white: {luma}");
         assert_eq!(chroma, [128, 128]);
         let before = picture.data.clone();
-        picture.blend(&Canvas::new(4, 4), [0, 0]);
-        assert_eq!(picture.data, before, "a clear canvas");
-        // A canvas that reaches past the picture is cut at its edge.
-        picture.blend(&filled(4, [255, 0, 0, 255]), [2, 2]);
+        put(&mut picture, 4, [0; 4], [0, 0]);
+        assert_eq!(picture.data, before, "a clear layer");
+        // A layer that reaches past the picture is cut at its edge.
+        put(&mut picture, 4, [255, 0, 0, 255], [2, 2]);
         assert_eq!(at(&picture, 3, 3), (63, [102, 240]));
-        assert_eq!(at(&picture, 1, 1).0, luma, "outside the cut canvas");
+        assert_eq!(at(&picture, 1, 1).0, luma, "outside the cut layer");
     }
 }

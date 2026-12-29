@@ -2,7 +2,7 @@
 //! pushed through a real log, so a test's track went the way a recorded one goes.
 //!
 //! The input is a function of the time and a seed, so two runs give the same track. It has what
-//! the models react to: movement at a thousand reports a second with two reports in some
+//! a drawing reacts to: movement at a thousand reports a second with two reports in some
 //! milliseconds, flicks, rests of 400 ms, left and right clicks, wheel notches both ways, and
 //! the keys W A S D and Space held and tapped. Every key is of the default capture set and no
 //! Enter is pressed, so the typing guard stays quiet; a guard test feeds its own reports.
@@ -12,7 +12,7 @@
 //! and half released three times while it is held, and A feathered between 20 % and 60 %. No
 //! keyboard is read for it; [`wooting_report`] makes the bytes one would send.
 
-use bsp_model::clip::overlay::{CapKey, CapPreset, KeyPos, KeySet, MouseCap};
+use bsp_model::clip::overlay::{KeyPos, KeySet};
 use bsp_model::time::{TimeSpan, Timestamp};
 
 use crate::analog::depth_of;
@@ -32,12 +32,6 @@ pub const fn at(ms: u32) -> Timestamp {
 /// What a session with the default settings records: the mouse, the left-hand keys and their
 /// press depth.
 pub const CAPTURE: Capture = Capture { mouse: true, keys: KeySet::LEFT_HAND, depth: true };
-
-/// The caps a keyboard part can show: the keys of Left hand and the mouse's.
-pub fn caps() -> Vec<CapKey> {
-    let keys = CapPreset::LeftHand.caps().into_iter().map(|cap| cap.key);
-    keys.chain(MouseCap::ALL.into_iter().map(CapKey::Mouse)).collect()
-}
 
 /// A key that is pressed at `down` and released at `up` of every `period` milliseconds.
 struct Press {

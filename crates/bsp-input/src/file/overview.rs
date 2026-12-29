@@ -9,7 +9,7 @@ use std::io::{Read, Seek};
 
 use super::{ChunkIndex, ReadError};
 use crate::keys::KeyNames;
-use crate::look::AutoCounts;
+use crate::reach::AutoCounts;
 use crate::sample::{Buttons, KeyState};
 use crate::track::Track;
 
@@ -22,15 +22,14 @@ pub struct Overview {
     /// The track's automatic sensitivity in counts per pad: the header's when a cut carried one
     /// over, else computed from the whole track ([`AutoCounts`]).
     pub auto_counts: u32,
-    /// The virtual key each key position was recorded with, for the caps' labels.
+    /// The virtual key each key position was recorded with, for their names.
     pub names: KeyNames,
     /// Whether the track holds any mouse sample, and any key sample.
     pub has_mouse: bool,
     pub has_keys: bool,
     /// Whether the clip has press depth: the track holds at least one key's depth while the
     /// depth is live. A file with a depth track a keyboard never reported into (every session
-    /// has the track) and a file of the first format have none: the popover's Depth row
-    /// says "No press depth for this clip" and every cap shows full or empty.
+    /// has the track) and a file of the first format have none.
     pub has_depth: bool,
     /// The span the lane shows, in track time.
     pub span_ms: (u32, u32),

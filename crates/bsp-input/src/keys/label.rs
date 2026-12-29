@@ -1,5 +1,5 @@
-//! What a cap reads: the user's label, else the key's name under the layout the clip was
-//! recorded with, in the short forms a cap has room for.
+//! What a key reads: its name under the layout the clip was recorded with, in the short forms a cap
+//! has room for.
 //!
 //! The track stores each key's position and, beside it, the virtual key the report named. The
 //! position places the cap; the virtual key names it, so the key right of T reads "Z" on a
@@ -7,7 +7,7 @@
 //! never pressed) falls back to its name on a US board.
 
 use bsp_i18n::t;
-use bsp_model::clip::overlay::{CapKey, KeyPos};
+use bsp_model::clip::overlay::KeyPos;
 use bsp_model::settings::vk_name;
 
 /// The virtual key each key position was recorded with ([`crate::file::Overview`] collects it
@@ -88,13 +88,8 @@ fn us_vkey(key: KeyPos) -> Option<u8> {
     }
 }
 
-/// What the cap of `key` reads without a label of the user's: a mouse cap's own word, a key's
-/// short name; Space is a bar without a word.
-pub fn label(key: CapKey, names: &KeyNames) -> String {
-    let key = match key {
-        CapKey::Mouse(cap) => return cap.label().to_owned(),
-        CapKey::Key(key) => key,
-    };
+/// What `key` reads, its short name; Space is a bar without a word.
+pub fn label(key: KeyPos, names: &KeyNames) -> String {
     let Some(vkey) = names.vkey(key) else { return "?".to_owned() };
     let short = match vkey {
         0x08 => t!("cap.backspace"),
@@ -117,12 +112,11 @@ pub fn label(key: CapKey, names: &KeyNames) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bsp_model::clip::overlay::MouseCap;
 
     #[test]
     fn a_cap_reads_the_recorded_layouts_name_else_the_us_boards() {
         let mut names = KeyNames::default();
-        let key = |key| label(CapKey::Key(key), &names);
+        let key = |key| label(key, &names);
         assert_eq!(
             (key(KeyPos::W), key(KeyPos::Z), key(KeyPos::DIGIT_3)),
             ("W".into(), "Z".into(), "3".into())
@@ -138,9 +132,7 @@ mod tests {
         // A QWERTZ board reports the key right of T as Z and the one left of X as Y.
         names.note(KeyPos::Z, b'Y');
         names.note(KeyPos::W, 0);
-        assert_eq!(label(CapKey::Key(KeyPos::Z), &names), "Y");
-        assert_eq!(label(CapKey::Key(KeyPos::W), &names), "W", "0 names nothing");
-        assert_eq!(label(CapKey::Mouse(MouseCap::X1), &names), "M4");
-        assert_eq!(label(CapKey::Mouse(MouseCap::WheelUp), &names), "");
+        assert_eq!(label(KeyPos::Z, &names), "Y");
+        assert_eq!(label(KeyPos::W, &names), "W", "0 names nothing");
     }
 }

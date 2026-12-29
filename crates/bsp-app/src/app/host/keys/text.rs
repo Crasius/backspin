@@ -1,27 +1,14 @@
-//! Keys as the contract writes them: `Ctrl+Shift+D`, in English whatever the user's language.
+//! Keys as the contract writes them: `Ctrl+Shift+D`, in English whatever the user's language. They
+//! are read by [`shortcut`], as everywhere an add-on names one.
 
 use bsp_model::settings::{Hotkey, HotkeyInput, Modifiers as Bits};
-use egui::{Key, KeyboardShortcut, Modifiers};
+use egui::Key;
 use ui_theme::keys::virtual_key;
-
-/// The keys of `text`; `None` for words that name none.
-pub fn read(text: &str) -> Option<KeyboardShortcut> {
-    let mut modifiers = Modifiers::NONE;
-    let mut key = None;
-    for part in text.split('+').map(str::trim) {
-        match part.to_ascii_lowercase().as_str() {
-            "ctrl" => modifiers = modifiers.plus(Modifiers::COMMAND),
-            "shift" => modifiers = modifiers.plus(Modifiers::SHIFT),
-            "alt" => modifiers = modifiers.plus(Modifiers::ALT),
-            _ => key = Some(Key::from_name(part)?),
-        }
-    }
-    Some(KeyboardShortcut::new(modifiers, key?))
-}
+use ui_view::shortcut;
 
 /// `text` as the settings' key field holds a key.
 pub fn hotkey(text: &str) -> Option<Hotkey> {
-    let shortcut = read(text)?;
+    let shortcut = shortcut(text)?;
     let held = shortcut.modifiers;
     let bits =
         [(held.command || held.ctrl, Bits::CTRL), (held.alt, Bits::ALT), (held.shift, Bits::SHIFT)];
@@ -53,8 +40,9 @@ mod tests {
             assert_eq!(hotkey(text).and_then(written).as_deref(), Some(text));
         }
         assert_eq!(hotkey("ctrl + d"), hotkey("Ctrl+D"));
+        assert_eq!(hotkey("Ctrl+Del"), hotkey("Ctrl+Delete"));
         for text in ["", "Ctrl", "Ctrl+Whatever"] {
-            assert_eq!(read(text), None, "{text}");
+            assert_eq!(hotkey(text), None, "{text}");
         }
     }
 }

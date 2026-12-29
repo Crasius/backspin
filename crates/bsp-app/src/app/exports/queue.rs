@@ -100,8 +100,6 @@ impl Fault {
                 reason,
                 ExportFailure::NoEncoder
                     | ExportFailure::DiskFull
-                    | ExportFailure::NoInput
-                    | ExportFailure::NothingToDraw
                     | ExportFailure::Job
                     | ExportFailure::Other
                     | ExportFailure::Cancelled

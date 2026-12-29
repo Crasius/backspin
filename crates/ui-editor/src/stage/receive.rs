@@ -14,7 +14,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::jobs::{Done, Op, OpKind, Written};
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, Tick, choice, recorded, with_overlay};
+use super::{Editor, EditorAction, Tick, choice, opening, recorded, with_overlay};
 
 /// The Retry of a "Save as new clip" that failed.
 pub(super) const SAVE_RETRY: &str = "editor save retry";
@@ -100,7 +100,7 @@ fn wrote(
         Ok(Written::Entry(entry)) if op == OpKind::Cut => {
             toasts.success(now, t!("changed.trimmed", open = is_open, title = &title), None);
             if is_open {
-                editor.reopen(ClipEntry::clone(&entry));
+                opening::again(editor, ClipEntry::clone(&entry));
             }
             editor.actions.push(EditorAction::Updated(*entry));
         }

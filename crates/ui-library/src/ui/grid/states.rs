@@ -9,15 +9,17 @@
 //!   (`Derived::ways_back`), each one click ("All maps", "Clear search"), then Show all clips,
 //!   which drops every filter and the search.
 //!
-//! The loading skeleton is the grid's (`super::grid`); a clip that cannot play is its card's.
+//! The loading skeleton is `super::skeleton`; a clip that cannot play is its card's.
 
 use bsp_i18n::t;
 use bsp_model::settings::HotkeyAction;
+use egui::{Rect, Ui, vec2};
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens;
 use ui_widgets::feedback::states::{self, Ways};
 
-use super::{Action, PAGE_PADDING, Page, SettingsSection, View};
+use super::super::{Action, PAGE_PADDING, Page, SettingsSection, View, added};
+use super::WALL_TOP;
 use crate::logic::derived::Narrowing;
 use crate::logic::filter::Field;
 
@@ -25,7 +27,21 @@ use crate::logic::filter::Field;
 /// at most).
 const WAYS: usize = 2;
 
-pub(super) fn show(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
+/// The wall without a clip to show: the add-ons' heads and why it is empty.
+pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, area: Rect) {
+    page.state.rail.set_shown(false);
+    page.state.overlay.close();
+    let top = Rect::from_min_size(
+        area.min + vec2(PAGE_PADDING, WALL_TOP),
+        vec2((area.width() - 2.0 * PAGE_PADDING).max(1.0), 0.0),
+    );
+    let heads = added::views::show_heads(ui, top, page, view);
+    page.state.added.heads = heads;
+    ui.add_space(heads);
+    say(ui, page, view);
+}
+
+fn say(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let mut area = ui.available_rect_before_wrap().shrink2(egui::vec2(PAGE_PADDING, 0.0));
     area.min.y += tokens::SPACE_XL;
     ui_widgets::within(ui, area, |ui| {

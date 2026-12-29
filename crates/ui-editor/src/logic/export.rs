@@ -29,7 +29,7 @@
 //! the written file's, and a trim an older version kept in the sidecar goes.
 //!
 //! **Export with overlay** ([`OverlayExportPlan`]; `crate::overlay_export`): the whole clip
-//! written again with the overlay's parts burnt into its picture. The new sidecar is the
+//! written again with the layers of add-ons burnt into its picture. The new sidecar is the
 //! source's, re-made as a trimmed copy's is: a new id, kind [`ClipKind::Export`], `source_clip`
 //! set, created now, no favourite, no labels, no cloud copies; and no `overlay`, since the new
 //! clip has no companion file and its layer is in its pixels. Its name is an edit's.

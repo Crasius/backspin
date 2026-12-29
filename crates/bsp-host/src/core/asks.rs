@@ -1,7 +1,8 @@
 //! What only the app can do: ask the user, and open something. A question comes up in the window of
 //! the click behind it.
 
-use std::sync::mpsc::Sender;
+use std::path::PathBuf;
+use std::sync::mpsc::{Sender, SyncSender};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::FromHost;
@@ -21,6 +22,8 @@ pub(super) enum Asker {
     Work(Key, Sender<Result<Blob, Fault>>),
     /// Whether clips may go to the place of this add-on's storage.
     Place(String),
+    /// A storage that waits for the layers of a clip in this file.
+    Layers(PathBuf, SyncSender<Result<Blob, Fault>>),
 }
 
 pub(super) struct Ask {
@@ -114,6 +117,9 @@ impl Core {
                 let _gone = answer.send(result);
             }
             Some(Asker::Place(id)) => self.may_store(&id, result.is_ok()),
+            Some(Asker::Layers(_, answer)) => {
+                let _gone = answer.try_send(result);
+            }
             None => {}
         }
     }

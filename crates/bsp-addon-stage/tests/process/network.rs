@@ -4,6 +4,7 @@
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::measure;
 use bsp_cloud::settings::{TimeWindow, Weekdays};
+use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::action::{STOP_UPLOAD, UPLOAD_NOW};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock as _, utc_offset_minutes};
@@ -146,6 +147,16 @@ fn net_a_plan_that_fills_up_loses_no_upload() {
     ready(&running);
     let full = |page: &Model| matches!(page.stand, Stand::Running { room: Room::Full, .. });
     rig.service.until("two have their space", |state| state.held == 2);
+    // The page is drawn once a second at most, and the clock stands still: a second passes once both
+    // refusals have arrived.
+    running.message("two were refused", |message| match message {
+        FromStorage::Status(status) => {
+            let is_full = status.space.as_ref().is_some_and(|space| space.full);
+            (is_full && status.waiting == 2).then_some(())
+        }
+        _ => None,
+    });
+    running.pass(1);
     let page = running.until(|page| full(page) && page.overview.going.len() == 2);
     assert_eq!(page.overview.queued, Some(2), "the refused ones wait");
 

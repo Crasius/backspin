@@ -52,8 +52,8 @@ pub trait Library: Send + Sync {
     fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf>;
     /// A new clip lies complete in its folder.
     fn added(&self, entry: ClipEntry);
-    /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file. A clip's frame at
-    /// a time (`Picture::ClipAt`) is the studio's own work and never asked for.
+    /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file. For a clip's
+    /// picture that is not there, and its frame at a time, the studio has one made from the video.
     fn picture(&self, addon: &str, picture: &Picture) -> Option<Vec<u8>>;
     /// Keeps a picture (a JPEG) as `addon`'s own under `name`.
     fn keep_picture(&self, addon: &str, name: &str, picture: Vec<u8>) -> Result;

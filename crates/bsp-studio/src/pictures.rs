@@ -23,14 +23,20 @@ pub(crate) fn bytes(
     (picture, width): (&Picture, u32),
     work: Work<'_>,
 ) -> Result<Option<Vec<u8>>> {
-    let Picture::ClipAt(clip, at) = picture else {
-        return Ok(studio.library.picture(work.addon, picture));
+    if let Some(known) = studio.library.picture(work.addon, picture) {
+        return Ok(Some(known));
+    }
+    // A clip whose picture nobody made yet gets the frame its picture would show.
+    let (clip, at) = match picture {
+        Picture::Clip(clip) => (studio.library.clip(*clip)?, None),
+        Picture::ClipAt(clip, at) => (studio.library.clip(*clip)?, Some(time(*at))),
+        _ => return Ok(None),
     };
-    let clip = studio.library.clip(*clip)?;
+    let at = at.unwrap_or_else(|| picture::moment(&clip.sidecar).at);
     let file = studio.scratch(work.addon, "bmp")?;
     let job = MediaJob::Still(StillJob {
         video: clip.video_path,
-        at: time(*at),
+        at,
         destination: file.0.clone(),
         width,
     });

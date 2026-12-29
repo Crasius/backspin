@@ -3,7 +3,7 @@
 //! **A video from parts** ([`compose`]) belongs to the game it is given, else to its first
 //! part's. Its title is the add-on's. The moments inside the parts come with them, each at its
 //! place in the new video, with the words their own clips have for them. What the clips say about
-//! one match (its facts, its rounds) stays behind, but for the facets all of them share: the new
+//! one match (its facts, its rounds) and what add-ons know about them stay behind, but for the facets all of them share: the new
 //! video is of no single match. Tags, collections and a favourite's star are the user's and are
 //! not copied.
 //!
@@ -14,6 +14,7 @@
 //! **A copy with other sound** ([`copied`]) is its clip again: the same moments, facts,
 //! tags and mouse and key track, under a new id and title.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
@@ -112,6 +113,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),
+        ext: BTreeMap::new(),
         markers: Vec::new(),
         ..anew(&first.sidecar, &compose.title, id, studio)
     };

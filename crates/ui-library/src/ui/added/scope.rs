@@ -60,8 +60,15 @@ pub(in crate::ui) fn shown<'p>(page: &'p Page<'_>) -> Option<(&'p str, &'p str)>
     page.state.added.shown()
 }
 
-/// Back to all clips.
-pub(in crate::ui) fn leave(page: &mut Page<'_>) {
+/// Every clip there is: no clips of an add-on, no filter and no search.
+pub(in crate::ui) fn show_all(page: &mut Page<'_>) {
+    page.filter.clear();
+    page.filter.search.clear();
+    leave(page);
+}
+
+/// Back from the clips of an add-on; the filter stays.
+fn leave(page: &mut Page<'_>) {
     page.state.added.scope = None;
     page.state.grid.start_at_top();
     page.derived.show_only(None);
@@ -147,7 +154,7 @@ pub(in crate::ui) fn head(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
     ui.painter().galley(at, count, palette.text_secondary);
     let is_left = ui_widgets::within(ui, place, |ui| back.show(ui).clicked());
     if is_left {
-        leave(page);
+        show_all(page);
         page.derive();
     }
 }

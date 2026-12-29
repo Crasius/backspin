@@ -3,11 +3,9 @@
 //! the test of the tool builds.
 #![expect(dead_code, reason = "the examples are shown, not run")]
 #![expect(
-    clippy::cast_precision_loss,
     clippy::needless_pass_by_value,
     clippy::redundant_closure,
     clippy::struct_field_names,
-    clippy::unused_async_trait_impl,
     clippy::unused_self,
     reason = "they read as an add-on is written, which asks for no such care"
 )]

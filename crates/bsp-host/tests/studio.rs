@@ -107,11 +107,16 @@ impl MediaWork for Endless {
         Ok(Blob::default())
     }
 
-    fn temp_file(&self, _: &str, _: &str) -> Option<PathBuf> {
+    fn temp_file(&self, _: &str, _: &str) -> Option<(PathBuf, Vec<ClipId>)> {
         None
     }
 
     fn forget(&self, _: &str) {}
+}
+
+/// The folder of a program that nobody has.
+fn nowhere() -> String {
+    "appdata:Nobody has this program".to_owned()
 }
 
 #[test]
@@ -127,11 +132,11 @@ fn videos_that_wait_hold_up_neither_a_picture_nor_a_file() {
         41,
         Op::Media(MediaOp::Draw { name: "title".to_owned(), view, size: [640, 360] }),
     ));
-    let after = vec![does(42, Op::ReadFile { root: "nowhere".to_owned(), path: String::new() })];
+    let after = vec![does(42, Op::ReadFile { root: nowhere(), path: String::new() })];
     let mut setup = page();
     let reason = "It makes videos".to_owned();
     setup.permissions.push(Wish { permission: Permission::MakeClips, reason: reason.clone() });
-    setup.permissions.push(Wish { permission: Permission::Files("nowhere".to_owned()), reason });
+    setup.permissions.push(Wish { permission: Permission::Files(nowhere()), reason });
     asks.extend(after);
     let says = vec![FromAddon::Log { level: Level::Info, text: DONE.to_owned() }];
     let module = Module::new(setup.clone()).on("Show", "", asks).on("Done", "", says).made();

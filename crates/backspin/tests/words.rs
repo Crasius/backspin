@@ -32,6 +32,7 @@ impl Diary {
         ))
     }
 
+    #[expect(clippy::unused_self, reason = "a wall asks the add-on for its headings")]
     fn heading(&self, clips: &[&Clip]) -> Heading {
         Heading::new(clips[0].created.day().name()).line(words::decimal(1234.5, 1))
     }

@@ -14,5 +14,6 @@
   "from_to": "{from} bis {to}",
   "clips": "{count, plural, one {# Clip} other {# Clips}}",
   "kills": "{count, plural, one {# Kill} other {# Kills}}",
-  "last_on": "{count, plural, one {# Clip} other {# Clips}} · zuletzt am {day}"
+  "last_on": "{count, plural, one {# Clip} other {# Clips}} · zuletzt am {day}",
+  "night": "Nacht auf {day}"
 }

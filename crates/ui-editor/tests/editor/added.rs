@@ -78,7 +78,7 @@ impl Kept for Nothing {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-fn contribution(id: &str, place: Place, title: &str) -> Contribution {
+fn contribution(id: &str, place: &Place, title: &str) -> Contribution {
     let json = serde_json::json!({ "id": id, "place": place, "title": title, "game": "cs2" });
     serde_json::from_value(json).unwrap()
 }
@@ -173,10 +173,10 @@ fn of_a_match() -> Vec<(Contribution, Content)> {
         kill("0:32", "Milo", "USP-S, headshot"),
     ]);
     vec![
-        (contribution("kills", Place::Moments, ""), Content::Marks(moments)),
-        (contribution("rounds", Place::Lane, "Rounds"), Content::Marks(rounds)),
-        (contribution("calls", Place::Lane, "Utility"), Content::Marks(calls)),
-        (contribution("match", Place::PlayerPanel, "Match"), Content::View(panel)),
+        (contribution("kills", &Place::Moments, ""), Content::Marks(moments)),
+        (contribution("rounds", &Place::Lane, "Rounds"), Content::Marks(rounds)),
+        (contribution("calls", &Place::Lane, "Utility"), Content::Marks(calls)),
+        (contribution("match", &Place::PlayerPanel, "Match"), Content::View(panel)),
     ]
 }
 
@@ -384,9 +384,9 @@ fn way(size: [u32; 2], at: Span) -> Drawing {
 }
 
 fn with_layers() -> Host {
-    let mut own = contribution("score", Place::Overlay, "Score");
+    let mut own = contribution("score", &Place::Overlay, "Score");
     own.stands = Some([1.0, 0.0]);
-    let all = [own, contribution("way", Place::Overlay, "Mouse way")];
+    let all = [own, contribution("way", &Place::Overlay, "Mouse way")];
     let host = Host::with(all.map(|own| (own, Content::Nothing)).into());
     host.0.borrow_mut().paints = vec![("score".into(), score), ("way".into(), way)];
     host

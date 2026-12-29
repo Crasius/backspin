@@ -1805,6 +1805,7 @@ dependencies = [
  "backspin",
  "backspin-contract",
  "base64 0.23.1",
+ "bsp-input",
  "bsp-model",
  "bsp-store",
  "cs2",

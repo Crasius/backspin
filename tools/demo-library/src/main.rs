@@ -7,11 +7,12 @@
 //!   game, how long, and when something happens.
 //! - **The data** comes from the add-ons themselves ([`cs2::sample`], [`league_of_legends::sample`]):
 //!   they play invented matches through and give the clips with what they wrote on them. [`more`]
-//!   adds clips of games without such an add-on.
+//!   adds clips of games without such an add-on, and [`input`] what mouse and keyboard did.
 //! - **A library that is there stays**: only a folder without clips is filled.
 //! - **Which add-ons are on is not said here**: Backspin's first start asks, and what the matches
 //!   left waits in the add-ons' folders until theirs is on.
 
+mod input;
 mod more;
 
 use std::collections::BTreeMap;
@@ -75,6 +76,9 @@ fn fill(videos: &Path) -> Done {
     for ((id, clip), file) in numbered.iter().zip(&files) {
         let video = drawn.iter().find(|own| own.file == *file);
         let video = video.ok_or_else(|| format!("{} was not drawn", file.display()))?;
+        // Before the clip's data: a start that ends in between writes both again.
+        let hands = input::file(clip, u32::try_from(video.duration_ms)?, u32::try_from(*id)?)?;
+        fs::write(library::input::input_path(file), hands)?;
         library::write_new(&sidecar(*id, clip, video)?, file)?;
     }
     say(&format!("The library in {} is ready.", paths.clips_dir().display()));
@@ -241,6 +245,9 @@ fn say(line: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use bsp_input::sample::Buttons;
     use bsp_model::clip::kinds;
 
     use super::*;
@@ -268,6 +275,24 @@ mod tests {
                     assert!(marker.at <= written.duration, "{}: {:?}", clip.game, marker);
                 }
                 assert!(clip.created.0 < now.0);
+            }
+        }
+    }
+
+    #[test]
+    fn every_invented_clip_has_input_as_long_as_its_video_with_a_click_at_each_kill() {
+        for clip in samples(Time(1_790_000_000_000)).into_iter().flat_map(|(_, own)| own.clips) {
+            let length = u32::try_from(clip.length.0).unwrap();
+            let bytes = input::file(&clip, length, 7).unwrap();
+            let (header, track) = bsp_input::file::read(&mut Cursor::new(bytes)).unwrap();
+            let last = track.mouse.last().unwrap().t_ms;
+            assert!(last.abs_diff(header.lead_ms + length) < 100, "{}: {last}", clip.game);
+            assert_eq!(track.keys.is_empty(), clip.game == "kovaaks", "{}", clip.game);
+            for kill in clip.moments.iter().filter(|own| own.kind == "kill") {
+                let at = header.lead_ms + u32::try_from(kill.at.0).unwrap();
+                let near = track.mouse.iter().filter(|own| own.t_ms.abs_diff(at) < 10);
+                let is_down = near.into_iter().any(|own| own.buttons.contains(Buttons::LEFT));
+                assert!(is_down, "{}: no click at {at}", clip.game);
             }
         }
     }

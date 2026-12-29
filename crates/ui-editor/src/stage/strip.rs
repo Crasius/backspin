@@ -28,7 +28,7 @@
 use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use ui_theme::theme::{self, tokens};
+use ui_theme::theme::{self, Palette, tokens};
 use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_card};
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
@@ -57,6 +57,13 @@ const NEAR_CARD: TimeSpan = TimeSpan::from_millis(2_500);
 const BAND: f32 = 4.0;
 /// The hairline above the band: black at this share (module doc; our own).
 const BAND_EDGE: f32 = 0.45;
+
+fn palette_of(ui: &Ui, look: Look) -> Palette {
+    match look {
+        Look::Picture => theme::on_picture(ui.ctx()),
+        Look::Panel => theme::palette(ui.ctx()),
+    }
+}
 
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -96,10 +103,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         hover,
         look,
     };
-    let palette = match look {
-        Look::Picture => theme::on_picture(ui.ctx()),
-        Look::Panel => theme::palette(ui.ctx()),
-    };
+    let palette = palette_of(ui, look);
     shown.paint(ui.painter(), rect, &palette);
     if let Some(buffered) = &stage.buffered {
         // Above the kept part's border where the strip draws one (module doc).

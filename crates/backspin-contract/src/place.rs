@@ -80,6 +80,7 @@ pub enum Place {
 
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
 pub struct Contribution {
     /// Unique in its add-on and stable over versions: the user's choices hang on it.
     pub id: String,
@@ -173,6 +174,7 @@ pub enum Subject {
 
 /// What an add-on answers for a place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[expect(clippy::large_enum_variant, reason = "one exists per shown view, never a list of them")]
 pub enum Content {
     /// Nothing to show here; the place stays as if the add-on were not there.
     #[default]

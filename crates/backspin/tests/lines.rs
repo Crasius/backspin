@@ -1,6 +1,13 @@
 //! Lines a user names, drops on and puts in order, and what a test sees of an add-on that does
 //! not do what the app allows.
 
+#![expect(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    clippy::unused_async,
+    reason = "handlers and views are methods that take what they are handed, as in any add-on"
+)]
+
 use backspin::contract::op::Op;
 use backspin::contract::place::{Place, Subject};
 use backspin::contract::view::{Drop, Kind, On, Spot, Value};

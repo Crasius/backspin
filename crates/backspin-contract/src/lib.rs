@@ -22,7 +22,7 @@
 //! add-on imports   ask(Question)    -> Answer          a fact it needs at once
 //! ```
 //!
-//! The bytes are MessagePack with field names ([`encode`], [`decode`]). A view travels from the
+//! The bytes are `MessagePack` with field names ([`encode`], [`decode`]). A view travels from the
 //! add-on through the host into the app without being taken apart on the way, and each type
 //! exists once.
 //!

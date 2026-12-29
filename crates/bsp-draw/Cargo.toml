@@ -28,6 +28,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# A page as an add-on writes one (tests/looks.rs).
+backspin.workspace = true
 # The two layers the app ships, drawn from recorded input (tests/overlays).
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-model.workspace = true

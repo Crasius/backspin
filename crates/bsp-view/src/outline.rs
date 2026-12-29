@@ -6,8 +6,9 @@ use backspin_contract::drawing::{Outline, Step};
 use crate::geometry::{Pos, Rect, Size};
 use crate::surface::{Form, Frame};
 
-/// How far a short line may lie beside the curve it stands for, in points.
-const OFF: f32 = 0.15;
+/// How far a short line may lie beside the curve it stands for, in points: a third of a pixel in a
+/// picture of four pixels a point, where twice as much shows as corners.
+const OFF: f32 = 0.07;
 /// The most short lines of one curve, and of one line with dashes.
 const MOST: usize = 256;
 const MOST_DASHES: usize = 2048;

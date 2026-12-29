@@ -51,7 +51,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
     // An add-on's view as a picture, without a window: for an export and for what add-ons make.
-    ("bsp-draw", &["backspin-contract", "bsp-view"], &["bsp-input", "bsp-model"]),
+    ("bsp-draw", &["backspin-contract", "bsp-view"], &["backspin", "bsp-input", "bsp-model"]),
     // The sandbox around an add-on's module, and the program that compiles a module and ends: the
     // compiler is in no program that stays.
     ("bsp-wasm", &["backspin-contract"], &[]),

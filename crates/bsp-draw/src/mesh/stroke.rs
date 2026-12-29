@@ -9,8 +9,9 @@ use super::{Mesh, Node, along, faded, is_zero, sub, unit};
 
 /// How far a round end may lie beside its short lines, in pixels.
 const OFF: f32 = 0.1;
-/// The longest a point reaches, as a factor of the line's half width; a sharper corner is cut off.
-const POINT: f32 = 2.0;
+/// The longest a point reaches, as a factor of the line's half width, as in SVG; a sharper corner is
+/// cut off.
+const POINT: f32 = 4.0;
 /// A corner of a round line that turns less than this (the cosine of the angle) needs no arc.
 const BARELY: f32 = 0.9;
 

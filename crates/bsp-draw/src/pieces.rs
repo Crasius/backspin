@@ -270,3 +270,89 @@ impl Laid {
         parts
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+
+    use backspin_contract::view::{Icon, Letters};
+    use bsp_view::{Color, Rgba};
+
+    use super::*;
+
+    const SET: Set = Set { size: 20.0, line: 26.0, ..Set::PLAIN };
+    const LARGE: Set = Set { size: 40.0, line: 52.0, ..Set::PLAIN };
+
+    fn piece(text: &str) -> Piece<'_> {
+        Piece {
+            text: Cow::Borrowed(text),
+            icon: None,
+            color: Color::Text,
+            fill: None,
+            set: Letters::default(),
+            line: None,
+            widest: String::new(),
+        }
+    }
+
+    fn laid(pieces: &[(&Piece<'_>, Set)], room: f32, how: (bool, usize)) -> (Laid, Vec<Part>) {
+        let mut words = Words::new();
+        let own: Vec<Own<'_>> = pieces.iter().map(|(piece, set)| (*piece, *set, None)).collect();
+        let laid = lay(&mut words, &own, room, how);
+        let parts = laid.parts(&words, &own, ([0.0; 2], laid.size[0], 0.0));
+        (laid, parts)
+    }
+
+    #[test]
+    fn a_line_breaks_at_a_space_wherever_the_pieces_end() {
+        let (one, two, three) = (piece("half a wo"), piece("rd and "), piece("the rest"));
+        let all = [(&one, SET), (&two, SET), (&three, SET)];
+        let (whole, _) = laid(&all, f32::INFINITY, (false, usize::MAX));
+        assert_eq!(whole.lines(), 1);
+        let (own, parts) = laid(&all, 110.0, (false, usize::MAX));
+        assert!(own.size[0] <= 110.0 && own.lines() >= 2, "{:?}", own.size);
+        // The word made of two pieces stays whole: the second one stands right after the first.
+        let joint = |own: &Part| own.at[0] + own.size[0];
+        let before = parts.iter().rposition(|own| own.piece == 0).unwrap();
+        assert_eq!((parts[before].at[1], parts[before + 1].piece), (parts[before + 1].at[1], 1));
+        assert!((joint(&parts[before]) - parts[before + 1].at[0]).abs() < 0.01);
+        assert_eq!(parts.iter().filter(|own| own.is_first).count(), 3);
+    }
+
+    #[test]
+    fn pieces_of_every_size_stand_on_one_line_of_writing_as_high_as_the_highest() {
+        let (small, large) = (piece("small "), piece("large"));
+        let (own, parts) = laid(&[(&small, SET), (&large, LARGE)], 500.0, (true, 1));
+        assert!((parts[0].base - parts[1].base).abs() < 0.01, "one line of writing");
+        assert!(own.size[1] >= 52.0 && own.size[1] < 60.0, "{:?}", own.size);
+        assert!((own.baseline() - parts[1].base).abs() < 0.01);
+    }
+
+    #[test]
+    fn what_stands_beside_a_piece_takes_room_and_a_running_number_keeps_the_widest() {
+        let icon = Icon::STAR;
+        let bare = piece("9 s");
+        let marked = Piece { icon: Some(&icon), fill: Some(Rgba([1; 4])), ..piece("9 s") };
+        let wide = |own: &Piece<'_>| laid(&[(own, SET)], 500.0, (true, 1)).0.size[0];
+        let more = side(SET) + PIECE_GAP + 2.0 * PIECE_PAD;
+        assert!((wide(&marked) - wide(&bare) - more).abs() < 0.01);
+        let runs = Piece { widest: "10 s".to_owned(), ..piece("9 s") };
+        assert!((wide(&runs) - wide(&piece("10 s"))).abs() < 0.01);
+        let after = piece("left");
+        let (_, parts) = laid(&[(&runs, SET), (&after, SET)], 500.0, (true, 1));
+        assert!((parts[1].at[0] - wide(&runs)).abs() < 0.01, "what follows does not move");
+    }
+
+    #[test]
+    fn what_has_no_room_ends_in_dots_that_belong_to_no_piece() {
+        let (one, two) = (piece("a few words "), piece("and some more of them"));
+        for how in [(true, 1), (false, 2)] {
+            let (own, parts) = laid(&[(&one, SET), (&two, SET)], 130.0, how);
+            assert!(own.size[0] <= 130.0 && own.lines() == how.1, "{how:?}: {:?}", own.size);
+            assert_eq!(parts.last().map(|own| own.piece), Some(usize::MAX), "{how:?}");
+        }
+        assert_eq!(laid(&[], 130.0, (true, 1)).0.size, [0.0, 0.0]);
+        let broken = piece("one\ntwo");
+        assert_eq!(laid(&[(&broken, SET)], 500.0, (false, usize::MAX)).0.lines(), 2);
+    }
+}

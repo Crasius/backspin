@@ -192,6 +192,7 @@ impl Game {
     }
 
     /// Its facts as JSON: what its package says of it.
+    #[expect(clippy::wrong_self_convention, reason = "a game is copied nowhere")]
     pub fn to_json(&self) -> serde_json::Result<String> {
         serde_json::to_string(self)
     }

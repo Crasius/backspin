@@ -133,6 +133,11 @@ pub fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Picture> {
     Ok(Picture { width, height, pixels })
 }
 
+/// The width and height a picture's file says it has, before any of it is decoded.
+pub fn size(picture: &[u8]) -> io::Result<(u32, u32)> {
+    platform::size_of_picture(picture)
+}
+
 /// The stamp a JPEG carries; `None` for a JPEG of another program or a damaged one.
 pub fn stamp_of(jpeg: &[u8]) -> Option<Stamp> {
     segments(jpeg).find(|(marker, _)| *marker == COM).and_then(|(_, body)| Stamp::parse(body))

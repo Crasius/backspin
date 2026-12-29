@@ -29,6 +29,7 @@ use bsp_store::library::picture::{self, Stamp};
 use bsp_store::library::{self, ClipEntry, input};
 
 use crate::pictures;
+use crate::worker;
 use crate::{Result, Scratch, Studio, Work, failed, fault};
 
 /// What the worker writes every sound track as.
@@ -110,6 +111,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tags: Vec::new(),
         overlay: None,
         input_removed: false,
+        layers: bsp_model::clip::layers::Own::Unsaid,
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),
@@ -193,7 +195,7 @@ pub(crate) fn copied(
 pub(crate) fn media(studio: &Studio, job: &MediaJob, work: Work<'_>) -> Result<MediaMade> {
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
-    studio.line.run((MEDIA_ARG, &text, &file), work.cancel, &mut |line| {
+    worker::run(&*studio.program, (MEDIA_ARG, &text, &file), work.cancel, &mut |line| {
         match MediaNotice::from_line(line)? {
             MediaNotice::Progress(done) => {
                 #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]

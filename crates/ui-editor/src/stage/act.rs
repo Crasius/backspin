@@ -48,7 +48,7 @@ use ui_theme::toasts::take_retry;
 
 use super::receive::SAVE_RETRY;
 use super::session::{Course, Cut, Delete, Drag, Grab};
-use super::{Editor, EditorAction, Mode, files, full, mode, overlay, presets, strip};
+use super::{Editor, EditorAction, Mode, choice, files, full, mode, overlay, presets, strip};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
 use crate::logic::trim::TrimRange;
@@ -393,7 +393,7 @@ fn run(editor: &mut Editor, command: Command) {
         Command::Keys => editor.full.sheet = editor.fullscreen.is_on && !editor.full.sheet,
         Command::Favourite => turn_favourite(editor),
         Command::Trim => mode::trim(editor),
-        Command::Overlay => overlay::toggle(editor),
+        Command::Overlay => choice::toggle(editor),
         Command::Export => presets::open(editor),
 
         Command::SetIn | Command::SetOut | Command::Delete | Command::Save => {}

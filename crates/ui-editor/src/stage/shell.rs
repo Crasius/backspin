@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bsp_model::clip::Trim;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{OverlaySettings, PresetId};
+use bsp_model::settings::{LayerSettings, OverlaySettings, PresetId};
 use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
 use ui_base::runtime::{ColdTier, Spawner};
@@ -71,6 +71,8 @@ pub enum EditorAction {
     Updated(ClipEntry),
     /// The app saves changes to a game or all games made through "Look of" in the Viewer.
     OverlayDefaults(Box<OverlaySettings>),
+    /// The app saves the layers' switches of a game or of all games, changed in the Viewer.
+    LayerDefaults(Box<LayerSettings>),
     /// The clip was deleted for good; the stage shows nothing until the next open.
     Deleted(ClipId),
     /// Show this file in Explorer, selected.
@@ -84,10 +86,7 @@ pub enum EditorAction {
     /// is not applied.
     DragFile(PathBuf),
     /// A save of Trim on a clip only on a copy: the app makes it (`on_copy`).
-    TrimCopy {
-        clip: ClipId,
-        save: CopySave,
-    },
+    TrimCopy { clip: ClipId, save: CopySave },
     /// Stop on the app's trim of this clip's copy, or Dismiss on its failure (`on_copy`).
     StopCopyTrim(ClipId),
     /// "Try again" on the app's failed trim of this clip's copy (`on_copy`).
@@ -97,12 +96,7 @@ pub enum EditorAction {
     /// A preset in the Export list (`logic::export::presets`): `range` is Trim's kept part (`None`
     /// for the whole clip), `gains` one per sound track in percent, 0 for a track left out. The app
     /// asks its export queue for it.
-    Export {
-        clip: ClipId,
-        range: Option<Trim>,
-        preset: PresetId,
-        gains: Vec<u16>,
-    },
+    Export { clip: ClipId, range: Option<Trim>, preset: PresetId, gains: Vec<u16> },
     /// "Edit presets…" under the Export list: Settings, Export.
     EditPresets,
 }

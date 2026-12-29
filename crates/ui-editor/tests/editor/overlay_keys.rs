@@ -48,7 +48,7 @@ fn cap(rig: &Rig, key: KeyPos) -> CapShown {
 }
 
 /// Opens the list of the dropdown `name` and picks `option` in it.
-fn choose(rig: &mut Rig, name: &str, option: &str) {
+pub(crate) fn choose(rig: &mut Rig, name: &str, option: &str) {
     rig.harness.get_by_label(name).click();
     rig.harness.run_steps(3);
     rig.harness.get_by_role_and_label(Role::MenuItemCheckBox, option).click();

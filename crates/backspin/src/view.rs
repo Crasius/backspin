@@ -19,8 +19,8 @@ use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
-    Align, Choice, Drop as Dropped, Icon, Kind, Look, MenuEntry, Node, On, PickRow, Picture, Shows,
-    Space, Takes, TextStyle, Tone, Value, Weight,
+    Align, BoardPart, Choice, Drop as Dropped, Icon, Kind, Look, MenuEntry, Node, On, PickRow,
+    Picture, Shows, Sizing, Space, Takes, TextStyle, Tone, Value, Weight,
 };
 
 use crate::action::{Action, Carried, FromValue, Handler, Moved, both, erase, erase_drop};
@@ -531,6 +531,64 @@ impl View<Picked> {
     }
 }
 
+/// Where the user left a part of a board: its key, its corner and its size in the board's units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub key: String,
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+}
+
+impl FromValue for Placed {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Placed { key, at, size } => Some(Self { key, at, size }),
+            _ => None,
+        }
+    }
+}
+
+impl View<Placed> {
+    /// Parts land on multiples of it.
+    #[must_use]
+    pub fn step(mut self, own: f32) -> Self {
+        if let Kind::Board { step, .. } = &mut self.kind {
+            *step = own;
+        }
+        self
+    }
+
+    /// The part that has its handles, by its key.
+    #[must_use]
+    pub fn picked(mut self, key: impl Into<String>) -> Self {
+        if let Kind::Board { picked, .. } = &mut self.kind {
+            *picked = key.into();
+        }
+        self
+    }
+
+    /// A part may be dropped on another one.
+    #[must_use]
+    pub fn overlapping(mut self) -> Self {
+        if let Kind::Board { may_overlap, .. } = &mut self.kind {
+            *may_overlap = true;
+        }
+        self
+    }
+
+    /// What the end of a drag does. Keep the place and show the part there.
+    #[must_use]
+    pub fn on_place<T: 'static, M: 'static>(self, action: impl Action<T, Placed, M>) -> Self {
+        self.handled(On::Change, erase(action))
+    }
+
+    /// What a click on a part does: show it as the picked one.
+    #[must_use]
+    pub fn on_pick<T: 'static, M: 'static>(self, action: impl Action<T, Picked, M>) -> Self {
+        self.handled(On::Pick, erase(action))
+    }
+}
+
 impl View<f64> {
     #[must_use]
     pub fn step(mut self, own: f64) -> Self {
@@ -990,6 +1048,26 @@ pub fn keyed_list<I: IntoView>(
 pub fn item(label: impl Into<String>, lines: impl Children) -> View {
     let (icon, trailing, starts_closed) = (None, String::new(), false);
     parent(Kind::Item { label: label.into(), icon, trailing, starts_closed }, lines)
+}
+
+/// Parts the user moves and sizes, on a board of `size` in units of your own. The app does the
+/// dragging and says where a part ends (`on_place`).
+pub fn board(size: [f32; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed> {
+    let parts = parts.into_iter().collect();
+    let (picked, may_overlap) = (String::new(), false);
+    View::of(Kind::Board { size, step: 0.0, parts, picked, may_overlap })
+}
+
+/// A part of a [`board`]: its key, what a screen reader calls it, its corner, its size and what it
+/// looks like.
+pub fn board_part(
+    (key, label): (impl Into<String>, impl Into<String>),
+    at: [f32; 2],
+    size: [f32; 2],
+    drawing: Drawing,
+) -> BoardPart {
+    let (key, label) = (key.into(), label.into());
+    BoardPart { key, label, at, size, least: size, sizing: Sizing::No, drawing }
 }
 
 /// Rows to pick from while typing. The app narrows them, so typing never waits.

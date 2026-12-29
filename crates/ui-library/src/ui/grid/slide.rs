@@ -1,6 +1,7 @@
 //! A group whose clips stand in one line that slides sideways: by a wheel that turns sideways, by
-//! Shift and the wheel, and by the two arrows that stand over its ends under the pointer. The clip
-//! with the keyboard slides into view by itself.
+//! Shift and the wheel, and by the arrows over its ends. An arrow stands wherever clips lie
+//! beyond that end, also without the pointer: the line may end with a whole tile, and nothing else
+//! would say that there are more. The clip with the keyboard slides into view by itself.
 
 use egui::{Id, Pos2, Rect, Ui, Vec2, pos2};
 use ui_theme::theme::{icons, motion};
@@ -38,24 +39,21 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, layout: &Layout, (index, origin
         to += (tile.right() - rect.right()).max(0.0) - (rect.left() - tile.left()).max(0.0);
     }
     let id = Id::unique(("library line", name));
-    if is_pointed {
-        // One row of tiles less one, so the last one seen stays in view.
-        let step = rect.width() - layout.tile_size().x - layout::GAP;
-        let size = Vec2::splat(picture::PLATE);
-        let left =
-            Rect::from_min_size(pos2(rect.left() + INSET, rect.center().y - size.y / 2.0), size);
-        let right = left.translate(egui::vec2(rect.width() - 2.0 * INSET - size.x, 0.0));
-        let arrow = |side: &str, at: Rect, icon, name| {
-            picture::plate(ui, id.with(side), at, (icon, false), name).clicked()
-        };
-        if slid > 0.5 && arrow("left", left, icons::CARET_LEFT, bsp_i18n::t!("group.slide_left")) {
-            page.state.grid.sliding.insert(name, slid - step);
-        }
-        if slid < most - 0.5
-            && arrow("right", right, icons::CARET_RIGHT, bsp_i18n::t!("group.slide_right"))
-        {
-            page.state.grid.sliding.insert(name, slid + step);
-        }
+    // One row of tiles less one, so the last one seen stays in view.
+    let step = rect.width() - layout.tile_size().x - layout::GAP;
+    let size = Vec2::splat(picture::PLATE);
+    let left = Rect::from_min_size(pos2(rect.left() + INSET, rect.center().y - size.y / 2.0), size);
+    let right = left.translate(egui::vec2(rect.width() - 2.0 * INSET - size.x, 0.0));
+    let arrow = |side: &str, at: Rect, icon, name| {
+        picture::plate(ui, id.with(side), at, (icon, false), name).clicked()
+    };
+    if slid > 0.5 && arrow("left", left, icons::CARET_LEFT, bsp_i18n::t!("group.slide_left")) {
+        page.state.grid.sliding.insert(name, slid - step);
+    }
+    if slid < most - 0.5
+        && arrow("right", right, icons::CARET_RIGHT, bsp_i18n::t!("group.slide_right"))
+    {
+        page.state.grid.sliding.insert(name, slid + step);
     }
     if (to - slid).abs() > f32::EPSILON {
         page.state.grid.sliding.remove(&name);

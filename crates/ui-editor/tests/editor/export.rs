@@ -10,6 +10,7 @@ use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use ui_editor::{EditorAction, Labels};
 
+use crate::file::Collections;
 use crate::rig::Rig;
 
 /// The exports the stage asked for so far.
@@ -85,6 +86,7 @@ fn the_viewers_list_takes_the_whole_clip_with_the_sound_as_it_plays() {
 #[test]
 fn the_list_stands_below_its_button_in_each_place() {
     let mut rig = Rig::open("export-shots", Labels::Record);
+    rig.organise(&Collections::new());
     rig.editor().set_presets(&ExportPreset::shipped());
     rig.harness.run_steps(2);
     shoot(&mut rig, "viewer");

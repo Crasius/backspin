@@ -56,7 +56,7 @@ use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
 use crate::input;
-use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
+use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan, take_others};
 use crate::overlay_export::{ExportFailure, ExportWatch, Exporter, OverlayExport};
 use crate::strips::{StripImage, StripKey};
 
@@ -362,15 +362,18 @@ pub fn facts(id: ClipId, path: &Path, (spawner, done): (&Spawner, &Sender<Done>)
     });
 }
 
-/// Writes the trimmed clip of `plan` from `source` and its sidecar through `files`.
+/// Writes the trimmed clip of `plan` from `source` and its sidecar through `files`. What others
+/// wrote into the clip of `source` until now goes along: its file has it a moment before the stage
+/// hears of it, and the user may save in that moment.
 pub fn save(
     (source_id, source): (ClipId, &Path),
-    plan: ExportPlan,
+    mut plan: ExportPlan,
     files: &Arc<dyn ClipFiles>,
     (spawner, done): (&Spawner, &Sender<Done>),
 ) {
     let (source, done, files) = (source.to_path_buf(), done.clone(), Arc::clone(files));
     spawner.spawn_kept(move || {
+        take_newest(&mut plan.sidecar, &source);
         let result = files.save_trimmed(plan, &source).map(Box::new);
         // The editor is gone when nobody listens; the new clip is on disk and the next scan
         // finds it.
@@ -379,10 +382,10 @@ pub fn save(
 }
 
 /// Runs the export of `plan` from `source` through `files` on a thread of its own (module doc);
-/// `wake` repaints the page when it has ended.
+/// `wake` repaints the page when it has ended. What others wrote goes along as in [`save`].
 pub fn export(
     (source_id, source): (ClipId, &Path),
-    plan: OverlayExportPlan,
+    mut plan: OverlayExportPlan,
     (files, watch): (&Arc<dyn ClipFiles>, &Arc<ExportWatch>),
     (wake, done): (egui::Context, &Sender<Done>),
 ) {
@@ -390,6 +393,7 @@ pub fn export(
     let (ended, failed) = (done.clone(), done.clone());
     let work = move || {
         ui_base::platform::lower_thread_priority();
+        take_newest(&mut plan.sidecar, &source);
         let result = files.export_overlay(plan, &source, &watch).map(Box::new);
         // The editor is gone when nobody listens; the new clip is on disk and the next scan
         // finds it.
@@ -400,6 +404,16 @@ pub fn export(
         tracing::warn!(%error, "editor: no thread for the export");
         let result = Err(ExportFailure::Other);
         let _editor_gone = failed.send(Done::Exported { source: source_id, result });
+    }
+}
+
+/// Gives the new clip's `sidecar` what others keep in the file of the clip at `source` now
+/// ([`save`]).
+fn take_newest(sidecar: &mut Sidecar, source: &Path) {
+    match library::read_entry(source) {
+        Ok(entry) => take_others(sidecar, &entry.sidecar),
+        // The stage's own picture of the clip stands.
+        Err(error) => tracing::warn!(%error, "editor: the saved clip's details were not read"),
     }
 }
 

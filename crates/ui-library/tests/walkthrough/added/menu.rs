@@ -161,6 +161,35 @@ fn a_key_works_for_an_entry_that_is_folded_away() {
     assert!(harness.query_by_role_and_label(Role::MenuItem, "Edit presets\u{2026}").is_some());
 }
 
+/// Regression: Ctrl+C and Ctrl+F are taken with Shift held too, so an entry with the longer key never
+/// ran.
+#[test]
+fn a_longer_key_of_an_entry_goes_before_backspins_own_and_one_nobody_has_stays_its_own() {
+    let (host, mut addons) = sorted();
+    let entry = |id, title, key: &str| Contribution {
+        key: Some(key.to_owned()),
+        ..of(Topic::Organise, id, Place::ClipMenu, title)
+    };
+    let own = [entry("code", "Copy code", "Ctrl+Shift+C"), entry("find", "Find", "Ctrl+Shift+F")];
+    addons.push(("codes", own.to_vec()));
+    let (mut harness, host, _scratch) =
+        stage_of((host, addons), Filter::default(), Theme::Dark, BOARD);
+    harness.get_by_label_contains("Round 2,").focus();
+    harness.run();
+    let both = Modifiers::COMMAND | Modifiers::SHIFT;
+    for (key, id) in [(Key::C, "code"), (Key::F, "find")] {
+        harness.key_press_modifiers(both, key);
+        harness.run();
+        assert_eq!(host.take_done(), [ran(id, &[2])]);
+    }
+    assert!(harness.state_mut().take_edits().is_empty(), "no file was copied");
+    harness.key_press_modifiers(both, Key::A);
+    harness.run();
+    let clips = support::ids(harness.state()).len();
+    let bar = format!("{clips} clips selected");
+    assert!(harness.query_by_role_and_label(Role::Heading, &bar).is_some(), "as Ctrl+A: {bar}");
+}
+
 /// An add-on that sorts clips and one that shares them: words for several, a button for the
 /// selection, an entry that runs by itself and has its other ways beside it.
 fn sorts() -> Added {

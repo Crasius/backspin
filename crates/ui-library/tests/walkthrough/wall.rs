@@ -16,7 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::ui::PAGE_PADDING;
 use ui_library::ui::layout::GAP;
 
-use crate::grid::{organised, plain};
+use crate::grid::plain;
 use crate::support::{self, App, Scratch, WINDOW, cards, drawn, rows, settle, shown, wheel};
 
 fn first_shown(harness: &Harness<'_, App>) -> u128 {
@@ -221,7 +221,7 @@ fn the_panel_names_tags_and_stars_the_clip_at_once() {
     let scratch = Scratch::new("panel-edits");
     let paths = scratch.paths();
     support::write_clips(&paths, 1..=3);
-    let mut harness = support::harness(organised(&scratch), vec2(1440.0, 900.0));
+    let mut harness = support::harness(plain(&scratch), vec2(1440.0, 900.0));
     settle(&mut harness);
     details(&mut harness, 2);
     harness.get_by_label("Add a tag").focus();

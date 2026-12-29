@@ -36,7 +36,7 @@ use ui_library::logic::words::Day;
 
 use super::clips::{Clip, NEWEST_MS};
 use super::file::{ClipFilter, Collections, EventRule};
-use super::{Stage, World, organised};
+use super::{Stage, World};
 use crate::app::Parts;
 use crate::app::ui_state::UiState;
 
@@ -195,8 +195,7 @@ pub(super) fn open_with(world: World, shots: &[Shot], setup: impl FnOnce(&mut Pa
     let mut parts = world.parts();
     let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(BOARD_NOW_MS));
     parts.clock = Arc::new(clock);
-    let now = WallTime::from_unix_millis(BOARD_NOW_MS);
-    parts.host = organised::host(world.scratch.paths(), now);
+    parts.host = world.host(BOARD_NOW_MS);
     parts.pictures = board_pictures(shots);
     setup(&mut parts);
     let mut stage = world.start_with(parts);

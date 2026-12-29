@@ -92,7 +92,7 @@ pub fn write_shelf(paths: &AppPaths) -> Shelf {
 /// The page over the shelf at `size`, settled, the rail opened with Ctrl+B.
 pub fn open(scratch: &Scratch, size: Vec2) -> (Harness<'static, App>, Shelf) {
     let shelf = write_shelf(&scratch.paths());
-    let mut harness = support::harness(App::organised(scratch, HeldWrites::open()), size);
+    let mut harness = support::harness(App::new(scratch, HeldWrites::open()), size);
     settle(&mut harness);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
     settle(&mut harness);

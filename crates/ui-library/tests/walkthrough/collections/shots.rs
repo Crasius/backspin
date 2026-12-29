@@ -102,7 +102,7 @@ const SCENES: [(&str, Scene); 7] = [
 fn staged(theme: Theme, size: Vec2, scene: Scene) -> (Harness<'static, App>, Scratch) {
     let scratch = Scratch::new("shots");
     write_shelf(&scratch.paths());
-    let app = App::organised(&scratch, HeldWrites::open());
+    let app = App::new(&scratch, HeldWrites::open());
     let mut harness = support::harness_in(app, size, theme);
     settle(&mut harness);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::B);

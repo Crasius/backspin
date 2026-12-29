@@ -30,7 +30,7 @@ use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
 use ui_theme::test_support::{clip_audit, shots};
 
-use crate::host::{Done, Host, Painted, adds, slope};
+use crate::host::{Done, Host, adds, slope};
 use crate::support::{self, App, Clip, HeldWrites, Scratch, card_rect, cards, settle, wheel};
 
 const LEAGUE: &str = "league-of-legends";
@@ -371,8 +371,8 @@ fn stage_of(
     for clip in clips() {
         clip.write(&scratch.paths());
     }
-    let mut app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
-    app.added = Some((host.clone(), host.places(&addons), Painted::default()));
+    let app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
+    let app = app.with_added(&host, host.places(&addons));
     let mut harness = support::harness_in(app, size, theme);
     settle(&mut harness);
     (harness, host, scratch)

@@ -7,7 +7,7 @@ use backspin_contract::clip::{ClipId as Id, Time};
 use backspin_contract::link::ToHost;
 use backspin_contract::op::{Fault, FaultKind, Op, Target};
 use backspin_contract::place::{Contribution, Place};
-use backspin_contract::view::Shows;
+use backspin_contract::view::{Shows, Tone};
 use backspin_contract::{Blob, decode, encode};
 use bsp_addon_stage::Stage;
 use bsp_model::ids::ClipId;
@@ -120,11 +120,17 @@ impl Staged {
         }
         for asked in self.places.take_asked() {
             let Wanted::Op(op) = asked.what else { panic!("{:?}", asked.what) };
-            self.take(ctx, library, asked.ask, op);
+            self.take(ctx, (library, toasts), asked.ask, op);
         }
     }
 
-    fn take(&mut self, ctx: &Context, library: &mut Library, ask: u64, op: Op) {
+    fn take(
+        &mut self,
+        ctx: &Context,
+        (library, toasts): (&mut Library, &mut Toasts),
+        ask: u64,
+        op: Op,
+    ) {
         match op {
             Op::Open(Target::Wall(shows)) => library.show_of(ADDON, &shows),
             Op::Open(Target::Details(clip)) => {
@@ -145,6 +151,9 @@ impl Staged {
                 }
             }
             op @ Op::Confirm { .. } => return self.questions.push((ask, op)),
+            Op::Tell { text, tone: Tone::Warning, .. } => {
+                toasts.warning(ctx.input(|input| input.time), text, None);
+            }
             op => panic!("the page's app does not do {op:?}"),
         }
         self.places.answer(ask, Ok(Vec::new()));

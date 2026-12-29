@@ -84,6 +84,7 @@ mod wall_size_walkthrough;
 
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -159,6 +160,7 @@ fn no_worker() -> ui_editor::overlay_export::Exporter {
 pub struct World {
     pub scratch: Scratch,
     pub recorder: FakeRecorder,
+    beside: organised::Beside,
 }
 
 impl World {
@@ -166,7 +168,7 @@ impl World {
     pub fn new(name: &str) -> Self {
         let scratch = Scratch::new(name);
         let recorder = FakeRecorder::new(name, &scratch.root.join("app"));
-        Self { scratch, recorder }
+        Self { scratch, recorder, beside: organised::Beside::default() }
     }
 
     pub fn write_clips(&self, clips: &[Clip]) {
@@ -191,6 +193,12 @@ impl World {
         settings_file::save(&self.scratch.paths(), settings).unwrap();
     }
 
+    /// The add-on host at `now` (`organised`).
+    fn host(&self, now: i64) -> super::host::HostParts {
+        let now = WallTime::from_unix_millis(now);
+        organised::host(self.scratch.paths(), now, Rc::clone(&self.beside))
+    }
+
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
@@ -206,7 +214,7 @@ impl World {
             layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
-            host: organised::host(self.scratch.paths(), WallTime::from_unix_millis(NOW_MS)),
+            host: self.host(NOW_MS),
             recorder: self.recorder.recorder(),
             editor_out: (Sound::Off, Box::<ui_player::GlSurface>::default()),
             strips: None,
@@ -244,6 +252,10 @@ impl World {
 
     /// [`Self::start`] on `parts` (this world's [`Self::parts`], changed).
     pub fn start_with(self, parts: Parts) -> Stage {
+        // The host lists the storages a test plays, as it lists every package.
+        let storages = parts.addons.storages.iter();
+        let listed = storages.map(|own| super::host::fake::storage(&own.addon, &own.name, true));
+        self.beside.replace(listed.collect());
         let wakes = Wakes::new();
         let repaint = wakes.wake();
         let later = Arc::new(AtomicBool::new(false));

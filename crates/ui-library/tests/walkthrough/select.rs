@@ -25,7 +25,7 @@ fn library(test: &str, writes: std::sync::Arc<HeldWrites>) -> (Scratch, Harness<
         let clip = if matches!(id, 2 | 3 | 5) { clip.of("the-finals") } else { clip };
         clip.write(&paths);
     }
-    let mut harness = support::harness(App::organised(&scratch, writes), WINDOW);
+    let mut harness = support::harness(App::new(&scratch, writes), WINDOW);
     settle(&mut harness);
     harness.state_mut().take_actions();
     (scratch, harness)

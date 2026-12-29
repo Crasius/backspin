@@ -16,15 +16,15 @@ use crate::file::{ClipFilter, Collections};
 use crate::fixture;
 use crate::rig::Rig;
 
+#[expect(clippy::multiple_inherent_impl, reason = "the add-on's part of the rig stands beside it")]
 impl Rig {
     /// Brings the add-on, with the collections `held` in the user's file.
     pub fn organise(&mut self, held: &Collections) {
         let root = self.dir.path();
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.to_path_buf());
         held.save(&paths);
-        let stage = Stage::new(paths, Time(fixture::NOW.unix_millis()));
-        let stage =
-            stage.with::<organise::TheAddon>("organise", "Collections and tags", "stack");
+        let stage = Stage::new(paths, Time(fixture::NOW.as_unix_millis()));
+        let stage = stage.with::<organise::TheAddon>("organise", "Collections and tags", "stack");
         let shell = self.harness.state_mut();
         shell.added = Some(stage.places());
         shell.stage = Some(stage);
@@ -40,15 +40,14 @@ impl Rig {
     }
 }
 
-/// The start of a frame: the open clip as the add-on left its file. Whether an answer still waits.
-pub fn follow(stage: &Stage, places: &ui_view::Places, editor: &mut Editor) -> bool {
+/// The start of a frame: the open clip as the add-on left its file.
+pub fn follow(places: &ui_view::Places, editor: &mut Editor) {
     assert_eq!(places.take_failed(), []);
     let has_changed = places.take_changed_clips().is_some();
     if let Some(clip) = editor.clip().filter(|_| has_changed) {
         let entry = library::read_entry(&clip.video_path).unwrap();
         editor.follow(&entry);
     }
-    stage.is_waiting()
 }
 
 /// Show the assigned chips, quick suggestions, manual folders and a matching rule together.

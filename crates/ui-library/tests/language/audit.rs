@@ -158,7 +158,7 @@ fn write_library(paths: &AppPaths) {
 fn staged(scene: Scene) -> (Harness<'static, App>, Scratch) {
     let scratch = Scratch::new("language-audit");
     write_library(&scratch.paths());
-    let mut harness = support::harness(App::organised(&scratch, HeldWrites::open()), WINDOW);
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
     settle(&mut harness);
     scene(&mut harness);
     (harness, scratch)
@@ -169,7 +169,7 @@ fn every_screen_holds_in_german() {
     let _turn = German::turn();
     German::speak();
     let empty = Scratch::new("language-audit-empty");
-    let mut harness = support::harness(App::organised(&empty, HeldWrites::open()), WINDOW);
+    let mut harness = support::harness(App::new(&empty, HeldWrites::open()), WINDOW);
     settle(&mut harness);
     let mut findings = clip_audit::audit(&mut harness, "no clips yet", &WINDOWS);
     for (screens, windows) in [(&SCREENS[..], &WINDOWS[..]), (&OPENED[..], &OPENED_AT[..])] {

@@ -426,7 +426,7 @@ pub struct App {
     pub presets: Vec<ExportPreset>,
     /// What add-ons add to the page: their host, the places and their pictures.
     pub added: Option<(Host, Places, Painted)>,
-    /// The add-on for collections and tags itself, in place of [`Self::added`].
+    /// The add-on for collections and tags itself; `None` where [`Self::added`] stands.
     pub staged: Option<Staged>,
 }
 
@@ -449,17 +449,14 @@ impl App {
             pictures: plain_pictures(),
             writes: HeldWrites::open(),
         };
-        app.library = Library::new(sources, filter);
+        app.library = Library::new(sources, filter).with_rail(false);
         app
     }
 
-    /// The app with the add-on for collections and tags. Its rail stands closed as a kept state: the
-    /// wall's walkthroughs measure the wall alone, the collections' open it.
-    pub fn organised(scratch: &Scratch, writes: Arc<HeldWrites>) -> Self {
-        let mut app = Self::new(scratch, writes);
-        app.library = app.library.with_rail(false);
-        app.staged = Some(Staged::new(scratch.paths()));
-        app
+    /// The app with made-up add-ons in place of the real one, their rail open.
+    pub fn with_added(self, host: &Host, places: Places) -> Self {
+        let added = Some((host.clone(), places, Painted::default()));
+        Self { library: self.library.with_rail(true), added, staged: None, ..self }
     }
 
     /// The app over a decoder of its own.
@@ -475,11 +472,14 @@ impl App {
         filter: Filter,
     ) -> Self {
         let paths = scratch.paths();
+        let staged = Some(Staged::new(paths.clone()));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
         let sources =
             Sources { paths, clock: Arc::new(clock), utc_offset_minutes: || 0, pictures, writes };
         Self {
-            library: Library::new(sources, filter),
+            // The rail stands closed as a kept state: the wall's walkthroughs measure the wall
+            // alone, the collections' open it.
+            library: Library::new(sources, filter).with_rail(false),
             background: None,
             wakes: Wakes::new(),
             toasts: Toasts::default(),
@@ -495,7 +495,7 @@ impl App {
             copies: None,
             presets: ExportPreset::shipped().to_vec(),
             added: None,
-            staged: None,
+            staged,
         }
     }
 

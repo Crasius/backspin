@@ -19,6 +19,8 @@ use ui_player::PlayerState;
 use ui_theme::test_support::{repaint_sources, shots};
 use ui_theme::theme::{motion, tokens};
 
+use super::file::Collections;
+use super::organised::collections_of;
 use super::{Clip, Stage, WINDOW, World, clips};
 use crate::app::App;
 use crate::app::nav::Page;
@@ -337,17 +339,12 @@ fn copy_in_the_viewer_puts_the_file_on_the_clipboard_through_the_window() {
 /// With `BSP_SHOTS` the popover over the Viewer is shot.
 #[test]
 fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
-    use bsp_model::collection::Collections;
-    use bsp_model::time::{ManualClock, Timestamp, WallTime};
-    use bsp_store::collections::{CollectionWrites, DiskWrites};
-
     let world = World::new("viewer-collections");
     let rounds: Vec<Clip> = clips::rounds(1..=3).into_iter().map(Clip::real).collect();
     world.write_clips(&rounds);
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
-    let mut held = Collections::default();
-    let funny = held.create(&clock, "Funny", None).unwrap();
-    DiskWrites::new(&world.scratch.paths()).save_definitions(&held).unwrap();
+    let mut held = Collections::new();
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
     world.recorder.serve();
     let mut stage = world.start();
     stage.settle();
@@ -363,7 +360,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
     assert!(field.is_focused(), "the quick add has the keyboard");
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
     stage.until("the clip in Funny", |app| {
-        app.library.collections_of(clip) == [(funny, "Funny".to_owned())]
+        collections_of(app, clip) == [(funny, "Funny".to_owned())]
     });
     stage.settle();
     if let Some(path) = shots::save(&mut stage.harness, "collections-04-viewer").unwrap() {
@@ -380,7 +377,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
     );
     assert!(stage.harness.state().stage.is_open(), "and leaves the Viewer open");
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
-    stage.until("the clip out of Funny", |app| app.library.collections_of(clip).is_empty());
+    stage.until("the clip out of Funny", |app| collections_of(app, clip).is_empty());
     stage.settle();
     assert_eq!(
         stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").accesskit_node().toggled(),
@@ -388,7 +385,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         "the row stays for quick re-adding"
     );
     stage.harness.get_by_role_and_label(Role::Button, "Undo (Ctrl+Z)").click();
-    stage.until("Funny restored", |app| app.library.collections_of(clip).len() == 1);
+    stage.until("Funny restored", |app| collections_of(app, clip).len() == 1);
     stage.harness.key_press(Key::C);
     stage.settle();
     stage
@@ -397,9 +394,9 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         .type_text("Funny / Finals");
     stage.harness.step();
     stage.harness.key_press(Key::Enter);
-    stage.until("both collections", |app| app.library.collections_of(clip).len() == 2);
+    stage.until("both collections", |app| collections_of(app, clip).len() == 2);
     stage.settle();
-    let names = stage.harness.state().library.collections_of(clip);
+    let names = collections_of(stage.harness.state(), clip);
     assert!(names.iter().any(|(_, name)| name.contains("Finals")), "{names:?}");
     assert!(
         stage
@@ -408,7 +405,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
             .is_some()
     );
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
-    stage.until("only Finals", |app| app.library.collections_of(clip).len() == 1);
+    stage.until("only Finals", |app| collections_of(app, clip).len() == 1);
     stage.harness.key_press(Key::Escape);
     stage.settle();
     save_organized_clip(&mut stage, clip);
@@ -433,7 +430,7 @@ fn save_organized_clip(stage: &mut Stage, clip: ClipId) {
     stage.until("the cut in the library", |app| app.library.entries().len() == 4);
     let library = &stage.harness.state().library;
     let saved = library.entries().iter().find(|e| e.sidecar.source_clip == Some(clip)).unwrap();
-    let names = library.collections_of(saved.id);
+    let names = collections_of(stage.harness.state(), saved.id);
     assert_eq!(names.len(), 1);
     assert_eq!(names[0].1, "Funny / Finals");
     assert!(saved.sidecar.tags.iter().any(|tag| tag == "ace"));

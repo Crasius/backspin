@@ -358,13 +358,16 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
     let painter = shell.added.as_ref().map(|places| {
         places.begin_frame();
-        let is_waiting = |stage| crate::organise::follow(stage, places, editor);
-        if shell.stage.as_ref().is_some_and(is_waiting) {
-            ui.ctx().request_repaint();
+        if shell.stage.is_some() {
+            crate::organise::follow(places, editor);
         }
         ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts }
     });
     let shown = editor.show(&mut stage, &mut shell.toasts, painter);
+    // What the frame told the add-on is answered already: the next frame takes it.
+    if shell.stage.as_ref().is_some_and(bsp_addon_stage::Stage::is_waiting) {
+        ui.ctx().request_repaint();
+    }
     shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
     shell.places = Some(shown.places);
     for action in shown.actions {

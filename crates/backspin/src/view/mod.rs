@@ -1,0 +1,389 @@
+//! What an add-on shows, built from functions. The app draws it with its own widgets.
+//!
+//! ```ignore
+//! column((
+//!     row((title("Matches"), spacer(), button("Reload").icon(Icon::ARROW_CLOCKWISE).on_click(Self::reload))),
+//!     field(&self.search).placeholder("Champion"),
+//!     list(matches.len(), 56.0, |at| self.row(&matches[at])),
+//! ))
+//! ```
+//!
+//! - Children are a tuple, an array or a `Vec`; a `&str` or a `String` is a text; an `Option` that
+//!   is empty takes no space.
+//! - A view is a value: put it in a variable, return it from a method, choose with `if`.
+//! - Colours are tones and spaces are names, so every view fits the app and its themes.
+
+mod controls;
+mod look;
+mod menu;
+mod widgets;
+
+use std::marker::PhantomData;
+
+use backspin_contract::clip::{Clip, ClipId};
+use backspin_contract::place::Subject;
+use backspin_contract::view::{Drop as Dropped, Kind, Look, Node, On, Reaction, Shows, Takes};
+
+use crate::action::{Action, Carried, Handler, Moved, both, erase, erase_drop};
+pub use controls::{Picked, Placed};
+pub(crate) use menu::entries;
+pub use menu::{Entry, entry, separator, submenu};
+pub use widgets::{
+    asset, board, board_part, button, card, check, chip, clips, column, display, divider, drawing,
+    empty, field, grid, heading, icon, item, keyed_list, label, letters, link, list, menu, number,
+    pick_row, picker, picture, player, progress, qr, row, scroll, section, segments, select,
+    setting, skeleton, slider, small, spacer, split, stack, stat, switch, table, tabs, text,
+    text_field, title, toggle, wrap,
+};
+
+/// A piece of a view. `V` is what its `on_change` brings: the text of a field, the state of a
+/// toggle; nothing for most.
+pub struct View<V = ()> {
+    kind: Kind,
+    look: Look,
+    children: Vec<View>,
+    key: String,
+    on: Vec<(On, Handler)>,
+    menu: Vec<Entry>,
+    tools: Vec<View>,
+    value: PhantomData<V>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View::of(Kind::Nothing)
+    }
+}
+
+#[expect(clippy::multiple_inherent_impl, reason = "how it looks stands in a file of its own")]
+impl<V> View<V> {
+    pub(crate) fn of(kind: Kind) -> Self {
+        Self {
+            kind,
+            look: Look::default(),
+            children: Vec::new(),
+            key: String::new(),
+            on: Vec::new(),
+            menu: Vec::new(),
+            tools: Vec::new(),
+            value: PhantomData,
+        }
+    }
+
+    pub(crate) fn kind_mut(&mut self) -> &mut Kind {
+        &mut self.kind
+    }
+
+    fn change<W>(self) -> View<W> {
+        View {
+            kind: self.kind,
+            look: self.look,
+            children: self.children,
+            key: self.key,
+            on: self.on,
+            menu: self.menu,
+            tools: self.tools,
+            value: PhantomData,
+        }
+    }
+
+    /// The tree as the app gets it, its handlers put into the list.
+    pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
+        let mut look = self.look;
+        look.menu = entries(self.menu, handlers);
+        let mut kind = self.kind;
+        if let Kind::Menu { entries: own, .. } = &mut kind {
+            *own = std::mem::take(&mut look.menu);
+        }
+        let on = self
+            .on
+            .into_iter()
+            .map(|(on, handler)| Reaction { on, action: keep(handlers, handler) })
+            .collect();
+        let children = self.children.into_iter().map(|child| child.into_node(handlers)).collect();
+        let tools = self.tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
+        Node { kind, look, children, tools, key: self.key, on }
+    }
+
+    /// Keeps its state (what is typed, how far it is scrolled) when its neighbours change.
+    #[must_use]
+    pub fn key(mut self, key: impl ToString) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    /// What a click does.
+    #[must_use]
+    pub fn on_click<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Click, erase(action))
+    }
+
+    /// What a double click does.
+    #[must_use]
+    pub fn on_open<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Open, erase(action))
+    }
+
+    /// Takes clips that are dropped on it; `says` stands under the pointer: `Add to Aces`.
+    #[must_use]
+    pub fn takes_clips<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Vec<ClipId>, M>,
+    ) -> Self {
+        self.takes().clips = says.into();
+        let read =
+            |own: Dropped| (own.from.is_none() && !own.clips.is_empty()).then_some(own.clips);
+        self.handled(On::Drop, erase_drop(read, action))
+    }
+
+    /// Takes clips the user moves here with Shift, out of what the wall shows ([`View::shows`]):
+    /// `Move to Aces`.
+    #[must_use]
+    pub fn moves_clips<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Moved, M>,
+    ) -> Self {
+        self.takes().moves = says.into();
+        let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
+        self.handled(On::Drop, erase_drop(read, action))
+    }
+
+    /// Takes what other views of this add-on carry ([`View::drags`]): `Move into Aces`.
+    #[must_use]
+    pub fn takes_items<T: 'static, M: 'static>(
+        mut self,
+        says: impl Into<String>,
+        action: impl Action<T, Carried, M>,
+    ) -> Self {
+        self.takes().items = says.into();
+        let read = |own: Dropped| own.item.map(|item| Carried { item, spot: own.spot });
+        self.handled(On::Drop, erase_drop(read, action))
+    }
+
+    /// Items can go before and after it too, for lines the user puts in order: `Move here`.
+    #[must_use]
+    pub fn takes_beside(mut self, says: impl Into<String>) -> Self {
+        self.takes().beside = says.into();
+        self
+    }
+
+    /// The items that cannot be dropped here, and why.
+    #[must_use]
+    pub fn refuses(
+        mut self,
+        items: impl IntoIterator<Item = impl ToString>,
+        because: impl Into<String>,
+    ) -> Self {
+        let takes = self.takes();
+        takes.refuses.extend(items.into_iter().map(|item| item.to_string()));
+        takes.because = because.into();
+        self
+    }
+
+    fn takes(&mut self) -> &mut Takes {
+        self.look.takes.get_or_insert_default()
+    }
+
+    /// Puts these clips on the wall when it is clicked, at once and without asking the add-on.
+    /// `key` is your own name for them: the wall follows when the clips of this key change, and
+    /// [`crate::Setup::shown_head`] says what stands above them.
+    #[must_use]
+    pub fn shows(
+        mut self,
+        key: impl ToString,
+        title: impl Into<String>,
+        clips: impl IntoIterator<Item = ClipId>,
+    ) -> Self {
+        let (key, title, clips) = (key.to_string(), title.into(), clips.into_iter().collect());
+        self.look.shows = Some(Shows { title, clips, key });
+        self
+    }
+
+    /// Lets the user type over its label, with F2 or a double click; the handler gets the new
+    /// one.
+    #[must_use]
+    pub fn renamed<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
+        self.handled(On::Rename, erase(action))
+    }
+
+    /// Asks for its name right now: the label is a field with the keyboard in it for as long as
+    /// this says so. The handler of [`View::renamed`] ends that; it also hears the label as it
+    /// was when the user gives up, and leaves the field open when it refuses the name.
+    ///
+    /// ```ignore
+    /// item(&own.name, ()).renamed(Self::rename.with(own.id)).renaming(self.naming.get() == Some(own.id))
+    ///
+    /// fn rename(&self, id: Id, name: String) -> Result {
+    ///     self.change(|all| all.rename(id, &name))?;
+    ///     self.naming.set(None);
+    ///     Ok(())
+    /// }
+    /// ```
+    #[must_use]
+    pub fn renaming(mut self, is_renaming: bool) -> Self {
+        self.look.is_renaming = is_renaming;
+        self
+    }
+
+    /// Buttons at the end of an [`item`] while the pointer is over it; at the end of the heading
+    /// of a [`section`] and of a rail section, always.
+    #[must_use]
+    pub fn tools(mut self, tools: impl Children) -> Self {
+        self.tools.extend(tools.into_views());
+        self
+    }
+
+    /// At the end of an [`item`]: a count.
+    #[must_use]
+    pub fn trailing(mut self, own: impl ToString) -> Self {
+        if let Kind::Item { trailing, .. } = &mut self.kind {
+            *trailing = own.to_string();
+        }
+        self
+    }
+
+    /// The lines of an [`item`] are folded until the user opens it.
+    #[must_use]
+    pub fn closed(mut self) -> Self {
+        if let Kind::Item { starts_closed, .. } = &mut self.kind {
+            *starts_closed = true;
+        }
+        self
+    }
+
+    /// Lets it be dragged; a drop gets `item` as [`Dropped::Item`].
+    #[must_use]
+    pub fn drags(mut self, item: impl ToString) -> Self {
+        self.look.drags = Some(item.to_string());
+        self
+    }
+
+    /// Its menu on a right click.
+    #[must_use]
+    pub fn menu(mut self, entries: impl IntoIterator<Item = Entry>) -> Self {
+        self.menu.extend(entries);
+        self
+    }
+
+    /// One view has one handler for each thing a user does; a second one runs after the first.
+    fn handled(mut self, on: On, handler: Handler) -> Self {
+        match self.on.iter_mut().find(|(own, _)| *own == on) {
+            Some((_, own)) => *own = both(own.clone(), handler),
+            None => self.on.push((on, handler)),
+        }
+        self
+    }
+}
+
+fn keep(handlers: &mut Vec<Handler>, handler: Handler) -> u32 {
+    handlers.push(handler);
+    u32::try_from(handlers.len() - 1).unwrap_or(u32::MAX)
+}
+
+/// What can stand as children: a tuple, an array, a `Vec`, an `Option`, one view.
+pub trait Children {
+    fn into_views(self) -> Vec<View>;
+}
+
+/// Anything that is one view: a [`View`], a text, or an `Option` of one.
+pub trait IntoView {
+    fn into_view(self) -> View;
+}
+
+impl<V> IntoView for View<V> {
+    fn into_view(self) -> View {
+        self.change()
+    }
+}
+
+impl IntoView for &str {
+    fn into_view(self) -> View {
+        text(self)
+    }
+}
+
+impl IntoView for String {
+    fn into_view(self) -> View {
+        text(self)
+    }
+}
+
+impl<I: IntoView> IntoView for Option<I> {
+    fn into_view(self) -> View {
+        self.map(IntoView::into_view).unwrap_or_default()
+    }
+}
+
+impl<I: IntoView> Children for I {
+    fn into_views(self) -> Vec<View> {
+        vec![self.into_view()]
+    }
+}
+
+/// Nothing: a line without lines below it, `item("Aces", ())`.
+impl Children for () {
+    fn into_views(self) -> Vec<View> {
+        Vec::new()
+    }
+}
+
+impl<I: IntoView, const N: usize> Children for [I; N] {
+    fn into_views(self) -> Vec<View> {
+        self.into_iter().map(IntoView::into_view).collect()
+    }
+}
+
+impl<I: IntoView> Children for Vec<I> {
+    fn into_views(self) -> Vec<View> {
+        self.into_iter().map(IntoView::into_view).collect()
+    }
+}
+
+macro_rules! tuples {
+    ($($name:ident)+) => {
+        impl<$($name: Children),+> Children for ($($name,)+) {
+            fn into_views(self) -> Vec<View> {
+                #[expect(non_snake_case, reason = "each is named after its type")]
+                let ($($name,)+) = self;
+                let mut views = Vec::new();
+                $(views.extend($name.into_views());)+
+                views
+            }
+        }
+    };
+}
+
+tuples!(A);
+
+tuples!(A B);
+
+tuples!(A B C);
+
+tuples!(A B C D);
+
+tuples!(A B C D E);
+
+tuples!(A B C D E F);
+
+tuples!(A B C D E F G);
+
+tuples!(A B C D E F G H);
+
+tuples!(A B C D E F G H I);
+
+tuples!(A B C D E F G H I J);
+
+tuples!(A B C D E F G H I J K);
+
+tuples!(A B C D E F G H I J K L);
+
+/// The clip a place is about.
+pub(crate) fn clip_of(subject: &Subject) -> Option<&Clip> {
+    match subject {
+        Subject::Clip(clip) => Some(clip),
+        Subject::Clips(clips) => clips.first(),
+        _ => None,
+    }
+}

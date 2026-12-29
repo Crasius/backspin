@@ -1,0 +1,138 @@
+//! What can follow the line that adds something.
+
+use std::rc::Rc;
+
+use backspin_contract::op::Track;
+use backspin_contract::place::{Contribution, Does};
+use backspin_contract::view::Icon;
+
+use super::Added;
+
+/// What was just added, to say more about it.
+pub struct More<'a>(pub(super) &'a mut Contribution, pub(super) &'a mut bool);
+
+#[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
+impl<'a> More<'a> {
+    pub(super) fn of<T>(added: &'a mut Vec<Added<T>>, new: Added<T>) -> Self {
+        let at = added.len();
+        added.push(new);
+        #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
+        let new = &mut added[at];
+        Self(&mut new.contribution, &mut new.has_own_id)
+    }
+
+    /// One of the app's icons.
+    pub fn icon(self, icon: Icon) -> Self {
+        self.0.icon = Some(icon);
+        self
+    }
+
+    /// Only for this game: its clips, its page in the settings.
+    pub fn game(self, game: &str) -> Self {
+        self.0.game = Some(game.to_owned());
+        self
+    }
+
+    /// Its key, `Ctrl+Shift+M`. The user can change it.
+    pub fn key(self, key: &str) -> Self {
+        self.0.key = Some(key.to_owned());
+        self
+    }
+
+    /// What it does, by a name that stays. Entries of the add-on with the same one are one thing
+    /// to the user and share one key, which one of them says; the key the user chose stays with the
+    /// name. Without it that name is the entry's id.
+    pub fn action(self, name: &str) -> Self {
+        self.0.action = Some(name.to_owned());
+        self
+    }
+
+    /// The submenu it stands in; entries of several add-ons can share one.
+    pub fn submenu(self, name: &str) -> Self {
+        self.0.submenu = Some(name.to_owned());
+        self
+    }
+
+    /// Before others when lower; zero says nothing.
+    pub fn order(self, order: i32) -> Self {
+        self.0.order = order;
+        self
+    }
+
+    /// Where a layer smaller than the picture stands until the user moves it: across and down, from
+    /// 0 (left, top) to 1 (right, bottom). `stands(1.0, 0.0)` is the top right corner.
+    pub fn stands(self, across: f32, down: f32) -> Self {
+        self.0.stands = Some([across, down]);
+        self
+    }
+
+    /// Only for clips whose video lies on this PC.
+    pub fn needs_video(self) -> Self {
+        self.0.needs_video = true;
+        self
+    }
+
+    /// Only for clips with this track of sound: `.needs_track(Track::Microphone)`.
+    pub fn needs_track(self, track: Track) -> Self {
+        self.0.needs_track = Some(track);
+        self
+    }
+
+    /// A layer that draws from the clip's recorded mouse and keys: only for clips that have them.
+    pub fn needs_input(self) -> Self {
+        self.0.needs_input = true;
+        self
+    }
+
+    /// A wall tool that is only there while the user narrows the wall with the filter, for one
+    /// that works with [`OnWall::filter`].
+    pub fn needs_filter(self) -> Self {
+        self.0.needs_filter = true;
+        self
+    }
+
+    /// The name the app keeps the user's choices about it under. Without one it is made from the
+    /// place, the method and the game if it has one, `clip-menu-send`; give it one before you rename the method, or when
+    /// the handler is a closure.
+    pub fn id(self, id: &str) -> Self {
+        id.clone_into(&mut self.0.id);
+        *self.1 = true;
+        self
+    }
+}
+
+/// A page that was just added, to say more about it.
+pub struct AddedPage<'a, T>(pub(super) &'a mut Added<T>);
+
+#[expect(clippy::return_self_not_must_use, reason = "each says its word on the page itself")]
+impl<T> AddedPage<'_, T> {
+    /// One of the app's icons.
+    pub fn icon(self, icon: Icon) -> Self {
+        self.0.contribution.icon = Some(icon);
+        self
+    }
+
+    /// Opens it from every page: `Ctrl+Shift+A`. The user can change it.
+    pub fn key(self, key: &str) -> Self {
+        self.0.contribution.key = Some(key.to_owned());
+        self
+    }
+
+    /// Before others when lower; zero says nothing.
+    pub fn order(self, order: i32) -> Self {
+        self.0.contribution.order = order;
+        self
+    }
+
+    /// Only in the navigation while this is so, for a page that has nothing to show at first. It
+    /// is asked again when something it read changes: a value of the add-on, clips, settings.
+    ///
+    /// ```ignore
+    /// app.page("matches", "Matches", Self::page).when(Self::has_matches);
+    /// ```
+    pub fn when(self, stands: impl Fn(&T) -> bool + 'static) -> Self {
+        self.0.contribution.does = Does::Asks;
+        self.0.stands = Some(Rc::new(stands));
+        self
+    }
+}

@@ -5,6 +5,14 @@
 //! there. In the module that is always the same one. A test can have several add-ons: each has a
 //! runtime of its own, which is current while that add-on works ([`enter`]).
 
+mod ask;
+mod notes;
+pub(crate) mod program;
+mod subject;
+#[cfg(test)]
+mod tests;
+mod words;
+
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,10 +22,9 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 
-use backspin_contract::answer::{self, Kind};
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question, Words};
+use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode, name_of, try_encode};
@@ -27,10 +34,12 @@ use crate::action::{Handler, Task};
 use crate::error::{Error, Result};
 use crate::event::{Event, SettingsChanged};
 use crate::interface::Asked;
-use crate::jobs::Progress;
 use crate::sheet::OpenSheet;
-use crate::subject;
 use crate::words::Learned;
+pub use ask::Ask;
+pub(crate) use ask::{call, work, work_only};
+pub(crate) use notes::{log, say_once, warn_once};
+pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
 pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
@@ -571,39 +580,6 @@ pub(crate) fn ask(question: Question) -> Answer {
     }
 }
 
-/// The words of the user's language, or `None` in English; a view that says one is drawn again
-/// when the language changes.
-pub(crate) fn words() -> Option<&'static Learned> {
-    with(|own| {
-        if let Some(view) = own.drawing.get()
-            && own.reads_words.replace(Some(view)) != Some(view)
-        {
-            own.readers.borrow_mut().entry(Outside::Words).or_default().insert(view);
-        }
-    });
-    if let InUse::Is(words) = with(|own| own.words.get()) {
-        return words;
-    }
-    let words = match ask(Question::Words) {
-        Answer::Words(Some(words)) => Some(learned(*words)),
-        _ => None,
-    };
-    with(|own| own.words.set(InUse::Is(words)));
-    words
-}
-
-fn learned(words: Words) -> &'static Learned {
-    with(|own| {
-        let mut learned = own.learned.borrow_mut();
-        let same = learned.iter().find(|own| own.words.language == words.language);
-        same.copied().unwrap_or_else(|| {
-            let new: &'static Learned = Box::leak(Box::new(Learned::new(words)));
-            learned.push(new);
-            new
-        })
-    })
-}
-
 /// Goes on with what was started from outside a message: a test.
 pub(crate) fn go_on() -> Vec<FromAddon> {
     end_turn()
@@ -710,129 +686,4 @@ pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
 pub(crate) fn close_sheet(id: &str) {
     let sheet = with(|own| own.sheets.borrow_mut().remove(id));
     drop(sheet);
-}
-
-/// An operation the app works on. Awaiting it gives its result, dropping it cancels it.
-pub struct Ask<R> {
-    ticket: Ticket,
-    /// Whose ticket it is: another add-on can be the current one when this is dropped, and the
-    /// runtime can be gone.
-    runtime: Weak<Runtime>,
-    waiting: Rc<RefCell<Waiting>>,
-    read: Read<R>,
-}
-
-/// What makes a result of its bytes.
-type Read<R> = Box<dyn Fn(Blob) -> Result<R>>;
-
-impl<R> Ask<R> {
-    /// The next word on how it goes, before its result.
-    pub(crate) async fn progress<P>(&mut self, kind: Kind<P>) -> Option<P> {
-        let blob = std::future::poll_fn(|cx| {
-            let mut waiting = self.waiting.borrow_mut();
-            if let Some(data) = waiting.progress.pop_front() {
-                return Poll::Ready(Some(data));
-            }
-            if waiting.result.is_some() {
-                return Poll::Ready(None);
-            }
-            waiting.waker = Some(cx.waker().clone());
-            Poll::Pending
-        });
-        kind.read(&blob.await?).ok()
-    }
-
-    /// Waits for the result and shows how far it is until then.
-    pub(crate) async fn with_progress(mut self, shown: Option<Progress>) -> Result<R> {
-        if let Some(shown) = shown {
-            while let Some(part) = self.progress(answer::PART).await {
-                shown.part(part);
-            }
-        }
-        self.await
-    }
-
-    pub(crate) fn ticket(&self) -> Ticket {
-        self.ticket
-    }
-}
-
-impl<R> Future for Ask<R> {
-    type Output = Result<R>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut waiting = self.waiting.borrow_mut();
-        let Some(result) = waiting.result.take() else {
-            waiting.waker = Some(cx.waker().clone());
-            return Poll::Pending;
-        };
-        // Dropping it now cancels nothing.
-        waiting.result = Some(Ok(Blob::default()));
-        Poll::Ready(result.map_err(Error::from).and_then(|blob| (self.read)(blob)))
-    }
-}
-
-impl<R> Drop for Ask<R> {
-    fn drop(&mut self) {
-        let Some(own) = self.runtime.upgrade() else { return };
-        own.waiting.borrow_mut().remove(&self.ticket);
-        own.watched.borrow_mut().remove(&self.ticket);
-        if self.waiting.borrow().result.is_none() {
-            own.out.borrow_mut().push(FromAddon::Cancel(self.ticket));
-        }
-    }
-}
-
-/// Has the app do something and waits for what it answers.
-pub(crate) fn work<R: 'static>(op: Op, kind: Kind<R>) -> Ask<R> {
-    start(op, Box::new(move |blob| Ok(kind.read(&blob)?)))
-}
-
-/// Calls another add-on. What comes back is still its bytes.
-pub(crate) fn call(op: Op) -> Ask<Blob> {
-    start(op, Box::new(Ok))
-}
-
-/// [`work`] whose end says nothing.
-pub(crate) fn work_only(op: Op) -> Ask<()> {
-    start(op, Box::new(|_| Ok(())))
-}
-
-fn start<R>(op: Op, read: Read<R>) -> Ask<R> {
-    let runtime = current();
-    let ticket = Ticket(next());
-    let waiting = Rc::new(RefCell::new(Waiting::default()));
-    if is_refused(&op) {
-        let text = "A view cannot start work".to_owned();
-        waiting.borrow_mut().result = Some(Err(Fault { kind: FaultKind::NotAllowed, text }));
-        return Ask { ticket, runtime, waiting, read };
-    }
-    with(|own| own.waiting.borrow_mut().insert(ticket, Rc::clone(&waiting)));
-    say(FromAddon::Do { ticket, op });
-    Ask { ticket, runtime, waiting, read }
-}
-
-/// So many warnings are remembered; with one more it forgets them and says each once again.
-const MOST_WARNED: usize = 256;
-
-/// A warning about `what`, the first time only.
-pub(crate) fn warn_once(what: &str, text: &str) {
-    say_once(Level::Warning, what, text);
-}
-
-pub(crate) fn say_once(level: Level, what: &str, text: &str) {
-    let is_new = with(|own| {
-        let mut warned = own.warned.borrow_mut();
-        if warned.len() >= MOST_WARNED && !warned.contains(what) {
-            warned.clear();
-        }
-        warned.insert(what.to_owned())
-    });
-    if is_new {
-        log(level, format!("`{what}` {text}"));
-    }
-}
-
-pub(crate) fn log(level: Level, text: impl Into<String>) {
-    say(FromAddon::Log { level, text: text.into() });
 }

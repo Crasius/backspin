@@ -9,8 +9,8 @@ use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode};
 
 use crate::prelude::*;
+use crate::run::{self, program};
 use crate::test::TestApp;
-use crate::{program, run};
 
 /// Two values, and a page that shows the first and looks at the second only when it is asked to.
 #[derive(Default)]

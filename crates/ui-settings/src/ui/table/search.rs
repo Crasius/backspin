@@ -5,15 +5,18 @@
 //! switches the setting, and About's Activity opens the activity log. A game page's rows show with
 //! Open instead, since they belong to a game (Open shows the page and empties the search). The
 //! sidebar keeps the pages that hold a result ([`pages`]).
+//!
+//! What add-ons have comes after them: their keys, live as on the page Keys, and what the shell
+//! says of the add-ons themselves ([`crate::AddonRow`]) with Open.
 
 use bsp_i18n::{Text, t, text};
 use egui::Ui;
 use ui_theme::theme::tokens;
 
 use super::{GroupDef, RowDef};
-use crate::page::{Action, Page, SettingsPage};
+use crate::page::{Action, AddonKey, Page, SettingsPage};
 use crate::ui::card::{self, Words};
-use crate::ui::{bind, controls, table};
+use crate::ui::{addon_keys, bind, controls, table};
 
 const EMPTY_HINT: Text = text!("search.hint");
 
@@ -25,12 +28,33 @@ pub(crate) fn pages(page: &SettingsPage, query: &str) -> Vec<Page> {
     Page::ALL
         .into_iter()
         .filter(|which| {
-            table::GROUPS
-                .iter()
-                .filter(|group| group.page == *which)
-                .any(|group| group.rows.iter().any(|row| table::matches(page, group, row, &query)))
+            let has_key =
+                *which == Page::Keys && page.addon_keys.all.iter().any(|own| is_key(own, &query));
+            has_key
+                || table::GROUPS.iter().filter(|group| group.page == *which).any(|group| {
+                    group.rows.iter().any(|row| table::matches(page, group, row, &query))
+                })
         })
         .collect()
+}
+
+/// Whether every word of `query` stands in `words`, which are in lower case.
+fn holds(words: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| words.contains(word))
+}
+
+/// Whether the query finds the key of an add-on: by what it does, whose it is, and as the keys of
+/// Backspin's own by their group and page.
+fn is_key(own: &AddonKey, query: &str) -> bool {
+    let (title, page) = (addon_keys::TITLE, Page::Keys.title());
+    let places = [title.get(), title.source(), page.get(), page.source()].join(" ");
+    holds(&format!("{} {} {places}", own.label, own.addon).to_lowercase(), query)
+}
+
+/// Whether the `query` finds something the shell said of an add-on.
+pub(crate) fn finds_addons(page: &SettingsPage, query: &str) -> bool {
+    table::normalized(query)
+        .is_some_and(|query| page.addon_keys.rows.iter().any(|row| holds(&row.words, &query)))
 }
 
 /// The page head's title while the search holds a word.
@@ -61,7 +85,22 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) 
             }
         });
     }
-    if !found {
+    let has_keys = page.addon_keys.all.iter().any(|own| is_key(own, query));
+    if has_keys {
+        if found {
+            ui.add_space(crate::ui::LINE_GAP);
+        }
+        let title = format!("{}, {}", Page::Keys.label(), addon_keys::TITLE.get());
+        addon_keys::group(ui, page, &title, |own| is_key(own, query));
+    }
+    let has_rows = finds_addons(page, query);
+    if has_rows {
+        if found || has_keys {
+            ui.add_space(crate::ui::LINE_GAP);
+        }
+        addons(ui, page, query);
+    }
+    if !(found || has_keys || has_rows) {
         card::card(ui, None, |ui, card| {
             let words = t!("search.none", query);
             card.row(
@@ -71,6 +110,33 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) 
                 |_, _| (),
             );
         });
+    }
+}
+
+/// What the shell said of add-ons, as far as the query finds it.
+fn addons(ui: &mut Ui, page: &mut SettingsPage, query: &str) {
+    let title = addon_keys::TITLE.get();
+    let mut opened = None;
+    card::group(ui, title, None, |ui, card| {
+        for (at, row) in page.addon_keys.rows.iter().enumerate() {
+            if !holds(&row.words, query) {
+                continue;
+            }
+            let words = Words::new(&row.label, Some(&row.hint));
+            let named = t!("search.open", page = title, row = &row.label);
+            // An add-on and a page of its own may have one name.
+            let open = ui.push_id(at, |ui| {
+                card.row(ui, words, tokens::SETTINGS_ROW, |ui, _| {
+                    controls::button(ui, t!("button.open"), &named)
+                })
+            });
+            if open.inner {
+                opened = Some(at);
+            }
+        }
+    });
+    if let Some(at) = opened {
+        page.request(Action::OpenAddon(at));
     }
 }
 

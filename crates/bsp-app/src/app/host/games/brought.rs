@@ -2,7 +2,8 @@
 //! changes what the settings, the words and the recorder know of its game.
 //!
 //! It is the same for the recorder's line to the host: an add-on that works in the background needs
-//! it without any game ([`Needs`]).
+//! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when the
+//! choice is on the disk ([`ui_view::Places::is_confirmed_on`]).
 //!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
@@ -12,10 +13,12 @@ use std::path::PathBuf;
 
 use bsp_games::Needs;
 use bsp_ipc::Command;
+use bsp_model::game::GameId;
 use egui::Context;
 use ui_settings::RecorderLink;
 
 use crate::app::App;
+use crate::app::host::manage::values;
 use crate::app::link::LinkState;
 
 /// What the app knows of the games it was made with.
@@ -30,21 +33,44 @@ pub struct Brought {
     /// The recorder has yet to hear that this changed.
     is_untold: bool,
     generation: u64,
+    /// The add-ons that are on with settings a game can have too.
+    pub settings: Vec<OfGames>,
+}
+
+/// An add-on whose settings a game can have too.
+pub struct OfGames {
+    pub addon: String,
+    /// The games it brings, the only ones it is for; without any it is for all.
+    pub games: Vec<GameId>,
 }
 
 impl Brought {
     pub fn new(programs: Option<PathBuf>) -> Self {
-        Self { programs, on: None, is_untold: false, generation: bsp_games::generation() }
+        Self {
+            programs,
+            on: None,
+            is_untold: false,
+            generation: bsp_games::generation(),
+            settings: Vec::new(),
+        }
     }
 }
 
 /// Follows the host's list when it `is_new`, and the games when they were read.
 pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     if is_new && app.host.places.is_known() {
-        let addons = app.host.places.addons();
-        let brings = addons.iter().filter(|own| own.is_on && !own.package.setup.games.is_empty());
+        let places = &app.host.places;
+        let addons = places.addons();
+        let settings = addons.iter().filter(|own| own.is_on && values::has_per_game(own));
+        let settings = settings.map(|own| OfGames {
+            addon: own.package.id.clone(),
+            games: own.package.setup.games.iter().filter_map(|own| bsp_games::id_of(own)).collect(),
+        });
+        app.host.brought.settings = settings.collect();
+        // The recorder reads what the host kept, so a switch counts from there on.
+        let is_on = addons.iter().filter(|own| places.is_confirmed_on(&own.package.id));
+        let brings = is_on.clone().filter(|own| !own.package.setup.games.is_empty());
         let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
-        let is_on = addons.iter().filter(|own| own.is_on);
         let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
             app.host.brought.is_untold |= app.host.brought.on.replace(on).is_some();

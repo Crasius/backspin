@@ -161,7 +161,7 @@ pub use link::RecorderLink;
 pub use logic::clips::LibraryClip;
 pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};
 pub use page::{Action, Looks, METER_RENEWAL, Page, SCREEN, Section, SettingsPage, Setup, quick};
-pub use page::{AddonKey, GamePart};
+pub use page::{AddonKey, AddonRow, GamePart};
 pub use page::{MoveAsked, MoveLine, MovePlan, MoveRun, Moving};
 pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use playback::PlaybackProbe;

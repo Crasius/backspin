@@ -101,6 +101,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
             app.settings_query.clear();
             navigate(app, ctx, Move::Open(Page::Settings(section)));
         }
+        ui_settings::Action::OpenAddon(at) => super::host::search::open(app, ctx, at),
         ui_settings::Action::StartRecorder => app.link.start_recorder(),
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.

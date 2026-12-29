@@ -39,11 +39,22 @@ pub struct AddonKey {
     pub note: Option<String>,
 }
 
-/// The add-ons' keys and the one the user just changed.
+/// Something of an add-on's the search finds (`crate::ui::table::search`): the add-on, one of its
+/// settings or a page of its own. The shell opens it ([`super::Action::OpenAddon`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonRow {
+    pub label: String,
+    pub hint: String,
+    /// What it is found by, in lower case.
+    pub words: String,
+}
+
+/// The add-ons' keys, the one the user just changed, and what the search finds beside them.
 #[derive(Default)]
 pub(crate) struct AddonKeys {
     pub all: Vec<AddonKey>,
     pub asked: Option<(String, Option<Hotkey>)>,
+    pub rows: Vec<AddonRow>,
 }
 
 /// Whether a place gets copies.

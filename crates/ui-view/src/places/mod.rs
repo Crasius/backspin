@@ -77,6 +77,8 @@ pub struct Places {
     is_known: Cell<bool>,
     /// The switches the host has not confirmed yet.
     switched: RefCell<HashMap<String, bool>>,
+    /// The add-ons that are on by the host's own word.
+    confirmed: RefCell<HashSet<String>>,
     open: RefCell<HashMap<Key, Open>>,
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
@@ -112,6 +114,7 @@ impl Places {
             addons: RefCell::default(),
             is_known: Cell::new(false),
             switched: RefCell::default(),
+            confirmed: RefCell::default(),
             open: RefCell::default(),
             keys: RefCell::default(),
             asked: RefCell::default(),
@@ -227,6 +230,8 @@ impl Places {
 
     /// The host's own list, with the switches it has not heard of yet.
     fn heard(&self, mut addons: Vec<AddonState>) {
+        let on = addons.iter().filter(|addon| addon.is_on).map(|addon| addon.package.id.clone());
+        *self.confirmed.borrow_mut() = on.collect();
         let mut switched = self.switched.borrow_mut();
         for addon in &mut addons {
             if let Some(is_on) = switched.get(&addon.package.id).copied() {
@@ -255,6 +260,12 @@ impl Places {
         self.switched.borrow_mut().insert(id.to_owned(), is_on);
         self.change(id, |addon| addon.is_on = is_on);
         self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
+    }
+
+    /// Whether the add-on `id` is on by the host's last word, so also for every other program: a
+    /// switch the user just pressed counts in the app at once and here only when the host kept it.
+    pub fn is_confirmed_on(&self, id: &str) -> bool {
+        self.confirmed.borrow().contains(id)
     }
 
     /// Whether the host has not confirmed a switch yet.
@@ -320,11 +331,10 @@ impl Places {
             let all = addon.package.setup.contributions.iter();
             added.extend(all.map(|contribution| {
                 let mut contribution = contribution.clone();
-                if contribution.key.is_some() {
-                    let name = format!("{}/{}", addon.package.id, contribution.id);
-                    if let Some(key) = keys.get(&name) {
-                        contribution.key.clone_from(key);
-                    }
+                // Also one that wishes none: it may do what a piece with a key does.
+                let name = format!("{}/{}", addon.package.id, contribution.id);
+                if let Some(key) = keys.get(&name) {
+                    contribution.key.clone_from(key);
                 }
                 Rc::new(Added {
                     addon: addon.package.id.clone(),

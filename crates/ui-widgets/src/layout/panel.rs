@@ -215,15 +215,16 @@ impl Rows {
         words: (&str, Option<&str>),
         controls: impl FnOnce(&mut Ui) -> R,
     ) -> R {
-        self.setting_of(ui, tokens::SETTINGS_ROW, words, controls)
+        self.setting_of(ui, (tokens::SETTINGS_ROW, false), words, controls)
     }
 
     /// [`Self::setting`] in a row `height` high ([`setting_height`]): a hint that goes on in the
-    /// next line, a control higher than one line.
+    /// next line, a control higher than one line. A value of a game's own (`is_own`) wears the
+    /// accent dot before its label.
     pub fn setting_of<R>(
         &mut self,
         ui: &mut Ui,
-        height: f32,
+        (height, is_own): (f32, bool),
         (label, hint): (&str, Option<&str>),
         controls: impl FnOnce(&mut Ui) -> R,
     ) -> R {
@@ -242,7 +243,12 @@ impl Rows {
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
         let rows = if height > tokens::SETTINGS_ROW { usize::MAX } else { 1 };
         let at = (inner.left(), inner.center().y);
-        let is_cut = paint_label(ui, at, (label, hint), (room, rows), &palette);
+        let (top, is_cut) = paint_label(ui, at, (label, hint), (room, rows), &palette);
+        if is_own {
+            let line = TypeRole::Label.line_height();
+            let dot = pos2(inner.left() - ROW_PAD_X / 2.0, top + line / 2.0);
+            ui.painter().circle_filled(dot, tokens::STATUS_DOT / 2.0, palette.accent);
+        }
         if let (true, Some(hint)) = (is_cut, hint) {
             response.on_hover_text(hint);
         }
@@ -340,14 +346,14 @@ fn label_lines(
     (title, hint)
 }
 
-/// Paints a row's words; whether its hint was cut.
+/// Paints a row's words; their top, and whether the hint was cut.
 fn paint_label(
     ui: &Ui,
     (left, middle): (f32, f32),
     words: (&str, Option<&str>),
     room: (f32, usize),
     palette: &Palette,
-) -> bool {
+) -> (f32, bool) {
     let (title, hint) = label_lines(ui, words, room, palette);
     let height = title.size().y + hint.as_ref().map_or(0.0, |hint| HINT_GAP + hint.size().y);
     let top = middle - height / 2.0;
@@ -357,7 +363,7 @@ fn paint_label(
     if let Some(hint) = hint {
         ui.painter().galley(pos2(left, below), hint, palette.text_secondary);
     }
-    is_cut
+    (top, is_cut)
 }
 
 /// A details row: `name` at the left, `value` at the right, 32 high.

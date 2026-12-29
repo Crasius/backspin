@@ -94,7 +94,7 @@ pub fn library_head(
     ui: &mut Ui,
     (state, is_quick_open): (&StatusLine, bool),
     mut library: Option<&mut Library>,
-    addons: AddonHead<'_>,
+    addons: &mut AddonHead<'_>,
 ) -> Head {
     let has_rail = library.as_ref().is_some_and(|library| library.has_rail());
     let rail = if has_rail { RAIL_WIDTH } else { 0.0 };

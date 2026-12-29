@@ -208,7 +208,7 @@ fn draw(app: &mut App, ctx: &Context, search: &mut Search) -> Outcome {
     let palette = theme::palette(ctx);
     let frame = style::popup_frame(&palette).inner_margin(PAD);
     let width = WIDTH.min(ctx.content_rect().width() - 2.0 * tokens::SPACE_XL);
-    let list = ROW * ROWS;
+    let rows_height = ROW * ROWS;
     let area = Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, TOP));
     let modal = Modal::new(id).area(area).frame(frame).backdrop_color(palette.scrim);
     let modal = modal.show(ctx, |ui| {
@@ -220,7 +220,7 @@ fn draw(app: &mut App, ctx: &Context, search: &mut Search) -> Outcome {
         if !std::mem::replace(&mut search.stood, true) {
             field.request_focus();
         }
-        // The arrows choose in the list and never leave the field.
+        // The arrows choose in the rows_height and never leave the field.
         let keeps = EventFilter { vertical_arrows: true, ..EventFilter::default() };
         ui.memory_mut(|memory| memory.set_focus_lock_filter(field.id, keeps));
         if search.query != before {
@@ -229,8 +229,8 @@ fn draw(app: &mut App, ctx: &Context, search: &mut Search) -> Outcome {
         }
         ui.add_space(PAD);
         let mut picked = None;
-        let area = ScrollArea::vertical().id_salt("commands").max_height(list);
-        area.min_scrolled_height(list).auto_shrink([false, false]).show(ui, |ui| {
+        let area = ScrollArea::vertical().id_salt("commands").max_height(rows_height);
+        area.min_scrolled_height(rows_height).auto_shrink([false, false]).show(ui, |ui| {
             for (index, (_, entry)) in found.iter().enumerate() {
                 let is_chosen = index == search.at;
                 let response = line(ui, index, entry, is_chosen);

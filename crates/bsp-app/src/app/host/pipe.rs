@@ -119,6 +119,13 @@ fn pause(tries: u32) -> Duration {
     FIRST_PAUSE.saturating_mul(1 << tries.min(8)).min(MAX_PAUSE)
 }
 
+fn say(client: &HostClient, message: &ToHost) {
+    if let Err(error) = client.send(message) {
+        tracing::warn!(%error, "a message did not reach the add-on host");
+    }
+}
+
+#[expect(clippy::disallowed_methods, reason = "a program outside starts on the real clock")]
 impl Keeper {
     fn set(&self, state: State) {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
@@ -138,7 +145,7 @@ impl Keeper {
                 }
                 Do::Say(message) => {
                     if let Some(client) = &client {
-                        self.say(client, &message);
+                        say(client, &message);
                         continue;
                     }
                     if !needs_host(&message) {
@@ -194,19 +201,13 @@ impl Keeper {
         }
     }
 
-    fn say(&self, client: &HostClient, message: &ToHost) {
-        if let Err(error) = client.send(message) {
-            tracing::warn!(%error, "a message did not reach the add-on host");
-        }
-    }
-
     /// Finds the host, starting it when none answers, and says Hello and what waited.
     fn find(&self, does: &Receiver<Do>, mut waiting: Vec<ToHost>) -> Found {
         self.set(State::Starting);
         for tries in 0..TRIES {
             match self.connect() {
                 Ok(client) => {
-                    self.say(&client, &ToHost::Hello { who: Who::App, contract: CONTRACT });
+                    say(&client, &ToHost::Hello { who: Who::App, contract: CONTRACT });
                     let is_view = |message: &ToHost| {
                         matches!(
                             message,
@@ -214,7 +215,7 @@ impl Keeper {
                         )
                     };
                     waiting.iter().filter(|said| !is_view(said)).for_each(|said| {
-                        self.say(&client, said);
+                        say(&client, said);
                     });
                     return Found::Client(client);
                 }

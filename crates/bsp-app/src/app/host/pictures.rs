@@ -184,21 +184,21 @@ impl Inner {
         });
         slot.width = width;
         slot.wish = number;
-        match &slot.state {
-            State::Ready(texture) => shown(texture),
-            _ => {
-                slot.state = State::Loading;
-                Shown::Loading
-            }
+        if let State::Ready(texture) = &slot.state {
+            return shown(texture);
         }
+        slot.state = State::Loading;
+        Shown::Loading
     }
 }
 
 /// Where a picture is read from.
 enum From {
     File(PathBuf),
-    /// A clip's video, and the time when it is not the clip's own picture.
-    Video(PathBuf, Option<Moment>),
+    /// A clip's own picture; while it has none, the moment its card shows.
+    Clip(PathBuf, Moment),
+    /// A clip's video at a time.
+    At(PathBuf, Moment),
 }
 
 /// Every pass: finds what was asked for and takes what came. `is_new` says that an add-on showed
@@ -276,13 +276,13 @@ fn find(app: &App, wish: &Wish) -> Option<From> {
             Some(From::File(app.sources.paths.kept_picture_file(&wish.addon, name)))
         }
         Picture::Clip(clip) => {
-            let (video, _) = video(*clip)?;
-            Some(From::Video(video, None))
+            let (video, moment) = video(*clip)?;
+            Some(From::Clip(video, moment))
         }
         Picture::ClipAt(clip, at) => {
             let (video, _) = video(*clip)?;
             let at = TimeSpan::from_millis(at.millis());
-            Some(From::Video(video, Some(Moment { at, earliest: at })))
+            Some(From::At(video, Moment { at, earliest: at }))
         }
         Picture::Game(_) | Picture::Letters(_) => None,
     }
@@ -291,13 +291,16 @@ fn find(app: &App, wish: &Wish) -> Option<From> {
 fn read(from: &From, width: u32, source: &PictureSource) -> Option<ColorImage> {
     match from {
         From::File(file) => file_picture(file, width),
-        From::Video(video, None) => file_picture(&picture::picture_path(video), width),
-        From::Video(video, Some(moment)) => {
-            let still = source(video, *moment, width).ok()?;
-            let size = [still.width as usize, still.height as usize];
-            Some(ColorImage::from_rgba_unmultiplied(size, &still.pixels))
-        }
+        From::Clip(video, moment) => file_picture(&picture::picture_path(video), width)
+            .or_else(|| still(source, video, *moment, width)),
+        From::At(video, moment) => still(source, video, *moment, width),
     }
+}
+
+fn still(source: &PictureSource, video: &Path, moment: Moment, width: u32) -> Option<ColorImage> {
+    let still = source(video, moment, width).ok()?;
+    let size = [still.width as usize, still.height as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, &still.pixels))
 }
 
 /// A PNG or JPEG scaled to at most `width` pixels at its longer side.

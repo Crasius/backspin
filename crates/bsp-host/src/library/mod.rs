@@ -750,7 +750,7 @@ mod tests {
         };
         assert_eq!(put_into(&ids), Some(ids.to_vec()));
         assert_eq!(own().collections, ids);
-        assert!(own().ext.is_empty(), "nowhere else");
+        assert!(own().ext.keys().eq(["someone-else/note"]), "nowhere else");
         assert_eq!(put_into(&[]), None);
         assert_eq!(own().collections, []);
     }

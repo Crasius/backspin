@@ -16,7 +16,7 @@ impl Addon for Reads {
         app.card(Self::line);
         app.clip_menu("Clean", Self::clean).needs_track(Track::Microphone);
         app.clip_menu("Bin", Self::bin);
-        app.may(Permission::ChangeClips, "to move them to the bin");
+        app.may(Permission::DeleteClips, "to move them to the bin");
     }
 }
 

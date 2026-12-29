@@ -18,6 +18,7 @@ use ui_editor::{
 use ui_player::ClipSource;
 use ui_theme::test_support::shots;
 
+use crate::file::Collections;
 use crate::rig::{BOARD, Rig, Setup};
 
 const PLACE: &str = "Backblaze B2";
@@ -284,6 +285,7 @@ fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
             OpenClip { title: "Mirage".to_owned(), entry, previous: None, next: None, place: None };
         rig.editor().open_remote(clip, RemoteClip { label: PLACE.into(), open, strip: None });
         rig.settle("the copy's first frame", |shell| shell.editor().player().shown().is_some());
+        rig.organise(&Collections::new());
         rig.harness.step();
         let strip = rig.places().strip;
         assert_eq!(band_foot(&rig), Some(strip.bottom()), "the Viewer: along the strip's foot");

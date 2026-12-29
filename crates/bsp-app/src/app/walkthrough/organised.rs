@@ -1,13 +1,16 @@
 //! The app with the add-on for collections and tags at work (`bsp_addon_stage`): the add-on itself,
 //! at the other end of the app's line to the host.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fs;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::Time;
 use backspin_contract::link::{AddonState, FromHost, ToHost};
+use backspin_contract::message::ViewId;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
@@ -22,6 +25,8 @@ use super::{Clip, World};
 use crate::app::App;
 use crate::app::host::line::{Line, State, kept};
 use crate::app::host::{HostParts, Wake};
+
+const ORGANISE: &str = "organise";
 
 /// The add-ons a host lists beside the one that works here, for a test that plays them.
 pub type Beside = Rc<RefCell<Vec<AddonState>>>;
@@ -65,10 +70,116 @@ impl Line for Staged {
 pub fn host(paths: AppPaths, now: WallTime, beside: Beside) -> HostParts {
     let line = move |wake| -> Box<dyn Line> {
         let stage = bsp_addon_stage::Stage::new(paths, Time(now.as_unix_millis()));
-        let stage = stage.with::<organise::TheAddon>("organise", "Collections and tags", "stack");
+        let stage = stage.with::<organise::TheAddon>(ORGANISE, "Collections and tags", "stack");
         Box::new(Staged { stage, beside, wake })
     };
     HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }
+}
+
+/// The add-on at work beside a made-up host, whose own add-ons stay as the test made them.
+pub fn beside(theirs: HostParts, paths: AppPaths, now: WallTime) -> HostParts {
+    let HostParts { line: other, kept, starts, programs } = theirs;
+    let line = move |wake: Wake| -> Box<dyn Line> {
+        let own = (host(paths, now, Beside::default()).line)(Arc::clone(&wake));
+        let theirs = other(wake);
+        let (own_ids, lists) = (RefCell::default(), RefCell::default());
+        Box::new(Both { own, theirs, own_ids, lists, has_heard_them: Cell::new(false) })
+    };
+    HostParts { line: Box::new(line), kept, starts, programs }
+}
+
+/// Two hosts as one line: what is about the add-on goes to its own, everything else to the other.
+struct Both {
+    own: Box<dyn Line>,
+    theirs: Box<dyn Line>,
+    /// The views and the questions that are its own.
+    own_ids: RefCell<(HashSet<ViewId>, HashSet<u64>)>,
+    /// What each of them lists, its own second.
+    lists: RefCell<[Vec<AddonState>; 2]>,
+    has_heard_them: Cell<bool>,
+}
+
+impl Both {
+    /// Whether `message` is for its own host; `None` for both.
+    fn is_own(&self, message: &ToHost) -> Option<bool> {
+        let (views, asks) = &mut *self.own_ids.borrow_mut();
+        Some(match message {
+            ToHost::Show { view, addon, .. } => {
+                let is_own = addon == ORGANISE;
+                if is_own {
+                    views.insert(*view);
+                }
+                is_own
+            }
+            ToHost::Hide(view) | ToHost::Act { view, .. } => views.contains(view),
+            ToHost::Run { addon, .. } | ToHost::Switch { addon, .. } => addon == ORGANISE,
+            ToHost::Answer { ask, .. } => asks.contains(ask),
+            ToHost::ClipsChanged(_) | ToHost::Language(_) | ToHost::Day => return None,
+            _ => false,
+        })
+    }
+
+    fn listed(&self, at: usize, addons: Vec<AddonState>) -> Vec<AddonState> {
+        let mut lists = self.lists.borrow_mut();
+        self.has_heard_them.set(self.has_heard_them.get() || at == 0);
+        lists[at] = addons;
+        lists.concat()
+    }
+}
+
+impl Link for Both {
+    fn send(&self, message: ToHost) {
+        let is_own = self.is_own(&message);
+        if is_own != Some(false) {
+            self.own.send(message.clone());
+        }
+        if is_own != Some(true) {
+            self.theirs.send(message);
+        }
+    }
+
+    fn receive(&self) -> Option<FromHost> {
+        match self.theirs.receive() {
+            Some(FromHost::Addons(addons)) => {
+                return Some(FromHost::Addons(self.listed(0, addons)));
+            }
+            Some(FromHost::Welcome { contract, addons }) => {
+                return Some(FromHost::Welcome { contract, addons: self.listed(0, addons) });
+            }
+            None => {}
+            said => return said,
+        }
+        loop {
+            match self.own.receive()? {
+                FromHost::Addons(addons) => {
+                    let all = self.listed(1, addons);
+                    // A host says all it has at once, so the other one comes first.
+                    if self.has_heard_them.get() {
+                        return Some(FromHost::Addons(all));
+                    }
+                }
+                FromHost::Ask { ask, addon, op } => {
+                    self.own_ids.borrow_mut().1.insert(ask);
+                    return Some(FromHost::Ask { ask, addon, op });
+                }
+                said => return Some(said),
+            }
+        }
+    }
+}
+
+impl Line for Both {
+    fn state(&self) -> State {
+        self.theirs.state()
+    }
+
+    fn start(&self) {
+        self.theirs.start();
+    }
+
+    fn rest(&self) {
+        self.theirs.rest();
+    }
 }
 
 /// The collections `clip` is in by hand, by path ("Highlights / Aces"), as the library and

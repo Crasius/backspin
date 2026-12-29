@@ -39,7 +39,14 @@ impl Addon for Notebook {
         app.look(Theme::dark([("frame", "#0a1420"), ("accent", "#c8aa6e")]));
         app.settings::<Prefs>();
         app.page("mirage", "Mirage", Self::mirage).when(Self::has_mirage);
-        app.clip_entries("Note", Self::entries);
+        app.clip_entries("Note", Self::entries).one_clip();
+        app.clip_menu("Forget", Self::forget)
+            .changes_clip()
+            .for_many(|count| format!("Forget {count} clips"))
+            .on_selection("Forget", "Forget them", |count| match count {
+                1 => "Forget the clip".to_owned(),
+                _ => format!("Forget the {count} clips"),
+            });
         app.wall("cs2", "By map", Self::map_of, Self::over);
         app.page("nuke", "Nuke", Self::nuke);
         app.on(Self::starts);
@@ -81,6 +88,10 @@ impl Notebook {
         one.map(|own| entry(format!("Note on {}", own.map), Self::write.with(own.map)))
             .into_iter()
             .collect()
+    }
+
+    fn forget(&self, clips: Vec<Clip>) {
+        self.heard.update(|heard| heard.push(format!("{} forgotten", clips.len())));
     }
 
     fn write(&self, map: String) {
@@ -167,4 +178,17 @@ fn a_page_is_there_once_it_has_something_to_show() {
     app.addon(|own| own.notes.set("mirage", &note));
     assert!(app.has_page("mirage"));
     app.addon(|own| assert_eq!(own.drawn.get(), 0, "the page itself is not drawn for that"));
+}
+
+#[test]
+fn an_entry_for_a_selection_has_its_words_with_the_place_of_the_count() {
+    let setup = TestApp::<Notebook>::new().setup();
+    let of = |title: &str| setup.contributions.iter().find(|own| own.title == title).unwrap();
+    assert!(of("Note").one_clip);
+    let forget = of("Forget");
+    assert!(forget.changes_clip && !forget.one_clip);
+    assert_eq!(forget.title_of_many, "Forget {count} clips");
+    let button = forget.on_selection.as_ref().unwrap();
+    assert_eq!(button.name_of_one, "Forget the clip");
+    assert_eq!(button.name_of_many, "Forget the {count} clips");
 }

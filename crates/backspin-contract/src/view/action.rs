@@ -133,10 +133,16 @@ pub enum Spot {
 }
 
 /// An entry of a menu. One without a label is a line between two groups.
+///
+/// One with entries of its own opens them beside it. With an action as well it runs by itself, and
+/// they are the other ways to do the same: the one it runs as has the check mark.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MenuEntry {
     pub label: String,
+    /// A quiet word at its end: what it comes to, `1080p60 · 12 MB`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
     /// Said beside a disabled entry.
@@ -154,6 +160,9 @@ pub struct MenuEntry {
     pub key: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<MenuEntry>,
+    /// A quiet line below `entries`.
+    #[serde(skip_serializing_if = "is_default")]
+    pub note: String,
     /// The action it runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,

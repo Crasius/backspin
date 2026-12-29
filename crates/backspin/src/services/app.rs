@@ -58,6 +58,12 @@ pub fn open_clip(clip: ClipId) {
     run::order(Op::Open(Target::Clip { clip, at: None }));
 }
 
+/// Opens the panel with a clip's details beside the wall. A field of the add-on's own part there
+/// takes the keyboard when its view says so ([`focused`](crate::view::View::focused)).
+pub fn open_details(clip: ClipId) {
+    open(Target::Details(clip));
+}
+
 /// Opens a clip in the player at a time.
 pub fn open_clip_at(clip: ClipId, at: Span) {
     run::order(Op::Open(Target::Clip { clip, at: Some(at) }));

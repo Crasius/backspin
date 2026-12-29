@@ -53,8 +53,9 @@ pub(crate) const fn is_control(node: &Node) -> bool {
     )
 }
 
-/// The app's button for a node, `None` when it is none.
-fn button(node: &Node) -> Option<Button<'_>> {
+/// The app's button for a node, `None` when it is none. In a settings row it stands on the card
+/// without a line around it, as the app's own settings pages have it.
+fn button(node: &Node, is_in_settings: bool) -> Option<Button<'_>> {
     let (label, icon, weight, busy) = match &node.kind {
         Kind::Button { label, icon, weight, is_busy } => (label, icon, *weight, *is_busy),
         Kind::Menu { label, icon, .. } if label.is_empty() || icon.is_some() => {
@@ -70,6 +71,7 @@ fn button(node: &Node) -> Option<Button<'_>> {
         Button::icon_small(icon.unwrap_or(icons::DOTS_THREE), &node.look.hint)
     } else {
         let button = match weight {
+            Weight::Normal if is_in_settings => Button::secondary(label),
             Weight::Normal => Button::secondary(label).outlined(),
             Weight::Primary => Button::primary(label),
             Weight::Quiet => Button::subtle(label),
@@ -96,7 +98,8 @@ fn place(chosen: Option<u32>) -> usize {
 /// The size a control takes where there is room.
 pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
     let words = |words: &str, role: TypeRole| elide::width(ui, words, role.font());
-    if let Some(button) = button(node) {
+    // The line takes no room.
+    if let Some(button) = button(node, false) {
         return vec2(button.width(ui), tokens::ROW_CONTROL);
     }
     match &node.kind {
@@ -159,7 +162,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     let response = match &node.kind {
         Kind::Button { .. } | Kind::Link { .. } => pressed(d, ui, node),
         Kind::Menu { label, entries, .. } => {
-            let owner = if let Some(button) = button(node) {
+            let owner = if let Some(button) = button(node, d.setting.is_some()) {
                 button.show(ui)
             } else {
                 let width = size(ui, node).x.min(ui.available_width());
@@ -217,12 +220,12 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
 }
 
 fn pressed(d: &mut Drawer<'_, '_>, ui: &mut Ui, node: &Node) -> Option<Response> {
-    let button = button(node)?;
+    let button = button(node, d.setting.is_some())?;
     let is_wide = node.look.width.is_some() || node.look.grow > 0.0;
     let button = if is_wide { button.min_width(ui.available_width()) } else { button };
     let response = button.show(ui);
     if response.clicked() {
-        clicked(d, node);
+        clicked(d, node, &response);
     }
     Some(response)
 }
@@ -418,12 +421,14 @@ fn choose(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (theirs, now): (usiz
     d.act(node, On::Change, Value::Index(u32::try_from(now).unwrap_or(u32::MAX)));
 }
 
-/// What a click on any node does.
-pub(crate) fn clicked(d: &mut Drawer<'_, '_>, node: &Node) {
+/// What a click on any node does, which is drawn at `response`.
+pub(crate) fn clicked(d: &mut Drawer<'_, '_>, node: &Node, response: &Response) {
     if let Some(shows) = &node.look.shows {
         d.painter.parts.show_on_wall(&d.added.addon, shows);
     }
-    d.act(node, On::Click, Value::None);
+    if d.act(node, On::Click, Value::None) {
+        d.painter.places.picked_at(response.rect, Some(response.id));
+    }
 }
 
 /// Whether a click on a node does something.
@@ -481,7 +486,7 @@ pub(crate) fn surface<'d>(
         if response.double_clicked() && node.action(On::Open).is_some() {
             d.act(node, On::Open, Value::None);
         } else if response.clicked() && takes_click(node) {
-            clicked(d, node);
+            clicked(d, node, &response);
         }
         response
     });

@@ -157,7 +157,6 @@ pub enum Action {
     /// The page wrote these to disk; the app updates what else shows the clip.
     Favourite(ClipId, bool),
     Rename(ClipId, String),
-    InputRemoved(ClipId),
     Delete(ClipId),
     /// A clip's menu or its delete dialog opened: ask the add-ons what they offer for these
     /// clips ([`Copies::offers`]), the clip itself first and, for the menu of a selected clip,
@@ -206,6 +205,8 @@ pub struct View<'a> {
     /// Whether the user brought the pointer to where it stands; a pointer the window came to lie
     /// under rests on no tile (`hover::rest`).
     pub has_pointer_come: bool,
+    /// Something an add-on opened stands over the page and takes the keys first.
+    pub is_covered: bool,
     /// The export presets in menu order: the clip menu's Export; none without them.
     pub exports: &'a [ExportPreset],
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
@@ -235,6 +236,7 @@ impl<'a> View<'a> {
             preview: None,
             copies: None,
             has_pointer_come: true,
+            is_covered: false,
             exports: &[],
             recordings: None,
             places: None,
@@ -292,14 +294,6 @@ impl<'a> View<'a> {
     }
 }
 
-/// Which clip's menu asks whether there is recorded input beside its video, and which was found to
-/// have some (`menu`, Remove input data).
-#[derive(Default)]
-pub(crate) struct Input {
-    pub asked: Option<ClipId>,
-    pub found: Option<ClipId>,
-}
-
 /// What the view keeps between frames.
 #[derive(Default)]
 pub(crate) struct ViewState {
@@ -310,9 +304,6 @@ pub(crate) struct ViewState {
     pub details: details::Details,
     pub filters: filters::State,
     pub confirming: Option<dialog::Confirming>,
-    /// "Remove input data" waits on the user's answer.
-    pub removing: Option<dialog::Removing>,
-    pub input: Input,
     /// The clip the user opened last: its tile carries the accent ring (with the viewer as the full
     /// view, the clip it showed last).
     pub opened: Option<ClipId>,
@@ -324,6 +315,8 @@ pub(crate) struct ViewState {
 
 /// One frame of the page: what the view reads, and the changes it hands back.
 pub(crate) struct Page<'p> {
+    /// `View::is_covered`.
+    pub is_covered: bool,
     pub model: &'p Model,
     pub derived: &'p mut Derived,
     pub filter: &'p mut Filter,
@@ -374,8 +367,8 @@ fn side(points: f32) -> i8 {
 }
 
 /// Draws the head's controls into `ui` (module doc, `head`).
-pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>, after: f32) {
-    head::show(ui, page, after);
+pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>) {
+    head::show(ui, page);
 }
 
 /// Whether the date rail stands at the right: the app's head keeps clear of it.
@@ -393,6 +386,11 @@ pub(crate) fn has_details(state: &ViewState) -> bool {
     state.details.is_open()
 }
 
+/// Opens the details panel on `entry`.
+pub(crate) fn open_details(state: &mut ViewState, entry: &ClipEntry) {
+    state.details.open_on(entry, details::Focus::None);
+}
+
 /// Opens or closes the details panel: the app keeps the user's choice across starts.
 pub(crate) fn set_details(state: &mut ViewState, is_open: bool) {
     state.details.set_open(is_open);
@@ -407,6 +405,7 @@ pub(crate) fn show_of(page: &mut Page<'_>, addon: &str, shows: &Shows) {
 pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let full = ui.available_rect_before_wrap();
     page.hand = page.state.grid.hand(ui.ctx(), view.has_pointer_come);
+    page.is_covered = view.is_covered;
     added::walls::take(page);
     page.derive();
     let order = page.order();

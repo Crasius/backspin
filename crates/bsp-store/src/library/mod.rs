@@ -38,7 +38,7 @@
 //! - [`input`]: the clip's input track `<stem>.bspinput` beside the pair, which the
 //!   operations above carry and the library never reads.
 //! - [`clip_move`]: which clips the app moves from one storage place to another now, for the
-//!   add-ons, whose own rules leave them alone.
+//!   add-ons, whose own rules leave them alone, and a clip's checked copy in any folder.
 //! - [`view`]: pure sorting and grouping for the UI (newest first, by game, by local day), the
 //!   storage per game and kind, and the library's tag index.
 //!
@@ -68,7 +68,7 @@ use bsp_model::units::ByteSize;
 
 pub use delete::{
     DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
-    delete_files, log_delete_summary,
+    delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
     FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,

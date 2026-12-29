@@ -1,13 +1,16 @@
 //! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
 //! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
-//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons add
-//! (`Place::Details`), each part under its title, Game, Recorded, Length and Size, and at the bottom Previous clip and Next clip. Every change saves at once through the
-//! page's writes; the name when the field is left or Enter is pressed. Whether the panel is open
-//! outlives a restart (the app keeps it). While it is open and no text field has the keyboard, Up
+//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons
+//! have to sort it by (`Topic::Organise` in `Place::Details`: its tags), Game, Recorded, Length and
+//! Size, what else add-ons say of it, each part under its title, and at the bottom Previous clip
+//! and Next clip. Every change saves at once through the page's writes; the name when the field is
+//! left or Enter is pressed. Whether the panel is open outlives a restart (the app keeps it). While it is open and no text field has the keyboard, Up
 //! and Down step to the previous and next clip, and a click on a tile shows that clip here.
 
+use std::rc::Rc;
+
 use backspin_contract::link::About;
-use backspin_contract::place::{Content, Place};
+use backspin_contract::place::{Content, Place, Topic};
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -19,6 +22,7 @@ use ui_theme::keys;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
+use ui_view::Added;
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::field;
 use ui_widgets::layout::panel;
@@ -123,18 +127,24 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
         return;
     };
     page.state.details.show_clip(&entry);
-    let below = Rect::from_min_max(
-        pos2(inner.left(), inner.top() + HEAD + GAP),
-        pos2(inner.right(), inner.bottom() - tokens::BAR_CONTROL - GAP),
-    );
+    let below = inner.with_min_y(inner.top() + HEAD + GAP);
+    let end = inner.bottom() - tokens::BAR_CONTROL;
     let mut ui = ui.new_child(UiBuilder::new().id_salt("library details").max_rect(below));
-    ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| {
+    let (sorts, more) = said(page, &entry);
+    let mut blocks = |ui: &mut Ui, end: f32| {
         ui.spacing_mut().item_spacing = vec2(0.0, GAP);
         picture_block(ui, page, &entry);
         name_block(ui, page, &entry);
-        added(ui, page, view, &entry);
-        facts(ui, &entry, (page.offset_minutes, page.today));
-    });
+        added(ui, (page, view), &entry, &sorts);
+        facts(ui, end, &entry, (page.offset_minutes, page.today));
+        added(ui, (page, view), &entry, &more);
+    };
+    if more.is_empty() {
+        blocks(&mut ui, end);
+    } else {
+        ui.set_max_height(end - GAP - below.top());
+        ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| blocks(ui, f32::INFINITY));
+    }
     footer(&mut ui, inner, page, (&order, entry.id));
     steps(&ui, page, (&order, entry.id));
 }
@@ -260,13 +270,34 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
     });
 }
 
-/// What add-ons say about the clip, each part under its title. Nothing while they say nothing.
-fn added(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, entry: &ClipEntry) {
-    let Some(places) = page.places else { return };
-    let about = About::Clip(backspin_contract::clip::ClipId(entry.id.as_u128()));
-    for added in places.at(&Place::Details, Some(entry.sidecar.game.as_str())) {
-        let Some(content) = places.show(&added, about.clone()) else { continue };
-        let Content::View(node) = &*content else { continue };
+/// A part of an add-on and what it says about the clip.
+type Said = (Rc<Added>, Rc<Content>);
+
+fn about(entry: &ClipEntry) -> About {
+    About::Clip(backspin_contract::clip::ClipId(entry.id.as_u128()))
+}
+
+/// What add-ons say about the clip: what sorts it (its tags), and the rest.
+fn said(page: &Page<'_>, entry: &ClipEntry) -> (Vec<Said>, Vec<Said>) {
+    let Some(places) = page.places else { return Default::default() };
+    let all = places.at(&Place::Details, Some(entry.sidecar.game.as_str())).into_iter();
+    let shown = all.filter_map(|added| {
+        let content = places.show(&added, about(entry))?;
+        matches!(&*content, Content::View(_)).then_some((added, content))
+    });
+    shown.partition(|(added, _)| added.contribution.group == Some(Topic::Organise))
+}
+
+/// Draws the parts `said`, each under its title.
+fn added(
+    ui: &mut Ui,
+    (page, view): (&mut Page<'_>, &mut View<'_>),
+    entry: &ClipEntry,
+    said: &[Said],
+) {
+    let about = about(entry);
+    for (added, content) in said {
+        let Content::View(node) = &**content else { continue };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = LABEL_GAP;
             if !added.contribution.title.is_empty() {
@@ -274,14 +305,14 @@ fn added(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, entry: &ClipEntr
             }
             let room = ui.available_rect_before_wrap();
             let room = room.with_max_y(f32::INFINITY);
-            let height = views::draw(ui, room, (page, view), (&added, &about), node);
+            let height = views::draw(ui, room, (page, view), (added, &about), node);
             ui.allocate_space(vec2(room.width(), height));
         });
     }
 }
 
-/// Game, Recorded, Length and Size.
-fn facts(ui: &mut Ui, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
+/// Game, Recorded, Length and Size: those that end above `end`, the footer's top, in a low window.
+fn facts(ui: &mut Ui, end: f32, entry: &ClipEntry, (offset_minutes, today): (i32, words::Day)) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let sidecar = &entry.sidecar;
@@ -292,7 +323,9 @@ fn facts(ui: &mut Ui, entry: &ClipEntry, (offset_minutes, today): (i32, words::D
             (t!("details.length"), &sidecar.duration.to_string()),
             (t!("details.size"), &entry.size.to_string()),
         ] {
-            panel::detail_row(ui, name, value);
+            if ui.cursor().top() + tokens::DETAIL_ROW <= end {
+                panel::detail_row(ui, name, value);
+            }
         }
     });
 }

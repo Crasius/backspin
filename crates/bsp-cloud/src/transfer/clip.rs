@@ -100,7 +100,8 @@ impl UploadingClip<'_, '_> {
         for (extension, file) in files {
             let Some(file) = file.filter(|_| !held(&copy, extension)) else { continue };
             let name = object_name(file)?;
-            let sent = Small(&self.0).file((extension, file), Name::New(&name), clip.checksum);
+            let sent =
+                Small(&self.0, clip.clip).file((extension, file), Name::New(&name), clip.checksum);
             let Sent { object, mark } = match sent {
                 // The user removed the input data while the video went.
                 Err(TransferError::File { source, .. })
@@ -133,7 +134,9 @@ impl UploadingClip<'_, '_> {
         // the target puts its own folder before it, and `layout_object` names the result.
         let name = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
         match layout_to_store(clip.video, copy) {
-            Ok(bytes) => Small(&self.0).bytes(bytes, Name::New(&name), clip.checksum).map(Some),
+            Ok(bytes) => {
+                Small(&self.0, clip.clip).bytes(bytes, Name::New(&name), clip.checksum).map(Some)
+            }
             Err(error) => {
                 tracing::warn!("cloud: no layout object for clip {}: {error}", clip.clip);
                 Ok(None)

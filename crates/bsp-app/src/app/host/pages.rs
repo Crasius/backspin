@@ -9,9 +9,7 @@
 //!   Its page has a switch between the games on top, in the navigation's order; one game alone has
 //!   none. The tab opens the game that was open last, across starts too, and whatever opens a page
 //!   of another game (a link, a key, the command search) moves the switch with it.
-//! - **The settings' sidebar names whose page it is**, as "Uploads" among Backspin's own pages says
-//!   nobody's: the add-on's name, and the page's after it only where an add-on has several. The page
-//!   itself has its own title.
+//! - **The settings' sidebar names a page by its title**, and one without by its add-on.
 //! - A page whose add-on was switched off or taken out is gone ([`is_gone`]); the shell goes home.
 
 use std::rc::Rc;
@@ -141,13 +139,7 @@ pub fn keep_last(app: &mut App) {
 pub fn in_settings(host: &mut Host) -> Vec<(Page, String)> {
     let all = standing(host, &Place::Settings);
     let item = |added: &Rc<Added>| {
-        let has_one = all.iter().filter(|other| other.addon == added.addon).count() == 1;
-        let title = match title(added) {
-            title if title == added.addon_name => title,
-            _ if has_one => added.addon_name.clone(),
-            title => format!("{}: {title}", added.addon_name),
-        };
-        (Page::OwnSettings(host.slot(&added.addon, &added.contribution.id)), title)
+        (Page::OwnSettings(host.slot(&added.addon, &added.contribution.id)), title(added))
     };
     all.iter().map(item).collect()
 }

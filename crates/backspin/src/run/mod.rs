@@ -6,6 +6,7 @@
 //! runtime of its own, which is current while that add-on works ([`enter`]).
 
 mod ask;
+mod held;
 mod notes;
 pub(crate) mod program;
 mod subject;
@@ -38,6 +39,9 @@ use crate::sheet::OpenSheet;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
+pub(crate) use held::{
+    close_sheet, injected, keep_instance, only_reads, open_sheet, rows_handler, rows_of,
+};
 pub(crate) use notes::{log, say_once, warn_once};
 pub(crate) use words::words;
 
@@ -488,7 +492,7 @@ fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
     let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else {
         let what = with(|own| own.ordered.borrow_mut().remove(&ticket));
         if let (Some(what), Err(fault)) = (what, result) {
-            failed(what, &Error::from(fault));
+            held::unheard(what, &Error::from(fault));
         }
         return;
     };
@@ -684,63 +688,4 @@ pub(crate) fn order_even_now(op: Op) {
 
 fn is_refused(op: &Op) -> bool {
     drawing().is_some() && only_reads(&format!("asked for `{}`", name_of(op)))
-}
-
-/// Whether a view is being drawn, which may only read; then `what` it did instead is said to the
-/// developer and must not happen.
-pub(crate) fn only_reads(what: &str) -> bool {
-    let Some(view) = drawing() else { return false };
-    let name = with(|own| {
-        let views = own.views.borrow();
-        let live = views.get(&view)?;
-        Some(if live.method.is_empty() { &live.name } else { &live.method }.clone())
-    });
-    let name = name.unwrap_or_default();
-    log(
-        Level::Error,
-        format!("`{name}` {what} while it was being drawn. A view only reads: do it in a handler."),
-    );
-    true
-}
-
-/// The rows a list is asked for; the first ones until the app said.
-pub(crate) fn rows_of(key: &str) -> (u32, u32) {
-    const FIRST: (u32, u32) = (0, 40);
-    let Some(view) = drawing() else { return FIRST };
-    with(|own| own.views.borrow().get(&view)?.rows.get(key).copied()).unwrap_or(FIRST)
-}
-
-/// A handler that takes the rows the app wants of the list `key`.
-pub(crate) fn rows_handler(key: String) -> Handler {
-    let view = drawing();
-    Rc::new(move |_, value| {
-        if let (Some(view), Value::Range { first, count }) = (view, value) {
-            with(|own| {
-                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.rows.insert(key.clone(), (first, count));
-                }
-            });
-            redraw([view]);
-        }
-        None
-    })
-}
-
-/// The add-on's one instance of `T`, if it was made.
-pub(crate) fn injected<T: 'static>() -> Option<Rc<T>> {
-    let own = with(|own| own.instances.borrow().get(&TypeId::of::<T>()).cloned())?;
-    own.downcast().ok()
-}
-
-pub(crate) fn keep_instance<T: 'static>(instance: Rc<T>) {
-    with(|own| own.instances.borrow_mut().insert(TypeId::of::<T>(), instance));
-}
-
-pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
-    with(|own| own.sheets.borrow_mut().insert(id, sheet));
-}
-
-pub(crate) fn close_sheet(id: &str) {
-    let sheet = with(|own| own.sheets.borrow_mut().remove(id));
-    drop(sheet);
 }

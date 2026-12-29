@@ -39,6 +39,7 @@
 
 #![forbid(unsafe_code)]
 
+mod address;
 pub mod answer;
 mod bytes;
 pub mod clip;

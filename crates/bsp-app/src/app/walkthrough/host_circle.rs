@@ -34,14 +34,14 @@ fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.settle();
 }
 
-fn shoot(stage: &mut Stage, name: &str) {
+pub(super) fn shoot(stage: &mut Stage, name: &str) {
     if shots_on() {
         shots::save(&mut stage.harness, name).unwrap();
     }
 }
 
 /// The app in a new profile's own folders with the programs at `BSP_HOST_PROGRAMS`.
-fn start(name: &str, state: &UiState) -> Stage {
+pub(super) fn start(name: &str, state: &UiState) -> Stage {
     let programs = PathBuf::from(std::env::var_os("BSP_HOST_PROGRAMS").expect("the programs"));
     bsp_model::profile::profile().expect("a profile, never the user's own Backspin");
     let paths = AppPaths::for_user().unwrap();

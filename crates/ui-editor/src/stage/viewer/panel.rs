@@ -14,7 +14,8 @@
 //! **Panels of add-ons.** While an add-on has something to say beside this clip, tabs under the
 //! facts switch between the clip's own details and its panel ([`pages`]); where the tabs do not fit
 //! they are one dropdown. The choice holds from clip to clip, and a clip the chosen panel has
-//! nothing for shows its details.
+//! nothing for shows its details. A panel whose add-on has colours of its own wears them, down to
+//! the ground between the tabs and the foot (`ui_view::looks`).
 
 use backspin_contract::place::Content;
 use bsp_i18n::t;
@@ -23,6 +24,7 @@ use egui::{Color32, Rect, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole, viewer};
 use ui_theme::theme::{self, icons};
+use ui_view::looks;
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::controls::{dropdown, tabs};
 
@@ -169,7 +171,12 @@ fn added(ui: &mut Ui, stage: &mut Stage<'_>, at: usize, rect: Rect) {
         return;
     };
     let about = adds::about(stage.session.entry.id);
-    ui_widgets::within(ui, rect, |ui| {
+    let places = painter.places;
+    let has_ground = places.look_of(&added.addon).is_some();
+    let draw = |ui: &mut Ui| {
+        if has_ground {
+            ui.painter().rect_filled(rect, 0, theme::palette(ui.ctx()).panel);
+        }
         ui.push_id(adds::name_of(added), |ui| {
             super::detail_scroll(ui, rect, about.clone(), false).show(ui, |ui| {
                 let pad = vec2(SIDE_PAD, tokens::SPACE_M);
@@ -182,7 +189,8 @@ fn added(ui: &mut Ui, stage: &mut Stage<'_>, at: usize, rect: Rect) {
                 });
             });
         });
-    });
+    };
+    ui_widgets::within(ui, rect, |ui| looks::dressed(places, ui, &added.addon, draw));
 }
 
 /// Position, favourite and close. The file actions have their own row at the foot.

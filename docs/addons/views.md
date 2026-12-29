@@ -1,0 +1,73 @@
+# Views
+
+A view is a method that returns what is there right now. Backspin calls it again when something it read has changed, and draws the result with its own widgets.
+
+```rust
+fn page(&self) -> View {
+    let own = self.matches.get();
+    column((
+        row((title("Matches"), spacer(), button("Reload").quiet().on_click(Self::reload))),
+        own.iter().map(|own| self.line(own)).collect::<Vec<_>>(),
+    ))
+}
+```
+
+## Building blocks
+
+| For | Functions |
+|---|---|
+| Order | `row`, `column`, `wrap`, `grid`, `split`, `scroll`, `stack`, `spacer`, `divider` |
+| Blocks | `card`, `section`, `table`, `setting` |
+| Words | `text`, `small`, `label`, `heading`, `title`, `display`, `chip`, `stat` |
+| Pictures | `icon`, `picture`, `asset("pictures/a.png")`, `letters("Ahri")`, `drawing`, `qr` |
+| Input | `button`, `link`, `toggle`, `switch`, `check`, `field`, `number`, `slider`, `select`, `segments`, `tabs`, `menu`, `picker` |
+| Many things | `list`, `keyed_list`, `item` |
+| Of the app | `clip_grid`, `player`, `region` |
+| Meanwhile | `progress`, `skeleton`, `empty` |
+
+Children are a tuple, an array, a `Vec` or an `Option`. An `Option` that is `None` is simply not there:
+
+```rust
+column((
+    title(&own.champion),
+    own.note.as_ref().map(|note| text(note)),
+))
+```
+
+What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The editor lists them.
+
+## State
+
+| Type | Lives | For |
+|---|---|---|
+| `State<T>` | while the add-on runs | what is typed, picked, just loaded |
+| `Saved<T>` | for good | one value of the add-on |
+| `SavedMap<T>` | for good | values by a key; a change draws only the views that read that key |
+| A `#[fact]` struct | with the clip | what the add-on knows about a clip; it moves with the clip |
+
+All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal| goal.clips += 1)`.
+
+Three changes in one handler are one drawing. A view that comes out as before costs a few bytes.
+
+## Input that belongs to a value
+
+```rust
+field(&self.search).placeholder("Search")
+toggle(&self.only_wins)
+```
+
+A field writes into its `State` by itself, and every view that reads it follows. Take `.on_change(Self::typed)` when there is more to do.
+
+## Handlers
+
+```rust
+button("Reload").on_click(Self::reload)            // fn reload(&self)
+button("Open").on_click(Self::open.with(own.id))   // fn open(&self, id: MatchId)
+item(name).renamed(Self::rename.with(id))          // fn rename(&self, id: Id, name: String)
+```
+
+A handler may be `async`, may return `Result`, and may leave out what it does not need. While an `async` one waits, everything else goes on.
+
+## Long lists
+
+`list(count, height, |at| ..)` asks only for the rows that are on the screen, so a thousand matches cost what twenty do.

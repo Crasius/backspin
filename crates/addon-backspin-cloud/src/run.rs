@@ -10,6 +10,7 @@ use bsp_addon_kit::copies::mailbox::Post;
 use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
 use bsp_addon_kit::copies::run::{self, Ended, Package, Parts, Setup};
 use bsp_addon_kit::export::{Exporter, Installed};
+use bsp_addon_kit::view::Pages;
 use bsp_cloud::gate::Connection;
 
 use crate::addon::{self, BACKSPIN_CLOUD, addon_id};
@@ -133,7 +134,7 @@ pub(crate) fn serve_with(
         Parts {
             desk: CloudDesk::new(office),
             place: Arc::new(CloudPlaces::new(ways, standing, shares)),
-            pages: Box::new(move || ui::page(Arc::clone(&shown), post.clone())),
+            shows: Arc::new(Pages::new(move || ui::page(Arc::clone(&shown), post.clone()))),
         }
     })
 }

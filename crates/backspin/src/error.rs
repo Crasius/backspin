@@ -20,6 +20,11 @@ impl Error {
         Self { text: text.into(), causes: Vec::new(), kind: None }
     }
 
+    /// One that says why to whoever called: `Error::of(FaultKind::Missing, "No such match")`.
+    pub fn of(kind: FaultKind, text: impl Into<String>) -> Self {
+        Self { kind: Some(kind), ..Self::new(text) }
+    }
+
     /// What the user reads.
     pub fn text(&self) -> &str {
         &self.text

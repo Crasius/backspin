@@ -55,12 +55,17 @@ impl Pictures for Painted {
         if matches!(picture, Picture::Asset(name) if name == "loading") {
             return Shown::Loading;
         }
-        let seed = format!("{picture:?}").bytes().fold(7_u8, |sum, byte| sum.wrapping_mul(31) ^ byte);
+        let seed =
+            format!("{picture:?}").bytes().fold(7_u8, |sum, byte| sum.wrapping_mul(31) ^ byte);
         let texture = self.0.entry(picture.clone()).or_insert_with(|| {
             let mut image = ColorImage::filled([64, 36], Color32::BLACK);
             for (at, pixel) in image.pixels.iter_mut().enumerate() {
                 let part = u8::try_from(at / 64 * 3).unwrap_or(0);
-                *pixel = Color32::from_rgb(seed / 2 + part / 2, 90 - part / 2, 140 - seed / 3 + part / 3);
+                *pixel = Color32::from_rgb(
+                    seed / 2 + part / 2,
+                    90 - part / 2,
+                    140 - seed / 3 + part / 3,
+                );
             }
             ctx.load_texture("painted", image, TextureOptions::LINEAR)
         });
@@ -71,7 +76,9 @@ impl Pictures for Painted {
 /// The app's parts as plain surfaces, and what was put on the wall.
 #[derive(Default)]
 pub(crate) struct Stage {
-    pub on_wall: Vec<Shows>,
+    pub wall: Vec<Shows>,
+    pub opened: Vec<String>,
+    pub is_closed: bool,
 }
 
 impl Parts for Stage {
@@ -93,8 +100,20 @@ impl Parts for Stage {
         ui.painter().rect_filled(ui.max_rect(), tokens::RADIUS_MEDIUM, Color32::BLACK);
     }
 
-    fn show_on_wall(&mut self, shows: &Shows) {
-        self.on_wall.push(shows.clone());
+    fn show_on_wall(&mut self, _: &str, shows: &Shows) {
+        self.wall.push(shows.clone());
+    }
+
+    fn on_wall(&self, _: &str) -> Option<String> {
+        self.wall.last().map(|shows| shows.key.clone())
+    }
+
+    fn open_url(&mut self, url: &str) {
+        self.opened.push(url.to_owned());
+    }
+
+    fn close(&mut self) {
+        self.is_closed = true;
     }
 }
 
@@ -152,11 +171,8 @@ impl Bench {
 
     fn frame(&mut self, ui: &mut Ui) {
         self.places.begin_frame();
-        let mut painter = Painter {
-            places: &self.places,
-            pictures: &mut self.pictures,
-            parts: &mut self.stage,
-        };
+        let mut painter =
+            Painter { places: &self.places, pictures: &mut self.pictures, parts: &mut self.stage };
         if self.added.contribution.place == Place::Page {
             painter.page(ui, &self.added, &self.about);
         } else {

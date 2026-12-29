@@ -43,6 +43,7 @@ mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
 mod games_walkthrough;
+mod host_circle;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
@@ -472,6 +473,7 @@ impl Stage {
     /// section in the settings sidebar, or the sidebar's "Back to clips".
     pub fn open(&mut self, page: Page) {
         match page {
+            Page::Library if self.page() == Page::Library => {}
             Page::Library if matches!(self.page(), Page::Own(_)) => {
                 self.harness.get_by_role_and_label(Role::Tab, "Clips").click();
             }

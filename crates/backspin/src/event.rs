@@ -10,7 +10,7 @@
 //! ```
 
 use backspin_contract::clip::{Clip, ClipId};
-use backspin_contract::message::{Fed, FromAddon, GameRun, topic};
+use backspin_contract::message::{FromAddon, GameRun, topic};
 use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 
@@ -121,6 +121,4 @@ runs! {
     GameStarted: GAME_STARTED of GameRun;
     /// A game was closed. Its last clips are saved by now.
     GameEnded: GAME_ENDED of GameRun;
-    /// A source of a game this add-on brings delivered something.
-    SourceSaid: FED of Fed;
 }

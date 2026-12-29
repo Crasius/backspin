@@ -623,7 +623,10 @@ impl App {
     /// The Add-ons page; under Storage stand the add-ons of the contract before.
     fn show_addons(&mut self, page: &mut Ui, content: Rect, out: &mut PageOut) {
         self.host.start();
-        let body = host::pages::settings_head(page, content, host::list::TITLE.get());
+        let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
+        let has_addons = !self.host.places.addons().is_empty();
+        let adds = panel::page_head_in(page, band, |ui| host::list::head(ui, has_addons));
+        let body = content.with_min_y(band.bottom());
         let mut below = page.new_child(UiBuilder::new().max_rect(body));
         let now = page.input(|input| input.time);
         let (addons, settings, picked) = (&self.addons, &mut self.settings, &mut out.addons);
@@ -634,7 +637,7 @@ impl App {
             if addons.listed().is_empty() { None } else { Some(&mut before) };
         let known = self.host.places.addons();
         let shown = (known.as_slice(), self.host.places.is_known(), &self.host.state());
-        out.host = host::list::show(&mut below, shown, before);
+        out.host = host::list::show(&mut below, shown, before).or(adds);
     }
 
     /// One add-on's page (`host::details`).

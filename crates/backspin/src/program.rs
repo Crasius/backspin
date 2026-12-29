@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use backspin_contract::Blob;
 use backspin_contract::package;
-use backspin_contract::place::Subject;
+use backspin_contract::place::{Content, Subject};
+use backspin_contract::view::Node;
 
 use crate::Addon;
 use crate::action::Task;
@@ -58,7 +59,12 @@ impl<T: Addon> Program for Runs<T> {
     fn draw(&self, contribution: &str) -> Option<Draw> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         let (this, drawn) = (Rc::clone(&self.this), Rc::clone(added.drawn.as_ref()?));
-        Some(Rc::new(move |subject, handlers| drawn(&this, subject, handlers)))
+        let stands = added.stands.clone();
+        Some(Rc::new(move |subject, handlers| match (subject, &stands) {
+            (Subject::Whether, Some(stands)) if !stands(&this) => Content::Nothing,
+            (Subject::Whether, _) => Content::View(Node::default()),
+            _ => drawn(&this, subject, handlers),
+        }))
     }
 
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task> {

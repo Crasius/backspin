@@ -207,19 +207,18 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
     match target {
         Target::Page(id) => {
             let (addon, id) = id.split_once('/').unwrap_or((addon, &id));
-            let slot = app.host.slot(addon, id);
-            let is_there = !pages::is_gone(&app.host, slot);
+            let is_there = pages::named(&app.host, (addon, id)).is_some();
             if is_there {
+                let slot = app.host.slot(addon, id);
                 actions::navigate(app, ctx, Move::Open(Page::Own(slot)));
             }
             is_there
         }
         Target::Settings(id) => {
-            let slot = app.host.slot(addon, if id == addon { "" } else { &id });
-            let page = if pages::is_gone(&app.host, slot) {
-                Page::OneAddon(app.host.slot(addon, ""))
+            let page = if pages::named(&app.host, (addon, &id)).is_some() {
+                Page::OwnSettings(app.host.slot(addon, &id))
             } else {
-                Page::OwnSettings(slot)
+                Page::OneAddon(app.host.slot(addon, ""))
             };
             actions::navigate(app, ctx, Move::Open(page));
             true

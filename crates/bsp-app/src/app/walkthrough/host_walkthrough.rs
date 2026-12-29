@@ -306,6 +306,29 @@ fn the_recorder_looks_again_when_an_add_on_without_a_game_needs_its_host() {
     }
 }
 
+/// Regression: each name an add-on made up stayed for good, and so did each game it once drew.
+#[test]
+fn what_an_add_on_names_once_is_not_kept_for_good() {
+    let art = |game: &str| Kind::Picture(Picture::Game(game.to_owned())).into();
+    let host = FakeHost::new(fake::addons()).with_view("matches/matches", art("no-such-game"));
+    let mut stage = start("host-names", &host, &UiState::default());
+    let slots = stage.harness.state().host.slots();
+    for ask in 0..3 {
+        let op = Op::Open(Target::Page(format!("matches/none-{ask}")));
+        host.say(FromHost::Ask { ask, addon: "matches".to_owned(), op });
+        stage.settle();
+    }
+    assert_eq!(stage.harness.state().host.slots(), slots, "a page nobody has");
+
+    click(&mut stage, Role::Tab, "Match history");
+    assert_eq!(stage.harness.state().pictures.games(), 1);
+    stage.open(Page::Library);
+    for _ in 0..100 {
+        stage.harness.step();
+    }
+    assert_eq!(stage.harness.state().pictures.games(), 0, "nobody draws it any more");
+}
+
 #[test]
 fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     let host = host();

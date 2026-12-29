@@ -268,7 +268,32 @@ impl Node {
             | Kind::Tabs { choices, .. } => {
                 words.extend(choices.iter().map(|choice| choice.label.as_str()));
             }
-            _ => {}
+            Kind::Nothing
+            | Kind::Row
+            | Kind::Column
+            | Kind::Wrap
+            | Kind::Grid { .. }
+            | Kind::Table
+            | Kind::Stack
+            | Kind::Split { .. }
+            | Kind::Scroll
+            | Kind::Card
+            | Kind::Spacer
+            | Kind::Divider
+            | Kind::ShownCount
+            | Kind::Icon(_)
+            | Kind::Picture(_)
+            | Kind::Progress(_)
+            | Kind::Skeleton
+            | Kind::Qr(_)
+            | Kind::Drawing(_)
+            | Kind::Number { .. }
+            | Kind::Slider { .. }
+            | Kind::Shelf { .. }
+            | Kind::List { .. }
+            | Kind::Clips { .. }
+            | Kind::Player(_)
+            | Kind::Region { .. } => {}
         }
         for child in &self.children {
             child.collect_words(words);

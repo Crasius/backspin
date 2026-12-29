@@ -162,7 +162,36 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             true
         }
         Kind::Drawing(own) => return drawing(own, level, size),
-        _ => true,
+        Kind::Nothing
+        | Kind::Row
+        | Kind::Column
+        | Kind::Wrap
+        | Kind::Grid { .. }
+        | Kind::Table
+        | Kind::Stack
+        | Kind::Scroll
+        | Kind::Card
+        | Kind::Section { .. }
+        | Kind::Setting { .. }
+        | Kind::Spacer
+        | Kind::Divider
+        | Kind::ShownCount
+        | Kind::Icon(_)
+        | Kind::Picture(_)
+        | Kind::Chip { .. }
+        | Kind::Stat { .. }
+        | Kind::Skeleton
+        | Kind::Empty { .. }
+        | Kind::Button { .. }
+        | Kind::Link { .. }
+        | Kind::Toggle { .. }
+        | Kind::Check { .. }
+        | Kind::Opener { .. }
+        | Kind::Finder { .. }
+        | Kind::Item { .. }
+        | Kind::Shelf { .. }
+        | Kind::Tick { .. }
+        | Kind::Board { .. } => true,
     };
     if is_sound { Ok(()) } else { Err(Refused::Broken) }
 }

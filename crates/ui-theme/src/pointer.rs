@@ -31,13 +31,17 @@ pub struct Outside {
 impl Outside {
     /// This frame's, from `ctx`.
     pub fn read(ctx: &Context) -> Self {
-        // From the events: a click that began and ended within one frame has no origin any more.
+        // From the events too: a click that began and ended within one frame has no origin any more,
+        // and a listening key field has taken the events when it asks.
         let press = |event: &Event| match event {
             Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
             _ => None,
         };
-        let (press, has_focus) =
-            ctx.input(|input| (input.events.iter().find_map(press), input.focused));
+        let (press, has_focus) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            let origin = pointer.any_pressed().then(|| pointer.press_origin()).flatten();
+            (origin.or_else(|| input.events.iter().find_map(press)), input.focused)
+        });
         Self { press, is_frame_pressed: caption::was_pressed(ctx), has_focus }
     }
 

@@ -351,6 +351,8 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
         stage.settle();
         shoot(&mut stage, "host-keys");
     }
+    stage.harness.get_by_role_and_label(Role::Button, "Do the second").scroll_to_me();
+    stage.settle();
     click(&mut stage, Role::Button, "Do the second");
     press(&mut stage, both, Key::M);
     assert!(used(&stage, "Do the second"), "the user's choice comes first");

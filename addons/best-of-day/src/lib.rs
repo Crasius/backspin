@@ -48,7 +48,7 @@ impl BestOfDay {
         let all = settings::<Prefs>().stretches(&day);
         // The best of one is no news.
         let is_best = day.len() > 1 && kit_moments::best(&all)?.clip == clip.id;
-        is_best.then(|| CardFace::badge(badge(Icon::TROPHY).hint(t!("best_of_day"))))
+        is_best.then(|| CardFace::new().badge(badge(Icon::TROPHY).hint(t!("best_of_day"))))
     }
 
     async fn make_today(&self) -> Result {

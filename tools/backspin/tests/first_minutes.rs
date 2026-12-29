@@ -6,20 +6,21 @@ use std::process::Command;
 
 /// Runs the tool as an author does; its words.
 fn backspin(here: &Path, args: &[&str]) -> String {
-    let (is_well, words) = said(here, args);
-    assert!(is_well, "backspin {}:\n{words}", args.join(" "));
+    let (is_fine, words) = ends(here, args);
+    assert!(is_fine, "backspin {}:\n{words}", args.join(" "));
     words
 }
 
 /// The same for what is wrong.
 fn refused(here: &Path, args: &[&str]) -> String {
-    let (is_well, words) = said(here, args);
-    assert!(!is_well, "backspin {} found nothing:\n{words}", args.join(" "));
+    let (is_fine, words) = ends(here, args);
+    assert!(!is_fine, "backspin {} found nothing:\n{words}", args.join(" "));
     words
 }
 
+/// Whether it was fine, and its words.
 #[expect(clippy::disallowed_methods, reason = "a test waits for what it starts")]
-fn said(here: &Path, args: &[&str]) -> (bool, String) {
+fn ends(here: &Path, args: &[&str]) -> (bool, String) {
     let mut tool = Command::new(env!("CARGO_BIN_EXE_cargo-backspin"));
     tool.args(args).current_dir(here).env_remove("BACKSPIN_CALLED");
     // All of them share what they build.
@@ -58,4 +59,19 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
     assert!(here.join("my-colors/packed/my-colors/addon.json").is_file());
+
+    // One with a fault is told, and holds up no other.
+    let own = here.join("my-page");
+    std::fs::create_dir_all(own.join("bad-colors")).unwrap();
+    std::fs::write(own.join("bad-colors/addon.json"), "{").unwrap();
+    let (is_fine, words) = ends(&own, &["pack", "--all", "--to", "again"]);
+    assert!(!is_fine && words.contains("no package of bad-colors"), "{words}");
+    assert!(own.join("again/my-page/addon.wasm").is_file());
+
+    let manifest = std::fs::read_to_string(own.join("Cargo.toml")).unwrap();
+    let icon = manifest.lines().find(|line| line.starts_with("icon")).unwrap();
+    let manifest = manifest.replace(icon, "icon = \"trofy\"");
+    std::fs::write(own.join("Cargo.toml"), manifest).unwrap();
+    let (is_fine, words) = ends(&own, &["test"]);
+    assert!(!is_fine && words.contains("no icon `trofy`; near: trophy"), "{words}");
 }

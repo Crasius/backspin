@@ -26,7 +26,7 @@ use backspin_contract::op::{Fault, FaultKind, host_of};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Place};
 use backspin_contract::storage::{SIGNS, Storage as Said, StorageOp, StorageState, Target};
-use backspin_contract::{Blob, decode};
+use backspin_contract::{Blob, answer, decode};
 use bsp_addon_kit::copies::own::{FilmStrip, film_strip};
 use bsp_addon_kit::export::{Exporter, Program};
 use bsp_addon_kit::pacing::Pacing;
@@ -414,7 +414,7 @@ impl Core {
         let work = Work::new(key.clone(), Arc::clone(&cancel), events.clone(), library);
         let stopped = Arc::clone(&stop);
         work.on_cancel(move || stopped.stop());
-        let told = Arc::new(move |part: f32| work.progress(&part));
+        let told = Arc::new(move |part: f32| work.progress(answer::PART, &part));
         let answer = Box::new(move |result| {
             let _ending = events.send(Event::Finished { key, result });
         });
@@ -444,7 +444,7 @@ impl Core {
         let caller = Caller::Storage(answer);
         let provides = |own: &super::Own| own.package.setup.provides.iter().any(|own| own == SIGNS);
         if self.addons.get(id).is_some_and(provides) {
-            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args);
+            return self.ask_addon(caller, id, SIGNS.to_owned(), method, args, 0);
         }
         let text = "This add-on signs no addresses";
         self.returned(caller, Err(fault(FaultKind::Failed, text)));

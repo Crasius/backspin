@@ -84,7 +84,7 @@ impl Discord {
     fn card(&self, clip: &Clip) -> Option<CardFace> {
         let sent = clip.fact::<Sent>()?;
         let hint = t!("sent_on", day = sent.at.day().name());
-        Some(CardFace::badge(badge(Icon::ARROW_SQUARE_OUT).hint(hint)))
+        Some(CardFace::new().badge(badge(Icon::ARROW_SQUARE_OUT).hint(hint)))
     }
 }
 

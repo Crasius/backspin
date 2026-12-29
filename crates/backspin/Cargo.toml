@@ -16,3 +16,8 @@ backspin-macros.workspace = true
 backspin-words.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+quote = "1"
+# Reads the source for `docs/addons/reference.md`.
+syn = { version = "2", features = ["full"] }

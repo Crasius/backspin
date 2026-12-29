@@ -14,8 +14,9 @@
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
-use backspin_contract::Blob;
+use backspin_contract::clip::Span;
 use backspin_contract::op::{Body, FormFile, HttpReply, HttpRequest, Op, host_of};
+use backspin_contract::{Blob, answer};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -41,6 +42,12 @@ impl Address for &str {
 impl Address for String {
     fn into_address(self) -> (String, Option<Secret>) {
         (self, None)
+    }
+}
+
+impl Address for &String {
+    fn into_address(self) -> (String, Option<Secret>) {
+        (self.clone(), None)
     }
 }
 
@@ -114,6 +121,13 @@ impl Request {
         self
     }
 
+    /// How long the server may take to begin its answer, 30 seconds unless you say something else:
+    /// `.timeout(secs(3))` for a program on this PC that may not be there.
+    pub fn timeout(mut self, longest: Span) -> Self {
+        self.asked.timeout = Some(longest);
+        self
+    }
+
     /// Sends a value as JSON.
     pub fn json(mut self, value: &impl Serialize) -> Self {
         match serde_json::to_vec(value) {
@@ -176,7 +190,7 @@ impl Request {
         } else {
             t!("http.the_server").to_owned()
         };
-        let sent = run::work::<HttpReply>(Op::Http(self.asked));
+        let sent = run::work(Op::Http(self.asked), answer::REPLY);
         let reply = Reply(sent.with_progress(self.shown).await?);
         if !self.takes_any_status && reply.status() >= 400 {
             let answer = Error::new(reply.text());

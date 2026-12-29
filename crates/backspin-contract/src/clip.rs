@@ -77,6 +77,18 @@ pub struct Time(pub i64);
 #[serde(transparent)]
 pub struct Span(pub i64);
 
+impl Time {
+    /// Milliseconds since the Unix epoch, as most web services write a time.
+    pub const fn millis(self) -> i64 {
+        self.0
+    }
+
+    /// Whole seconds since the Unix epoch.
+    pub const fn secs(self) -> i64 {
+        self.0.div_euclid(1000)
+    }
+}
+
 impl Span {
     pub const fn millis(self) -> i64 {
         self.0

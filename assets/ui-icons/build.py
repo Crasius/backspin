@@ -182,6 +182,10 @@ ICONS = {
     "microphone": rect(8.5, 2.5, 7, 12, 3.5) + p("M5.5 11.5a6.5 6.5 0 0 0 13 0 M12 18v3.25", LINE25),
     "microphone_slash": slashed(rect(8.5, 2.5, 7, 12, 3.5)
                                 + p("M5.5 11.5a6.5 6.5 0 0 0 13 0 M12 18v3.25", LINE25)),
+    "music_note": p("M8.5 17.5V6.5l10-2.5v11.25", LINE25) + p("M8.5 6.5l10-2.5v3.5l-10 2.5z", SOFT1)
+                  + disc(6.25, 17.75, 3.5) + disc(16.25, 15.5, 3.5),
+    "headphones": p("M4.75 15v-2.75a7.25 7.25 0 0 1 14.5 0V15", LINE25)
+                  + rect(2.5, 13.25, 5.25, 8, 1.75) + rect(16.25, 13.25, 5.25, 8, 1.75),
     # Window and view.
     "corners_out": p("M3 3h7.5L3 10.5z M21 3v7.5L13.5 3z M21 21h-7.5l7.5-7.5z M3 21v-7.5l7.5 7.5z",
                      SOFT1),

@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::clip::{Clip, ClipId, Span, Time};
+use crate::clip::{Clip, ClipId, Span, Time, secs};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::{Permission, is_host};
 use crate::storage::{SignIn, StorageOp, StorageState};
@@ -134,10 +134,11 @@ pub struct Query {
     pub limit: Option<u32>,
 }
 
-/// Work the host does for an add-on. What each answers with is written beside it.
+/// Work the host does for an add-on. What each answers with is written beside it, by its name in
+/// [`crate::answer`]; the others answer with nothing once they are done.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Op {
-    /// Nothing, after a while.
+    /// After a while.
     Sleep(Span),
 
     // Its own data.
@@ -150,15 +151,14 @@ pub enum Op {
         game: Option<String>,
         value: Blob,
     },
-    /// Asks the user for a secret in a dialog of the app, or sets one from a field. Nothing.
+    /// Asks the user for a secret in a dialog of the app, or sets one from a field.
     SetSecret {
         name: String,
         value: Option<String>,
     },
     /// Has the user sign in to a service in the browser; the secret of that name is set then.
-    /// Nothing.
     SignIn(SignIn),
-    /// Ends a sign-in at the service and forgets it here. Nothing.
+    /// Ends a sign-in at the service and forgets it here.
     SignOut {
         secret: String,
     },
@@ -172,43 +172,43 @@ pub enum Op {
     Clips(ClipOp),
 
     // The world outside.
-    /// [`HttpReply`]
+    /// [`answer::REPLY`](crate::answer::REPLY)
     Http(HttpRequest),
-    /// A file of a declared folder ([`Permission::Files`]). [`Blob`]
+    /// A file of a declared folder ([`Permission::Files`]). [`answer::FILE`](crate::answer::FILE)
     ReadFile {
         root: String,
         path: String,
     },
-    /// The names in a declared folder. `Vec<String>`
+    /// The names in a declared folder. [`answer::NAMES`](crate::answer::NAMES)
     ListFiles {
         root: String,
         path: String,
     },
-    /// Serves one clip on the home network until the ticket is dropped. First an [`Offer`] as
-    /// progress, then, when it was fetched once, nothing.
+    /// Serves one clip on the home network until the ticket is dropped. First
+    /// [`answer::OFFER`](crate::answer::OFFER) as progress; it is done when it was fetched once.
     Offer {
         file: Media,
         title: String,
     },
 
     // The user.
-    /// `bool`
+    /// Done when the user said yes; [`FaultKind::Declined`] otherwise.
     Confirm {
         title: String,
         text: String,
         yes: String,
         is_danger: bool,
     },
-    /// A quiet line at the edge of the window. Nothing.
+    /// A quiet line at the edge of the window.
     Tell {
         text: String,
         is_error: bool,
         opens: Option<Target>,
     },
-    /// Opens something. Nothing.
+    /// Opens something.
     Open(Target),
     Copy(String),
-    /// `Option<String>`, the folder the user picked.
+    /// The folder the user picks. [`answer::FOLDER`](crate::answer::FOLDER)
     PickFolder {
         title: String,
     },
@@ -252,6 +252,10 @@ pub enum Op {
         interface: String,
         method: String,
         args: Blob,
+        /// The types of its arguments and of its result as one number, so that two sides that were
+        /// built for different ones notice; 0 when the caller does not say.
+        #[serde(default, skip_serializing_if = "is_default")]
+        shape: u64,
     },
 }
 
@@ -322,6 +326,14 @@ pub struct HttpRequest {
     /// for a program that signs its own. Refused for any other host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// How long the server may take to begin its answer once it has the whole request;
+    /// [`HttpRequest::WAIT`] when nothing is said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<Span>,
+}
+
+impl HttpRequest {
+    pub const WAIT: Span = secs(30);
 }
 
 /// What a request sends. A clip's file is read and sent by the host and never enters the add-on.
@@ -499,6 +511,7 @@ pub struct Fault {
     pub text: String,
 }
 
+/// Why an operation did not work, for code that goes on another way then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FaultKind {
     /// The add-on has no permission for it.

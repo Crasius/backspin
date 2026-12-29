@@ -7,6 +7,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 | This page | From nothing to an add-on in your Backspin, in five minutes |
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
+| [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
 | [games.md](games.md) | What each game writes on its clips, and how you read it |
 | [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |
 | [languages.md](languages.md) | Your words in English, German and Spanish |
@@ -33,7 +34,7 @@ This is all of it:
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct ClipGoal {
+pub struct ClipGoal {
     /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
     goal: Saved<Goal>,
 }

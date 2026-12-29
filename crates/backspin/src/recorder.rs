@@ -6,10 +6,10 @@
 //! // ... it goes on until `recording` is dropped
 //! ```
 
-use backspin_contract::Blob;
 use backspin_contract::clip::{Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{Happened, Op, RecorderOp};
+use backspin_contract::{Blob, answer};
 
 use crate::clips::Fact;
 use crate::error::Result;
@@ -49,7 +49,7 @@ impl Recording {
 pub async fn record(run: &GameRun, title: impl Into<String>) -> Result<Recording> {
     let order = RecorderOp::Record { run: run.id, title: title.into() };
     let mut ask = run::work_only(Op::Recorder(order));
-    if ask.progress::<bool>().await.is_some() {
+    if ask.progress(answer::RECORDS).await.is_some() {
         return Ok(Recording(ask));
     }
     ask.await?;

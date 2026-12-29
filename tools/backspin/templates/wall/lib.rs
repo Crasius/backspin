@@ -6,7 +6,7 @@ use backspin::prelude::*;
 const GAME: &str = "cs2";
 
 #[derive(Default)]
-struct MyAddon;
+pub struct MyAddon;
 
 impl Addon for MyAddon {
     /// What it adds to Backspin. Nothing runs here; it is asked once, when the package is made.

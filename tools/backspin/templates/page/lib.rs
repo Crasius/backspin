@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct MyAddon {
+pub struct MyAddon {
     /// `Saved` is still there tomorrow. A view that reads it is drawn again when it changes.
     goal: Saved<Goal>,
 }

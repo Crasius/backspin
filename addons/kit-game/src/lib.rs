@@ -27,7 +27,7 @@ use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use backspin::contract::{Blob, decode, encode};
+use backspin::contract::{Blob, encode};
 use backspin::interface::{Interface, Provide};
 use backspin::prelude::*;
 use bsp_integration::{Game, GameAnswer, GameAsk, LogLine, Running, StatsRun};
@@ -40,7 +40,7 @@ pub const METHOD: &str = "ask";
 
 /// Asks the add-on of a game what the recorder asks it, from another add-on or a test.
 pub async fn ask(ask: GameAsk) -> Result<GameAnswer> {
-    backspin::interface::call(NAME, METHOD, ask).await
+    backspin::interface::call(NAME, METHOD, 0, ask).await
 }
 
 /// Brings `game` with its facts and its code.
@@ -164,14 +164,14 @@ impl Interface for Asked {
 impl<T: 'static> Provide<T> for Asked {
     fn serve(
         this: Rc<T>,
-        method: &str,
-        args: Blob,
+        asked: backspin::interface::Asked,
     ) -> Option<Pin<Box<dyn Future<Output = Result<Blob>>>>> {
-        if method != METHOD {
+        if asked.method != METHOD {
             return None;
         }
         Some(Box::pin(async move {
-            let ask: GameAsk = decode(&args.0).map_err(|error| Error::new(error.to_string()))?;
+            // The recorder asks too, which knows no shape.
+            let ask: GameAsk = asked.read(0)?;
             Ok(Blob(encode(&inject::<Reader>().answer(&*this, ask))))
         }))
     }

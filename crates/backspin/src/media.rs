@@ -14,10 +14,10 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 
-use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, ClipId, Span};
 use backspin_contract::op::{Compose, Cover, Media, MediaOp, Op, Part, Samples, Track};
 use backspin_contract::view::Picture;
+use backspin_contract::{Blob, answer};
 
 use crate::error::{Error, Result};
 use crate::jobs::Progress;
@@ -106,7 +106,7 @@ impl Video {
         if self.compose.parts.is_empty() {
             return Err(Error::new(t!("no.parts")));
         }
-        let made = run::work(Op::Media(MediaOp::Compose(self.compose)));
+        let made = run::work(Op::Media(MediaOp::Compose(self.compose)), answer::CLIP);
         made.with_progress(self.shown).await
     }
 }
@@ -191,8 +191,9 @@ impl IntoFuture for Portable {
     fn into_future(self) -> Self::IntoFuture {
         let Self { clip, max_height, max_bytes, shown } = self;
         let made = MediaOp::Portable { clip, max_height, max_bytes };
+        let made = run::work(Op::Media(made), answer::MEDIA);
         Box::pin(async move {
-            let media = run::work(Op::Media(made)).with_progress(shown).await?;
+            let media = made.with_progress(shown).await?;
             let held = match &media {
                 Media::Temp(name) => {
                     Some(Rc::new(Made { name: name.clone(), runtime: run::current() }))
@@ -276,7 +277,7 @@ impl Sound {
     async fn read(&self, from: u64, count: usize) -> Result<Samples> {
         let count = u32::try_from(count).unwrap_or(u32::MAX);
         let read = MediaOp::ReadSound { clip: self.clip, track: self.track, from, count };
-        run::work(Op::Media(read)).await
+        run::work(Op::Media(read), answer::SOUND).await
     }
 }
 
@@ -320,8 +321,8 @@ impl<F: FnMut(&mut [f32])> Changed<F> {
             }
         }
         let title = title.into();
-        run::work(Op::Media(MediaOp::CopyWithSound { clip: own.clip, track: own.track, title }))
-            .await
+        let copy = MediaOp::CopyWithSound { clip: own.clip, track: own.track, title };
+        run::work(Op::Media(copy), answer::CLIP).await
     }
 }
 

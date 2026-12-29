@@ -95,9 +95,9 @@ impl<G: MatchGame> Matches<G> {
             }
             None => join([of.who.name.clone(), of.result().unwrap_or_default()]),
         };
-        let face = CardFace::line(line).with_picture(self.face(&of.who));
+        let face = CardFace::new().line(line).picture(self.face(&of.who));
         Some(match self.title(clip, &kills) {
-            Some(title) => face.with_title(title),
+            Some(title) => face.title(title),
             None => face,
         })
     }

@@ -114,6 +114,10 @@ pub struct Contribution {
     /// Only for clips with this track of sound ([`Clip::tracks`]). The app checks it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_track: Option<Track>,
+    /// A wall tool that is only there while the user narrows the wall with the app's filter
+    /// ([`WallFilter`]). The app checks it too; the search is no filter.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub needs_filter: bool,
     /// Only for one clip, not for a selection of several.
     #[serde(default, skip_serializing_if = "is_default")]
     pub one_clip: bool,
@@ -144,6 +148,7 @@ impl Contribution {
             order: 0,
             needs_video: false,
             needs_track: None,
+            needs_filter: false,
             one_clip: false,
             asks: false,
             runs: false,

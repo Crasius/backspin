@@ -32,3 +32,6 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }

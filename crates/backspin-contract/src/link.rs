@@ -214,7 +214,8 @@ pub enum FromHost {
         addon: String,
         what: String,
         text: String,
-        /// The cause, for whoever develops the add-on; empty where `text` says it all.
+        /// Everything that led to it, for `backspin dev`; empty when there is no more to say.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         detail: String,
     },
     /// A line an add-on wrote, for `backspin dev`.

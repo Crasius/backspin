@@ -21,21 +21,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::encode;
 use backspin_contract::link::{About, FromHost, ToHost, Who};
-use backspin_contract::op::{Op, Target};
+use backspin_contract::op::{Fault, Media, MediaOp, Op, Target};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::Place as Where;
-use bsp_host::{Host, Seams, StudioWork};
+use backspin_contract::{Blob, decode, encode};
+use bsp_host::{Host, Librarian, Library, MediaWork, Pictures, Seams, StudioWork, Work};
 use bsp_media::Mp4File;
 use bsp_media::sound::SoundReader;
 use bsp_model::clip::{AudioTrackKind, ClipKind, VideoCodec};
+use bsp_store::AppPaths;
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::packages::{Choice, Choices};
 use bsp_wasm::Limits;
 use serde_json::{Value, json};
 use support::{App, Place};
 
+/// The name the copy for a phone stays under.
+const COPY: &str = "for-a-phone";
 /// Eight in the evening of 28 December 2026.
 const EVENING: i64 = 1_798_488_000_000;
 /// The length of each clip and when somebody falls in it, in milliseconds.
@@ -47,6 +50,7 @@ fn repository() -> PathBuf {
 }
 
 /// The clips' videos, drawn once and kept for the next run.
+#[expect(clippy::disallowed_methods, reason = "a test has nothing to do before they are there")]
 fn videos() -> Vec<PathBuf> {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("evening");
     let videos: Vec<PathBuf> =
@@ -95,6 +99,33 @@ fn play(place: &Place) {
     }
 }
 
+/// The studio, of which each copy to share is kept: the add-on's own goes once it has no use for it.
+struct Watched(StudioWork);
+
+impl MediaWork for Watched {
+    fn begin(&mut self, paths: AppPaths, library: Library, desk: Librarian, pictures: Pictures) {
+        self.0.begin(paths, library, desk, pictures);
+    }
+
+    fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
+        let is_copy = matches!(op, MediaOp::Portable { .. });
+        let made = self.0.run(op, work)?;
+        if is_copy {
+            let Ok(Media::Temp(name)) = decode(&made.0) else { panic!("{made:?}") };
+            keep(&self.0.temp_file(work.addon(), &name).unwrap().0, COPY);
+        }
+        Ok(made)
+    }
+
+    fn temp_file(&self, addon: &str, name: &str) -> Option<(PathBuf, Vec<ClipId>)> {
+        self.0.temp_file(addon, name)
+    }
+
+    fn forget(&self, addon: &str) {
+        self.0.forget(addon);
+    }
+}
+
 /// The add-on `id` in a host with the evening, just after its menu entry was picked for `clips`.
 struct Picked {
     place: Place,
@@ -114,10 +145,11 @@ fn pick(id: &str, entry: &Where, clips: &[u128]) -> Picked {
     choices.addons.insert(id.to_owned(), choice);
     choices.save(&place.paths).unwrap();
     let host = PathBuf::from(env!("CARGO_BIN_EXE_backspin-host"));
-    let media = Box::new(StudioWork::new(host.with_file_name("backspin-recorder.exe")));
+    let studio = StudioWork::new(host.with_file_name("backspin-recorder.exe"));
+    let media = Box::new(Watched(studio));
     let host = place.host(Limits::default(), Seams { media, ..Seams::default() });
     let app = place.app(Who::App);
-    app.switch(id, true);
+    app.start(id);
     let added = package.setup.contributions.iter().find(|own| own.place == *entry).unwrap();
     app.send(ToHost::Run {
         addon: id.to_owned(),
@@ -147,10 +179,15 @@ impl Picked {
     }
 }
 
+/// Where a video that was made stays.
+fn kept(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("made").join(format!("{name}.mp4"))
+}
+
 fn keep(video: &Path, name: &str) {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("made");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::copy(video, folder.join(format!("{name}.mp4"))).unwrap();
+    let to = kept(name);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::copy(video, to).unwrap();
 }
 
 fn markers(entry: &ClipEntry) -> Vec<i64> {
@@ -218,14 +255,11 @@ fn a_cleaned_microphone_is_quiet_between_words_and_the_game_stays() {
 #[test]
 #[ignore = "gpu: the export worker, and the modules of addons/ (module doc)"]
 fn a_phone_gets_a_copy_it_can_play() {
+    let copy = kept(COPY);
+    let _none = std::fs::remove_file(&copy);
     let picked = pick("send-to-phone", &Where::ClipMenu, &[3]);
     // The copy is made before the add-on offers it, which it may not here.
     picked.app.until(|notice| matches!(notice, FromHost::Failed { .. }).then_some(()));
-    let folder = picked.place.paths.studio_dir().join("send-to-phone");
-    let files = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path());
-    let copy = files.into_iter().find(|file| file.extension().is_some_and(|own| own == "mp4"));
-    let copy = copy.expect("a copy");
-    keep(&copy, "for-a-phone");
     let file = Mp4File::open(&copy).unwrap();
     assert_eq!(file.tracks().len(), 2, "a picture and one track of sound");
     let config = &file.tracks()[0].spec.as_video().unwrap().config;

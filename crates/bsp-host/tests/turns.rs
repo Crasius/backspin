@@ -377,13 +377,16 @@ struct Copies {
     ends: Arc<Mutex<Receiver<()>>>,
 }
 
+/// What [`Copies`] says when a file is given back.
+const GIVEN_BACK: ClipId = ClipId(0);
+
 impl MediaWork for Copies {
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
-        let MediaOp::Portable { clip, .. } = op else { return Ok(Blob::default()) };
+        let clip = if let MediaOp::Portable { clip, .. } = op { clip } else { GIVEN_BACK };
         assert!(self.began.send(clip).is_ok());
         if clip == ClipId(1) {
             work.await_cancel();
-        } else {
+        } else if clip != GIVEN_BACK {
             assert!(self.ends.lock().is_ok_and(|ends| ends.recv().is_ok()));
         }
         Ok(Blob::default())
@@ -450,12 +453,13 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
         let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
         does(ticket, Op::Media(op))
     };
-    let module = Module::new(setup()).on("Show", "", vec![copy(1, 1), shown()]).on(
-        "Act",
-        "",
-        vec![copy(2, 2)],
-    );
-    place.package("own", &module.made(), Some(setup()));
+    let give_back = does(3, Op::Media(MediaOp::GiveBack { name: "copy".to_owned() }));
+    let setup = Setup { listens: vec![topic::GAME_STARTED.to_owned()], ..reader() };
+    let module = Module::new(setup.clone())
+        .on("Show", "", vec![copy(1, 1), shown()])
+        .on("Act", "", vec![copy(2, 2)])
+        .on("Event", "", vec![give_back]);
+    place.package("own", &module.made(), Some(setup));
     let ((began, begins), (ends, is_over)) = (channel(), channel());
     let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
     let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
@@ -466,6 +470,7 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
     assert_eq!(begins.recv().unwrap(), ClipId(1));
 
     recorder.send(ToHost::Running(vec![run(1, 0)]));
+    assert_eq!(begins.recv().unwrap(), GIVEN_BACK, "this costs the game nothing");
     app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();

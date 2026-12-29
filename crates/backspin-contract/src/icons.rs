@@ -57,6 +57,7 @@ impl Icon {
     pub const GRAPHICS_CARD: Self = Self(Cow::Borrowed("graphics_card"));
     pub const HANDSHAKE: Self = Self(Cow::Borrowed("handshake"));
     pub const HARD_DRIVES: Self = Self(Cow::Borrowed("hard_drives"));
+    pub const HEADPHONES: Self = Self(Cow::Borrowed("headphones"));
     pub const IMAGE: Self = Self(Cow::Borrowed("image"));
     pub const INFO: Self = Self(Cow::Borrowed("info"));
     pub const KEYBOARD: Self = Self(Cow::Borrowed("keyboard"));
@@ -70,6 +71,7 @@ impl Icon {
     pub const MOMENTS: Self = Self(Cow::Borrowed("moments"));
     pub const MONITOR: Self = Self(Cow::Borrowed("monitor"));
     pub const MOUSE: Self = Self(Cow::Borrowed("mouse"));
+    pub const MUSIC_NOTE: Self = Self(Cow::Borrowed("music_note"));
     pub const PALETTE: Self = Self(Cow::Borrowed("palette"));
     pub const PAUSE: Self = Self(Cow::Borrowed("pause"));
     pub const PENCIL_SIMPLE: Self = Self(Cow::Borrowed("pencil_simple"));
@@ -160,6 +162,7 @@ pub const ALL: &[Icon] = &[
     Icon::GRAPHICS_CARD,
     Icon::HANDSHAKE,
     Icon::HARD_DRIVES,
+    Icon::HEADPHONES,
     Icon::IMAGE,
     Icon::INFO,
     Icon::KEYBOARD,
@@ -173,6 +176,7 @@ pub const ALL: &[Icon] = &[
     Icon::MOMENTS,
     Icon::MONITOR,
     Icon::MOUSE,
+    Icon::MUSIC_NOTE,
     Icon::PALETTE,
     Icon::PAUSE,
     Icon::PENCIL_SIMPLE,

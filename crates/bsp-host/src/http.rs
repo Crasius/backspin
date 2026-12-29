@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer};
 use bsp_cloud::http::{Line, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
@@ -188,7 +188,8 @@ impl Address {
 struct Content {
     pieces: Vec<Piece>,
     length: u64,
-    content_type: Option<String>,
+    /// Its content type, where it has one of its own.
+    kind: Option<String>,
     /// The clips in it, and how many bytes of them.
     clips: Vec<ClipId>,
     of_clips: u64,
@@ -201,13 +202,8 @@ enum Piece {
 
 impl Content {
     fn of(body: Body, media: &dyn MediaWork, work: &Work) -> Result<Self, Fault> {
-        let mut own = Self {
-            pieces: Vec::new(),
-            length: 0,
-            content_type: None,
-            clips: Vec::new(),
-            of_clips: 0,
-        };
+        let mut own =
+            Self { pieces: Vec::new(), length: 0, kind: None, clips: Vec::new(), of_clips: 0 };
         match body {
             Body::None => {}
             Body::Bytes(Blob(bytes)) => own.bytes(bytes),
@@ -268,7 +264,7 @@ impl Content {
             self.bytes(b"\r\n".to_vec());
         }
         self.bytes(format!("--{border}--\r\n").into_bytes());
-        self.content_type = Some(format!("multipart/form-data; boundary={border}"));
+        self.kind = Some(format!("multipart/form-data; boundary={border}"));
         Ok(())
     }
 }
@@ -349,7 +345,7 @@ impl<'a> Reader<'a> {
         if hundredth > self.told {
             self.told = hundredth;
             #[expect(clippy::cast_precision_loss, reason = "at most 100")]
-            self.work.progress(&(hundredth as f32 / 100.0));
+            self.work.progress(answer::PART, &(hundredth as f32 / 100.0));
         }
     }
 }
@@ -411,7 +407,7 @@ pub(crate) fn send(
         let Some((_, location)) =
             location.filter(|_| matches!(reply.status, 301..=303 | 307 | 308))
         else {
-            return Ok(Blob(encode(&reply)));
+            return Ok(answer::REPLY.write(&reply));
         };
         let next = Address::read(&address.on(location))?;
         if next.origin() != address.origin() {
@@ -466,7 +462,7 @@ fn once(
     for (name, value, _) in &filled.headers {
         head = head.header(name.as_str(), value.as_str());
     }
-    if let Some(kind) = &content.content_type {
+    if let Some(kind) = &content.kind {
         head = head.header("content-type", kind.as_str());
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");
@@ -558,7 +554,7 @@ fn on_this_pc(filled: &Filled, root: &str, own: &Own, work: &Work) -> Result<Blo
         }
         Err(error) => return Err(fault(FaultKind::Failed, error.to_string())),
     };
-    Ok(Blob(encode(&HttpReply { status, headers: Vec::new(), body: Blob(body) })))
+    Ok(answer::REPLY.write(&HttpReply { status, headers: Vec::new(), body: Blob(body) }))
 }
 
 #[cfg(test)]

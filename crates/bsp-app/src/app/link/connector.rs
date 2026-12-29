@@ -159,9 +159,9 @@ pub(super) struct Connector {
 
 impl Connector {
     /// Looks, hands the client over and waits for the UI's next request, until the app closes.
-    /// The first look starts the recorder when no pipe answers.
+    /// The first look starts the recorder when no pipe answers, where it starts with the app.
     pub(super) fn run(mut self, controls: &Receiver<Control>) {
-        let mut plan = Plan::Start;
+        let mut plan = if self.recorder.starts_with_app { Plan::Start } else { Plan::Find };
         loop {
             let Some(client) = self.look(controls, plan) else { return };
             self.send(Report::Client(client));

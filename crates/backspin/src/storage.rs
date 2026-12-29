@@ -25,6 +25,7 @@
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
+use backspin_contract::answer;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::storage::StorageOp;
@@ -77,7 +78,7 @@ pub fn send(clips: impl IntoIterator<Item = ClipId>) {
 /// Puts the clips that lie there and are missing in this library into it; how many. Their videos
 /// stay there. How far it is stands in [`StorageState::bringing`].
 pub async fn bring_back() -> Result<u32> {
-    run::work(Op::Storage(StorageOp::BringBack)).await
+    run::work(Op::Storage(StorageOp::BringBack), answer::COUNT).await
 }
 
 /// Brings what a public link to the clip plays to a [`Signed`] place: the clip itself when browsers
@@ -111,7 +112,7 @@ impl IntoFuture for Publish {
 
     fn into_future(self) -> Self::IntoFuture {
         let op = Op::Storage(StorageOp::Publish { clip: self.clip, quality: self.quality });
-        Box::pin(run::work(op).with_progress(self.shown))
+        Box::pin(run::work(op, answer::PUBLISHED).with_progress(self.shown))
     }
 }
 
@@ -122,7 +123,7 @@ pub fn discard(published: &Published) {
 
 /// The clips of this library whose copies these files at the place are.
 pub async fn clips_of(files: Vec<String>) -> Result<Vec<(String, ClipId)>> {
-    run::work(Op::Storage(StorageOp::ClipsOf(files))).await
+    run::work(Op::Storage(StorageOp::ClipsOf(files)), answer::CLIPS_OF).await
 }
 
 /// What an add-on with a [`Signed`] place does for the app: `app.provide::<Signs>()`. An error's

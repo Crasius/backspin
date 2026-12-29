@@ -38,11 +38,11 @@ impl Layers {
         let frame = [side(picture.width()), side(picture.height())];
         let shown = self.reader.at(at_us).map_err(ExportError::Layers)?;
         for (painter, shown) in self.painters.iter_mut().zip(shown) {
-            let painted = shown.and_then(|shown| painter.paint(shown, whole, frame));
-            if let Some(painted) = painted {
-                let image = &painted.image;
+            let layer = shown.and_then(|shown| painter.paint(shown, whole, frame));
+            if let Some(layer) = layer {
+                let image = &layer.image;
                 let size = [image.width, image.height];
-                picture.blend_pixels(&image.pixels, size, painted.origin);
+                picture.blend_pixels(&image.pixels, size, layer.origin);
             }
         }
         Ok(())

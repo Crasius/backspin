@@ -1,4 +1,5 @@
 //! The floating Viewer. Clip details and overlay settings share the second card.
+//! The clip's moments stand on the time axis; their list is the add-on `moments`' own panel.
 //! Each page keeps the clip facts visible above its own scrolling content.
 //! The picture, time axis and controls keep their places throughout a direct cut.
 
@@ -26,7 +27,6 @@ use super::parts::{self, SIDE_PAD};
 use super::session::Aside;
 use super::{Stage, choice, lanes, overlay, strip, trim, video};
 use crate::logic::keys::Command;
-use crate::logic::moments;
 use crate::logic::words::Step;
 
 /// A dropdown has six points above and below it. List rows use the full target.
@@ -35,7 +35,6 @@ const HEADING: f32 = tokens::CONTROL_HEIGHT_SMALL;
 const ROW_GAP: f32 = tokens::GAP_6;
 const SEPARATOR_MARGIN: f32 = tokens::SPACE_S;
 const SPEEDS_LOOK: tabs::Segments = tabs::Segments::Toolbar;
-const MOMENT_TIME: f32 = tokens::FIELD_HEIGHT;
 const TRACK_LABEL: f32 = 76.0;
 const TRACK_GAP: f32 = tokens::SPACE_M;
 type TrackShown = (AudioTrackKind, f32, bool);
@@ -102,6 +101,9 @@ pub(super) fn detail_heading(ui: &mut Ui, title: &str) -> Rect {
     let ink = theme::palette(ui.ctx()).text_strong;
     let label = text::line(ui, title, TypeRole::Heading.font(), ink, row.width() - 2.0 * SIDE_PAD);
     let at = pos2(row.left() + SIDE_PAD, row.center().y - label.size().y / 2.0);
+    if label.elided {
+        response.on_hover_text(title);
+    }
     ui.painter().galley(at, label, ink);
     row
 }
@@ -116,10 +118,6 @@ fn playback_heading(ui: &mut Ui, title: &str) {
 }
 
 fn playback_details(ui: &mut Ui, stage: &mut Stage<'_>) {
-    if !stage.session.moments.is_empty() {
-        playback_heading(ui, t!("moments.title"));
-        moment_rows(ui, stage);
-    }
     let mix = tracks(stage);
     if !mix.is_empty() {
         playback_heading(ui, t!("viewer.mix"));
@@ -161,52 +159,6 @@ fn name(ui: &mut Ui, stage: &mut Stage<'_>, height: f32) {
         } else {
             stage.intents.push(Intent::RenameTo(session.name.text.clone()));
         }
-    }
-}
-
-fn moment_rows(ui: &mut Ui, stage: &mut Stage<'_>) {
-    let palette = theme::palette(ui.ctx());
-    let lead = moments::LEAD_IN;
-    let moments = &stage.session.moments;
-    let current = moments::current(moments, stage.player.position(), lead);
-    let height = DETAIL_ROW;
-    // Reserve all the rows in the shared column. Build the visible ones and their
-    // neighbours so keyboard focus can step across the edge of the viewport.
-    #[expect(clippy::cast_precision_loss, reason = "moment counts in a single recording")]
-    let y = |index: usize| index as f32 * height;
-    let (id, list) = ui.allocate_space(vec2(ui.available_width(), y(moments.len())));
-    let view = ui.clip_rect();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "nonnegative row offset"
-    )]
-    let row_at = |edge: f32| ((edge - list.top()) / height).max(0.0).floor() as usize;
-    let first = row_at(view.top()).saturating_sub(1);
-    let end = row_at(view.bottom()).saturating_add(2).min(moments.len());
-    for (index, moment) in moments.iter().enumerate().take(end).skip(first) {
-        let rect =
-            Rect::from_min_size(list.left_top() + vec2(0.0, y(index)), vec2(list.width(), height));
-        let response = ui.interact(rect, id.with(index), Sense::click());
-        let is_current = current == Some(index);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &moment.name));
-        ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(is_current));
-        if response.clicked() {
-            stage.intents.push(Intent::Seek(moment.landing(lead)));
-        }
-        let ground = if is_current { palette.field } else { Color32::TRANSPARENT };
-        let fill = ui_widgets::layout::row::state_fill(ui, &response, ground);
-        ui.painter().rect_filled(rect, 0, fill);
-        let font = TypeRole::Body.font();
-        let time = text::line(ui, &moment.time, font.clone(), palette.text_secondary, MOMENT_TIME);
-        let label_left = rect.left() + SIDE_PAD + MOMENT_TIME + tokens::SPACE_M;
-        let room = (rect.right() - SIDE_PAD - label_left).max(0.0);
-        let label = text::line(ui, &moment.label, font, palette.text_primary, room);
-        let middle = |height: f32| rect.center().y - height / 2.0;
-        let time_at = pos2(rect.left() + SIDE_PAD, middle(time.size().y));
-        ui.painter().galley(time_at, time, palette.text_secondary);
-        ui.painter().galley(pos2(label_left, middle(label.size().y)), label, palette.text_primary);
-        ui_widgets::focus::ring_inside(ui, &response, rect, 0);
     }
 }
 

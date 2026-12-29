@@ -407,6 +407,7 @@ fn to_send(
         // A storage asks before the first clip is picked.
         _ if count == 0 => t!("ask.send.as_set_up").to_owned(),
         Some(clip) if count == 1 => t!("ask.send.clip", clip, size),
+        _ if count == 0 => t!("ask.send.knows").to_owned(),
         _ => t!("ask.send.clips", count, size),
     };
     let from_now_on = t!("ask.send.from_now_on", name, to);

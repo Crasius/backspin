@@ -46,11 +46,12 @@ use bsp_store::packages::{self, Choice, Choices, Found};
 use crate::Secrets;
 use crate::files;
 use crate::http;
-use crate::keep::Keep;
+use crate::keep::{self, Keep};
 use crate::library::{ClipsChanged, Librarian, fault};
 use crate::mail::{Click, Letter, Mail};
 use crate::offer;
 use crate::permission::{self, Hosts};
+use crate::places::Places;
 use crate::runner::{Life, Run, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::sign_in;
@@ -156,6 +157,11 @@ pub(crate) enum Event {
         addon: String,
         text: String,
     },
+    /// A package the client asked for lies in its place, or why it does not.
+    Installed {
+        client: ClientId,
+        result: Result<Found, String>,
+    },
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
     /// The host shall end.
@@ -171,6 +177,7 @@ struct Own {
     choice: Choice,
     /// The permissions the user took back, for its thread.
     refused: Arc<RwLock<Vec<Permission>>>,
+    places: Arc<Places>,
     keep: Arc<Keep>,
     usage: Arc<Usage>,
     /// What its storage does.
@@ -180,6 +187,17 @@ struct Own {
     condition: Condition,
     /// When it ended by itself.
     faults: VecDeque<Instant>,
+}
+
+impl Own {
+    /// What its requests go by.
+    fn for_requests(&self) -> http::Own {
+        http::Own {
+            keep: Arc::clone(&self.keep),
+            hosts: Hosts::of(&self.package, &self.choice.refused),
+            places: Arc::clone(&self.places),
+        }
+    }
 }
 
 struct Up {
@@ -442,6 +460,7 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
+            Event::Installed { client, result } => self.installed(client, result),
             Event::Over(run) => self.over(&run),
             Event::Stop => self.is_over = true,
         }
@@ -479,6 +498,7 @@ impl Core {
         let own = Own {
             games: found.package.setup.games.iter().filter_map(|game| game_id(game)).collect(),
             refused: Arc::new(RwLock::new(choice.refused.clone())),
+            places: Arc::new(Places::of(choice.destinations.clone())),
             package: Arc::new(found.package.clone()),
             found,
             choice,
@@ -1035,11 +1055,19 @@ impl Core {
 
     // Packages that come and go.
 
-    fn install(&mut self, client: ClientId, path: &Path) {
-        let done = files::install(path, &self.parts.paths, |id| {
-            self.addons.get(id).is_some_and(|own| own.found.is_ours)
+    fn install(&self, client: ClientId, path: &Path) {
+        let ours = self.addons.iter().filter(|(_, own)| own.found.is_ours);
+        let ours: HashSet<String> = ours.map(|(id, _)| id.clone()).collect();
+        let (path, paths) = (path.to_owned(), self.parts.paths.clone());
+        let events = self.parts.events.clone();
+        self.pool.run(move || {
+            let result = files::install(&path, &paths, |id| ours.contains(id));
+            let _ending = events.send(Event::Installed { client, result });
         });
-        match done {
+    }
+
+    fn installed(&mut self, client: ClientId, result: Result<Found, String>) {
+        match result {
             Ok(found) => {
                 let id = found.package.id.clone();
                 let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
@@ -1225,11 +1253,7 @@ impl Core {
             }
             Op::Clips(op) => self.start_change(key, op),
             Op::Http(request) => {
-                let own = http::Own {
-                    keep: Arc::clone(&own.keep),
-                    hosts: Hosts::of(&own.package, &own.choice.refused),
-                    destinations: own.choice.destinations.clone(),
-                };
+                let own = own.for_requests();
                 let media = Arc::clone(&self.parts.media);
                 let shared = Arc::clone(&self.parts.shared);
                 self.work(key, move |work| http::send(request, &own, &shared.lines, &*media, work));
@@ -1257,11 +1281,7 @@ impl Core {
             Op::Recorder(op) => self.start_order(&key, op, recorder),
             Op::Storage(op) => self.storage_op(key, op),
             Op::SignIn(service) => {
-                let own = http::Own {
-                    keep: Arc::clone(&own.keep),
-                    hosts: Hosts::of(&own.package, &own.choice.refused),
-                    destinations: own.choice.destinations.clone(),
-                };
+                let own = own.for_requests();
                 // The user began anew: the page of the last one leads nowhere.
                 if let Some(last) = self.signing.insert(key.addon.clone(), key.clone())
                     && let Some(Opened { doing: Doing::Work(cancel), .. }) = self.open.get(&last)
@@ -1730,7 +1750,5 @@ fn show(view: ViewId, open: &Open, is_again: bool) -> Letter {
 }
 
 fn done(written: std::io::Result<()>) -> Result<Blob, Fault> {
-    written
-        .map(|()| Blob::default())
-        .map_err(|error| fault(FaultKind::Failed, format!("It was not saved: {error}")))
+    written.map(|()| Blob::default()).map_err(|error| keep::fault_of("It", &error))
 }

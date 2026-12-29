@@ -16,19 +16,20 @@
 //!   encoder option, 0.0 to 1.0 \[docs: JPEG native codec\]); the bytes are then read back out.
 //! - **Decode.** The bytes go into a memory stream, the decoder reads its first frame, a Fant
 //!   scaler (box-like, made for downscaling) brings it to the width asked for, and a converter
-//!   hands out 32-bit RGBA.
+//!   hands out 32-bit RGBA. The file may be a stranger's: what comes out has at most [`LARGEST`]
+//!   pixels, and two large ones are read at a time ([`Turn`]), the others wait.
 
 use std::ffi::c_void;
 use std::io;
 use std::mem::ManuallyDrop;
-use std::sync::Once;
+use std::sync::{Condvar, Mutex, Once, PoisonError};
 
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
-    GUID_WICPixelFormat32bppRGBA, IWICBitmapFrameEncode, IWICBitmapSource, IWICImagingFactory,
-    IWICPalette, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    GUID_WICPixelFormat32bppRGBA, IWICBitmapFrameDecode, IWICBitmapFrameEncode, IWICBitmapSource,
+    IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
 use windows::Win32::System::Com::{
@@ -40,6 +41,37 @@ use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::core::{Interface, PWSTR};
 
 use super::to_io;
+
+/// The most pixels of a decoded picture: 4096 by 4096, 64 MB.
+const LARGEST: u64 = 1 << 24;
+/// From here on a picture waits for its turn (ours): every picture of our own is far smaller.
+const LARGE: u64 = 1 << 22;
+/// Large pictures read at a time (ours).
+const TURNS: usize = 2;
+
+/// The large pictures that are read right now.
+static READING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// The right to read a large picture.
+struct Turn;
+
+impl Turn {
+    fn wait() -> Self {
+        let (reading, ended) = &READING;
+        let reading = reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let free = ended.wait_while(reading, |own| *own >= TURNS);
+        *free.unwrap_or_else(PoisonError::into_inner) += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let (reading, ended) = &READING;
+        *reading.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        ended.notify_one();
+    }
+}
 
 /// Decoded pixels: 8-bit RGBA, rows top to bottom without padding.
 pub(crate) struct Rgba {
@@ -186,10 +218,17 @@ fn read_all(stream: &IStream) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// A JPEG's pixels as RGBA, scaled down to at most `max_width` wide with its aspect kept.
-pub(crate) fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Rgba> {
+/// The width and height a picture's file says it has; none of its pixels is read.
+pub(crate) fn size(jpeg: &[u8]) -> io::Result<(u32, u32)> {
     let _apartment = Apartment::enter()?;
-    let factory = factory()?;
+    opened(&factory()?, jpeg).map(|(_, size)| size)
+}
+
+/// The first frame of a picture's file, and its size.
+fn opened(
+    factory: &IWICImagingFactory,
+    jpeg: &[u8],
+) -> io::Result<(IWICBitmapFrameDecode, (u32, u32))> {
     // SAFETY: the stream copies `jpeg`.
     let stream = unsafe { SHCreateMemStream(Some(jpeg)) }
         .ok_or_else(|| io::Error::other("no memory stream"))?;
@@ -205,6 +244,15 @@ pub(crate) fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Rgba> {
     if width == 0 || height == 0 {
         return Err(invalid("the JPEG has no pixels"));
     }
+    Ok((frame, (width, height)))
+}
+
+/// A JPEG's pixels as RGBA, scaled down to at most `max_width` wide with its aspect kept.
+pub(crate) fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Rgba> {
+    let _apartment = Apartment::enter()?;
+    let factory = factory()?;
+    let (frame, (mut width, mut height)) = opened(&factory, jpeg)?;
+    let _turn = (u64::from(width) * u64::from(height) > LARGE).then(Turn::wait);
     let mut source: IWICBitmapSource = frame.cast().map_err(|e| to_io(&e))?;
     let limit = max_width.max(1);
     if width > limit {
@@ -218,6 +266,9 @@ pub(crate) fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Rgba> {
         })?;
         source = scaler.cast().map_err(|e| to_io(&e))?;
         (width, height) = fitted;
+    }
+    if u64::from(width) * u64::from(height) > LARGEST {
+        return Err(invalid("the picture is too large"));
     }
     rgba_of(&factory, &source, (width, height))
 }
@@ -270,7 +321,7 @@ mod tests {
         APTTYPE, APTTYPE_MTA, APTTYPEQUALIFIER, APTTYPEQUALIFIER_IMPLICIT_MTA, CoGetApartmentType,
     };
 
-    use super::{Apartment, decode, encode};
+    use super::{Apartment, decode, encode, size};
 
     /// Regression: each call took COM down behind it, and the next one paid 3 to 4 ms to set it
     /// up again. The test's thread never entered an apartment of its own, so after
@@ -283,6 +334,19 @@ mod tests {
         unsafe { CoGetApartmentType(&raw mut kind, &raw mut qualifier) }
             .expect("the thread is in the kept apartment");
         assert_eq!((kind, qualifier), (APTTYPE_MTA, APTTYPEQUALIFIER_IMPLICIT_MTA));
+    }
+
+    /// Regression: only the width was looked at, so a narrow picture took as much as it was high.
+    #[test]
+    fn a_picture_with_more_pixels_than_any_of_ours_is_not_read() {
+        let mut file = encode(816, 8, &vec![0; 816 * 8 * 4], 0.85).unwrap();
+        // Its frame's head (SOF0) promises more lines than the file has, as many as the codec takes.
+        let lines = 65_500_u16;
+        let head = file.windows(4).position(|own| own == [0xFF, 0xC0, 0, 17]).unwrap();
+        file[head + 5..head + 7].copy_from_slice(&lines.to_be_bytes());
+        assert_eq!(size(&file).unwrap(), (816, u32::from(lines)));
+        let refused = decode(&file, 816).err().expect("it is refused");
+        assert!(refused.to_string().contains("too large"), "{refused}");
     }
 
     #[test]

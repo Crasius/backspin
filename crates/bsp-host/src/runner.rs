@@ -35,7 +35,7 @@ use backspin_contract::link::About;
 use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
 };
-use backspin_contract::op::{Answer, FaultKind, Op, Question};
+use backspin_contract::op::{Answer, Op, Question};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Content, Subject};
 use backspin_contract::{Blob, encode};
@@ -47,8 +47,8 @@ use bsp_wasm::{Instance, Limits, thread_time};
 use crate::code::Codes;
 use crate::core::{Event, STORAGE, Stored};
 use crate::http::Lines;
-use crate::keep::Keep;
-use crate::library::{Clips, Held, Library, fault};
+use crate::keep::{self, Keep};
+use crate::library::{Clips, Held, Library};
 use crate::mail::{Click, Letter, Mail, Taken};
 use crate::permission;
 use crate::pictures::Pictures;
@@ -466,7 +466,7 @@ impl Runner {
         let Some(written) = self.run.life.while_living(|| write(&self.run.keep)) else { return };
         let result = written.map(|()| Blob::default()).map_err(|error| {
             tracing::warn!("{}: `{name}` was not kept: {error}", self.run.package.id);
-            fault(FaultKind::Failed, format!("`{name}` was not kept: {error}"))
+            keep::fault_of(&format!("`{name}`"), &error)
         });
         self.run.mail.send(Letter::Message(ToAddon::Done { ticket, result }));
     }

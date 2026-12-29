@@ -17,7 +17,7 @@ use crate::game::GameId;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayerSettings {
-    /// `None` until the old section was read or the user chose.
+    /// `None` in a file from before the switches, until the old section was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub all: Option<Layers>,
     /// The games with switches of their own.
@@ -34,6 +34,13 @@ impl LayerSettings {
     /// The switches of the clip of `sidecar`.
     pub fn of_clip(&self, sidecar: &Sidecar) -> Layers {
         self.shown(sidecar.own_layers().as_ref(), &sidecar.game)
+    }
+}
+
+impl LayerSettings {
+    /// What a new user starts with: no layer stands over a clip.
+    pub(super) fn at_first() -> Self {
+        Self { all: Some(Layers::default()), games: BTreeMap::new() }
     }
 }
 
@@ -68,6 +75,7 @@ mod tests {
         let mut own = InputOverlay { on: true, ..InputOverlay::default() };
         own.keys.on = false;
         old.overlay.set_for_game(&cs2, own);
+        old.layers = LayerSettings::default();
         let mut new = old.normalized();
         let layers = new.layers.shown(None, &cs2);
         assert!(layers.shows("mouse-overlay", "pad") && !layers.shows("keyboard-overlay", "keys"));
